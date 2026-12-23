@@ -110,6 +110,10 @@ pub enum Deed {
         run: RunId,
     },
 
+    /// Answers in the window, beside what the person is at.
+    Ask {
+        request: String,
+    },
     ShowItem {
         id: ItemId,
     },

@@ -20,8 +20,7 @@
   padding: var(--w-2) var(--w-2) 0;
 }
 
-.w-entries:empty,
-.w-nothing:empty {
+.w-entries:empty {
   display: none;
 }
 
@@ -58,11 +57,6 @@
 
 .w-entry[data-sure] span {
   color: var(--w-needs-text);
-}
-
-.w-nothing {
-  padding: var(--w-3) var(--w-3) 0;
-  color: var(--w-ink-2);
 }
 
 .w-ask input {

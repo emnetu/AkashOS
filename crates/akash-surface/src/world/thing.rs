@@ -19,7 +19,11 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
     let measured = size.h == 0.0;
     let full = NodeRef::<html::Div>::new();
     if measured {
-        measure::size(full, move |size| world.stand(thing, size.h));
+        measure::size(full, move |size| {
+            if thing.filled.get_untracked() {
+                world.stand(thing, size.h);
+            }
+        });
     } else if thing.loose {
         world.stand(thing, size.h);
     }
@@ -53,7 +57,7 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
         world.close(thing);
     };
     let bar = move || {
-        if thing.loose {
+        if thing.loose && !thing.kept.get() {
             EitherOf3::A(view! {
                 <button
                     class="w-close"

@@ -10,7 +10,7 @@ use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
 
-use super::{areas, flag, focus::Why, state::World};
+use super::{answers, areas, flag, focus::Why, state::World};
 use words::Words;
 
 /// Nobody reads more than this while writing.
@@ -124,7 +124,14 @@ fn entries(world: World) -> Vec<Offer> {
     if !words.is_empty() {
         all.sort_by_key(|offer| !words.begin(&offer.label));
     }
-    all.truncate(MOST);
+    all.truncate(MOST - 1);
+    if let Some(question) = answers::offer(world, &words) {
+        // Whoever typed the beginning of a line means that line. Everything else is a
+        // question.
+        let meant = all.iter().take_while(|offer| words.begin(&offer.label)).count();
+        let asks = world.asking.text.with(|text| text.trim_end().ends_with('?'));
+        all.insert(if asks { 0 } else { meant }, question);
+    }
     all
 }
 
@@ -226,7 +233,6 @@ pub fn Field() -> impl IntoView {
             asking.leave(world);
         }
     };
-    let nothing = move || asking.open.get() && count() == 0;
     view! {
         <div class="w-ask" data-open=move || asking.open.get() on:focusout=left>
             <div class="w-entries" id="w-entries" role="listbox" aria-label="What you can do">
@@ -241,14 +247,6 @@ pub fn Field() -> impl IntoView {
                         .collect_view()
                 }}
             </div>
-            <p class="w-nothing" role="status">
-                {move || {
-                    nothing()
-                        .then_some(
-                            "Nothing here has that name. This window can't answer questions yet.",
-                        )
-                }}
-            </p>
             <div class="w-ask-line">
                 <input
                     node_ref=asking.field

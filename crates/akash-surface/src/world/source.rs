@@ -11,6 +11,7 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use super::{
+    answers,
     layout::{self, CELL},
     sample,
     state::{At, NewPlace, Place, World},
@@ -45,6 +46,7 @@ async fn begin(world: World) {
                 world.shell.now_ms.set(now_ms);
                 let spots = settle(world, std::iter::repeat_n(None, places.len()), desk);
                 stand(world, desk, places.into_iter().zip(spots));
+                answers::restore(world);
             }
             Err(error) => world.shell.connection.boot_error.set(Some(error)),
         }
@@ -58,6 +60,7 @@ async fn begin(world: World) {
     });
     let spots = settle(world, told.places.iter().map(spot), desk);
     stand(world, desk, told.places.into_iter().map(new).zip(spots));
+    answers::restore(world);
     match told.view {
         Some(Viewpoint { x, y, zoom }) => world.arrive(Camera { x, y, zoom }),
         None => world.view.jump(world.camera_for(At::default())),

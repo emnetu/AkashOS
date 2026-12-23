@@ -9,6 +9,7 @@ use akash_space::{Camera, Direction, Point, Rect, Size, Slot, Wanted, clear_spot
 use leptos::prelude::*;
 
 use super::{
+    answers::Answers,
     areas::{self, Body},
     ask::Asking,
     camera::View,
@@ -42,6 +43,7 @@ pub struct World {
     pub flag: Flag,
     pub stream: Stream,
     pub slices: Slices,
+    pub answers: Answers,
     pub places: RwSignal<Vec<Place>>,
     /// What was opened beside the work: answers, settings, files. The oldest first.
     pub loose: RwSignal<Vec<Thing>>,
@@ -112,6 +114,8 @@ pub struct Thing {
     /// Opened beside something, and closed again. Things of a place stay.
     pub loose: bool,
     pub about: Option<Key>,
+    /// An answer that somebody keeps. `Esc` leads out of it and leaves it.
+    pub kept: RwSignal<bool>,
     /// It is close enough to show its contents.
     pub near: RwSignal<bool>,
     /// Its contents have been made. They are kept, whether or not they show.
@@ -149,6 +153,7 @@ impl World {
             flag: Flag::new(),
             stream: Stream::new(),
             slices: Slices::new(),
+            answers: Answers::new(),
             places: RwSignal::new(Vec::new()),
             loose: RwSignal::new(Vec::new()),
             at: RwSignal::new(At::default()),
@@ -287,6 +292,7 @@ impl World {
             }),
             loose,
             about,
+            kept: RwSignal::new(false),
             near: RwSignal::new(loose),
             filled: RwSignal::new(loose),
             placed: RwSignal::new(!loose),
@@ -456,7 +462,7 @@ impl World {
         }
         let thing = self.at.get_untracked().thing;
         match thing.and_then(|key| self.thing(key)) {
-            Some(thing) if thing.loose => self.close(thing),
+            Some(thing) if thing.loose && !thing.kept.get_untracked() => self.close(thing),
             // Someone went into this on their way through what needs them, so they first
             // come out of it again.
             Some(_) if self.trail.is(Why::Needs) => self.leave(),
@@ -646,6 +652,42 @@ impl World {
         });
         self.loose.update(|loose| loose.push(thing));
         focus::into(*self, thing);
+        thing
+    }
+
+    /// Stands something that was kept where it stood, or at the desk if that isn't free any
+    /// more. Nobody goes there, and it is made once somebody comes near.
+    pub fn stand_again(&self, new: New, corner: Option<Point>, height: f64) -> Thing {
+        let desk = self.desk();
+        if let Some(desk) = desk {
+            self.draw_place(desk);
+        }
+        let mut size = new.body.size();
+        size.h = height;
+        let places = self.places.get_untracked();
+        let loose = self.loose.get_untracked();
+        let taken: Vec<Rect> = places
+            .iter()
+            .map(|place| self.head(*place))
+            .chain(loose.into_iter().map(|thing| self.rect(thing)))
+            .collect();
+        let desk = desk.map(|desk| desk.key);
+        let rect = corner
+            .map(|Point { x, y }| Rect::new(x, y, size.w, size.h))
+            .filter(|rect| !taken.iter().any(|other| other.touches(rect)))
+            .unwrap_or_else(|| self.clear(&self.taken(None), size, None, desk));
+        let spot = Rect::new(rect.x, rect.y, 1.0, 1.0);
+        let place = places
+            .iter()
+            .find(|place| layout::cell(place.spot.get_untracked()).touches(&spot))
+            .map(|place| place.key);
+        let thing = self.new_thing(new, place.or(desk), None, true);
+        thing.slot.set(Slot { rect, scale: 1.0 });
+        thing.kept.set(true);
+        thing.near.set(false);
+        thing.filled.set(false);
+        thing.placed.set(true);
+        self.loose.update(|loose| loose.push(thing));
         thing
     }
 

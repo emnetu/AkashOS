@@ -1,0 +1,259 @@
+//! Anything as a table: every kind of item with the facts that matter about it. This is
+//! what is shown when nothing better is known, so it is never just a list of titles.
+
+use akash_proto::{Item, ItemBody, ItemKind, Metric, Person};
+use akash_figures::{Now, Reading, Window, Written};
+use leptos::prelude::*;
+
+use super::{
+    Here, Way,
+    parts::{Cell, Column, Head, Row, Table},
+};
+use crate::canvas::cards::format::{Clock, first, typeset};
+
+#[component]
+pub fn Rows(head: Head, items: Vec<Item>) -> impl IntoView {
+    let here = Here::expect();
+    let kind = items.first().map(Item::kind);
+    let kind = kind.filter(|kind| items.iter().all(|item| item.kind() == *kind));
+    let rows = Signal::derive(move || {
+        let clock = here.clock.get();
+        let row = |item: &Item| {
+            let item = here.now(item);
+            Row {
+                id: item.id.to_string(),
+                way: Some(Way::item(&item)),
+                cells: cells(&item, kind.is_some(), clock),
+            }
+        };
+        items.iter().map(row).collect::<Vec<_>>()
+    });
+    view! { <Table head columns=columns(kind) rows noun=noun(kind, 2) /> }
+}
+
+/// What such things are called.
+pub fn noun(kind: Option<ItemKind>, count: usize) -> &'static str {
+    let one = count == 1;
+    match kind {
+        Some(ItemKind::Email) => ["messages", "message"][usize::from(one)],
+        Some(ItemKind::Note) => ["notes", "note"][usize::from(one)],
+        Some(ItemKind::Metric) => ["numbers", "number"][usize::from(one)],
+        Some(ItemKind::Media) => ["pictures", "picture"][usize::from(one)],
+        Some(ItemKind::Todo) => ["tasks", "task"][usize::from(one)],
+        Some(ItemKind::File) => ["files", "file"][usize::from(one)],
+        Some(ItemKind::Event) => ["events", "event"][usize::from(one)],
+        None => ["things", "thing"][usize::from(one)],
+    }
+}
+
+fn columns(kind: Option<ItemKind>) -> Vec<Column> {
+    let words = Column::words;
+    match kind {
+        Some(ItemKind::Email) => vec![words("From"), words("About"), Column::time("When")],
+        Some(ItemKind::Note) => vec![words("Note"), words("Begins"), Column::time("Edited")],
+        Some(ItemKind::Metric) => vec![
+            words("Number"),
+            Column::number("Last 30 days"),
+            words("Against the 30 before"),
+            Column::number("Goal"),
+        ],
+        Some(ItemKind::Media) => vec![
+            words("Picture"),
+            words("Album"),
+            words("Place"),
+            Column::time("From"),
+        ],
+        Some(ItemKind::Todo) => vec![words("Task"), words("Project"), Column::words("Due")],
+        Some(ItemKind::File) => vec![
+            words("File"),
+            words("Kind"),
+            Column::number("Size"),
+            words("By"),
+            Column::time("Edited"),
+        ],
+        Some(ItemKind::Event) => vec![
+            words("What"),
+            words("When"),
+            words("Where"),
+            words("With"),
+        ],
+        None => vec![words("What"), words("Kind"), Column::time("Edited")],
+    }
+}
+
+/// A row has a cell for every column. What isn't known says so.
+fn cells(item: &Item, same: bool, clock: Clock) -> Vec<Cell> {
+    let title = typeset(&item.title);
+    let stamp = |ms: i64| Cell::sorted(clock.stamp(ms), ms as f64);
+    if !same {
+        let kind = noun(Some(item.kind()), 1);
+        return vec![
+            Cell::text(title),
+            Cell::text(kind),
+            stamp(item.updated_ms),
+        ];
+    }
+    match &item.body {
+        ItemBody::Email(mail) => vec![
+            Cell::text(mail.from.name.clone()).small(mail.from.address.clone()),
+            Cell::text(typeset(&mail.gist))
+                .strong(mail.unread)
+                .small(mail.needs_reply.then(|| "Needs a reply".into())),
+            stamp(mail.sent_ms),
+        ],
+        ItemBody::Note(note) => {
+            let begins = note.text.lines().map(str::trim).find(|line| !line.is_empty());
+            vec![
+                Cell::text(title),
+                begins.map_or_else(
+                    || Cell::missing("nothing in it"),
+                    |begins| Cell::text(typeset(first(begins).0)),
+                ),
+                stamp(item.updated_ms),
+            ]
+        }
+        ItemBody::Metric(metric) => {
+            let mut cells = vec![Cell::text(title)];
+            cells.extend(measured(metric, clock));
+            cells
+        }
+        ItemBody::Media(media) => vec![
+            Cell::text(title).small(Some(typeset(&media.caption))),
+            said(media.album.as_deref(), "no album"),
+            said(media.place.as_deref(), "not known"),
+            stamp(item.created_ms),
+        ],
+        ItemBody::Todo(todo) => {
+            let due = match todo.due_ms {
+                _ if todo.done => Cell::sorted("Done", f64::MAX),
+                Some(due) => {
+                    let (words, late) = clock.due(due);
+                    Cell::sorted(words, due as f64).strong(late)
+                }
+                None => Cell::missing("no date"),
+            };
+            vec![
+                Cell::text(title).small(todo.detail.as_deref().map(typeset)),
+                said(todo.project.as_deref(), "none"),
+                due,
+            ]
+        }
+        ItemBody::File(file) => vec![
+            Cell::text(title).small(file.pages.map(pages)),
+            Cell::text(file.format.clone()),
+            Cell::sorted(size(file.size_bytes), file.size_bytes as f64),
+            said(file.author.as_ref().map(|by| by.name.as_str()), "not said"),
+            stamp(item.updated_ms),
+        ],
+        ItemBody::Event(event) => {
+            let day = clock.day(event.start_ms);
+            vec![
+                Cell::text(title),
+                Cell::sorted(day, event.start_ms as f64).small(Some(format!(
+                    "{} to {}",
+                    clock.time(event.start_ms),
+                    clock.time(event.end_ms)
+                ))),
+                said(event.place.as_deref(), "no place given"),
+                match event.people.as_slice() {
+                    [] => Cell::missing("nobody named"),
+                    people => Cell::text(together(people)),
+                },
+            ]
+        }
+    }
+}
+
+fn said(text: Option<&str>, why: &'static str) -> Cell {
+    text.map_or_else(|| Cell::missing(why), |text| Cell::text(typeset(text)))
+}
+
+/// The last 30 days of a number, what changed, and the goal it has.
+fn measured(metric: &Metric, clock: Clock) -> [Cell; 3] {
+    let window = Window {
+        days: 30,
+        ended_days_ago: 0,
+        now: Now {
+            ms: clock.now_ms,
+            offset_min: clock.offset_min,
+        },
+    };
+    let goal = metric.goal.map_or_else(
+        || Cell::missing("none"),
+        |goal| Cell::sorted(Written::full(goal, &metric.unit).to_string(), goal),
+    );
+    let Some(reading) = Reading::of(metric, window) else {
+        return [
+            Cell::missing("nothing was recorded"),
+            Cell::missing("not known"),
+            goal,
+        ];
+    };
+    let missing = reading.asked.saturating_sub(reading.recorded);
+    let gaps = (missing > 0).then(|| match missing {
+        1 => "one day is missing".to_owned(),
+        days => format!("{days} days are missing"),
+    });
+    let change = reading.change.as_ref().map_or_else(
+        |_| Cell::missing("too little to compare"),
+        |change| Cell::text(change.to_string()),
+    );
+    [
+        Cell::sorted(reading.text.to_string(), reading.value).small(gaps),
+        change,
+        goal,
+    ]
+}
+
+pub fn pages(count: u32) -> String {
+    match count {
+        1 => "One page".into(),
+        count => format!("{count} pages"),
+    }
+}
+
+/// "Priya and Theo", "Priya, Theo and two more".
+pub fn together(people: &[Person]) -> String {
+    let names: Vec<_> = people.iter().map(|person| person.name.as_str()).collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).into(),
+        [one, other] => format!("{one} and {other}"),
+        [one, other, last] => format!("{one}, {other} and {last}"),
+        [one, other, more @ ..] => format!("{one}, {other} and {} more", more.len()),
+    }
+}
+
+pub fn size(bytes: u64) -> String {
+    let large = |unit: f64, name: &str| {
+        let size = bytes as f64 / unit;
+        if size < 9.95 {
+            format!("{size:.1} {name}")
+        } else {
+            format!("{size:.0} {name}")
+        }
+    };
+    match bytes {
+        1 => "1 byte".into(),
+        0..1_000 => format!("{bytes} bytes"),
+        1_000..999_500 => large(1e3, "KB"),
+        999_500..999_500_000 => large(1e6, "MB"),
+        _ => large(1e9, "GB"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::size;
+
+    #[test]
+    fn sizes_keep_two_figures_and_never_reach_a_thousand() {
+        let written = [1, 640, 1_000, 48_213, 999_499, 999_500, 24_800_000, 3_100_000_000];
+        assert_eq!(
+            written.map(size),
+            [
+                "1 byte", "640 bytes", "1.0 KB", "48 KB", "999 KB", "1.0 MB", "25 MB", "3.1 GB"
+            ]
+        );
+    }
+}

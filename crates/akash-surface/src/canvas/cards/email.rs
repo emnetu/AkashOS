@@ -44,7 +44,7 @@ fn address(mail: &Email) -> impl IntoView + use<> {
 }
 
 /// Whether the view has said it already, right above.
-fn is_heard(gist: &str, heard: &str) -> bool {
+pub(crate) fn is_heard(gist: &str, heard: &str) -> bool {
     heard.contains(typeset(gist).trim_end_matches('.'))
 }
 
@@ -128,16 +128,16 @@ fn letter((mail, item): (Email, Item), heard: &str) -> impl IntoView + use<> {
 }
 
 /// One message of a digest. What the view has said about it gives way to its own words.
-struct Slip {
-    lead: bool,
-    mail: Email,
-    item: Item,
-    gist: Option<String>,
-    words: Option<String>,
+pub(crate) struct Slip {
+    pub lead: bool,
+    pub mail: Email,
+    pub item: Item,
+    pub gist: Option<String>,
+    pub words: Option<String>,
 }
 
 impl Slip {
-    fn new(place: usize, count: usize, (mail, item): (Email, Item), heard: &str) -> Self {
+    pub fn new(place: usize, count: usize, (mail, item): (Email, Item), heard: &str) -> Self {
         let gist = (!is_heard(&mail.gist, heard)).then(|| typeset(&mail.gist));
         let speaks = place == 0 || count == 2 || gist.is_none();
         Self {
@@ -150,7 +150,7 @@ impl Slip {
     }
 
     /// About how tall it gets, in rem.
-    fn tall(&self) -> f32 {
+    pub fn tall(&self) -> f32 {
         let (wide, large) = if self.lead {
             (44.0, 40.0)
         } else {
@@ -193,7 +193,7 @@ fn digest(mail: Vec<(Email, Item)>, heard: &str) -> impl IntoView + use<> {
 }
 
 /// How many of the slips go in the first of two columns, for both to end up as tall.
-fn level(tall: &[f32]) -> usize {
+pub(crate) fn level(tall: &[f32]) -> usize {
     let all: f32 = tall.iter().sum();
     let mut so_far = 0.0;
     let gaps = tall.iter().map(|one| {

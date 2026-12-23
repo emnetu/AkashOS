@@ -7,7 +7,7 @@
 use leptos::{either::Either, prelude::*};
 
 use super::{
-    flag, layout,
+    answers, flag, layout,
     layout::{CELL, FRAME, GAP, NEAR},
     state::{Place, World},
     thing::ThingFrame,
@@ -74,8 +74,7 @@ fn Card(place: Place) -> impl IntoView {
     let pace = move || place.standing.with(|standing| flag::pace(standing.pace));
     let line = move || {
         if place.desk {
-            let kept = place.things.with(Vec::len);
-            match kept {
+            match answers::kept_in(world, place) {
                 0 => "Answers you keep stand here.".to_owned(),
                 1 => "One answer you kept".to_owned(),
                 n => format!("{n} answers you kept"),

@@ -98,6 +98,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     system::run(world, deed)
         .and_then(|deed| agents::run(world, deed))
         .and_then(|deed| work::run(world, deed))
+        .and_then(|deed| answers::run(world, deed))
 }
 
 /// Whether an area took a key that works anywhere.
