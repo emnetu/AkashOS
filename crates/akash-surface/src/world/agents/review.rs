@@ -195,8 +195,9 @@ impl Desk {
 
     fn back(self, class: &'static str) -> impl IntoView {
         view! {
-            <button class=class class:w-agents-back=true on:click=move |_| self.crew.world.close(self.thing)>
-                "Back to your line"
+            <button class=class class:w-agents-back=true aria-keyshortcuts=keys::spoken("Esc")
+                on:click=move |_| self.crew.world.close(self.thing)>
+                <Keys of="Esc" attr:aria-hidden="true" /> "Back to your line"
             </button>
         }
     }

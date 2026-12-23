@@ -3,9 +3,12 @@
 use super::*;
 
 const MARK: &str = "/tmp/a-command-ran-";
+/// Finds out how the CLI takes a model of ours, so all others need it.
+const FIRST: &str = "What it shows before it hears";
 
+/// With `AKASH_LAB_ONLY`, only the first and those with these words in their name.
 pub async fn all(lab: &Arc<Lab>) {
-    tell(lab, "What it shows before it hears", tried(lab.clone())).await;
+    tell(lab, FIRST, tried(lab.clone())).await;
     if lab.played.way.lock().unwrap().is_none() {
         return;
     }
@@ -18,6 +21,10 @@ pub async fn all(lab: &Arc<Lab>) {
 }
 
 async fn tell(lab: &Lab, name: &str, story: impl Future<Output = ()> + Send + 'static) {
+    let only = std::env::var("AKASH_LAB_ONLY").unwrap_or_default();
+    if name != FIRST && !name.contains(&only) {
+        return;
+    }
     say(format!("=== {name}"));
     if let Err(error) = tokio::spawn(story).await {
         lab.check(&format!("{name}: {error}"), false);
@@ -171,21 +178,48 @@ async fn reminded(lab: Arc<Lab>) {
 }
 
 async fn stopped(lab: Arc<Lab>) {
-    let run = lab.start(How::Run, vec![Hang("I would suggest that we")]);
+    const WORDS: &str = "I would suggest that we";
+    let run = lab.start(How::Run, vec![Hang(WORDS)]);
     let speaks = |detail: &RunDetail| detail.run.saying.is_some() || is_over(detail);
-    let detail = lab.until(&run, speaks).await;
-    lab.check("it can be heard at once", detail.run.saying.is_some());
+    lab.until(&run, speaks).await;
+    sleep(Duration::from_secs(1)).await;
+    let saying = lab.runs.get(&run).unwrap().run.saying;
+    let saying = saying.map(|said| said.0).unwrap_or_default();
+    say(format!("It is saying: {saying:?}"));
+    let heard = !saying.is_empty() && WORDS.starts_with(&saying);
+    lab.check("it can be heard while it speaks", heard);
+    let hung_up = || lab.played.model.hung_up.load(Ordering::SeqCst);
+    lab.check("its model is still speaking", !hung_up());
+    say(format!("It runs: {:?}", running()));
+
     let start = Instant::now();
-    lab.runs.stop(&run).unwrap();
-    say(format!("Stopping took {:?}", start.elapsed()));
-    lab.over(&run).await;
-    let hung_up = lab.played.model.hung_up.load(Ordering::SeqCst);
-    lab.check("the model is cut off", hung_up);
+    let state = lab.runs.stop(&run).unwrap().state;
+    let took = start.elapsed();
+    while !hung_up() && start.elapsed() < Duration::from_secs(20) {
+        sleep(Duration::from_millis(5)).await;
+    }
+    let left = start.elapsed();
+    say(format!(
+        "Stopped in {took:?}, the model cut off after {left:?}"
+    ));
+    lab.check("the run is stopped at once", state == RunState::Stopped);
+    lab.check("the model is cut off", hung_up());
+    let done = lab.over(&run).await;
+    let mut said = done.steps.iter().filter_map(|step| step.said.as_ref());
+    lab.check(
+        "what it had said is kept",
+        said.any(|said| said.0 == saying),
+    );
 
     let run = lab.start(How::Run, vec![]);
-    sleep(Duration::from_millis(700)).await;
-    say(format!("Stopped while it starts: {:?}", running()));
+    let start = Instant::now();
+    while running().is_empty() && start.elapsed() < Duration::from_secs(120) {
+        sleep(Duration::from_millis(5)).await;
+    }
+    let starts = running();
+    say(format!("Stopped while it starts: {starts:?}"));
     lab.runs.stop(&run).unwrap();
+    lab.check("its program had started", !starts.is_empty());
     lab.over(&run).await;
     lab.check(
         "the model never heard of it",

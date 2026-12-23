@@ -277,7 +277,7 @@ impl Moment {
     pub fn restore(self, world: World) -> bool {
         world.at.set(self.at);
         if self.view.camera.zoom > NEAR {
-            world.travel(world.again(self.view));
+            world.travel(world.again(&self.view));
         } else {
             world.travel_out(self.at.place);
         }

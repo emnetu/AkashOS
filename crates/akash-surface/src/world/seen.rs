@@ -6,19 +6,30 @@ use leptos::prelude::*;
 
 use super::{
     areas::Body,
-    camera::{Corner, Window},
-    layout::{self, GAP, NEAR, READABLE},
-    state::{At, Place, Thing, World},
+    camera::Corner,
+    layout::{self, NEAR, READABLE, Room},
+    state::{At, Key, Place, Thing, World},
 };
 
 /// A view, and the window it was seen in.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Seen {
     pub camera: Camera,
     sky: Size,
-    window: Window,
+    room: Room,
     /// It showed exactly this, which every window shows in its own way.
     level: Option<At>,
+    /// Where the thing began that someone was in.
+    in_hand: Option<(Key, Point)>,
+    whole: Vec<Part>,
+}
+
+/// Something that can be whole in sight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Part {
+    Heading(Key),
+    Needs(Key),
+    Thing(Key),
 }
 
 impl World {
@@ -48,54 +59,89 @@ impl World {
     }
 
     fn seen_as(&self, camera: Camera, level: Option<At>) -> Seen {
+        let sky = self.view.screen();
+        let eye = camera.eye(sky);
+        let in_hand = self.in_hand().map(|thing| (thing.key, self.rect(thing)));
+        let mut whole = self.stands_at(camera);
+        whole.retain(|part| self.stands(*part).is_some_and(|rect| eye.holds(&rect)));
         Seen {
             camera,
-            sky: self.view.screen(),
-            window: self.view.window(),
+            sky,
+            room: self.room.get_untracked(),
             level,
+            in_hand: in_hand.map(|(key, Rect { x, y, .. })| (key, Point { x, y })),
+            whole,
         }
     }
 
     /// The same, as well as the window that is open now can show it. While only the line at
     /// the bottom has grown, that is the same corner of the world at the same size. In any
     /// other window the middle stays, and what was whole in sight is whole again.
-    pub fn again(&self, seen: Seen) -> Camera {
-        let sky = self.view.screen();
-        if seen.window == self.view.window() {
-            return Corner::of(seen.camera, seen.sky).camera(sky);
+    pub fn again(&self, seen: &Seen) -> Camera {
+        let room = self.room.get_untracked();
+        if seen.room == room {
+            return Corner::of(seen.camera, seen.sky).camera(self.view.screen());
         }
         if let Some(level) = seen.level {
             return self.camera_for(level);
         }
-        let eye = seen.camera.eye(seen.sky);
-        let in_hand = self.in_hand().filter(|thing| eye.holds(&self.rect(*thing)));
+        let mut view = Corner::of(seen.camera, seen.sky).camera(seen.room.sky);
+        let in_hand = seen.in_hand.and_then(|(key, was)| {
+            let thing = self.thing(key)?;
+            let now = self.rect(thing);
+            view.x += now.x - was.x;
+            view.y += now.y - was.y;
+            Some(thing)
+        });
+        let whole = Rect::around(seen.whole.iter().filter_map(|part| self.stands(*part)));
+        // A larger window may show all of it from where one sees the place.
+        let own = self.place_at(view).map(|place| self.own_view(place));
+        if (view.zoom - seen.room.zoom()).abs() < 0.001
+            && let Some(own) = own
+            && whole.is_some_and(|whole| own.eye(room.sky).holds(&whole))
+        {
+            return self.as_now(own);
+        }
         let least = match in_hand {
             Some(thing) if thing.body.with_value(Body::keeps_size) => f64::INFINITY,
             _ => READABLE,
         };
-        let whole = self.stands_at(seen.camera).into_iter();
-        let whole = Rect::around(whole.filter(|rect| eye.holds(rect)));
         // Not everything may fit. Then what someone is in comes first.
-        let in_hand = in_hand.map(|thing| self.rect(thing));
-        whole
+        let in_hand = in_hand.filter(|thing| seen.whole.contains(&Part::Thing(thing.key)));
+        let shown = whole
             .into_iter()
-            .chain(in_hand)
-            .fold(layout::again(seen.camera, seen.sky, sky), |view, rect| {
-                layout::whole(view, rect, sky, least)
-            })
+            .chain(in_hand.map(|thing| self.rect(thing)))
+            .fold(room.again(view, seen.room), |view, rect| {
+                view.showing(rect, room.sky, room.margin(), least.min(view.zoom))
+            });
+        self.as_now(shown)
     }
 
     /// The window onto the world has another size, so what someone had chosen to see is
     /// shown as well as this one can.
     pub fn fit(&self, sky: Size) {
         let view = self.view;
-        let text = self
+        if sky.w < 1.0 || sky.h < 1.0 {
+            return;
+        }
+        let (text, code) = self
             .shell
             .settings
-            .with_untracked(|settings| settings.text_size);
+            .with_untracked(|settings| (settings.text_size, settings.code_size));
         let seen = view.chosen().unwrap_or_else(|| self.seen());
-        if view.resized(sky, text) {
-            view.follow(self.again(seen), seen);
+        let was = self.room.get_untracked();
+        let taller = if view.resized(sky, text) {
+            sky.h
+        } else {
+            sky.h.max(was.sky.h)
+        };
+        let room = Room {
+            sky: Size { h: taller, ..sky },
+            code_size: f64::from(code),
+        };
+        if room != was {
+            self.lay_out(room);
+            view.follow(self.again(&seen), seen);
         } else if let Some(level) = seen.level.filter(|_| view.is_flying()) {
             // The line at the bottom closes while the view is on its way.
             view.fly(self.camera_for(level));
@@ -124,7 +170,8 @@ impl World {
                 .map(|thing| self.rect(thing))
                 .filter(|rect| was.holds(&dot(rect.center())));
             if let Some(kept) = Rect::around(kept).filter(|kept| !to.eye(sky).holds(kept)) {
-                let both = to.making_room(kept, Some(heading), sky, GAP, READABLE);
+                let margin = self.room.get_untracked().margin();
+                let both = to.making_room(kept, Some(heading), sky, margin, READABLE);
                 let middle = dot(Point {
                     x: left.x,
                     y: left.y,
@@ -154,9 +201,8 @@ impl World {
             .or_else(|| self.nearest_to(middle))
     }
 
-    /// Everything that can be whole in sight there: a heading, a question, and whatever
-    /// stands in the place or was opened.
-    fn stands_at(&self, view: Camera) -> Vec<Rect> {
+    /// Everything that can be whole in sight there.
+    fn stands_at(&self, view: Camera) -> Vec<Part> {
         let place = self.place_at(view);
         let own = place.map(|place| place.things.get_untracked());
         let open = self.loose.get_untracked().into_iter();
@@ -164,12 +210,23 @@ impl World {
             .into_iter()
             .flatten()
             .chain(open.filter(|thing| thing.placed.get_untracked()))
-            .map(|thing| self.rect(thing));
+            .map(|thing| Part::Thing(thing.key));
         let said = place.into_iter().flat_map(|place| {
-            let needs = Some(self.needs(place)).filter(|needs| needs.h > 0.0);
-            [Some(self.heading(place)), needs]
+            let asks = self.needs(place).h > 0.0;
+            [
+                Some(Part::Heading(place.key)),
+                asks.then_some(Part::Needs(place.key)),
+            ]
         });
         things.chain(said.flatten()).collect()
+    }
+
+    fn stands(&self, part: Part) -> Option<Rect> {
+        Some(match part {
+            Part::Heading(place) => self.heading(self.place(place)?),
+            Part::Needs(place) => self.needs(self.place(place)?),
+            Part::Thing(thing) => self.rect(self.thing(thing)?),
+        })
     }
 }
 

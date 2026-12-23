@@ -17,11 +17,11 @@ use super::{
         areas::{Found, Row},
         state::Key,
     },
-    hits::{Goal, Hit, Hunt, Name, row},
+    hits::{Goal, Hunt, Name, row},
     query::{self, Query, Words},
     service::{self, TRIES, pause},
     spot::{Known, Refusal, Verdict, judge, judge_file, quantity},
-    state::{Area, State, Work},
+    state::{Area, File, State, Work},
     text::Text,
 };
 use crate::live;
@@ -253,11 +253,17 @@ impl Find {
         }
         let (turn, signal) = self.begin();
         self.place.set_value(place);
+        // One letter is in nearly every line. Whoever wants that says "find".
+        let in_lines = words.lines && !(words.names && words.text.chars().count() < 2);
         self.hunt.update(|hunt| {
             if !same_place {
                 *hunt = Hunt::default();
             }
             hunt.start(words.clone());
+            for file in work.drafts().filter(|_| in_lines) {
+                let path = file.path.get_value();
+                file.text.with_value(|text| hunt.look_in(&path, text));
+            }
         });
         let find = *self;
         let late = move || {
@@ -276,15 +282,14 @@ impl Find {
         };
         spawn_local(async move {
             let signal = signal.as_ref();
-            let took = |page, again| find.hunt.update(|hunt| take(hunt, page, again));
+            let took = |page, again| find.hunt.update(|hunt| hunt.take(page, again));
             let ended = async {
                 if words.names {
                     let names = ask(SearchKind::Name, words.text.clone());
                     find.pages(turn, names, signal, took).await?;
                     find.hunt.update(Hunt::end_names);
                 }
-                // One letter is in nearly every line. Whoever wants that says "find".
-                if words.lines && !(words.names && words.text.chars().count() < 2) {
+                if in_lines {
                     let lines = if words.whole {
                         ask(SearchKind::Regex, format!(r"\b{}\b", literal(&words.text)))
                     } else {
@@ -353,6 +358,13 @@ impl Find {
     }
 
     fn read(&self, work: Work, path: String) {
+        let known = work.known(&path);
+        // A line that was printed from what isn't saved yet is found where it stands now.
+        if let Some(file) = known.filter(File::has_draft) {
+            let lines = file.text.with_value(|text| text.lines().to_vec());
+            let text = Ok(Rc::new(Text::of(lines)));
+            return self.known.update(|known| known.files.push((path, text)));
+        }
         let Some(project_id) = work.project() else {
             return;
         };
@@ -361,7 +373,6 @@ impl Find {
         }
         let (turn, signal) = self.begin();
         self.reading.set_value(Some(path.clone()));
-        let known = work.known(&path);
         let find = *self;
         spawn_local(async move {
             let question = OpenFile {
@@ -425,50 +436,6 @@ impl Find {
             find.reading.set_value(None);
             find.known.update(|known| known.names.push((name, names)));
         });
-    }
-}
-
-fn take(hunt: &mut Hunt, page: SearchPage, again: bool) {
-    hunt.partial |= page.partial;
-    for hit in page.matches {
-        match hit {
-            SearchHit::Name {
-                path,
-                private,
-                score,
-                ..
-            } => {
-                let name = Name {
-                    path,
-                    private,
-                    score,
-                };
-                if !(again && hunt.names.contains(&name)) {
-                    hunt.names.push(name);
-                }
-            }
-            SearchHit::Text {
-                path,
-                line,
-                column,
-                length,
-                snippet,
-                highlight,
-            } => {
-                let hit = Hit {
-                    path,
-                    line,
-                    column,
-                    length,
-                    snippet,
-                    from: highlight.start as usize,
-                    to: highlight.end as usize,
-                };
-                if !(again && hunt.hits.contains(&hit)) {
-                    hunt.hits.push(hit);
-                }
-            }
-        }
     }
 }
 

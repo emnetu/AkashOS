@@ -60,7 +60,9 @@ impl LinuxKernel {
 
     /// Reads `AKASH_DATA`, `AKASH_KEYS`, `AKASH_SCRATCH`, `AKASH_PROJECT(S)`,
     /// `AKASH_ADDR` and, for repeatable tests, `AKASH_NOW_MS`. Empty variables
-    /// count as unset. Outside a container it also finds the person's Git settings.
+    /// count as unset. `AKASH_GIT_IGNORE` is the person's own list of what Git leaves
+    /// out, and there is none if it is empty. If it isn't set, their Git settings say
+    /// where the list is, but not inside a container.
     pub fn from_env() -> Result<Self> {
         Self::from_settings(|name| std::env::var_os(name))
     }
