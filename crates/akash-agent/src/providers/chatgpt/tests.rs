@@ -422,7 +422,7 @@ async fn ask(agent: &Agent, server: &Server) -> std::result::Result<(), NoticeRe
     while let Some(event) = rx.recv().await {
         server.assert_private(agent, &serde_json::to_string(&event).unwrap());
         match event {
-            AgentEvent::View { view } => {
+            AgentEvent::View { view, .. } => {
                 assert!(
                     matches!(view.provenance, Provenance::Model {provider: GPT, ref model} if model == "gpt-studio")
                 );

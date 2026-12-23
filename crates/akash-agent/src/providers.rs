@@ -1,16 +1,22 @@
 use std::{num::NonZeroU16, pin::pin, sync::Arc, time::Duration};
 
 use akash_kernel::Kernel;
+#[cfg(test)]
+use akash_proto::{AgentEvent, Provenance, Stage, ViewPlan};
 use akash_proto::{
-    AgentEvent, Connect, ConnectMethod, MemoryCue, Notice, NoticeReason, Provenance, ProviderId,
-    ProviderState, ProviderStatus, Stage, Timing, ViewPlan, ViewSpec,
+    Connect, ConnectMethod, MemoryCue, Named, Notice, NoticeReason, ProviderId, ProviderState,
+    ProviderStatus, Sentence, Timing, ViewSpec,
 };
 use tokio::{
-    sync::{Mutex, Notify, mpsc},
+    sync::{Mutex, Notify},
     time::timeout,
 };
 
-use crate::{Agent, AgentError, Result, gather::Selection, notice, thinking};
+use crate::{Agent, AgentError, Result, Speaker, Telling, notice};
+#[cfg(test)]
+use crate::{gather::Selection, thinking};
+#[cfg(test)]
+use tokio::sync::mpsc;
 
 mod api;
 mod chatgpt;
@@ -386,24 +392,25 @@ impl Agent {
         Ok(status(id, ProviderState::Disconnected))
     }
 
-    pub(super) async fn model_view(
+    /// Has a model say something about what is already shown, sentence by sentence.
+    pub(super) async fn tell<C: Fn() -> f64>(
         &self,
-        provider: ProviderId,
-        selection: Selection,
+        telling: Telling,
         memories: &[MemoryCue],
-        id: String,
-        out: &mpsc::Sender<AgentEvent>,
+        speaker: &mut Speaker<'_, C>,
         timing: &mut Timing,
-    ) -> std::result::Result<ViewSpec, Notice> {
-        // Subscribe before reading the credential. Signing out must also
-        // stop an in-flight stream or a pending corrective turn.
+    ) -> std::result::Result<(), Notice> {
+        let provider = telling.coming.provider;
+        // Subscribe before reading the credential. Signing out must also stop who speaks.
         let signed_out = self.providers.signed_out.of(provider).notified();
         let model = self.connected_model(provider).await?;
         tokio::select! {
             biased;
             _ = signed_out => Err(Problem::Missing.into()),
-            result = model.compose(selection, memories, id, || self.kernel.uptime_us(), out, timing) => result,
-        }
+            told = model.tell(telling, memories, speaker) => told,
+        }?;
+        timing.compose_ms = timing.compose_ms.max(speaker.first_ms.unwrap_or_default());
+        Ok(())
     }
 
     async fn connected_model(&self, provider: ProviderId) -> Call<Model<'_>> {
@@ -450,6 +457,7 @@ impl Model<'_> {
         Ok(text)
     }
 
+    #[cfg(test)]
     async fn request(&self, system: &str, input: &str) -> Call<ViewPlan> {
         let text = self.complete(system, input).await?;
         let plan: ViewPlan = serde_json::from_str(&text).map_err(|_| Problem::InvalidOutput)?;
@@ -463,6 +471,65 @@ impl Model<'_> {
         Ok(plan)
     }
 
+    async fn tell<C: Fn() -> f64>(
+        &self,
+        telling: Telling,
+        memories: &[MemoryCue],
+        speaker: &mut Speaker<'_, C>,
+    ) -> std::result::Result<(), Notice> {
+        let Telling {
+            coming,
+            mut selection,
+            view,
+        } = telling;
+        let mut input = prompt::input(&mut selection, memories)?;
+        input["already_shown"] = prompt::shown(&view);
+        let system = prompt::words(coming.room);
+        let text = timeout(TURN_TIMEOUT, self.complete(&system, &input.to_string())).await;
+        let text = text.map_err(|_| Problem::Timeout)??;
+        let known: Vec<_> = selection.hits.iter().map(|hit| &hit.item).collect();
+        let mut said = false;
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let Ok(line) = serde_json::from_str::<prompt::Line>(line) else {
+                continue;
+            };
+            let about = known
+                .iter()
+                .filter(|item| line.about.contains(&item.id))
+                .map(|item| Named {
+                    id: item.id.clone(),
+                    title: item.title.clone(),
+                });
+            let sentence = Sentence {
+                about: about.take(4).collect(),
+                text: line.says,
+            };
+            // Only the sentence is new. The cards are what its numbers are held against.
+            let about_it = ViewSpec {
+                summary: Some(sentence.text.clone()),
+                ..view.clone()
+            };
+            if akash_cards::check_sentence(&sentence, &known).is_err()
+                || numbers::check(about_it, &selection, &input, false).is_err()
+            {
+                continue;
+            }
+            if !speaker
+                .say(self.access.model(self.provider), sentence)
+                .await
+            {
+                break;
+            }
+            said = true;
+        }
+        if said {
+            Ok(())
+        } else {
+            Err(Problem::InvalidOutput.into())
+        }
+    }
+
+    #[cfg(test)]
     async fn compose(
         &self,
         mut selection: Selection,

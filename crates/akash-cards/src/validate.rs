@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use akash_proto::{
-    CardKind, DrillTarget, Item, ItemBody, ItemId, Person, Provenance, Unit, VIEW_VERSION,
-    ViewPlan, ViewSpec,
+    CardKind, DrillTarget, Item, ItemBody, ItemId, MAX_SENTENCE, Person, Provenance, Sentence,
+    Unit, VIEW_VERSION, ViewPlan, ViewSpec, Words,
 };
 
 use crate::{Fault, evidence, library, variant};
@@ -409,6 +409,28 @@ impl<'a> Check<'a> {
         }
     }
 
+    /// What was said about a view. The things it names may have changed since, or gone.
+    fn words(&mut self, words: &Words) {
+        if !words.sentences.is_empty() {
+            self.given("words.model", &words.model, 128);
+        }
+        if words.sentences.len() > MAX_SENTENCES || words.letters() > words.room.letters() {
+            self.fault("words", "More words than there is room for.");
+        }
+        for (i, sentence) in words.sentences.iter().take(MAX_SENTENCES).enumerate() {
+            let at = format!("words.sentences[{i}]");
+            self.given(&at, &sentence.text, MAX_SENTENCE);
+            if sentence.about.len() > MAX_ABOUT
+                || !sentence.about.iter().all(|one| id(one.id.as_str()))
+            {
+                self.fault(at, "Invalid ids.");
+            }
+        }
+        if let Some(stopped) = &words.stopped {
+            self.given("words.stopped", stopped, 280);
+        }
+    }
+
     fn frame(
         &mut self,
         title: &str,
@@ -551,6 +573,25 @@ pub fn check_plan_about(plan: &ViewPlan, items: &[&Item]) -> Result<(), Vec<Faul
     check.finish()
 }
 
+/// Things that one sentence can be about.
+const MAX_ABOUT: usize = 4;
+/// More than fit into the longest room.
+const MAX_SENTENCES: usize = 24;
+
+/// Checks what a model says about `known` things, before anyone sees it. It says nothing
+/// about whether it is true.
+pub fn check_sentence(sentence: &Sentence, known: &[&Item]) -> Result<(), Vec<Fault>> {
+    let mut check = Check::default();
+    if !plain_text_about(&sentence.text, MAX_SENTENCE, known.iter().copied()) {
+        check.fault("text", "Use one plain sentence without links or markup.");
+    }
+    let known = |id: &ItemId| known.iter().any(|item| item.id == *id);
+    if sentence.about.len() > MAX_ABOUT || !sentence.about.iter().all(|one| known(&one.id)) {
+        check.fault("about", "Use at most four ids of supplied items.");
+    }
+    check.finish()
+}
+
 /// Checks a finished view, including that each item suits its card.
 pub fn check_view(view: &ViewSpec) -> Result<(), Vec<Fault>> {
     let mut check = Check::default();
@@ -563,6 +604,9 @@ pub fn check_view(view: &ViewSpec) -> Result<(), Vec<Fault>> {
     check.given("request", &view.request, MAX_REQUEST);
     if let Provenance::Model { model, .. } = &view.provenance {
         check.given("provenance.model", model, 128);
+    }
+    if let Some(words) = &view.words {
+        check.words(words);
     }
     if let Some(evidence) = &view.evidence {
         if !view.cards.is_empty() || view.followups.len() > 3 {

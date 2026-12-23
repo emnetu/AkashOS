@@ -13,6 +13,7 @@
 //! | `parts` | what the pieces are drawn with |
 //! | `waiting` | before there is an answer, and when there is none |
 //! | `recalled` | what a memory answers |
+//! | `words` | what a model says about an answer that is there already |
 //! | `project`, `whom` | a question that somebody reads a project for, and who that is |
 //! | `reading`, `attend` | how far they are, and whether somebody waits for it here |
 //! | `kept` | answers that stand in the world again the next time |
@@ -40,10 +41,13 @@ mod tasks;
 mod waiting;
 mod way;
 mod whom;
+mod words;
 
 use std::{collections::HashMap, sync::Arc};
 
-use akash_proto::{Ask, AskRequest, Item, ItemId, Notice, NoticeReason, RunId, Stage, ViewSpec};
+use akash_proto::{
+    Ask, AskRequest, Item, ItemId, Notice, NoticeReason, RunId, Stage, ViewSpec, Words,
+};
 use akash_space::Size;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -56,7 +60,7 @@ use super::{
 };
 use crate::{
     canvas::cards::format::Clock,
-    live::{self, Answer},
+    live::{self, Answer, Step},
 };
 use along::Along;
 pub use kept::{on_desk, restore};
@@ -156,6 +160,8 @@ pub struct Body {
     /// Who was available when this request went out, not when the answer arrived.
     composer: StoredValue<Composer>,
     state: RwSignal<State>,
+    /// What a model says about it, apart from it: the answer isn't drawn again for that.
+    words: RwSignal<Option<Words>>,
     asking: StoredValue<Option<AbortController>, LocalStorage>,
 }
 
@@ -169,6 +175,7 @@ impl Body {
                 stage: Stage::Listening,
                 locally: false,
             }),
+            words: RwSignal::new(None),
             asking: StoredValue::new_local(None),
         }
     }
@@ -178,6 +185,7 @@ impl Body {
             request: view.request.clone(),
         };
         let body = Self::new(world, ask.into());
+        body.words.set(view.words.as_deref().cloned());
         body.state.set(State::There(Arc::new(view)));
         body
     }
@@ -233,22 +241,59 @@ impl Body {
             locally,
         });
         spawn_local(async move {
-            let stage = |stage| {
-                if !signal.aborted() {
-                    self.state.set(State::Asking { stage, locally });
+            let mut arrived = Some(arrived);
+            let step = |step| {
+                if signal.aborted() {
+                    return;
+                }
+                match step {
+                    Step::Stage(stage) => self.state.set(State::Asking { stage, locally }),
+                    Step::View(view) if akash_cards::check_view(&view).is_ok() => {
+                        self.words.set(view.words.as_deref().cloned());
+                        self.state.set(State::There(Arc::new(view)));
+                        if let Some(arrived) = arrived.take() {
+                            arrived();
+                        }
+                    }
+                    Step::View(_) => {}
+                    Step::Said { model, sentence } => self.words.update(|words| {
+                        if let Some(words) = words {
+                            words.model = model;
+                            words.sentences.push(sentence);
+                        }
+                    }),
+                    Step::Stopped(notice) => self.stopped(notice.detail),
                 }
             };
-            let answer = live::answer(&request, &signal, has_model, stage).await;
+            let answer = live::answer(&request, &signal, has_model, step).await;
             if signal.aborted() {
                 return;
             }
             self.asking.set_value(None);
             memory::came(world, self.asking, &request, &answer);
+            // It has been standing there since it came.
+            let Some(arrived) = arrived else {
+                if let Answer::View(ViewSpec { words, .. }, _) = answer
+                    && let Some(why) = words.and_then(|words| words.stopped)
+                {
+                    self.stopped(why);
+                }
+                return;
+            };
             self.state.set(match answer {
                 Answer::View(view, _) => State::There(Arc::new(view)),
                 Answer::Notice(notice, _) => State::Nothing(notice),
             });
             arrived();
+        });
+    }
+
+    /// Nobody says more about it. What is there stays.
+    fn stopped(self, why: String) {
+        self.words.update(|words| {
+            if let Some(words) = words {
+                words.stopped = Some(why);
+            }
         });
     }
 
@@ -314,7 +359,7 @@ impl Body {
                         _ => None,
                     };
                     view! {
-                        <frame::Frame view fresh=waited.get_value() missing>
+                        <frame::Frame view fresh=waited.get_value() missing words=self.words>
                             {memory::cited(world, self.asking)}
                         </frame::Frame>
                     }
