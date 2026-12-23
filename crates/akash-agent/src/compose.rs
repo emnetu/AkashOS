@@ -1,14 +1,16 @@
 //! Chooses the fewest cards that answer, one of them in the lead.
 
+use std::collections::BTreeSet;
+
 use akash_cards::{MAX_TITLE, plain_text, variant};
 use akash_proto::{
-    CardKind, CardPlan, DrillTarget, Emphasis, Item, ItemBody, ItemKind, Layout, Notice,
+    CardKind, CardPlan, DrillTarget, Emphasis, Item, ItemBody, ItemId, ItemKind, Layout, Notice,
     NoticeReason, ViewPlan,
 };
 
 use crate::{
-    gather::{Answer, Gap, Group},
-    intent::{Asks, Clause, Scope, Shape, State},
+    gather::{Answer, Finder, Gap, Group},
+    intent::{Asks, Clause, Count, Scope, Shape, State},
 };
 
 mod glance;
@@ -67,7 +69,7 @@ impl Answer {
             || clause.when().is_some()
             || self.intent.pressing
             || self.intent.missed;
-        if !understood || matches!(self.gap, Some(Gap::Unmatched(_))) {
+        if !understood || matches!(self.gap, Some(Gap::Unmatched(_) | Gap::Cannot(_))) {
             return None;
         }
         let title = match clause.when() {
@@ -97,12 +99,16 @@ impl Answer {
     pub fn notice(&self) -> Notice {
         let (title, detail) = match &self.gap {
             Some(Gap::Unmatched(_)) => (
-                self.nothing().trim_end_matches('.').to_owned(),
+                self.nothing(),
                 "None of your mail, files, notes, tasks, photos or plans mention it.",
             ),
+            Some(Gap::Cannot(what)) => (
+                format!("AkashOS can't {what} yet"),
+                "It finds what you have and answers questions about it.",
+            ),
             _ => (
-                "I'm not sure what you're after".into(),
-                "Try a name, a subject or a day. I know your mail, files, notes, tasks, photos, numbers and calendar.",
+                "Not sure what you're after".into(),
+                "Try a name, a subject or a day. Your mail, files, notes, tasks, photos, numbers and calendar are all here.",
             ),
         };
         Notice {
@@ -206,16 +212,32 @@ impl Answer {
             return (CardKind::Metric, "strip");
         };
         let (days, _) = self.window(group, metric);
+        // "The last 90 days of revenue" is a stretch to look along, unless a sum is wanted.
+        let sums = [
+            Asks::HowMany,
+            Asks::HowMuch,
+            Asks::Total,
+            Asks::Average,
+            Asks::Goal,
+        ];
+        let shape = self.shape(&group.clause);
+        let along = days >= 14
+            && group.clause.when().is_some_and(|w| w.rolling)
+            && !sums.iter().any(|a| group.clause.asks(*a));
+        // Two numbers in one question are held against each other.
+        let together = items.len() > 1 && self.apart(&group.clause);
         // One day is a figure, not a line.
         let moving = days > 1
-            && (self.intent.shape.is_some()
+            && (along
+                || together
+                || shape.is_some()
                 || group.clause.asks(Asks::Trend)
                 || group.clause.asks(Asks::Why)
                 || self.extreme(group).is_some()
                 || self.intent.scope == Scope::Item);
         match (moving, items.len()) {
             (true, 1) => {
-                let bars = self.intent.shape == Some(Shape::Bars) || days <= 14;
+                let bars = shape == Some(Shape::Bars) || days <= 14;
                 (CardKind::Chart, if bars { "bars" } else { "line" })
             }
             (true, 2..=4) => (CardKind::Chart, "compare"),
@@ -223,6 +245,19 @@ impl Answer {
             (_, 1) => (CardKind::Metric, "stat"),
             _ => (CardKind::Metric, "strip"),
         }
+    }
+
+    /// How some numbers are to be drawn. Of several things asked for, each has its own way.
+    pub(crate) fn shape(&self, clause: &Clause) -> Option<Shape> {
+        if self.groups.len() > 1 && self.intent.shape != Some(Shape::Compare) {
+            return clause.shape;
+        }
+        self.intent.shape
+    }
+
+    fn apart(&self, clause: &Clause) -> bool {
+        let finder = Finder::new(&self.world, self.day, false);
+        clause.count != Count::One && finder.apart(clause).is_some()
     }
 
     // ---- Naming
@@ -368,7 +403,12 @@ impl Answer {
             Scope::Briefing => when.map_or("Today".into(), |w| {
                 capital(w.said.trim_start_matches("on "))
             }),
-            Scope::Related => self.request.clone(),
+            Scope::Related => match self.about.map(|i| &self.item(i).title) {
+                Some(title) if plain_text(title, MAX_TITLE - 16) => {
+                    format!("What goes with {title}")
+                }
+                _ => "What goes with it".into(),
+            },
             Scope::Overview => self
                 .groups
                 .first()
@@ -412,7 +452,7 @@ impl Answer {
             for (other, _) in self.world.linked(i) {
                 let title = &self.item(other).title;
                 if title.chars().count() <= 48 && next.len() < 2 {
-                    next.push(format!("Open {title}"));
+                    next.push(format!("Open “{title}”"));
                 }
             }
         }
@@ -456,14 +496,31 @@ impl Answer {
             ]
             .map(String::from),
         );
-        let mut seen: Vec<String> = vec![self.request.to_lowercase()];
-        next.retain(|ask| {
-            let key = ask.to_lowercase();
-            let new = !seen.contains(&key) && plain_text(ask, 120);
-            seen.push(key);
-            new
-        });
-        next.truncate(3);
-        next
+        // Only what leads somewhere new. "Which emails need a reply?" is no follow-up to
+        // "What needs a reply?"
+        let ids = |answer: &Self| -> BTreeSet<ItemId> {
+            answer.hits.iter().map(|hit| hit.item.id.clone()).collect()
+        };
+        let mut seen = vec![ids(self)];
+        let mut fresh = vec![];
+        for ask in next {
+            if fresh.len() == 3 {
+                break;
+            }
+            if fresh.contains(&ask) || !plain_text(&ask, 120) {
+                continue;
+            }
+            let found = Self::read(&self.world, &ask, self.day, None);
+            let shown = ids(&found);
+            // The same number over other days is something new.
+            let moved = found.intent.days != self.intent.days || found.intent.shape.is_some();
+            let numbers = found.groups.iter().all(|g| g.kind == ItemKind::Metric);
+            let new = !seen.contains(&shown) || numbers && moved && !shown.is_empty();
+            if new && !shown.is_empty() && found.gap.is_none() {
+                seen.push(shown);
+                fresh.push(ask);
+            }
+        }
+        fresh
     }
 }

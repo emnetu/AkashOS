@@ -98,7 +98,7 @@ impl Answer {
             && metric.rollup == Rollup::Sum;
         let days = if sought || everything {
             known
-        } else if metric.goal.is_some() && self.intent.shape.is_none() {
+        } else if metric.goal.is_some() && self.shape(&group.clause).is_none() {
             known.min(7)
         } else {
             known.min(30)
@@ -303,7 +303,8 @@ impl Answer {
         {
             return Said::new(story.clone(), measure);
         }
-        let comparing = clause.asks(Asks::Trend) || self.intent.shape == Some(Shape::Compare);
+        let comparing =
+            clause.asks(Asks::Trend) || self.shape(&group.clause) == Some(Shape::Compare);
         if comparing {
             match (&moved, &reading.change) {
                 (Some(moved), Ok(change)) => {
@@ -537,7 +538,7 @@ impl Answer {
             .collect();
         let same = capital(&list(&same));
         let frame = like.frame();
-        if self.intent.shape == Some(Shape::Compare) {
+        if self.shape(&group.clause) == Some(Shape::Compare) {
             Said::new(format!("{same}. {frame}"), format!("{values} {over}")).headed(same, frame)
         } else {
             let moves = format!("{same}. {frame}");

@@ -1,0 +1,262 @@
+/* A chart. The figure stands in the empty part of the sky, and `chart.rs` slides the
+   ground up under it as far as it goes. */
+
+.chart .told {
+  width: min(100%, 25rem);
+}
+.chart[data-form="goal"] .told {
+  width: min(100%, 33rem);
+}
+.plot {
+  position: relative;
+  height: 21rem;
+  margin-top: calc(var(--lift) * -1);
+  touch-action: pan-y;
+  cursor: default;
+}
+.plot:focus-visible,
+.range-air:focus-visible {
+  outline-offset: 0.5rem;
+}
+[data-form="goal"] .plot {
+  height: 14rem;
+}
+.chart:is([data-form="columns"], [data-form="goal"]) {
+  --grain: var(--ink-2);
+}
+[data-few="true"] .plot {
+  border-bottom: 1px solid var(--line);
+}
+[data-few="true"] .aim {
+  right: 0;
+}
+.scale li {
+  position: absolute;
+  inset: var(--y) 0 auto;
+}
+.scale i {
+  position: absolute;
+  left: calc(100% - 2.9rem);
+  width: 6px;
+  height: 1px;
+  background: var(--line);
+}
+[data-form="columns"] .scale li:first-child i {
+  left: 0;
+  width: calc(100% - 2.9rem);
+}
+.scale span {
+  position: absolute;
+  right: 0;
+  color: var(--ink-3);
+  translate: 0 -50%;
+}
+.peak,
+.days span,
+.days > b {
+  position: absolute;
+  left: var(--x);
+  white-space: nowrap;
+  translate: -50% 0;
+}
+.peak {
+  top: var(--y);
+  display: grid;
+  justify-items: center;
+  line-height: 1.2;
+  translate: -50% calc(-100% - 0.5rem);
+}
+.peak b {
+  font: 500 1.25rem / 1.1 var(--voice);
+  font-variant-numeric: lining-nums;
+  color: var(--ink);
+}
+.plot[data-at="true"] .peak {
+  opacity: 0;
+}
+.aim {
+  position: absolute;
+  inset: var(--y) 2.9rem auto 0;
+  color: var(--ink);
+}
+.aim i {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1.5px;
+  background: var(--ink);
+}
+.aim span {
+  position: absolute;
+  right: 0;
+  bottom: 0.3rem;
+}
+.days {
+  position: relative;
+  height: 1.4em;
+  margin-top: 1.2rem;
+}
+[data-few="true"] .days {
+  height: 2.8em;
+  margin-top: 0.7rem;
+}
+[data-few="true"] .days span {
+  display: grid;
+  justify-items: center;
+}
+.each {
+  margin-top: var(--s3);
+}
+
+/* Where somebody points. */
+.here,
+.range-here {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(var(--x), var(--y));
+  transition: transform 90ms var(--settle);
+}
+[data-at="true"] > :is(.here, .range-here) {
+  opacity: 1;
+}
+.here {
+  width: 1px;
+  height: var(--deep);
+  background: var(--ink-3);
+}
+.here i,
+.range-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px;
+  border-radius: 50%;
+  background: var(--hue);
+}
+:is([data-form="columns"], [data-form="goal"]) .here {
+  background: transparent;
+}
+:is([data-form="columns"], [data-form="goal"]) .here i {
+  margin-top: -14px;
+}
+
+/* Several, one behind the other. */
+.range-body {
+  position: relative;
+}
+.range-row {
+  position: relative;
+  height: var(--row);
+}
+.range[data-form="strip"] {
+  --row: 5.4rem;
+  --words: 12.5rem;
+  --after: 6rem;
+}
+.range[data-form="compare"] {
+  --row: 7.2rem;
+  --words: 12.5rem;
+  --after: 0rem;
+}
+.range-open {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.range-name {
+  font: 500 var(--t-read) / 1.2 var(--voice);
+  color: var(--ink-2);
+}
+.range-open:hover .range-name {
+  text-decoration: underline var(--line);
+  text-underline-offset: 0.3em;
+}
+.range-open .figure {
+  font-size: 2.375rem;
+}
+[data-form="strip"] .range-open::after {
+  content: "";
+  position: absolute;
+  inset: -3rem calc(var(--words) * -4) 0 0;
+}
+.range-change {
+  position: absolute;
+  right: 0;
+  bottom: 0.1rem;
+  text-align: right;
+  color: var(--ink);
+}
+[data-form="compare"] .range-change {
+  right: auto;
+  left: 0;
+  bottom: -1.35rem;
+}
+/* That was about all the days, and this is about one. */
+.range:has(.range-air[data-at="true"]) .range-change {
+  opacity: 0;
+}
+.range-air {
+  position: absolute;
+  inset: 0 var(--after) 0 var(--words);
+}
+.range-here {
+  bottom: 0;
+  width: 1px;
+  background: var(--ink-3);
+  transform: translateX(var(--x));
+}
+.range-dot {
+  transform: translateY(var(--y));
+}
+.range-dot[data-there="false"] {
+  opacity: 0;
+}
+.range .ends {
+  margin: 0 var(--after) 0 var(--words);
+}
+.range .days {
+  margin-left: var(--words);
+}
+.days b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.days[data-at="true"] span {
+  opacity: 0;
+}
+.range-fairly {
+  margin-top: var(--s4);
+}
+@container (max-width: 34rem) {
+  .range[data-form="strip"] {
+    --row: 9rem;
+    --words: 0rem;
+    --after: 0rem;
+  }
+  .range[data-form="compare"] {
+    --row: 11.5rem;
+    --words: 0rem;
+  }
+  .range-open {
+    top: 0;
+    bottom: auto;
+  }
+  [data-form] .range-change {
+    right: 0;
+    left: auto;
+    top: 1.9rem;
+    bottom: auto;
+  }
+}
+
+/* Pinned, it is printed on graph paper. */
+[data-pinned="true"] .scale li i {
+  left: var(--from, 0px);
+  width: calc(100% - 2.9rem - var(--from, 0px));
+}

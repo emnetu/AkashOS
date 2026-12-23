@@ -41,14 +41,16 @@ fn typed(world: &Arc<World>, request: &str) -> Vec<(usize, String)> {
 
 #[test]
 fn the_same_words_get_the_same_answer_every_time() {
-    let world = world(TODAY);
+    let fs = planted(TODAY);
     let answer = || {
+        // Indexed again each time, as nothing in the order of an index may show.
+        let world = World::load(&fs, None).unwrap();
         let glance = Answer::glance(&world, "How many people", TODAY, None, 0);
         let ids: Vec<_> = glance.hits.into_iter().map(|hit| hit.item.id).collect();
         (glance.headline, ids)
     };
     let first = answer();
-    for _ in 0..60 {
+    for _ in 0..20 {
         assert_eq!(answer(), first);
     }
 }
@@ -72,6 +74,27 @@ fn a_finished_request_reads_the_same_in_the_launcher_and_on_the_wall() {
         }
     }
     assert!(apart.is_empty(), "{apart:#?}");
+}
+
+/// "What", "what needs": the answer to half a question is never that there is nothing.
+#[test]
+fn an_unfinished_request_does_not_claim_there_is_nothing() {
+    let world = world(TODAY);
+    let mut claims = vec![];
+    for case in all().iter().step_by(7) {
+        let [request] = case.turns.as_slice() else {
+            continue;
+        };
+        if Answer::read(&world, request, TODAY, None).hits.is_empty() {
+            continue;
+        }
+        for (_, headline) in typed(&world, request) {
+            if headline.starts_with("Nothing about") || headline.starts_with("Nothing from") {
+                claims.push(format!("{request}: {headline}"));
+            }
+        }
+    }
+    assert!(claims.is_empty(), "{claims:#?}");
 }
 
 /// `cargo test -p akash-agent typing -- --ignored --nocapture`
@@ -111,15 +134,54 @@ fn typing() {
     );
 }
 
-/// `cargo test --release -p akash-agent keystrokes -- --ignored --nocapture`
+/// The sample world, and copies of it from other years until there are `n` items.
+fn crowded(n: usize) -> Arc<akash_fs::AkashFs> {
+    const YEAR: i64 = 365 * 86_400_000;
+    let fs = planted(TODAY);
+    let items = world(TODAY).items.clone();
+    let mut copies = vec![];
+    for (i, item) in items.iter().cycle().enumerate().take(n - items.len()) {
+        let round = (i / items.len() + 1) as i64;
+        let mut copy = item.clone();
+        copy.id = format!("{}-{round}", item.id).as_str().into();
+        copy.title = format!("{} {round}", item.title);
+        copy.created_ms -= round * YEAR / 12;
+        copy.updated_ms -= round * YEAR / 12;
+        copy.links.clear();
+        match &mut copy.body {
+            akash_proto::ItemBody::Email(m) => m.sent_ms -= round * YEAR / 12,
+            akash_proto::ItemBody::Todo(t) => t.done = true,
+            akash_proto::ItemBody::Event(e) => {
+                e.start_ms -= round * YEAR / 12;
+                e.end_ms -= round * YEAR / 12;
+            }
+            _ => {}
+        }
+        copies.push(copy);
+    }
+    fs.put_all(copies).unwrap();
+    fs
+}
+
+/// `cargo test --release -p akash-agent keystrokes -- --ignored --nocapture`, with
+/// `AKASH_ITEMS=5000` for a store of that size.
 #[test]
 #[ignore = "measures the time for each keystroke, so it needs a release build"]
 fn keystrokes() {
-    let fs = planted(TODAY);
+    let n = std::env::var("AKASH_ITEMS").map_or(0, |n| n.parse().unwrap());
+    let fs = if n > 100 { crowded(n) } else { planted(TODAY) };
+    let start = Instant::now();
+    let loaded = World::load(&fs, None).unwrap();
+    println!(
+        "{} items indexed in {:.1} ms",
+        loaded.items.len(),
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     let kernel = Arc::new(akash_kernel::MemoryKernel::new(TODAY.now).unwrap());
     let agent = Agent::new(fs, kernel).unwrap();
     let mut times = vec![];
-    for case in all().iter().step_by(4) {
+    let mut slowest: Vec<(f64, String)> = vec![];
+    for case in all().iter().step_by(if n > 100 { 40 } else { 4 }) {
         let request = &case.turns[0];
         for (at, c) in request.char_indices() {
             let query = request[..at + c.len_utf8()].to_owned();
@@ -130,8 +192,14 @@ fn keystrokes() {
             };
             let start = Instant::now();
             agent.glance(&ask).unwrap();
-            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            let took = start.elapsed().as_secs_f64() * 1000.0;
+            times.push(took);
+            slowest.push((took, ask.query));
         }
+    }
+    slowest.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (took, query) in slowest.iter().take(12) {
+        println!("  {took:.1} ms  {query}");
     }
     times.sort_by(f64::total_cmp);
     let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];

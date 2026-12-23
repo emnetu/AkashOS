@@ -2,13 +2,14 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use akash_fs::{AkashFs, Query};
 use akash_proto::{Hit, Item, ItemBody, ItemId, ItemKind, Person, Relation, Unit};
 
 use crate::intent::{
+    Clause, Need, Part,
     lexicon::{Sense, lexicon},
     words::{Gap, Word, kin, read, slip, slipping, stem},
 };
@@ -26,6 +27,14 @@ pub(crate) struct World {
     written: HashMap<String, f32>,
     /// How often a word keeps its capital inside a sentence, and how often it is there.
     capitals: HashMap<String, (usize, usize)>,
+    /// How many items say two words side by side.
+    beside: HashMap<(String, String), usize>,
+    /// The known words by their first four letters, since kin share at least those.
+    begin: HashMap<String, Vec<String>>,
+    /// What words already asked about turned out to echo.
+    echoed: Mutex<HashMap<String, Vec<(String, f32)>>>,
+    /// The photos in each album.
+    pub albums: HashMap<String, Vec<usize>>,
 }
 
 pub(crate) struct Somebody {
@@ -49,6 +58,8 @@ struct Entry {
     /// Who sent it, wrote it or takes part, and who else is on it.
     by: Vec<usize>,
     with: Vec<usize>,
+    /// Words it says side by side, by stem.
+    pairs: HashSet<(String, String)>,
 }
 
 /// How a request ties someone to a thing.
@@ -66,6 +77,8 @@ const TAG: f32 = 0.8;
 const GIST: f32 = 0.75;
 const PART: f32 = 0.6;
 const BODY: f32 = 0.5;
+/// What an event is called says more about it than the note under it.
+const DETAIL: f32 = 0.42;
 
 const LITTLE: &[&str] = &[
     "a", "an", "the", "of", "to", "in", "on", "at", "for", "and", "or", "with", "by", "from", "is",
@@ -107,6 +120,10 @@ impl World {
             known: HashMap::new(),
             written: HashMap::new(),
             capitals: HashMap::new(),
+            beside: HashMap::new(),
+            begin: HashMap::new(),
+            echoed: Mutex::default(),
+            albums: HashMap::new(),
             items: vec![],
         };
         for item in &items {
@@ -116,7 +133,20 @@ impl World {
                 *used += 1;
                 *best = best.max(*weight);
             }
+            for pair in &entry.pairs {
+                *world.beside.entry(pair.clone()).or_default() += 1;
+            }
             world.entries.push(entry);
+        }
+        for word in world.known.keys() {
+            let start: String = word.chars().take(4).collect();
+            world.begin.entry(start).or_default().push(word.clone());
+        }
+        for (i, item) in items.iter().enumerate() {
+            if let ItemBody::Media(m) = &item.body {
+                let album = m.album.clone().unwrap_or_default();
+                world.albums.entry(album).or_default().push(i);
+            }
         }
         world.places = items
             .iter()
@@ -208,13 +238,18 @@ impl World {
                 for person in &e.people {
                     self.role(&mut entry, person);
                 }
-                self.add(&mut entry, &read(e.detail.as_deref().unwrap_or("")), BODY);
+                self.add(&mut entry, &read(e.detail.as_deref().unwrap_or("")), DETAIL);
             }
         }
         entry
     }
 
     fn add(&mut self, entry: &mut Entry, words: &[Word], weight: f32) {
+        let close = words.windows(2).filter(|w| w[1].gap == Gap::Space);
+        let telling = close.filter(|w| !little(&w[0].text) && !little(&w[1].text));
+        entry
+            .pairs
+            .extend(telling.map(|w| (w[0].stem.clone(), w[1].stem.clone())));
         let mut here = HashSet::new();
         for word in words.iter().filter(|w| !little(&w.text)) {
             if here.insert(word.stem.as_str()) {
@@ -320,6 +355,72 @@ impl World {
         first.filter(|_| found.next().is_none())
     }
 
+    /// How many of these pairs an item says that hardly anything else does. Together they
+    /// are as good as a quotation: "window seat", "make one".
+    pub fn quotes(&self, item: usize, pairs: &[(String, String)]) -> usize {
+        const RARE: usize = 3;
+        let rare = |pair: &&(String, String)| self.beside.get(*pair).is_some_and(|n| *n <= RARE);
+        let mine = &self.entries[item].pairs;
+        pairs
+            .iter()
+            .filter(rare)
+            .filter(|p| mine.contains(*p))
+            .count()
+    }
+
+    /// "Who runs the hall" is about a person, if somebody's role has the hall in it.
+    pub fn name_the_role(&self, clause: &mut Clause) {
+        const RUNS: &[&str] = &[
+            "take",
+            "shoot",
+            "run",
+            "manag",
+            "handl",
+            "lead",
+            "organis",
+            "organiz",
+            "own",
+            "charg",
+            "responsibl",
+            "edit",
+            "invest",
+            "photograph",
+            "engineer",
+            "work",
+        ];
+        let topic = |p: &&Part| matches!(p.need, Need::Topic | Need::Kind(_)) && !p.not;
+        let runs = |p: &Part| RUNS.contains(&stem(&p.said).as_str());
+        if !clause.parts.iter().filter(topic).any(runs) {
+            return;
+        }
+        let known = |role: &[Word]| {
+            let says = |p: &&Part| {
+                let sure = |w: &Word| p.echoes.iter().any(|(e, s)| *s > 0.5 && *e == w.stem);
+                role.iter().any(sure) || role.iter().any(|w| kin(&w.stem, &stem(&p.said)) > 0.0)
+            };
+            let heavy = clause.parts.iter().filter(topic).filter(|p| p.gain > 0.2);
+            heavy.filter(says).count()
+        };
+        let roles = self.people.iter().enumerate().filter(|(_, p)| p.human);
+        let roles = roles.map(|(i, p)| (i, read(p.person.role.as_deref().unwrap_or_default())));
+        let mut fits: Vec<(usize, usize)> = roles.map(|(i, role)| (known(&role), i)).collect();
+        fits.sort_by_key(|(known, _)| std::cmp::Reverse(*known));
+        if let [(most, who), rest @ ..] = fits.as_slice()
+            && *most > 0
+            && rest.first().is_none_or(|(next, _)| next < most)
+        {
+            clause
+                .parts
+                .retain(|p| !matches!(p.need, Need::Topic | Need::Kind(_)));
+            clause.parts.push(Part {
+                need: Need::Who(*who, Tie::Any),
+                gain: 1.2,
+                cost: 1.2,
+                ..Part::kind(ItemKind::Email)
+            });
+        }
+    }
+
     /// The event these words name, the nearest one coming up if there are several.
     pub fn event(&self, words: &[Word], now: i64) -> Option<usize> {
         let echoes: Vec<_> = words.iter().map(|w| self.echoes(&w.stem)).collect();
@@ -344,6 +445,19 @@ impl World {
         self.known.get(stem).is_some_and(|(_, best)| *best >= GIST)
     }
 
+    /// Whether the title of one item has any of these stems.
+    pub fn title_says(&self, item: usize, stems: &[String]) -> bool {
+        let title = self.entries[item].names.first();
+        title.is_some_and(|title| stems.iter().any(|stem| title.contains(stem)))
+    }
+
+    /// Whether something has one of these words in its title.
+    pub fn titles(&self, echoes: &[(String, f32)]) -> bool {
+        let sure = |word: &String| echoes.iter().any(|(e, sure)| *sure > 0.7 && e == word);
+        let mut titles = self.entries.iter().filter_map(|e| e.names.first());
+        titles.any(|title| title.iter().any(sure))
+    }
+
     /// Whether something is called or tagged this.
     pub fn labelled(&self, stem: &str) -> bool {
         self.known.get(stem).is_some_and(|(_, best)| *best >= TAG)
@@ -358,9 +472,20 @@ impl World {
 
     /// Words in the person's things that `word` could mean, and how surely.
     pub fn echoes(&self, word: &str) -> Vec<(String, f32)> {
+        let known = || self.echoed.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(echoes) = known().get(word) {
+            return echoes.clone();
+        }
+        let echoes = self.listen(word);
+        known().insert(word.to_owned(), echoes.clone());
+        echoes
+    }
+
+    fn listen(&self, word: &str) -> Vec<(String, f32)> {
         let mut found: HashMap<&str, f32> = HashMap::new();
         let mut near = |target: &str, sure: f32| {
-            for known in self.known.keys() {
+            let start: String = target.chars().take(4).collect();
+            for known in self.begin.get(&start).into_iter().flatten() {
                 let close = kin(target, known) * sure;
                 if close > 0.0 {
                     let best = found.entry(known).or_default();
@@ -370,7 +495,7 @@ impl World {
         };
         near(word, 1.0);
         // The word itself comes first. Others like it step in when it is not there.
-        let likeness = if self.knows(word) { 0.5 } else { 0.75 };
+        let likeness = if self.knows(word) { 0.56 } else { 0.75 };
         for other in lexicon().alike(word) {
             near(other, likeness);
         }

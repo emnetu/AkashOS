@@ -21,6 +21,8 @@ use crate::intent::{
 };
 
 type Near = HashMap<usize, f32>;
+/// Items, and what is not quite right about them, or why there are none.
+type Picked = Result<(Vec<usize>, Option<Gap>), Gap>;
 
 pub(crate) struct Finder<'a> {
     pub world: &'a World,
@@ -120,7 +122,7 @@ impl Finder<'_> {
 
     /// `None` when an item of this kind has no such state.
     fn holds(&self, state: State, item: &Item) -> Option<bool> {
-        let late = |ms: i64| self.day.distance(ms) < 0;
+        let late = |ms: i64| ms < self.day.now;
         Some(match (state, &item.body) {
             (State::Reply, ItemBody::Email(m)) => m.needs_reply,
             (State::Unread, ItemBody::Email(m)) => m.unread,
@@ -229,7 +231,52 @@ impl Finder<'_> {
     }
 
     /// The items for one clause, best first, and what is not quite right about them.
-    pub fn pick(&self, clause: &Clause, intent: &Intent) -> Result<(Vec<usize>, Option<Gap>), Gap> {
+    pub fn pick(&self, clause: &Clause, intent: &Intent) -> Picked {
+        let found = self.pick_as(clause, intent);
+        // "How many lamps are finished" is not about finished tasks. When a state finds
+        // nothing, it may have been a word like any other.
+        if found.is_err()
+            && let Some(plain) = clause.stateless()
+        {
+            let second = self.pick_as(&plain, intent);
+            if matches!(second, Ok((_, None))) {
+                return second;
+            }
+        }
+        found
+    }
+
+    /// Two numbers in one question: "do more visits mean more preorders". `None` when one
+    /// number goes by all of that.
+    pub fn apart(&self, clause: &Clause) -> Option<Vec<usize>> {
+        let said: HashSet<String> = clause.stems().collect();
+        let topics: Vec<&Part> = clause.topics().collect();
+        let numbers = || {
+            self.all()
+                .filter(|&i| self.item(i).kind() == ItemKind::Metric)
+        };
+        let counts = |i: usize| topics.iter().any(|p| self.world.counts(i, &p.echoes));
+        if clause.kinds().any(|k| k != ItemKind::Metric)
+            || numbers().any(|i| self.world.named(i, &said) > 0.99 && counts(i))
+        {
+            return None;
+        }
+        let mut found = vec![];
+        for part in topics {
+            let exact: Vec<(String, f32)> = (part.echoes.iter())
+                .filter(|(_, sure)| *sure > 0.75)
+                .cloned()
+                .collect();
+            if let Some(i) = numbers().find(|&i| self.world.counts(i, &exact))
+                && !found.contains(&i)
+            {
+                found.push(i);
+            }
+        }
+        (found.len() > 1).then_some(found)
+    }
+
+    fn pick_as(&self, clause: &Clause, intent: &Intent) -> Picked {
         let mut clause = clause.clone();
         self.lean(&mut clause, intent);
         self.relax(&mut clause);
@@ -251,7 +298,7 @@ impl Finder<'_> {
             return Err(missing());
         }
         // "Order me a pizza" is not about orders, nor "play some music" about a mention of it.
-        if intent.command {
+        if intent.command.is_some() {
             let about = |p: &&Part| {
                 p.echoes
                     .iter()
@@ -304,11 +351,7 @@ impl Finder<'_> {
     }
 
     /// Nothing fits. If only the time is in the way, says when there was something.
-    fn another_time(
-        &self,
-        clause: &Clause,
-        intent: &Intent,
-    ) -> Result<(Vec<usize>, Option<Gap>), Gap> {
+    fn another_time(&self, clause: &Clause, intent: &Intent) -> Picked {
         // A passing mention of the weather is no answer to "weather tomorrow".
         let titled = clause.topics().all(|p| {
             let sure = |(word, sure): &(String, f32)| *sure > 0.75 && self.world.labelled(word);
@@ -423,7 +466,7 @@ impl Finder<'_> {
         let fits = self.all().filter_map(|i| self.fit(clause, i, &none));
         let mut fits = self.closest(clause, fits.collect());
         let timed = clause.when().is_some() || clause.states().any(|s| s == State::Done);
-        if !timed {
+        if !timed || clause.asks(Asks::Free) {
             fits.retain(|f| !self.stale(f.item));
         }
         self.leaning(clause, fits, 0.0)
@@ -439,6 +482,8 @@ impl Finder<'_> {
             .map(|(word, _)| word.clone())
             .collect();
         let quantity = self.quantity(clause, intent);
+        let mut pairs = intent.pairs.clone();
+        pairs.retain(|(a, b)| said.contains(a) && said.contains(b));
         let gains: Vec<f32> = clause.topics().map(|p| p.gain).collect();
         let fits = self.all().filter_map(|i| {
             let mut fit = self.fit(clause, i, &said)?;
@@ -452,12 +497,18 @@ impl Finder<'_> {
                 fit.topic += (STANDS_IN * meant - sure).max(0.0) * gain;
             }
             fit.edge += 0.15 * meant;
-            fit.gives = quantity.as_ref().map_or(0.0, |q| q.given_by(self.item(i)));
-            fit.topic += fit.gives;
+            fit.topic += 0.25 * self.world.quotes(i, &pairs).min(2) as f32;
             Some(fit)
         });
         let mut fits = self.closest(clause, fits.collect());
         // How long or how much is answered by whatever says so.
+        let top = most(&fits);
+        if let Some(quantity) = &quantity {
+            for fit in fits.iter_mut().filter(|f| f.topic >= 0.4 * top) {
+                fit.gives = quantity.given_by(self.item(fit.item));
+                fit.topic += fit.gives;
+            }
+        }
         let top = most(&fits);
         let given = |f: &Fit| f.gives > 0.5 && f.topic >= 0.8 * top;
         if fits.iter().any(given) {
@@ -522,7 +573,11 @@ impl Finder<'_> {
             fits.retain(|f| !mail(f));
         }
         let kind = self.item(best.item).kind();
-        if clause.count == Count::One && fits.iter().any(|f| self.item(f.item).kind() == kind) {
+        let timely = matches!(clause.order, Some(Order::Newest | Order::Oldest));
+        if clause.count == Count::One
+            && !timely
+            && fits.iter().any(|f| self.item(f.item).kind() == kind)
+        {
             fits.retain(|f| self.item(f.item).kind() == kind);
         }
         // How something is going shows in what is still to do, who is waiting and what it all
@@ -552,7 +607,15 @@ impl Finder<'_> {
             return None;
         }
         if clause.asks(Asks::HowMany) {
-            return intent.counted.clone().map(Quantity::Of);
+            // "How many guests said yes" may be written down as "96 yes".
+            let mut of = intent.counted.clone()?;
+            let said = clause
+                .parts
+                .iter()
+                .filter(|p| p.need == Need::Topic && !p.not);
+            let said = said.filter(|p| !matches!(p.said.as_str(), "how" | "many" | "one"));
+            of.extend(said.flat_map(|p| p.echoes.iter().filter(|(_, s)| *s > 0.9).cloned()));
+            return Some(Quantity::Of(of));
         }
         if clause.asks(Asks::HowMuch) {
             return Some(Quantity::Money);
@@ -657,14 +720,17 @@ impl Finder<'_> {
         let moment = [Asks::When, Asks::Until, Asks::HowLong];
         let factual = [Asks::Who, Asks::Where, Asks::HowBig, Asks::HowMuch];
         let asks = |any: &[Asks]| any.iter().any(|a| clause.asks(*a));
+        let given = fits.iter().any(|f| f.gives > 0.5) && clause.asks(Asks::HowMany);
         let single = clause.count == Count::One
+            || clause.count == Count::Unsaid && given
             || clause.count == Count::Unsaid
                 && (asks(&moment) && (subject || clause.who().is_some())
                     || asks(&factual) && subject);
         let total = |f: &Fit| f.topic + f.edge;
         // When only one can win, a better match beats a more pressing one.
+        let timely = matches!(clause.order, Some(Order::Newest | Order::Oldest)) && single;
         fits.sort_by(|a, b| {
-            if subject && single && (total(a) - total(b)).abs() > 0.12 {
+            if subject && single && !timely && (total(a) - total(b)).abs() > 0.12 {
                 return total(b).total_cmp(&total(a));
             }
             let key = |f: &Fit| self.order(clause.order, f.item);
@@ -680,9 +746,19 @@ impl Finder<'_> {
             }
         }
         let mut items: Vec<usize> = fits.iter().map(|f| f.item).collect();
-        items.sort_by_key(|&i| kinds.iter().position(|k| *k == self.item(i).kind()));
+        // "The latest on the hinges" is whatever came last, a letter or a note.
+        if !timely || clause.kinds().next().is_some() {
+            items.sort_by_key(|&i| kinds.iter().position(|k| *k == self.item(i).kind()));
+        }
         if let Some(n) = clause.nth {
             return items.get(n).map(|&i| vec![i]).unwrap_or_default();
+        }
+        if clause.definite {
+            let mut events = 0;
+            items.retain(|&i| {
+                events += usize::from(self.item(i).kind() == ItemKind::Event);
+                self.item(i).kind() != ItemKind::Event || events < 2
+            });
         }
         let narrow = subject || clause.who().is_some() || clause.order.is_some();
         match clause.count {
@@ -717,15 +793,16 @@ impl Finder<'_> {
         if items.iter().any(|&i| self.album(i).is_none()) {
             return;
         }
-        let of = |name: &str| {
-            let all = self.all().filter(|&i| self.album(i) == Some(name));
-            all.collect::<Vec<_>>()
-        };
+        let found: HashSet<usize> = items.iter().copied().collect();
         let mut whole: Vec<usize> = vec![];
+        let mut seen: HashSet<&str> = HashSet::new();
         for &i in items.iter() {
-            let all = of(self.album(i).unwrap_or_default());
-            let found = all.iter().filter(|i| items.contains(i)).count();
-            if 2 * found >= all.len() && !whole.contains(&i) {
+            let album = self.album(i).unwrap_or_default();
+            if !seen.insert(album) {
+                continue;
+            }
+            let all = &self.world.albums[album];
+            if 2 * all.iter().filter(|i| found.contains(i)).count() >= all.len() {
                 whole.extend(all);
             }
         }
@@ -763,15 +840,15 @@ impl Finder<'_> {
             ItemBody::Event(_) => (i64::from(self.stale(i)), at, 0),
             // An album stays together, in the order it was taken.
             ItemBody::Media(m) => {
-                let others = self
+                let album = self
                     .world
-                    .items
-                    .iter()
-                    .filter_map(|other| match &other.body {
-                        ItemBody::Media(o) if o.album == m.album => Some(other.updated_ms),
-                        _ => None,
-                    });
-                (-others.max().unwrap_or(at), at, i as i64)
+                    .albums
+                    .get(m.album.as_deref().unwrap_or_default());
+                let taken = album
+                    .into_iter()
+                    .flatten()
+                    .map(|&i| self.item(i).updated_ms);
+                (-taken.max().unwrap_or(at), at, i as i64)
             }
             ItemBody::Metric(_) => (i as i64, 0, 0),
             _ => (-at, 0, 0),

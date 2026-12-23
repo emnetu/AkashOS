@@ -31,9 +31,15 @@ PasswordAuthentication no
 AllowTcpForwarding yes
 END
 
-# The disk is made small and grows to its full size at the first start.
-printf '#!/bin/sh\nresize2fs /dev/vda\n' >"$root/etc/local.d/grow.start"
-chmod +x "$root/etc/local.d/grow.start"
+# The disk is made small and grows to its full size at the first start. Part of it stands
+# in for memory when two large crates compile at once.
+cat >"$root/etc/local.d/disk.start" <<'END'
+#!/bin/sh
+resize2fs /dev/vda
+[ -f /swap ] || { fallocate -l 4G /swap && chmod 600 /swap && mkswap /swap; }
+swapon /swap
+END
+chmod +x "$root/etc/local.d/disk.start"
 
 start() {
   level=$1

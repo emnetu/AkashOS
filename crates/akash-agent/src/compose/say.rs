@@ -6,7 +6,9 @@
 use akash_cards::plain_text;
 use akash_proto::{Event, Item, ItemBody, ItemKind};
 
-use super::text::{away, count, join, list, number, short, stopped, uncapital, unstopped, verb};
+use super::text::{
+    away, count, join, list, number, quoted, short, stopped, uncapital, unstopped, verb,
+};
 use crate::{
     gather::{Answer, Gap, Group, Selection, world::Tie},
     intent::{Asks, Clause, Intent, Scope, State},
@@ -89,32 +91,86 @@ impl Answer {
             return Said::new(self.nothing(), None);
         }
         let mut said = match self.intent.scope {
+            Scope::Related => self.company(),
             Scope::Briefing | Scope::Missed => self.briefing(),
-            Scope::Overview | Scope::Related => self.overview(),
+            Scope::Overview => self.overview(),
             _ if self.groups.len() == 1 => self.group(&self.groups[0]),
             _ => self.mixed(),
         };
-        let caveat = match &self.gap {
+        match &self.gap {
+            // What was understood comes first, then what was not.
             Some(Gap::Unmatched(words)) => {
                 let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
-                Some(format!(
-                    "Nothing here mentions {}, but this may help",
-                    list(&words)
-                ))
+                said = said.framed(&format!("Nothing here mentions {}", list(&words)));
             }
             Some(Gap::OtherTime) => {
                 let when = self.intent.clauses.first().and_then(Clause::when);
-                when.map(|w| format!("Nothing {}. This is the closest", w.said))
+                if let Some(when) = when {
+                    let caveat = format!("Nothing {}. This is the closest", when.said);
+                    let point = std::mem::take(&mut said.headline);
+                    said.headline = short(&caveat);
+                    said.detail = Some(stopped(&point));
+                    said.lines.insert(0, stopped(&caveat));
+                }
             }
-            _ => None,
-        };
-        if let Some(caveat) = caveat {
-            let point = std::mem::take(&mut said.headline);
-            said.headline = short(&caveat);
-            said.detail = Some(stopped(&point));
-            said.lines.insert(0, stopped(&caveat));
+            Some(Gap::Cannot(what)) => {
+                let point = said.lines.first().cloned().unwrap_or_default();
+                said = Said::new(format!("AkashOS can't {what} yet"), point);
+            }
+            _ => {}
         }
         said
+    }
+
+    /// What goes with something, each by its name.
+    fn company(&self) -> Said {
+        let names: Vec<String> = self
+            .shown()
+            .take(4)
+            .map(|i| {
+                let item = self.item(i);
+                let title = quoted(&item.title);
+                match &item.body {
+                    ItemBody::Email(m) => format!("{title} from {}", self.called(&m.from.name)),
+                    ItemBody::Event(e) => {
+                        format!("{} {}", unstopped(&item.title), self.moment(e.start_ms))
+                    }
+                    ItemBody::Todo(t) if self.late(t) => format!("{title}, which is late"),
+                    _ => title,
+                }
+            })
+            .collect();
+        Said::new(join(&names), None)
+    }
+
+    /// The words nothing was found for, if they leave no room for an answer: whatever is
+    /// added to "mail from Marcus", there is none.
+    pub(super) fn ruled_out(&self) -> bool {
+        match &self.gap {
+            Some(Gap::Unmatched(missing)) => {
+                let asked: Vec<String> = self
+                    .request
+                    .split(|c: char| !c.is_alphanumeric())
+                    .map(str::to_lowercase)
+                    .filter(|w| !matches!(w.as_str(), "" | "the" | "a" | "my" | "our"))
+                    .collect();
+                let bound = |at: usize| {
+                    let before = at.checked_sub(1).map(|b| asked[b].as_str());
+                    matches!(before, Some("from" | "by" | "about" | "called" | "named"))
+                };
+                (0..asked.len()).any(|at| bound(at) && missing.contains(&asked[at]))
+            }
+            _ => self.plan().is_some(),
+        }
+    }
+
+    /// The words nothing was found for.
+    pub(super) fn missing(&self) -> Option<String> {
+        let Some(Gap::Unmatched(words)) = &self.gap else {
+            return None;
+        };
+        let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
+        Some(list(&words))
     }
 
     /// The same person and day with nothing asked, for plain statements.
@@ -128,6 +184,7 @@ impl Answer {
             },
             groups: vec![],
             gap: None,
+            about: None,
             world: self.world.clone(),
         }
     }
@@ -381,7 +438,15 @@ impl Answer {
         }
         if clause.asks(Asks::Free) {
             let free = if self.intent.busy { "No" } else { "Yes" };
-            return format!("{free}, nothing on your calendar{when}");
+            let today = clause
+                .when()
+                .is_some_and(|w| w.back.1 == 0 && w.ahead.1 == 0);
+            let more = if today && self.day.minute(self.day.now) > 12 * 60 {
+                "nothing more"
+            } else {
+                "nothing"
+            };
+            return format!("{free}, {more} on your calendar{when}");
         }
         let who = clause.who().map(|w| {
             let name = self.called(&self.world.people[w].person.name);

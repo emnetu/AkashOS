@@ -141,8 +141,10 @@ pub(crate) struct When {
     pub vague: bool,
     /// Measured from one of the person's own events.
     pub beside: bool,
-    /// "The week before": before whatever was just asked about.
-    pub earlier: bool,
+    /// "The week before", "the day after": counted from whatever was just asked about.
+    pub shift: i8,
+    /// "The last 30 days" rather than "this month": a stretch to look along.
+    pub rolling: bool,
 }
 
 impl When {
@@ -161,8 +163,21 @@ impl When {
             said: said.into(),
             vague: false,
             beside: false,
-            earlier: false,
+            shift: 0,
+            rolling: false,
         }
+    }
+
+    /// As many days as `next` has, right after these.
+    pub fn followed_by(&self, next: &Self, day: Day) -> Self {
+        let from = self.ahead.1 + 1;
+        let to = from + (next.ahead.1 - next.ahead.0);
+        let said = if from == to {
+            day.name(from)
+        } else {
+            format!("from {}", day.dates(from, to))
+        };
+        Self::new((from, to), (from, to), said)
     }
 
     /// The same number of days just before some others: "and the week before?"
@@ -224,7 +239,10 @@ impl When {
         } else {
             format!("in the last {n} days")
         };
-        Self::new((1 - n, 0), (1 - n, 0), said)
+        Self {
+            rolling: n > 1,
+            ..Self::new((1 - n, 0), (1 - n, 0), said)
+        }
     }
 
     fn next(n: i64) -> Self {
@@ -376,6 +394,7 @@ pub(crate) fn find(words: &[Word], day: Day) -> Vec<(Range<usize>, When)> {
 pub(crate) fn could_name(text: &str) -> bool {
     weekday(text).is_some()
         || month(text).is_some()
+        || clock(text).is_some()
         || matches!(
             text,
             "weekend" | "morning" | "afternoon" | "evening" | "night" | "noon"
@@ -474,6 +493,12 @@ impl Reader<'_> {
             {
                 None
             }
+            // "Have to be at tomorrow" is not "at tomorrow".
+            "at" if clock(self.at(i + 1)).is_none()
+                && !matches!(self.at(i + 1), "the" | "noon" | "midday" | "night") =>
+            {
+                None
+            }
             "on" | "at" | "in" | "during" | "over" | "for" | "of" | "throughout" => point(i + 1),
             _ => point(i),
         }
@@ -555,12 +580,22 @@ impl Reader<'_> {
             ("day", "before") if self.at(i + 2) == "yesterday" => {
                 return parted(i + 3, When::day(-2, day));
             }
+            // "And the day after?" is counted from the day on show.
+            ("day" | "week", "after") if !matches!(self.at(i + 2), "tomorrow" | "next") => {
+                let mut when = if word == "day" {
+                    When::day(1, day)
+                } else {
+                    self.period(1, word)?
+                };
+                when.shift = 1;
+                return Some((i + 2, when));
+            }
             // "The week before last", and "the week before" what is on show.
             ("week" | "month", "before" | "prior") => {
                 let last = self.at(i + 2) == "last";
                 let mut when = self.period(-2, word)?;
                 when.said = format!("the {word} before last");
-                when.earlier = !last;
+                when.shift = if last { 0 } else { -1 };
                 return Some((i + 2 + usize::from(last), when));
             }
             ("last", "night") => {

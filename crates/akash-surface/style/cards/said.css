@@ -1,0 +1,58 @@
+/* What is said over the pieces: the view's own sentence, and a card's caption. */
+
+.say-more {
+  max-width: 34em;
+  margin-top: var(--s3);
+  font-size: var(--t-name);
+  line-height: 1.42;
+  color: var(--ink-2);
+}
+.view[data-whole="true"][data-says="true"] .view-head {
+  padding-bottom: var(--s5);
+}
+.view[data-whole="true"][data-says="true"][data-pinned="true"] .view-head {
+  padding: var(--s6) var(--pad) var(--s5);
+}
+@container (min-width: 40rem) {
+  .view[data-whole="true"] .view-head > :is(.say, .say-more) {
+    padding-right: 10rem;
+  }
+}
+/* A narrow sheet has no room for the headline beside the tools. */
+@container (max-width: 40rem) {
+  .view:not([data-pinned="true"]) > .view-head:has(> .unseen:first-child + .say) {
+    padding-top: 2.4rem;
+  }
+  .view-head > .say[data-size="say"] {
+    font-size: 2.5rem;
+  }
+}
+.view:has(.occasion) > .view-head {
+  text-align: center;
+  text-wrap: balance;
+}
+
+.caption {
+  display: grid;
+  gap: var(--s1);
+  padding: 0 var(--pad) var(--s2);
+  color: var(--ink-2);
+}
+.caption-note {
+  max-width: 38em;
+  color: var(--ink);
+}
+/* The seam of a pinned card runs over its caption, not between the two. */
+.view[data-pinned="true"] .caption {
+  position: relative;
+  padding-top: var(--s4);
+  border-top: 1px solid var(--line);
+}
+.view[data-pinned="true"] .caption::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 -1px;
+  height: 1px;
+  background: var(--paper);
+}

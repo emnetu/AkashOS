@@ -82,6 +82,10 @@ pub(crate) fn read(text: &str) -> Vec<Word> {
         if token == "w" && chars.get(i) == Some(&'/') {
             token = "with".into();
         }
+        if let Some((half, end)) = half_day(&token, &chars, i) {
+            token.push_str(half);
+            i = end;
+        }
         let proper = chars[start].is_uppercase() && gap != Gap::Stop && !shouting;
         let first = words.len();
         push(&token, &mut words);
@@ -92,6 +96,23 @@ pub(crate) fn read(text: &str) -> Vec<Word> {
         gap = Gap::Space;
     }
     words
+}
+
+/// The "a.m." after a clock time, and where it ends: "3 a.m." reads as "3am".
+fn half_day(token: &str, chars: &[char], from: usize) -> Option<(&'static str, usize)> {
+    if !token.starts_with(|c: char| c.is_ascii_digit()) || token.ends_with(char::is_alphabetic) {
+        return None;
+    }
+    let letters: Vec<(usize, char)> = (from..chars.len().min(from + 5))
+        .map(|i| (i, chars[i].to_ascii_lowercase()))
+        .filter(|(_, c)| !matches!(c, ' ' | '.'))
+        .take(2)
+        .collect();
+    let [(_, half @ ('a' | 'p')), (end, 'm')] = letters.as_slice() else {
+        return None;
+    };
+    let whole = chars.get(end + 1).is_none_or(|c| !c.is_alphanumeric());
+    whole.then_some((if *half == 'a' { "am" } else { "pm" }, end + 1))
 }
 
 impl Gap {
@@ -125,7 +146,8 @@ fn push(token: &str, words: &mut Vec<Word>) {
                     return add(&[head, "not"]);
                 }
                 match token.strip_suffix('s') {
-                    Some(head) if ASKING.contains(&head) => (head, "s"),
+                    // "Its" is a word of its own.
+                    Some(head) if ASKING.contains(&head) && head != "it" => (head, "s"),
                     _ => return add(&[token]),
                 }
             }
@@ -285,8 +307,8 @@ fn mend(rest: &str) -> String {
 pub(crate) fn kin(a: &str, b: &str) -> f32 {
     const ENDINGS: &[&str] = &[
         "", "e", "y", "i", "er", "or", "eer", "ion", "tion", "ation", "ition", "ment", "al", "ial",
-        "ity", "ness", "ful", "ist", "ian", "ive", "ence", "ance", "ent", "ant", "ic", "th",
-        "able", "ly", "ery", "age",
+        "ity", "ness", "ful", "ist", "ian", "iv", "enc", "anc", "ent", "ant", "ic", "th", "abl",
+        "ly", "ery", "ag", "ur",
     ];
     if a == b {
         return 1.0;
@@ -312,6 +334,26 @@ pub(crate) fn kin(a: &str, b: &str) -> f32 {
 /// Whether `typed` looks like a slip of the finger for `word`: one mistake in a short
 /// word, two in a long one. People rarely get the first letter wrong.
 pub(crate) fn slip(typed: &str, word: &str) -> Option<usize> {
+    let (first, second) = (typed.as_bytes(), word.as_bytes());
+    let swapped =
+        first.len() > 1 && second.len() > 1 && first[0] == second[1] && first[1] == second[0];
+    if typed.len().abs_diff(word.len()) > 4 || first.first() != second.first() && !swapped {
+        return None;
+    }
+    // "Ystrday", "clndr": in a hurry the vowels go first.
+    let bones = |word: &str| -> (usize, Vec<char>) {
+        let mut letters: Vec<char> = word.chars().collect();
+        letters.dedup();
+        let all = letters.len();
+        letters.retain(|c| !"aeiou".contains(*c));
+        (all - letters.len(), letters)
+    };
+    if typed.len() > 3 && typed.len() < word.len() {
+        let ((few, a), (many, b)) = (bones(typed), bones(word));
+        if a == b && a.len() > 2 && few < 2 && few < many {
+            return Some(1);
+        }
+    }
     let (a, b): (Vec<char>, Vec<char>) = (typed.chars().collect(), word.chars().collect());
     let allowed = match a.len().min(b.len()) {
         0..=2 => return None,
@@ -400,6 +442,14 @@ mod tests {
     }
 
     #[test]
+    fn clock_times_read_the_same_however_they_are_written() {
+        for text in ["worse at 3 a.m.", "worse at 3am", "worse at 3 AM"] {
+            assert_eq!(texts(text), ["worse", "at", "3am"]);
+        }
+        assert_eq!(texts("3 amber lamps"), ["3", "amber", "lamps"]);
+    }
+
+    #[test]
     fn forms_of_a_word_meet() {
         for (a, b) in [
             ("pictures", "picture"),
@@ -420,6 +470,7 @@ mod tests {
             ("introduce", "introduction"),
             ("confirm", "confirmation"),
             ("deliver", "delivery"),
+            ("watt", "wattage"),
         ] {
             assert_eq!(kin(&stem(a), &stem(b)), 0.8, "{a} {b}");
         }
@@ -434,10 +485,17 @@ mod tests {
             ("tommorow", "tomorrow"),
             ("calender", "calendar"),
             ("slep", "sleep"),
+            ("ystrday", "yesterday"),
+            ("msgs", "messages"),
         ] {
             assert!(slip(typed, word).is_some(), "{typed} {word}");
         }
-        for (typed, word) in [("weather", "leather"), ("cat", "car"), ("moon", "noor")] {
+        for (typed, word) in [
+            ("weather", "leather"),
+            ("cat", "car"),
+            ("moon", "noor"),
+            ("paris", "papers"),
+        ] {
             assert!(slip(typed, word).is_none(), "{typed} {word}");
         }
     }

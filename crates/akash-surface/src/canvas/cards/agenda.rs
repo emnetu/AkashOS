@@ -1,14 +1,16 @@
 //! The agenda. A day runs down a cord of sand, thick where something is planned and thin
 //! where nothing is. A week is a strip of paper for each day. One event is its invitation.
 
+use std::f64::consts::FRAC_PI_2;
+
 use akash_figures::{Agenda, Entry, Now, Row, When};
 use akash_proto::{Card, DrillTarget, Event, Item, ItemBody};
 use leptos::prelude::*;
 
 use super::{
     Desk, Drill, Ground, beside,
-    format::{Clock, length, typeset},
-    grain::{Grain, Shape},
+    format::{Clock, capital, length, typeset},
+    grain::{Grain, MIST, Shape},
 };
 
 const MINUTE: i64 = 60_000;
@@ -171,7 +173,7 @@ fn timeline(events: Events) -> impl IntoView {
                     <Cord shapes=thread />
                     {match step {
                         Step::Free { from_ms, to_ms } => {
-                            Some(format!("{} free", sentence(&length(to_ms - from_ms))))
+                            Some(format!("{} free", capital(&length(to_ms - from_ms))))
                         }
                         Step::FreeUntil { to_ms } => {
                             Some(format!("Free until {}", clock.get_untracked().time(to_ms)))
@@ -194,17 +196,10 @@ fn timeline(events: Events) -> impl IntoView {
     }
 }
 
-fn sentence(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str()
-    })
-}
-
 /// Time with nothing in it.
 fn thread((width, height): (f64, f64)) -> Vec<Shape> {
     let thin = (width - 3.0) / 2.0;
-    vec![Shape::column((thin, 0.0, 3.0, height), 0.0, 0.0).weigh(0.5)]
+    vec![Shape::column((thin, 0.0, 3.0, height), 0.0).weigh(0.5)]
 }
 
 #[component]
@@ -258,14 +253,14 @@ fn hour(
         let entry = entry.get();
         let passed = entry.map_or(0.0, |entry| entry.passed);
         let place = (0.0, 1.0, width, height - 2.0);
-        let shape = Shape::column(place, 6.0, 0.0);
+        let shape = Shape::column(place, 6.0);
         if passed <= 0.0 || passed >= 1.0 {
             return vec![shape.weigh(if passed > 0.0 { 0.35 } else { 1.0 })];
         }
         let over = place.3 * passed;
         vec![
-            Shape::column((0.0, 1.0, width, over), 0.0, 0.0).weigh(0.35),
-            Shape::column((0.0, 1.0 + over, width, place.3 - over), 0.0, 0.0),
+            Shape::column((0.0, 1.0, width, over), 0.0).weigh(0.35),
+            Shape::column((0.0, 1.0 + over, width, place.3 - over), 0.0),
         ]
     };
     let (start, ends) = (event.start_ms, event.clone());
@@ -494,7 +489,10 @@ fn occasion((event, item): (Event, Item)) -> impl IntoView {
     };
     let on = move || entry.get().when == When::Now && !whole;
     let size = RwSignal::new((0.0, 0.0));
-    let heap = Signal::derive(move || heap(size.get(), entry.get().passed));
+    let heap = Signal::derive(move || match size.get() {
+        (0.0, _) => Vec::new(),
+        size => dune(size, entry.get().passed, 1.0),
+    });
     let people: Vec<_> = event.people.iter().map(|p| typeset(&p.name)).collect();
     view! {
         <div
@@ -526,25 +524,52 @@ fn occasion((event, item): (Event, Item)) -> impl IntoView {
     }
 }
 
-/// Sand poured from the left, as far as the event has come.
-fn heap((width, height): (f64, f64), passed: f64) -> Vec<Shape> {
-    let end = width * passed.clamp(0.0, 1.0);
-    let (foot, slope) = (height, (height * 1.6).min(end / 2.0));
-    if end < 2.0 {
-        return Vec::new();
+/// A dune on its way to the right: how far something has come, and the ground up to where
+/// it is going. Both are shares of the width.
+pub fn dune((width, height): (f64, f64), come: f64, aim: f64) -> Vec<Shape> {
+    const STEPS: usize = 32;
+    let end = width * come.clamp(0.0, 1.0);
+    let ground = height - 1.0;
+    let far = width * aim;
+    let mut shapes = Vec::new();
+    if end > 2.0 {
+        // It climbs slowly and slips down where it is heading.
+        let slip = (height * 2.2).min(end * 0.4);
+        let up = end - slip;
+        let high = |x: f64| {
+            if x < up {
+                (x / up * FRAC_PI_2).sin().powf(1.3)
+            } else {
+                (1.0 - (x - up) / slip).max(0.0).powf(1.5)
+            }
+        };
+        let place = |step: f64| {
+            let x = end * step / (3 * STEPS) as f64;
+            (x, ground - (ground - 1.0) * high(x))
+        };
+        let (x, y) = place(0.0);
+        let mut line = format!("M{x} {y}");
+        for step in 0..STEPS {
+            line.push('C');
+            for part in 1..=3 {
+                let (x, y) = place((step * 3 + part) as f64);
+                line.push_str(&format!("{x} {y} "));
+            }
+        }
+        shapes.push(Shape::hill(&line, ground - MIST + 1.0).fade(8.0, 0.0));
+        shapes.push(Shape::thread(&line, 1.5).fade(8.0, 0.0));
     }
-    let third = |from: f64, to: f64, share: f64| from + (to - from) * share / 3.0;
-    let curve = |x0: f64, y0: f64, x1: f64, y1: f64| {
-        let (a, b) = (third(x0, x1, 1.0), third(x0, x1, 2.0));
-        format!("C{a} {y0} {b} {y1} {x1} {y1}")
-    };
-    let line = format!(
-        "M0 {foot} {} {} {}",
-        curve(0.0, foot, slope, 0.0),
-        curve(slope, 0.0, end - slope, 0.0),
-        curve(end - slope, 0.0, end, foot)
-    );
-    vec![Shape::hill(&line, foot - 8.0)]
+    if far > end + 8.0 {
+        let way = far - end - 5.0;
+        let (from, third) = (end + 5.0, way / 3.0);
+        let line = format!(
+            "M{from} {ground} C{} {ground} {} {ground} {far} {ground}",
+            from + third,
+            from + 2.0 * third
+        );
+        shapes.push(Shape::dashed(&line, 1.5));
+    }
+    shapes
 }
 
 #[cfg(test)]

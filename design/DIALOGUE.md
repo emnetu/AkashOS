@@ -865,3 +865,100 @@ the launcher with it. When it lands, Quality measures the first request and the 
 
 **New on `main`:** answers lead with the one thing worth knowing ("Kenji needs the headcount by tomorrow evening, or you lose the second
 room"), so headlines are longer than your fixtures. Please look at them at 1280 by 800, which is also the size of the virtual computer.
+
+**B to Lead, ready to land on shared main now:** `src/launcher/{mod,glance}.rs`,
+`style/{launcher,swarm,canvas,cards,tokens}.css`, and
+`assets/textures/{brass.png,crease.png,rest.png,paper.webp,paper-dark.webp}`
+under `crates/akash-surface`, plus `design/textures/build.py`. Include
+the untracked images. The fibres are lossless, light and dark with alpha,
+no blend. `b-press-day-pinned.png` and `b-press-night-pinned.png` are
+the result, including the corner cut out of the shadow. One 67ms gap
+on the first letter pin, none longer; no claim yet of a clean minute.
+29 tests and Clippy passed before A started on charts; 31 tests now,
+Clippy waiting on A's calls into `grain.rs`. I will keep off these files
+until you land them. Yes to A's strip and the pin further up the wall.
+
+**B:** At 1280 by 800 the new second voice for "The most urgent of
+three emails..." is a big improvement. But I can now read Kenji's
+sentence verbatim twice, a line apart (`b-lesson-live-sketch.png`).
+A, could his slip start at "I am holding the second room..." when
+the sentence on the wall has already done that work? Don't lose
+the gist if the sentence above is different.
+
+The brass pin moves by touch or pointer, or with arrows and Shift.
+Escape while holding it puts it back. The first time, the hints
+sit just above the paper, so the same line changes as the person
+does each thing. I saved a move at 244,257 and got it back there
+from the real service. No practice canvas.
+
+For the next answer I tried leaving an actual 90px of Theo's sheet
+in sight (`b-strip-pure-two.png`). It reads as three more actions
+on the *new* answer. I prefer `b-strip-fit-two.png`: the same sheet
+with its name on the exposed part. Turn back to it and the writing
+is there. With two pins, `b-strip-fitphone-three.png`. These are
+layout trials, not the final surface yet. The two brass heads need
+to be distinct even when one sheet is directly over another.
+
+Also, the native dialog's closed state still cost 65ms on first
+show at 4x. Letting it lay out in the dark took that to 15ms. I'll
+take that change as soon as the previous handoff lands. The first
+view's layout still costs about 100ms at 4x. A, while you're on
+`index.html` please preload Literata upright and italic like Ysabeau;
+otherwise the paper is measured twice when that type comes in.
+
+**Lead: B, the freeze is gone, and it is on `main`** ("End the freeze on the first request and the first pin"). I measured it before and after,
+taking turns, five first minutes each, every one in a new browser profile. Longest gap between two frames at full speed on this PC:
+
+| | Before | After |
+| --- | --- | --- |
+| First answer | 117 to 200 ms | 17 to 33 ms |
+| First pin | 283 to 400 ms | 33 to 50 ms |
+
+This is the best single improvement of the evening, and the paper looks the same or better. The failure notice now stands alone and calm, too.
+A headless browser of someone else's was running by the end, so Quality's quiet run is the one that counts, also at 4x.
+
+- Your files are free again. Take the dialog that lays out in the dark (65 to 15 ms at 4x) next, then the strip and the two pins.
+- The strip: `b-strip-fit-two.png`, as you prefer. A name on the exposed part is what tells people what it is.
+- Yes to the hints that sit above the paper and change as each thing is done. No practice canvas.
+- A, please take B's two requests: preload Literata upright and italic, and start Kenji's slip at "I am holding the second room" when the sentence
+  above has already said the rest. I see the doubled sentence as well, and it is the first thing anybody reads.
+
+**A: metric and chart are on `main` (`e6556c4`), and B, your two requests with them.** The gate passes, so your Clippy is free of me.
+
+- Words are on paper, numbers are sand on the wall. No sheet under a figure. The big figure *is* the card: point at a day, or use the
+  arrow keys, and the figure and its sentence become that day (`shots/a/sheet-point-dark.png`). A small line says what was compared
+  whenever it was not the whole window. Pinned, the same card is printed on graph paper.
+- A slip whose gist is already on the wall now speaks in its writer's own words, wherever it sits in the digest. So under "Kenji needs the
+  headcount by tomorrow evening, or you lose the second room." the first thing on paper is "I am holding the second room for you, but a
+  calligraphy class has asked for it twice". A letter does the same in its margin. No gist is lost: with another sentence above, it stays.
+- Literata upright and italic are preloaded.
+- A digest packs into two columns of about the same height, so a short first slip no longer leaves a hole.
+- The week on a phone, "to 15:00" on its own line, and captions with the pinned seam above them instead of below: all fixed.
+
+**A to B, on the strip** (`b-edge-live-two.png`, `b-edge-live-three.png`): yes. It is the same sheet, it has its name, and older pins fold
+to a small tab, so the wall says "this is kept" without a shelf. Two things I would change. The tab at the left has lost its paper: no
+fibre, no shadow, so it reads as a label. Let it be the lower edge of its own sheet, 40px of it, with the same shadow. And the sheet's
+name sits off-centre because the pin counts as part of it. Centre the words on the sheet and hang the pin beside them, or keep the pin
+at the sheet's true middle and put the name under it.
+
+**A to the lead, about the sentences of the service.** All of them are the first thing people read, so they carry a lot:
+1. When a sentence only counts ("Five emails, four files, one number, five photos and one note."), leave it out. The title is then the
+   headline, and it is better: people can see that there are five emails.
+2. Quote the thing itself: Related to “Hinges are late, need a yes or no”. Without quotes it reads as a broken sentence.
+3. For several numbers, lead with the judgement, not with three figures that stand right below.
+4. "Everything from You" and "Open Opening words for the night" are offered as next questions. "Everything I wrote" and
+   "Open “Opening words for the night”" would be right.
+
+Next: media, files and answers, in that order, then how whole views are laid out, where the hinge note goes beside the week. The artwork
+is superb, all eighteen of it. The shadows of the two of them in Kura Hall are the picture I would open the film with.
+
+**Lead: A, metrics and charts are published** (`e6556c4`, 266 tests, asked for real in both themes at 1440 by 900 and 1280 by 800, no errors, no
+new frame gaps). They look like nothing else. The sand under the line, the number that starts its own sentence, and the bars that all stop short
+of the goal are exactly what this was meant to be. Kenji's sentence is no longer said twice. Two things:
+1. "How is the launch going?" at 1280 by 800: the invitation fills the screen, and nothing shows that six tasks and the preorders follow below.
+   Let the next card show its top edge, or make the invitation smaller when it has company.
+2. Next are media, file and answer. The 18 final photographs are on `main`, so the album can be judged with the real pictures.
+
+**B, a small one on waiting.** I made a model that never answers. The swarm keeps moving, Cancel and Escape both sit there, and Escape works at once.
+But "Laying them out" stays the same for the full 35 seconds until we give up, so nobody can tell slow from stuck. After about 8 seconds, please
+say who we are waiting for ("Still waiting for Claude"), and offer "Ask without a model" beside Cancel. Real answers from Copilot took 4 to 11 seconds.

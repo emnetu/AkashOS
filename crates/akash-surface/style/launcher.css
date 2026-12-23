@@ -126,6 +126,13 @@ body:has(.view, .canvas-notice) .ask-door-words {
   border: 0;
 }
 
+/* Typeset the invitation before the first key, without making it interactive. */
+.ask-layer:not([open]) {
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .ask-layer::backdrop {
   background: transparent;
 }
@@ -195,15 +202,6 @@ body:has(.ask-layer[open]) .swarm {
   color: var(--ink-2);
 }
 
-[data-calm="false"] .answered .ask-line input {
-  transform-origin: left center;
-  animation: step-back var(--calm) var(--settle);
-}
-
-@keyframes step-back {
-  from { transform: scale(1.08); }
-}
-
 .ask-line:focus-within {
   border-bottom-color: var(--hue);
 }
@@ -270,13 +268,16 @@ body:has(.ask-layer[open]) .swarm {
   text-decoration: none;
 }
 
-.ask-more span {
+.ask-more svg {
+  width: 1em;
+  height: auto;
+  vertical-align: -0.03em;
   color: var(--hue);
   margin-inline-start: var(--s2);
+  transition: translate var(--release) var(--land);
 }
 
-[data-calm="false"] .ask-more:hover span {
-  display: inline-block;
+[data-calm="false"] .ask-more:hover svg {
   translate: -3px 1px;
 }
 
