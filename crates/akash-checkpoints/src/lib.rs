@@ -152,6 +152,7 @@ impl Checkpoints {
                     note: note.into(),
                     files: Vec::with_capacity(paths.len()),
                     became: None,
+                    by_hand: false,
                     whole: None,
                 };
                 for path in paths {
@@ -178,9 +179,37 @@ impl Checkpoints {
     /// When nothing changed since the newest one, that one is the answer. Files that change
     /// meanwhile are read again, so this can run while someone works.
     pub fn save(&self, project: &dyn Project, note: &str) -> Result<Checkpoint> {
+        self.save_whole(project, note, false)
+    }
+
+    /// The same for a person who asks for it. That one stays, see [`Self::stay`], so another
+    /// one is only the answer when it does too.
+    pub fn save_by_hand(&self, project: &dyn Project, note: &str) -> Result<Checkpoint> {
+        self.save_whole(project, note, true)
+    }
+
+    fn save_whole(&self, project: &dyn Project, note: &str, by_hand: bool) -> Result<Checkpoint> {
         self.on_whole(project, |store, marks, folder, meter| {
-            let (number, row) = self.save_in(store, marks, folder, note, meter)?;
+            let (number, row) = self.save_in(store, marks, folder, (note, by_hand), meter)?;
             Ok(shown(project, number, row))
+        })
+    }
+
+    /// Whether a checkpoint stays until the person says otherwise. All others go when room
+    /// is needed.
+    pub fn stay(
+        &self,
+        project: &dyn Project,
+        checkpoint: &CheckpointId,
+        stays: bool,
+    ) -> Result<()> {
+        let number = number(project, checkpoint)?;
+        self.on(project.identity(), false, |store| {
+            store.write(|change| {
+                let mut row = change.row(number)?;
+                row.by_hand = stays;
+                change.describe(&*self.kernel, number, &row)
+            })
         })
     }
 
@@ -194,7 +223,7 @@ impl Checkpoints {
     ) -> Result<RestorePreview> {
         let (to, history) = (number(project, to)?, history(scope)?);
         self.on_whole(project, |store, marks, folder, meter| {
-            let (seen, now) = self.save_in(store, marks, folder, LOOKED, meter)?;
+            let (seen, now) = self.save_in(store, marks, folder, (LOOKED, false), meter)?;
             let view = store.view()?;
             let (now, then) = (whole(now)?, whole(view.row(to)?)?);
             let plan = Plan {
@@ -223,7 +252,7 @@ impl Checkpoints {
         let recovery = self.recovery(project)?;
         self.on_whole(project, |store, marks, folder, meter| {
             let _going_back = store.go_back();
-            let (undo, now) = self.save_in(store, marks, folder, BEFORE_RESTORE, meter)?;
+            let (undo, now) = self.save_in(store, marks, folder, (BEFORE_RESTORE, false), meter)?;
             meter.start(CheckpointDoing::GoingBack {
                 to: id(project, to),
             });
@@ -336,7 +365,7 @@ impl Checkpoints {
         store: &Store,
         marks: &mut Marks,
         folder: &RecoveryFolder,
-        note: &str,
+        (note, by_hand): (&str, bool),
         meter: &Meter,
     ) -> Result<(u64, Row)> {
         let rows = store.view()?.rows()?;
@@ -351,28 +380,27 @@ impl Checkpoints {
         let saved = walk.save(folder, newest.as_ref().map(|(_, whole)| whole.root))?;
         let (whole, rest) = saved.ok_or(Error::NoFolder)?;
         let newest = newest.map(|(number, _)| number);
-        let last = rows.first().map(|(number, _)| *number);
+        let same = |row: &Row| row.whole.as_ref().is_some_and(|it| it.root == whole.root);
+        // Something follows from that look, so it gets another name and time.
+        let looked = rows
+            .first()
+            .filter(|(_, row)| note != LOOKED && is_look(row) && same(row));
+        let looked = looked.map(|(number, _)| *number);
         let found = rows.into_iter().find(|(number, row)| {
-            // One from a look only gets another name and time while nothing follows it.
-            let named = note == LOOKED || row.note != LOOKED || Some(*number) == last;
-            named
-                && (matches!(note, LOOKED | BEFORE_RESTORE) || Some(*number) == newest)
-                && row.whole.as_ref().is_some_and(|it| it.root == whole.root)
+            let will_do = match note {
+                LOOKED => true,
+                _ if is_look(row) => false,
+                BEFORE_RESTORE => true,
+                _ => Some(*number) == newest && (row.by_hand || !by_hand),
+            };
+            will_do && same(row)
         });
-        if let Some((number, mut row)) = found {
-            let renamed = row.note == LOOKED && note != LOOKED;
-            if renamed {
-                (row.at_ms, row.note) = (at_ms, note.into());
-            }
+        if looked.is_none()
+            && let Some((number, row)) = found
+        {
             // Repairs what was damaged of it. Usually, nothing is left.
-            if renamed || !rest.is_empty() {
-                store.write(|change| {
-                    change.pieces(&rest)?;
-                    match renamed {
-                        true => change.describe(&*self.kernel, number, &row),
-                        false => Ok(()),
-                    }
-                })?;
+            if !rest.is_empty() {
+                store.write(|change| change.pieces(&rest))?;
             }
             return Ok((number, row));
         }
@@ -381,15 +409,22 @@ impl Checkpoints {
             note: note.into(),
             files: Vec::new(),
             became: None,
+            by_hand,
             whole: Some(whole),
         };
         let number = store.write(|change| {
             change.pieces(&rest)?;
-            change.checkpoint(&*self.kernel, &row)
+            match looked {
+                // Unless a file was saved meanwhile, or the person kept it.
+                Some(number) if change.newest()? == looked && is_look(&change.row(number)?) => {
+                    change.describe(&*self.kernel, number, &row)?;
+                    Ok(number)
+                }
+                _ => change.checkpoint(&*self.kernel, &row),
+            }
         })?;
         Ok((number, row))
     }
-
     /// All checkpoints of a project, the newest first.
     pub fn list(&self, project: &dyn Project) -> Result<Vec<Checkpoint>> {
         let listed = self.on(project.identity(), false, |store| {
@@ -546,11 +581,16 @@ fn id(project: &dyn Project, number: u64) -> CheckpointId {
     CheckpointId(format!("{}-{number}", project.identity()))
 }
 
+/// Nothing has followed from the look that saved this.
+fn is_look(row: &Row) -> bool {
+    row.note == LOOKED && !row.by_hand
+}
+
 fn shown(project: &dyn Project, number: u64, row: Row) -> Checkpoint {
     Checkpoint {
         id: id(project, number),
         at_ms: row.at_ms,
-        by_look: row.note == LOOKED,
+        by_look: is_look(&row),
         note: row.note,
         covers: match row.whole {
             Some(Whole { inside, .. }) => Covers::Project {
@@ -563,7 +603,7 @@ fn shown(project: &dyn Project, number: u64, row: Row) -> Checkpoint {
                 paths: row.files.into_iter().map(|(path, _)| path).collect(),
             },
         },
-        by_hand: false,
+        by_hand: row.by_hand,
         older_gone: false,
         interrupted: None,
     }

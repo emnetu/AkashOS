@@ -60,6 +60,9 @@ pub(crate) struct Row {
     pub files: Vec<(String, Option<File>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub became: Option<Name>,
+    /// The person made or kept it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
     /// All of the project, instead of some of its files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole: Option<Whole>,
@@ -296,6 +299,18 @@ impl Change<'_> {
             self.write.open_table(BECAME)?.insert(&name.0, number)?;
         }
         Ok(number)
+    }
+
+    pub fn row(&self, number: u64) -> Result<Row> {
+        let rows = self.write.open_table(CHECKPOINTS)?;
+        let sealed = rows.get(number)?.ok_or(Error::Gone)?;
+        unseal_row(self.keys, number, sealed.value())
+    }
+
+    /// The number of the newest one.
+    pub fn newest(&self) -> Result<Option<u64>> {
+        let rows = self.write.open_table(CHECKPOINTS)?;
+        Ok(rows.last()?.map(|(number, _)| number.value()))
     }
 
     /// Also instead of what stood there about this checkpoint.
