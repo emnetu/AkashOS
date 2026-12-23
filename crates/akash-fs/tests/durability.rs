@@ -171,16 +171,42 @@ fn reading(at_ms: i64, value: f64) -> Item {
 }
 
 #[test]
-fn what_could_not_be_read_back_is_refused_with_its_whole_batch() {
-    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
-    let fs = AkashFs::open(kernel.clone()).unwrap();
-    let saved = fs.put_all(vec![note(1), reading(0, f64::INFINITY)]);
-    assert!(matches!(saved, Err(FsError::Damaged(_))));
+fn a_metric_that_could_not_be_read_back_is_refused_with_its_whole_batch() {
+    let with_goal = |goal| {
+        let mut item = reading(0, 1.0);
+        if let ItemBody::Metric(metric) = &mut item.body {
+            metric.goal = Some(goal);
+        }
+        item
+    };
+    // Comes first by id, so it is written before the metric is refused.
+    let other = Item {
+        id: "a-note".into(),
+        ..note(1)
+    };
+    for metric in [
+        reading(0, f64::INFINITY),
+        reading(0, f64::NAN),
+        with_goal(f64::NEG_INFINITY),
+        with_goal(f64::NAN),
+    ] {
+        let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+        let fs = AkashFs::open(kernel.clone()).unwrap();
+        fs.put(with_goal(8.0)).unwrap();
+        let saved = fs.put_all(vec![other.clone(), metric.clone()]);
+        assert!(
+            matches!(&saved, Err(FsError::NotFinite(id)) if *id == metric.id),
+            "{saved:?} for {metric:?}"
+        );
 
-    let nothing = |fs: &AkashFs| [0, 1].map(|n| fs.get(&note(n).id).unwrap()) == [None, None];
-    assert!(nothing(&fs));
-    drop(fs);
-    assert!(nothing(&AkashFs::open(kernel).unwrap()));
+        let as_before = |fs: &AkashFs| {
+            assert_eq!(fs.get(&metric.id).unwrap(), Some(with_goal(8.0)));
+            assert_eq!(fs.get(&other.id).unwrap(), None);
+        };
+        as_before(&fs);
+        drop(fs);
+        as_before(&AkashFs::open(kernel).unwrap());
+    }
 }
 
 #[test]
