@@ -129,6 +129,7 @@ pub(super) fn NoticeSheet(notice: Notice, retry: Option<live::Retry>) -> impl In
         }
     });
     let reason = match notice.reason {
+        NoticeReason::Memory => "memory",
         NoticeReason::InvalidView => "invalid_view",
         NoticeReason::NothingFound => "nothing_found",
         NoticeReason::ProviderUnreachable => "provider_unreachable",

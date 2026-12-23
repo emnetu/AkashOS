@@ -18,9 +18,13 @@
 //!
 //! **A key.** What has the focus gets a key first. A thing takes one in what it draws, with
 //! `on:keydown` and `prevent_default()`, and then the world leaves it alone: digits, arrows,
-//! `Space`, even `Esc`. Around a terminal, `data-keys="own"` keeps all of them. Only `F8`,
-//! `Ctrl+K` and `Shift+Esc` always lead out. A key that works anywhere goes into your
-//! `press`, which says whether it took it, and into your `KEYS`, so that people can find it.
+//! `Space`, even `Esc`. `data-keys="own"` around something keeps all of them, and only `F8`,
+//! `Ctrl K` and `Shift Esc` still lead out. Around a terminal, `data-terminal` keeps those too.
+//! A key that works anywhere goes into your `press`, which says whether it took it, and into
+//! your `KEYS`, so that people can find it. You always call it by its name on Windows, and
+//! [`keys`](super::keys) knows what it is on a Mac: `key.is("Ctrl P")` asks whether it was
+//! pressed, `<Keys of="Ctrl P" />` shows it, and `keys::spoken("Ctrl P")` is for
+//! `aria-keyshortcuts`.
 //!
 //! **An entry in the asking field.** Return an [`Offer`] from your `offers` when the words
 //! [`fit`](Words::fit) its label. Its deed arrives in your `run`, exactly as if a button had
@@ -37,6 +41,11 @@
 //! **A step inside a thing.** When a thing shows something else, like another file, call
 //! `world.trail.step(world, leave)` before you change it. `Esc` then calls `leave`, which puts
 //! back what was there, and the view, the focus and the caret follow.
+//!
+//! **The heading of a project.** Each part of it has its own room: the name with your `ways`
+//! at the end of its line, the sentence, and the line of an agent (`ProjectLine`). Give the
+//! frame what belongs there instead of moving it up from a thing, where it would lie over
+//! the others. `e2e/world/room.test.mjs` finds whatever can be pressed and is covered.
 //!
 //! **Something that changes by itself.** Ask for it in `wants`, with the last cursor you
 //! have, and take it in `hears`. Call `world.stream.listen_again()` when you want something
@@ -136,6 +145,12 @@ pub fn first_start(world: World) -> Option<AnyView> {
     (!world.sample).then(|| system::connect::first_start(world).into_any())
 }
 
+/// The ways to every file of a project, while none is open in it. They stand on the line
+/// with its name and have that end of it to themselves.
+pub fn ways(world: World, place: Place) -> Option<AnyView> {
+    (!world.sample).then(|| work::ways(world, place)).flatten()
+}
+
 /// The way to any file, at the right end of a heading: of one project, or of all of them.
 pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
     work::find_file(world, place)
@@ -147,6 +162,11 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         .and_then(|deed| agents::run(world, deed))
         .and_then(|deed| work::run(world, deed))
         .and_then(|deed| answers::run(world, deed))
+}
+
+/// Whether this window has anything that it could be about. If not, nobody hears of it.
+pub fn knows(deed: &Deed) -> bool {
+    system::knows(deed)
 }
 
 /// What nobody here carries out yet. It finishes "This window can't …". The service may offer

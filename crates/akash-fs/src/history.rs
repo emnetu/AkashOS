@@ -13,12 +13,12 @@ mod sentence;
 #[cfg(test)]
 mod tests;
 
-use std::{fmt, slice};
+use std::{collections::BTreeSet, fmt, slice};
 
 use akash_proto::{
     Actor, HISTORY_BYTES, HISTORY_DAYS, History, HistoryEntry, HistoryQuery, HistoryTarget,
-    HistoryVersion, Item, ItemId, ItemKind, PastChange, Placement, RecordedSetting, Setting,
-    Settings, Since, UndoOutcome,
+    HistoryVersion, Item, ItemId, ItemKind, MemoryId, PastChange, Placement, RecordedSetting,
+    Setting, Settings, Since, UndoOutcome,
 };
 use redb::{Key, ReadTransaction, ReadableTable, TableDefinition, Value};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -39,6 +39,8 @@ const STATES: TableDefinition<(&str, u64), u64> = TableDefinition::new("history 
 const TOTALS: TableDefinition<(), (u64, u64, Option<i64>)> = TableDefinition::new("history totals");
 
 const CANVAS: &str = "canvas";
+const MEMORIES: &str = "memories";
+const MEMORY_ADDRESS: &str = "memory/";
 const SETTINGS: (&str, &str) = ("settings", "person");
 
 const KEPT_MS: i64 = HISTORY_DAYS * 24 * 60 * 60 * 1_000;
@@ -64,6 +66,13 @@ struct Row {
     /// For a sample item, whether it already was the person's.
     sample: Option<bool>,
     undoes: Option<u64>,
+}
+
+impl Row {
+    /// Whether it led back to an earlier state. An undo of an undo leads forward again.
+    fn goes_back(&self) -> bool {
+        self.to < self.from
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -165,6 +174,14 @@ impl By<'_> {
         let Some(row) = store.row(seq, now_ms)? else {
             return Ok(None);
         };
+        // What came back and is undone again goes by the change that did it first.
+        let row = match row.undoes.is_some() && !row.goes_back() {
+            true => store.row(row.to, now_ms)?.unwrap_or(row),
+            false => row,
+        };
+        if matches!(row.target, HistoryTarget::Memory { .. }) && self.actor != Actor::Person {
+            return Ok(None);
+        }
         let stored = store.stored(&row.target)?;
         let now = store.version(&row.target, stored.as_deref())?;
         let Some(replaced) = store.replaced(&row, stored, now_ms)? else {
@@ -221,6 +238,121 @@ impl AkashFs {
         self.store.read()?.settings()
     }
 
+    /// Private, already sealed by the memory service. Never part of item search.
+    pub fn sealed_memories(&self) -> Result<Vec<(MemoryId, Vec<u8>)>> {
+        Ok(self
+            .store
+            .records(MEMORIES)?
+            .into_iter()
+            .map(|(id, bytes)| (MemoryId(id), bytes))
+            .collect())
+    }
+
+    /// Only if this change still describes the current sealed value. Never
+    /// returns a past version, even if it could be brought back.
+    pub fn current_memory(&self, seq: u64) -> Result<Option<(MemoryId, Vec<u8>)>> {
+        let Some(PastChange {
+            target: HistoryTarget::Memory { id },
+            can_undo: true,
+            ..
+        }) = self.past_change(Some(seq))?
+        else {
+            return Ok(None);
+        };
+        Ok(self.record(MEMORIES, &id.0)?.map(|bytes| (id, bytes)))
+    }
+
+    /// A key is still needed if its memory is here, or the history could bring
+    /// it back. Look at both in one snapshot, including during a concurrent undo.
+    pub fn retained_memory_ids(&self) -> Result<BTreeSet<MemoryId>> {
+        let read = self.store.read()?;
+        let mut ids = BTreeSet::new();
+        let records = read.table(RECORDS)?;
+        for entry in records.range((MEMORIES, "")..).map_err(broken)? {
+            let (key, _) = entry.map_err(broken)?;
+            let (space, id) = key.value();
+            if space != MEMORIES {
+                break;
+            }
+            ids.insert(MemoryId(id.into()));
+        }
+        let now = self.kernel.now_ms();
+        let states = read.table(STATES)?;
+        let rows = read.table(ROWS)?;
+        for entry in states.range((MEMORY_ADDRESS, 0)..).map_err(broken)? {
+            let (key, _) = entry.map_err(broken)?;
+            let (address, seq) = key.value();
+            let Some(id) = address.strip_prefix(MEMORY_ADDRESS) else {
+                break;
+            };
+            if let Some(row) = rows.get(seq).map_err(broken)?
+                && !is_over(row.value().0, now)
+            {
+                ids.insert(MemoryId(id.into()));
+            }
+        }
+        Ok(ids)
+    }
+
+    /// Saves one transaction with an undo number per revision. Automatic saves
+    /// belong to AkashOS, never to the person or to a proposing agent.
+    pub fn save_memories(&self, by: Actor, revisions: &[(MemoryId, Vec<u8>)]) -> Result<Vec<u64>> {
+        if !matches!(by, Actor::Person | Actor::AkashOs) {
+            return Err(FsError::Store("invalid author for a memory".into()));
+        }
+        let _changing = self.change();
+        let mut numbers = Vec::with_capacity(revisions.len());
+        self.record_as(&by, |recording| {
+            for (id, bytes) in revisions {
+                let seq = recording.next;
+                let target = HistoryTarget::Memory { id: id.clone() };
+                recording.watch(&[target], None, |change| {
+                    change.set_record(MEMORIES, &id.0, bytes)
+                })?;
+                if recording.next == seq {
+                    return Err(FsError::Store("expected a new memory revision".into()));
+                }
+                numbers.push(seq);
+            }
+            Ok(())
+        })?;
+        Ok(numbers)
+    }
+
+    /// Also forget a memory that was undone. No undo, bin entry or new history row.
+    /// May be repeated after a power cut while its key was being erased.
+    pub fn forget_memories(&self, ids: &[MemoryId]) -> Result<()> {
+        let _changing = self.change();
+        self.store.write(|change| {
+            let (next, mut used, left_early) = change.totals()?;
+            let mut rows = change.0.open_table(ROWS).map_err(broken)?;
+            let mut replaced = change.0.open_table(REPLACED).map_err(broken)?;
+            let mut states = change.0.open_table(STATES).map_err(broken)?;
+            for id in ids {
+                change.remove_record(MEMORIES, &id.0)?;
+                let address = address(&HistoryTarget::Memory { id: id.clone() });
+                let range = (address.as_str(), 0)..=(address.as_str(), u64::MAX);
+                let entries = states
+                    .range(range)
+                    .map_err(broken)?
+                    .map(|row| Ok(row.map_err(broken)?.0.value().1))
+                    .collect::<Result<Vec<_>>>()?;
+                for seq in entries {
+                    if let Some(row) = rows.remove(seq).map_err(broken)? {
+                        used = used.saturating_sub(row.value().1);
+                    }
+                    replaced.remove(seq).map_err(broken)?;
+                    states.remove((address.as_str(), seq)).map_err(broken)?;
+                }
+            }
+            let mut totals = change.0.open_table(TOTALS).map_err(broken)?;
+            totals
+                .insert((), (next, used, left_early))
+                .map_err(broken)?;
+            Ok(())
+        })
+    }
+
     /// Everything pinned, by id. One damaged pin must not keep the others from the person.
     pub fn pins(&self) -> Result<Vec<Placement>> {
         let pins = self.store.records(CANVAS)?;
@@ -270,28 +402,22 @@ impl AkashFs {
         Ok(history)
     }
 
-    /// The newest change that can be undone, for "undo that". Its sentence says what it was:
-    /// "Deleted Lease draft". Undos are passed over, so asking for this and undoing it again
-    /// and again goes further and further back. What AkashOS did on its own is passed over
-    /// too, because nobody means that.
+    /// The newest change of the person that can be undone, for "undo that". Its sentence says
+    /// what it was: "Deleted Lease draft". Undos are passed over, so asking for this and undoing
+    /// it again and again goes further and further back. What somebody else did is passed over
+    /// too: the person may not have noticed it, and it has its own way back where it stands.
     pub fn newest_undoable(&self) -> Result<Option<PastChange>> {
-        self.newest(|_, row| Ok(row.undoes.is_none()))
+        self.newest(|row| row.undoes.is_none(), |_| false)
     }
 
     /// The change that was undone last, for "bring that back". What it says of itself since
     /// then names the undo to undo. Doing that again and again brings back one change after
     /// the other. Once the change is forgotten, its undo stands for it.
+    ///
+    /// `None` as soon as the person did something new, as in every editor. Who asks for it
+    /// then doesn't think of what they undid before, and it might delete something.
     pub fn newest_undone(&self) -> Result<Option<PastChange>> {
-        let now_ms = self.kernel.now_ms();
-        let undo = self.newest(|store, row| {
-            let Some(undone) = row.undoes else {
-                return Ok(false);
-            };
-            // An undo of an undo is what brought something back.
-            let undone = store.row(undone, now_ms)?;
-            Ok(undone.is_none_or(|undone| undone.undoes.is_none()))
-        })?;
-        let Some(undo) = undo else {
+        let Some(undo) = self.newest(Row::goes_back, |row| row.undoes.is_none())? else {
             return Ok(None);
         };
         let undone = self.past_change(undo.undoes)?.filter(|undone| {
@@ -300,15 +426,23 @@ impl AkashFs {
         Ok(undone.or(Some(undo)))
     }
 
+    /// The person's newest that is meant and can be undone, unless one that `ends` it is newer.
     fn newest(
         &self,
-        is_meant: impl Fn(&ReadTransaction, &Row) -> Result<bool>,
+        is_meant: impl Fn(&Row) -> bool,
+        ends: impl Fn(&Row) -> bool,
     ) -> Result<Option<PastChange>> {
         let now_ms = self.kernel.now_ms();
         let store = self.store.read()?;
         for row in rows_before(&store, u64::MAX, now_ms)? {
             let row = row?;
-            if row.by == Actor::AkashOs || !is_meant(&store, &row)? {
+            if row.by != Actor::Person {
+                continue;
+            }
+            if ends(&row) {
+                break;
+            }
+            if !is_meant(&row) {
                 continue;
             }
             let change = store.past(&row, now_ms)?;
@@ -486,6 +620,10 @@ impl Recording<'_> {
                     Some(bytes) => change.set_record(CANVAS, id, bytes),
                     None => change.remove_record(CANVAS, id).map(drop),
                 },
+                HistoryTarget::Memory { id } => match value {
+                    Some(bytes) => change.set_record(MEMORIES, &id.0, bytes),
+                    None => change.remove_record(MEMORIES, &id.0).map(drop),
+                },
                 HistoryTarget::Setting { setting } => {
                     let mut settings = change.settings()?;
                     set(&mut settings, *setting, value.unwrap_or_default())?;
@@ -528,8 +666,11 @@ impl Recording<'_> {
         let is = self.change.version(&target, new.as_deref())?;
         // What can't be read wasn't there for anyone, and an undo doesn't bring it back.
         let old = old.filter(|_| was.is_some());
-        let back = undone.is_some_and(|undone| undone.undoes.is_none());
-        let told = sentence::tell(&target, was.as_ref(), is.as_ref(), back);
+        let seq = self.next;
+        let address = address(&target);
+        let (_, from) = self.change.last(&address)?;
+        let to = undone.map_or(seq, |undone| undone.from);
+        let told = sentence::tell(&target, was.as_ref(), is.as_ref(), to < from);
         let Some((sentence, name)) = told else {
             return Ok(());
         };
@@ -539,10 +680,6 @@ impl Recording<'_> {
             *kind = item.kind();
         }
 
-        let seq = self.next;
-        let address = address(&target);
-        let (_, from) = self.change.last(&address)?;
-        let to = undone.map_or(seq, |undone| undone.from);
         let (replaced, kept) = difference(old.as_deref(), new.as_deref());
         let row = serde_json::to_vec(&Row {
             seq,
@@ -666,6 +803,11 @@ trait Reads {
                 let pin = records.get((CANVAS, id.as_str())).map_err(broken)?;
                 Ok(pin.map(|bytes| bytes.value().to_vec()))
             }
+            HistoryTarget::Memory { id } => {
+                let records = self.table(RECORDS)?;
+                let memory = records.get((MEMORIES, id.0.as_str())).map_err(broken)?;
+                Ok(memory.map(|bytes| bytes.value().to_vec()))
+            }
             HistoryTarget::Setting { setting } => {
                 let mut settings = recorded(&self.settings()?)?.into_iter();
                 let stored = settings.find(|(recorded, _)| recorded == setting);
@@ -694,6 +836,7 @@ trait Reads {
             }
             HistoryTarget::Pin { id } => readable(format_args!("pin {id}"), stored)
                 .map(|placement| HistoryVersion::Pin { placement }),
+            HistoryTarget::Memory { id } => Some(HistoryVersion::Memory { id: id.clone() }),
             HistoryTarget::Setting { setting } => {
                 let mut settings = self.settings()?;
                 let is_set = set(&mut settings, *setting, stored).is_ok();
@@ -887,6 +1030,7 @@ fn address(target: &HistoryTarget) -> String {
     match target {
         HistoryTarget::Item { id, .. } => format!("item/{id}"),
         HistoryTarget::Pin { id } => format!("pin/{id}"),
+        HistoryTarget::Memory { id } => format!("{MEMORY_ADDRESS}{}", id.0),
         HistoryTarget::Setting { setting } => {
             let setting = match setting {
                 RecordedSetting::Name => "name",

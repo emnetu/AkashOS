@@ -10,6 +10,7 @@
 
 mod files;
 mod said;
+mod task;
 
 use akash_proto::{
     Appearance, Deed, MachineQuestion, MotionPreference, Offer, PastChange, Place, PlaceId,
@@ -17,6 +18,7 @@ use akash_proto::{
 };
 pub use files::Files;
 use said::*;
+pub(crate) use task::{Told, offers as tasks};
 
 /// Nobody reads more than this while writing.
 const MOST_OFFERS: usize = 3;
@@ -127,6 +129,12 @@ pub(crate) fn opens(text: &str) -> bool {
     !asks && first.is_some_and(|word| word.roles.meets(OPEN | READ) && word.text != "edit")
 }
 
+/// The word these begin with, once everything polite is taken off.
+pub(crate) fn verb_of(text: &str) -> String {
+    let (words, _) = said::plain(said::words(text), &[]);
+    words.into_iter().next().unwrap_or_default()
+}
+
 /// Questions that are answered by the page about keys.
 fn explains_itself(words: &[String]) -> bool {
     const ASKED: &[&str] = &[
@@ -152,10 +160,11 @@ fn explains_itself(words: &[String]) -> bool {
 
 /// "Have an agent fix the login": everything after it is the task, in the person's words.
 fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
-    const FIRST: &str = "start run launch get have let ask tell put send use give assign make set
-        need want could can would should";
+    const FIRST: &str =
+        "start run launch prepare get have let ask tell put send use give assign make
+        set need want could can would should";
     const AROUND: &str =
-        "a an the new another one more some my our please you i we like to let's us now
+        "a an the new another one more some practice my our please you i we like to let's us now
         just hey ok okay so and this that it on strat";
     const NEXT: &[&str] = &[
         "and have it",
@@ -175,6 +184,7 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
     ];
     let has = |row: &str, word: &str| row.split_whitespace().any(|w| w == word);
     let mut verb = false;
+    let mut practice = false;
     let mut rest = text.trim_start();
     let (word, after) = loop {
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
@@ -187,6 +197,7 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
             break (word, after);
         }
         verb |= has(FIRST, &small);
+        practice |= small == "practice";
         if !has(FIRST, &small) && !has(AROUND, &small) {
             return None;
         }
@@ -223,6 +234,12 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
         }
     }
     let task = task.trim_matches(|c: char| c.is_whitespace() || ".,:;!?".contains(c));
+    // “Fix the login” in Harbor
+    let quoted = task.strip_prefix('“').and_then(|rest| rest.split_once('”'));
+    let (task, after) = quoted.unwrap_or((task, ""));
+    if place.is_none() {
+        place = in_place(after.trim_start(), here).map(|(at, _)| at);
+    }
     // "Get an agent on this"
     let points = ["this", "that", "it", "me", "us", "here", "now"];
     let points = points.iter().any(|word| task.eq_ignore_ascii_case(word));
@@ -238,7 +255,7 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
         })
     });
     if named.is_none() {
-        return Some(vec![prepared(task, here.place(), false)]);
+        return Some(vec![prepared(task, here.place(), false, practice)]);
     }
     // Nobody can work in a folder that isn't open.
     let places = here
@@ -247,27 +264,33 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
         .map(|place| match place.project {
             Some(_) => {
                 let known = task.to_lowercase().contains(&called(place).to_lowercase());
-                prepared(task, Some(place), known)
+                prepared(task, Some(place), known, practice)
             }
             None => go_to(place),
         });
     Some(places.collect())
 }
 
-/// `known` when the task itself says where, so that it need not be said again.
-fn prepared(task: &str, place: Option<&Place>, known: bool) -> Offer {
+/// `known` when the task itself says where, so that it need not be said again. Whoever asked for
+/// a practice agent reads that it is one.
+fn prepared(task: &str, place: Option<&Place>, known: bool, practice: bool) -> Offer {
+    let agent = if practice {
+        "a practice agent"
+    } else {
+        "an agent"
+    };
     let project = place.and_then(|place| place.project.clone());
     let within = place.filter(|_| project.is_some() && !known);
     let within = within.map_or(String::new(), |place| format!(" in {}", called(place)));
     let (label, effect) = if task.is_empty() {
         (
-            format!("Prepare an agent{within}"),
+            format!("Prepare {agent}{within}"),
             "Say what it should do, and see what it may do first.",
         )
     } else {
         let short = shortened(task);
         (
-            format!("Prepare an agent for “{short}”{within}"),
+            format!("Prepare {agent} for “{short}”{within}"),
             "See what it may do before it starts.",
         )
     };
@@ -470,7 +493,10 @@ impl Heard<'_> {
     }
 
     fn number(&self) -> Option<u32> {
-        self.said.iter().find_map(|w| w.number)
+        // "From 15 to 17" leads to 17.
+        let mut to = self.said.windows(2).filter(|w| w[0].text == "to");
+        let to = to.find_map(|w| w[1].number);
+        to.or_else(|| self.said.iter().find_map(|w| w.number))
     }
 
     /// "Don't make it dark", "never start"
@@ -585,7 +611,7 @@ impl Heard<'_> {
             return None;
         }
         // "What did I change", "show me what changed", "show changed files", "what is different"
-        let told = self.has(WHAT | FILES) && self.has(ways);
+        let told = self.has(WHAT | FILES | ALL) && self.has(ways);
         // "What did I just do"
         let done = self.says("did") && self.says("do") || self.says("have") && self.says("done");
         let small = SMALL | I | WHAT | LATEST | DONE;
@@ -624,7 +650,8 @@ impl Heard<'_> {
         if self.has(DIFF) {
             return Some(compared).filter(|all| !all.is_empty());
         }
-        Some(if dated {
+        // "My history" is all of it, and the comparison only the files.
+        Some(if dated || self.says("history") {
             [vec![history], compared].concat()
         } else {
             [compared, vec![history]].concat()
@@ -923,9 +950,11 @@ impl Heard<'_> {
     }
 
     fn motion(&self) -> Option<Vec<Offer>> {
-        let around = SMALL | I | CHANGE | BIT | LOTS | MODE;
+        let around = SMALL | I | CHANGE | BIT | LOTS | MODE | SHOW;
         let less = OFF | NOT | STOP | CALM | DOWN | TOO;
-        let more = ON | START | FULL | UP;
+        // "Show all movement"
+        let all = if self.has(SHOW) { ALL } else { Roles::NONE };
+        let more = ON | START | FULL | UP | all;
         if self.asks || !self.only(around | less | more | MOTION) || !self.has(MOTION) {
             return None;
         }
@@ -1097,13 +1126,17 @@ impl Heard<'_> {
         ];
         let around = SMALL | I | CHANGE | GO | SHOW | START | USED | ANSWER | CONNECT | OFF;
         let named = CLAUDE | GPT | COPILOT;
+        let choices = |label| vec![choices(SettingName::Provider, label)];
+        if self.says("who answers") && self.only(around) && !self.asks {
+            return Some(choices("Choose who answers"));
+        }
         if self.asks || self.count(named) != 1 || !self.only(around | named) || self.forbids() {
             return None;
         }
         let (_, provider, name) = known.into_iter().find(|(role, ..)| self.has(*role))?;
         if !self.has(CONNECT) {
             let wished = self.has(CHANGE | GO | START | USED | ANSWER);
-            return wished.then(|| vec![choices(SettingName::Provider, "Choose who answers")]);
+            return wished.then(|| choices("Choose who answers"));
         }
         Some(vec![if self.has(OFF) {
             Offer {
@@ -1138,19 +1171,18 @@ impl Heard<'_> {
 
     fn machine(&self) -> Option<Vec<Offer>> {
         let around = SMALL | I | IS | WHAT | HOW | WHY | WHEN | LOTS | USED | COMPUTER | CHANGE;
-        let parts = SLOW | MEMORY | STORAGE | PROCESSOR | NETWORK;
-        let around = if self.has(STORAGE) {
-            around | SPACE
-        } else {
-            around
-        };
+        let around = around | SHOW | GO;
+        // "How much space is left" is about the disk.
+        let space = self.has(STORAGE) || self.has(SPACE) && self.has(HOW) && self.has(USED);
+        let storage = if space { STORAGE | SPACE } else { STORAGE };
+        let parts = SLOW | MEMORY | PROCESSOR | NETWORK | storage;
         if !self.has(parts) || !self.only(around | parts | FULL | ALL) {
             return None;
         }
-        let asked = self.has(USED | HOW);
+        let asked = self.has(USED | HOW) || self.has(WHAT) && self.has(GO);
         let (about, label) = if self.has(SLOW) && self.has(IS | WHY | WHAT) {
             (MachineQuestion::WhySlow, "Why it's slow")
-        } else if self.has(STORAGE) {
+        } else if space {
             (MachineQuestion::Storage, "Show how much space is left")
         } else if self.has(MEMORY) && asked {
             (MachineQuestion::Memory, "Show how much memory is in use")

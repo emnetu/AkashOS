@@ -299,11 +299,11 @@ fn painted(source: Source, line: &DiffLine, changed_ending: bool) -> AnyView {
     let words = parts(&line.text, &line.changed)
         .into_iter()
         .map(|(text, changed)| {
-            let text = text.to_owned();
+            let text = source_text(text);
             if changed {
                 view! { <mark>{text}</mark> }.into_any()
             } else {
-                text.into_any()
+                text
             }
         })
         .collect_view();
@@ -320,6 +320,64 @@ fn painted(source: Source, line: &DiffLine, changed_ending: bool) -> AnyView {
         </span>
     }
     .into_any()
+}
+
+/// Keep the original character in the selection and the syntax ranges. The
+/// browser draws its name outside the text, isolated from the surrounding code.
+pub(crate) fn source_text(text: &str) -> AnyView {
+    let pieces = glyphs(text);
+    if pieces.is_empty() {
+        return text.to_owned().into_any();
+    }
+    pieces
+        .into_iter()
+        .map(|(original, label)| {
+            let original = original.to_owned();
+            match label {
+                Some(label) => view! {
+                    <bdi dir="ltr" data-codepoint=label>{original}</bdi>
+                }
+                .into_any(),
+                None => original.into_any(),
+            }
+        })
+        .collect_view()
+        .into_any()
+}
+
+fn glyphs(text: &str) -> Vec<(&str, Option<String>)> {
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        let Some(label) = syntax::invisible(c) else {
+            continue;
+        };
+        if start < at {
+            pieces.push((&text[start..at], None));
+        }
+        // Don't turn a line full of controls into hundreds of thousands of DOM nodes.
+        if pieces.len() >= 128 {
+            let rest = &text[at..];
+            let mut shown = String::new();
+            for c in rest.chars() {
+                if let Some(name) = syntax::invisible(c) {
+                    shown.push('[');
+                    shown.push_str(&name);
+                    shown.push(']');
+                } else {
+                    shown.push(c);
+                }
+            }
+            pieces.push((rest, Some(shown)));
+            return pieces;
+        }
+        start = at + c.len_utf8();
+        pieces.push((&text[at..start], Some(label)));
+    }
+    if start != 0 && start < text.len() {
+        pieces.push((&text[start..], None));
+    }
+    pieces
 }
 
 fn label(ending: LineEnding, changed: bool) -> Option<&'static str> {
@@ -456,6 +514,34 @@ mod tests {
                 ("<b>", true),
                 ("!", false)
             ]
+        );
+    }
+
+    #[test]
+    fn controls_have_names_inside_changed_words_but_copy_as_the_original_text() {
+        let code = "a\u{200b}b\u{202e}abc\u{202c}\u{2066}\u{feff}\u{e0041}";
+        let pieces = glyphs(code);
+        assert_eq!(pieces.iter().map(|p| p.0).collect::<String>(), code);
+        assert_eq!(
+            pieces
+                .iter()
+                .filter_map(|p| p.1.as_deref())
+                .collect::<Vec<_>>(),
+            ["U+200B", "U+202E", "U+202C", "U+2066", "U+FEFF", "U+E0041"]
+        );
+        assert!(glyphs("\tlet x = \"\u{1f34a}\";").is_empty());
+        let dense = "x\u{200d}".repeat(1_000);
+        let pieces = glyphs(&dense);
+        assert!(pieces.len() <= 130);
+        assert_eq!(pieces.iter().map(|p| p.0).collect::<String>(), dense);
+        assert!(
+            pieces
+                .last()
+                .unwrap()
+                .1
+                .as_deref()
+                .unwrap()
+                .ends_with("[U+200D]")
         );
     }
 }

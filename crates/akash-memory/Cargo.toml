@@ -1,0 +1,20 @@
+[package]
+name = "akash-memory"
+description = "The few things a person asks AkashOS to remember."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+akash-cards.workspace = true
+akash-fs.workspace = true
+akash-kernel.workspace = true
+akash-proto.workspace = true
+base64.workspace = true
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+zeroize = { version = "1", features = ["serde"] }

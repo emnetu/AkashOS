@@ -116,7 +116,7 @@ const WORDS: &[(Roles, &str)] = &[
     (OTHER, "another other different new"),
     (
         LIKE_COMPUTER,
-        "like_my_computer like_the_computer same_as_my_computer same_as_the_computer
+        "like_my_computer like_your_computer like_the_computer same_as_my_computer same_as_the_computer
          like_my_system like_the_system follow_my_computer follow_the_computer follow_my_system
          follow_the_system match_my_computer match_the_computer match_my_system match_the_system
          system_theme system_appearance system_colours",
@@ -194,7 +194,7 @@ const WORDS: &[(Roles, &str)] = &[
     (CLAUDE, "claude"),
     (GPT, "gpt chatgpt openai"),
     (COPILOT, "copilot"),
-    (ANSWER, "answer answers ask"),
+    (ANSWER, "answer answers ask who_answers"),
     (CLOSE, "close dismiss hide go_back"),
     (SLEEP, "sleep"),
     (LOCK, "lock"),
@@ -208,7 +208,7 @@ const WORDS: &[(Roles, &str)] = &[
     ),
     (
         SMALL,
-        "a an the it its this that these those to in into on of for with at from and or as so please
+        "a an the it its this that these those to in into on over of for with at from and or as so please
          pls plz thanks thank thx ok okay maybe kindly quickly again back still even
          would could can will should want wanna need like love let get got give have has there
          here one some any bit little slightly tad touch somewhat much lot far way really very
@@ -247,6 +247,8 @@ const OPENINGS: &[&str] = &[
     "will you",
     "can i",
     "can we",
+    "can someone",
+    "could someone",
     "could i",
     "could we",
     "may i",
@@ -483,6 +485,19 @@ pub(super) fn partly(said: &[&str], names: &[String]) -> Vec<usize> {
     };
     let found = names.iter().enumerate().filter(|(_, name)| all(name));
     found.map(|(i, _)| i).collect()
+}
+
+/// The same without a "please" at the end.
+pub(super) fn unasked(text: &str) -> &str {
+    let ends = |c: char| c.is_whitespace() || ".,;!?".contains(c);
+    let text = text.trim_end_matches(ends);
+    let (before, last) = text.rsplit_once(' ').unwrap_or(("", text));
+    let polite = ["please", "pls", "plz", "thanks"];
+    if polite.contains(&last.to_lowercase().as_str()) {
+        before.trim_end_matches(ends)
+    } else {
+        text
+    }
 }
 
 /// The words that never name anything.
