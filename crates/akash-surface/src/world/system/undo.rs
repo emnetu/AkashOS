@@ -4,9 +4,9 @@
 //! key again goes further back. Only the service knows which one that is. The window says
 //! what happened and what the key takes back next, so nobody presses it blindly.
 
-use akash_proto::{Deed, PastChange, UndoOutcome};
+use akash_proto::{Deed, ItemId, PastChange, UndoOutcome};
 
-use super::{past, saving::Saving};
+use super::{bin::Bin, past, saving::Saving};
 use crate::{
     live::{self, Refused},
     world::deeds::Said,
@@ -14,20 +14,28 @@ use crate::{
 
 const NEWEST: &str = "/api/history/next";
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Which {
     Change(u64),
     /// The newest change that can be taken back.
     Newest,
     /// What was taken back last, to have it again.
     Undone,
+    /// The one that deleted this.
+    Deletion(ItemId),
 }
 
 impl Which {
     /// The number of the change to undo, if there is one.
-    async fn number(self) -> Result<Option<u64>, Refused> {
+    async fn number(&self, bin: Bin) -> Result<Option<u64>, Refused> {
         let path = match self {
-            Self::Change(number) => return Ok(Some(number)),
+            Self::Change(number) => return Ok(Some(*number)),
+            Self::Deletion(id) => {
+                if bin.deletion(id).is_none() {
+                    bin.look().await?;
+                }
+                return Ok(bin.deletion(id));
+            }
             Self::Newest => NEWEST,
             Self::Undone => "/api/history/next?back=true",
         };
@@ -41,7 +49,7 @@ pub async fn take_back(saving: Saving, which: Which) -> Said {
     if live::preview() {
         return nothing(which);
     }
-    let number = match which.number().await {
+    let number = match which.number(saving.bin()).await {
         Ok(Some(number)) => number,
         Ok(None) => return nothing(which),
         Err(refused) => return failed(refused, which),
@@ -53,7 +61,7 @@ pub async fn take_back(saving: Saving, which: Which) -> Said {
             undone,
             now,
         }) => {
-            saving.take_over(&change.target, now);
+            saving.take_over(&change, now);
             // Whoever presses the key several times quickly only reads the last line.
             let next = match saving.is_waiting() || undone.undoes.is_some() {
                 true => None,
@@ -109,10 +117,12 @@ fn too_late(is_as_before: bool) -> Said {
 fn nothing(which: Which) -> Said {
     let text = match which {
         Which::Undone => "Nothing is undone.",
+        Which::Deletion(_) => "Nothing is left of this to bring back.",
         _ => "Nothing left to undo here.",
     };
     Said {
         text: text.into(),
+        wrong: matches!(which, Which::Deletion(_)),
         ..Said::default()
     }
 }
@@ -123,6 +133,7 @@ fn failed(refused: Refused, which: Which) -> Said {
         Which::Change(_) if refused.status == Some(404) => None,
         Which::Change(change) => Some(undo(change)),
         Which::Newest => Some(Deed::Undo { change: None }),
+        Which::Deletion(id) => Some(Deed::BringBack { id }),
         Which::Undone => None,
     };
     let again = again.map(|deed| ("Try again".into(), deed));

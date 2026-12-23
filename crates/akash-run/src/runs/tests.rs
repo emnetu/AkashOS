@@ -1,7 +1,7 @@
-use std::{fs, time::Duration};
+use std::{collections::BTreeSet, fs, time::Duration};
 
 use akash_proto::{
-    Deed, Pace, ProviderId, QuestionState, Run, RunAgent, RunReply, RunResume, RunState,
+    AskedBy, Deed, Pace, ProviderId, QuestionState, Run, RunAgent, RunReply, RunResume, RunState,
     RunStepKind, RunWith,
 };
 use serde_json::json;
@@ -46,8 +46,12 @@ async fn sixteen_agents_work_at_once_and_no_more() {
     let full = start_with(&runs, practice.clone());
     assert!(matches!(full, Err(Error::Full(_))));
 
+    let names: BTreeSet<&String> = working.iter().map(|run| &run.name).collect();
+    assert_eq!(names.len(), 16);
+
     runs.stop(&working[3].run_id).unwrap();
-    start_with(&runs, practice).unwrap();
+    let next = start_with(&runs, practice).unwrap();
+    assert!(!names.contains(&next.name));
     let again = RunResume {
         run_id: working[3].run_id.clone(),
         words: None,
@@ -76,13 +80,14 @@ async fn an_answer_brings_its_lines_and_is_seen_to_be_read() {
     let need = runs.standing(&shop()).unwrap().needs.remove(0);
     assert_eq!(
         need.asks,
-        "A practice run asks: “On Saturdays the shop opens at ….”"
+        "Practice run Kite asks: “On Saturdays the shop opens at ….”"
     );
     assert_eq!(need.offers[1].label, "“7”");
     let deed = Deed::AnswerRun {
         run: run.run_id.clone(),
         question: question.question_id.clone(),
         choice: 0,
+        also: Vec::new(),
     };
     assert_eq!(need.offers[0].deed, deed);
 
@@ -138,17 +143,33 @@ async fn agents_that_ask_the_same_are_one_need() {
     };
     assert_eq!(
         both.asks,
-        "2 practice runs ask the same: “On Saturdays the shop opens at ….”"
+        "Practice run Kite and practice run Finch ask the same: “On Saturdays the shop opens at ….”"
     );
-    assert_eq!((both.holds_up.len(), both.offers.len()), (2, 0));
+    assert_eq!((both.holds_up.len(), both.offers.len()), (2, 2));
+    assert!(both.offers[1].effect.starts_with("Answers all 2."));
     let first = asking[0].question.as_ref().unwrap();
+    let last = asking[2].question.as_ref().unwrap();
+    let deed = Deed::AnswerRun {
+        run: asking[0].run_id.clone(),
+        question: first.question_id.clone(),
+        choice: 1,
+        also: vec![AskedBy {
+            run: asking[2].run_id.clone(),
+            question: last.question_id.clone(),
+        }],
+    };
+    assert_eq!(both.offers[1].deed, deed);
     assert_eq!(both.since_ms, first.asked_ms);
-    assert!(sunday.asks.starts_with("A practice run asks: “On Sundays"));
+    assert!(
+        sunday
+            .asks
+            .starts_with("Practice run Teal asks: “On Sundays")
+    );
 
     answer(&runs, &asking[0], RunReply::Choice { choice: 1 }).unwrap();
     let mut left = needs();
     left.retain(|need| need.asks.contains("Saturdays"));
-    assert_eq!((left.len(), left[0].offers.len()), (1, 2));
+    assert_eq!((left.len(), left[0].holds_up.len()), (1, 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -381,7 +402,7 @@ async fn the_demonstration_works_without_a_script_and_is_always_called_practice(
     answer(&runs, &asking, RunReply::Agent).unwrap();
     let done = until_it(&runs, &run, RunState::Ready).await;
     assert_eq!(done.changed, 2);
-    let quiet = "It doesn't mention 1 of the places it changed. It says that 1 thing isn't done.";
+    let quiet = "Its report leaves out 1 of its 2 changes. It says that 1 thing isn't done.";
     assert!(done.because.ends_with(quiet), "{}", done.because);
     assert!(done.report.unwrap().0.contains("No model took part"));
     let detail = runs.get(&run.run_id).unwrap();
@@ -407,6 +428,6 @@ async fn an_agent_gets_its_places_again_after_it_changed_something() {
     let steps = [Started, Looked, Changed, Looked, Changed, Looked, Finished];
     assert_eq!(kinds(&runs, &done), steps);
     assert_eq!(done.report.unwrap().0, "Done.");
-    let quiet = "It doesn't say what each change is for.";
+    let quiet = "Its report doesn't say what each change is for.";
     assert!(done.because.ends_with(quiet), "{}", done.because);
 }

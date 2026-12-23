@@ -44,6 +44,21 @@ impl Words {
         Self::new(rest.unwrap_or(&text))
     }
 
+    /// Whether this is said to somebody, and not the name of a file or a line to look for:
+    /// it ends with a question mark, or it is three words or more and nothing in it looks
+    /// like code.
+    pub fn is_sentence(&self) -> bool {
+        let looks = ["file", "find", "text", "word", "line", "open", "go"];
+        let plain = |c: char| c.is_alphanumeric() || c.is_whitespace() || ",.'’-!%&".contains(c);
+        self.text.ends_with('?')
+            || (self.text.split_whitespace().count() > 2
+                && !self
+                    .parts
+                    .first()
+                    .is_some_and(|first| looks.contains(&first.as_str()))
+                && self.text.chars().all(plain))
+    }
+
     /// Whether the name begins with exactly what was typed.
     pub fn begin(&self, name: &str) -> bool {
         name.to_lowercase().starts_with(&self.text.to_lowercase())
@@ -83,6 +98,27 @@ mod tests {
             ),
         ] {
             assert_eq!(Words::new(typed).fit(name), fits, "{typed:?} in {name:?}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_is_asked_and_a_name_is_looked_for() {
+        for (typed, is) in [
+            ("kite?", true),
+            ("show my mail", true),
+            ("what's on today, and who comes", true),
+            ("how big is board.rs", true),
+            ("board.rs", false),
+            ("my mail", false),
+            ("find the last kite", false),
+            ("Open the last kite", false),
+            ("go to line 8", false),
+            ("error: no such file", false),
+            ("at draw (web/board.js:4:12)", false),
+            ("let a = b", false),
+            ("", false),
+        ] {
+            assert_eq!(Words::new(typed).is_sentence(), is, "{typed:?}");
         }
     }
 

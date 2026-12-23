@@ -2,9 +2,9 @@
 
 use std::{fmt::Write, sync::Arc};
 
-use akash_proto::{ProviderId, RunAgent, RunStep};
+use akash_proto::{ProviderId, RunAbout, RunAgent, RunStep};
 
-use crate::Desk;
+use crate::{Desk, given::heard};
 
 /// Does the work of one run.
 #[async_trait::async_trait]
@@ -29,6 +29,9 @@ pub trait Agents: Send + Sync + 'static {
 pub struct Brief {
     pub project: String,
     pub task: String,
+    pub about: Option<RunAbout>,
+    /// The person sees other lines there than the copy has.
+    pub unsaved: bool,
     /// Only when it goes on with a run that had stopped.
     pub before: Option<Before>,
 }
@@ -93,6 +96,9 @@ impl Brief {
             "The project is called {}.\n\nThe task, in the person's words:\n{}",
             self.project, self.task
         );
+        if let Some(about) = &self.about {
+            let _ = write!(text, "\n\n{}", heard(about, self.unsaved));
+        }
         let Some(before) = &self.before else {
             return text;
         };

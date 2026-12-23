@@ -14,7 +14,7 @@ use tokio::{sync::oneshot, task::spawn_blocking, time::sleep};
 use crate::{
     Answer, Error,
     copy::{Copy, No, Trouble},
-    handover::{Finished, Listed},
+    handover::{Finished, Listed, in_its_copy},
     office::{Draft, Office},
     question::used,
     store::Record,
@@ -190,16 +190,16 @@ impl Desk {
                 }
                 None => {
                     draft.step(RunStepKind::Finished, "Ended its work without a report.");
-                    draft.state(
-                        RunState::Ready,
-                        "It ended without saying that it was finished. Check what it changed.",
-                    );
+                    let what = in_its_copy(draft.record.changed as usize);
+                    let because = format!("It ended without saying that it was finished. {what}");
+                    draft.state(RunState::Ready, because);
                 }
             },
             Err(why) => {
                 draft.cut_off();
                 draft.step(RunStepKind::Failed, why.clone());
-                draft.state(RunState::Failed, why);
+                let what = in_its_copy(draft.record.changed as usize);
+                draft.state(RunState::Failed, format!("{why} {what}"));
             }
         }
         self.office.close(draft);
@@ -318,7 +318,8 @@ impl Desk {
                 over = true;
                 let why = "It used more tools than one run can, and didn't finish.";
                 draft.step(RunStepKind::Failed, why);
-                draft.state(RunState::Failed, why);
+                let what = in_its_copy(draft.record.changed as usize);
+                draft.state(RunState::Failed, format!("{why} {what}"));
             }
             Then::Refused => {}
             Then::Ask(question) => {

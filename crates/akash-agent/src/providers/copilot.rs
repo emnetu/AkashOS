@@ -400,8 +400,7 @@ pub(super) async fn complete(
     converse(kernel, account, config(system), None, ask).await
 }
 
-/// Holds one conversation, and deletes it however it ends. If that fails, a run is told so
-/// even when it is over, and anything else fails with it.
+/// Holds one conversation on the person's sign-in.
 async fn converse<T, E, F>(
     kernel: &dyn Kernel,
     account: &Identity,
@@ -420,17 +419,34 @@ where
         None if fresh_home(kernel)?.is_some() => return Err(Problem::SignIn.into()),
         None => None,
     };
+    let account = account.id.clone();
+    let talk = |session: Arc<Session>| async move {
+        select(&session, account).await?;
+        talk(session).await
+    };
+    hold(kernel, home, config, run, talk).await
+}
+
+/// Deletes the conversation however it ends. If that fails, a run is told so even when it
+/// is over, and anything else fails with it.
+async fn hold<T, E, F>(
+    kernel: &dyn Kernel,
+    home: Option<PrivateScratch>,
+    config: CreateSessionOptions,
+    run: Option<Desk>,
+    talk: impl FnOnce(Arc<Session>) -> F + Send + 'static,
+) -> Result<T, E>
+where
+    T: Send + 'static,
+    E: From<Problem> + Send + 'static,
+    F: Future<Output = Result<T, E>> + Send,
+{
     let turn = Turn {
         id: uuid::Builder::from_random_bytes(random(kernel)?)
             .into_uuid()
             .to_string(),
         config,
         run,
-    };
-    let account = account.id.clone();
-    let talk = |session: Arc<Session>| async move {
-        select(&session, account).await?;
-        talk(session).await
     };
     // A task of its own: a request that nobody waits for any more still has a
     // conversation to delete.

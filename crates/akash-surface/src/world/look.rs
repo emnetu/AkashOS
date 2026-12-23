@@ -81,7 +81,8 @@ fn show(world: World, thing: Thing, camera: Camera, around: &Rect) {
     if near && !thing.filled.get_untracked() {
         world.slices.add(move || set(thing.filled, true));
     }
-    set(thing.near, near || (thing.loose && readable));
+    let made = thing.filled.get_untracked();
+    set(thing.near, near || (thing.loose && readable && made));
 }
 
 /// Nothing is drawn again for a value it already has.
