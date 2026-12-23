@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use akash_fs::AkashFs;
-use akash_kernel::{MemoryKernel, SharedKernel};
+use akash_kernel::MemoryKernel;
 use akash_proto::{
     AgentEvent, ApiError, Boot, ItemBody, ItemDetail, Placement, ProviderId, ProviderState,
     ProviderStatus, Settings,
@@ -17,6 +17,8 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+mod window;
+
 const NOW: i64 = 1_798_000_000_000;
 
 static SURFACE: &[(&str, &[u8])] = &[
@@ -24,12 +26,13 @@ static SURFACE: &[(&str, &[u8])] = &[
     ("akash-surface-1f2e3d4c5b6a7988.js", b"export {}"),
 ];
 
-fn service() -> Router {
-    service_on(Arc::new(MemoryKernel::new(NOW).unwrap()))
+async fn service() -> Router {
+    service_on(Arc::new(MemoryKernel::new(NOW).unwrap())).await
 }
 
-fn service_on(kernel: SharedKernel) -> Router {
-    app(kernel, Surface::Bundled(SURFACE)).unwrap()
+async fn service_on(kernel: Arc<MemoryKernel>) -> Router {
+    let router = app(kernel.clone(), Surface::Bundled(SURFACE)).unwrap();
+    window::opened(router, &kernel.window_ticket().unwrap()).await
 }
 
 struct Answer {
@@ -41,7 +44,7 @@ struct Answer {
 impl Answer {
     fn json<T: serde::de::DeserializeOwned>(&self) -> T {
         serde_json::from_slice(&self.body)
-            .unwrap_or_else(|error| panic!("{error} in {:?}: {:?}", self.status, self.body))
+            .unwrap_or_else(|error| panic!("{error} in {:?}", self.status))
     }
 
     fn header(&self, name: impl header::AsHeaderName) -> &str {
@@ -94,7 +97,7 @@ fn pin(id: &str, z: i32, todo: &Value) -> Value {
 
 #[tokio::test]
 async fn every_refusal_has_plain_words_and_repeats_nothing() {
-    let app = service();
+    let app = service().await;
     let secret = "sk-not-a-real-key";
     let bad_key = format!(r#"{{"method":"{secret}"}}"#);
     let huge = format!(r#"{{"name":"{}"}}"#, "a".repeat(100 << 10));
@@ -138,7 +141,7 @@ async fn every_refusal_has_plain_words_and_repeats_nothing() {
 
 #[tokio::test]
 async fn other_websites_get_nothing_and_no_permission_to_ask() {
-    let app = service();
+    let app = service().await;
     let preflight = Request::options("/api/settings")
         .header("host", "127.0.0.1:7777")
         .header("origin", "https://evil.example")
@@ -165,7 +168,7 @@ async fn other_websites_get_nothing_and_no_permission_to_ask() {
 
 #[tokio::test]
 async fn chatgpt_returns_on_the_browser_port_and_never_echoes_the_callback() {
-    let app = service();
+    let app = service().await;
     let connect = Request::post("/api/providers/gpt/connect")
         .header("host", "127.0.0.1:7777")
         .header("x-forwarded-host", "127.0.0.1:7802")
@@ -218,7 +221,7 @@ async fn chatgpt_returns_on_the_browser_port_and_never_echoes_the_callback() {
 
 #[tokio::test]
 async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
-    let app = service();
+    let app = service().await;
     let page = call(&app, Method::GET, "/", "").await;
     assert_eq!(page.status, StatusCode::OK);
     let policy = page.header(header::CONTENT_SECURITY_POLICY);
@@ -269,7 +272,7 @@ async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
 
 #[tokio::test]
 async fn an_answer_arrives_as_lines_and_ends_with_done() {
-    let app = service();
+    let app = service().await;
     let ask = r#"{"ask":{"type":"request","request":"what needs me today?"}}"#;
     let answer = call(&app, Method::POST, "/api/ask", ask).await;
     assert_eq!(answer.header(header::CONTENT_TYPE), "application/x-ndjson");
@@ -291,7 +294,7 @@ async fn an_answer_arrives_as_lines_and_ends_with_done() {
 
 #[tokio::test]
 async fn only_a_test_build_can_plant_items() {
-    let app = service();
+    let app = service().await;
     let item = json!({
         "id": "todo-planted",
         "title": "Planted",
@@ -322,7 +325,7 @@ async fn a_stored_pin_from_before_live_placements_still_loads() {
     fs.set_record("canvas", "saved", &serde_json::to_vec(&saved).unwrap())
         .unwrap();
     drop(fs);
-    let app = service_on(kernel);
+    let app = service_on(kernel).await;
     let boot = call(&app, Method::GET, "/api/boot", "")
         .await
         .json::<Boot>();
@@ -345,7 +348,7 @@ async fn disconnecting_keeps_a_setting_that_is_saved_at_the_same_moment() {
         .unwrap();
     drop(fs);
 
-    let app = service_on(kernel);
+    let app = service_on(kernel).await;
     let rename = async {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         call(&app, Method::PUT, "/api/settings", r#"{"name":"After"}"#).await
@@ -366,7 +369,7 @@ async fn a_view_of_things_that_are_gone_cannot_take_the_place_of_a_pin() {
         .unwrap();
     drop(fs);
 
-    let app = service_on(kernel);
+    let app = service_on(kernel).await;
     for (todo, status) in [
         (todo("todo-tickets"), StatusCode::OK),
         (todo("todo-gone"), StatusCode::UNPROCESSABLE_ENTITY),
@@ -389,7 +392,7 @@ async fn a_view_of_something_very_long_can_be_pinned() {
         .unwrap();
     drop(fs);
 
-    let app = service_on(kernel);
+    let app = service_on(kernel).await;
     let body = pin("one", 1, &long).to_string();
     let answer = call(&app, Method::PUT, "/api/canvas/one", &body).await;
     assert_eq!(answer.status, StatusCode::OK);
@@ -405,7 +408,7 @@ async fn settings_pins_and_finished_todos_survive_a_power_cut() {
     drop(fs);
 
     let settings = json!({ "onboarded": true, "name": "Mira", "motion": "calm" });
-    let app = service_on(kernel.clone());
+    let app = service_on(kernel.clone()).await;
     for (method, path, body) in [
         (Method::PUT, "/api/settings", settings.clone()),
         (Method::PUT, "/api/canvas/front", pin("front", 2, &todo)),
@@ -426,7 +429,7 @@ async fn settings_pins_and_finished_todos_survive_a_power_cut() {
         );
     }
 
-    let app = service_on(Arc::new(kernel.after_power_cut(7)));
+    let app = service_on(Arc::new(kernel.after_power_cut(7))).await;
     let boot = call(&app, Method::GET, "/api/boot", "")
         .await
         .json::<Boot>();

@@ -27,7 +27,8 @@ C: is nearly full, so build output lives on D:.
 ```powershell
 $env:CARGO_TARGET_DIR = 'D:\akash-build\target-<area>'   # one per area
 $env:PATH = "D:\akash-build\tools;$env:PATH"             # trunk
-cargo run -p akashd                                      # http://127.0.0.1:7777
+cargo run -p akashd                                      # http://127.0.0.1:7777/#enter=<ticket>
+cargo run -q -p akashd window-ticket                     # prints a ticket: works once, for a minute or two
 cd crates\akash-surface; trunk build --release
 ```
 

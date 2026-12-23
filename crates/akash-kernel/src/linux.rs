@@ -11,8 +11,10 @@ use std::{
 
 use crate::{
     Kernel, KernelError, KernelInfo, Project, Result, Volume, check_volume_name,
-    project::ProjectDir, system_random,
+    project::ProjectDir, system_random, window,
 };
+
+const DEFAULT_KEYS: &str = "data/keys";
 
 /// AkashOS on a Linux userland. Also runs on a developer's machine, where the
 /// same `std` calls apply.
@@ -52,6 +54,14 @@ impl LinuxKernel {
         Self::from_settings(|name| std::env::var_os(name))
     }
 
+    /// The launcher needs only the key directory. It must not open the store or projects.
+    pub fn window_ticket() -> Result<String> {
+        let keys = std::env::var_os("AKASH_KEYS")
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| DEFAULT_KEYS.into());
+        window::read(Path::new(&keys))
+    }
+
     fn from_settings(read: impl Fn(&str) -> Option<OsString>) -> Result<Self> {
         let set = |name| read(name).filter(|value| !value.is_empty());
         let path = |name, default: &str| set(name).unwrap_or_else(|| default.into());
@@ -77,7 +87,7 @@ impl LinuxKernel {
             .transpose()?;
         let mut kernel = Self::new(
             path("AKASH_DATA", "data/volumes"),
-            path("AKASH_KEYS", "data/keys"),
+            path("AKASH_KEYS", DEFAULT_KEYS),
             address,
         )?;
         kernel.scratch = set("AKASH_SCRATCH").map(PathBuf::from);
@@ -150,7 +160,7 @@ impl Kernel for LinuxKernel {
             .create(true)
             .truncate(false)
             .open(self.data.join(format!("{name}.akv")))?;
-        claim(&file, name)?;
+        claim(name, || file.try_lock())?;
         sync_dir(&self.data);
         Ok(Box::new(FileVolume(file)))
     }
@@ -171,6 +181,10 @@ impl Kernel for LinuxKernel {
         placed?;
         sync_dir(&self.keys);
         read_key(&path)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound).into())
+    }
+
+    fn set_window_ticket(&self, ticket: Option<&str>) -> Result<()> {
+        window::publish(&self.keys, ticket)
     }
 
     fn private_scratch(&self) -> Result<PathBuf> {
@@ -286,21 +300,25 @@ impl PrivateScratch {
     }
 }
 
-/// Two writers would destroy each other's data, so a volume has one holder. The
-/// short wait is for a holder that was just killed: the system may release its claim
-/// a moment after the process is gone.
-fn claim(file: &File, name: &str) -> Result<()> {
+/// Two writers would destroy each other's data, so a volume has one holder, and none
+/// where files cannot be locked, as on some network folders. The short wait is for a
+/// holder that was just killed: the system may release its claim a moment after the
+/// process is gone.
+fn claim(name: &str, try_lock: impl Fn() -> std::result::Result<(), TryLockError>) -> Result<()> {
     let give_up = Instant::now() + Duration::from_secs(1);
     loop {
-        match file.try_lock() {
+        match try_lock() {
             Ok(()) => return Ok(()),
             Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
                 thread::sleep(Duration::from_millis(20));
             }
             Err(TryLockError::WouldBlock) => return Err(KernelError::VolumeBusy(name.into())),
-            // Some shared folders have no locks. Running unguarded beats not running.
-            Err(TryLockError::Error(e)) if e.kind() == io::ErrorKind::Unsupported => return Ok(()),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
+            Err(TryLockError::Error(source)) => {
+                return Err(KernelError::VolumeLock {
+                    name: name.into(),
+                    source,
+                });
+            }
         }
     }
 }
@@ -474,6 +492,15 @@ mod tests {
         drop(a);
         assert!(!path.exists());
         b.close().unwrap();
+    }
+
+    #[test]
+    fn a_volume_that_cannot_be_locked_is_refused() {
+        let without_locks = || Err(TryLockError::Error(io::ErrorKind::Unsupported.into()));
+        assert!(matches!(
+            claim("store", without_locks),
+            Err(KernelError::VolumeLock { name, .. }) if name == "store"
+        ));
     }
 
     #[test]

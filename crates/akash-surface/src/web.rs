@@ -96,7 +96,9 @@ impl WebState {
 
     fn connection(self, online: bool) -> Self {
         match (self, online) {
-            (Self::Waiting | Self::Loading | Self::Ready, false) => Self::Offline,
+            // A player that is running copes with a short gap by itself. Taking it away
+            // would lose the person's place in the video.
+            (Self::Waiting | Self::Loading, false) => Self::Offline,
             (Self::Offline, true) => Self::Waiting,
             _ => self,
         }
@@ -321,13 +323,14 @@ mod tests {
 
     #[test]
     fn reconnecting_never_reopens_a_player() {
-        for state in [WebState::Waiting, WebState::Loading, WebState::Ready] {
+        for state in [WebState::Waiting, WebState::Loading] {
             let disconnected = state.connection(false);
             assert_eq!(disconnected, WebState::Offline);
             assert!(!disconnected.mounted());
             assert_eq!(disconnected.connection(true), WebState::Waiting);
         }
         assert!(!WebState::default().connection(true).mounted());
+        assert_eq!(WebState::Ready.connection(false), WebState::Ready);
         assert_eq!(
             WebState::Unavailable.connection(false),
             WebState::Unavailable

@@ -172,12 +172,25 @@ END
   done
 }
 
+# AkashOS only answers windows opened from here. This ticket lets one in. It works once and
+# not for long, so it is asked for at the last moment and never shown.
+get_entry() {
+  ticket=$(docker exec akashos /akashd window-ticket 2>/dev/null) || ticket=
+  case $ticket in
+    '' | *[!A-Za-z0-9_-]*) give_up <<'END' ;;
+AkashOS is running, but it didn't let this window in.
+Run ./akash stop, then ./akash again. Everything you pinned is kept.
+END
+  esac
+  entry="$url/#enter=$ticket"
+}
+
 # A window without tabs or an address bar. Chrome and its relatives can do that. It gets
 # a profile of its own, so browser extensions can't read along. The other settings keep
 # it that way: Edge would sign in by itself and bring them back, and all of them would
 # download things that this window never uses.
 as_window() {
-  "$@" --app="$url" --start-maximized --user-data-dir="$profile" \
+  "$@" --app="$entry" --start-maximized --user-data-dir="$profile" \
     --no-first-run --no-default-browser-check \
     --disable-extensions --disable-sync --disable-background-networking \
     --disable-component-update --disable-features=msImplicitSignin,OptimizationHints
@@ -186,16 +199,18 @@ as_window() {
 open_window() {
   case $(uname) in
     Darwin)
+      get_entry
       profile="$HOME/Library/Application Support/AkashOS/Window"
       for app in "Google Chrome" "Microsoft Edge" "Brave Browser" Chromium; do
         [ -d "/Applications/$app.app" ] || [ -d "$HOME/Applications/$app.app" ] || continue
         as_window open -na "$app" --args
         return
       done
-      open "$url"
+      open "$entry"
       ;;
     *)
       [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return
+      get_entry
       for app in google-chrome google-chrome-stable chromium chromium-browser \
         microsoft-edge microsoft-edge-stable brave-browser; do
         at=$(command -v "$app" 2>/dev/null) || continue
@@ -205,7 +220,7 @@ open_window() {
         as_window nohup "$app" >/dev/null 2>&1 &
         return
       done
-      command -v xdg-open >/dev/null 2>&1 && xdg-open "$url" >/dev/null 2>&1
+      command -v xdg-open >/dev/null 2>&1 && xdg-open "$entry" >/dev/null 2>&1
       ;;
   esac
 }
@@ -222,9 +237,11 @@ case ${1:-start} in
     [ -z "$before" ] || [ "$before" = "$(image)" ] || docker image rm "$before" >/dev/null 2>&1
     echo
     if [ -n "${AKASH_NO_WINDOW:-}" ] || ! open_window; then
-      echo "AkashOS is ready. Open $url in a browser on this computer."
+      echo "AkashOS is ready. To open its window, run ./akash."
+      echo "To use another browser on this computer, open $url/#enter="
+      echo "followed by what this prints: docker exec akashos /akashd window-ticket"
     else
-      echo "AkashOS is open. You can also find it at $url"
+      echo "AkashOS is open. To open its window again, run ./akash again."
     fi
     echo "It keeps what you pinned when you close its window."
     echo "To stop it: ./akash stop"

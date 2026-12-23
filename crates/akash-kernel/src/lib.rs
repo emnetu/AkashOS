@@ -8,6 +8,7 @@
 mod linux;
 mod memory;
 mod project;
+mod window;
 
 pub use linux::{LinuxKernel, PrivateScratch};
 pub use memory::MemoryKernel;
@@ -31,6 +32,14 @@ pub enum KernelError {
     VolumeName(String),
     #[error("volume {0} is in use, probably by another running AkashOS")]
     VolumeBusy(String),
+    #[error(
+        "volume {name} cannot be locked, so a second AkashOS could damage it. \
+         Keep it in a Docker volume or point AKASH_DATA at a local disk"
+    )]
+    VolumeLock {
+        name: String,
+        source: std::io::Error,
+    },
     #[error("cannot listen on {address}: {source}")]
     Listen {
         address: String,
@@ -79,10 +88,13 @@ pub trait Kernel: Send + Sync + 'static {
     fn uptime_us(&self) -> u64;
     fn fill_random(&self, out: &mut [u8]) -> Result<()>;
     /// Opens a named volume, creating it when it does not exist. A volume has one
-    /// holder at a time; anyone else gets [`KernelError::VolumeBusy`].
+    /// holder at a time; anyone else gets [`KernelError::VolumeBusy`]. Where the system
+    /// cannot keep others out, it is refused with [`KernelError::VolumeLock`].
     fn volume(&self, name: &str) -> Result<Box<dyn Volume>>;
     /// A key that never leaves this machine, used to seal provider credentials.
     fn sealing_key(&self) -> Result<[u8; 32]>;
+    /// Atomically replace the launcher's private entry ticket, or remove it at shutdown.
+    fn set_window_ticket(&self, ticket: Option<&str>) -> Result<()>;
     /// In memory, gone at shutdown, readable only by this process's user.
     /// Allocate a separate [`PrivateScratch`] here for each child process.
     fn private_scratch(&self) -> Result<PathBuf> {

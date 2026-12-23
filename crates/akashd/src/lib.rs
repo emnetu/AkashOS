@@ -6,6 +6,7 @@ mod reply;
 mod store;
 mod stream;
 mod surface;
+mod window;
 
 use std::{
     future::Future,
@@ -21,6 +22,7 @@ use axum::{Router, serve::ListenerExt};
 use tokio::{net::TcpListener, sync::oneshot, time::sleep};
 
 pub use surface::Surface;
+use window::Window;
 
 /// How long an answer in progress may hold up a shutdown.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -29,6 +31,7 @@ struct Services {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
     agent: Agent,
+    window: Arc<Window>,
     changing: Mutex<()>,
 }
 
@@ -40,11 +43,12 @@ impl Services {
     }
 }
 
-/// Opens the person's data and returns everything that answers requests about it.
+/// Opens the person's data and starts renewing the launcher's ticket on the Tokio runtime.
 pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
     let agent = Agent::new(fs.clone(), kernel.clone())?;
     let services = Services {
+        window: Window::open(kernel.clone())?,
         fs,
         kernel,
         agent,
