@@ -84,7 +84,7 @@ COPY --from=service --chown=65532:65532 /out/keys /keys
 COPY --from=service /out/akashd /akashd
 ENV AKASH_ADDR=0.0.0.0:7777 AKASH_DATA=/data AKASH_KEYS=/keys AKASH_VESSEL=docker
 # The start commands put a small folder in memory here. Copilot runs in it, so a sign-in
-# never touches the disk before it has been sealed.
+# is saved only once it has been sealed.
 ENV AKASH_SCRATCH=/run/akash HOME=/run/akash PATH=/usr/bin COPILOT_CLI_DIST_DIR=/usr/lib/copilot
 USER 65532:65532
 VOLUME ["/data", "/keys"]
