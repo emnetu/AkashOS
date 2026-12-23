@@ -1,0 +1,1141 @@
+//! What someone asks to be done, as something they can press.
+//!
+//! "Make it dark", "darker please" and "dark mode on" lead to the same [`Offer`], whatever the
+//! order of the words. That works because AkashOS can do few things, and there are few words
+//! for them. The other direction is what keeps it honest: a sentence is an instruction only
+//! when every single word of it belongs to that instruction. "What does dark mode do in this
+//! project?" has words left over, so it stays a question.
+//!
+//! An offer does nothing by itself. Its label says exactly what will happen.
+
+mod said;
+
+use akash_proto::{
+    Appearance, Deed, MachineQuestion, MotionPreference, Offer, PastChange, Place, PlaceId,
+    ProjectId, ProviderId, Setting, SettingName, Settings, WhyNot,
+};
+use said::*;
+
+/// Nobody reads more than this while writing.
+const MOST_OFFERS: usize = 3;
+/// How many pixels "larger" means.
+const LARGER: i32 = 2;
+
+/// What is so when someone asks.
+#[derive(Debug, Clone, Default)]
+pub struct Here {
+    pub settings: Settings,
+    pub places: Vec<Place>,
+    /// Where they are.
+    pub at: Option<PlaceId>,
+    /// Code, differences or a terminal have their attention.
+    pub in_code: bool,
+}
+
+/// Finds what "undo that" would take back. Only asked when somebody says so, because that can
+/// mean going through a long history.
+pub(crate) type Newest<'a> = &'a dyn Fn() -> Option<PastChange>;
+
+/// What a request asks to be done. Empty when it doesn't.
+pub(crate) fn offers(text: &str, here: &Here, newest: Newest<'_>) -> Vec<Offer> {
+    let names: Vec<String> = here.places.iter().map(|p| p.name.clone()).collect();
+    let mut found = agent(text, here).unwrap_or_else(|| {
+        let words = said::words(text);
+        if explains_itself(&words) {
+            return vec![help()];
+        }
+        let read = |words: &[String]| {
+            let (plain, asks) = said::plain(words.to_vec(), &names);
+            let said = said::read(&plain, &names);
+            let heard = Heard {
+                said,
+                asks,
+                here,
+                newest,
+            };
+            heard.offers()
+        };
+        let whole = read(&words);
+        // The last word may still go on: "turn on da".
+        let typing = text.ends_with(char::is_alphanumeric);
+        if !whole.is_empty() || !typing {
+            return whole;
+        }
+        // "Make it dark p" is still about the same, until it can't be "please" any more.
+        let Some((last, before)) = words.split_last() else {
+            return vec![];
+        };
+        let so_far = read(before);
+        // A single letter says too little, unless there is something to go on.
+        let enough = match last.chars().count() {
+            1 => !so_far.is_empty() || said::begun(before, &names),
+            2 => !before.is_empty(),
+            _ => true,
+        };
+        if !enough {
+            return vec![];
+        }
+        let goes_on = said::completions(&words, &names);
+        let mut goes_on: Vec<Vec<Offer>> = goes_on.iter().map(|words| read(words)).collect();
+        goes_on.retain(|offers| !offers.is_empty());
+        // "Make the text bi" is no longer about any size.
+        let open = |offer: &Offer| matches!(offer.deed, Deed::ShowSettings { .. });
+        if goes_on.contains(&so_far) && !so_far.iter().any(open) {
+            return so_far;
+        }
+        goes_on.into_iter().next().unwrap_or_default()
+    });
+    found.truncate(MOST_OFFERS);
+    found
+}
+
+/// How a request is read, word by word.
+#[cfg(test)]
+pub(crate) fn explained(text: &str, here: &Here) -> String {
+    let names: Vec<String> = here.places.iter().map(|p| p.name.clone()).collect();
+    let (plain, asks) = said::plain(said::words(text), &names);
+    let said = said::read(&plain, &names);
+    let said = said
+        .iter()
+        .map(|w| format!("  {} {:?}", w.text, w.roles.names()));
+    format!(
+        "{text}: asks {asks}\n{}",
+        said.collect::<Vec<_>>().join("\n")
+    )
+}
+
+/// Questions that are answered by the page about keys.
+fn explains_itself(words: &[String]) -> bool {
+    const ASKED: &[&str] = &[
+        "what can you do",
+        "what can i do",
+        "what can i do here",
+        "what can i do with this",
+        "what can i say",
+        "what can i say here",
+        "what can i ask",
+        "what can i type",
+        "how does this work",
+        "how does it work",
+        "how does akashos work",
+        "how do i use this",
+        "how do i use it",
+        "how do i use akashos",
+        "how do you work",
+    ];
+    let said = words.join(" ");
+    ASKED.contains(&said.as_str())
+}
+
+/// "Have an agent fix the login": everything after it is the task, in the person's words.
+fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
+    const FIRST: &str = "start run launch get have let ask tell put send use give assign make set
+        need want could can would should";
+    const AROUND: &str =
+        "a an the new another one more some my our please you i we like to let's us now
+        just hey ok okay so and this that it on strat";
+    const NEXT: &[&str] = &[
+        "and have it",
+        "and let it",
+        "it should",
+        "should",
+        "must",
+        "to",
+        "on",
+        "for",
+        "that",
+        "who",
+        "which",
+        "with",
+        "about",
+        "please",
+    ];
+    let has = |row: &str, word: &str| row.split_whitespace().any(|w| w == word);
+    let mut verb = false;
+    let mut rest = text.trim_start();
+    let (word, after) = loop {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let small = bare.to_lowercase().replace('\u{2019}', "'");
+        // "Start an ag"
+        let begun = verb && after.is_empty() && small.len() > 1 && "agent".starts_with(&small);
+        if small == "agent" || begun || said::slipped(&small, "agent") {
+            break (word, after);
+        }
+        verb |= has(FIRST, &small);
+        if !has(FIRST, &small) && !has(AROUND, &small) {
+            return None;
+        }
+        rest = after.trim_start();
+        if rest.is_empty() {
+            return None;
+        }
+    };
+    let told = !word.ends_with(char::is_alphanumeric);
+    let mut task = after.trim();
+    // "Agent.rs" is a file, and "agent history" is no task.
+    let next = task.split_whitespace().next();
+    let to = matches!(next, Some("to" | "should" | "must"));
+    if !verb && !told && !to && !task.is_empty() {
+        return None;
+    }
+    let mut place = None;
+    loop {
+        let before = task;
+        task = task.trim_start_matches([',', ':', '-']).trim_start();
+        for next in NEXT {
+            if let Some(rest) = after_words(task, next) {
+                task = rest;
+                break;
+            }
+        }
+        if place.is_none()
+            && let Some((at, rest)) = in_place(task, here)
+        {
+            (place, task) = (Some(at), rest);
+        }
+        if task == before {
+            break;
+        }
+    }
+    let task = task.trim_matches(|c: char| c.is_whitespace() || ".,:;!?".contains(c));
+    // "Get an agent on this"
+    let points = ["this", "that", "it", "me", "us", "here", "now"];
+    let points = points.iter().any(|word| task.eq_ignore_ascii_case(word));
+    let task = if points { "" } else { task };
+    // "Fix the tests in akash-surface"
+    let named = place.or_else(|| {
+        let words = said::words(task);
+        let names: Vec<String> = here.places.iter().map(|p| p.name.clone()).collect();
+        let said = said::read(&words, &names);
+        let mut around = said.windows(2);
+        around.find_map(|w| {
+            w[1].place
+                .filter(|_| matches!(w[0].text.as_str(), "in" | "of"))
+        })
+    });
+    let place = named.map(|i| &here.places[i]).or_else(|| here.place());
+    let project = place.and_then(|p| p.project.clone());
+    // A task that names the place need not have it said again.
+    let said_so = named.is_some()
+        && place.is_some_and(|p| task.to_lowercase().contains(&p.name.to_lowercase()));
+    let within = place.filter(|_| project.is_some() && !said_so);
+    let within = within.map_or(String::new(), |p| format!(" in {}", p.name));
+    let (label, effect) = if task.is_empty() {
+        (
+            format!("Prepare an agent{within}"),
+            "Say what it should do, and see what it may do first.",
+        )
+    } else {
+        let short = shortened(task);
+        (
+            format!("Prepare an agent for “{short}”{within}"),
+            "See what it may do before it starts.",
+        )
+    };
+    let task = task.to_owned();
+    Some(vec![offer(
+        label,
+        effect,
+        Deed::PrepareRun { project, task },
+    )])
+}
+
+/// What follows these words, if the text starts with them.
+fn after_words<'a>(text: &'a str, words: &str) -> Option<&'a str> {
+    let head = text.get(..words.len())?;
+    let rest = &text[words.len()..];
+    let whole = rest.is_empty() || rest.starts_with(|c: char| !c.is_alphanumeric());
+    (head.eq_ignore_ascii_case(words) && whole)
+        .then(|| rest.trim_start_matches(|c: char| c.is_whitespace() || c == ':'))
+}
+
+/// "In Harbor to fix the login": the place, and what comes after it.
+fn in_place<'a>(text: &'a str, here: &Here) -> Option<(usize, &'a str)> {
+    let rest = after_words(text, "in").unwrap_or(text);
+    let places = here.places.iter().enumerate();
+    let found = places.filter_map(|(i, place)| {
+        let rest = after_words(rest, &place.name)?;
+        // "Harbor is broken" is a task about it.
+        let ends = rest.is_empty() || after_words(rest, "to").is_some();
+        ends.then_some((i, rest, place.name.len()))
+    });
+    let (i, rest, _) = found.max_by_key(|(.., n)| *n)?;
+    Some((i, rest))
+}
+
+/// As much of a task as fits on one line.
+fn shortened(task: &str) -> String {
+    const LONGEST: usize = 48;
+    let task = task.split_whitespace().collect::<Vec<_>>().join(" ");
+    if task.chars().count() <= LONGEST {
+        return task;
+    }
+    let short: String = task.chars().take(LONGEST).collect();
+    let end = short.rfind(' ').unwrap_or(short.len());
+    format!("{}…", short[..end].trim_end())
+}
+
+fn offer(label: impl Into<String>, effect: impl Into<String>, deed: Deed) -> Offer {
+    Offer {
+        label: label.into(),
+        effect: effect.into(),
+        way_back: true,
+        deed,
+    }
+}
+
+fn help() -> Offer {
+    offer("Help with keys", "What every key does.", Deed::Help)
+}
+
+/// One honest sentence. Taking it does nothing.
+pub(crate) fn not_possible(what: &str, why: WhyNot) -> Offer {
+    let (label, effect) = match why {
+        WhyNot::Yet => (format!("AkashOS can't {what} yet"), ""),
+        WhyNot::OutOfReach => (
+            format!("AkashOS can't {what}"),
+            "The computer around it looks after that.",
+        ),
+    };
+    let what = what.to_owned();
+    offer(label, effect, Deed::NotPossible { what, why })
+}
+
+/// Nothing is decided yet, so nothing changes yet.
+fn choices(about: SettingName, label: &str) -> Offer {
+    let about = Some(about);
+    offer(label, "Nothing changes yet.", Deed::ShowSettings { about })
+}
+
+/// What was asked for is so already.
+fn already(about: SettingName, label: impl Into<String>) -> Offer {
+    let about = Some(about);
+    offer(label, "Show the choices.", Deed::ShowSettings { about })
+}
+
+impl Here {
+    fn place(&self) -> Option<&Place> {
+        let at = self.at.as_ref()?;
+        self.places.iter().find(|place| place.id == *at)
+    }
+}
+
+/// One thing AkashOS can do, looked for in what was said.
+type Reading<T> = fn(&T) -> Option<Vec<Offer>>;
+
+/// A request, word by word.
+struct Heard<'a> {
+    said: Vec<Said>,
+    asks: bool,
+    here: &'a Here,
+    newest: Newest<'a>,
+}
+
+/// Which size is meant.
+#[derive(Clone, Copy, PartialEq)]
+enum Sized {
+    Text,
+    Code,
+}
+
+impl Heard<'_> {
+    fn offers(&self) -> Vec<Offer> {
+        if self.said.is_empty() || self.only(SMALL | I) {
+            return vec![];
+        }
+        let all: [Reading<Self>; 18] = [
+            Self::go,
+            Self::afar,
+            Self::undo,
+            Self::changes,
+            Self::size,
+            Self::light,
+            Self::wrap,
+            Self::motion,
+            Self::theme,
+            Self::settings,
+            Self::help,
+            Self::server,
+            Self::terminal,
+            Self::leave,
+            Self::provider,
+            Self::port,
+            Self::machine,
+            Self::out_of_reach,
+        ];
+        all.iter().find_map(|what| what(self)).unwrap_or_default()
+    }
+
+    fn has(&self, roles: Roles) -> bool {
+        self.said.iter().any(|w| w.roles.meets(roles))
+    }
+
+    /// Whether every word does one of these. This is what tells an instruction from a sentence
+    /// that shares words with it.
+    fn only(&self, roles: Roles) -> bool {
+        self.said.iter().all(|w| w.roles.meets(roles))
+    }
+
+    fn count(&self, roles: Roles) -> usize {
+        self.said.iter().filter(|w| w.roles.meets(roles)).count()
+    }
+
+    fn says(&self, words: &str) -> bool {
+        self.said.iter().any(|w| w.text == words)
+    }
+
+    fn number(&self) -> Option<u32> {
+        self.said.iter().find_map(|w| w.number)
+    }
+
+    /// "Don't make it dark", "never start"
+    fn forbids(&self) -> bool {
+        let not = self
+            .said
+            .iter()
+            .position(|w| matches!(w.text.as_str(), "not" | "never"));
+        not.is_some_and(|at| {
+            let after = &self.said[at + 1..];
+            after
+                .iter()
+                .any(|w| w.roles.meets(CHANGE | GO | SHOW | START | UNDO))
+        })
+    }
+
+    /// The place that was named, or else the one they are in.
+    fn place(&self) -> Option<&Place> {
+        let named = self.said.iter().find_map(|w| w.place);
+        named
+            .map(|i| &self.here.places[i])
+            .or_else(|| self.here.place())
+    }
+
+    fn project(&self) -> Option<(&Place, ProjectId)> {
+        let place = self.place()?;
+        Some((place, place.project.clone()?))
+    }
+
+    fn go(&self) -> Option<Vec<Offer>> {
+        if self.asks && !self.said[0].roles.meets(WHERE) {
+            return None;
+        }
+        let to = |i: usize| {
+            let place = &self.here.places[i];
+            let line = place.standing.line.clone();
+            let deed = Deed::Go {
+                place: place.id.clone(),
+            };
+            offer(format!("Go to {}", place.name), line, deed)
+        };
+        let around = SMALL | I | SHOW | GO | PROJECT | WHERE | IS;
+        if self.only(around | PLACE) && self.count(PLACE) == 1 {
+            let place = self.said.iter().find_map(|w| w.place)?;
+            return Some(vec![to(place)]);
+        }
+        // "Go to boats" is about Paper Boats.
+        let names: Vec<String> = self.here.places.iter().map(|p| p.name.clone()).collect();
+        let rest: Vec<&str> = (self.said.iter())
+            .filter(|w| !w.roles.meets(around) || said::names(&w.text, &names))
+            .map(|w| w.text.as_str())
+            .collect();
+        if rest.is_empty() || !self.has(GO | PROJECT) || self.has(PLACE) {
+            return None;
+        }
+        let named = said::partly(&rest, &names);
+        (!named.is_empty()).then(|| named.into_iter().map(to).collect())
+    }
+
+    fn afar(&self) -> Option<Vec<Offer>> {
+        let small = SMALL | I | SHOW | GO | PROJECT;
+        if self.asks || !self.only(small | ALL | AFAR) {
+            return None;
+        }
+        let steps = self.says("zoom out") || self.says("step back");
+        let projects = self.has(PROJECT) && self.has(ALL | AFAR)
+            || self.says("projects") && self.has(SHOW | GO);
+        let shows = self.has(SHOW | GO) && (self.says("everything") || self.says("overview"));
+        if !steps && !projects && !shows {
+            return None;
+        }
+        let effect = "All projects from far away.";
+        let mut all = vec![offer("Look at everything", effect, Deed::ShowWorld)];
+        if self.says("zoom out") {
+            all.extend(self.sizes(&[Sized::Text, Sized::Code], |now, _| now - LARGER));
+        }
+        Some(all)
+    }
+
+    fn undo(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | LATEST | STEP | WHAT | CHANGED;
+        if self.asks || self.forbids() || !self.has(UNDO) || !self.only(UNDO | around) {
+            return None;
+        }
+        Some(vec![match (self.newest)() {
+            Some(change) => offer(
+                "Undo the last change",
+                change.sentence,
+                Deed::Undo {
+                    change: Some(change.seq),
+                },
+            ),
+            None => offer(
+                "There is nothing to undo",
+                "Show everything that changed.",
+                Deed::ShowHistory,
+            ),
+        }])
+    }
+
+    fn changes(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | IS | WHAT | WHEN | LATEST | SHOW | CHANGE | PLACE | PROJECT | DONE;
+        // Elsewhere, files are documents of theirs.
+        let project = self.project();
+        let around = if project.is_some() {
+            around | FILES
+        } else {
+            around
+        };
+        let ways = CHANGES | CHANGED | DIFF | OTHER;
+        // "What can I change" asks for something else.
+        if !self.only(around | ways) || self.forbids() || self.says("can") {
+            return None;
+        }
+        // "What did I change", "show me what changed", "show changed files", "what is different"
+        let told = self.has(WHAT | FILES) && self.has(ways);
+        // "What did I just do"
+        let done = self.says("did") && self.says("do") || self.says("have") && self.says("done");
+        let small = SMALL | I | WHAT | LATEST | DONE;
+        let done = done && self.has(WHAT) && self.has(I) && self.only(small) && !self.says("to");
+        if self.has(DONE) && !done {
+            return None;
+        }
+        // "What did Kite change", "what did you change"
+        let mine = !["did", "have"].iter().any(|word| self.says(word)) || self.has(I);
+        let asked = !self.asks || mine && self.said[0].roles.meets(WHAT);
+        if !asked || !told && !done && !self.has(CHANGES | DIFF) || self.count(PLACE) > 1 {
+            return None;
+        }
+        let history = offer(
+            "Show everything that changed",
+            "The newest first, with the way back.",
+            Deed::ShowHistory,
+        );
+        let compared = project.map(|(place, project)| {
+            let label = format!("Show what changed in {}", place.name);
+            let line = place.standing.line.clone();
+            offer(
+                label,
+                line,
+                Deed::Compare {
+                    project,
+                    path: None,
+                },
+            )
+        });
+        let dated = self
+            .said
+            .iter()
+            .any(|w| w.roles.meets(WHEN) && w.text != "now");
+        Some(match compared {
+            Some(compared) if self.has(DIFF) => vec![compared],
+            Some(compared) if dated => vec![history, compared],
+            Some(compared) => vec![compared, history],
+            None if self.has(DIFF) => return None,
+            None => vec![history],
+        })
+    }
+
+    /// Offers other sizes, where that changes anything.
+    fn sizes(&self, which: &[Sized], to: impl Fn(i32, i32) -> i32) -> Vec<Offer> {
+        let settings = &self.here.settings;
+        let usual = Settings::default();
+        let offers = which.iter().map(|which| {
+            let (now, usual, sizes) = match which {
+                Sized::Text => (settings.text_size, usual.text_size, Settings::TEXT_SIZES),
+                Sized::Code => (settings.code_size, usual.code_size, Settings::CODE_SIZES),
+            };
+            let least = i32::from(*sizes.start());
+            let most = i32::from(*sizes.end());
+            let asked = to(i32::from(now), i32::from(usual));
+            let size = u8::try_from(asked.clamp(least, most)).unwrap_or(now);
+            let (name, about, effect) = match which {
+                Sized::Text => ("the text", SettingName::TextSize, "Everything except code."),
+                Sized::Code => (
+                    "code",
+                    SettingName::CodeSize,
+                    "Code, differences and terminals.",
+                ),
+            };
+            if size == now {
+                let ends = if asked > most {
+                    "is as large as it gets"
+                } else if asked < least {
+                    "is as small as it gets"
+                } else {
+                    "already has this size"
+                };
+                let name = if *which == Sized::Text {
+                    "The text"
+                } else {
+                    "Code"
+                };
+                return (false, already(about, format!("{name} {ends}, {now}")));
+            }
+            let set = |size| match which {
+                Sized::Text => Setting::TextSize(size),
+                Sized::Code => Setting::CodeSize(size),
+            };
+            let way = if size > now { "larger" } else { "smaller" };
+            let effect = match i32::from(size) {
+                size if size == asked => effect,
+                _ if asked > most => "That's as large as it gets.",
+                _ => "That's as small as it gets.",
+            };
+            let label = format!("Make {name} {way}, {now} to {size}");
+            let deed = Deed::Set {
+                to: set(size),
+                was: set(now),
+            };
+            (true, offer(label, effect, deed))
+        });
+        let offers: Vec<(bool, Offer)> = offers.collect();
+        let any = offers.iter().any(|(changes, _)| *changes);
+        let kept = offers.into_iter().filter(|(changes, _)| *changes || !any);
+        kept.map(|(_, offer)| offer).collect()
+    }
+
+    fn size(&self) -> Option<Vec<Offer>> {
+        let subject = TEXT | CODE | TERMINAL | FRAME | SIZE;
+        let ways = BIGGER | SMALLER | UP | DOWN | MOST | LEAST | USUAL | NUMBER;
+        let around = SMALL | I | CHANGE | GO | TOO | BIT | LOTS | BY | IS | NOT | BACK;
+        let too = self.has(TOO);
+        let around = if too { around | READ } else { around };
+        if self.asks || !self.only(subject | ways | around) || self.forbids() {
+            return None;
+        }
+        // "The text is bigger now" only says so.
+        if self.has(IS) && !too {
+            return None;
+        }
+        let named = self.has(subject);
+        let sized = self.has(SIZE);
+        let grows = self.has(BIGGER) || sized && self.has(UP);
+        let shrinks = self.has(SMALLER) || sized && self.has(DOWN);
+        let which: &[Sized] = if self.has(CODE | TERMINAL) {
+            &[Sized::Code]
+        } else if self.has(FRAME) {
+            &[Sized::Text]
+        } else if self.here.in_code {
+            &[Sized::Code, Sized::Text]
+        } else {
+            &[Sized::Text, Sized::Code]
+        };
+        let terminal = self.has(TERMINAL) && !self.has(TEXT | SIZE);
+        if named && self.has(MOST | LEAST) {
+            let far = if self.has(MOST) { i32::MAX } else { i32::MIN };
+            return Some(self.sizes(which, |_, _| far));
+        }
+        if named && self.has(USUAL) {
+            return Some(self.sizes(which, |_, usual| usual));
+        }
+        let number = self.number().map(|n| i32::try_from(n).unwrap_or(i32::MAX));
+        if grows != shrinks {
+            // "Small text" wishes for it, and "the small text" names something.
+            let plain = self.said.iter().any(|w| w.roles.meets(BIG));
+            let wished = too || self.has(CHANGE) || self.wishes();
+            if plain && !wished && (!named || self.says("the")) {
+                return None;
+            }
+            if !named && !self.only(BIGGER | SMALLER | around) || terminal && !too {
+                return None;
+            }
+            // "Too small" wants it larger.
+            let grows = grows != (too || self.has(NOT));
+            let absolute = number.filter(|n| *n >= 8 && !self.has(BY));
+            if let Some(size) = absolute {
+                return Some(self.sizes(which, |_, _| size));
+            }
+            let step = match number {
+                Some(n) => n,
+                None if self.has(BIT) => 1,
+                None if self.has(LOTS) => 2 * LARGER,
+                None => LARGER,
+            };
+            let step = if grows { step } else { -step };
+            return Some(self.sizes(which, |now, _| now.saturating_add(step)));
+        }
+        if grows || too || self.has(NOT | UP | DOWN) {
+            return None;
+        }
+        // "Terminal 2" is none of ours, and neither is "size 42".
+        let readable = |n: &i32| sized || (6..=72).contains(n);
+        if let Some(size) = number.filter(readable) {
+            let known = self.has(TEXT | CODE) || terminal && sized;
+            return known.then(|| self.sizes(which, |_, _| size));
+        }
+        // "Text size", "make the text": what it could become.
+        let begun = sized || self.has(CHANGE);
+        if number.is_some() || !begun || terminal || !self.has(TEXT | CODE | FRAME) {
+            return None;
+        }
+        let which = &which[..1];
+        let mut all = self.sizes(which, |now, _| now + LARGER);
+        all.extend(self.sizes(which, |now, _| now - LARGER));
+        all.retain(|offer| matches!(offer.deed, Deed::Set { .. }));
+        all.push(match which {
+            [Sized::Code] => choices(SettingName::CodeSize, "Choose a size for code"),
+            _ => choices(SettingName::TextSize, "Choose a size for the text"),
+        });
+        Some(all)
+    }
+
+    /// "Which themes are there", "what keys can I use": wants to see what there is. Any other
+    /// question is about something else.
+    fn asks_for_choices(&self) -> bool {
+        // "Which colours do we use" is about their work.
+        let there = ["there", "can", "you"];
+        let all = self.said[0].roles.meets(WHAT) && there.iter().any(|word| self.says(word));
+        !self.asks || all && !self.has(NAMED_THEME)
+    }
+
+    /// "I want", "I'd like", "can I have"
+    fn wishes(&self) -> bool {
+        ["want", "need", "like", "prefer", "give"]
+            .iter()
+            .any(|word| self.says(word))
+    }
+
+    fn light(&self) -> Option<Vec<Offer>> {
+        let flips = OFF | NOT | STOP | TOO;
+        let around = SMALL | I | CHANGE | SHOW | GO | ON | START | BIT | LOTS | IS | COLOURS | BACK;
+        let around = if self.has(TOO) { around | READ } else { around };
+        let modes = DARK | LIGHT | HOUR | AUTO | LIKE_COMPUTER | MODE | TOGGLE;
+        if self.asks || !self.only(modes | around | flips) || self.forbids() {
+            return None;
+        }
+        if self.has(IS) && !self.has(TOO) {
+            return None;
+        }
+        if self.has(TOO) && self.has(OFF | NOT | STOP) {
+            return None;
+        }
+        // "The dark mode toggle" is a thing.
+        let toggles = self.said.iter().position(|w| w.roles.meets(TOGGLE));
+        if toggles.is_some_and(|at| at > 0 && self.said[at - 1].roles.meets(MODE | DARK | LIGHT)) {
+            return None;
+        }
+        let at_night = |w: &Said| matches!(w.text.as_str(), "night" | "black");
+        let hour = self.said.iter().find(|w| w.roles.meets(HOUR));
+        // "Night" and "white" by themselves are about something else.
+        if hour.is_some() && !self.has(MODE) {
+            return None;
+        }
+        let dark = self.has(DARK) || hour.is_some_and(at_night);
+        let light = self.has(LIGHT) || hour.is_some_and(|w| !at_night(w));
+        // "Turn on the light"
+        let thing = self.said.windows(2).any(|w| {
+            let noun = matches!(w[1].text.as_str(), "light" | "dark");
+            noun && matches!(w[0].text.as_str(), "the" | "a" | "my" | "that")
+        });
+        if thing && !self.has(MODE | COLOURS) {
+            return None;
+        }
+        let now = self.here.settings.appearance;
+        let set = |to: Appearance| {
+            let (label, is_so) = match to {
+                Appearance::Dark => ("Make it dark", "It's already dark"),
+                Appearance::Light => ("Make it light", "It's already light"),
+                Appearance::Auto => (
+                    "Make it light or dark like your computer",
+                    "It already follows your computer",
+                ),
+            };
+            if to == now {
+                return already(SettingName::Appearance, is_so);
+            }
+            let effect = match now {
+                Appearance::Dark => "It's dark now.",
+                Appearance::Light => "It's light now.",
+                Appearance::Auto => "It follows your computer now.",
+            };
+            let deed = Deed::Set {
+                to: Setting::Appearance(to),
+                was: Setting::Appearance(now),
+            };
+            offer(label, effect, deed)
+        };
+        if self.has(LIKE_COMPUTER) || self.has(AUTO) && (dark || light || self.has(MODE)) {
+            return Some(vec![set(Appearance::Auto)]);
+        }
+        if self.has(TOGGLE) && (dark || light || self.has(MODE)) {
+            return Some(match now {
+                Appearance::Light => vec![set(Appearance::Dark)],
+                Appearance::Dark => vec![set(Appearance::Light)],
+                Appearance::Auto => vec![set(Appearance::Dark), set(Appearance::Light)],
+            });
+        }
+        if dark && light {
+            let either = "Choose light or dark";
+            return Some(vec![choices(SettingName::Appearance, either)]);
+        }
+        if !dark && !light {
+            return None;
+        }
+        // "Turn off dark mode", "too bright", "less dark"
+        let dark = dark != (self.count(flips) % 2 == 1);
+        Some(vec![set(if dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        })])
+    }
+
+    fn wrap(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | CHANGE | LINE | LONG | CODE | TEXT;
+        let flips = OFF | NOT | STOP;
+        let ways = WRAP | RUN_ON | ON | START | TOGGLE;
+        if self.asks || !self.only(around | flips | ways) || !self.has(WRAP | RUN_ON) {
+            return None;
+        }
+        // "Wrap up the launch" starts nothing.
+        let wraps = self.said.iter().position(|w| w.roles.meets(WRAP | RUN_ON));
+        let after = &self.said[wraps?..];
+        let starts = |w: &Said| w.roles.meets(START | STOP) && !w.roles.meets(ON | OFF);
+        if after.iter().any(|w| starts(w) || w.text == "up") {
+            return None;
+        }
+        let lines = self.has(LINE | CODE | TEXT) || self.said.iter().any(|w| w.text.contains(' '));
+        // "Wrap it" is about a present, or a piece of code.
+        let thing = ["it", "this", "that", "them"]
+            .iter()
+            .any(|word| self.says(word));
+        if self.has(RUN_ON) && !self.has(LINE) || thing && !lines {
+            return None;
+        }
+        let now = self.here.settings.wrap_lines;
+        let wrap = if self.has(TOGGLE) {
+            !now
+        } else {
+            !self.has(RUN_ON) && !self.has(flips)
+        };
+        if wrap == now {
+            let is_so = match now {
+                true => "Long lines wrap already",
+                false => "Long lines already run on",
+            };
+            return Some(vec![already(SettingName::WrapLines, is_so)]);
+        }
+        let (label, effect) = match wrap {
+            true => ("Wrap long lines of code", "They run on now."),
+            false => ("Let long lines of code run on", "They wrap now."),
+        };
+        let deed = Deed::Set {
+            to: Setting::WrapLines(wrap),
+            was: Setting::WrapLines(now),
+        };
+        Some(vec![offer(label, effect, deed)])
+    }
+
+    fn motion(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | CHANGE | BIT | LOTS | MODE;
+        let less = OFF | NOT | STOP | CALM | DOWN | TOO;
+        let more = ON | START | FULL | UP;
+        if self.asks || !self.only(around | less | more | MOTION) || !self.has(MOTION) {
+            return None;
+        }
+        let now = self.here.settings.motion;
+        let to = match (self.has(less), self.has(more)) {
+            (true, _) => MotionPreference::Calm,
+            (false, true) => MotionPreference::Full,
+            _ => return Some(vec![choices(SettingName::Motion, "Choose how things move")]),
+        };
+        let (label, is_so) = match to {
+            MotionPreference::Full => ("Show all movement", "All movement is shown already"),
+            _ => ("Calm the movement down", "Movement is already calm"),
+        };
+        if to == now {
+            return Some(vec![already(SettingName::Motion, is_so)]);
+        }
+        let effect = match now {
+            MotionPreference::Auto => "It follows your computer now.",
+            MotionPreference::Full => "All of it is shown now.",
+            MotionPreference::Calm => "It's calm now.",
+        };
+        let deed = Deed::Set {
+            to: Setting::Motion(to),
+            was: Setting::Motion(now),
+        };
+        Some(vec![offer(label, effect, deed)])
+    }
+
+    fn theme(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | CHANGE | GO | SHOW | OTHER | ON | SETTINGS | WHAT | IS;
+        let themes = THEME | COLOURS | MODE | NAMED_THEME;
+        if !self.asks_for_choices() || !self.only(around | themes) || self.forbids() {
+            return None;
+        }
+        let now = self.here.settings.theme.as_str();
+        let name = |id: &str| {
+            let (first, rest) = id.split_at(1.min(id.len()));
+            format!("{}{rest}", first.to_uppercase())
+        };
+        if let Some(named) = self.said.iter().find(|w| w.roles.meets(NAMED_THEME)) {
+            let id = said::theme(&named.text)?;
+            if id == now {
+                let is_so = format!("The colours are already {}", name(id));
+                return Some(vec![already(SettingName::Theme, is_so)]);
+            }
+            let label = format!("Change the colours to {}", name(id));
+            let effect = format!("They're {} now.", name(now));
+            let deed = Deed::Set {
+                to: Setting::Theme(id.into()),
+                was: Setting::Theme(now.into()),
+            };
+            return Some(vec![offer(label, effect, deed)]);
+        }
+        let wished =
+            self.has(CHANGE | SHOW | OTHER | SETTINGS) || self.asks || self.said.len() == 1;
+        (self.has(THEME | COLOURS) && wished)
+            .then(|| vec![choices(SettingName::Theme, "Choose other colours")])
+    }
+
+    fn settings(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | CHANGE | GO | SHOW | ALL | IS | WHERE;
+        let abouts = TEXT | SIZE | CODE | WRAP | LINE | MOTION | MODE;
+        // "What can I change", "show me what I can change"
+        let what = self.has(WHAT) && self.says("can") && self.says("change");
+        if what && self.only(SMALL | I | SHOW | WHAT | CHANGE) {
+            return Some(vec![all_settings()]);
+        }
+        let asked = !self.asks || self.said[0].roles.meets(WHERE);
+        if !asked || !self.only(around | abouts | SETTINGS) || self.forbids() {
+            return None;
+        }
+        let about = [
+            (WRAP, SettingName::WrapLines, "Choose how long lines go on"),
+            (CODE, SettingName::CodeSize, "Choose a size for code"),
+            (
+                TEXT | SIZE,
+                SettingName::TextSize,
+                "Choose a size for the text",
+            ),
+            (MOTION, SettingName::Motion, "Choose how things move"),
+            (MODE, SettingName::Appearance, "Choose light or dark"),
+        ];
+        let about = about.into_iter().find(|(roles, ..)| self.has(*roles));
+        if !self.has(SETTINGS) {
+            // "Change the appearance"
+            let begun = self.has(CHANGE | SHOW) && !self.has(abouts_but_mode());
+            let (_, about, label) =
+                about.filter(|(_, about, _)| begun && *about == SettingName::Appearance)?;
+            return Some(vec![choices(about, label)]);
+        }
+        Some(vec![match about {
+            Some((_, about, label)) => choices(about, label),
+            None => all_settings(),
+        }])
+    }
+
+    fn help(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | SHOW | WHAT | CHANGE;
+        // "What are the shortcuts", but not "help is on the way"
+        let around = if self.asks { around | IS } else { around };
+        let asked = !self.asks || self.said[0].roles.meets(WHAT);
+        (asked && self.has(HELP) && self.only(around | HELP)).then(|| vec![help()])
+    }
+
+    fn server(&self) -> Option<Vec<Offer>> {
+        let ways = START | STOP | RESTART | ON | OFF | UP | DOWN;
+        let around = SMALL | I | PLACE | PROJECT | GO | CHANGE;
+        let server = self.has(SERVER) || self.has(DEV) && self.has(START);
+        if self.asks || !server || !self.only(ways | around | SERVER | DEV) || self.forbids() {
+            return None;
+        }
+        let what = if self.has(RESTART) {
+            "restart a dev server"
+        } else if self.has(STOP | OFF | DOWN) {
+            "stop a dev server"
+        } else if self.has(START | ON | UP) {
+            "start a dev server"
+        } else {
+            return None;
+        };
+        let mut all = vec![not_possible(what, WhyNot::Yet)];
+        all.extend(self.project().map(|(place, project)| {
+            let label = format!("Open a terminal in {}", place.name);
+            offer(
+                label,
+                "You can do it there.",
+                Deed::OpenTerminal { project },
+            )
+        }));
+        Some(all)
+    }
+
+    fn terminal(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | SHOW | GO | START | OTHER | PLACE | PROJECT;
+        if self.asks || !self.has(TERMINAL) || !self.only(around | TERMINAL) {
+            return None;
+        }
+        // Without a project there is one in each of them.
+        let places: Vec<&Place> = match self.place() {
+            Some(place) => vec![place],
+            None => self.here.places.iter().collect(),
+        };
+        let all = places.into_iter().filter_map(|place| {
+            let project = place.project.clone()?;
+            let label = format!("Open a terminal in {}", place.name);
+            Some(offer(label, "", Deed::OpenTerminal { project }))
+        });
+        Some(all.collect())
+    }
+
+    /// Nothing is closed by asking for it, and there is a key for that.
+    fn leave(&self) -> Option<Vec<Offer>> {
+        if self.asks || !self.has(CLOSE) || !self.only(SMALL | CLOSE | ALL) {
+            return None;
+        }
+        let effect = "Esc goes back, and closes what you opened.";
+        Some(vec![offer("Help with keys", effect, Deed::Help)])
+    }
+
+    /// Who answers. The person still signs in themselves.
+    fn provider(&self) -> Option<Vec<Offer>> {
+        let known = [
+            (CLAUDE, ProviderId::Claude, "Claude"),
+            (GPT, ProviderId::Gpt, "GPT"),
+            (COPILOT, ProviderId::Copilot, "Copilot"),
+        ];
+        let around = SMALL | I | CHANGE | GO | SHOW | START | USED | ANSWER | CONNECT | OFF;
+        let named = CLAUDE | GPT | COPILOT;
+        if self.asks || self.count(named) != 1 || !self.only(around | named) || self.forbids() {
+            return None;
+        }
+        let (_, provider, name) = known.into_iter().find(|(role, ..)| self.has(*role))?;
+        if !self.has(CONNECT) {
+            let wished = self.has(CHANGE | GO | START | USED | ANSWER);
+            return wished.then(|| vec![choices(SettingName::Provider, "Choose who answers")]);
+        }
+        Some(vec![if self.has(OFF) {
+            Offer {
+                way_back: false,
+                ..offer(
+                    format!("Disconnect {name}"),
+                    "AkashOS forgets your sign-in there.",
+                    Deed::Disconnect { provider },
+                )
+            }
+        } else {
+            let label = format!("Connect {name}");
+            offer(
+                label,
+                "You sign in there yourself.",
+                Deed::Connect { provider },
+            )
+        }])
+    }
+
+    fn port(&self) -> Option<Vec<Offer>> {
+        if self.asks || !self.has(PORT) || !self.only(SMALL | I | SHOW | GO | PORT | NUMBER) {
+            return None;
+        }
+        let port = u16::try_from(self.number()?)
+            .ok()
+            .filter(|port| *port > 0)?;
+        let label = format!("Open localhost:{port}");
+        let effect = "A server on this computer.";
+        Some(vec![offer(label, effect, Deed::OpenServer { port })])
+    }
+
+    fn machine(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | IS | WHAT | HOW | WHY | WHEN | LOTS | USED | COMPUTER | CHANGE;
+        let parts = SLOW | MEMORY | STORAGE | PROCESSOR | NETWORK;
+        let around = if self.has(STORAGE) {
+            around | SPACE
+        } else {
+            around
+        };
+        if !self.has(parts) || !self.only(around | parts | FULL | ALL) {
+            return None;
+        }
+        let asked = self.has(USED | HOW);
+        let (about, label) = if self.has(SLOW) && self.has(IS | WHY | WHAT) {
+            (MachineQuestion::WhySlow, "Show why it's slow")
+        } else if self.has(STORAGE) {
+            (MachineQuestion::Storage, "Show how much space is left")
+        } else if self.has(MEMORY) && asked {
+            (MachineQuestion::Memory, "Show how much memory is in use")
+        } else if self.has(PROCESSOR) {
+            (
+                MachineQuestion::Processor,
+                "Show what keeps the processor busy",
+            )
+        } else if self.has(NETWORK) && asked {
+            (MachineQuestion::Network, "Show what goes over the network")
+        } else {
+            return None;
+        };
+        let effect = "What AkashOS can measure.";
+        Some(vec![offer(label, effect, Deed::ShowMachine { about })])
+    }
+
+    fn out_of_reach(&self) -> Option<Vec<Offer>> {
+        let around = SMALL
+            | I
+            | CHANGE
+            | ON
+            | OFF
+            | UP
+            | DOWN
+            | NUMBER
+            | BY
+            | BIT
+            | LOTS
+            | CONNECT
+            | COMPUTER
+            | IS
+            | TOO
+            | NOT;
+        let parts = SOUND | BRIGHTNESS | WIFI | BLUETOOTH | SLEEP | LOCK | RESTART | STOP;
+        if self.asks || !self.has(parts) || !self.only(around | parts) || self.forbids() {
+            return None;
+        }
+        // "Sound", "sleep" and "stop" can be about anything.
+        let alone = self.said.len() == 1;
+        let computer = self.has(COMPUTER);
+        let powers = ["shut down", "power off"]
+            .iter()
+            .any(|word| self.says(word));
+        let what = if self.has(SOUND) && !(alone && self.says("sound")) {
+            "change the volume"
+        } else if self.has(BRIGHTNESS) {
+            "change the brightness"
+        } else if self.has(WIFI) {
+            "manage Wi-Fi"
+        } else if self.has(BLUETOOTH) {
+            "manage Bluetooth"
+        } else if self.has(SLEEP) && computer {
+            "put the computer to sleep"
+        } else if self.has(LOCK) {
+            "lock the screen"
+        } else if self.has(RESTART) {
+            "restart the computer"
+        } else if powers || self.has(STOP | OFF) && computer {
+            "shut down the computer"
+        } else {
+            return None;
+        };
+        Some(vec![not_possible(what, WhyNot::OutOfReach)])
+    }
+}
+
+fn all_settings() -> Offer {
+    let deed = Deed::ShowSettings { about: None };
+    offer("Show all settings", "Everything you can change.", deed)
+}
+
+fn abouts_but_mode() -> Roles {
+    TEXT | SIZE | CODE | WRAP | LINE | MOTION
+}
