@@ -30,6 +30,8 @@ pub const CALLBACK: &str = "/auth/callback";
 pub const HEALTH: &str = "/api/health";
 pub const ENTER: &str = "/api/enter";
 pub const STREAM: &str = "/api/stream";
+/// What acts on the person's projects.
+const DIRECT: [&str; 2] = ["/api/live/", "/api/run/"];
 
 const FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
@@ -86,7 +88,7 @@ pub async fn guard(
             .is_some_and(|proof| window.admits(proof))
     {
         reopen().into_response()
-    } else if (path.starts_with("/api/live/") || path == STREAM)
+    } else if (DIRECT.iter().any(|routes| path.starts_with(routes)) || path == STREAM)
         && !direct_post(&method, request.headers())
     {
         forbidden()

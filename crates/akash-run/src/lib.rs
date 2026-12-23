@@ -7,17 +7,18 @@
 //! The conversation with a model isn't here: whoever has the sign-in implements [`Agent`]
 //! and gets nothing but a [`Brief`] and a [`Desk`]. See the README for what is guaranteed.
 
-// Until the runs themselves use it, in the next commits.
+// Until results can be applied, in the next commits.
 #![allow(dead_code)]
 
 mod agent;
-mod checkpoint;
 mod copy;
 mod desk;
 mod names;
 mod office;
 mod practice;
 mod question;
+mod runs;
+mod standing;
 mod store;
 mod tools;
 mod walk;
@@ -26,9 +27,9 @@ use akash_kernel::Kernel;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 pub use agent::{Agent, Agents, Answer, Before, Brief, INSTRUCTIONS};
-pub use checkpoint::Checkpoints;
 pub use desk::Desk;
 pub use office::Place;
+pub use runs::Runs;
 pub use tools::{Tool, tools};
 
 /// What went wrong, as a sentence for the person.

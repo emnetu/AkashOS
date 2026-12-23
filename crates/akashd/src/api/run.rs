@@ -1,0 +1,102 @@
+//! What the person does with agents. An agent itself can't reach any of this.
+
+use akash_proto::{
+    Run, RunAnswer, RunCursor, RunDetail, RunRef, RunResume, RunStart, RunUpdates, StreamEvent,
+};
+use akash_run::Error;
+use axum::{
+    Json,
+    extract::{DefaultBodyLimit, State},
+    http::StatusCode,
+    routing::post,
+};
+use futures_util::stream::{self, BoxStream, StreamExt};
+use std::{sync::Arc, time::Duration};
+use tokio::time::sleep;
+
+use super::{Routes, SMALL, Shared, wait};
+use crate::{
+    Services,
+    reply::{Body, Fault, Reply},
+};
+
+/// Agents speak a word at a time. The window hears of it ten times a second.
+const PACE: Duration = Duration::from_millis(100);
+
+pub(super) fn routes(api: Routes) -> Routes {
+    // The script of a practice run can hold whole files.
+    const SCRIPT: DefaultBodyLimit = DefaultBodyLimit::max(1 << 20);
+    api.route("/api/run/start", post(start).layer(SCRIPT))
+        .route("/api/run/updates", post(updates).layer(SMALL))
+        .route("/api/run/get", post(get).layer(SMALL))
+        .route("/api/run/answer", post(answer).layer(SMALL))
+        .route("/api/run/stop", post(stop).layer(SMALL))
+        .route("/api/run/resume", post(resume).layer(SMALL))
+        .route("/api/run/remove", post(remove).layer(SMALL))
+}
+
+impl From<Error> for Fault {
+    fn from(error: Error) -> Self {
+        let status = match error {
+            Error::Missing(_) => StatusCode::NOT_FOUND,
+            Error::Conflict(_) => StatusCode::CONFLICT,
+            Error::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Error::Full(_) => StatusCode::TOO_MANY_REQUESTS,
+            Error::Store(_) => {
+                tracing::error!(%error, "agents failed");
+                return Self::internal();
+            }
+        };
+        Self::new(status, error.to_string())
+    }
+}
+
+async fn start(State(s): Shared, Body(request): Body<RunStart>) -> Reply<Json<Run>> {
+    wait(s, move |s| Ok(Json(s.runs.start(request)?))).await
+}
+
+async fn updates(State(s): Shared, Body(cursor): Body<RunCursor>) -> Json<RunUpdates> {
+    Json(s.runs.since(cursor.after))
+}
+
+async fn get(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<RunDetail>> {
+    wait(s, move |s| Ok(Json(s.runs.get(&run.run_id)?))).await
+}
+
+async fn answer(State(s): Shared, Body(request): Body<RunAnswer>) -> Reply<Json<Run>> {
+    wait(s, move |s| Ok(Json(s.runs.answer(request)?))).await
+}
+
+async fn stop(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<Run>> {
+    wait(s, move |s| Ok(Json(s.runs.stop(&run.run_id)?))).await
+}
+
+async fn resume(State(s): Shared, Body(request): Body<RunResume>) -> Reply<Json<Run>> {
+    wait(s, move |s| Ok(Json(s.runs.resume(request)?))).await
+}
+
+async fn remove(State(s): Shared, Body(run): Body<RunRef>) -> Reply<StatusCode> {
+    wait(s, move |s| Ok(s.runs.remove(&run.run_id)?)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Answers at once, so that a window also learns that there are no runs.
+pub(super) fn follow(s: Arc<Services>, cursor: RunCursor) -> BoxStream<'static, StreamEvent> {
+    let changed = s.runs.changed();
+    let begin = (s, changed, cursor.after, true);
+    stream::unfold(begin, |(s, mut changed, after, first)| async move {
+        if !first {
+            sleep(PACE).await;
+        }
+        loop {
+            changed.borrow_and_update();
+            let updates = s.runs.since(after);
+            if first || !updates.runs.is_empty() || updates.present.is_some() {
+                let next = (s, changed, updates.cursor, false);
+                return Some((StreamEvent::Runs(updates), next));
+            }
+            changed.changed().await.ok()?;
+        }
+    })
+    .boxed()
+}
