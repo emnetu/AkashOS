@@ -3,7 +3,7 @@
 
 use std::{io::ErrorKind, path::Path, vec::IntoIter};
 
-use akash_kernel::{Entry, Project};
+use akash_kernel::{Entry, Project, ProjectReader};
 use gix_object::bstr::ByteSlice;
 
 use crate::{Error, Result};
@@ -49,12 +49,12 @@ impl Walk {
                 Err(e) => return Err(e.into()),
             }
         }
-        walk.enter(project, String::new())?;
+        walk.enter(&mut project.reader(), String::new())?;
         Ok(walk)
     }
 
-    fn enter(&mut self, project: &dyn Project, path: String) -> Result<()> {
-        let files = project.scan(&path)?;
+    fn enter(&mut self, reader: &mut ProjectReader<'_>, path: String) -> Result<()> {
+        let files = reader.scan(&path)?;
         self.entries = self.entries.checked_sub(files.len()).ok_or(Error::Limit)?;
         let bytes = files.iter().map(|f| f.name.len()).sum::<usize>();
         self.names = self.names.checked_sub(bytes).ok_or(Error::Limit)?;
@@ -66,7 +66,7 @@ impl Walk {
                 .any(|f| f.name == ".gitignore" && !f.directory && !f.blocked)
             {
                 let rules = join(&path, ".gitignore");
-                let bytes = project.read(&rules, self.rules.min(64 * 1024))?;
+                let (bytes, _) = reader.read_tracked(&rules, self.rules.min(64 * 1024))?;
                 self.rules -= bytes.len();
                 let base = Path::new("project");
                 ignore.add_patterns_buffer(
@@ -87,7 +87,11 @@ impl Walk {
 
     /// At most one directory read per step, so cancellation also works when
     /// nearly everything is ignored or under empty directories.
-    pub fn step(&mut self, project: &dyn Project, skip: impl FnOnce(&str) -> bool) -> Result<Step> {
+    pub fn step(
+        &mut self,
+        reader: &mut ProjectReader<'_>,
+        skip: impl FnOnce(&str) -> bool,
+    ) -> Result<Step> {
         let Some(dir) = self.stack.last_mut() else {
             return Ok(Step::Done);
         };
@@ -123,7 +127,7 @@ impl Walk {
             });
         }
         if !entry.private {
-            match self.enter(project, path) {
+            match self.enter(reader, path) {
                 Ok(()) => {}
                 Err(Error::Denied | Error::Missing) => self.partial = true,
                 Err(error) => return Err(error),

@@ -115,8 +115,9 @@ fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
         );
     }
     let mut walk = Walk::start(project, false, limit)?;
+    let mut reader = project.reader();
     loop {
-        match walk.step(project, |path| tracked.contains(path))? {
+        match walk.step(&mut reader, |path| tracked.contains(path))? {
             Step::File { path, .. } => {
                 changes
                     .entry(path.clone())

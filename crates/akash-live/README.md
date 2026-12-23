@@ -118,7 +118,7 @@ Responses have `{matches, partial, cursor}`. Append pages with
 `POST /api/live/search/more {project_id, cursor}` until the cursor is null,
 even if a page is empty. No connection stays open. A newer search cancels
 the old scan for that grant (409); each cursor is good once. Work yields at
-file boundaries after 35 ms or 64 hits. Limits: two search workers, 256
+file boundaries after 35 ms (15 ms with hits) or 64 hits. Limits: two search workers, 256
 query bytes, 512 hits, 100,000 entries, 128 MiB of editable files, 1 MiB
 of ignore rules. `partial` means a limit or inaccessible entry prevented a
 complete search, not that another page is available.

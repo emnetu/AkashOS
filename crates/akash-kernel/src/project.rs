@@ -24,30 +24,64 @@ pub struct Entry {
 /// adjacent entries, never file contents or handles across requests.
 pub struct ProjectReader<'a> {
     project: &'a ProjectDir,
-    parent: Option<(String, Dir)>,
+    parents: Vec<(String, Dir)>,
 }
 
 impl ProjectReader<'_> {
+    fn directory(&mut self, path: &str) -> io::Result<&Dir> {
+        if path.is_empty() {
+            return Ok(&self.project.root);
+        }
+        let mut depth = 0;
+        for name in path.split('/') {
+            if self
+                .parents
+                .get(depth)
+                .is_none_or(|(cached, _)| cached != name)
+            {
+                self.parents.truncate(depth);
+                let parent = self
+                    .parents
+                    .last()
+                    .map_or(&self.project.root, |(_, dir)| dir);
+                self.parents.push((name.to_owned(), descend(parent, name)?));
+            }
+            depth += 1;
+        }
+        Ok(&self.parents[depth - 1].1)
+    }
+
+    /// No per-file stat for searches. The file is still checked on open.
+    pub fn scan(&mut self, directory: &str) -> io::Result<Vec<Entry>> {
+        if !directory.is_empty() {
+            check_project_path(directory)?;
+        }
+        if private_project_path(directory) {
+            return Err(DENIED.into());
+        }
+        entries(self.directory(directory)?, directory, false)
+    }
+
     pub fn read_tracked(
         &mut self,
         path: &str,
         limit: usize,
     ) -> io::Result<(Vec<u8>, Option<bool>)> {
-        check_project_path(path)?;
         if private_project_path(path) {
             return Err(DENIED.into());
         }
+        self.read_private(path, limit)
+    }
+
+    /// Includes private names only for an explicitly requested file.
+    pub fn read_private(
+        &mut self,
+        path: &str,
+        limit: usize,
+    ) -> io::Result<(Vec<u8>, Option<bool>)> {
+        check_project_path(path)?;
         let (parent, name) = split(path);
-        let dir = match &mut self.parent {
-            Some((path, dir)) if path == parent => dir,
-            _ => {
-                &mut self
-                    .parent
-                    .insert((parent.into(), self.project.directory(parent)?))
-                    .1
-            }
-        };
-        let file = ordinary(dir, name)?;
+        let file = ordinary(self.directory(parent)?, name)?;
         #[cfg(unix)]
         let executable = {
             use cap_std::fs::PermissionsExt;
@@ -76,9 +110,6 @@ pub trait Project: Send + Sync + 'static {
     fn require_separate(&self, private: &Path) -> Result<()>;
     /// Names for the person, including entries that cannot safely be opened.
     fn browse(&self, directory: &str) -> io::Result<Vec<Entry>>;
-    /// As `browse`, without the per-file size and hard link inspection.
-    /// Opening a matched file still performs all checks.
-    fn scan(&self, directory: &str) -> io::Result<Vec<Entry>>;
     /// Automatic walks never descend into a private directory or a link.
     fn list(&self, directory: &str) -> io::Result<Vec<Entry>> {
         let mut entries = self.browse(directory)?;
@@ -236,19 +267,16 @@ impl Project for ProjectDir {
         entries(&self.directory(directory)?, directory, true)
     }
 
-    fn scan(&self, directory: &str) -> io::Result<Vec<Entry>> {
-        entries(&self.directory(directory)?, directory, false)
-    }
-
     fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
-        let (dir, name) = self.parent(path, true)?;
-        contents(ordinary(&dir, name)?, limit)
+        self.reader()
+            .read_private(path, limit)
+            .map(|(bytes, _)| bytes)
     }
 
     fn reader(&self) -> ProjectReader<'_> {
         ProjectReader {
             project: self,
-            parent: None,
+            parents: Vec::new(),
         }
     }
 
@@ -479,10 +507,11 @@ fn entries(dir: &Dir, parent: &str, details: bool) -> io::Result<Vec<Entry>> {
 }
 
 fn contents(file: File, limit: usize) -> io::Result<Vec<u8>> {
-    if file.metadata()?.len() > limit as u64 {
+    let len = file.metadata()?.len();
+    if len > limit as u64 {
         return Err(ErrorKind::FileTooLarge.into());
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(len as usize);
     file.take(limit.saturating_add(1) as u64)
         .read_to_end(&mut bytes)?;
     if bytes.len() > limit {
@@ -492,12 +521,10 @@ fn contents(file: File, limit: usize) -> io::Result<Vec<u8>> {
 }
 
 fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
-    let link = dir.symlink_metadata(name)?;
-    if !link.is_file() {
+    #[cfg(not(windows))]
+    if !dir.symlink_metadata(name)?.is_file() {
         return Err(DENIED.into());
     }
-    #[cfg(windows)]
-    reject_reparse(&link)?;
     #[cfg(target_os = "linux")]
     let file = File::from_std(open_beneath(dir, name, rustix::fs::OFlags::NONBLOCK)?);
     #[cfg(not(target_os = "linux"))]
@@ -505,6 +532,12 @@ fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
         use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
         let mut options = cap_std::fs::OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No);
+        #[cfg(windows)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
         dir.open_with(name, &options)?
     };
     let meta = file.metadata()?;
