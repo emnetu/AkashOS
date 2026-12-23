@@ -91,6 +91,12 @@ impl Start {
         }
     }
 
+    /// Whether what changed is known, or about to be.
+    pub fn tells(&self) -> bool {
+        self.now
+            .with(|now| matches!(now.known, Known::Asking | Known::Repository(_)))
+    }
+
     async fn read(self, project_id: ProjectId) {
         let start = self;
         let set = move |change: &dyn Fn(&mut Now)| {

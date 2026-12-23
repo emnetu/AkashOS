@@ -103,6 +103,12 @@
   white-space: nowrap;
 }
 
+/* Two projects have the same name, so this always shows. */
+.w-words .project-name > .w-hint {
+  flex: none;
+  opacity: 1;
+}
+
 /* The key that leads there is told where one points at it, and takes no room. */
 .w-words kbd {
   position: absolute;
@@ -414,6 +420,11 @@
   }
 }
 
+/* Names of one row stand on one line, with a sentence below them or without. */
+.w-few:has(.w-card:nth-child(n + 4) .w-words > small:not(:empty)) .w-card:nth-child(n + 4) .w-words > small:empty::before {
+  content: "\a0";
+}
+
 /* The rows below the first are plain, unless somebody is needed there. */
 .w-few:not([data-count="4"]) .w-card:nth-child(n + 4) {
   &:not([data-looks="asks"], [data-looks="answered"]) {
@@ -422,10 +433,6 @@
       box-shadow: none;
     }
 
-    /* Names of one row stand on one line, with a sentence below them or without. */
-    .w-words > small:empty::before {
-      content: "\a0";
-    }
   }
 
   .project-name {

@@ -69,8 +69,13 @@ pub fn Card(
             Pace::Quiet => Looks::Quiet,
         }
     });
+    // Nothing is said twice: not above a list that says it.
+    let is_told = Memo::new(move |_| {
+        room.is_some() && looks.get() == Looks::Quiet && areas::tells(world, place)
+    });
     let line = Memo::new(move |_| match need.get() {
         Some(need) => need.asks,
+        None if is_told.get() => String::new(),
         None if place.desk => match place.things.with(Vec::len) {
             1 => "One answer you kept".to_owned(),
             n => format!("{n} answers you kept"),
