@@ -1,6 +1,6 @@
 use std::{fs, io::ErrorKind, path::Path, sync::Arc};
 
-use akash_kernel::{Kernel, LinuxKernel, Project, private_project_path};
+use akash_kernel::{Kernel, LinuxKernel, Project, check_project_path, private_project_path};
 
 fn kernel(root: &Path, address: &str) -> LinuxKernel {
     LinuxKernel::new(root.join("data"), root.join("keys"), address).unwrap()
@@ -77,6 +77,8 @@ fn only_project_files_can_be_read_or_replaced() {
         assert!(grant.read(bad, 100).is_err(), "{bad}");
         assert!(grant.replace(bad, b"outside", b"changed").is_err(), "{bad}");
     }
+    // What some file systems take for .git.
+    assert!(check_project_path(".G\u{200c}it/config").is_err());
     assert_eq!(fs::read(root.join("other")).unwrap(), b"outside");
     assert!(grant.git_file("config", 16).is_err());
     assert!(grant.git_file("refs/heads/../../config", 16).is_err());
@@ -359,6 +361,15 @@ fn what_probably_holds_a_sign_in_or_a_key_is_private_and_ordinary_code_is_not() 
         "terraform.tfvars",
         "deploy/PROD.tfvars",
         "deploy/prod.tfvars.json",
+        "api_keys/stripe.txt",
+        "ops/private-keys-old/deploy",
+        "infra/gcp-service-account/ci.txt",
+        "UserApiKeys/production",
+        "passwords.md",
+        "API Keys.md",
+        // What some file systems take for .ssh and .env.
+        ".\u{17f}SH/config",
+        ".e\u{200d}nv",
     ] {
         assert!(private_project_path(path), "{path}");
     }
@@ -391,6 +402,13 @@ fn what_probably_holds_a_sign_in_or_a_key_is_private_and_ordinary_code_is_not() 
         "ops/kube/config.yaml",
         "deploy/main.tf",
         "boto/session.py",
+        "api_keys/client.ts",
+        "api-key-storage/config.yaml",
+        "test/integ.eks-service-account-sdk-call.js.snapshot/manifest.json",
+        "docs/passwords.md",
+        "password-reset.md",
+        "TOKENS.md",
+        "überblick/größe.txt",
     ] {
         assert!(!private_project_path(path), "{path}");
     }

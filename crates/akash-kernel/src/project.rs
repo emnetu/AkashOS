@@ -1034,7 +1034,7 @@ pub fn check_project_path(path: &str) -> io::Result<()> {
 }
 
 fn project_name(name: &str) -> bool {
-    !name.eq_ignore_ascii_case(".git") && plain(name)
+    private::folded(name) != ".git" && plain(name)
 }
 
 fn plain(name: &str) -> bool {
