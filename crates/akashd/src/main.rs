@@ -1,21 +1,9 @@
-use std::sync::Arc;
+use std::{panic, sync::Arc};
 
-use akash_agent::Agent;
-use akash_fs::AkashFs;
-use akash_kernel::{LinuxKernel, SharedKernel};
-use akash_proto::{Boot, Settings};
-use axum::{
-    Json, Router,
-    extract::{Query, State},
-    routing::get,
-};
-use tower_http::services::ServeDir;
+use akash_kernel::LinuxKernel;
+use akashd::Surface;
 
-struct Services {
-    fs: Arc<AkashFs>,
-    kernel: SharedKernel,
-    agent: Agent,
-}
+static BUNDLED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/surface.rs"));
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -24,39 +12,42 @@ async fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+    // A formatted panic message can quote the person's own words, so only fixed ones and
+    // the place in the code reach the log.
+    panic::set_hook(Box::new(|bug| {
+        tracing::error!(
+            at = bug.location().map(tracing::field::display),
+            reason = bug.payload().downcast_ref::<&'static str>(),
+            "AkashOS hit a bug"
+        );
+    }));
 
-    let kernel: SharedKernel = Arc::new(LinuxKernel::from_env()?);
-    let fs = Arc::new(AkashFs::open(kernel.clone())?);
-    let agent = Agent::new(fs.clone(), kernel.clone())?;
-    let listener = tokio::net::TcpListener::from_std(kernel.surface_listener()?)?;
-    tracing::info!("AkashOS is ready at http://{}", listener.local_addr()?);
-
-    let surface =
-        std::env::var("AKASH_SURFACE").unwrap_or_else(|_| "crates/akash-surface/dist".into());
-    let app = Router::new()
-        .route("/api/health", get(|| async { "ok" }))
-        .route("/api/boot", get(boot))
-        .fallback_service(ServeDir::new(surface))
-        .with_state(Arc::new(Services { fs, kernel, agent }));
-    axum::serve(listener, app).await?;
-    Ok(())
+    let surface = match std::env::var_os("AKASH_SURFACE").filter(|folder| !folder.is_empty()) {
+        Some(folder) => Surface::Folder(folder.into()),
+        None if BUNDLED.is_empty() => Surface::Folder("crates/akash-surface/dist".into()),
+        None => Surface::Bundled(BUNDLED),
+    };
+    akashd::serve(Arc::new(LinuxKernel::from_env()?), surface, stopped()).await
 }
 
-#[derive(serde::Deserialize)]
-struct BootQuery {
-    #[serde(default)]
-    utc_offset_min: i32,
-}
-
-async fn boot(State(services): State<Arc<Services>>, Query(query): Query<BootQuery>) -> Json<Boot> {
-    if let Err(error) = services.fs.prepare_sample_world(query.utc_offset_min) {
-        tracing::error!(%error, "could not prepare the sample world");
+/// Ctrl-C, or the system asking politely. In a container this process is the first one,
+/// which Linux only stops if it listens.
+async fn stopped() {
+    let interrupt = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                () = interrupt => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
     }
-    Json(Boot {
-        settings: Settings::default(),
-        providers: services.agent.providers().await,
-        canvas: Vec::new(),
-        now_ms: services.kernel.now_ms(),
-        vessel: services.kernel.info().vessel,
-    })
+    interrupt.await;
 }
