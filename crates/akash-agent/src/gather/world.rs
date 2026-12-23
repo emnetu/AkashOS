@@ -168,6 +168,7 @@ impl World {
             .get(1)
             .is_some_and(|w| matches!(w.text.as_str(), "the" | "a" | "an" | "my"))
             && title.first().is_some_and(|w| !little(&w.text));
+        let deed = deed || matches!(item.body, ItemBody::Todo(_));
         let head = head(&title).filter(|_| !deed).map(str::to_owned);
         match &item.body {
             // "Preorder revenue" must not answer for preorders, and a rate between two

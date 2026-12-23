@@ -556,10 +556,15 @@ impl Finder<'_> {
                 };
                 let good = |f: &Found| !f.groups.is_empty() && f.gap.is_none();
                 let named = clause.topics().next().is_some();
-                let more = self.belonging(clause, before).filter(|_| named);
+                // "Ines's invoice and the shoot it was for" is not the invoice twice.
+                let new = |f: &Found| {
+                    let mut items = f.groups.iter().flat_map(|g| &g.items);
+                    items.any(|i| !found.groups.iter().any(|g| g.items.contains(i)))
+                };
+                let more = self.belonging(clause, before).filter(|f| named && new(f));
                 let more = more.or_else(|| before.carry_on(self, &mut own, true).filter(good));
                 // Photos may not be linked to a visit, but they go by its name.
-                let more = more.or_else(|| self.belonging(clause, before));
+                let more = more.or_else(|| self.belonging(clause, before).filter(&new));
                 if let Some(more) = more {
                     found.add(more.groups);
                     continue;
@@ -687,7 +692,9 @@ impl Finder<'_> {
         let [clause] = intent.clauses.as_slice() else {
             return None;
         };
-        if !intent.own {
+        // "Did we sell more than last week" is not about a task.
+        let numbers = intent.shape.is_some() || intent.asks(Asks::Trend);
+        if !intent.own || numbers {
             return None;
         }
         // The pictures are part of what was to be done, not what is wanted.

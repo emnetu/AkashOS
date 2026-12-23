@@ -168,9 +168,9 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Leans(Note),
         "idea thought thoughts jot scribble speech list how_do_i how_to how_do_you observation
-         impression reflection musing consider",
+         impression reflection musing consider reasoning rationale go_in go_into",
     ),
-    (Sense::Leans(Media), "landscape camera"),
+    (Sense::Leans(Media), "landscape camera close_up closeup"),
     (Sense::Leans(Metric), "rate percentage percent average total"),
     (
         Sense::State(State::Reply),
@@ -370,7 +370,7 @@ const WORDS: &[(Sense, &str)] = &[
          say write ask tell send hear mention want contact forward touch promise happen edit
          matter thought work start stop finish away look_like coming_in
          good nice great big small little long short whole
-         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out together mark flag label sender behind where when who whom whose why
+         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out together mark flag label whatever whoever whichever sender behind where when who whom whose why
          aren isn wasn weren doesn didn don won haven hasn hadn couldn shouldn wouldn",
     ),
 ];
@@ -488,6 +488,8 @@ const TOGETHER: &[(&str, &str)] = &[
     ("be back", "return"),
     ("fly back", "return"),
     ("left over", "profit"),
+    ("switch on", "lit"),
+    ("turn on", "lit"),
     ("been called", "names"),
     ("be called", "names"),
     ("no date", "no due"),
@@ -585,6 +587,7 @@ const ALIKE: &str = "
     shadow shade silhouette
     window pane
     train rail railway station
+    car vehicle automobile headlight
     dusk sunset twilight nightfall evening
     dawn sunrise daybreak
     lamp light lantern bulb
@@ -689,6 +692,7 @@ const WIDER: &str = "
     party launch opening
     celebration launch birthday party
     parent dad mum
+    buyer order preorder
     relative family dad mum
     doctor dentist health
     medical dentist health

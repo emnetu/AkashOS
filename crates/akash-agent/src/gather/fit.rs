@@ -469,7 +469,7 @@ impl Finder<'_> {
     /// Question words say which kinds are likely, on top of what the verbs said.
     fn lean(&self, clause: &mut Clause, intent: &Intent) {
         // "What time do I need to be there" is about being there, not about a task.
-        if clause.asks(Asks::When) {
+        if clause.asks(Asks::When) || clause.asks(Asks::Where) {
             for (_, weight) in &mut clause.leans {
                 *weight = weight.min(INSISTS);
             }
@@ -551,7 +551,12 @@ impl Finder<'_> {
             among.iter().any(uses)
         };
         // "How much money did preorders bring in" is about the money, not how many there were.
-        let given = |&i: &usize| !self.other_unit(clause, i);
+        // What Priya thinks of the numbers is not in the numbers.
+        let theirs = |i: usize| {
+            let who = |p: &Part| !matches!(p.need, Need::Who(..)) || self.explains(p, i) >= FITS;
+            clause.parts.iter().all(who)
+        };
+        let given = |&i: &usize| !self.other_unit(clause, i) && theirs(i);
         let tracked: Vec<usize> = tracked.into_iter().filter(given).collect();
         // "How much money is in the reserve" is about the reserve.
         let by = |p: &&Part| tracked.iter().any(|&i| self.world.counts(i, &p.echoes));
@@ -587,7 +592,10 @@ impl Finder<'_> {
             let named = measuring && names_a_quantity(&part.said);
             // "Who is still owed a response": the state says it, and the verb adds nothing.
             let stated = part.doing && stated && part.echoes.first().is_none_or(|(_, s)| *s < 0.9);
-            let loose = (part.spare || part.doing || named) && !explained(part, framed, 0.4);
+            // What was done to it can be put in many ways. Another word for it in passing is
+            // no reason to insist: mail that "arrived" need not say that anything lands.
+            let least = if part.doing { 0.45 } else { 0.4 };
+            let loose = (part.spare || part.doing || named) && !explained(part, framed, least);
             let loose = loose || stated;
             let aside = !tracked.is_empty() && !part.must && !explained(part, &tracked, FOUND);
             if part.need == Need::Topic && (loose || aside) {
@@ -766,6 +774,15 @@ impl Finder<'_> {
         {
             fits.retain(|f| self.item(f.item).kind() == kind);
         }
+        // "Which books", "what goes in the bag" ask for things. A task about them is no answer.
+        let task = |f: &Fit| self.item(f.item).kind() == ItemKind::Todo;
+        let duty = clause
+            .leans
+            .iter()
+            .any(|(k, w)| *k == ItemKind::Todo && *w > 0.9);
+        if intent.thing && !duty && !fits.iter().all(task) {
+            fits.retain(|f| !task(f));
+        }
         // How something is going shows in what is still to do, who is waiting and what it all
         // leads up to.
         if clause.asks(Asks::Doing) || clause.asks(Asks::Goal) {
@@ -875,8 +892,20 @@ impl Finder<'_> {
         } else {
             fits = real;
         }
-        // The last one is the last that has been, if anything has.
-        if clause.order == Some(Order::Newest) {
+        // The last one is the last that has been, if anything has. The last one on the calendar
+        // is still to come.
+        let ahead = clause.parts.iter().any(|p| {
+            matches!(
+                p.said.as_str(),
+                "calendar" | "schedule" | "agenda" | "diary"
+            )
+        }) || clause.when().is_some_and(|w| w.ahead.1 >= 0);
+        if clause.order == Some(Order::Newest) && ahead && !self.past {
+            fits.retain(|f| match &self.item(f.item).body {
+                ItemBody::Event(e) => e.end_ms > self.day.now,
+                _ => true,
+            });
+        } else if clause.order == Some(Order::Newest) {
             let been = |f: &Fit| match &self.item(f.item).body {
                 ItemBody::Event(e) => e.start_ms <= self.day.now,
                 _ => true,

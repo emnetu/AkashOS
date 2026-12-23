@@ -385,6 +385,12 @@ fn part(text: &str) -> Option<Span> {
 }
 
 /// "14:30", "3pm", "10:15am".
+/// "At eleven", "by 5": the hour that is meant in the middle of a day.
+fn hour(text: &str) -> Option<i64> {
+    let n = number(text).filter(|n| (1..=12).contains(n))?;
+    Some(60 * if n < 7 { n + 12 } else { n })
+}
+
 fn clock(text: &str) -> Option<i64> {
     let (body, shift) = match (text.strip_suffix("pm"), text.strip_suffix("am")) {
         (Some(body), _) => (body, Some(12)),
@@ -587,7 +593,7 @@ impl Reader<'_> {
                 return Some((end + 1, when));
             }
             if self.at(end) == "at"
-                && let Some(time) = clock(self.at(end + 1))
+                && let Some(time) = clock(self.at(end + 1)).or_else(|| hour(self.at(end + 1)))
             {
                 when.hours = Some((time, time));
                 return Some((end + 2, when));
@@ -682,6 +688,14 @@ impl Reader<'_> {
         }
         if let Some(found) = self.date(i) {
             return parted(found.0, found.1);
+        }
+        // "The start of November", "the beginning of the month"
+        if matches!(word, "start" | "beginning") && next == "of" {
+            let (end, whole) = self.point(i + 2)?;
+            let first = whole.back.0;
+            let said = whole.said.trim_start_matches("in ").to_owned();
+            let said = format!("the start of {}", said.replace("this ", "the "));
+            return Some((end, When::new((first, first), (first, first), said)));
         }
         if word == "weekend" {
             return Some((i + 1, self.weekend(0)));
