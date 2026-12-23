@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use akash_proto::{WebAddress, WebFrame, WebPlayer};
 use leptos::{ev, html, prelude::*};
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 
 #[component]
 pub fn Lab() -> impl IntoView {
@@ -85,8 +85,7 @@ pub enum WebState {
     Loading,
     Ready,
     Offline,
-    Refused,
-    Failed,
+    Unavailable,
     External,
 }
 
@@ -105,14 +104,21 @@ impl WebState {
         }
     }
 
+    fn time_out(&mut self) -> bool {
+        if *self != Self::Loading {
+            return false;
+        }
+        *self = Self::Unavailable;
+        true
+    }
+
     fn message(self) -> &'static str {
         match self {
             Self::Waiting => "Open this player to contact the site.",
             Self::Loading => "Loading the player...",
             Self::Ready => "",
             Self::Offline => "You're offline. Reconnect to open the player.",
-            Self::Refused => "This video can't be embedded here.",
-            Self::Failed => "The player couldn't load here.",
+            Self::Unavailable => "This player isn't available here.",
             Self::External => "This site can't be shown here.",
         }
     }
@@ -173,7 +179,7 @@ pub fn Web(
                     </Show>
                 })}
                 <p role="status">{move || state.get().message()}</p>
-                <Show when=move || matches!(state.get(), WebState::Waiting | WebState::Failed | WebState::Refused)>
+                <Show when=move || matches!(state.get(), WebState::Waiting | WebState::Unavailable)>
                     <button type="button" class="pen-link" on:click=move |e| {
                         if e.is_trusted() {
                             state.set(WebState::Loading.connection(window().navigator().on_line()));
@@ -200,22 +206,19 @@ fn Player(frame: WebFrame, state: RwSignal<WebState>) -> impl IntoView {
     }
 
     let messages = window_event_listener(ev::message, move |e| {
+        if !e.is_trusted() || !state.get_untracked().mounted() {
+            return;
+        }
         let Some(child) = node.get_untracked().and_then(|f| f.content_window()) else {
             return;
         };
-        if !e.is_trusted()
-            || !e
-                .source()
-                .is_some_and(|from| js_sys::Object::is(&from, &child))
-            || !state.get_untracked().mounted()
-        {
+        let from_child = e
+            .source()
+            .is_some_and(|from| js_sys::Object::is(&from, &child));
+        let Some(key) = message_key(player, &e.origin(), from_child) else {
             return;
-        }
-        let data = e.data();
-        let json = data
-            .as_string()
-            .or_else(|| js_sys::JSON::stringify(&data).ok().map(String::from));
-        if let Some(status) = json.and_then(|json| player_event(player, &e.origin(), &json)) {
+        };
+        if let Some(status) = read_message(player, key, e.data()) {
             state.set(status);
         }
     });
@@ -224,16 +227,12 @@ fn Player(frame: WebFrame, state: RwSignal<WebState>) -> impl IntoView {
     // A cross-origin iframe fires `load` even for a failed navigation. Only
     // the player's own ready event can replace the loading notice.
     let timer = set_timeout_with_handle(
-        move || {
-            if state.get_untracked() == WebState::Loading {
-                state.set(WebState::Failed);
-            }
-        },
-        Duration::from_secs(12),
+        move || state.maybe_update(WebState::time_out),
+        Duration::from_secs(5),
     );
     match timer {
         Ok(timer) => on_cleanup(move || timer.clear()),
-        Err(_) => state.set(WebState::Failed),
+        Err(_) => state.set(WebState::Unavailable),
     }
     view! {
         <iframe node_ref=node title=frame.title sandbox=frame.sandbox referrerpolicy=frame.referrer_policy
@@ -243,10 +242,10 @@ fn Player(frame: WebFrame, state: RwSignal<WebState>) -> impl IntoView {
                 if let Some(child) = node.get_untracked().and_then(|f| f.content_window())
                     && listen(player, &child).is_err()
                 {
-                    state.set(WebState::Failed);
+                    state.set(WebState::Unavailable);
                 }
             }
-            on:error=move |_| state.set(WebState::Failed)
+            on:error=move |_| state.set(WebState::Unavailable)
             src=src></iframe>
     }
 }
@@ -263,41 +262,64 @@ fn listen(player: WebPlayer, child: &web_sys::Window) -> Result<(), JsValue> {
     }
 }
 
-fn player_event(player: WebPlayer, origin: &str, json: &str) -> Option<WebState> {
-    if origin != player.origin() {
+fn message_key(player: WebPlayer, origin: &str, from_child: bool) -> Option<&'static str> {
+    if !from_child || origin != player.origin() {
         return None;
     }
-    let message: serde_json::Value = serde_json::from_str(json).ok()?;
-    let key = if player == WebPlayer::Spotify {
-        "type"
+    Some(match player {
+        WebPlayer::YouTube | WebPlayer::Vimeo => "event",
+        WebPlayer::Spotify => "type",
+    })
+}
+
+// js_sys::JSON::parse takes &str. Keep the provider's packet in JS instead
+// of copying it into Wasm and back just to inspect a signal.
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = JSON, js_name = parse)]
+    fn parse_packet(text: &JsValue) -> Result<JsValue, JsValue>;
+}
+
+fn read_message(player: WebPlayer, key: &str, data: JsValue) -> Option<WebState> {
+    let message = if data.is_string() {
+        parse_packet(&data).ok()?
     } else {
-        "event"
+        data
     };
-    match (player, message[key].as_str()?) {
-        (WebPlayer::YouTube, "onReady") | (WebPlayer::Vimeo | WebPlayer::Spotify, "ready") => {
-            Some(WebState::Ready)
-        }
-        (WebPlayer::YouTube, "onError") if matches!(message["info"].as_u64(), Some(101 | 150)) => {
-            Some(WebState::Refused)
-        }
-        (WebPlayer::Vimeo, "error")
-            if matches!(
-                message["data"]["name"].as_str(),
-                Some("PrivacyError" | "PasswordError")
-            ) =>
-        {
-            Some(WebState::Refused)
-        }
-        (WebPlayer::YouTube, "onError") | (WebPlayer::Vimeo | WebPlayer::Spotify, "error") => {
-            Some(WebState::Failed)
-        }
-        _ => None,
+    let field = |key: &str| js_sys::Reflect::get(&message, &key.into()).ok();
+    player_event(player, field(key)?, || field("info")?.as_f64())
+}
+
+fn player_event(
+    player: WebPlayer,
+    event: impl PartialEq<&'static str>,
+    error_code: impl FnOnce() -> Option<f64>,
+) -> Option<WebState> {
+    let (ready, error) = match player {
+        WebPlayer::YouTube => ("onReady", "onError"),
+        WebPlayer::Vimeo | WebPlayer::Spotify => ("ready", "error"),
+    };
+    if event == ready {
+        return Some(WebState::Ready);
     }
+    if event != error {
+        return None;
+    }
+    if player == WebPlayer::YouTube
+        && !matches!(error_code()?, 2.0 | 5.0 | 100.0 | 101.0 | 150.0 | 153.0)
+    {
+        return None;
+    }
+    Some(WebState::Unavailable)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn no_code() -> Option<f64> {
+        panic!("Only a YouTube onError signal may read an error code")
+    }
 
     #[test]
     fn reconnecting_never_reopens_a_player() {
@@ -309,51 +331,70 @@ mod tests {
         }
         assert!(!WebState::default().connection(true).mounted());
         assert_eq!(WebState::Ready.connection(false), WebState::Ready);
-        assert_eq!(WebState::Refused.connection(false), WebState::Refused);
+        assert_eq!(
+            WebState::Unavailable.connection(false),
+            WebState::Unavailable
+        );
     }
 
     #[test]
-    fn a_ready_player_can_still_refuse_a_video() {
-        let youtube =
-            |json: &str| player_event(WebPlayer::YouTube, WebPlayer::YouTube.origin(), json);
-        assert_eq!(youtube(r#"{"event":"onReady"}"#), Some(WebState::Ready));
-        for code in [101, 150] {
+    fn a_silent_player_and_a_refused_video_offer_the_same_exit() {
+        let mut silent = WebState::Loading;
+        assert!(silent.time_out());
+        assert_eq!(silent, WebState::Unavailable);
+        assert!(!silent.mounted());
+        let mut ready = player_event(WebPlayer::YouTube, "onReady", no_code).unwrap();
+        assert!(!ready.time_out());
+        assert_eq!(ready, WebState::Ready);
+        for code in [101.0, 150.0] {
             assert_eq!(
-                youtube(&format!(r#"{{"event":"onError","info":{code}}}"#)),
-                Some(WebState::Refused)
+                player_event(WebPlayer::YouTube, "onError", || Some(code)),
+                Some(silent)
             );
         }
         assert_eq!(
-            youtube(r#"{"event":"onError","info":100}"#),
-            Some(WebState::Failed)
-        );
-        assert_eq!(
-            player_event(
-                WebPlayer::Vimeo,
-                WebPlayer::Vimeo.origin(),
-                r#"{"event":"error","data":{"name":"PrivacyError"}}"#
-            ),
-            Some(WebState::Refused)
+            player_event(WebPlayer::Vimeo, "error", no_code),
+            Some(silent)
         );
     }
 
     #[test]
-    fn ready_requires_the_expected_origin_and_player_protocol() {
-        let ready = r#"{"type":"ready"}"#;
-        assert_eq!(
-            player_event(WebPlayer::Spotify, WebPlayer::Spotify.origin(), ready),
-            Some(WebState::Ready)
-        );
-        assert_eq!(player_event(WebPlayer::Spotify, "null", ready), None);
-        assert_eq!(
-            player_event(WebPlayer::Vimeo, WebPlayer::Vimeo.origin(), ready),
-            None
-        );
-        for origin in ["null", "https://www.youtube-nocookie.com.example.org"] {
+    fn signals_require_both_the_frame_window_and_the_exact_provider_origin() {
+        for player in [WebPlayer::YouTube, WebPlayer::Vimeo, WebPlayer::Spotify] {
+            let origin = player.origin();
+            assert_eq!(message_key(player, origin, false), None);
+            assert_eq!(message_key(player, "null", true), None);
             assert_eq!(
-                player_event(WebPlayer::YouTube, origin, r#"{"event":"onReady"}"#),
+                message_key(player, &format!("{origin}.example.org"), true),
                 None
             );
+            assert_eq!(message_key(player, &format!("{origin}:8443"), true), None);
         }
+        let spotify = WebPlayer::Spotify;
+        assert_eq!(message_key(spotify, WebPlayer::Vimeo.origin(), true), None);
+        assert_eq!(message_key(spotify, spotify.origin(), true), Some("type"));
+        let vimeo = WebPlayer::Vimeo;
+        assert_eq!(message_key(vimeo, vimeo.origin(), true), Some("event"));
+    }
+
+    #[test]
+    fn unrelated_events_and_error_text_are_not_player_state() {
+        for code in [None, Some(150.5), Some(999.0)] {
+            assert_eq!(player_event(WebPlayer::YouTube, "onError", || code), None);
+        }
+        assert_eq!(player_event(WebPlayer::YouTube, "ready", no_code), None);
+        assert_eq!(
+            player_event(WebPlayer::YouTube, "onStateChange", no_code),
+            None
+        );
+        assert_eq!(
+            player_event(WebPlayer::Vimeo, "PrivacyError", no_code),
+            None
+        );
+        assert_eq!(player_event(WebPlayer::Spotify, "onReady", no_code), None);
+        assert_eq!(
+            player_event(WebPlayer::Spotify, "ready", no_code),
+            Some(WebState::Ready)
+        );
     }
 }
