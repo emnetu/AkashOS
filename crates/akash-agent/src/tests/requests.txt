@@ -1050,6 +1050,10 @@ how did the hall look in the afternoon => ~ media:album=kura
 which present did I think of for Dad => note:#dad-birthday
 what do I want the hinge to do => note:#hinge-ideas
 how long is the visit to the dentist => agenda:#dentist
+what did Theo say the lamp no longer believes => email:#theo-headlights
+who wants three images => email:#press-embargo
+how many new newsletter readers this week => metric:#subscribers || chart:#subscribers
+visits since the newsletter mentioned us => metric:#visits || chart:#visits
 when do we fly => agenda:#flight-tokyo
 i'm so stressed, which tasks are open => todo:open
 I'm late, where is my next meeting => agenda:next | big table

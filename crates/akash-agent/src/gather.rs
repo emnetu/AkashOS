@@ -879,7 +879,10 @@ impl Finder<'_> {
         {
             return near;
         }
-        if intent.asks(Asks::Attached) {
+        // "Which email came with attached photos" is after the email.
+        let mail = |c: &Clause| c.kinds().any(|k| k == ItemKind::Email);
+        let letter = intent.opening == "which" && intent.clauses.iter().any(mail);
+        if intent.asks(Asks::Attached) && !letter {
             // Nothing is attached, and the letter says why.
             let attached = self.attached(&found.groups);
             if !attached.is_empty() || !intent.clauses.iter().any(|c| c.kinds().next().is_some()) {

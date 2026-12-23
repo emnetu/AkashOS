@@ -1348,8 +1348,15 @@ impl<'a> Reading<'a> {
             // "How did visits change after the newsletter": the visits did.
             let since =
                 self.before(i) == "the" && i > 1 && matches!(self.text(i - 2), "after" | "since");
-            let aside =
-                since && self.clause.asks(Asks::Trend) && self.clause.topics().next().is_some();
+            let counted = |p: &Part| {
+                self.world
+                    .metrics
+                    .iter()
+                    .any(|&m| self.world.counts(m, &p.echoes))
+            };
+            let aside = since
+                && (self.clause.asks(Asks::Trend) && self.clause.topics().next().is_some()
+                    || self.clause.topics().any(counted));
             let cost = if aside { 0.2 } else { cost };
             let from = match self.before(i) {
                 "from" | "called" | "named" => true,
@@ -2413,6 +2420,17 @@ impl<'a> Reading<'a> {
                 let sent = after == "from" && !matches!(self.text(end + 1), "me" | "us");
                 !(theirs || noun && sent || elsewhere(ItemKind::Email))
             }
+            // "How many new newsletter readers" is about how many came on top.
+            State::Unread if word == "new" && self.intent.asks(Asks::HowMany) => {
+                let named = |w: &Word| {
+                    let counted = [(w.stem.clone(), 1.0)];
+                    self.world
+                        .metrics
+                        .iter()
+                        .any(|&m| self.world.counts(m, &counted))
+                };
+                !self.words[i + 1..].iter().take(3).any(named)
+            }
             State::Unread => word != "new" || !(subject || elsewhere(ItemKind::Email)),
             // "The list behind them"
             State::Overdue if word == "behind" => {
@@ -2490,7 +2508,15 @@ impl<'a> Reading<'a> {
         let mail = self.clause.kinds().any(|k| k == ItemKind::Email);
         let wrote = |p: &Part| matches!(p.need, Need::Who(_, Tie::From));
         let wrote = self.clause.parts.iter().any(wrote);
-        if about && (mail || wrote) && kind != ItemKind::Email {
+        // "Who wants three images" is whoever asked for them.
+        let asker = self.intent.opening == "who"
+            && self.words[..i].iter().any(|w| {
+                matches!(
+                    w.stem.as_str(),
+                    "want" | "need" | "ask" | "request" | "expect"
+                )
+            });
+        if (about && (mail || wrote) || asker) && kind != ItemKind::Email {
             if !mail {
                 self.clause.parts.push(Part::kind(ItemKind::Email));
             }
@@ -2551,6 +2577,10 @@ impl<'a> Reading<'a> {
         // "Skip the newsletters", but not "things I can skip".
         let word = self.text(self.tokens[t].at.start);
         if word == "skip" && !matches!(self.text(end), "the" | "any" | "all" | "my") {
+            return;
+        }
+        // "The lamp no longer believes headlights" denies nothing.
+        if word == "no" && matches!(self.text(end), "longer" | "doubt" | "problem" | "rush") {
             return;
         }
         // "Didn't we book the flights?" expects a yes. "I can't find" is about finding.
