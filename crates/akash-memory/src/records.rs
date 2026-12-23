@@ -65,7 +65,13 @@ impl Memories {
 
     fn insert(&self, book: &mut Book, memories: Vec<Memory>) -> Result<Vec<Remembered>> {
         // Even a full export fits back through the service's 16 MiB import limit.
-        if book.keys.len() + memories.len() > 4096 {
+        const LIMIT: usize = 4096;
+        if book.keys.len() + memories.len() > LIMIT
+            || memories.iter().any(|m| book.keys.contains_key(&m.id))
+        {
+            self.retire_keys(book)?;
+        }
+        if book.keys.len() + memories.len() > LIMIT {
             return Err(Error::Full);
         }
         let mut keys = BTreeMap::new();

@@ -28,6 +28,25 @@ impl Memories {
         self.finish_forgetting(book)
     }
 
+    // A cut between preparing keys and saving a batch can leave just its
+    // keys. An undone save also stops needing its key once it leaves the bin.
+    pub(super) fn retire_keys(&self, book: &mut Book) -> Result<()> {
+        let retained = self.fs.retained_memory_ids()?;
+        if retained.iter().any(|id| !book.keys.contains_key(id)) {
+            return Err(Error::Locked);
+        }
+        let stale: Vec<_> = book
+            .keys
+            .keys()
+            .filter(|id| !retained.contains(id))
+            .cloned()
+            .collect();
+        if !stale.is_empty() {
+            self.erase(book, stale)?;
+        }
+        Ok(())
+    }
+
     fn preview(&self, book: &Book, target: &Forget) -> Result<(Vec<MemoryId>, String)> {
         let includes = |id: &MemoryId| match target {
             Forget::All => true,
@@ -85,6 +104,46 @@ mod tests {
 
     use super::*;
     use crate::tests::{fact, on};
+
+    #[test]
+    fn an_interrupted_import_can_be_retried_but_an_undoable_save_keeps_its_key() {
+        let (kernel, store) = on();
+        let one = store.remember(fact("Bring the map.")).unwrap();
+        let two = store.remember(fact("Bring the compass.")).unwrap();
+        let undo = store.fs.by(Actor::Person).undo(two.undo).unwrap().unwrap();
+        let akash_proto::UndoOutcome::Done { change, .. } = undo else {
+            panic!()
+        };
+        // The state just before a new import lands: one key, no matching rows.
+        store
+            .fs
+            .forget_memories(std::slice::from_ref(&one.memory.id))
+            .unwrap();
+        let disk = Arc::new(kernel.after_power_cut(9));
+        let fs = Arc::new(AkashFs::open(disk.clone()).unwrap());
+        let reopened = Memories::open(fs.clone(), disk).unwrap();
+        reopened.import(vec![one.memory]).unwrap();
+        assert!(matches!(
+            reopened.import(vec![two.memory.clone()]),
+            Err(Error::Exists)
+        ));
+        fs.by(Actor::Person).undo(change.seq).unwrap().unwrap();
+        assert!(reopened.export().unwrap().contains(&two.memory));
+    }
+
+    #[test]
+    fn an_old_but_current_memory_keeps_its_key_after_history_retention() {
+        let (kernel, store) = on();
+        let one = store.remember(fact("Use the compass.")).unwrap();
+        let two = store.remember(fact("Bring the map.")).unwrap();
+        store.fs.by(Actor::Person).undo(two.undo).unwrap().unwrap();
+        kernel.set_now_ms(kernel.now_ms() + akash_proto::HISTORY_DAYS * 86_400_000);
+        let disk = Arc::new(kernel.after_power_cut(1));
+        let fs = Arc::new(AkashFs::open(disk.clone()).unwrap());
+        let reopened = Memories::open(fs, disk).unwrap();
+        assert!(reopened.export().unwrap() == [one.memory]);
+        reopened.import(vec![two.memory]).unwrap();
+    }
 
     #[test]
     fn expiry_does_not_come_back_through_history_or_a_clock_correction() {

@@ -13,7 +13,7 @@ mod sentence;
 #[cfg(test)]
 mod tests;
 
-use std::{fmt, slice};
+use std::{collections::BTreeSet, fmt, slice};
 
 use akash_proto::{
     Actor, HISTORY_BYTES, HISTORY_DAYS, History, HistoryEntry, HistoryQuery, HistoryTarget,
@@ -40,6 +40,7 @@ const TOTALS: TableDefinition<(), (u64, u64, Option<i64>)> = TableDefinition::ne
 
 const CANVAS: &str = "canvas";
 const MEMORIES: &str = "memories";
+const MEMORY_ADDRESS: &str = "memory/";
 const SETTINGS: (&str, &str) = ("settings", "person");
 
 const KEPT_MS: i64 = HISTORY_DAYS * 24 * 60 * 60 * 1_000;
@@ -218,6 +219,38 @@ impl AkashFs {
             .into_iter()
             .map(|(id, bytes)| (MemoryId(id), bytes))
             .collect())
+    }
+
+    /// A key is still needed if its memory is here, or the history could bring
+    /// it back. Look at both in one snapshot, including during a concurrent undo.
+    pub fn retained_memory_ids(&self) -> Result<BTreeSet<MemoryId>> {
+        let read = self.store.read()?;
+        let mut ids = BTreeSet::new();
+        let records = read.table(RECORDS)?;
+        for entry in records.range((MEMORIES, "")..).map_err(broken)? {
+            let (key, _) = entry.map_err(broken)?;
+            let (space, id) = key.value();
+            if space != MEMORIES {
+                break;
+            }
+            ids.insert(MemoryId(id.into()));
+        }
+        let now = self.kernel.now_ms();
+        let states = read.table(STATES)?;
+        let rows = read.table(ROWS)?;
+        for entry in states.range((MEMORY_ADDRESS, 0)..).map_err(broken)? {
+            let (key, _) = entry.map_err(broken)?;
+            let (address, seq) = key.value();
+            let Some(id) = address.strip_prefix(MEMORY_ADDRESS) else {
+                break;
+            };
+            if let Some(row) = rows.get(seq).map_err(broken)?
+                && !is_over(row.value().0, now)
+            {
+                ids.insert(MemoryId(id.into()));
+            }
+        }
+        Ok(ids)
     }
 
     /// Saves the person's changes in one transaction, with an undo number per revision.
@@ -788,7 +821,7 @@ fn address(target: &HistoryTarget) -> String {
     match target {
         HistoryTarget::Item { id, .. } => format!("item/{id}"),
         HistoryTarget::Pin { id } => format!("pin/{id}"),
-        HistoryTarget::Memory { id } => format!("memory/{}", id.0),
+        HistoryTarget::Memory { id } => format!("{MEMORY_ADDRESS}{}", id.0),
         HistoryTarget::Setting { setting } => {
             let setting = match setting {
                 RecordedSetting::Name => "name",

@@ -59,7 +59,8 @@ impl Memories {
             book: Mutex::new(book),
         };
         {
-            let book = store.lock()?;
+            let mut book = store.lock()?;
+            store.retire_keys(&mut book)?;
             if rotating {
                 store.write(&book, None)?;
             }

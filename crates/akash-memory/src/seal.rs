@@ -32,9 +32,6 @@ pub(super) struct Book {
 impl Book {
     pub fn open(fs: &AkashFs, kernel: &dyn Kernel) -> Result<(Self, bool)> {
         let Some(record) = fs.record(LOGINS, SLOT)? else {
-            if !fs.sealed_memories()?.is_empty() {
-                return Err(Error::Locked);
-            }
             return Ok((Self::default(), false));
         };
         let key = Zeroizing::new(kernel.sealing_key()?);
