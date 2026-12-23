@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir } from "node:fs/promises";
+import { access, mkdir, realpath } from "node:fs/promises";
 import { createServer } from "node:net";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { address, api, bootPath, enterWindow, origin, send, withWindows } from "./contract.mjs";
@@ -27,9 +27,12 @@ async function ready(child) {
 }
 
 // Never attach to an existing instance or issue writes against someone's store.
-export async function withService(executable, dir, run, { providerUrl, apiOnly = false, utcOffsetMin } = {}) {
+export async function withService(executable, dir, run, { providerUrl, apiOnly = false, utcOffsetMin, project } = {}) {
   let surface;
-  if (apiOnly) {
+  if (project) {
+    // Live grants require the service's own embedded surface, not a writable folder.
+    assert.equal(dirname(await realpath(project)), await realpath(dir), "Only grant a copy inside this run");
+  } else if (apiOnly) {
     surface = join(dir, "surface");
     await mkdir(surface);
   } else {
@@ -45,7 +48,8 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
     TEMP: process.env.TEMP, TMP: process.env.TMP,
-    AKASH_ADDR: address, AKASH_DATA: data, AKASH_KEYS: keys, AKASH_SURFACE: surface,
+    AKASH_ADDR: address, AKASH_DATA: data, AKASH_KEYS: keys,
+    ...(project ? { AKASH_PROJECT: project } : { AKASH_SURFACE: surface }),
     ...(providerUrl && { AKASH_TEST_PROVIDER_URL: providerUrl }),
   };
   async function readTicket() {
