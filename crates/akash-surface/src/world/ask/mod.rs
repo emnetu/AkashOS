@@ -176,7 +176,7 @@ fn lines(world: World, found: Option<&Found>) -> Lines {
     let looks = found.is_some_and(|found| found.asks.is_some());
     let question = (!looks).then(|| answers::offer(world, &words)).flatten();
     let understood = world.asking.meant.offers(found);
-    let mut lines = meant::ordered(&words, understood, named, question);
+    let mut lines = meant::ordered(&words, understood, named, question, found);
     lines
         .above
         .truncate(if found.is_some() { FEW } else { MOST });

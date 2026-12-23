@@ -4,7 +4,7 @@
 //!
 //! 1. Something that can be done, when every word belongs to it.
 //! 2. The question itself. One or two words are rarely a question, so there it comes after 3.
-//! 3. A file by its name, when one word is all there is or somebody asked for files.
+//! 3. A file that is called that, or any file when somebody asked for files.
 //! 4. The words inside files. That is only offered, below everything else.
 //!
 //! Lines that an area offers by its own names are there at once. What the service understood
@@ -102,12 +102,7 @@ impl Meant {
         let mut offers = self.understood.with(|(_, offers)| offers.clone());
         offers.retain(|offer| match (&offer.deed, below) {
             (Deed::OpenFile { path, .. }, Some(below)) => {
-                let is_it = |row: &Row| {
-                    row.folder.len() + row.title.len() == path.len()
-                        && path.starts_with(&row.folder)
-                        && path.ends_with(&row.title)
-                };
-                !below.looking && !below.rows.iter().any(is_it)
+                !below.looking && !below.rows.iter().any(|row| shown(row) == *path)
             }
             _ => true,
         });
@@ -179,6 +174,7 @@ pub fn ordered(
     understood: Vec<Offer>,
     others: Vec<Offer>,
     question: Option<Offer>,
+    found: Option<&Found>,
 ) -> Lines {
     // Whoever typed the beginning of a line means that line.
     let (begun, mut rest): (Vec<_>, Vec<_>) = others
@@ -186,7 +182,8 @@ pub fn ordered(
         .partition(|offer| !words.is_empty() && words.begin(&offer.label));
     let inside = rest.extract_if(.., |offer| looks_in_files(&offer.deed));
     let inside: Vec<Offer> = inside.collect();
-    let (asked, asked_later) = match is_sentence(&words.text) {
+    let asks = is_sentence(&words.text) || found.is_some_and(|found| !is_called(words, found));
+    let (asked, asked_later) = match asks {
         true => (question, None),
         false => (None, question),
     };
@@ -209,6 +206,20 @@ fn is_sentence(text: &str) -> bool {
     let first = words.next().map(str::to_lowercase).unwrap_or_default();
     let more = words.count() > 1 && text.chars().all(plain);
     text.ends_with('?') || more && !looks.contains(&first.as_str())
+}
+
+/// The path as a row shows it.
+fn shown(row: &Row) -> String {
+    format!("{}{}", row.folder, row.title)
+}
+
+/// Whether what was found is called that. A search also takes names that only have the letters
+/// somewhere, so "tasks" finds "tests/checkout.rs", and nobody meant that.
+fn is_called(words: &Words, found: &Found) -> bool {
+    let word = words.after(&["open", "go to"]).text.to_lowercase();
+    let is_word = word.chars().all(char::is_alphanumeric);
+    let is_it = |row: &Row| shown(row).to_lowercase().contains(&word);
+    !is_word || found.asks.is_some() || found.rows.first().is_none_or(is_it)
 }
 
 /// Whether it only looks for the words themselves.
@@ -294,6 +305,7 @@ mod tests {
                 offer("Why is it slow here?", Deed::ShowNeeds),
             ],
             question.clone(),
+            None,
         );
         let above = [
             "Why it is slow",
@@ -305,9 +317,38 @@ mod tests {
         assert_eq!(labels(&lines.below), ["Find it in files"]);
         // "HourTick" could be a file, so what was found stands before the question.
         let inside = vec![offer("Find it in files", find("find HourTick"))];
-        let lines = ordered(&Words::new("HourTick"), vec![], inside, question);
+        let lines = ordered(&Words::new("HourTick"), vec![], inside, question, None);
         assert!(lines.above.is_empty());
         assert_eq!(labels(&lines.below), ["Ask", "Find it in files"]);
+    }
+
+    #[test]
+    fn a_file_comes_before_the_question_only_if_it_is_called_that() {
+        let found = |folder: &str, title: &str| Found {
+            asks: None,
+            name: String::new(),
+            line: String::new(),
+            rows: vec![Row {
+                folder: folder.into(),
+                title: title.into(),
+                about: vec![],
+            }]
+            .into(),
+            looking: false,
+        };
+        for (typed, folder, title, first) in [
+            ("timeta", "src/", "timetable.rs", true),
+            ("open Timeta", "src/", "timetable.rs", true),
+            ("src/tim", "src/", "timetable.rs", true),
+            ("src/board.rs:8", "src/", "board.rs:8", true),
+            ("tasks", "tests/", "checkout.rs", false),
+            ("open tasks", "tests/", "checkout.rs", false),
+        ] {
+            let question = Some(offer("Ask", Deed::Help));
+            let found = found(folder, title);
+            let lines = ordered(&Words::new(typed), vec![], vec![], question, Some(&found));
+            assert_eq!(lines.above.is_empty(), first, "{typed}");
+        }
     }
 
     #[test]
@@ -336,6 +377,7 @@ mod tests {
                 offer("Settings", Deed::ShowSettings { about: None }),
                 offer("What did I change?", compare(path)),
             ],
+            None,
             None,
         );
         let wanted = ["Larger", "Largest", "Compare", "Settings"];

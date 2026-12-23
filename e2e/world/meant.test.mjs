@@ -12,9 +12,12 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 
 const files = {
+  ".git/HEAD": "ref: refs/heads/main\n",
+  ".git/objects/pack/.keep": "",
   "src/timetable.rs": "pub struct HourTick;\n",
   "src/mail.rs": "// What needs a reply?\n// Pull up Kenji's email about the final headcount.\n",
   "AGENTS.md": "Open a terminal and run the tests.\n",
+  "tests/checkout.rs": "",
   "docs/day.md": "Why is my computer slow?\nwhat did I change\nmake it dark\nbigger text\n",
 };
 
@@ -128,6 +131,7 @@ test("Half a name finds the file, and a name inside files only offers to look th
   assert.equal(inside.taken, "Ask");
   assert.equal(inside.all.at(-1), "Find“HourTick”infiles");
   assert.ok(!inside.all.some(line => line.includes("timetable")));
+  assert.equal((await say("tasks")).taken, "Ask", "tests/checkout.rs only has these letters somewhere");
   await say("timeta");
   await enter();
   assert.ok((await things()).includes("src/timetable.rs"));

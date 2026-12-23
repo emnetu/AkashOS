@@ -24,7 +24,9 @@
 //!
 //! **An entry in the asking field.** Return an [`Offer`] from your `offers` when the words
 //! [`fit`](Words::fit) its label. Its deed arrives in your `run`, exactly as if a button had
-//! been pressed, and one without a way back is asked about first. `offers` runs again when a
+//! been pressed, and one without a way back is asked about first. Which line stands first is
+//! decided in `ask/meant.rs` alone. Whole sentences are understood by the service, so an
+//! offer of yours only has to know its own name. `offers` runs again when a
 //! signal it has read changes, so what a search finds can come later: watch
 //! `world.asking.text` in an `Effect`, and keep the finds in a signal.
 //! `world.asking.begin_with(world, "find ")` opens the field with the start of a sentence.
