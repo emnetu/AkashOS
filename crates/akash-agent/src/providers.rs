@@ -13,6 +13,7 @@ use crate::{Agent, AgentError, Result, gather::Selection, notice, thinking};
 
 mod api;
 mod copilot;
+mod numbers;
 mod prompt;
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,8 @@ enum Problem {
     RateLimit,
     #[error("Check your credentials and access to this model.")]
     Rejected,
+    #[error("The matching items could not be sent safely.")]
+    InvalidInput,
     #[error("The provider returned an invalid view twice. Try the local composer.")]
     InvalidOutput,
 }
@@ -78,7 +81,7 @@ impl From<Problem> for Notice {
             Problem::Offline | Problem::Outage | Problem::Timeout | Problem::Cli => {
                 NoticeReason::ProviderUnreachable
             }
-            Problem::InvalidOutput => NoticeReason::InvalidView,
+            Problem::InvalidInput | Problem::InvalidOutput => NoticeReason::InvalidView,
             Problem::Storage => NoticeReason::Internal,
             Problem::RateLimit => NoticeReason::UsageLimit,
             _ => NoticeReason::ProviderRejected,
@@ -212,7 +215,7 @@ impl Agent {
     pub(super) async fn model_view(
         &self,
         provider: ProviderId,
-        mut selection: Selection,
+        selection: Selection,
         id: String,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
@@ -222,14 +225,13 @@ impl Agent {
         }
         let access =
             Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)?;
-        selection.hits.truncate(48);
         let model = Model {
             provider,
             access,
             api: &self.providers.api,
         };
         model
-            .compose(&selection, id, || self.kernel.uptime_us(), out, timing)
+            .compose(selection, id, || self.kernel.uptime_us(), out, timing)
             .await
     }
 }
@@ -262,20 +264,21 @@ impl Model<'_> {
 
     async fn compose(
         &self,
-        selection: &Selection,
+        mut selection: Selection,
         id: String,
         uptime_us: impl Fn() -> u64,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
     ) -> std::result::Result<ViewSpec, Notice> {
         let mut system = prompt::system();
-        let input = prompt::input(selection);
+        let input = prompt::input(&mut selection)?;
+        let wire = input.to_string();
         for attempt in 0..2 {
             if attempt > 0 {
                 thinking(out, Stage::Composing).await?;
             }
             let start = uptime_us();
-            let result = timeout(TURN_TIMEOUT, self.request(&system, &input)).await;
+            let result = timeout(TURN_TIMEOUT, self.request(&system, &wire)).await;
             timing.compose_ms += uptime_us().saturating_sub(start) as f64 / 1000.0;
             let plan = match result.map_err(|_| Problem::Timeout)? {
                 Ok(plan) => plan,
@@ -291,7 +294,9 @@ impl Model<'_> {
                 provider: self.provider,
                 model: model(self.provider).into(),
             };
-            let checked = selection.resolve(plan, id.clone(), provenance);
+            let checked = selection
+                .resolve(plan, id.clone(), provenance)
+                .and_then(|view| numbers::check(view, &selection, &input, attempt == 1));
             timing.check_ms += uptime_us().saturating_sub(start) as f64 / 1000.0;
             match checked {
                 Ok(view) => return Ok(view),

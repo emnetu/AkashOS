@@ -14,14 +14,18 @@ akash-fs.workspace = true
 akash-kernel.workspace = true
 akash-proto.workspace = true
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+chrono = { version = "0.4", default-features = false }
 # Protocol 4, with GitHub Copilot CLI 1.0.129 on PATH. Do not embed the runtime.
 copilot-sdk = { version = "=2.0.16", default-features = false }
+regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+text2num = { version = "2.8", default-features = false, features = ["en", "std"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
+unicode-segmentation = "1"
 zeroize = "1"
 
 [dev-dependencies]

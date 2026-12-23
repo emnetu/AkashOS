@@ -14,6 +14,7 @@ pub use library::library;
 pub use search::{search, word_score};
 pub use validate::{
     MAX_CARDS, MAX_REQUEST, MAX_TITLE, MAX_WINDOW_DAYS, check_plan, check_view, plain_text,
+    valid_item,
 };
 
 #[derive(Serialize)]
