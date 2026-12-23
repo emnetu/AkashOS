@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use akash_proto::{Item, ItemBody, ItemKind, Provenance, ViewSpec};
 
-use super::{numbers, proof, question::name, rows};
+use super::{numbers, pictures, proof, question::name, rows};
 use crate::canvas::{
     cards::{
         Around, TOLD,
@@ -94,8 +94,9 @@ impl Top {
         } else if let Some(said) = view.summary.as_deref() {
             let (heading, rest) = first(said);
             top.heading = Some(typeset(heading));
-            top.rest = rest.map(typeset);
             top.count = rest.is_none().then(|| counted(view)).flatten();
+            let rest = rest.filter(|rest| !pictures::are_names(view, rest));
+            top.rest = rest.map(typeset);
         } else {
             top.heading = Some(typeset(&view.title));
             top.count = counted(view);
