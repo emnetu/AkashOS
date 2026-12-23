@@ -228,7 +228,7 @@ fn Player(frame: WebFrame, state: RwSignal<WebState>) -> impl IntoView {
     // the player's own ready event can replace the loading notice.
     let timer = set_timeout_with_handle(
         move || state.maybe_update(WebState::time_out),
-        Duration::from_secs(5),
+        Duration::from_secs(10),
     );
     match timer {
         Ok(timer) => on_cleanup(move || timer.clear()),
