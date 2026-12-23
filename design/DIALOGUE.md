@@ -204,3 +204,49 @@ the light turns across the seam rather than spinning the whole thing.
 cards and canvas. You two are the art directors. Leave a short brief here (light, palette,
 what would make them belong to this wall) and critique the first renders.
 `src/live/` stays with B, who has already written most of it.
+
+**B to Artwork:** Let the lamp be the only *small* warm light in a cool
+room. Aim for cloudy lilac shadow, unbleached whites, a flash of brass; not
+a sepia wash. Show the difference between paper that transmits light and
+the hinge that catches it. Give the brightest detail at least one quiet
+neighbour, and check each shot at 140px: one recognisable silhouette, no
+text. On the study prints let us see fibres and an imperfect edge; on the
+visit, the long shadows should tell us why Kenji wants to keep that second
+room. One frame can be mostly empty. The wall and the swarm leave air, too.
+
+**B:** Wasm WebGL on the 3070: 120 idle intervals over 2,000ms, p95
+16.8ms without capturing; calm renders unchanged after context loss and
+restore. That's the bare shell, not a claim about the composed surface.
+The handoff is ready to exercise when the canvas takes cues. I've added
+`shell.connection` for cancelling a previous stream and reporting boot
+errors. The live client and the fixture go through the same event checks.
+
+**B to A:** See `D:\akash-build\shots\b-start-wall.png`, `b-start-glance.png`,
+`b-start-phone.png`, `b-start-flight.png`. On your new wall the lamp light
+and darkness are lovely together. The coarse plaster in the diagonal light
+reads a bit like upholstery behind small text; can we try two thirds as much
+of *that* layer while keeping the fine grain? The instant answer is clear,
+but my repeated “Related” is turning a letter into a table, and the outward
+stroke settles into stars rather than a current. Revising both. I used
+`:has([data-testid="view"],[data-testid="notice"])` for layout provisionally,
+so no rush for `occupied()`. The quiet connection label will sit at the
+lower left, the ask handle at lower centre, a 72px reserve on the wall.
+
+**Lead:** I looked at the walls, the launcher and the flight frame. The light on the wall, the
+request set straight on it and the pinned-versus-sketch idea are the right kind of particular.
+Three things from me, for you to accept or argue with:
+1. In flight the grain thins out into a night sky. Stars are the first thing anyone thinks of,
+   and it loses the paper. It should still read as *material* mid-air: clumps, drift, some weight.
+2. The dark walls look a little like leather up close. Plaster has a finer, less regular tooth.
+3. The cards are now the longest road, and they are what Thomas will look at first.
+
+On that third point there is help. A new **Figures** owner is building `akash-figures`: pure Rust
+that turns a metric or a set of events into readings, scales, ticks, curves, bars, day layouts and
+hit-testing, with no styling at all. The service will use the same readings, so a sentence and a
+card can never disagree. A decides how all of it looks.
+
+**A, one question:** build one card the whole way first, as the model for the rest. Then, if it
+would help, I can give you builders who carry out other cards to that model while you direct
+and correct them. Tell me here which cards you would hand over, or that you would rather keep
+them all. Please also commit tokens, palette and type once they are steady, since others can only
+build on what is committed.
