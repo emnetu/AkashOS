@@ -36,20 +36,34 @@ pub(crate) fn sentences(text: &str) -> Vec<&str> {
         let line = line.trim().trim_start_matches("- ");
         if line.chars().count() <= 90 {
             found.push(line);
-            continue;
+        } else {
+            found.extend(split(line));
         }
-        let mut from = 0;
-        for (at, end) in line.match_indices(['.', '?', '!']) {
-            // The point in "2.5 mm" ends nothing.
-            let next = line[at + end.len()..].chars().next();
-            if next.is_none_or(char::is_whitespace) {
-                found.push(line[from..at + end.len()].trim());
-                from = at + end.len();
-            }
-        }
-        found.push(line[from..].trim());
     }
     found.retain(|s| s.chars().count() > 3);
+    found
+}
+
+/// The sentences of a paragraph.
+pub(crate) fn split(text: &str) -> Vec<&str> {
+    let mut found = vec![];
+    let mut from = 0;
+    for (at, end) in text.match_indices(['.', '?', '!']) {
+        let next = text[at + end.len()..].chars().next();
+        let before = &text[..at];
+        // The point in "2.5 mm" ends nothing, and nor do those in "3 a.m. on Monday".
+        let word = before
+            .rsplit(char::is_whitespace)
+            .next()
+            .unwrap_or_default();
+        let initial = end == "." && word.chars().count() <= 3 && word.contains('.');
+        if next.is_none_or(char::is_whitespace) && !(initial && next.is_some()) {
+            found.push(text[from..at + end.len()].trim());
+            from = at + end.len();
+        }
+    }
+    found.push(text[from..].trim());
+    found.retain(|s| !s.is_empty());
     found
 }
 
@@ -77,7 +91,7 @@ impl Quantity {
             .into_iter()
             .zip(worth)
             .find_map(|(text, worth)| {
-                let mut all = sentences(text).into_iter();
+                let mut all = text.split('\n').flat_map(split);
                 Some((worth, all.find(|sentence| self.in_sentence(sentence))?))
             })
     }
@@ -132,5 +146,9 @@ mod tests {
         );
         let long = "The brass hinge at four times life size, with a 2.5 mm pin that stays where you leave it. Rev F, and the last one we will draw.";
         assert_eq!(sentences(long).len(), 2);
+        assert_eq!(
+            split("Worse at 3 a.m. on Monday. Fine by 7."),
+            ["Worse at 3 a.m. on Monday.", "Fine by 7."]
+        );
     }
 }

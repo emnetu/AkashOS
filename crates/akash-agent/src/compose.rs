@@ -2,8 +2,8 @@
 
 use akash_cards::{MAX_TITLE, plain_text, variant};
 use akash_proto::{
-    CardKind, CardPlan, DrillTarget, Emphasis, Importance, Item, ItemBody, ItemKind, Layout,
-    Notice, NoticeReason, ViewPlan,
+    CardKind, CardPlan, DrillTarget, Emphasis, Item, ItemBody, ItemKind, Layout, Notice,
+    NoticeReason, ViewPlan,
 };
 
 use crate::{
@@ -12,9 +12,12 @@ use crate::{
 };
 
 mod glance;
+mod mail;
 mod numbers;
+mod plans;
 mod say;
 mod text;
+mod things;
 
 pub(crate) use text::capital;
 
@@ -206,8 +209,8 @@ impl Answer {
         // One day is a figure, not a line.
         let moving = days > 1
             && (self.intent.shape.is_some()
-                || self.asks(Asks::Trend)
-                || self.asks(Asks::Why)
+                || group.clause.asks(Asks::Trend)
+                || group.clause.asks(Asks::Why)
                 || self.extreme(group).is_some()
                 || self.intent.scope == Scope::Item);
         match (moving, items.len()) {
@@ -248,11 +251,11 @@ impl Answer {
     /// What a list is: "Due today", "From Kenji", "Kura Hall visit".
     fn heading(&self, group: &Group) -> String {
         let clause = &group.clause;
-        let has = |state: State| clause.states().any(|s| s == state);
+        let has = |state: State| clause.has(state);
         let when = clause.when().map(|w| w.said.clone());
         let briefing = matches!(self.intent.scope, Scope::Briefing | Scope::Missed);
         let named = |noun: &str| match self.subject(clause) {
-            Some(subject) if clause.who().is_none() => format!("{subject}, {noun}"),
+            Some(subject) if clause.who().is_none() => format!("{subject} {noun}"),
             _ => capital(noun),
         };
         match group.kind {
@@ -263,17 +266,22 @@ impl Answer {
                         .iter()
                         .all(|&i| matches!(&self.item(i).body, ItemBody::Email(m) if test(m)))
                 };
+                let items: Vec<&Item> = group.items.iter().map(|&i| self.item(i)).collect();
+                let senders = self.senders(&items);
                 if has(State::Reply) || briefing && all(|m| m.needs_reply) {
                     "Waiting for a reply".into()
                 } else if has(State::Unread) || briefing && all(|m| m.unread) {
                     "Unread".into()
-                } else if let Some(who) = clause.who() {
-                    let person = &self.world.people[who].person.name;
-                    format!("From {}", self.called(person))
-                } else if has(State::Important) || all(|m| m.importance == Importance::High) {
+                } else if clause.who().is_some() {
+                    format!("From {}", text::list(&senders))
+                } else if has(State::Important) {
                     "Important mail".into()
                 } else if let Some(when) = when {
                     format!("Mail {when}")
+                } else if let Some(subject) = self.subject(clause) {
+                    subject
+                } else if senders.len() <= 3 {
+                    format!("From {}", text::list(&senders))
                 } else {
                     "Inbox".into()
                 }
@@ -325,6 +333,15 @@ impl Answer {
                     }
                     _ => "Photos".into(),
                 }
+            }
+            // "The contract and the floor plan"
+            ItemKind::File | ItemKind::Note
+                if group.items.len() == 2 && clause.topics().next().is_none() =>
+            {
+                let titles: Vec<String> = (group.items.iter())
+                    .map(|&i| self.item(i).title.clone())
+                    .collect();
+                text::join(&titles)
             }
             ItemKind::File => named("files"),
             ItemKind::Note => named("notes"),

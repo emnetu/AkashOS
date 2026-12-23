@@ -4,7 +4,7 @@ use std::{collections::HashSet, ops::Deref, sync::Arc};
 
 use akash_cards::{MAX_TITLE, plain_text, valid_item};
 use akash_fs::{AkashFs, Query};
-use akash_proto::{Ask, DrillTarget, Hit, Importance, ItemBody, ItemKind, Relation};
+use akash_proto::{Ask, DrillTarget, Email, Hit, Importance, ItemBody, ItemKind, Relation};
 
 use crate::{
     compose::capital,
@@ -307,6 +307,14 @@ impl Finder<'_> {
                 clause.leans.retain(|(_, weight)| *weight > 1.0);
             }
         }
+        // "Am I free?" means now, unless it says otherwise.
+        if intent.asks(Asks::Free) && intent.clauses.iter().all(|c| c.when().is_none()) {
+            let today = Part {
+                need: Need::When(When::last(1)),
+                ..Part::kind(ItemKind::Event)
+            };
+            intent.clauses[0].parts.push(today);
+        }
         self.share(&mut intent.clauses);
         let whole = self
             .in_question(intent)
@@ -327,6 +335,12 @@ impl Finder<'_> {
                     for group in groups {
                         match found.groups.iter_mut().find(|g| g.kind == group.kind) {
                             Some(known) => {
+                                // Whatever is said about them now has to be true of both.
+                                let shared = |p: &Part| {
+                                    let mut theirs = clause.parts.iter();
+                                    theirs.any(|q| q.need == p.need && q.said == p.said)
+                                };
+                                known.clause.parts.retain(shared);
                                 for i in group.items {
                                     if !known.items.contains(&i) {
                                         known.items.push(i);
@@ -396,6 +410,7 @@ impl Finder<'_> {
         }
         let mut one = first.described();
         one.parts.extend(second.parts.iter().cloned());
+        one.asks.extend(&second.asks);
         let (items, gap) = self.pick(&one, intent).ok()?;
         (gap.is_none() && self.covers(&one, &items)).then(|| Found {
             groups: by_kind(self.world, items, &one),
@@ -493,6 +508,7 @@ impl Finder<'_> {
         let mut both = Clause::default();
         for clause in &intent.clauses {
             both.parts.extend(clause.parts.iter().cloned());
+            both.asks.extend(&clause.asks);
         }
         let (items, _) = self.pick(&both, intent).ok()?;
         Some(Found {
@@ -574,10 +590,22 @@ impl Finder<'_> {
         let (from, to) = if self.past { span.back } else { span.ahead };
         let now = from <= 0 && to >= 0;
         let missed = intent.missed;
+        // A day that is over is told by what came in and what got done.
+        let over = to < 0;
+        let told = |m: &Email| {
+            let least = if to - from < 2 {
+                Importance::Normal
+            } else {
+                Importance::High
+            };
+            m.importance >= least && (from..=to).contains(&self.day.distance(m.sent_ms))
+        };
         let mut found: Vec<usize> = (0..self.world.items.len())
             .filter(|&i| match &self.item(i).body {
                 ItemBody::Email(m) if missed => m.unread && m.importance != Importance::Low,
+                ItemBody::Email(m) if over => told(m),
                 ItemBody::Email(m) => now && m.needs_reply,
+                ItemBody::Todo(t) if over && t.done => self.within(span, self.item(i)),
                 ItemBody::Todo(t) => {
                     let due = t.due_ms.map(|ms| self.day.distance(ms));
                     !t.done
@@ -586,13 +614,14 @@ impl Finder<'_> {
                         })
                 }
                 ItemBody::Event(e) if !missed => {
-                    self.within(span, self.item(i)) && (self.past || e.end_ms > self.day.now)
+                    let been = self.past || over || e.end_ms > self.day.now;
+                    self.within(span, self.item(i)) && been
                 }
                 _ => false,
             })
             .collect();
         found.sort_by_key(|&i| self.order(None, i));
-        let first = if now || missed {
+        let first = if now || missed || over {
             [ItemKind::Email, ItemKind::Todo, ItemKind::Event]
         } else {
             [ItemKind::Event, ItemKind::Todo, ItemKind::Email]
