@@ -17,7 +17,7 @@ Inspection, export and forgetting remain available while paused.
 ## Service
 
 All paths below are JSON `POST`s under `/api/memory/`, directly from the
-authenticated window. Import and export are service actions only.
+authenticated window.
 
 | Path | Request | Answer |
 | --- | --- | --- |
@@ -30,7 +30,8 @@ authenticated window. Import and export are service actions only.
 | `recall` | `question`, `scope`, optional `related` | Local matches and confidence, or one clarifying question |
 | `leave` | `{}` | End the conversation now and return any new receipts |
 | `export` | `{}` | A plain JSON file, **not encrypted** |
-| `import` | The exported array | Receipts; an invalid or duplicate entry rejects the whole file |
+| `import/preview` | The exported array | One result per entry, in order: `new`, `existing` or `conflict` with the current fact. No changes. |
+| `import` | The new entries from the preview | Receipts; an invalid entry, duplicate or conflict rejects the whole batch |
 | `forget/preview` | `{"one":"..."}` or `"all"` | Offer with `way_back: false` |
 | `forget` | `target` and `seen` from the confirmed offer | 204, or 409 if changed |
 
@@ -38,8 +39,12 @@ authenticated window. Import and export are service actions only.
 `scope` (`{"project":"..."}` with a stable place id, or `"everywhere"`),
 optional `related` item ids (up to eight), and optional `expires_ms`.
 The next read after expiry removes every revision. There is room for 4,096
-memories including those still recoverable in history. The file keeps the
-original ids, dates and sources; an edited file can misstate its source.
+memories including those still recoverable in history. Import keeps ids,
+dates, scope, connections and expiry, but marks the source as a file. A
+guess stays a guess. It never treats a file as a typed submission.
+Preview compares ids, normalized sentences and recognizable subjects in
+the same scope, using the same English rules as noticing. It can miss
+contradictions. Import checks again before saving and never overwrites.
 Secret detection is a precaution, not a guarantee. Without consent a save
 returns 409 with an offer to turn memory on, never the proposed sentence.
 

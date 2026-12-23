@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn an_export_read_back_in_is_identical_and_guesses_stay_guesses() {
+    fn an_import_keeps_the_facts_dates_ids_and_guesses_but_cannot_claim_typed_words() {
         let (_, from) = on();
         let mut guess = fact("The labels might need waterproof ink.");
         guess.scope = MemoryScope::Project(PlaceId("canal".into()));
@@ -224,7 +224,7 @@ mod tests {
         let noticed = MemorySource::Noticed {
             words: guess.sentence.clone(),
         };
-        from.create(&mut from.enabled().unwrap(), guess, noticed.clone())
+        from.create(&mut from.enabled().unwrap(), guess, noticed)
             .unwrap();
         assert!(from.fs.newest_undoable().unwrap().is_none());
         from.remember(fact("Keep the spare pens.")).unwrap();
@@ -235,18 +235,20 @@ mod tests {
         assert!(matches!(to.import(bad), Err(Error::Secret)));
         assert!(to.export().unwrap().is_empty());
         let imported = to.import(serde_json::from_slice(&file).unwrap()).unwrap();
-        let guess = imported
-            .iter()
-            .find(|r| r.memory.source == noticed)
-            .unwrap();
-        assert!(guess.memory.source.guessed());
+        let guess = imported.iter().find(|r| r.memory.source.guessed()).unwrap();
+        let mut expected = from.export().unwrap();
+        for entry in &mut expected {
+            entry.source = MemorySource::Import {
+                guessed: matches!(entry.source, MemorySource::Noticed { .. }),
+            };
+        }
         let automatic = akash_proto::HistoryQuery {
             by: Some(akash_proto::Who::AkashOs),
             ..Default::default()
         };
         assert_eq!(from.fs.history(&automatic).unwrap().entries.len(), 1);
         assert!(to.fs.history(&automatic).unwrap().entries.is_empty());
-        assert_eq!(file, serde_json::to_vec(&to.export().unwrap()).unwrap());
+        assert!(to.export().unwrap() == expected);
         assert!(matches!(
             to.import(from.export().unwrap()),
             Err(Error::Exists)
@@ -257,7 +259,44 @@ mod tests {
         assert!(yes.memory.id == *id && yes.memory.fact == guess.memory.fact);
         assert!(matches!(to.confirm_guess(id), Err(Error::NotAGuess)));
         to.fs.by(Actor::Person).undo(yes.undo).unwrap().unwrap();
-        assert_eq!(file, serde_json::to_vec(&to.export().unwrap()).unwrap());
+        assert!(to.export().unwrap() == expected);
+    }
+
+    #[test]
+    fn preview_compares_with_the_same_project_and_a_late_conflict_stops_the_whole_import() {
+        use akash_proto::MemoryImport::{Conflict, Existing, New};
+
+        let (_, here) = on();
+        let (_, there) = on();
+        let saved = here.remember(fact("I prefer blue labels.")).unwrap().memory;
+        let entry = |text| there.remember(fact(text)).unwrap().memory;
+        let mut changed = saved.clone();
+        changed.fact.sentence = "Use a pencil.".into();
+        let mut elsewhere = entry("I prefer green labels.");
+        elsewhere.fact.scope = MemoryScope::Project(PlaceId("lake".into()));
+        let file = [
+            entry("I prefer  BLUE labels"),
+            changed,
+            entry("I prefer green labels."),
+            elsewhere.clone(),
+            entry("My paper is white."),
+        ];
+        let conflict = Conflict {
+            current: saved.fact.clone(),
+        };
+        let before = here.fs.records(LOGINS).unwrap();
+        assert!(
+            here.preview_import(&file).unwrap() == [Existing, conflict.clone(), conflict, New, New]
+        );
+        assert!(here.fs.records(LOGINS).unwrap() == before);
+        assert!(here.export().unwrap() == [saved]);
+        here.remember(fact("My paper is grey.")).unwrap();
+        assert!(matches!(
+            here.import(file[3..].to_vec()),
+            Err(Error::Exists)
+        ));
+        assert_eq!(here.export().unwrap().len(), 2);
+        assert!(here.import(vec![elsewhere]).is_ok());
     }
 
     #[test]

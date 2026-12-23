@@ -1,13 +1,20 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use akash_proto::{Actor, ItemId, Memory, MemoryId, MemorySource, PlaceId, Remember, Remembered};
+use akash_proto::{
+    Actor, ItemId, Memory, MemoryId, MemoryImport, MemorySource, PlaceId, Remember, Remembered,
+};
 use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
 use crate::{
     Error, Memories, Result,
+    candidate::normalized,
+    notice::topic,
     seal::{self, Book},
 };
+
+// Even a full export fits back through the service's 16 MiB import limit.
+const LIMIT: usize = 4096;
 
 impl Memories {
     pub fn remember(&self, fact: Remember) -> Result<Remembered> {
@@ -70,19 +77,94 @@ impl Memories {
         Ok(receipt((memory, undo)))
     }
 
-    /// The person chose a plain export. Keep its original dates and sources,
-    /// including guesses. As with any editable file, those are claims, not proof.
-    pub fn import(&self, memories: Vec<Memory>) -> Result<Vec<Remembered>> {
+    pub fn preview_import(&self, file: &[Memory]) -> Result<Vec<MemoryImport>> {
+        let book = self.enabled()?;
+        self.compare(&book, file)
+    }
+
+    fn compare(&self, book: &Book, file: &[Memory]) -> Result<Vec<MemoryImport>> {
+        if file.len() > LIMIT {
+            return Err(Error::Full);
+        }
+        let now = self.kernel.now_ms();
+        let mut ids = BTreeSet::new();
+        for entry in file {
+            validate(entry, now)?;
+            if !ids.insert(&entry.id) {
+                return Err(Error::Invalid);
+            }
+        }
+
+        // A preview neither retires keys nor changes history. An undone memory
+        // still reserves its id, but its old words must not appear here.
+        let (here, _) = self.current(book)?;
+        let retained = self.fs.retained_memory_ids()?;
+        let words: Vec<_> = here.iter().map(|m| normalized(&m.fact.sentence)).collect();
+        let mut originals = BTreeMap::new();
+        let mut sentences = BTreeSet::new();
+        let mut subjects = BTreeMap::new();
+        for (m, line) in here.iter().zip(&words) {
+            let scope = m.fact.scope.project();
+            originals.insert(&m.id, (&m.fact, line));
+            sentences.insert((scope, line.as_str()));
+            if let Some(subject) = topic(line) {
+                subjects.insert((scope, subject), &m.fact);
+            }
+        }
+        let mut result = Vec::with_capacity(file.len());
+        let mut new = 0;
+        for entry in file {
+            let line = normalized(&entry.fact.sentence);
+            let scope = entry.fact.scope.project();
+            result.push(if let Some(&(current, old)) = originals.get(&entry.id) {
+                if current.scope == entry.fact.scope && old == &line {
+                    MemoryImport::Existing
+                } else {
+                    MemoryImport::Conflict {
+                        current: current.clone(),
+                    }
+                }
+            } else if retained.contains(&entry.id) || sentences.contains(&(scope, line.as_str())) {
+                MemoryImport::Existing
+            } else if let Some(&current) = topic(&line).and_then(|key| subjects.get(&(scope, key)))
+            {
+                MemoryImport::Conflict {
+                    current: current.clone(),
+                }
+            } else {
+                new += 1;
+                MemoryImport::New
+            });
+        }
+        if retained.len() + new > LIMIT {
+            return Err(Error::Full);
+        }
+        Ok(result)
+    }
+
+    /// Recheck under the write lock: a correction or save since the preview
+    /// must not let an unexpected conflict through. Files cannot attest typing.
+    pub fn import(&self, mut memories: Vec<Memory>) -> Result<Vec<Remembered>> {
         let mut book = self.enabled()?;
         if memories.is_empty() {
             return Ok(vec![]);
+        }
+        if self
+            .compare(&book, &memories)?
+            .iter()
+            .any(|m| *m != MemoryImport::New)
+        {
+            return Err(Error::Exists);
+        }
+        for memory in &mut memories {
+            memory.source = MemorySource::Import {
+                guessed: memory.source.guessed(),
+            };
         }
         self.insert(&mut book, memories, Actor::Person)
     }
 
     fn insert(&self, book: &mut Book, memories: Vec<Memory>, by: Actor) -> Result<Vec<Remembered>> {
-        // Even a full export fits back through the service's 16 MiB import limit.
-        const LIMIT: usize = 4096;
         if book.keys.len() + memories.len() > LIMIT
             || memories.iter().any(|m| book.keys.contains_key(&m.id))
         {
@@ -147,6 +229,14 @@ impl Memories {
     }
 
     pub(super) fn read(&self, book: &mut Book) -> Result<Vec<Memory>> {
+        let (out, expired) = self.current(book)?;
+        if !expired.is_empty() {
+            self.erase(book, expired)?;
+        }
+        Ok(out)
+    }
+
+    fn current(&self, book: &Book) -> Result<(Vec<Memory>, Vec<MemoryId>)> {
         let now = self.kernel.now_ms();
         let mut out = Vec::new();
         let mut expired = Vec::new();
@@ -158,10 +248,7 @@ impl Memories {
                 expired.push(id);
             }
         }
-        if !expired.is_empty() {
-            self.erase(book, expired)?;
-        }
-        Ok(out)
+        Ok((out, expired))
     }
 }
 

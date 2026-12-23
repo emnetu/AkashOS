@@ -428,11 +428,24 @@ async fn the_download_is_a_plain_importable_file_and_a_guess_is_still_a_guess() 
     let mut entry = json!({"id":id,"source":{"from":"noticed","words":"Other words."},
         "at_ms":NOW,"fact":fact(line)});
     let import = "/api/memory/import";
+    let preview = "/api/memory/import/preview";
+    assert_eq!(
+        post(&app, preview, json!([entry])).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     assert_eq!(
         post(&app, import, json!([entry])).await.status,
         StatusCode::UNPROCESSABLE_ENTITY
     );
     entry["source"]["words"] = json!(line);
+    assert_eq!(
+        post(&app, preview, json!([entry])).await.json::<Value>(),
+        json!([{"kind":"new"}])
+    );
+    assert_eq!(
+        post(&app, EXPORT, json!({})).await.json::<Value>(),
+        json!([])
+    );
     assert_eq!(
         post(&app, import, json!([entry])).await.status,
         StatusCode::OK
@@ -444,10 +457,29 @@ async fn the_download_is_a_plain_importable_file_and_a_guess_is_still_a_guess() 
             .contains("akash-memories.json")
     );
     let other = service().await;
+    assert_eq!(
+        post(&other, preview, file.json()).await.status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        post(&other, import, file.json()).await.status,
+        StatusCode::CONFLICT
+    );
     enable(&other).await;
     let imported = post(&other, import, file.json()).await.json::<Value>();
-    assert_eq!(imported[0]["memory"]["source"]["from"], "noticed");
+    assert_eq!(
+        imported[0]["memory"]["source"],
+        json!({"from":"import","guessed":true})
+    );
     assert_eq!(post(&other, EXPORT, json!({})).await.body, file.body);
+    assert_eq!(
+        post(&other, preview, file.json()).await.json::<Value>(),
+        json!([{"kind":"existing"}])
+    );
+    assert_eq!(
+        post(&other, LEAVE, json!({})).await.json::<Value>(),
+        json!([])
+    );
     let yes = post(&other, guess, json!({"id":id})).await.json::<Value>();
     assert_eq!(yes["memory"]["source"]["from"], "confirmed_guess");
     assert_eq!(yes["memory"]["id"], id);
