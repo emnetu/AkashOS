@@ -22,11 +22,6 @@ pub fn follow(world: World) {
         }
     });
     view.when_left_between(move |closer| world.far.let_go(world, closer));
-    Effect::new(move |_| {
-        if let Some(thing) = world.at.get().thing {
-            world.uncover(thing);
-        }
-    });
     // What a flight leads to is there before it starts.
     Effect::new(move |_| {
         let ahead = view.ahead.get();

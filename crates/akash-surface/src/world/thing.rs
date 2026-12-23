@@ -17,8 +17,7 @@ use super::{
 pub fn ThingFrame(thing: Thing) -> impl IntoView {
     let world = World::expect();
     let size = thing.body.with_value(Body::size);
-    // What belongs to a place is as tall as the room it gets there.
-    let measured = thing.loose && size.h == 0.0;
+    let measured = size.h == 0.0;
     let full = NodeRef::<html::Div>::new();
     let (body, inside) = (NodeRef::<html::Div>::new(), NodeRef::<html::Div>::new());
     let stand = move |height| {

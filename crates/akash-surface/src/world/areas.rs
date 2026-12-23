@@ -26,13 +26,6 @@
 //! goes to it. So a thing can turn out lower than its `size`, and a column narrower or wider.
 //! Let the contents scroll, and never count on a width.
 //!
-//! **The whole width.** `world.wide(thing, true)` gives it to a thing of a project, like a
-//! terminal, and `false` takes it back. The others keep their spot and their width beneath
-//! it, so nothing in them is laid out anew. You end it with your key and when the thing is
-//! done. It ends by itself when someone goes into one of the others or closes this one, and
-//! it stays while they ask, read an answer or change a setting beside it.
-//! `world.is_wide(thing)` is for the label of your button.
-//!
 //! **A key.** What has the focus gets a key first. A thing takes one in what it draws, with
 //! `on:keydown` and `prevent_default()`, and then the world leaves it alone: digits, arrows,
 //! `Space`, even `Esc`. `data-keys="own"` around something keeps all of them, and only `F8`,
