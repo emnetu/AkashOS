@@ -15,7 +15,7 @@
 }
 
 .w-answer-body {
-  .part { container-type:inline-size; min-width:0; color:var(--ink); }
+  .part { container-type:inline-size; min-width:0; padding:0; color:var(--ink); }
   .part :is(ul,ol,dl) { list-style:none; margin:0; padding:0; }
   .part .link { display:inline; white-space:normal; text-align:left; border-radius:var(--radius-mark); }
 
