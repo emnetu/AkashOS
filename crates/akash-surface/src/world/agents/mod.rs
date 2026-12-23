@@ -14,7 +14,8 @@ use std::collections::{HashMap, HashSet};
 
 use akash_proto::{
     AskedBy, Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer,
-    RunCursor, RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunUpdates, in_short,
+    RunCursor, RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunStepKind, RunUpdates,
+    in_short,
 };
 use akash_space::Size;
 use leptos::prelude::*;
@@ -476,8 +477,8 @@ pub fn rests(world: World, body: &Body) -> bool {
     let run = Crew::of(world).find(id);
     run.is_some_and(|run| match run.state {
         RunState::Applied => true,
-        RunState::Stopped => run.changed == 0,
-        _ => false,
+        RunState::Stopped if run.changed == 0 => true,
+        _ => run.last.kind == RunStepKind::Undone,
     })
 }
 
