@@ -72,6 +72,15 @@ impl Recent {
         let clause = intent.clauses.first()?.clone();
         let anchored = clause.anchored();
         let limits = clause.states().next().is_some() || clause.when().is_some();
+        // "Start with the most urgent": the best of what is on show already comes first.
+        let plain = clause.when().is_none() && clause.states().all(|s| s == State::Important);
+        if intent.pressing && !anchored && plain && !within && self.scope != Scope::Briefing {
+            let starts = matches!(intent.opening.as_str(), "start" | "begin" | "most");
+            return starts.then(|| Found {
+                groups: by_kind(world, vec![lead], &self.clause),
+                ..Found::default()
+            });
+        }
         let back = intent.points.is_some() || intent.carries;
         if !back && (anchored || limits || intent.pressing || intent.missed || clause.hinted()) {
             return None;
@@ -135,6 +144,17 @@ impl Recent {
             // "Is there a task for that?"
             let kinds: Vec<ItemKind> = clause.kinds().collect();
             if !kinds.is_empty() && !about {
+                // "What do I still have to do for it?", when it goes by a name.
+                let mut named = clause.clone();
+                named.parts.extend(self.topics().cloned());
+                if self.topics().next().is_some()
+                    && let Ok((items, None)) = finder.pick(&named, &Intent::default())
+                    && items
+                        .iter()
+                        .all(|&i| kinds.contains(&world.items[i].kind()))
+                {
+                    return Some(show(items, &named));
+                }
                 let near = shown.iter().take(3).flat_map(|&i| world.linked(i));
                 let mut linked: Vec<usize> = vec![];
                 for (i, _) in near {

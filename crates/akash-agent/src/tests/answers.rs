@@ -144,6 +144,56 @@ fn how_a_launch_is_going_includes_what_it_sells() {
     assert!(summary.starts_with("Moth launch at Kura Hall is in 9 days. Six tasks to go"));
 }
 
+/// At 20:56 what was due at 17:00 is late, and a call at 14:30 is over.
+#[test]
+fn late_in_the_day_nothing_that_has_passed_is_still_to_come() {
+    let day = Day {
+        now: TODAY.now + (11 * 60 + 36) * 60_000,
+        ..TODAY
+    };
+    let clock = day.minute(day.now);
+    let world = world(day);
+    let mut wrong = vec![];
+    for request in all().step_by(2) {
+        let answer = Answer::read(&world, &request, day, None);
+        let glance = Answer::glance(&world, &request, day, None, 0);
+        let summary = view(&answer).and_then(|view| view.summary);
+        for line in [summary, glance.headline, glance.detail]
+            .into_iter()
+            .flatten()
+        {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            for (i, word) in words.iter().enumerate() {
+                let Some((h, m)) = word.trim_end_matches(['.', ',']).split_once(':') else {
+                    continue;
+                };
+                let (Ok(h), Ok(m)) = (h.parse::<i64>(), m.parse::<i64>()) else {
+                    continue;
+                };
+                // "by 17:00 today", "is today at 14:30"
+                let around = words[i.saturating_sub(3)..words.len().min(i + 2)].join(" ");
+                let coming = around.contains("by ") && around.contains("today")
+                    || around.contains("is today at");
+                if coming && h * 60 + m < clock {
+                    wrong.push(format!("{request}: {line}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let due = view(&Answer::read(&world, "what's due today", day, None)).unwrap();
+    let summary = due.summary.unwrap();
+    assert!(summary.starts_with("“Send Saoirse three images and a quote” was due today at 17:00"));
+    let answer = Answer::read(&world, "due today, not the overdue ones", day, None);
+    let left = view(&answer).unwrap();
+    let said = left.cards[0].note.as_deref().unwrap();
+    assert_eq!(
+        said,
+        "Nothing is left to do today, but three tasks from today are late"
+    );
+    assert_eq!(left.followups[0], "What's overdue?");
+}
+
 /// The same people, on another day of the week, in another time zone, late at night.
 #[test]
 fn answers_do_not_depend_on_the_day_they_were_written_on() {

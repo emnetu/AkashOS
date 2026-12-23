@@ -79,6 +79,7 @@ const PART: f32 = 0.6;
 const BODY: f32 = 0.5;
 /// What an event is called says more about it than the note under it.
 const DETAIL: f32 = 0.42;
+const ROLE: f32 = 0.3;
 
 const LITTLE: &[&str] = &[
     "a", "an", "the", "of", "to", "in", "on", "at", "for", "and", "or", "with", "by", "from", "is",
@@ -285,7 +286,14 @@ impl World {
 
     fn role(&mut self, entry: &mut Entry, person: &Person) {
         self.add(entry, &read(&person.name), NAME);
-        self.add(entry, &read(person.role.as_deref().unwrap_or("")), GIST);
+        // A courier writes about deliveries. What someone does for a living is not what
+        // their letters are about.
+        let human = self
+            .people
+            .iter()
+            .any(|p| p.human && p.person.name == person.name);
+        let weight = if human { ROLE } else { GIST };
+        self.add(entry, &read(person.role.as_deref().unwrap_or("")), weight);
     }
 
     fn meet(&mut self, person: &Person) -> usize {
@@ -445,6 +453,14 @@ impl World {
         self.known.get(stem).is_some_and(|(_, best)| *best >= GIST)
     }
 
+    /// Whether these words name an item itself: the "floor plan" of the "Kura Hall floor
+    /// plan", and not the hall.
+    pub fn heads(&self, item: usize, echoes: &[(String, f32)]) -> bool {
+        let words = &self.entries[item].words;
+        let head = |word: &String| words.get(word).is_some_and(|weight| *weight >= HEAD);
+        echoes.iter().any(|(word, sure)| *sure > 0.5 && head(word))
+    }
+
     /// Whether the title of one item has any of these stems.
     pub fn title_says(&self, item: usize, stems: &[String]) -> bool {
         let title = self.entries[item].names.first();
@@ -468,6 +484,13 @@ impl World {
         let used = self.known.get(stem).map_or(1, |(used, _)| *used) as f32;
         let all = (self.items.len() + 1) as f32;
         (1.0 - used.ln() / all.ln()).clamp(0.6, 1.0)
+    }
+
+    /// Whether so much here mentions this that it goes without saying: the lamp, for people
+    /// who make one lamp.
+    pub fn everywhere(&self, stem: &str) -> bool {
+        let used = self.known.get(stem).map_or(0, |(used, _)| *used);
+        used >= 8 && 5 * used >= self.items.len()
     }
 
     /// Words in the person's things that `word` could mean, and how surely.

@@ -288,7 +288,7 @@ stats => metric:all
 how's business => ~ metric:#preorders,#revenue
 how is the website doing => metric:#visits || chart:#visits || ~ metric:#visits
 Preorder count? => metric:#preorders
-How many lamps have we sold? => metric:#preorders || ~ metric:#preorders
+How many lamps have we sold? => metric:#preorders
 money coming in this month => metric:#revenue
 What did we earn last week => metric:#revenue | last week
 visitors yesterday => chart:#visits || metric:#visits | yesterday
@@ -437,7 +437,7 @@ reading list => note:#reading
 packing list => note:#packing
 what do i need to pack => note:#packing || ~ note:#packing
 dad's birthday => note:#dad-birthday || agenda:#dad-birthday || ~ note:#dad-birthday || ~ agenda:#dad-birthday
-gift ideas for dad => note:#dad-birthday || todo:#dad-present || ~ note:#dad-birthday
+gift ideas for dad => note:#dad-birthday
 notes from the hall visit => note:#kura-visit
 latest note => note:#launch-talk || note:#press-quote
 notes from this week => note:day=-6..0
@@ -445,7 +445,7 @@ what did i write yesterday => note:day=-1
 What did I write after visiting the hall? => note:#kura-visit
 notes on pricing => note:#pricing
 books to read => note:#reading
-present ideas for my father => note:#dad-birthday || todo:#dad-present || ~ note:#dad-birthday
+present ideas for my father => note:#dad-birthday
 Why did we pick 240 as the price? => note:#pricing | 240
 the speech => note:#launch-talk
 names we thought of for the lamp => note:#moth-names
@@ -516,7 +516,7 @@ Tomorrow's tasks and tomorrow's appointments => todo:day=1 + agenda:day=1
 Show the budget and the contract => file:#launch-budget,#kura-contract
 press kit plus the final shots => file:#press-kit + media:album=moth
 Revenue this month and what's overdue => metric:#revenue + todo:overdue
-what did theo say, and when do we talk => email:#brass-delay + agenda:#theo-call || ~ email:#brass-delay
+what did theo say, and when do we talk => email:#brass-delay + agenda:#theo-call
 Dentist appointment and the passport thing => agenda:#dentist + todo:#passport-photo
 the quote for slow objects and saoirse's email => note:#press-quote + email:#press-embargo
 
@@ -569,7 +569,7 @@ I have five minutes before my next call, what should I look at first? => ~ email
 sorry to bother you again but what was the time of that dentist thing => agenda:#dentist
 I think Dad sent me something about his garden recently, can you find it => email:from=dad || email:#dad-garden || email:#dad-garden-again
 okay so remind me, what exactly does Saoirse need from us? => email:#press-embargo || ~ email:#press-embargo
-Before I go to bed: is there anything due tomorrow that I should know about? => todo:day=1 || ~ todo:day=1
+Before I go to bed: is there anything due tomorrow that I should know about? => todo:day=1
 I want to look at the photos we took of the finished lamp, the final ones => media:album=moth
 let me see how the shop has been doing over the past month, preorders mainly => metric:#preorders || chart:#preorders || ~ metric:#preorders || ~ chart:#preorders
 
@@ -694,7 +694,7 @@ how long before we fly => agenda:#flight-tokyo | 6 days
 how many sleeps till dad's birthday => agenda:#dad-birthday | 13
 
 ## a fact
-? what does it cost to make one lamp => note:#pricing | 97
+what does it cost to make one lamp => note:#pricing | 97
 how many bags can we bring => email:#flight-confirmation | two bags
 how far is the hotel from the hall => email:#nine-mats | ten minutes
 what's the reserve in the budget => file:#launch-budget | 2,000
@@ -760,7 +760,7 @@ what's on tomorrow >> and the day after => ~ agenda:day=2
 preorders this month >> as a chart => chart:#preorders
 the contract >> how many pages is it => file:#kura-contract | 9
 call with theo >> what did he write => email:#brass-delay || ~ email:from=theo
-? what needs a reply >> start with the most urgent => email:#venue-headcount
+what needs a reply >> start with the most urgent => email:#venue-headcount
 my notes >> the one about names => note:#moth-names
 
 ## mail and tasks
@@ -812,7 +812,7 @@ what's due today and today's preorders => todo:today + metric:#preorders
 
 ## events and files
 launch day and the floor plan => agenda:#moth-launch + file:#kura-floorplan
-? the rehearsal and the deck => agenda:#talk-rehearsal + file:#tokyo-deck
+the rehearsal and the deck => agenda:#talk-rehearsal + file:#tokyo-deck
 
 ## events and photos
 the photo shoot and the photos from it => agenda:#moth-shoot + media:album=final
@@ -893,3 +893,72 @@ what else is there on the press piece => ~ email:#press-embargo || ~ todo:#press
 ## doing
 book me a flight to tokyo => agenda:#flight-tokyo | can't book
 what do i still have to do before the launch => ~ todo:#press-images,#headcount
+
+## how many and how much
+how much is one lamp => note:#pricing | 240
+how much does moth cost => note:#pricing | 240
+how much does it cost to post one => note:#pricing | 22
+how much do we make on each lamp => note:#pricing | 114
+how much is left in the budget => file:#launch-budget | 2,000
+how much money is in the reserve => file:#launch-budget | 2,000
+how much does the lamp weigh => email:#freight-quote | 3.1 kg
+how much power does it use => note:#kura-visit | 6 watts
+how much paper is on the way => email:#millrace-parcel | fifty sheets
+how much does ines charge => todo:#invoice-ines || email:#ines-invoice | 1,800
+what did we pay for the coffee => email:#coffee-receipt | 34.50
+how much is left to do => todo:open
+how much did we make => metric:#revenue
+how many people got the white page => todo:#white-page | 34
+how many people bought one => metric:#preorders
+how many people can fit => file:#kura-floorplan | 80
+how many people => todo:#headcount || ~ email:#noor-checkin | 96
+how many books are due => email:#library-loans | two
+how many trial lamps are out there => metric:#rating | thirty
+how many cartons => email:#freight-quote | 40 cartons
+how many slides => file:#tokyo-deck | 24
+how many words is my talk => note:#launch-talk | words
+how big is the hall => file:#kura-floorplan | 80
+how old is dad => agenda:#dad-birthday || ~ note:#dad-birthday | seventy
+how long does shipping take => email:#freight-quote | 3 to 4 days
+how long are we in tokyo => email:#nine-mats | four nights
+how long is the rehearsal => agenda:#talk-rehearsal | 30 min
+how much time do i have before the flight => agenda:#flight-tokyo | 6 days
+how much is a hinge => ~ note:#hinge-ideas || nothing | not written down
+how many boxes => ~ file:#care-card || nothing | not written down
+how tall is the lamp => nothing | not written down
+how many people live in Tokyo => nothing | not written down
+
+## around the edges of a request
+what do i have to do for the launch => todo:open&project=launch
+i'm meeting theo later, what should i know => ~ email:#brass-delay + agenda:#theo-call
+remind me about the dentist => agenda:#dentist | can't set reminders
+has traffic picked up? => chart:#visits | Yes
+show me how the launch is going => ~ agenda:#moth-launch + todo:open&project=launch
+the press email >> is there a task for that => todo:#press-images | Yes
+
+## in the unit that was asked for
+how much cash did the orders bring in this month => metric:#revenue
+what did preorders earn us last week => metric:#revenue
+what share of visitors end up buying => metric:#conversion
+what percentage of visits turned into orders this week => metric:#conversion
+how many orders came in over the past seven days => metric:#preorders
+
+## some of those
+what's due this week, just the ones for today => todo:today
+my emails from this week, only the unread ones => email:unread&day=-6..0
+show me what's on this week, just thursday => agenda:day=2
+
+## where something was written down
+where did i scribble my ideas about the hinge => note:#hinge-ideas
+where did i put the contract => file:#kura-contract
+where did i write down what to pack => note:#packing
+
+## opening with any verb
+match the kamakura photos with my flight home => media:album=kamakura + agenda:#flight-home
+could you dredge up the older deck => file:#studio-deck
+round up the unread emails => email:unread
+i want to line up the floor plan and the contract => file:#kura-floorplan,#kura-contract
+
+## what came before the comma
+before i reply to the magazine, show me their request and the quote i drafted => email:#press-embargo + note:#press-quote
+before i forget, when is the dentist => agenda:#dentist
