@@ -127,10 +127,20 @@ impl By<'_> {
     /// Saves all settings. Each recorded one that is different gets an entry of its own.
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
         let bytes = serde_json::to_vec(settings)?;
-        let targets = recorded(settings)?.map(|(setting, _)| HistoryTarget::Setting { setting });
-        self.watch(&targets, |change| {
-            change.set_record(SETTINGS.0, SETTINGS.1, &bytes)
-        })
+        let _changing = self.fs.change();
+        self.fs
+            .record_as(&self.actor, |recording| {
+                let old = recorded(&recording.change.settings()?)?;
+                let new = recorded(settings)?.into_iter();
+                let changed: Vec<_> = new
+                    .filter(|setting| !old.contains(setting))
+                    .map(|(setting, _)| HistoryTarget::Setting { setting })
+                    .collect();
+                recording.watch(&changed, None, |change| {
+                    change.set_record(SETTINGS.0, SETTINGS.1, &bytes)
+                })
+            })
+            .map(drop)
     }
 
     /// Takes one change back, unless something newer happened to the same thing. `None` if
