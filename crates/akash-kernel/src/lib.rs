@@ -16,7 +16,7 @@ pub use linux::{LinuxKernel, PrivateScratch};
 pub use memory::MemoryKernel;
 pub use project::{Entry, Project, Terminal, check_project_path};
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
-pub use pty::{SERVICE_UID, WORKER_UID, open_pty};
+pub use pty::{identity::WorkspaceIds, open_pty};
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 

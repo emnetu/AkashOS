@@ -53,7 +53,8 @@ pub(crate) struct ProjectDir {
     path: PathBuf,
     name: String,
     identity: String,
-    bridge: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    bridge: Option<crate::pty::Bridge>,
     root: Dir,
     writing: Mutex<()>,
 }
@@ -95,7 +96,7 @@ impl ProjectDir {
             .to_owned();
         #[cfg(target_os = "linux")]
         let bridge = bridge
-            .map(|dir| crate::pty::check_bridge(&dir))
+            .map(|dir| crate::pty::check_bridge(&dir, &path))
             .transpose()?;
         #[cfg(target_os = "linux")]
         if bridge.is_some() {
@@ -116,13 +117,15 @@ impl ProjectDir {
             None => identity(&path),
         };
         let root = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
-        if let Some(dir) = &bridge {
-            separate(&path, dir)?;
+        #[cfg(target_os = "linux")]
+        if let Some(bridge) = &bridge {
+            separate(&path, &bridge.path)?;
         }
         Ok(Self {
             path,
             name,
             identity,
+            #[cfg(target_os = "linux")]
             bridge,
             root,
             writing: Mutex::new(()),
@@ -182,9 +185,9 @@ impl Project for ProjectDir {
 
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>> {
         #[cfg(target_os = "linux")]
-        if let Some(dir) = &self.bridge {
+        if let Some(bridge) = &self.bridge {
             let root = self.root.dir_metadata()?;
-            return crate::pty::connect(dir, root.dev(), root.ino(), cols, rows).await;
+            return crate::pty::connect(bridge, root.dev(), root.ino(), cols, rows).await;
         }
         let _ = (cols, rows);
         Err(ErrorKind::Unsupported.into())
@@ -193,8 +196,9 @@ impl Project for ProjectDir {
     fn require_separate(&self, private: &Path) -> Result<()> {
         let private = private.canonicalize()?;
         separate(&self.path, &private)?;
+        #[cfg(target_os = "linux")]
         if let Some(bridge) = &self.bridge {
-            separate(bridge, &private)?;
+            separate(&bridge.path, &private)?;
         }
         Ok(())
     }

@@ -216,7 +216,9 @@ async fn real_pty_through_the_service() {
         id,
         concat!(
             "stty -echo; state=here; test -t 0 && test -t 1 && test -t 2 && ",
-            "test \"$(stty size)\" = '24 80' && test \"$(id -u)\" = 65531 && ",
+            "test \"$(stty size)\" = '24 80' && test \"$(id -un)\" = workspace && ",
+            "test \"$(id -u)\" = \"$(stat -c %u .)\" && test \"$(id -g)\" = \"$(stat -c %g .)\" && ",
+            "test \"$(getent passwd \"$(id -u)\" | cut -d: -f6)\" = \"$HOME\" && ",
             "test \"$PWD\" = /work && test \"$HOME\" = /home/workspace && test -w \"$HOME\" && ",
             "test ! -e /keys && test ! -e /data && test ! -e /state && test ! -e /var/run/docker.sock && ",
             "test \"$(cat /proc/1/comm)\" = akash-pty && ! pgrep -x akashd >/dev/null && ",
@@ -258,7 +260,7 @@ async fn real_pty_through_the_service() {
         id,
         concat!(
             "test ! -e .git && git init -q -b main && ",
-            "(set -C; printf 'from bash' > shared.txt) && ",
+            "(set -C; printf 'from bash' > shared.txt) && test -O shared.txt && ",
             "test \"$(git status --porcelain)\" = '?? shared.txt' && ",
             "(set -C; printf 'kept' > \"$HOME/smoke\") && ",
             "touch .env && printf 'workspace-%s\\n' written\r",
@@ -298,7 +300,17 @@ async fn real_pty_through_the_service() {
         post(&app, "/api/live/save", save).await.status,
         StatusCode::OK
     );
-    input(&app, id, "printf 'seen:%s\\n' \"$(cat shared.txt)\"\r").await;
+    let owner: u32 = std::env::var("AKASH_SERVICE_UID")
+        .map(|uid| uid.parse().unwrap())
+        .unwrap_or(65532);
+    input(
+        &app,
+        id,
+        &format!(
+            "test \"$(stat -c %u shared.txt)\" = {owner} && printf 'seen:%s\\n' \"$(cat shared.txt)\"\r"
+        ),
+    )
+    .await;
     until(&mut second, "seen:editor").await;
     drop(second);
     twelve_terminals(&app, &body, id).await;

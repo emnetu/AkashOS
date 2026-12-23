@@ -12,13 +12,9 @@ fn main() -> std::io::Result<()> {
 fn main() -> std::io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     match args.next() {
-        None => {
-            sandbox::check(false)?;
-            worker::serve()
-        }
+        None => worker::serve(sandbox::check(false)?),
         Some(arg) if arg == "--session" && args.next().is_none() => {
-            sandbox::check(true)?;
-            worker::supervise()
+            worker::supervise(sandbox::check(true)?)
         }
         _ => Err(std::io::ErrorKind::InvalidInput.into()),
     }
@@ -43,7 +39,7 @@ mod worker {
         time::Duration,
     };
 
-    use akash_kernel::{SERVICE_UID, WORKER_UID};
+    use akash_kernel::WorkspaceIds;
     use nix::{
         sys::{
             signal::{Signal, kill},
@@ -64,11 +60,11 @@ mod worker {
     const SOCKET: &str = "/bridge/pty.sock";
 
     #[tokio::main(flavor = "current_thread")]
-    pub async fn serve() -> io::Result<()> {
+    pub async fn serve(ids: WorkspaceIds) -> io::Result<()> {
         let bridge = File::open("/bridge")?;
         bridge.try_lock().map_err(io::Error::from)?;
         match fs::symlink_metadata(SOCKET) {
-            Ok(m) if m.file_type().is_socket() && m.uid() == WORKER_UID => fs::remove_file(SOCKET)?,
+            Ok(m) if m.file_type().is_socket() && m.uid() == ids.worker => fs::remove_file(SOCKET)?,
             Ok(_) => return Err(ErrorKind::AlreadyExists.into()),
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e),
@@ -82,8 +78,7 @@ mod worker {
                 _ = stop.recv() => return Ok(()),
                 incoming = listener.accept() => incoming?,
             };
-            let peer = socket.peer_cred()?;
-            if peer.uid() != SERVICE_UID || peer.gid() != SERVICE_UID || peer.pid() != Some(0) {
+            if !ids.peer(socket.peer_cred()?, ids.service) {
                 continue;
             }
             let Ok(slot) = slots.clone().try_acquire_owned() else {
@@ -96,6 +91,7 @@ mod worker {
                 let status = Command::new("/akash-pty")
                     .arg("--session")
                     .env_clear()
+                    .envs(ids.session_env())
                     .stdin(OwnedFd::from(socket))
                     .status();
                 if !status.is_ok_and(|s| s.success()) {
@@ -105,7 +101,13 @@ mod worker {
         }
     }
 
-    pub fn supervise() -> io::Result<()> {
+    pub fn supervise(ids: WorkspaceIds) -> io::Result<()> {
+        // Only the split desktop users need group-write on new project files.
+        umask(if ids.worker == ids.service {
+            Mode::S_IWGRP | Mode::S_IWOTH
+        } else {
+            Mode::S_IWOTH
+        });
         // One subreaper per lease: even a job which starts a new session
         // is our child when its parent exits, never another terminal's job.
         let children = "/proc/thread-self/children";
@@ -187,8 +189,6 @@ mod worker {
     }
 
     fn shell(slave: OwnedFd) -> io::Result<Pid> {
-        // Files created by Bash and by the editor share the service group.
-        umask(Mode::S_IWOTH);
         let mut command = Command::new("/bin/bash");
         command
             .args(["--noprofile", "--norc", "-i"])

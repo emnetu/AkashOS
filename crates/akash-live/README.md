@@ -233,15 +233,48 @@ unrelated empty mount at `/keys`. The worker must exit before accepting a
 lease. A writable bridge in the service must fail startup. Wiring a different
 project to the same bridge must fail `open`, never open the wrong project.
 
-For a real grant, replace **both** test project mounts with
-`--mount "type=bind,src=$PROJECT,dst=...,bind-recursive=disabled"` using
-the same absolute host path, at `/work` in the worker and the grant path
-in `akashd`. Both UIDs (65531 worker, 65532 service, shared group 65532)
-need access to read and write there. Check access before starting; never
-silently change ownership or permissions on a person's files. Use a new
-bridge (65531:65532, 0750) for each pair and retain only that project's
-home (65531:65532, 0700) across runs. Only `akashd` has its usual private
-volumes, separate network and loopback-published browser port.
+### A folder on Linux
+
+Use the owner's numbers, not broader permissions. Root-owned folders,
+group 0, rootless Docker and Docker user remapping are not supported yet.
+The launcher checks this **before** starting either container. It assigns
+only AkashOS's private data and key volumes to the owner and mounts its
+private scratch directory with the same numbers. Never `chown` or `chmod`
+the grant. Each project has a private home (0700) and a fresh bridge
+(0750), owned by the worker and its group. Do not share a PID namespace.
+
+Repeat the Docker check with a fresh, empty 0755 folder belonging to a
+regular user. Use fresh volumes and a separate network as above. Build
+the worker with the folder's owner and group; the image gives that user
+a `workspace` passwd entry for Bash, Git and SSH.
+
+```sh
+uid=$(stat -c %u "$PROJECT")
+gid=$(stat -c %g "$PROJECT")
+docker build -f crates/akash-live/Dockerfile --target worker \
+  --build-arg WORKSPACE_UID="$uid" --build-arg WORKSPACE_GID="$gid" -t akash-pty .
+```
+
+Add these arguments to **both** `docker run` commands:
+
+```sh
+--user "$uid:$gid" --env "AKASH_SERVICE_UID=$uid" --env "AKASH_WORKER_UID=$uid" \
+  --env "AKASH_WORKSPACE_GID=$gid"
+```
+
+Replace the project volume in both commands with
+`--mount "type=bind,src=$PROJECT,dst=...,bind-recursive=disabled"` using the
+same absolute host path, at `/work` in the worker and `/project` in the
+test service. Use `uid=$uid,gid=$gid` for `/state`. Check `stat -c '%u:%g %a'`
+on the host: the folder is still 0755 and new files, including the editor
+save, belong to its owner. A wrong owner, image user, group or passwd entry
+must fail before use. No launcher settings are inherited by Bash.
+
+Docker Desktop can report a synthetic folder owner. Its defaults, also
+used by the disposable volume check, are service UID 65532, worker UID
+65531 and shared GID 65532. Both users need read and write access. In
+either configuration the socket peers must have the expected user and
+group **and** be invisible in each other's PID namespace.
 
 ### Browser lab
 

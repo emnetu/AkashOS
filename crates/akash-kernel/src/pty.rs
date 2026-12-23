@@ -1,6 +1,8 @@
 //! Only the isolated worker can start a process. The service gets a Linux
 //! PTY master over a private Unix socket, never a path to a shell or runtime.
 
+pub(crate) mod identity;
+
 use std::{
     io::{self, ErrorKind, IoSliceMut},
     mem::MaybeUninit,
@@ -22,9 +24,12 @@ use tokio::{
 };
 
 use crate::{KernelError, Terminal};
+use identity::WorkspaceIds;
 
-pub const SERVICE_UID: u32 = 65532;
-pub const WORKER_UID: u32 = 65531;
+pub(super) struct Bridge {
+    pub(super) path: PathBuf,
+    ids: WorkspaceIds,
+}
 
 #[cfg(any(test, feature = "pty-worker"))]
 pub fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
@@ -45,14 +50,16 @@ pub fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((pair.master, pair.slave))
 }
 
-pub(super) fn check_bridge(path: &Path) -> crate::Result<PathBuf> {
+pub(super) fn check_bridge(path: &Path, project: &Path) -> crate::Result<Bridge> {
     use nix::sys::statvfs::{FsFlags, statvfs};
 
+    let ids = WorkspaceIds::from_env()?;
+    ids.check(ids.service, project)?;
     let meta = path.symlink_metadata()?;
     if !path.is_absolute()
         || !meta.is_dir()
-        || meta.uid() != WORKER_UID
-        || meta.gid() != SERVICE_UID
+        || meta.uid() != ids.worker
+        || meta.gid() != ids.group
         || meta.mode() & 0o777 != 0o750
         || !statvfs(path)
             .map_err(io::Error::from)?
@@ -61,7 +68,10 @@ pub(super) fn check_bridge(path: &Path) -> crate::Result<PathBuf> {
     {
         return Err(KernelError::UnsafeProject);
     }
-    Ok(path.canonicalize()?)
+    Ok(Bridge {
+        path: path.canonicalize()?,
+        ids,
+    })
 }
 
 struct Pty {
@@ -84,16 +94,14 @@ async fn endpoint(dir: &Path) -> io::Result<UnixStream> {
 }
 
 pub(super) async fn connect(
-    dir: &Path,
+    bridge: &Bridge,
     device: u64,
     inode: u64,
     cols: u16,
     rows: u16,
 ) -> io::Result<Box<dyn Terminal>> {
-    let mut socket = endpoint(dir).await?;
-    let peer = socket.peer_cred()?;
-    // A peer in a sibling PID namespace has no PID in ours.
-    if peer.uid() != WORKER_UID || peer.gid() != SERVICE_UID || peer.pid() != Some(0) {
+    let mut socket = endpoint(&bridge.path).await?;
+    if !bridge.ids.peer(socket.peer_cred()?, bridge.ids.worker) {
         return Err(ErrorKind::PermissionDenied.into());
     }
     // A bridge wired to another grant must not start a shell in that project.
