@@ -18,7 +18,7 @@ use redb::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, Result,
+    Error, Result, drive,
     marks::Marks,
     room::{Next, room_for},
     seal::{Keys, Name},
@@ -201,13 +201,28 @@ impl Store {
         self.used.load(SeqCst).try_into().unwrap_or(0)
     }
 
+    /// How much one save may add now.
+    pub fn may_add(&self) -> u64 {
+        drive::may_add(self.room(), self.used())
+    }
+
+    /// The error for a save that would add this much, which is too much.
+    pub fn short(&self, needs: u64) -> Error {
+        self.room().map_or(Error::Full, |room| Error::Short {
+            needs,
+            free: room.free,
+            last: drive::last(room),
+        })
+    }
+
     /// How many checkpoints there are.
     pub fn count(&self) -> Result<u64> {
         let rows = self.db.begin_read()?.open_table(CHECKPOINTS)?;
         Ok(rows.len()?)
     }
 
-    /// Runs `work` as one change: afterwards all of it is on disk, or none of it.
+    /// Runs `work` as one change: afterwards all of it is on disk, or none of it. It fails
+    /// before it takes the last room of the drive.
     pub fn write<T>(&self, work: impl FnOnce(&Change) -> Result<T>) -> Result<T> {
         self.change(Durability::Immediate, work)
     }
@@ -222,9 +237,13 @@ impl Store {
         let change = Change {
             write,
             keys: &self.keys,
+            most: self.may_add(),
             grown: Cell::default(),
         };
         let done = work(&change)?;
+        if !change.fits() {
+            return Err(self.short(change.grown.get().unsigned_abs()));
+        }
         let grown = change.grown.get();
         change.write.commit()?;
         self.used.fetch_add(grown, SeqCst);
@@ -343,6 +362,8 @@ impl View<'_> {
 pub(crate) struct Change<'a> {
     write: WriteTransaction,
     keys: &'a Keys,
+    /// See [`Store::may_add`].
+    most: u64,
     /// By how much [`Store::used`] will be more.
     grown: Cell<i64>,
 }
@@ -365,15 +386,24 @@ impl Change<'_> {
         })
     }
 
+    fn fits(&self) -> bool {
+        u64::try_from(self.grown.get()).map_or(true, |grown| grown <= self.most)
+    }
+
+    /// Those that don't fit are only counted, so that the error can say how much is needed.
     pub fn pieces(&self, pieces: &[(Name, Vec<u8>)]) -> Result<()> {
         let mut stored = self.write.open_table(PIECES)?;
         let mut sizes = self.write.open_table(SIZES)?;
         for (name, sealed) in pieces {
-            stored.insert(&name.0, sealed.as_slice())?;
-            let size = sealed.len() as u32;
-            if sizes.insert(&name.0, size)?.is_none() {
+            if sizes.get(&name.0)?.is_none() {
+                let size = sealed.len() as u32;
                 self.grown.set(self.grown.get() + room_for(size) as i64);
+                if !self.fits() {
+                    continue;
+                }
+                sizes.insert(&name.0, size)?;
             }
+            stored.insert(&name.0, sealed.as_slice())?;
         }
         Ok(())
     }

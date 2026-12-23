@@ -30,6 +30,8 @@ struct State {
     volumes: BTreeMap<String, HashSet<u64>>,
     /// How large the disk is, and how much of it others take.
     disk: Option<(u64, u64)>,
+    /// What it becomes when our volumes take so much of it.
+    later: Option<(u64, (u64, u64))>,
     key: Option<[u8; 32]>,
     /// How many more steps the disk takes before it says that it is full.
     fails_after: Option<usize>,
@@ -69,12 +71,15 @@ impl Machine {
         self.0.state.lock().unwrap().disk = Some((size, others));
     }
 
+    /// The same as soon as our volumes take this much.
+    pub fn set_disk_later(&self, ours: u64, size: u64, others: u64) {
+        self.0.state.lock().unwrap().later = Some((ours, (size, others)));
+    }
+
     /// What is free on it, and what our volumes take.
     pub fn room(&self) -> (u64, u64) {
         let state = self.0.state.lock().unwrap();
-        let (size, others) = state.disk.unwrap();
-        let free = state.free().unwrap();
-        (free, size - others - free)
+        (state.free().unwrap(), state.ours())
     }
 
     /// The same without telling anyone.
@@ -120,12 +125,12 @@ impl Machine {
 impl State {
     fn free(&self) -> Option<u64> {
         let (size, others) = self.disk?;
-        let ours: u64 = self
-            .volumes
-            .values()
-            .map(|blocks| blocks.len() as u64)
-            .sum();
-        Some(size.saturating_sub(others + ours * BLOCK))
+        Some(size.saturating_sub(others + self.ours()))
+    }
+
+    fn ours(&self) -> u64 {
+        let blocks = self.volumes.values().map(HashSet::len).sum::<usize>();
+        blocks as u64 * BLOCK
     }
 }
 
@@ -240,6 +245,10 @@ impl Volume for Disk {
             return Err(io::Error::from(io::ErrorKind::StorageFull).into());
         }
         written.extend(new);
+        let ours = state.ours();
+        if let Some((_, disk)) = state.later.take_if(|(from, _)| ours >= *from) {
+            state.disk = Some(disk);
+        }
         self.volume.write_at(offset, data)
     }
     fn sync(&self) -> Result<()> {
