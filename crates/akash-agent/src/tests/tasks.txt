@@ -46,7 +46,6 @@
 [harbor] convert the callbacks to async => agent harbor: convert the callbacks to async
 [harbor] translate the readme into French => agent harbor: translate the readme into French
 [harbor] document the public API => agent harbor: document the public API
-[harbor] explain checkout.rs => agent harbor: explain checkout.rs
 [harbor] review the checkout code => agent harbor: review the checkout code
 [harbor] investigate the failing build => agent harbor: investigate the failing build
 [harbor] implement undo => agent harbor: implement undo

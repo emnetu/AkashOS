@@ -78,10 +78,14 @@ Live projects cannot use an external `AKASH_SURFACE` directory.
 node e2e\run.mjs day 'D:\akash-build\target-main\release\akashd.exe'
 ```
 
-One Chrome window on `#next`, not `#next/fixture`, with a service restart at
-the last step. The runner
-copies the executable, shallow-clones local `main` without hard links, removes
-the remote and calls the clean branch `day`. Only the copy is granted. The
+Run the whole Windows day three times, in order: **1440 x 900 dark**,
+**1920 x 1080 light**, **3440 x 1440 dark**. Each size gets a fresh Chrome
+window on `#next`, not `#next/fixture`, using that system colour preference,
+and its own results directory. These are native-size pictures, not resizes.
+The runner copies the executable, shallow-clones local `main` without hard
+links (using `git clone --revision`), removes the remote and
+calls the clean branch `day`. Later sizes use the first copy's exact commit
+and must match the first executable's SHA-256. Only the copy is granted. The
 clone, executable, keys and store are removed after the run. Keep `day.html`,
 the PNGs and `report.json` together. The revision identifies the project copy;
 the SHA-256 identifies the executable, not a claim about its source revision.
@@ -109,7 +113,8 @@ and reattachment on reload in Docker; this day does not claim those results.
 
 Step 6 adds `day-preview.html` to the disposable copy. A loopback server on
 an ephemeral port serves just that file, with a one-second refresh and no
-cache. Use **Local address or port** and **Open page**, or ask `open page`
+cache. Use **Show a page** when offered, **Local address or port**
+and **Open page**, or ask `open page`
 with the port. The real page and the named editor must be in sight side by side
 both before and after editing and saving the heading. The project service
 must read back the new source. A link, a screenshot or a saved file alone
@@ -135,7 +140,8 @@ listing the files is not a review or a pass, even for the service. A picture
 of a missing interaction is taken before a service-only check can change
 the screen.
 
-Step 8 takes place **during** step 7, while the practice agent works. Leave
+Step 8 takes place **during** step 7, once the practice agent visibly
+starts. Switch back to the timetable by its file name when visible. Leave
 an unsaved edit midway through a scrolled line, open the real question flag,
 then press **Back to your line**. Check focus, the whole draft, selection and
 both scroll offsets without touching the editor again. Count logical lines,
@@ -143,9 +149,11 @@ not wrapped rows, including text outside the viewport. The saved file must
 not change, the same question must remain open and neither addition may have
 reached the project. Step 7's elapsed time includes this interruption.
 
-Step 9 asks for dark appearance, uses **Undo** (not **Undo save** in
-the editor), then opens a sample note
-and reads its first line. Use Delete on the note or ask to delete it.
+Step 9 asks for the opposite appearance, uses **Undo** (not **Undo save**
+in the editor), then opens a sample note and reads its first line.
+Use Delete on the note or ask to delete it. Use **Put it back** at the
+note when it is in sight, otherwise the general **Undo**. Require the
+recovery notice to name this note, not just any earlier "Undone".
 An explicit refusal must leave the note intact; it is not a successful
 deletion. History must link each undo to the right change. The note
 must really be gone, appear in the bin, and come back intact. The service
@@ -154,11 +162,12 @@ understood. Step 10 asks why the computer is slow and looks for the actual
 explanation from a dated reading, including when no cause is known. Neither
 an editor showing the test code nor a search hit is a system explanation.
 
-Step 11 leaves the document, restarts the same binary on the same store
+Step 11 starts with the project name in sight in its heading or **Where
+you are**, leaves the document, restarts the same binary on the same store
 and re-enters with new tickets. Check the new listener PID, a fresh grant
 for the same place, its spot and viewpoint, the saved file, settings,
 history, note and practice runs with their questions. The window must
-return to the project and show its current standing without picking the
+return to the project and show its heading and current standing without picking the
 project again. Check the whole sentence even when a button ends before
 the final period. This does not assert that unsaved text survived a restart.
 

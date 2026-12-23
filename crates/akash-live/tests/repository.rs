@@ -672,6 +672,48 @@ async fn omitted_hunks_have_reasons_and_private_blobs_require_an_exact_request()
 }
 
 #[tokio::test]
+async fn changes_to_code_about_secrets_show_unless_git_is_told_to_leave_the_file_out() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "trunk"]);
+    let write = |text: &str| {
+        for name in ["my_secret.py", "token.rs"] {
+            fs::write(work.join(name), text).unwrap();
+        }
+    };
+    write("one\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Start"]);
+    fs::write(work.join(".gitignore"), "my_*\n").unwrap();
+    write("two\n");
+    let compare = |path: Option<&str>, allow_private| {
+        workspace.diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path: path.map(str::to_owned),
+            comparison: Comparison::Working,
+            allow_private,
+        })
+    };
+    let all = compare(None, false).await.unwrap().files;
+    let told = |file: &akash_proto::FileDiff| (file.path.clone(), file.issue, file.hunks.len());
+    assert_eq!(
+        all.iter().map(told).collect::<Vec<_>>(),
+        [
+            (".gitignore".into(), None, 1),
+            ("my_secret.py".into(), Some(DiffIssue::Private), 0),
+            ("token.rs".into(), None, 1),
+        ]
+    );
+    assert!(matches!(
+        compare(Some("my_secret.py"), false).await,
+        Err(Error::Private)
+    ));
+    let asked_for = compare(Some("my_secret.py"), true).await.unwrap();
+    assert_eq!(asked_for.files[0].hunks[0].lines[1].text, "two");
+}
+
+#[tokio::test]
 async fn a_large_change_is_only_returned_when_its_file_opens() {
     let (root, workspace, project) = workspace();
     let git = git(&root);

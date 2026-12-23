@@ -65,12 +65,17 @@ impl WorkerPty {
     }
 
     /// Called after the shell has acquired the slave as its controlling TTY.
-    pub async fn relay(mut self) -> io::Result<()> {
+    pub async fn relay(self) -> io::Result<()> {
+        self.relay_with_first_command(|| {}).await
+    }
+
+    /// Notify the supervisor before the first command other than a resize.
+    pub async fn relay_with_first_command(mut self, active: impl FnOnce()) -> io::Result<()> {
         self.socket.write_u8(VERSION).await?;
         let relay = async {
             tokio::select! {
                 result = output(&self.master, self.output) => result,
-                result = commands(&self.master, self.socket) => result,
+                result = commands(&self.master, self.socket, active) => result,
             }
         };
         tokio::pin!(relay);
@@ -181,13 +186,23 @@ async fn input(master: &AsyncFd<OwnedFd>, bytes: &[u8]) -> u16 {
 }
 
 // A zero length carries a resize; any other length is one input request.
-async fn commands(master: &AsyncFd<OwnedFd>, mut socket: UnixStream) -> io::Result<()> {
+async fn commands(
+    master: &AsyncFd<OwnedFd>,
+    mut socket: UnixStream,
+    active: impl FnOnce(),
+) -> io::Result<()> {
+    let mut first = Some(active);
     let mut bytes = [0; MAX_INPUT];
     loop {
         let len = match socket.read_u16().await {
             Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(()),
             result => usize::from(result?),
         };
+        if len != 0
+            && let Some(active) = first.take()
+        {
+            active();
+        }
         let reply = match len {
             0 => {
                 let size = dimensions(&mut socket).await?;

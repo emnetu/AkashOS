@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { windowTimeout } from "./contract.mjs";
 import { grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, named, onScreen, readLines, show, type, use } from "./day-ui.mjs";
+import { action, answer, ask, named, onScreen, readLines, show, type, undoKey, use } from "./day-ui.mjs";
 import { pauseLine } from "./day-work.mjs";
 
 const task = "Add a note to the project.";
@@ -255,6 +255,8 @@ export async function startPractice(page, photo) {
 export async function practice({ page, boot, photo, confirm, probe }, whileWorking) {
   const { project_id } = grant(boot);
   await startPractice(page, photo);
+  await show(page.getByRole("region", { name: "Following the agent" })
+    .or(page.getByText(`Started a practice agent in ${projectName}.`)), "the practice run starting");
   await whileWorking();
   const offer = await probe(() => question(project_id));
   const questionPanel = page.getByRole("region", { name: "A question", exact: true });
@@ -302,8 +304,7 @@ export async function practice({ page, boot, photo, confirm, probe }, whileWorki
     await probe(() => applied(project_id, offer.run_id, changes, includeExtra));
     await practiceReceipt(page, "Put in", includeExtra ? "Put in" : "Left out");
     await photo(includeExtra ? "applied" : "requested-applied");
-    await use(page, action(panel, /^(?:Undo: )?Take it out again\b/i), "Undo practice change",
-      { key: "Control+z", hint: /\bundo\b.*ctrl\s*\+?\s*z\b/i });
+    await use(page, action(panel, /^(?:Undo: )?Take it out again\b/i), "Undo practice change", undoKey);
     await practiceReceipt(page, "Taken out", includeExtra ? "Taken out" : null);
     await probe(() => undone(project_id, offer.run_id));
     await photo(includeExtra ? "undone" : "requested-undone");

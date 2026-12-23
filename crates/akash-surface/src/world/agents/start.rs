@@ -6,7 +6,10 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::KeyboardEvent;
 
 use super::{Body, Crew, Key, New, Place, Thing, Words, World, areas, follow::reach, question};
-use crate::live;
+use crate::{
+    live,
+    world::keys::{self, Keys},
+};
 
 const START: &str = "Start a practice agent";
 const WAY: &str = "Have an agent do something";
@@ -15,14 +18,14 @@ const WAY: &str = "Have an agent do something";
 pub fn StartWay(place: Place) -> impl IntoView {
     let world = World::expect();
     view! {
-        <button class="link" aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
+        <button class="link" aria-keyshortcuts=keys::spoken("Ctrl Shift Enter")
             title="See what the practice agent may do before it starts"
             on:mousedown=|event| event.prevent_default()
             on:keydown=|event| if super::held_enter(&event) { event.prevent_default(); }
             on:click=move |event| if event.is_trusted() && event.detail() < 2 {
                 begin(world, Some(place));
             }>
-            {WAY} " " <kbd>"Ctrl Shift Enter"</kbd>
+            {WAY} " " <Keys of="Ctrl Shift Enter" attr:aria-hidden="true" />
         </button>
     }
 }
@@ -252,7 +255,7 @@ pub(super) fn Prepare(
         });
     };
     let key = move |event: KeyboardEvent| {
-        if question::plain(&event) && !event.shift_key() && event.key() == "Enter" {
+        if question::trusted(&event) && keys::pressed("Enter", &event) {
             event.prevent_default();
             if !event.repeat() {
                 press();
@@ -291,7 +294,7 @@ pub(super) fn Prepare(
             <footer class="w-agents-actions">
                 <button class="primary" disabled=move || pending.get() || missing() on:keydown=key
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { press(); }>
-                    <kbd class="w-agents-enter" aria-hidden="true">"Enter"</kbd>
+                    <Keys of="Enter" attr:class="w-agents-enter" attr:aria-hidden="true" />
                     {move || if pending.get() { "Starting…" } else { "Start practice agent" }}
                 </button>
                 <button class="secondary w-agents-back" on:click=move |_| world.close(thing)>

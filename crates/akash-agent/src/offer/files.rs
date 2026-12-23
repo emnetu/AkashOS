@@ -220,10 +220,18 @@ pub(super) fn pieces(text: &str) -> Vec<String> {
     words.collect()
 }
 
-/// Whether something in the project is called like this.
+/// Whether something in the project is called like this. A folder counts when it was written
+/// with the one above it: "src/world" is a folder, but "the world" is not.
 pub(super) fn holds(files: &[String], word: &str) -> bool {
     let words = fit::words(&[word.to_owned()], false);
-    word.len() > 2 && files.iter().any(|path| fit(path, &words).is_some())
+    let within = |path: &str| {
+        let mut ends = path.match_indices('/');
+        word.contains('/') && ends.any(|(end, _)| fit(&path[..end], &words).is_some())
+    };
+    let is = |path: &String| fit(path, &words).is_some() || within(path);
+    // Every question asks this, so a very large project is only searched for a written name.
+    let quick = is_name(word) || files.len() <= MOST_WITH_SLIPS;
+    word.len() > 2 && quick && files.iter().any(is)
 }
 
 /// `None` when it can't be about a file, whatever there is.

@@ -13,6 +13,12 @@ import { enterNext, show, textInSight } from "./day-ui.mjs";
 import { compare, edit, find, preview, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
 import { withService } from "./service.mjs";
 
+export const dayScreens = [
+  { width: 1440, height: 900, colorScheme: "dark" },
+  { width: 1920, height: 1080, colorScheme: "light" },
+  { width: 3440, height: 1440, colorScheme: "dark" },
+];
+
 function itinerary(lab) {
   return [
     ["Project and standing", "No project window opened."],
@@ -171,7 +177,8 @@ function escape(text) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-export function dayHtml({ revision, binarySha256, imageSha256, steps }, dir) {
+export function dayHtml({ revision, binarySha256, imageSha256, screen, steps }, dir) {
+  const window = screen ? `${screen.width} x ${screen.height}, ${screen.colorScheme} · ` : "";
   const build = imageSha256
     ? `Docker image SHA-256 ${imageSha256.slice(0, 12)} · emulated Linux; not a speed measurement`
     : `akashd SHA-256 ${binarySha256.slice(0, 12)}`;
@@ -189,29 +196,33 @@ export function dayHtml({ revision, binarySha256, imageSha256, steps }, dir) {
     td:nth-child(2),td:nth-child(3){white-space:nowrap}small,figcaption{display:block;color:var(--muted-foreground,#666)}
     figure{margin:14px 0}img{display:block;width:100%;height:auto}section{overflow:auto}</style>
     <p><b>${steps.filter(row => row.status === "works").length}/${steps.length} via the interface</b>
-    · ${projectName} at ${revision.slice(0, 9)} · ${build} · — not run</p>
+    · ${window}${projectName} at ${revision.slice(0, 9)} · ${build} · — not run</p>
     <section><table><thead><tr><th>Step</th><th>Result</th><th>Time</th><th>What was visible</th></tr></thead>
     <tbody>${rows.join("")}</tbody></table></section>${images.join("")}</html>`;
 }
 
-export async function runDay(dir, repo, build, start) {
+export async function runDay(dir, repo, build, start, screen = dayScreens[1]) {
   const steps = itinerary(Boolean(build.imageSha256));
   const started = performance.now();
   try {
-    await start(service => withChrome(browser =>
-      withPage(browser, page => visit(page, dir, steps, service, repo, started)), { checkGraphics: false }));
+    await start(service => withChrome(browser => withPage(browser, async page => {
+      const { width, height, colorScheme } = screen;
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme });
+      await visit(page, dir, steps, service, repo, started);
+    }), { checkGraphics: false }));
   } catch (error) {
     const row = steps.findLast(step => step.ms !== null) ?? steps[0];
     row.status = "fails";
     row.ms ??= Math.round(performance.now() - started);
     row.seen += ` Run interrupted: ${failure(error)}`;
   }
-  const result = { revision: repo.revision, ...build, steps, pass: steps.every(row => row.status === "works") };
+  const result = { revision: repo.revision, ...build, screen, steps, pass: steps.every(row => row.status === "works") };
   await writeFile(join(dir, "day.html"), dayHtml(result, dir));
   return result;
 }
 
-export function developerDay(executable, dir) {
+export function developerDay(executable, dir, screen, source) {
   return withProjectCopy(executable, dir, ({ binary, sandbox, repo, binarySha256 }) =>
-    runDay(dir, repo, { binarySha256 }, run => withService(binary, sandbox, run, { project: repo.path })));
+    runDay(dir, repo, { binarySha256 }, run => withService(binary, sandbox, run, { project: repo.path }), screen), source);
 }
