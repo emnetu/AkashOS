@@ -393,6 +393,48 @@ fn going_back_can_be_finished_and_undone_after_a_crash() {
         }
     }
 }
+
+/// Someone who only wants the files after that still has a Git folder that is half done.
+#[test]
+fn a_half_done_history_is_not_forgotten() {
+    let folder = Folder::new();
+    let (checkpoints, machine) = folder.whole();
+    let paths = ["a", ".git/HEAD", ".git/refs/x"];
+    let write = |paths: &[&str], text| paths.iter().for_each(|path| folder.write(path, text));
+    write(&paths, "back then");
+    let then = folder.everything();
+    let first = folder.save_all(&checkpoints);
+    write(&paths, "now");
+    let now = folder.everything();
+    let seen = folder.look(&checkpoints, &first.id, &Files).seen;
+    let cut_when_changed = |machine: &Arc<Machine>| {
+        let (path, before) = (folder.at(""), folder.everything());
+        machine.cut_the_power_when(move || everything_in(&path) != before);
+    };
+    cut_when_changed(&machine);
+    folder.go_back(&checkpoints, &first.id, &FilesAndHistory);
+    let machine = machine.survivors().remove(0);
+    let marker = begun(machine.clone(), &folder);
+    assert_eq!(marker.as_ref().unwrap().0, seen);
+
+    folder.put_all(&now);
+    write(&[".git/HEAD"], "back then");
+    cut_when_changed(&machine);
+    let checkpoints = Checkpoints::new(machine.clone());
+    let shown = folder.look(&checkpoints, &first.id, &Files).seen;
+    let done = checkpoints.restore(&*folder.project, &first.id, &shown, &Files);
+    assert_eq!(done.unwrap().files, 1);
+    drop(checkpoints);
+    assert_eq!(begun(machine.survivors().remove(0), &folder), marker);
+    assert_eq!(begun(machine.clone(), &folder), marker);
+
+    let checkpoints = Checkpoints::new(machine);
+    folder.go_back(&checkpoints, &seen, &FilesAndHistory);
+    assert_same(&folder.everything(), &now);
+    folder.go_back(&checkpoints, &first.id, &FilesAndHistory);
+    assert_same(&folder.everything(), &then);
+}
+
 #[test]
 fn what_somebody_changes_meanwhile_stays() {
     let folder = Folder::new();
