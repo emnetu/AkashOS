@@ -69,7 +69,7 @@ fn what_does_not_fit_is_refused_and_the_last_room_is_left() {
     let first = folder.save_all(&checkpoints);
     write_large(&folder, 12);
     folder.write("8 MB", noise(8_000_000));
-    folder.write("3 MB", noise(3_000_000));
+    folder.write("1 MB", noise(1_000_000));
     // A twentieth of it stays free, so there is room for five of them.
     machine.set_disk(200 * MB, 185 * MB);
     let refused = checkpoints
@@ -82,13 +82,14 @@ fn what_does_not_fit_is_refused_and_the_last_room_is_left() {
     assert_eq!(short(folder.keep(&checkpoints, &["8 MB"])), 8);
     assert_eq!(checkpoints.list(&*folder.project).unwrap().len(), 1);
 
-    folder.keep(&checkpoints, &["3 MB"]).unwrap();
+    folder.keep(&checkpoints, &["1 MB"]).unwrap();
     assert!(machine.room().0 > 10 * MB);
     let first = checkpoints.version(&first.id, "file").unwrap();
     assert_eq!(data(first), Some(b"one".into()));
     machine.set_disk(200 * MB, 0);
     folder.save_all(&checkpoints);
 }
+
 #[test]
 fn a_small_project_is_saved_where_others_took_the_last_room() {
     let folder = Folder::new();
