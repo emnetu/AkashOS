@@ -36,12 +36,15 @@ async fn run() -> anyhow::Result<()> {
         );
     }));
 
-    let surface = match std::env::var_os("AKASH_SURFACE").filter(|folder| !folder.is_empty()) {
-        Some(folder) => Surface::Folder(folder.into()),
-        None if BUNDLED.is_empty() => Surface::Folder("crates/akash-surface/dist".into()),
-        None => Surface::Bundled(BUNDLED),
+    let mut kernel = LinuxKernel::from_env()?;
+    let folder = std::env::var_os("AKASH_SURFACE").filter(|folder| !folder.is_empty());
+    let surface = if folder.is_none() && !BUNDLED.is_empty() {
+        Surface::Bundled(BUNDLED)
+    } else {
+        kernel = kernel.with_surface(folder.unwrap_or("crates/akash-surface/dist".into()));
+        Surface::Folder
     };
-    akashd::serve(Arc::new(LinuxKernel::from_env()?), surface, stopped()).await
+    akashd::serve(Arc::new(kernel), surface, stopped()).await
 }
 
 /// Ctrl-C, or the system asking politely. In a container this process is the first one,
