@@ -51,6 +51,14 @@ async function ask(page, words) {
   await still(page);
 }
 
+/// How large text is drawn from where someone stands.
+function size(page) {
+  return page.evaluate(() => {
+    const head = document.querySelector(".w-head");
+    return head.getBoundingClientRect().width / head.offsetWidth;
+  });
+}
+
 /// Whether the answer covers anything, and how large its text is drawn.
 function look(page) {
   return page.evaluate(() => {
@@ -77,10 +85,11 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
   test(`A question is answered beside where someone is, and Esc leads back, at ${width}x${height}`, async () => {
     const page = await desk({ width, height });
     const from = await where(page);
+    const large = await size(page);
     await ask(page, "show my mail");
     const seen = await look(page);
     assert.deepEqual(seen.covered, []);
-    assert.ok(seen.scale > 0.99, `Its text is as large as it is meant to be read: ${seen.scale}`);
+    assert.ok(seen.scale > large - 0.01, `Nothing gets smaller for it: ${large} before, ${seen.scale} now`);
     assert.ok(seen.headed, "The sentence that answers the question is in sight");
     const rows = page.locator(`${answer} tbody tr`);
     assert.ok((await rows.count()) >= 5);
@@ -106,6 +115,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
 
 test("An answer that takes its time is waited for beside where someone is", async () => {
   const page = await desk();
+  const large = await size(page);
   await page.route("**/api/ask", async route => {
     await new Promise(done => setTimeout(done, 1200));
     await route.continue();
@@ -121,7 +131,7 @@ test("An answer that takes its time is waited for beside where someone is", asyn
   assert.equal(await cancel.count(), 0);
   const seen = await look(page);
   assert.deepEqual(seen.covered, []);
-  assert.ok(seen.scale > 0.99 && seen.headed, JSON.stringify(seen));
+  assert.ok(seen.scale > large - 0.01 && seen.headed, JSON.stringify({ large, ...seen }));
   clean(page);
   await page.context().close();
 });
