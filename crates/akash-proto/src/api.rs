@@ -2,7 +2,9 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DrillTarget, Item, ItemId, Live, LiveCatalog, Offer, PlaceId, ViewSpec};
+use crate::{
+    AskMemory, DrillTarget, Item, ItemId, Live, LiveCatalog, MemoryAnswer, Offer, PlaceId, ViewSpec,
+};
 
 /// `POST /api/enter`. Delivered by the launcher in the window's URL fragment.
 #[derive(Serialize, Deserialize)]
@@ -179,6 +181,9 @@ pub struct AskRequest {
     /// Skip the connected provider for this one request.
     #[serde(default)]
     pub compose_locally: bool,
+    /// Only supplied by the direct window, never inferred from request text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<AskMemory>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -204,6 +209,8 @@ pub enum AgentEvent {
     },
     Done {
         timing: Timing,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory: Option<MemoryAnswer>,
     },
 }
 

@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ItemId, Offer, PlaceId};
+use crate::{ItemId, Offer, PlaceId, ProviderId};
 
 /// Answers cite the few memories sent, chosen locally. That does not prove a
 /// model relied on any one of them or that an ambiguous question matched.
@@ -55,6 +55,57 @@ pub struct AskMemory {
 pub enum MemoryInput {
     Typed,
     Pasted,
+}
+
+/// Confidence in the match, not in whether the memory itself is true.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confidence {
+    #[default]
+    None,
+    Possible,
+    Ambiguous,
+    Clear,
+}
+
+/// Only a sentence and its uncertainty go to the provider, not its id.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryCue {
+    pub id: MemoryId,
+    pub sentence: String,
+    pub guessed: bool,
+}
+
+/// A question instead of matches when choosing would be a guess.
+#[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recall {
+    pub confidence: Confidence,
+    pub memories: Vec<MemoryCue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+}
+
+/// Alongside the answer, never inside a pinnable view. `sent_to` identifies
+/// the provider given those memories, not proof the provider relied on them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MemoryAnswer {
+    Matched {
+        ids: Vec<MemoryId>,
+        confidence: Confidence,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sent_to: Option<ProviderId>,
+    },
+    Clarify {
+        confidence: Confidence,
+    },
+    Saved {
+        id: MemoryId,
+        undo: u64,
+    },
+    Off {
+        offer: Offer,
+    },
 }
 
 /// The person's words. A correction replaces the same id, not a second entry.

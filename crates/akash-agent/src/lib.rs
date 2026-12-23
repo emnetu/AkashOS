@@ -132,7 +132,12 @@ impl Agent {
         };
         timing.total_ms = self.elapsed(start);
         if out.send(event).await.is_ok() {
-            let _ = out.send(AgentEvent::Done { timing }).await;
+            let _ = out
+                .send(AgentEvent::Done {
+                    timing,
+                    memory: None,
+                })
+                .await;
         }
     }
 
