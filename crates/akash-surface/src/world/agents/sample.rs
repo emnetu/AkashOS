@@ -233,6 +233,7 @@ impl Sample {
             .with_value(|steps| steps.get(id).cloned())
             .unwrap_or_else(|| vec![run.last.clone()]);
         Ok(RunDetail {
+            rules: Vec::new(),
             run,
             steps,
             read: vec![],

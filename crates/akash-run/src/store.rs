@@ -27,6 +27,8 @@ const LEFT_OUT: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("lef
 /// Whole versions of files. `true` is the one the agent started from, `false` its own.
 const TEXTS: TableDefinition<(&str, &str, bool), &[u8]> = TableDefinition::new("texts");
 const NUMBERS: TableDefinition<&str, u64> = TableDefinition::new("numbers");
+/// By the project's own lasting name.
+const RULES: TableDefinition<&str, &[u8]> = TableDefinition::new("rules");
 
 const CACHE_BYTES: usize = 16 << 20;
 
@@ -144,6 +146,9 @@ pub(crate) struct Record {
     pub unsaved: bool,
     #[serde(default)]
     pub may_change: MayChange,
+    /// The person's rules for every agent in the project, as this one got them.
+    #[serde(default)]
+    pub rules: Vec<String>,
     /// Files it wanted to change and may not.
     #[serde(default)]
     pub wanted: Vec<String>,
@@ -234,6 +239,7 @@ impl Store {
             write.0.open_table(LEFT_OUT).map_err(broken)?;
             write.0.open_table(TEXTS).map_err(broken)?;
             write.0.open_table(NUMBERS).map_err(broken)?;
+            write.0.open_table(RULES).map_err(broken)?;
             Ok(())
         })?;
         Ok(store)
@@ -267,6 +273,13 @@ impl Store {
         let numbers = read.open_table(NUMBERS).map_err(broken)?;
         let found = numbers.get(name).map_err(broken)?;
         Ok(found.map_or(0, |number| number.value()))
+    }
+
+    pub fn rules(&self, project: &str) -> Result<Vec<String>> {
+        let read = self.db.begin_read().map_err(broken)?;
+        let rules = read.open_table(RULES).map_err(broken)?;
+        let found = rules.get(project).map_err(broken)?;
+        found.map_or(Ok(Vec::new()), |rules| parse(rules.value()))
     }
 
     pub fn steps(&self, run: &RunId) -> Result<Vec<RunStep>> {
@@ -362,6 +375,13 @@ impl Write {
     pub fn number(&self, name: &str, value: u64) -> Result<()> {
         let mut numbers = self.0.open_table(NUMBERS).map_err(broken)?;
         numbers.insert(name, value).map_err(broken)?;
+        Ok(())
+    }
+
+    pub fn rules(&self, project: &str, rules: &[String]) -> Result<()> {
+        let mut table = self.0.open_table(RULES).map_err(broken)?;
+        let rules = bytes(&rules)?;
+        table.insert(project, rules.as_slice()).map_err(broken)?;
         Ok(())
     }
 

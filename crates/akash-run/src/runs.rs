@@ -22,7 +22,7 @@ use crate::{
     may,
     office::{Draft, Office, active},
     question::{Look, cause, choice_of, look_again, make},
-    random_id,
+    random_id, rules,
     store::{Mark, Record, Store},
 };
 
@@ -124,6 +124,7 @@ impl Runs {
         office.room()?;
         let old = self.dispensable()?;
         let now_ms = office.kernel.now_ms();
+        let rules = self.rules_for(place.project.identity(), &by)?;
         let (because, first) = match by {
             RunAgent::Practice => (
                 "It follows a script on a copy of your project. No model takes part.",
@@ -147,6 +148,7 @@ impl Runs {
             about: about.clone(),
             unsaved: !saved,
             may_change: may_change.clone(),
+            rules: rules.clone(),
             wanted: Vec::new(),
             by,
             script: match request.with {
@@ -186,6 +188,9 @@ impl Runs {
             applied: None,
         });
         draft.step(RunStepKind::Started, first);
+        if let Some(got) = rules::got(&rules) {
+            draft.step(RunStepKind::Started, got);
+        }
         if let Some(can) = may::can(&may_change) {
             draft.step(RunStepKind::Started, format!("It {can}"));
         }
@@ -210,6 +215,7 @@ impl Runs {
         }
         let brief = Brief {
             project: place.project.name().into(),
+            rules,
             task,
             about,
             unsaved: !saved,
@@ -298,7 +304,12 @@ impl Runs {
         }
         let told = draft.answer(answer, &effects, made);
         let next = match next {
-            Some(agent) => Some((agent, self.again(&draft, None)?)),
+            Some(agent) => {
+                if let Some(renewed) = self.renew_rules(&mut draft)? {
+                    draft.step(RunStepKind::Resumed, renewed);
+                }
+                Some((agent, self.again(&draft, None)?))
+            }
             None => None,
         };
         let shown = office.save(draft, |write, record| {
@@ -382,6 +393,7 @@ impl Runs {
         if let Some(may) = &may_change {
             draft.record.may_change = may.clone();
         }
+        let renewed = self.renew_rules(&mut draft)?;
         let brief = self.again(&draft, words.clone())?;
         let step = match (draft.record.state, words) {
             (_, None) => "You let it go on.".into(),
@@ -394,6 +406,9 @@ impl Runs {
         if let Some(may) = may_change {
             let can = may::can(&may).unwrap_or("can change everything.".into());
             draft.step(RunStepKind::Resumed, format!("From now on it {can}"));
+        }
+        if let Some(renewed) = renewed {
+            draft.step(RunStepKind::Resumed, renewed);
         }
         (draft.record.report, draft.record.handed) = (None, None);
         (draft.record.listed, draft.record.seen) = (None, false);
@@ -420,6 +435,7 @@ impl Runs {
         let record = &draft.record;
         Ok(Brief {
             project: record.project_name.clone(),
+            rules: record.rules.clone(),
             task: record.task.clone(),
             about: record.about.clone(),
             unsaved: record.unsaved,
@@ -442,6 +458,7 @@ impl Runs {
         let changes = office.store.changes(run)?.into_iter();
         Ok(RunDetail {
             run: shown,
+            rules: office.record(run)?.rules,
             steps: office.store.steps(run)?,
             read: marks
                 .filter(|(_, mark)| mark.received())

@@ -334,6 +334,8 @@ pub struct RunRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunDetail {
     pub run: Run,
+    /// The person's rules, as this agent got them.
+    pub rules: Vec<String>,
     pub steps: Vec<RunStep>,
     pub read: Vec<RunRead>,
     pub changed: Vec<RunChange>,
@@ -407,6 +409,8 @@ pub struct RunPreview {
     /// The project has other lines than those in `about`: the file as it was saved last. The
     /// copy gets these.
     pub unsaved: bool,
+    /// The person's rules, which it gets with the task.
+    pub rules: Vec<String>,
     /// What no agent gets from this project, the first 500 of `left_out_count`.
     pub left_out: Vec<LeftOut>,
     pub left_out_count: u32,
@@ -434,6 +438,25 @@ pub enum RunGap {
     With,
     /// Nothing in the plan. There are too many runs.
     Room,
+}
+
+/// `POST /api/run/rules` with a [`ProjectRef`](crate::ProjectRef): what the person wants of
+/// every agent in a project, a sentence each. Agents get them as the person's own words, and
+/// one that is at work keeps those it has. Nothing in a project's files counts as a rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRules {
+    pub rules: Vec<String>,
+}
+
+/// `POST /api/run/rules/change`: answers with the [`RunRules`] as they are kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeRules {
+    pub project_id: ProjectId,
+    /// The rules as the window had them. If they are others by now, nothing changes.
+    pub was: Vec<String>,
+    /// All of them. Every line of an entry becomes a rule of its own.
+    pub rules: Vec<String>,
 }
 
 /// The whole result of a run against the project as it is now. Project text: untrusted.

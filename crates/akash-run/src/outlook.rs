@@ -12,7 +12,7 @@ use std::{
 };
 
 use akash_kernel::Project;
-use akash_proto::{LeftOut, LeftOutWhy, RunGap, RunHurdle, RunId, RunPlan, RunPreview};
+use akash_proto::{LeftOut, LeftOutWhy, RunGap, RunHurdle, RunId, RunPlan, RunPreview, RunWith};
 use tokio::time::Instant;
 
 use crate::{
@@ -120,6 +120,11 @@ impl Runs {
         for (path, error) in may::wrong(&copy, &plan.may_change) {
             hurdles.push(hurdle(RunGap::MayChange, path, error)?);
         }
+        let practice = matches!(plan.with, Some(RunWith::Practice { .. }));
+        let rules = match practice {
+            true => Vec::new(),
+            false => office.store.rules(place.project.identity())?,
+        };
         if let Some(Err(error)) = plan.with.map(|with| office.agent(with)) {
             hurdles.push(hurdle(RunGap::With, None, error)?);
         }
@@ -130,6 +135,7 @@ impl Runs {
         Ok(RunPreview {
             hurdles,
             unsaved,
+            rules,
             left_out: kept.listed.clone(),
             left_out_count: kept.count,
             whole: kept.whole,

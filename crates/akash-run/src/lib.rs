@@ -26,6 +26,7 @@ mod outlook;
 mod practice;
 mod question;
 mod review;
+mod rules;
 mod runs;
 mod standing;
 mod store;
