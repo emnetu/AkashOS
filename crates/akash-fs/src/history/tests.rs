@@ -102,6 +102,15 @@ fn all<K: Key + 'static, V: Value + 'static>(
     entries.collect()
 }
 
+/// The room in use, which has to be the sum of what the entries take.
+fn in_use(fs: &AkashFs) -> u64 {
+    let store = fs.store.read().unwrap();
+    let rows = store.table(ROWS).unwrap();
+    let sizes = rows.iter().unwrap().map(|row| row.unwrap().1.value().1);
+    assert_eq!(store.totals().unwrap().1, sizes.sum::<u64>());
+    store.totals().unwrap().1
+}
+
 fn everything(store: &Store) -> Vec<String> {
     [
         all(store, ITEMS),
@@ -124,7 +133,11 @@ fn a_change_and_its_entry_survive_a_power_cut_together() {
         appearance: Appearance::Dark,
         ..by.fs.settings().unwrap()
     };
-    let steps: [&dyn Fn(&By); 15] = [
+    let go_on = |by: &By, to: Setting| {
+        let seq = changes(by.fs)[0].seq;
+        by.set(to, Some(seq)).unwrap().map(|change| change.seq) == Some(seq)
+    };
+    let steps: [&dyn Fn(&By); 18] = [
         &|by| by.put(note("a", "First")).unwrap(),
         &|by| {
             let both = vec![note("a", "Second"), note("b", "First")];
@@ -142,6 +155,9 @@ fn a_change_and_its_entry_survive_a_power_cut_together() {
         &undo_last,
         &|by| by.save_settings(&theirs(by)).unwrap(),
         &undo_last,
+        &|by| assert!(by.set(Setting::TextSize(18), None).unwrap().is_some()),
+        &|by| assert!(go_on(by, Setting::TextSize(19))),
+        &|by| assert!(!go_on(by, Setting::TextSize(15))),
         // The last one makes all the others leave.
         &|by| {
             let save = |recording: &mut Recording| recording.put_item(&note("c", "First"));
@@ -290,18 +306,12 @@ fn the_oldest_changes_leave_when_there_is_no_more_room() {
         let save = |recording: &mut Recording| recording.put_item(&note("a", text));
         record(&fs.store, &Actor::Person, at_ms, ROOM, save).unwrap();
     };
-    let in_use = || {
-        let store = fs.store.read().unwrap();
-        let rows = store.table(ROWS).unwrap();
-        let sizes = rows.iter().unwrap().map(|row| row.unwrap().1.value().1);
-        assert_eq!(store.totals().unwrap().1, sizes.sum::<u64>());
-        store.totals().unwrap().1
-    };
+
     let texts = ["lamp", "hinge", "paper"].map(long);
     for n in 1..=20 {
         save(n, &texts[n as usize % 3]);
     }
-    assert!((ROOM / 2..=ROOM).contains(&in_use()));
+    assert!((ROOM / 2..=ROOM).contains(&in_use(&fs)));
     let left = numbers(&fs);
     let oldest = *left.last().unwrap();
     assert!(oldest > 10);
@@ -318,12 +328,41 @@ fn the_oldest_changes_leave_when_there_is_no_more_room() {
     save(30, &"paper".repeat(5_000));
     save(31, "Short");
     assert_eq!(numbers(&fs), [23]);
-    assert!(in_use() > ROOM);
+    assert!(in_use(&fs) > ROOM);
     undo_last(&fs.by(Actor::Person));
 
     // After 30 days nothing would be left of them anyway.
     kernel.set_now_ms(30 + 30 * DAY);
     assert_eq!(fs.history(&query).unwrap().complete_after_ms, None);
+}
+
+#[test]
+fn a_change_that_goes_on_takes_the_room_of_one() {
+    let (_, fs) = new();
+    let by = fs.by(Actor::Person);
+    let theme = |name: &str| Setting::Theme(name.into());
+    by.put(note("a", "First")).unwrap();
+    let before = (in_use(&fs), all(&fs.store, STATES));
+    let tried = by.set(theme(&long("moss")), None).unwrap().unwrap();
+    let once = in_use(&fs);
+    assert!(once > before.0);
+    for name in ["fern", "lake"] {
+        by.set(theme(&long(name)), Some(tried.seq)).unwrap();
+        assert_eq!(in_use(&fs), once);
+        assert_eq!(numbers(&fs), [2, 1]);
+    }
+    let start = theme(&Settings::default().theme);
+    assert_eq!(by.set(start, Some(tried.seq)).unwrap(), None);
+    assert_eq!((in_use(&fs), all(&fs.store, STATES)), before);
+    assert_eq!(fs.settings().unwrap(), Settings::default());
+
+    // The oldest changes leave for it as for any other.
+    let set = |recording: &mut Recording| recording.set(theme(&long("moss")), None);
+    assert_eq!(record(&fs.store, &by.actor, 0, once, set).unwrap(), Some(3));
+    let set = |recording: &mut Recording| recording.set(theme(&long("fern")), Some(3));
+    assert_eq!(record(&fs.store, &by.actor, 0, 0, set).unwrap(), Some(3));
+    assert_eq!(numbers(&fs), [3]);
+    in_use(&fs);
 }
 
 #[test]
