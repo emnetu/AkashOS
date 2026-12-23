@@ -3,6 +3,7 @@ name = "akash-figures"
 description = "Readings, scales and shapes for metric, chart and agenda cards. No styling."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [dependencies]

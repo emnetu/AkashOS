@@ -87,9 +87,13 @@ the PNGs and `report.json` together. The revision identifies the project copy;
 the SHA-256 identifies the executable, not a claim about its source revision.
 
 Steps 1–4 check the place against repository status, compare file and word
-searches with Git, then edit a real line. Keep the `file ` and `find `
+searches with Git, then edit a real line. A clean project's overview can
+say **All committed on day** in its own **What changed** region. Require
+the full standing when opened. Check the text itself: controls can occupy
+the rest of that row. Keep the `file ` and `find `
 prefixes supplied by the named controls. Wait for the expected line count
 and any partial-scan warning before reading the matches on every page.
+Use **Next** in the matches, not **Next file** in the editor.
 The runner plays the other writer while a second edit is
 unsaved. The window must warn without dropping the draft, the competing
 version must survive on disk, and the comparison must show the original
@@ -111,8 +115,10 @@ both before and after editing and saving the heading. The project service
 must read back the new source. A link, a screenshot or a saved file alone
 does not count.
 
-Step 7 starts **practice only**, not a provider. The reply must be read and
-used. Open the review from its receipt, the visible flag or the project,
+Step 7 starts **practice only**, not a provider. Pick **Start a practice
+agent** in Ask even if a different suggestion is selected, then enter
+the task and start it. The reply must be read and used. Open the review
+from its receipt, the visible flag or the project,
 never from a control outside the camera. Enter on **each** sentence row
 must focus its lines without deciding anything. Read and photograph both
 changes, including the ends of long lines. The warning and the unchecked
@@ -132,12 +138,16 @@ the screen.
 Step 8 takes place **during** step 7, while the practice agent works. Leave
 an unsaved edit midway through a scrolled line, open the real question flag,
 then press **Back to your line**. Check focus, the whole draft, selection and
-both scroll offsets without touching the editor again. The saved file must
+both scroll offsets without touching the editor again. Count logical lines,
+not wrapped rows, including text outside the viewport. The saved file must
 not change, the same question must remain open and neither addition may have
 reached the project. Step 7's elapsed time includes this interruption.
 
-Step 9 asks for dark appearance, takes it back, then deletes and recovers
-a sample note. History must link each undo to the right change. The note
+Step 9 asks for dark appearance, uses **Undo** (not **Undo save** in
+the editor), then opens a sample note
+and reads its first line. Use Delete on the note or ask to delete it.
+An explicit refusal must leave the note intact; it is not a successful
+deletion. History must link each undo to the right change. The note
 must really be gone, appear in the bin, and come back intact. The service
 probe changes appearance directly; it does **not** prove the request was
 understood. Step 10 asks why the computer is slow and looks for the actual

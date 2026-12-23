@@ -111,6 +111,16 @@ pub enum CheckpointDoing {
     },
 }
 
+/// A project that couldn't be saved as a whole the last time, so what changed since the
+/// newest checkpoint has no way back. It is gone from the stream when a save works again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointTrouble {
+    pub project_id: ProjectId,
+    pub at_ms: i64,
+    /// A sentence that says why.
+    pub message: String,
+}
+
 /// How much of a project goes back to a checkpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

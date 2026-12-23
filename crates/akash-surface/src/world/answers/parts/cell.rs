@@ -1,5 +1,7 @@
 //! What stands in a table: its columns, its rows, and in which order they are shown.
 
+use std::borrow::Cow;
+
 use std::cmp::Ordering;
 
 use crate::world::answers::Way;
@@ -9,7 +11,7 @@ const TOGETHER: usize = 48;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Column {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// Numbers stand at the right.
     pub number: bool,
     /// The largest or the newest comes first when it is sorted by this.
@@ -17,25 +19,25 @@ pub struct Column {
 }
 
 impl Column {
-    pub fn words(name: &'static str) -> Self {
+    pub fn words(name: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            name,
+            name: name.into(),
             number: false,
             falling: false,
         }
     }
 
-    pub fn number(name: &'static str) -> Self {
+    pub fn number(name: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            name,
+            name: name.into(),
             number: true,
             falling: true,
         }
     }
 
-    pub fn time(name: &'static str) -> Self {
+    pub fn time(name: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            name,
+            name: name.into(),
             number: false,
             falling: true,
         }

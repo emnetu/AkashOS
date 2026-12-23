@@ -13,7 +13,7 @@ use super::{
     proof,
     question::name as called,
     room::{columns, height},
-    rows::Rows,
+    rows::{Days, Rows},
     said::{Top, facts, invented, is_opened, maker, only, read, size, title},
 };
 use crate::canvas::{
@@ -221,6 +221,7 @@ fn piece(card: Card, around: &Around, main: bool) -> AnyView {
         "grid" | "filmstrip" | "covers" | "headline" | "brief" => true,
         variant => WHOLE.contains(&variant),
     };
+    let days = Days::of(&card);
     let Card { items, note, .. } = card;
     let drawn = match variant.as_str() {
         "letter" => mail::letter(items),
@@ -234,7 +235,7 @@ fn piece(card: Card, around: &Around, main: bool) -> AnyView {
             }
             .into_any()
         }
-        _ => view! { <Rows head items heard=around.heard.clone() /> }.into_any(),
+        _ => view! { <Rows head items heard=around.heard.clone() days /> }.into_any(),
     };
     view! {
         <div

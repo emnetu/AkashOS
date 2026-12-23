@@ -563,7 +563,6 @@ pub(crate) fn told(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Side;
 
     #[test]
     fn a_sentence_has_exactly_one_gap() {
@@ -578,7 +577,6 @@ mod tests {
     fn changed(was: &str, now: &str) -> Changed {
         Changed {
             path: "hours.toml".into(),
-            side: Side::of(now.as_bytes(), false),
             count: 1,
             change: None,
             first: true,
