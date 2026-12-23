@@ -363,7 +363,17 @@ pub(crate) fn write(copy: &Copy, path: &str, text: &str) -> Tried<Effect> {
         (_, true) => format!("Added this file with {}.", lines_of(lines)),
         (_, false) => format!("Rewrote this file. It has {} now.", lines_of(lines)),
     };
-    Ok(change(changed, mark, true, step, "Written."))
+    let ends = changed.now.as_deref().unwrap_or_default().ends_with(b"\n");
+    let tell = match (ends, text.ends_with('\n')) {
+        (true, false) => {
+            "Written. The last line still has its line break. Only edit_file can take it away."
+        }
+        (false, true) => {
+            "Written. The last line still has no line break. Only edit_file can add one."
+        }
+        _ => "Written.",
+    };
+    Ok(change(changed, mark, true, step, tell))
 }
 
 pub(crate) fn edit(copy: &Copy, path: &str, old: &str, new: &str) -> Tried<Effect> {

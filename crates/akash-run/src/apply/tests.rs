@@ -234,6 +234,28 @@ async fn line_ends_that_a_checkout_changed_are_nobodys_change() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_written_anew_ends_as_it_did() {
+    let lab = Lab::new();
+    for (name, text) in [("with.md", "one\ntwo\n"), ("without.md", "one\ntwo")] {
+        fs::write(lab.project().join(name), text).unwrap();
+    }
+    let runs = lab.open().await;
+    let script = vec![
+        read("with.md"),
+        write("with.md", "one\n2"),
+        read("without.md"),
+        write("without.md", "one\n2\n"),
+    ];
+    let run = finished(&runs, script).await;
+    runs.apply(&accept(&runs, &run, &[0, 1], &[])).unwrap();
+    let is = all(&lab);
+    assert_eq!(
+        (&*is["with.md"], &*is["without.md"]),
+        ("one\n2\n", "one\n2")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_results_in_one_file_come_out_in_any_order() {
     let lab = Lab::new();
     fs::write(lab.project().join("page.md"), page()).unwrap();

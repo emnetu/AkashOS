@@ -525,6 +525,7 @@ impl<'a> Copy<'a> {
             .into());
         };
         self.knows(path, &current, mark)?;
+        let plain = ended_as(&before.plain, plain);
         turns_no_text(path, &before.plain, &plain)?;
         let data = before.rewritten(&current.data, &plain);
         self.change(path, Some(current), Some(data))
@@ -797,6 +798,20 @@ impl Text {
         whole.extend(original[at..].concat());
         whole
     }
+}
+
+/// Models forget the line break at the end of a file, or add one. A file that is written
+/// anew ends as it did.
+fn ended_as(before: &str, mut text: String) -> String {
+    match (before.ends_with('\n'), text.ends_with('\n')) {
+        _ if before.is_empty() || text.is_empty() => {}
+        (true, false) => text.push('\n'),
+        (false, true) => {
+            text.pop();
+        }
+        _ => {}
+    }
+    text
 }
 
 /// Where a position in the plain text is in the file itself, whose lines may end differently.
