@@ -132,10 +132,11 @@ impl Meant {
                 now_ms: world.shell.now_ms.get_untracked(),
                 offset_min: world.shell.offset_min,
             };
+            let offers = possible(answered(glance.offers.clone(), &text));
             self.understood.set(Understood {
                 text,
                 theirs: theirs(&glance, clock),
-                offers: possible(glance.offers),
+                offers,
             });
         });
     }
@@ -203,6 +204,21 @@ fn theirs(glance: &Glance, clock: Clock) -> Vec<Theirs> {
             sent: hit.item.kind() == ItemKind::Email,
         })
         .collect()
+}
+
+/// What the computer is doing is an answer here, so its line asks for it.
+fn answered(mut offers: Vec<Offer>, text: &str) -> Vec<Offer> {
+    for offer in &mut offers {
+        if let Deed::ShowMachine {
+            about: MachineQuestion::Memory | MachineQuestion::Processor,
+        } = offer.deed
+        {
+            offer.deed = Deed::Ask {
+                request: text.trim().to_owned(),
+            };
+        }
+    }
+    offers
 }
 
 /// Without what this window has no way to do yet. If nothing else is left, the first of

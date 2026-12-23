@@ -45,6 +45,7 @@ dependencies = [
 name = "akash-agent"
 version = "0.1.0"
 dependencies = [
+ "akash-answers",
  "akash-cards",
  "akash-checkpoints",
  "akash-figures",

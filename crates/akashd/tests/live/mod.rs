@@ -1015,7 +1015,15 @@ async fn words_in_the_asking_field_become_offers() {
 
     let question = "what does dark mode do in this project?";
     let asked = ask(json!({"seq":5,"query":question,"at":river.id})).await;
-    assert!(asked.offers.is_empty());
+    // No setting. Nobody who could read the project is connected, so there is a search instead.
+    let project = river.project.clone();
+    let words = "find dark".into();
+    let provider = ProviderId::Copilot;
+    let deeds: Vec<Deed> = asked.offers.into_iter().map(|offer| offer.deed).collect();
+    assert_eq!(
+        deeds,
+        [Deed::Find { project, words }, Deed::Connect { provider }]
+    );
 
     // Nobody waits for a disk while writing, so a file is known a moment later.
     fs::create_dir(tmp.path().join("river/src")).unwrap();
