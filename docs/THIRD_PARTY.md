@@ -44,7 +44,7 @@ meaning without a network connection. It is compiled into the service, unchanged
 > OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Fonts
-All three are licensed under the SIL Open Font License 1.1. The licence text sits next
+All four are licensed under the SIL Open Font License 1.1. The licence text sits next
 to each font in `crates/akash-surface/assets/fonts`.
 
 | Font | Copyright | Source | Licence |
@@ -52,11 +52,15 @@ to each font in `crates/akash-surface/assets/fonts`.
 | Ysabeau | 2023 The Ysabeau Project Authors | https://github.com/CatharsisFonts/Ysabeau | `OFL-ysabeau.txt` |
 | Commissioner | 2019 The Commissioner Project Authors | https://github.com/kosbarts/Commissioner | `OFL-commissioner.txt` |
 | Literata | 2017 The Literata Project Authors | https://github.com/googlefonts/literata | `OFL-literata.txt` |
+| Source Code Pro | 2023 Adobe | https://github.com/adobe-fonts/source-code-pro | `OFL-source-code-pro.txt` |
 
-The files here are modified: cut down to Latin, with the variable axes limited to the
-range the surface uses, and compressed as WOFF2. `design/fonts/build.py` makes them from
-the originals published in https://github.com/google/fonts. None of the three declares a
-Reserved Font Name.
+The files of the first three are modified: cut down to Latin, with the variable axes limited
+to the range the surface uses, and compressed as WOFF2. `design/fonts/build.py` makes them
+from the originals published in https://github.com/google/fonts. None of these three declares
+a Reserved Font Name.
+
+Source Code Pro does: "Source". So `source-code-pro.woff2` is Adobe's own
+`WOFF2/VF/SourceCodeVF-Upright.ttf.woff2`, byte for byte. Don't cut it down under that name.
 
 ## Images and textures
 The textures in `crates/akash-surface/assets/textures` and the sample pictures in

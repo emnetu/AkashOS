@@ -17,20 +17,8 @@
   font: inherit;
 }
 
-.w :where(button) {
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.w :focus-visible {
-  outline: 2px solid var(--w-accent);
-  outline-offset: 1px;
-}
-
-
 .w-name {
-  font-weight: 600;
+  font-weight: var(--weight-name);
 }
 
 .w-hint {
