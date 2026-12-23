@@ -333,6 +333,9 @@ mod tests {
                 not_saved: Vec::new(),
                 not_saved_count: 0,
             },
+            by_hand: false,
+            by_look: false,
+            older_gone: false,
             interrupted: None,
         };
         let (morning, monday) = (version(5 * HOUR), version(48 * HOUR));
