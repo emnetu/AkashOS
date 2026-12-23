@@ -7,7 +7,7 @@ use super::{
     draft::{Note, Standing, Undo},
     service,
     state::{File, State, Work},
-    text::{Line, Text, split},
+    text::{Line, Span, Text, same, split},
 };
 use crate::live::Refused;
 
@@ -155,8 +155,16 @@ impl File {
         let is_back = self.gone.get_untracked();
         self.gone.set(false);
         self.revision.set_value(saved.revision.clone());
-        self.saved(sent);
-        self.meet(split(&saved.text).0);
+        let written = split(&saved.text).0;
+        let mut ended = Text::of(sent.clone());
+        ended.end_like(&written, Span::default());
+        if same(ended.lines(), &written) {
+            self.end_like(&written);
+            self.saved(ended.lines().to_vec());
+        } else {
+            self.saved(sent);
+            self.meet(written);
+        }
         if self.draft.is_open() {
             // They typed on, and that is a draft of its own.
             self.draft.note.set(None);

@@ -178,6 +178,17 @@ impl File {
         self.compare();
     }
 
+    /// The service ends a file the way it ended before.
+    pub fn end_like(&self, lines: &[Line]) {
+        let before = self.span.get_untracked();
+        let end = |text: &mut Text| text.end_like(lines, before);
+        if self.text.try_update_value(end) == Some(true) {
+            self.span
+                .set(self.text.with_value(|text| text.clamp_span(before)));
+            self.turn.update(|turn| *turn += 1);
+        }
+    }
+
     /// A text that was typed before the window closed.
     pub fn resume(&self, mine: Text, base: Vec<Line>) {
         self.text.set_value(mine);
