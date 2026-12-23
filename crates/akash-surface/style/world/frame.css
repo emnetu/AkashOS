@@ -271,7 +271,7 @@
   color: var(--w-ink-2);
   font-size: var(--w-small);
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
 }
 
 .w-card[data-needs] .w-line {
@@ -285,6 +285,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A small card has no room for a button, so its answer looks like one word to follow. */
+.w-far[data-size="s"] .w-card {
+  gap: 0.125rem;
+}
+
+.w-far[data-size="s"] .w-card .w-offer {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--w-small);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .w-far[data-size="m"] .w-card,
@@ -358,6 +372,7 @@
   display: grid;
   gap: var(--w-1);
   justify-items: start;
+  margin-top: var(--w-2);
   padding: var(--w-2) var(--w-3);
   border: 1px solid var(--w-needs);
   border-radius: var(--w-corner-box);
