@@ -18,6 +18,7 @@ use copilot_sdk::{
         AccountAuthenticateBeginRequestGitHub, AccountAuthenticateStep, AccountKind,
         AccountSetActiveRequest, AuthenticateMethod,
     },
+    session::Session,
 };
 use serde_json::json;
 use tokio::{
@@ -383,10 +384,34 @@ pub(super) async fn complete(
     system: &str,
     input: &str,
 ) -> Call<String> {
+    let input = input.to_owned();
+    let ask = |session: Arc<Session>| async move {
+        let reply = session.send_and_wait(input).await;
+        let event = reply.map_err(failure)?.ok_or(Problem::InvalidOutput)?;
+        event.data["content"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or(Problem::InvalidOutput)
+    };
+    converse(kernel, account, config(system), ask).await
+}
+
+/// Holds one conversation, and deletes it however it ends.
+async fn converse<T, E, F>(
+    kernel: &dyn Kernel,
+    account: &Identity,
+    config: CreateSessionOptions,
+    talk: impl FnOnce(Arc<Session>) -> F + Send + 'static,
+) -> Result<T, E>
+where
+    T: Send + 'static,
+    E: From<Problem> + Send + 'static,
+    F: Future<Output = Result<T, E>> + Send,
+{
     let home = match &account.profile {
         Some(profile) => Some(profile.restore(kernel)?),
         // A desktop reference carried into a headless install cannot authorize it.
-        None if fresh_home(kernel)?.is_some() => return Err(Problem::SignIn),
+        None if fresh_home(kernel)?.is_some() => return Err(Problem::SignIn.into()),
         None => None,
     };
     let turn = Turn {
@@ -394,15 +419,14 @@ pub(super) async fn complete(
             .into_uuid()
             .to_string(),
         account: account.id.clone(),
-        config: config(system),
-        input: input.to_owned(),
+        config,
     };
     // A task of its own: a request that nobody waits for any more still has a
     // conversation to delete.
     let (mut reply, answer) = oneshot::channel();
     let jobs = kernel.workloads();
     tokio::spawn(async move {
-        let result = turn.run(home, jobs, reply.closed()).await;
+        let result = turn.run(home, jobs, reply.closed(), talk).await;
         let _ = reply.send(result);
     });
     answer.await.map_err(|_| Problem::Cli)?
@@ -413,70 +437,74 @@ struct Turn {
     id: String,
     account: String,
     config: CreateSessionOptions,
-    input: String,
 }
 
 impl Turn {
-    async fn run(
+    async fn run<T, E: From<Problem>, F: Future<Output = Result<T, E>>>(
         self,
         home: Option<PrivateScratch>,
         jobs: Workloads,
         dropped: impl Future<Output = ()>,
-    ) -> Call<String> {
+        talk: impl FnOnce(Arc<Session>) -> F,
+    ) -> Result<T, E> {
         let mut dropped = pin!(dropped);
         let runtime = tokio::select! {
             biased;
-            _ = &mut dropped => return Err(Problem::Timeout),
+            _ = &mut dropped => return Err(Problem::Timeout.into()),
             runtime = Runtime::start(home, jobs) => runtime?,
         };
         let id = self.id.clone();
-        let answer = self.ask(&runtime.client, dropped).await;
+        let answer = self.talk(&runtime.client, dropped, talk).await;
         let ended = runtime.end(&id).await;
         let answer = answer?;
-        ended.map(|()| answer)
+        ended?;
+        Ok(answer)
     }
 
-    async fn ask(
+    async fn talk<T, E: From<Problem>, F: Future<Output = Result<T, E>>>(
         self,
         client: &Client,
         dropped: Pin<&mut impl Future<Output = ()>>,
-    ) -> Call<String> {
+        talk: impl FnOnce(Arc<Session>) -> F,
+    ) -> Result<T, E> {
         // Not cut short: a conversation must exist before it can be deleted.
         let create = client.create_session(self.config.with_session_id(self.id));
         let session = timeout(TURN_TIMEOUT, create)
             .await
             .map_err(|_| Problem::Timeout)?
             .map_err(failure)?;
-        let question = async {
-            // Device authorization saves the account but does not activate it. Select
-            // only the saved identity, for this session, without changing CLI defaults.
-            let accounts = session.rpc().account();
-            let active = accounts.get_active().await.map_err(failure)?;
-            if !active.is_some_and(|a| a.account_id == self.account) {
-                accounts
-                    .set_active(AccountSetActiveRequest {
-                        account_id: self.account,
-                    })
-                    .await
-                    .map_err(|_| Problem::SignIn)?;
-            }
-            let reply = session.send_and_wait(self.input).await;
-            let event = reply.map_err(failure)?.ok_or(Problem::InvalidOutput)?;
-            event.data["content"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or(Problem::InvalidOutput)
+        let session = Arc::new(session);
+        let talk = async {
+            select(&session, self.account).await?;
+            talk(session.clone()).await
         };
         tokio::select! {
             biased;
             _ = dropped => {
                 // Or the CLI could still be writing to what is deleted next.
                 let _ = timeout(END_TIMEOUT, session.abort()).await;
-                Err(Problem::Timeout)
+                Err(Problem::Timeout.into())
             }
-            answer = question => answer,
+            answer = talk => answer,
         }
     }
+}
+
+/// Device authorization saves the account but does not activate it. Selects only the
+/// saved identity, for this session, without changing CLI defaults.
+async fn select(session: &Session, account: String) -> Call<()> {
+    let accounts = session.rpc().account();
+    let active = accounts.get_active().await.map_err(failure)?;
+    if !active.is_some_and(|a| a.account_id == account) {
+        let account = AccountSetActiveRequest {
+            account_id: account,
+        };
+        accounts
+            .set_active(account)
+            .await
+            .map_err(|_| Problem::SignIn)?;
+    }
+    Ok(())
 }
 
 fn failure(error: Error) -> Problem {
