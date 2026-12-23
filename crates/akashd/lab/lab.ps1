@@ -22,8 +22,8 @@ function Start-Computer {
     if (Test-Running "$lab\qemu.pid" 'qemu-system-x86_64') { return }
     Write-Host 'Starting the emulated Linux computer.'
     # No KVM, Hyper-V or WHPX on this PC, so every instruction is translated (tcg).
-    # Windows makes room for this memory on C:, which is nearly full, so it stays small.
-    # The emulated computer swaps to its own disk instead.
+    # Other work on this PC needs the rest of its memory, so this stays small. The emulated
+    # computer swaps to its own disk instead.
     $qemu = Start-Process "$build\qemu\qemu-system-x86_64.exe" -PassThru -WindowStyle Hidden `
         -WorkingDirectory $lab -ArgumentList '-machine', 'q35',
             '-accel', 'tcg,thread=multi,tb-size=1024', '-cpu', 'max', '-smp', '16', '-m', '4G',
