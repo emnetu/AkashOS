@@ -1,6 +1,6 @@
 //! Every address the service answers. The shapes are in `akash_proto`.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use akash_proto::{
     AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody, ItemDetail,
@@ -97,6 +97,7 @@ async fn save_settings(
     Body(settings): Body<Settings>,
 ) -> Reply<Json<Settings>> {
     wait(services, move |services| {
+        let _alone = services.alone();
         services.save_settings(&settings)?;
         Ok(Json(settings))
     })
@@ -170,10 +171,7 @@ async fn act(
     Body(action): Body<ItemAction>,
 ) -> Reply<Json<Item>> {
     wait(services, move |services| {
-        let _alone = services
-            .changing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _alone = services.alone();
         let mut item = services.fs.get(&id)?.ok_or_else(Fault::missing)?;
         match (&mut item.body, action) {
             (ItemBody::Todo(todo), ItemAction::SetDone { done }) => {
