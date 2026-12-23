@@ -213,9 +213,27 @@
   margin-top: var(--w-2);
 }
 
+.w-system-answers .primary {
+  margin: 0;
+}
+
 /* What is running: its share, who it is, its memory. What someone can do stands below. */
 .w-system-running .w-system-lines {
   max-height: 26em;
+}
+
+/* The page's frame shows who has the caret already. */
+.w .w-system-running .w-system-lines:focus-visible {
+  outline: none;
+}
+
+/* Below the words of the headings. */
+.w-system-running > .w-system-note {
+  padding: var(--w-2) calc(var(--w-3) + var(--w-2));
+}
+
+.w-system-lines + .w-system-note {
+  padding-top: 0;
 }
 
 .w-system-load {
@@ -233,6 +251,11 @@
 
 .w-system-rest {
   grid-column: 2 / -1;
+}
+
+/* As tall with a sentence as with buttons, so that the page doesn't change from line to line. */
+.w-system-rest:has(> p, > .w-system-answers) {
+  min-height: calc(var(--height-control) + var(--w-2));
 }
 
 .w .w-system-rest p {
