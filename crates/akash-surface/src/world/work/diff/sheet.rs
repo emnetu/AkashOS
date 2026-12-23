@@ -5,7 +5,7 @@ use leptos::{html, prelude::*, task::spawn_local};
 
 use super::{
     super::{service, spot::quantity, state::Work, text::Target},
-    Row, reveal, row, rows, word_note,
+    Row, numbered, reveal, row, rows, word_note,
 };
 
 const BLOCK: usize = 16;
@@ -99,7 +99,11 @@ impl Sheet {
                 .into_any()
             }
             Row::Line { line, .. } if self.deleted => row(line),
-            Row::Line { line, to, .. } => {
+            Row::Line {
+                line,
+                to,
+                changed_ending,
+            } => {
                 let target = Target {
                     line: *to,
                     column: None,
@@ -113,7 +117,7 @@ impl Sheet {
                 view! {
                     <button style="display:block;width:100%;height:1lh;user-select:text"
                         title=title data-field=format!("change-{at}") on:click=open>
-                        {row(line)}
+                        {numbered(line, *changed_ending)}
                     </button>
                 }
                 .into_any()
