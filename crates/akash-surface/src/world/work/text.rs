@@ -132,6 +132,17 @@ impl Moved {
             Spot::new(spot.line.min(last.max(self.line)), spot.at)
         }
     }
+
+    /// This change and the next one, as one piece.
+    pub fn then(self, next: Self) -> Self {
+        let line = self.line.min(next.line);
+        let end = (self.line + self.new).max(next.line + next.old);
+        Self {
+            line,
+            old: end - self.new + self.old - line,
+            new: end - next.old + next.new - line,
+        }
+    }
 }
 
 /// The lines that differ between two versions, as one piece from the first to the last.
@@ -535,6 +546,28 @@ pub fn unit(text: &str, character: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn two_changes_become_one_piece() {
+        let start = "a\nb\nc\nd\ne\nf";
+        for (first, second) in [
+            ((1, 0, 1, 1, "\n\n"), (4, 0, 4, 1, "x")),
+            ((4, 0, 4, 1, "x\ny"), (0, 0, 2, 0, "")),
+            ((1, 0, 3, 1, ""), (1, 0, 1, 0, "1\n2\n3")),
+        ] {
+            let mut text = Text::new(start);
+            let before = text.lines().to_vec();
+            let mut put = |(a, b, c, d, what): (usize, usize, usize, usize, &str)| {
+                let (from, to) = (Spot::new(a, b), Spot::new(c, d));
+                text.replace(from, to, what, How::Whole, Span::caret(from))
+            };
+            let both = put(first).then(put(second));
+            let mut lines = before;
+            let new = text.lines()[both.line..both.line + both.new].to_vec();
+            lines.splice(both.line..both.line + both.old, new);
+            assert_eq!(lines, text.lines());
+        }
+    }
+
     #[test]
     fn the_caret_stands_behind_what_was_written() {
         let from = Spot::new(3, 5);
