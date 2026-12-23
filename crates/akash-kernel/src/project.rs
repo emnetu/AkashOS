@@ -98,6 +98,13 @@ pub trait Project: Send + Sync + 'static {
     }
     /// Replace an existing ordinary file only if its contents still match.
     fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()>;
+    /// Put a new file where nothing is yet, with the folders it needs. Never replaces anything.
+    /// `executable` only means something on filesystems that have such a bit.
+    fn create(&self, path: &str, data: &[u8], executable: bool) -> io::Result<()>;
+    /// Remove an ordinary file only if its contents still match.
+    fn remove(&self, path: &str, expected: &[u8]) -> io::Result<()>;
+    /// Remove a folder only if nothing is in it.
+    fn remove_folder(&self, path: &str) -> io::Result<()>;
     /// Read-only repository metadata. No discovery, config, hooks or alternates.
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
     fn git_packs(&self) -> io::Result<Vec<String>>;
@@ -190,6 +197,12 @@ impl ProjectDir {
         }
         Ok((self.directory(parent)?, name))
     }
+
+    fn guard(&self) -> io::Result<std::sync::MutexGuard<'_, ()>> {
+        self.writing
+            .lock()
+            .map_err(|_| io::Error::other("save failed"))
+    }
 }
 
 fn separate(first: &Path, second: &Path) -> Result<()> {
@@ -253,10 +266,7 @@ impl Project for ProjectDir {
     }
 
     fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
-        let _guard = self
-            .writing
-            .lock()
-            .map_err(|_| io::Error::other("save failed"))?;
+        let _guard = self.guard()?;
         let (dir, name) = self.parent(path, false)?;
         let original = ordinary(&dir, name)?;
         let permissions = original.metadata()?.permissions();
@@ -276,17 +286,71 @@ impl Project for ProjectDir {
         draft.write_all(data)?;
         draft.as_file().sync_all()?;
         // Reopen under the same parent handle *after* flushing the draft.
-        let mut current = Vec::new();
-        ordinary(&dir, name)?
-            .take(expected.len() as u64 + 1)
-            .read_to_end(&mut current)?;
-        if current != expected {
-            return Err(ErrorKind::AlreadyExists.into());
-        }
+        unchanged(ordinary(&dir, name)?, expected)?;
         draft.replace(name)?;
         #[cfg(unix)]
         dir.open(".")?.sync_all()?;
         Ok(())
+    }
+
+    fn create(&self, path: &str, data: &[u8], executable: bool) -> io::Result<()> {
+        check_project_path(path)?;
+        if private_project_path(path) {
+            return Err(DENIED.into());
+        }
+        let (parent, name) = split(path);
+        let _guard = self.guard()?;
+        let mut dir = self.root.try_clone()?;
+        for folder in parent.split('/').filter(|folder| !folder.is_empty()) {
+            dir = match descend(&dir, folder) {
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    dir.create_dir(folder)?;
+                    descend(&dir, folder)?
+                }
+                found => found?,
+            };
+        }
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if executable {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o777);
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
+        let mut file = dir.open_with(name, &options)?;
+        let written = file.write_all(data).and_then(|()| file.sync_all());
+        drop(file);
+        if written.is_err() {
+            let _ = dir.remove_file(name);
+        }
+        written?;
+        #[cfg(unix)]
+        dir.open(".")?.sync_all()?;
+        Ok(())
+    }
+
+    fn remove(&self, path: &str, expected: &[u8]) -> io::Result<()> {
+        let _guard = self.guard()?;
+        let (dir, name) = self.parent(path, false)?;
+        let file = ordinary(&dir, name)?;
+        if file.metadata()?.permissions().readonly() {
+            return Err(DENIED.into());
+        }
+        unchanged(file, expected)?;
+        dir.remove_file(name)?;
+        #[cfg(unix)]
+        dir.open(".")?.sync_all()?;
+        Ok(())
+    }
+
+    fn remove_folder(&self, path: &str) -> io::Result<()> {
+        let _guard = self.guard()?;
+        let (dir, name) = self.parent(path, false)?;
+        // Windows would remove a junction as if it were an empty folder.
+        drop(descend(&dir, name)?);
+        dir.remove_dir(name)
     }
 
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
@@ -489,6 +553,16 @@ fn contents(file: File, limit: usize) -> io::Result<Vec<u8>> {
         return Err(ErrorKind::FileTooLarge.into());
     }
     Ok(bytes)
+}
+
+fn unchanged(file: File, expected: &[u8]) -> io::Result<()> {
+    let mut current = Vec::new();
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut current)?;
+    if current != expected {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    Ok(())
 }
 
 fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {

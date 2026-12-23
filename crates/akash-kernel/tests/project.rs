@@ -163,3 +163,63 @@ fn directory_and_file_links_are_not_grants() {
     }
     assert_eq!(fs::read(private.join("other")).unwrap(), b"outside");
 }
+
+#[test]
+fn a_new_file_replaces_nothing_and_only_known_contents_are_removed() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    let grant = project(root);
+    let dir = root.join("work");
+    let outside = root.join("keys");
+    fs::write(outside.join("other"), "outside").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, dir.join("alias")).unwrap();
+    #[cfg(windows)]
+    junction::create(&outside, dir.join("alias")).unwrap();
+    let kept = fs::read_dir(&outside).unwrap().count();
+
+    grant.create("new/deep/run.sh", b"one", true).unwrap();
+    assert_eq!(fs::read(dir.join("new/deep/run.sh")).unwrap(), b"one");
+    #[cfg(unix)]
+    assert_eq!(
+        grant.read_tracked("new/deep/run.sh", 10).unwrap().1,
+        Some(true)
+    );
+    assert_eq!(
+        grant
+            .create("new/deep/run.sh", b"two", false)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::AlreadyExists
+    );
+    for bad in [
+        "new/deep",
+        "alias",
+        "alias/new",
+        "new/deep/run.sh/below",
+        "../new",
+        ".git/hooks/pre-commit",
+        ".env",
+        "new/NUL",
+    ] {
+        assert!(grant.create(bad, b"two", false).is_err(), "{bad}");
+    }
+
+    assert_eq!(
+        grant.remove("new/deep/run.sh", b"on").unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    for bad in ["alias/other", "alias", "new", "../keys/other"] {
+        assert!(grant.remove(bad, b"outside").is_err(), "{bad}");
+        assert!(grant.remove_folder(bad).is_err(), "{bad}");
+    }
+    assert_eq!(fs::read(dir.join("new/deep/run.sh")).unwrap(), b"one");
+    grant.remove("new/deep/run.sh", b"one").unwrap();
+    grant.remove_folder("new/deep").unwrap();
+    grant.remove_folder("new").unwrap();
+    assert!(!dir.join("new").exists());
+
+    assert!(dir.join("alias").exists());
+    assert_eq!(fs::read(outside.join("other")).unwrap(), b"outside");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), kept);
+}
