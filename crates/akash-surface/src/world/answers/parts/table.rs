@@ -1,12 +1,12 @@
 //! Records that share their fields, one below the other. All of them can be found, and what
 //! wasn't read says so and why.
 
-use std::cmp::Ordering;
-
 use leptos::prelude::*;
 
-use super::{Head, Heading, Icon, Sign, breakable, thousands};
-use crate::world::answers::{Here, Way};
+use super::{
+    Cell, Column, Head, Heading, Icon, Row, Sign, Voice, breakable, cell::arrange, thousands,
+};
+use crate::world::answers::Here;
 
 /// A list this long can be searched.
 const LONG: usize = 15;
@@ -14,8 +14,6 @@ const LONG: usize = 15;
 const MORE: usize = 20;
 /// A name this short stays on one line.
 const SHORT: usize = 24;
-/// And so does a name with what is small beside it.
-const TOGETHER: usize = 48;
 
 /// So many rows are shown at first that the whole answer is seen at its reading size, in a
 /// window of this height.
@@ -24,139 +22,6 @@ fn at_first(window: f64, two_lines: bool) -> usize {
     const AROUND: f64 = 424.0;
     let row = if two_lines { 57.5 } else { 40.5 };
     ((window - AROUND) / row).clamp(5.0, 12.0) as usize
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Column {
-    pub name: &'static str,
-    /// Numbers stand at the right.
-    pub number: bool,
-    /// The largest or the newest comes first when it is sorted by this.
-    pub falling: bool,
-}
-
-impl Column {
-    pub fn words(name: &'static str) -> Self {
-        Self {
-            name,
-            number: false,
-            falling: false,
-        }
-    }
-
-    pub fn number(name: &'static str) -> Self {
-        Self {
-            name,
-            number: true,
-            falling: true,
-        }
-    }
-
-    pub fn time(name: &'static str) -> Self {
-        Self {
-            name,
-            number: false,
-            falling: true,
-        }
-    }
-}
-
-/// One value in a table.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Cell {
-    pub text: String,
-    /// What stands small under it: the address of a name, or why a value is missing.
-    pub small: Option<String>,
-    /// What it is sorted by, where its words would sort wrongly.
-    pub order: Option<f64>,
-    pub missing: bool,
-    pub strong: bool,
-}
-
-impl Cell {
-    pub fn text(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            ..Self::default()
-        }
-    }
-
-    /// A number or a time, which its words would sort wrongly.
-    pub fn sorted(text: impl Into<String>, by: f64) -> Self {
-        Self {
-            order: Some(by),
-            ..Self::text(text)
-        }
-    }
-
-    /// A value nobody has, and why. An empty cell would look like nothing.
-    pub fn missing(why: impl Into<String>) -> Self {
-        Self {
-            missing: true,
-            ..Self::text(why)
-        }
-    }
-
-    pub fn small(mut self, small: Option<String>) -> Self {
-        self.small = small;
-        self
-    }
-
-    pub fn strong(mut self, strong: bool) -> Self {
-        self.strong = strong;
-        self
-    }
-
-    /// The letters of its words, and of what is small beside them.
-    fn length(&self) -> (usize, usize) {
-        let small = self.small.as_deref().unwrap_or_default();
-        (self.text.chars().count(), small.chars().count())
-    }
-
-    /// Whether what is small finds room next to its words.
-    fn fits_a_line(&self) -> bool {
-        let (text, small) = self.length();
-        small == 0 || text + small < TOGETHER
-    }
-
-    fn compare(&self, other: &Self) -> Ordering {
-        match (self.order, other.order) {
-            (Some(a), Some(b)) => a.total_cmp(&b),
-            _ => self.text.to_lowercase().cmp(&other.text.to_lowercase()),
-        }
-    }
-
-    fn holds(&self, words: &str) -> bool {
-        let small = self.small.as_deref().unwrap_or_default();
-        self.text.to_lowercase().contains(words) || small.to_lowercase().contains(words)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    /// Which record it is.
-    pub id: String,
-    /// Where its name leads.
-    pub way: Option<Way>,
-    pub cells: Vec<Cell>,
-}
-
-/// Which rows are shown, in which order.
-fn arrange(rows: &[Row], words: &str, sorted: Option<(usize, bool)>) -> Vec<usize> {
-    let words = words.trim().to_lowercase();
-    let fits = |row: &Row| words.is_empty() || row.cells.iter().any(|cell| cell.holds(&words));
-    let mut found: Vec<usize> = (0..rows.len()).filter(|at| fits(&rows[*at])).collect();
-    if let Some((column, falling)) = sorted {
-        let cell = |at: usize| rows[at].cells.get(column);
-        found.sort_by(|a, b| match (cell(*a), cell(*b)) {
-            // What isn't known has no place in an order, whichever way it goes.
-            (Some(a), Some(b)) if a.missing || b.missing => a.missing.cmp(&b.missing),
-            (Some(a), Some(b)) if falling => b.compare(a),
-            (Some(a), Some(b)) => a.compare(b),
-            (a, b) => b.is_some().cmp(&a.is_some()),
-        });
-    }
-    found
 }
 
 #[component]
@@ -260,7 +125,23 @@ pub fn Table(
                 })
             });
             let way = first.way.clone().filter(|_| column == 0);
-            let text = move || cell.with(|cell| breakable(&cell.text));
+            let text = move || {
+                cell.with(|cell| {
+                    let text = breakable(&cell.text);
+                    match cell.voice {
+                        _ if cell.needs => view! {
+                            <span class="needs">
+                                <Sign icon=Icon::Flag />
+                                {text}
+                            </span>
+                        }
+                        .into_any(),
+                        Voice::Plain => text.into_any(),
+                        Voice::Said => view! { <q>{cell.text.clone()}</q> }.into_any(),
+                        Voice::Code => view! { <code>{text}</code> }.into_any(),
+                    }
+                })
+            };
             let name = match way {
                 Some(way) => {
                     let (kind, target) = way.named();
@@ -360,36 +241,7 @@ pub fn Table(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn rows() -> Vec<Row> {
-        [
-            ("main", Some(3.0)),
-            ("fix/tests", None),
-            ("Docs", Some(12.0)),
-        ]
-        .into_iter()
-        .map(|(name, ahead)| Row {
-            id: name.into(),
-            way: None,
-            cells: vec![
-                Cell::text(name),
-                match ahead {
-                    Some(ahead) => Cell::sorted(ahead.to_string(), ahead),
-                    None => Cell::missing("its folder is locked"),
-                },
-            ],
-        })
-        .collect()
-    }
-
-    #[test]
-    fn what_is_missing_comes_last_both_ways() {
-        assert_eq!(arrange(&rows(), "", None), [0, 1, 2]);
-        assert_eq!(arrange(&rows(), "", Some((1, true))), [2, 0, 1]);
-        assert_eq!(arrange(&rows(), "", Some((1, false))), [0, 2, 1]);
-        assert_eq!(arrange(&rows(), "", Some((0, false))), [2, 1, 0]);
-    }
+    use super::at_first;
 
     #[test]
     fn a_low_window_shows_fewer_rows_but_never_none() {
@@ -397,12 +249,5 @@ mod tests {
         assert_eq!(at_first(790.0, true), 6);
         assert_eq!(at_first(300.0, false), 5);
         assert_eq!(at_first(2000.0, true), 12);
-    }
-
-    #[test]
-    fn a_row_is_found_by_what_is_said_about_it() {
-        assert_eq!(arrange(&rows(), " LOCKED ", None), [1]);
-        assert_eq!(arrange(&rows(), "doc", None), [2]);
-        assert!(arrange(&rows(), "nothing like it", None).is_empty());
     }
 }
