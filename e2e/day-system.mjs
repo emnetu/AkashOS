@@ -63,7 +63,8 @@ async function savedWork(boot) {
 }
 
 export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids }) {
-  const location = page.getByRole("navigation", { name: "Where you are" }).getByText(projectName, { exact: true });
+  const opened = page.getByRole("region", { name: projectName, exact: true });
+  const location = opened.getByRole("heading", { name: projectName, exact: true });
   await show(location, "the open project before restart");
   await photo("before");
   const before = await probe(() => route(bootPath()));
@@ -86,7 +87,6 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   const { places } = await probe(() => route("/api/world"));
   const line = places.find(p => p.id === saved.place)?.standing.line;
   assert(line, "The restarted service did not report the project's standing.");
-  const opened = page.getByRole("region", { name: projectName, exact: true });
   const standing = opened.getByText(line);
   await show(standing, "the restored project's current standing");
   assert(await onScreen(standing), "The restored standing is outside the window.");

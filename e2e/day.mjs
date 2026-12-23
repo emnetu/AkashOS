@@ -75,10 +75,10 @@ async function openPlace({ page, photo, boot: initial, confirm }) {
   await place.getByText(line, { exact: true }).waitFor();
   await photo("place");
   await place.click();
-  await page.getByRole("navigation", { name: "Where you are" }).getByText(projectName, { exact: true }).waitFor();
   const opened = page.getByRole("region", { name: projectName, exact: true });
-  // Wait for the heading to settle in the viewport, not just to exist mid-zoom.
+  // The project name is in the heading, not necessarily in the navigation bar.
   await opened.getByRole("heading", { name: projectName, exact: true }).click({ trial: true });
+  await opened.getByText(line, { exact: true }).waitFor();
   await photo("open");
   return `Opened ${projectName}: ${line}`;
 }
