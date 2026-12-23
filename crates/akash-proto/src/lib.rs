@@ -9,14 +9,18 @@
 
 mod api;
 mod code;
+mod deed;
 mod item;
 mod live;
+mod place;
 mod view;
 mod web;
 
 pub use api::*;
 pub use code::*;
+pub use deed::*;
 pub use item::*;
 pub use live::*;
+pub use place::*;
 pub use view::*;
 pub use web::*;
