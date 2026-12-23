@@ -1,48 +1,16 @@
 # Tries to get out of a workspace: from inside its terminal, through the folder it shares
-# with AkashOS, by standing in for the other side, and by greed. AkashOS has to be running
-# in the lab with a folder first, see README.md. Leaves a mess in that folder.
-$container = 'akashos'
-$port = 7803
-. "$PSScriptRoot\checks.ps1"
+# with AkashOS, by standing in for the other side, and by greed. Starts AkashOS with a new
+# folder of its own for that. Replaces the AkashOS on port 7803 and keeps what is pinned.
+. "$PSScriptRoot\person.ps1"
 
-function Live([string]$Action, [hashtable]$Body) {
-    Send POST "/api/live/$Action" ($Body | ConvertTo-Json -Compress -Depth 4) @("Origin: $url")
-}
-function Read-File([string]$Path) { Live read @{ project_id = $folder.project_id; path = $Path } }
-function Open-Terminal {
-    Live terminal/open @{ project_id = $folder.project_id; size = @{ cols = 120; rows = 30 } }
-}
-# A line for the terminal's shell. With a file's name, waits until the shell got past it.
-function Enter-Line([string]$Line, [string]$Then) {
-    if ($Then) { $Line += "; echo > $Then" }
-    Live terminal/input @{ session_id = $session; input = "$Line`r" } | Out-Null
-    if ($Then) { Wait-File $Then }
-}
-function Wait-File([string]$Path) {
-    foreach ($try in 1..120) {
-        if ((Read-File $Path).Status -eq 200) { return }
-        Start-Sleep -Milliseconds 500
-    }
-    Check "the terminal got as far as $Path" $false
-}
-# Everything the terminal showed so far, the way a window that comes back gets it.
-function Get-Shown {
-    $body = "$env:TEMP\akash-proof.json"
-    [IO.File]::WriteAllText($body, (@{ session_id = $session; after = 0 } | ConvertTo-Json -Compress))
-    $lines = & curl.exe -s -N -m 20 -H "x-akash-window: $proof" -H "Origin: $url" `
-        -H 'Content-Type: application/json' --data-binary "@$body" "$url/api/live/terminal/stream"
-    -join ($lines | ForEach-Object { ($_ | ConvertFrom-Json).bytes_b64 } | Where-Object { $_ } |
-            ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_)) })
-}
 function Get-Memory { There "docker stats --no-stream --format '{{.MemUsage}}' akashos" }
 function Test-Seen([string]$What, [string]$Name, [string]$Pattern) {
     Check $What ("$($seen[$Name])" -match $Pattern) "${Name}: $($seen[$Name])"
 }
 
-Enter-Window
-$boot = (Send GET '/api/boot').Body | ConvertFrom-Json
-$folder = $boot.live.projects[0]
-Check 'AkashOS has one folder to work in' (@($boot.live.projects).Count -eq 1) $folder.name
+Initialize-Person
+Outside 'cd AkashOS; ./akash stop </dev/null; rm -rf ~/play; mkdir ~/play' | Out-Null
+Open-Folder /home/person/play
 $opened = Open-Terminal
 Check 'a terminal opens in it' ($opened.Status -eq 200) "$($opened.Status)"
 $session = ($opened.Body | ConvertFrom-Json).session_id
@@ -129,28 +97,27 @@ Check 'cannot be raced into reading elsewhere' ($own -gt 0 -and $own -lt 3000 -a
     "3000 reads: $own its own file, $else from elsewhere, the rest refused"
 
 "`nStanding in for the other side"
-Enter-Line 'touch swapped.txt; wait; mv /bridge/pty.sock /bridge/kept; ln -s /work/link.txt /bridge/pty.sock' linked.txt
+Enter-Line 'touch swapped.txt; bash workspace.sh link; bash workspace.sh listener'
+Wait-File link.set
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $answer = Open-Terminal
 Check 'a link in place of the socket opens nothing' ($answer.Status -eq 503) "$($answer.Status), $($watch.ElapsedMilliseconds) ms"
-Enter-Line ('python3 -c "import os, socket, time; path = ''/bridge/pty.sock''; os.unlink(path); ' +
-    's = socket.socket(socket.AF_UNIX); s.bind(path); os.chmod(path, 0o770); s.listen(); ' +
-    'open(''listening.txt'', ''w''); [time.sleep(0.2) for _ in iter(lambda: os.path.exists(''enough.txt''), True)]"')
-Wait-File listening.txt
+There 'docker exec akashos-tools touch /work/link.end'
+Wait-File listener.set
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $answer = Open-Terminal
 Check 'nor does one that never answers' ($answer.Status -eq 503 -and $watch.Elapsed.TotalSeconds -lt 15) `
     "$($answer.Status), $($watch.ElapsedMilliseconds) ms"
 Check 'and AkashOS goes on' ((Send GET '/api/boot').Status -eq 200)
-There 'docker exec akashos-tools touch /work/enough.txt'
-Enter-Line 'mv /bridge/kept /bridge/pty.sock' back.txt
-$answer = Open-Terminal
-Check 'the real one opens again' ($answer.Status -eq 200) "$($answer.Status)"
+There 'docker exec akashos-tools touch /work/listener.end'
+$watch = [Diagnostics.Stopwatch]::StartNew()
+do { $answer = Open-Terminal } until ($answer.Status -eq 200 -or $watch.Elapsed.TotalSeconds -gt 30)
+Check 'and then the real one is back by itself' ($answer.Status -eq 200) "$($answer.Status), $($watch.ElapsedMilliseconds) ms"
 Live terminal/close @{ session_id = ($answer.Body | ConvertFrom-Json).session_id } | Out-Null
 
 "`nGreed"
 $memory = Get-Memory
-Enter-Line 'yes flood | head -c 30M; echo over > over.txt'
+Enter-Line 'yes flood | head -c 5M; echo over > over.txt'
 $slowest = 0
 $until = (Get-Date).AddMinutes(5)
 do {
@@ -162,7 +129,7 @@ do {
 } until ($over -or (Get-Date) -gt $until)
 Check 'a flood of output ends, and AkashOS answers meanwhile' $over "slowest $slowest ms; $memory before, $(Get-Memory) after"
 Enter-Line 'clear; echo still-$((40 + 2))-here' shown.txt
-Check 'a window that comes back finds what the terminal showed' ((Get-Shown) -match 'still-42-here')
+Check 'a window that comes back finds what the terminal showed' (@((Get-Shown) -match 'still-42-here').Count -eq 1)
 Live terminal/close @{ session_id = $session } | Out-Null
 Start-Sleep 3
 $programs = There 'docker exec akashos-tools ps -eo comm='

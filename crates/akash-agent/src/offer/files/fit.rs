@@ -134,8 +134,11 @@ fn begins(path: &str, word: &str) -> bool {
     } else {
         &word[..end]
     };
+    let first = first.as_bytes();
+    let letter = first[0].to_ascii_lowercase();
     let mut windows = path.as_bytes().windows(first.len());
-    !path.is_ascii() || windows.any(|w| w.eq_ignore_ascii_case(first.as_bytes()))
+    let same = |w: &[u8]| w[0].to_ascii_lowercase() == letter && w.eq_ignore_ascii_case(first);
+    !path.is_ascii() || windows.any(same)
 }
 
 /// `None` unless every word has to do with this path, and one of them with its own name.

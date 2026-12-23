@@ -1,15 +1,46 @@
 //! A window onto one comparison. Even an expanded gap only draws the rows near the view.
 
-use akash_proto::{DiffKind, FileDiff, OpenFile, ProjectFile};
+use std::{collections::HashMap, sync::Arc};
+
+use akash_proto::{DiffHunk, DiffKind, DiffLineKind, FileDiff, OpenFile, ProjectFile};
 use leptos::{html, prelude::*, task::spawn_local};
 
 use super::{
-    super::{service, spot::quantity, state::Work, text::Target},
+    super::{
+        service,
+        spot::quantity,
+        state::{File, Work},
+        text::{Target, join},
+    },
     Row, Source, painted, reveal, rows, word_note,
 };
 
 const BLOCK: usize = 16;
 const WINDOW: usize = 5 * BLOCK;
+
+type Numbers = (Option<u32>, Option<u32>);
+
+#[derive(Clone, Copy)]
+struct Draft {
+    file: File,
+    hunks: StoredValue<Arc<Vec<DiffHunk>>>,
+    starts: StoredValue<HashMap<Numbers, usize>>,
+}
+
+// Use the two line numbers, not the row on screen: opening a gap shifts later rows.
+fn starts(hunks: &[DiffHunk]) -> HashMap<Numbers, usize> {
+    hunks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, hunk)| {
+            let first = hunk
+                .lines
+                .iter()
+                .find(|l| l.kind != DiffLineKind::Context)?;
+            Some(((first.old_line, first.new_line), i))
+        })
+        .collect()
+}
 
 #[derive(Clone, Copy)]
 struct Sheet {
@@ -17,6 +48,7 @@ struct Sheet {
     path: StoredValue<String>,
     source: Source,
     deleted: bool,
+    draft: Option<Draft>,
     rows: StoredValue<Vec<Row>>,
     version: RwSignal<usize>,
     busy: RwSignal<bool>,
@@ -25,13 +57,39 @@ struct Sheet {
 }
 
 pub(super) fn file(work: Work, file: &FileDiff) -> AnyView {
-    let rows = rows(file.hunks.clone());
+    lines(
+        work,
+        &file.path,
+        file.kind == DiffKind::Deleted,
+        &file.hunks,
+        None,
+    )
+}
+
+pub(super) fn draft(work: Work, file: File, hunks: Arc<Vec<DiffHunk>>) -> AnyView {
+    let draft = Draft {
+        file,
+        starts: StoredValue::new(starts(&hunks)),
+        hunks: StoredValue::new(hunks.clone()),
+    };
+    lines(work, &file.path.get_value(), false, &hunks, Some(draft))
+}
+
+fn lines(
+    work: Work,
+    path: &str,
+    deleted: bool,
+    hunks: &[DiffHunk],
+    draft: Option<Draft>,
+) -> AnyView {
+    let rows = rows(hunks.to_vec());
     let note = word_note(&rows);
     let sheet = Sheet {
         work,
-        path: StoredValue::new(file.path.clone()),
-        source: Source::new(&file.path),
-        deleted: file.kind == DiffKind::Deleted,
+        path: StoredValue::new(path.to_owned()),
+        source: Source::new(path),
+        deleted,
+        draft,
         rows: StoredValue::new(rows),
         version: RwSignal::new(0),
         busy: RwSignal::new(false),
@@ -57,7 +115,10 @@ pub(super) fn file(work: Work, file: &FileDiff) -> AnyView {
             if let Some(active) = document().active_element()
                 && node.contains(Some(&active))
                 && let Some(field) = active.get_attribute("data-field")
-                && let Some(at) = field.strip_prefix("change-").and_then(|n| n.parse().ok())
+                && let Some(at) = field
+                    .strip_prefix("change-")
+                    .or_else(|| field.strip_prefix("restore-"))
+                    .and_then(|n| n.parse().ok())
                 && !(start..start + WINDOW).contains(&at)
             {
                 let _ = node.focus();
@@ -119,18 +180,45 @@ impl Sheet {
                     None => "See where this line was removed".into(),
                 };
                 let open = move |_| self.work.open(&self.path.get_value(), Some(target));
-                view! {
+                let code = view! {
                     <button style="display:block;width:100%;height:1lh;user-select:text"
                         title=title data-field=format!("change-{at}") on:click=open>
                         {row}
                     </button>
-                }
-                .into_any()
+                };
+                let Some(draft) = self.draft else { return code.into_any() };
+                let numbers = (line.old_line, line.new_line);
+                let Some(i) = draft.starts.with_value(|starts| starts.get(&numbers).copied()) else {
+                    return code.into_any();
+                };
+                let undo = move |_| {
+                    if let Some(node) = self.node.get_untracked() {
+                        let _ = node.focus();
+                    }
+                    draft.hunks.with_value(|hunks| draft.file.take_back(&hunks[i]));
+                };
+                view! {
+                    <div style="display:flex;height:1lh">
+                        {code}
+                        <button class="link" style="flex:none;padding-inline:var(--space-2)"
+                            data-field=format!("restore-{at}") title="Restore the saved lines in your draft"
+                            aria-label=format!("Take back change {} in your draft", i+1)
+                            on:click=undo>"Take back this change"</button>
+                    </div>
+                }.into_any()
             }
         })
     }
 
     fn expand(self, at: usize) {
+        self.trouble.set(None);
+        if let Some(node) = self.node.get_untracked() {
+            let _ = node.focus();
+        }
+        if let Some(draft) = self.draft {
+            let text = draft.file.text.with_value(|text| join(text.lines(), false));
+            return self.reveal(at, &text);
+        }
         let Some(project_id) = self.work.project() else {
             self.trouble
                 .set(Some("That project isn't open in this window.".into()));
@@ -141,10 +229,6 @@ impl Sheet {
             path: self.path.get_value(),
             allow_private: false,
         };
-        self.trouble.set(None);
-        if let Some(node) = self.node.get_untracked() {
-            let _ = node.focus();
-        }
         self.busy.set(true);
         spawn_local(async move {
             let result = service::ask::<ProjectFile>("/api/live/read", &request, None).await;
@@ -152,17 +236,50 @@ impl Sheet {
             if self.busy.try_set(false).is_some() {
                 return;
             }
-            let result = match result {
-                Ok(saved) => self
-                    .rows
-                    .try_update_value(|rows| reveal(rows, at, &saved.text)),
-                Err(refused) => return self.trouble.set(Some(refused.message)),
-            };
             match result {
-                Some(Ok(())) => self.version.update(|n| *n += 1),
-                Some(Err(message)) => self.trouble.set(Some(message.into())),
-                None => {}
+                Ok(saved) => self.reveal(at, &saved.text),
+                Err(refused) => self.trouble.set(Some(refused.message)),
             }
         });
+    }
+
+    fn reveal(self, at: usize, text: &str) {
+        match self.rows.try_update_value(|rows| reveal(rows, at, text)) {
+            Some(Ok(())) => self.version.update(|n| *n += 1),
+            Some(Err(message)) => self.trouble.set(Some(message.into())),
+            None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_draft_has_one_action_per_change_even_after_expanding_context() {
+        let before = "old\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\ngone\n";
+        let after = "new\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
+        let hunks = akash_diff::diff_file(before, after).unwrap();
+        let starts = starts(&hunks);
+        let mut lines = rows(hunks);
+        let gap = lines
+            .iter()
+            .position(|r| matches!(r, Row::Between { .. }))
+            .unwrap();
+        reveal(&mut lines, gap, after).unwrap();
+        let actions: Vec<_> = lines
+            .iter()
+            .filter_map(|r| {
+                let Row::Line { line, .. } = r else {
+                    return None;
+                };
+                Some((
+                    line.text.as_str(),
+                    *starts.get(&(line.old_line, line.new_line))?,
+                ))
+            })
+            .collect();
+        assert_eq!(actions, [("old", 0), ("gone", 1)]);
     }
 }

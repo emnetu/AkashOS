@@ -11,7 +11,8 @@ use std::{
 };
 
 use akash_proto::{
-    MayChange, RunChangeKind, RunFinding, RunId, RunNotDone, RunSentence, RunStepKind, Said,
+    MayChange, RunChangeKind, RunFinding, RunId, RunNotDone, RunSentence, RunStepKind, RunsLater,
+    Said,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ use crate::{
     Result,
     blocks::{BLOCKS, Compared, Data, Edits, lines},
     copy::{Copy, No, Tried, below},
+    later::runs_later,
     question::{Finding, shown},
     store::{Store, Versions, digest_of},
     tools::{Effect, SAID, Then, lines_of, said},
@@ -460,6 +462,12 @@ impl ChangedFile {
     pub fn compared<'a>(&'a self, now: Data<'a>) -> Compared<'a> {
         let (start, agent) = (&self.versions.start, &self.versions.agent);
         Compared::new(start.as_deref(), agent.as_deref(), now, self.edits.clone())
+    }
+
+    /// What it does without being opened, once the agent's version is in the project.
+    pub fn runs_later(&self) -> Option<RunsLater> {
+        let (start, agent) = (&self.versions.start, &self.versions.agent);
+        runs_later(&self.path, start.as_deref(), agent.as_deref())
     }
 
     fn list(&self, text: &mut String) {

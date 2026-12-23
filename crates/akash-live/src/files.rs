@@ -94,7 +94,12 @@ impl Workspace {
 
     pub async fn read(&self, request: OpenFile) -> Result<ProjectFile> {
         self.work(request.project_id, move |project, id| {
-            read_file(project, id, &request.path, request.allow_private)
+            let file = read_file(project, id, &request.path, request.allow_private)?;
+            // Asked only here. What is open can be saved, whatever Git is told to leave out since.
+            if !request.allow_private && project.is_private(&request.path) {
+                return Err(Error::Private);
+            }
+            Ok(file)
         })
         .await
     }
@@ -422,15 +427,12 @@ fn read_file(
     allow_private: bool,
 ) -> Result<ProjectFile> {
     require_consent(path, allow_private)?;
-    let bytes = if allow_private {
-        project.read_private(path, MAX_TEXT)
-    } else {
-        project.read(path, MAX_TEXT)
-    }
-    .map_err(|e| match e.kind() {
-        io::ErrorKind::FileTooLarge => Error::LargeFile,
-        _ => e.into(),
-    })?;
+    let bytes = project
+        .read_private(path, MAX_TEXT)
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::FileTooLarge => Error::LargeFile,
+            _ => e.into(),
+        })?;
     if bytes.contains(&0) {
         return Err(Error::Binary);
     }

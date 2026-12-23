@@ -30,8 +30,9 @@ use crate::{
 pub(crate) const KEPT: usize = 100;
 const TASK: usize = 8000;
 const WORDS: usize = 4000;
-/// How often the lines of open questions are looked at.
-const LOOK: Duration = Duration::from_secs(2);
+/// How often the lines of open questions are looked at. Tests look themselves, and on a busy
+/// computer they would meet this one.
+const LOOK: Duration = Duration::from_secs(if cfg!(test) { 3600 } else { 2 });
 
 /// Every agent and its copy. What the person decides goes through here.
 ///

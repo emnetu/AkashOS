@@ -96,6 +96,8 @@ pub struct Picture {
     pub named: Vec<Named>,
     pub scale: Vec<Mark>,
     pub goal: Option<Mark>,
+    /// The room that their words have at the end of a line.
+    pub beside: f64,
     pub told: Vec<Told>,
 }
 
@@ -158,14 +160,19 @@ pub fn nearest(places: &[f64], x: f64) -> Option<usize> {
         .map(|(at, _)| at)
 }
 
+/// How much room the longest of these words needs.
+pub fn beside<'a>(marks: impl IntoIterator<Item = &'a Mark>) -> f64 {
+    let letters = marks.into_iter().map(|mark| mark.text.chars().count());
+    letters
+        .max()
+        .map_or(0.0, |letters| letters as f64 * 7.3 + 10.0)
+}
+
 fn style(picture: &Picture) -> String {
     let foot = picture.height - picture.base;
-    let beside = picture.goal.iter().chain(&picture.scale);
-    let beside = beside.map(|mark| mark.text.chars().count()).max();
-    let beside = beside.map_or(0.0, |letters| letters as f64 * 7.3 + 10.0);
     let mut style = format!(
-        "height:{:.0}px;--foot:{foot:.0}px;--beside:{beside:.0}px;",
-        picture.height
+        "height:{:.0}px;--foot:{foot:.0}px;--beside:{:.0}px;",
+        picture.height, picture.beside
     );
     if let Form::Piles { wide, narrow, each } = picture.form {
         let _ = write!(style, "--wide:{wide};--narrow:{narrow};--each:{each:.3}px;");

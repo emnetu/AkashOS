@@ -118,9 +118,14 @@ async function review(t, changes, mentioned = Object.keys(changes)) {
   await button(panel, "Show the lines for sentence 1").waitFor();
   await window.still(page);
   assert.deepEqual(await files(), []);
-  const undo = async () => {
+  const undo = async (byKey = false) => {
     const back = button(panel, /^Undo:/);
-    await back.click();
+    if (byKey) {
+      await panel.locator(".w-agents-receipt").focus();
+      await page.keyboard.press("ControlOrMeta+z");
+    } else {
+      await back.click();
+    }
     await back.waitFor({ state: "hidden" });
     assert.deepEqual(await files(), []);
   };
@@ -136,6 +141,8 @@ test("Review points to the omitted lines; Enter on a row only reads, even held o
   const extra = panel.getByRole("checkbox", { name: /Include what you didn.t ask for: extra\.md/ });
   const apply = button(panel, "Put in what you asked for");
   const more = button(panel.locator("footer"), "30 lines not shown yet");
+  const card = page.getByRole("article").filter({ has: panel });
+  assert.equal(await card.locator("button kbd:visible").filter({ hasText: /^Esc$/i }).count(), 1);
   assert.equal(read.blocks.find(block => block.path === "times.md").more, 30);
   assert(await more.isVisible());
   assert(await apply.isDisabled());
@@ -176,7 +183,7 @@ test("Review points to the omitted lines; Enter on a row only reads, even held o
   assert.deepEqual(decisions, [read.blocks.flatMap((b, i) => b.path === "extra.md" ? [] : [i])]);
   assert.deepEqual(await files(), ["index.md", "times.md"]);
   assert.equal(await readFile(join(project, "times.md"), "utf8"), long);
-  await undo();
+  await undo(true);
   window.clean(page);
 });
 

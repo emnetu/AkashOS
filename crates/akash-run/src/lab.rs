@@ -31,12 +31,26 @@ pub(crate) struct Lab {
 
 impl Lab {
     pub fn new() -> Self {
+        Self::on(|kernel, _| kernel)
+    }
+
+    /// On the computer of someone who has Git ignore this in every repository.
+    pub fn whose_owner_ignores(list: &str) -> Self {
+        Self::on(|kernel, home| {
+            fs::create_dir_all(home.join(".config/git")).unwrap();
+            fs::write(home.join(".config/git/ignore"), list).unwrap();
+            kernel.with_home(home)
+        })
+    }
+
+    fn on(computer: impl FnOnce(LinuxKernel, &Path) -> LinuxKernel) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let project = folder.path().join("shop");
         fs::create_dir(&project).unwrap();
         fs::write(project.join("hours.toml"), HOURS).unwrap();
         let (data, keys) = (folder.path().join("data"), folder.path().join("keys"));
         let kernel = LinuxKernel::new(data, keys, "127.0.0.1:0").unwrap();
+        let kernel = computer(kernel, folder.path());
         Self {
             kernel: Arc::new(kernel.with_project(project).unwrap()),
             folder,
@@ -57,17 +71,24 @@ impl Lab {
     }
 
     pub async fn open_with(&self, places: Vec<Place>) -> Runs {
-        // What the runs before were doing lets go of the volume a moment after they end.
-        for _ in 0..100 {
+        let open = || {
             let agents = Arc::new(StandIn(self.briefs.clone()));
             let checkpoints = Arc::new(Checkpoints::new(self.kernel.clone()));
-            match Runs::open(self.kernel.clone(), places.clone(), agents, checkpoints) {
-                Ok(runs) => return runs,
-                Err(_) => sleep(Duration::from_millis(50)).await,
-            }
-        }
-        panic!("the volume was never free again");
+            Runs::open(self.kernel.clone(), places.clone(), agents, checkpoints)
+        };
+        when_free(open).await
     }
+}
+
+/// What the runs before were doing lets go of the volume a moment after they end.
+pub(crate) async fn when_free<T, E>(attempt: impl Fn() -> Result<T, E>) -> T {
+    for _ in 0..100 {
+        match attempt() {
+            Ok(done) => return done,
+            Err(_) => sleep(Duration::from_millis(50)).await,
+        }
+    }
+    panic!("the volume was never free again");
 }
 
 pub(crate) fn shop() -> ProjectId {

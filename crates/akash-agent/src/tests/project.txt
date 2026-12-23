@@ -1,0 +1,93 @@
+# Whether a question is about the project somebody is in. "ask harbor; ask" offers the project
+# first and their own things second, "ask; ask harbor" the other way round. "nothing" leaves it to
+# the window's own line, which asks about mail, notes and plans. The places and files are those of offers.txt.
+
+## about the project, in the words of different developers
+[harbor] How does the board decide which ferries to show? => ask harbor; ask
+[harbor] how is the total calculated => ask harbor; ask
+[harbor] why do we round down here? => ask harbor; ask
+[harbor] where's the login handled => ask harbor; ask
+[harbor] what happens when the card gets declined => ask harbor; ask
+[harbor] what does run_state do => ask harbor; ask
+[harbor] What does checkout.rs do? => ask harbor; ask
+[harbor] whats the point of src/world/deeds.rs => ask harbor; ask
+[harbor] is there a test for the empty cart? => ask harbor; ask
+[harbor] which files would I touch to add a new theme => ask harbor; ask
+[harbor] how do I run this locally => ask harbor; ask
+[harbor] how do I add a new page => ask harbor; ask
+[harbor] can this handle two currencies => ask harbor; ask
+[harbor] do we validate the email field anywhere => ask harbor; ask
+[harbor] does anything still use the old checkout form? => ask harbor; ask
+[harbor] is run_state.rs dead code? => ask harbor; ask
+[harbor] what breaks if I delete theme.rs => ask harbor; ask
+[harbor] who owns the state, the page or the store => ask harbor; ask
+[harbor] walk me through the checkout flow => ask harbor; ask
+[harbor] give me an overview of this project => ask harbor; ask
+[harbor] summarise how the world module works => ask harbor; ask
+[harbor] what language is this written in => ask harbor; ask
+[harbor] is it safe to call this twice => ask harbor; ask
+[harbor] why is the checkout slow => ask harbor; ask
+[harbor] where do errors end up? => ask harbor; ask
+[harbor] any idea why the summary is empty for guests? => ask harbor; ask
+[harbor] what's the difference between lib.rs and main.rs => ask harbor; ask
+[harbor] how are settings saved => ask harbor; ask
+[harbor] which crate parses the arguments => ask harbor; ask
+[harbor] what would it take to support refunds => ask harbor; ask
+[harbor] should the total include tax => ask harbor; ask
+[harbor] are the prices in cents => ask harbor; ask
+[harbor] when does the session expire => ask harbor; ask
+[harbor] what triggers a rebuild => ask harbor; ask
+[harbor] I don't get how the deeds are ordered => ask harbor; ask
+[harbor] tell me how the summary is put together => ask harbor; ask
+
+## the same without anybody who could read it
+[harbor, nobody] How does the board decide which ferries to show? => find harbor find board; connect copilot
+[harbor, nobody] what does checkout.rs do => find harbor find checkout.rs; connect copilot
+[harbor, nobody] how is the total calculated => find harbor find total; connect copilot
+
+## from further away
+How does Harbor decide which ferries to show? => ask harbor; ask
+what does the harbor checkout do when a card is declined => ask harbor; ask
+how does akash-notes store its pages => ask akash-notes; ask
+what does deeds.rs do => ask harbor; ask
+what is src/world/ask for => ask harbor; ask
+how does the run_state file work => ask harbor; ask
+How does Kite decide the price? => go kite; ask
+How does the board decide which ferries to show? => nothing
+
+## plainly about mail, dates or people, also inside a project
+[harbor] what needs a reply? => nothing
+[harbor] what does Kenji need => nothing
+[harbor] what's on today => nothing
+[harbor] what's on my calendar tomorrow => nothing
+[harbor] which emails are important => nothing
+[harbor] did Theo write back? => nothing
+[harbor] how many orders did we get this week => nothing
+[harbor] how did I sleep last night => nothing
+[harbor] what do I still have to do => nothing
+[harbor] what's overdue => nothing
+[harbor] show my notes about the launch => nothing
+[harbor] what did Noor say about the headcount => nothing
+[harbor] am I free on Friday afternoon => nothing
+[harbor] photos from Kamakura => nothing
+[harbor] what needs me today => nothing
+[harbor] how are preorders doing => nothing
+[harbor] anything from Dad? => nothing
+
+[harbor] who still owes me an answer => nothing
+[harbor] what's the library nagging me about => nothing
+
+## one thing of theirs explains it, but the project may have it as well
+[harbor] when is the launch => ask; ask harbor
+[harbor] who is coming to the launch => ask; ask harbor
+[harbor] when do I fly home => ask; ask harbor
+[harbor] what time is the dentist => ask; ask harbor
+[harbor] what's the final headcount for the hall => ask; ask harbor
+[harbor] what's in the press kit => ask; ask harbor
+[harbor] what broke the checkout => ask; ask harbor
+[harbor] where does the price come from => ask; ask harbor
+
+## something to be done is no question
+[harbor] can you order me a pizza => can't order things yet
+[harbor] explain the state machine => ask harbor; ask
+[harbor] can you explain how the total is worked out => ask harbor; ask

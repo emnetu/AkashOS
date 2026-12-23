@@ -383,6 +383,7 @@ impl Office {
             seen: record.seen,
             by: record.by.clone(),
             state: record.state,
+            cut_off: record.cut_off,
             since_ms: record.since_ms,
             because: record.because.clone(),
             started_ms: record.started_ms,

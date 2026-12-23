@@ -3,13 +3,13 @@
 use akash_figures::{Bars, Frame, Line, Tick, Written};
 use akash_proto::{Metric, Rollup, Unit};
 
-use super::every;
+use super::{by_night, every};
 use crate::{
     canvas::cards::{
         format::{capital, count, typeset},
         measure::Asked,
     },
-    world::answers::parts::{Day, Form, Mark, Named, Picture, Told, WIDE},
+    world::answers::parts::{Day, Form, Mark, Named, Picture, Told, WIDE, beside},
 };
 
 const HEIGHT: f64 = 236.0;
@@ -44,8 +44,8 @@ struct Spot {
 
 pub struct Drawn {
     pub picture: Picture,
-    /// "The most was 55, on Thursday 11 December."
-    pub most: String,
+    /// "The most was 55, on Friday 11 December.", then the same about the least.
+    pub ends: Vec<(String, String)>,
     /// Whether every day has its value below it.
     pub roomy: bool,
 }
@@ -129,12 +129,15 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     let slot = (spots[last].x - spots[0].x) / last as f64;
     let highest = highest(&spots);
     let every = every(spots.len());
-    let most = most(asked, &spots[highest]);
+    let ends = ends(asked, &spots, highest);
     // Counted from the end, because that is what somebody looks for first.
     let named = spots.iter().enumerate();
     let named = named.filter(|(at, _)| (last - at).is_multiple_of(every));
     let named = named.map(|(_, spot)| {
-        let name = asked.below(spot.from);
+        let name = match asked.below(spot.from) {
+            today if by_night(asked) => today.replace("Today", "Last night"),
+            name => name,
+        };
         Named {
             x: spot.x,
             text: if spot.open {
@@ -156,6 +159,13 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     };
     let scale = ticks.into_iter();
     let scale = scale.filter(|tick| !roomy && tick.value != 0.0 && apart(tick.y));
+    let scale: Vec<Mark> = scale.map(mark).collect();
+    let goal = goal.map(|(y, text)| Mark {
+        value: bars.aim.as_ref().and(metric.goal).unwrap_or_default(),
+        y,
+        text,
+    });
+    let beside = beside(scale.iter().chain(&goal));
     let days = spots.iter().enumerate().map(|(at, spot)| Day {
         x: spot.x,
         y: spot.y,
@@ -176,20 +186,14 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
             Vec::new()
         },
         named: named.collect(),
-        scale: scale.map(mark).collect(),
-        goal: goal.map(|(y, text)| Mark {
-            value: bars.aim.as_ref().and(metric.goal).unwrap_or_default(),
-            y,
-            text,
-        }),
+        scale,
+        goal,
+        beside,
         told: if roomy {
             Vec::new()
         } else {
-            told(
-                &spots,
-                highest,
-                matches!(form, Form::Line { .. }).then_some(under),
-            )
+            let floor = matches!(form, Form::Line { .. }).then_some(under);
+            told(&spots, highest, floor, WIDTHS.map(|width| width - beside))
         },
         days: days.collect(),
         slot,
@@ -197,30 +201,41 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     };
     Some(Drawn {
         picture,
-        most,
+        ends,
         roomy,
     })
 }
 
-fn most(asked: &Asked, spot: &Spot) -> String {
-    let much = most_of(asked);
-    if spot.from == spot.to {
-        let day = asked.when((spot.from, spot.to), spot.open);
-        format!("The {much} was {}, {day}.", spot.text)
-    } else {
-        let week = asked.clock.span(spot.from, spot.to);
-        format!("The {much} was {}, from {week}.", spot.text)
-    }
+/// The highest and the lowest value, each with a sentence about it.
+fn ends(asked: &Asked, spots: &[Spot], highest: usize) -> Vec<(String, String)> {
+    let [most, least] = ends_of(asked);
+    // A day that is still counting says nothing about the least.
+    let over = spots.iter().filter(|spot| !spot.open);
+    let over = over.filter_map(|spot| Some((spot, spot.value?)));
+    let lowest = over.min_by(|(_, a), (_, b)| a.total_cmp(b));
+    let lowest = lowest.map(|(spot, _)| (spot, least));
+    let ends = [Some((&spots[highest], most)), lowest];
+    let ends = ends.into_iter().flatten().map(|(spot, end)| {
+        let when = if spot.from != spot.to {
+            format!("from {}", asked.clock.span(spot.from, spot.to))
+        } else if by_night(asked) && asked.clock.days_away(spot.from) == 0 {
+            "last night".into()
+        } else {
+            asked.when((spot.from, spot.to), spot.open)
+        };
+        let said = format!("The {end} was {}, {when}.", spot.text);
+        (spot.text.clone(), said)
+    });
+    ends.collect()
 }
 
 /// There are more preorders on one day than on another, but a rating is higher.
-fn most_of(asked: &Asked) -> &'static str {
+fn ends_of(asked: &Asked) -> [&'static str; 2] {
     match (asked.metric.rollup, &asked.metric.unit) {
-        (Rollup::Sum, _) | (_, Unit::Hours | Unit::Minutes) => "most",
-        _ => "highest",
+        (Rollup::Sum, _) | (_, Unit::Hours | Unit::Minutes) => ["most", "least"],
+        _ => ["highest", "lowest"],
     }
 }
-
 /// Things that were counted, if each of them has room for a grain of its own.
 fn piles(metric: &Metric, bars: &Bars) -> Option<Form> {
     let whole = |value: f64| value >= 0.0 && value.fract() == 0.0;
@@ -281,7 +296,7 @@ fn stretches(spots: &[Spot], slot: f64) -> Vec<(f64, f64)> {
 
 /// The highest and the newest value stand in the picture itself. Below a line there is room
 /// for one down to `floor`.
-fn told(spots: &[Spot], highest: usize, floor: Option<f64>) -> Vec<Told> {
+fn told(spots: &[Spot], highest: usize, floor: Option<f64>, widths: [f64; 2]) -> Vec<Told> {
     let tell = |at: usize, over| Told {
         at,
         text: spots[at].text.clone(),
@@ -293,7 +308,7 @@ fn told(spots: &[Spot], highest: usize, floor: Option<f64>) -> Vec<Told> {
     let newest = &spots[last];
     let long = |at: usize| spots[at].text.chars().count() as f64 * LETTER;
     let long = [long(highest) / 2.0, long(last)];
-    let touch = WIDTHS.map(|width| {
+    let touch = widths.map(|width| {
         let between = (newest.x - spots[highest].x) * width;
         between < long[0] + long[1] + LETTER
     });
@@ -302,7 +317,7 @@ fn told(spots: &[Spot], highest: usize, floor: Option<f64>) -> Vec<Told> {
         words.near = touch[1];
         let long = long[1];
         // It ends at the edge, so the days before it can stand in its way.
-        let beside = WIDTHS.map(|width| {
+        let beside = widths.map(|width| {
             let days = spots.iter().filter(|spot| spot.value.is_some());
             let days = days.filter(|spot| newest.x - spot.x < long / width);
             days.fold((newest.y, newest.y), |(top, low), spot| {
@@ -333,7 +348,7 @@ fn says(asked: &Asked, spot: &Spot, highest_of: Option<&Vec<Spot>>) -> String {
         says.push_str(" so far");
     }
     if let Some(all) = highest_of {
-        let (most, all) = (most_of(asked), count(all.len() as i64));
+        let ([most, _], all) = (ends_of(asked), count(all.len() as i64));
         says = format!("{says}, the {most} of all {all}");
     }
     if spot.met {

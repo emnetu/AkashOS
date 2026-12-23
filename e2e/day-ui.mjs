@@ -111,6 +111,8 @@ export async function ask(page, words, submit = true) {
   return field;
 }
 
+export const undoKey = { key: "Control+z", hint: /^undo\s*ctrl\s*\+?\s*z$/i };
+
 // A keyboard-only action must advertise the key here. Never try a hidden
 // binding after the corresponding visible control has gone missing.
 export async function use(page, button, label, shortcut) {
