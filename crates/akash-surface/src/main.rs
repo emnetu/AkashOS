@@ -22,7 +22,7 @@ fn main() {
         Ok("#lab/web") => leptos::mount::mount_to_body(web::Lab),
         Ok(hash) if hash.starts_with("#lab") => leptos::mount::mount_to_body(lab::Lab),
         Ok(hash) if hash.starts_with("#next") => {
-            let sample = hash == "#next/fixture";
+            let sample = hash.starts_with("#next/fixture");
             leptos::mount::mount_to_body(move || view! { <world::Next sample /> });
         }
         _ => leptos::mount::mount_to_body(app::App),

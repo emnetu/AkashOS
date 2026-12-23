@@ -1,7 +1,8 @@
 //! What the person does with agents. An agent itself can't reach any of this.
 
 use akash_proto::{
-    Run, RunAnswer, RunCursor, RunDetail, RunRef, RunResume, RunStart, RunUpdates, StreamEvent,
+    Run, RunAnswer, RunApply, RunCursor, RunDetail, RunFile, RunPath, RunRef, RunResult, RunResume,
+    RunReview, RunStart, RunUpdates, StreamEvent,
 };
 use akash_run::Error;
 use axum::{
@@ -24,14 +25,18 @@ use crate::{
 const PACE: Duration = Duration::from_millis(100);
 
 pub(super) fn routes(api: Routes) -> Routes {
-    // The script of a practice run can hold whole files.
-    const SCRIPT: DefaultBodyLimit = DefaultBodyLimit::max(1 << 20);
-    api.route("/api/run/start", post(start).layer(SCRIPT))
+    // The script of a practice run can hold whole files, and a choice every place of a result.
+    const LARGE: DefaultBodyLimit = DefaultBodyLimit::max(1 << 20);
+    api.route("/api/run/start", post(start).layer(LARGE))
         .route("/api/run/updates", post(updates).layer(SMALL))
         .route("/api/run/get", post(get).layer(SMALL))
         .route("/api/run/answer", post(answer).layer(SMALL))
         .route("/api/run/stop", post(stop).layer(SMALL))
         .route("/api/run/resume", post(resume).layer(SMALL))
+        .route("/api/run/review", post(review).layer(SMALL))
+        .route("/api/run/file", post(file).layer(SMALL))
+        .route("/api/run/apply", post(apply).layer(LARGE))
+        .route("/api/run/undo", post(undo).layer(SMALL))
         .route("/api/run/remove", post(remove).layer(SMALL))
 }
 
@@ -73,6 +78,22 @@ async fn stop(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<Run>> {
 
 async fn resume(State(s): Shared, Body(request): Body<RunResume>) -> Reply<Json<Run>> {
     wait(s, move |s| Ok(Json(s.runs.resume(request)?))).await
+}
+
+async fn review(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<RunReview>> {
+    wait(s, move |s| Ok(Json(s.runs.review(&run.run_id)?))).await
+}
+
+async fn file(State(s): Shared, Body(request): Body<RunPath>) -> Reply<Json<RunFile>> {
+    wait(s, move |s| Ok(Json(s.runs.file(&request)?))).await
+}
+
+async fn apply(State(s): Shared, Body(request): Body<RunApply>) -> Reply<Json<RunResult>> {
+    wait(s, move |s| Ok(Json(s.runs.apply(&request)?))).await
+}
+
+async fn undo(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<RunResult>> {
+    wait(s, move |s| Ok(Json(s.runs.undo(&run.run_id)?))).await
 }
 
 async fn remove(State(s): Shared, Body(run): Body<RunRef>) -> Reply<StatusCode> {
