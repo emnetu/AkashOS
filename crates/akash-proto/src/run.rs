@@ -77,7 +77,8 @@ pub enum RunState {
     /// Finished, and waiting for a review.
     Ready,
     Applied,
-    /// By the person, or because the service restarted. What it changed can still be reviewed.
+    /// By the person, because the service restarted, or because the person wanted nothing of
+    /// its result. What it changed can still be reviewed.
     Stopped,
     Failed,
 }
@@ -496,6 +497,9 @@ pub enum Version {
 /// `POST /api/run/apply`: answers with [`RunResult`]. Everything named here goes into the
 /// project, or nothing. It is refused when the review would show something else by now,
 /// and when there would be no way back.
+///
+/// Without any `blocks` it closes the result: nothing goes in, the run is stopped and its
+/// copy stays. That is only refused when the agent has done something else since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunApply {

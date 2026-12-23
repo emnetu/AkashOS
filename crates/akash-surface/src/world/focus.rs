@@ -161,6 +161,16 @@ impl Trail {
         step.flatten().is_some_and(|step| step.take_back(world))
     }
 
+    /// The same, but only if it leads back into this place and was the last thing to happen.
+    pub fn back_into(&self, world: World, why: Why, place: Key) -> bool {
+        let leads_there = self.steps.with_value(|steps| {
+            steps
+                .last()
+                .is_some_and(|step| step.why == why && step.moment.at.place == Some(place))
+        });
+        leads_there && self.back_to(world, why)
+    }
+
     pub fn is(&self, why: Why) -> bool {
         self.steps
             .with_value(|steps| steps.last().is_some_and(|step| step.why == why))
@@ -436,14 +446,18 @@ impl Field {
     }
 
     fn again(&self, thing: Option<Key>) -> Option<HtmlElement> {
-        let name = self.name.as_ref()?;
-        let fields = element("thing", thing?)?
-            .query_selector_all("[data-field]")
-            .ok()?;
-        (0..fields.length())
-            .filter_map(|at| fields.item(at)?.dyn_into::<HtmlElement>().ok())
-            .find(|field| field.get_attribute("data-field").as_ref() == Some(name))
+        named(thing?, self.name.as_ref()?)
     }
+}
+
+/// What the contents of a thing call `data-field="name"`.
+fn named(thing: Key, name: &str) -> Option<HtmlElement> {
+    let fields = element("thing", thing)?
+        .query_selector_all("[data-field]")
+        .ok()?;
+    (0..fields.length())
+        .filter_map(|at| fields.item(at)?.dyn_into::<HtmlElement>().ok())
+        .find(|field| field.get_attribute("data-field").as_deref() == Some(name))
 }
 
 fn line_caret(element: &HtmlElement) -> Option<Caret> {
@@ -552,6 +566,15 @@ pub fn was_in(world: World, element: HtmlElement) {
     }
 }
 
+/// Whoever reached for the lines around the world goes on where they were. What they
+/// pressed there may be gone in a moment.
+pub fn go_on(world: World) {
+    if let Some(field) = world.trail.left.get_value() {
+        let thing = world.at.get_untracked().thing;
+        world.trail.focus_soon(move || field.restore(thing));
+    }
+}
+
 /// A click on the frame of a thing chooses it. A caret that is already in it stays.
 pub fn clicked(thing: Thing) {
     let Some(frame) = element("thing", thing.key) else {
@@ -618,6 +641,13 @@ pub fn to_thing(world: World, thing: Thing) {
     world
         .trail
         .focus_soon(move || element("thing", thing.key).is_some_and(|thing| focus(&thing)));
+}
+
+/// To one field in a thing, by its `data-field`. It may still have to be drawn.
+pub fn to_field(world: World, thing: Thing, name: String) {
+    world
+        .trail
+        .focus_soon(move || named(thing.key, &name).is_some_and(|field| focus(&field)));
 }
 
 /// Into the contents: to the last caret, or else to where writing starts.

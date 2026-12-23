@@ -170,6 +170,13 @@ pub(crate) struct Record {
     pub applied: Option<Applied>,
 }
 
+impl Record {
+    /// The person wanted nothing of its result.
+    pub fn closed(&self) -> bool {
+        self.state == RunState::Stopped && self.report.is_some()
+    }
+}
+
 /// What was written into the project, and where the earlier versions are.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Applied {
@@ -181,7 +188,6 @@ pub(crate) struct Applied {
     pub complete: bool,
     /// How the run stood before, for when it is undone.
     pub was: RunState,
-    pub because: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -189,6 +195,8 @@ pub(crate) struct AppliedFile {
     pub path: String,
     pub before: Side,
     pub after: Side,
+    /// The places of this file that went in, counted from 0 within the file.
+    pub blocks: Vec<usize>,
 }
 
 pub(crate) struct Store {

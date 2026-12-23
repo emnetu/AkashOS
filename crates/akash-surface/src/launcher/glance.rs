@@ -49,6 +49,7 @@ impl LauncherState {
                         seq,
                         query: text,
                         utc_offset_min: self.shell.offset_min,
+                        ..GlanceRequest::default()
                     };
                     let result = live::glance(request, &signal).await;
                     if signal.aborted() || self.seq.try_get_value() != Some(seq) {
