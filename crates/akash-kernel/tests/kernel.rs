@@ -139,6 +139,26 @@ fn a_damaged_sealing_key_is_refused_and_left_alone() {
 }
 
 #[test]
+fn a_surface_folder_never_gives_out_what_is_next_to_it() {
+    let folder = Folder::new("surface");
+    let (dist, secret) = (folder.0.join("dist"), folder.0.join("secret.txt"));
+    fs::create_dir_all(dist.join("snippets")).unwrap();
+    fs::write(dist.join("snippets/a.js"), "a").unwrap();
+    fs::write(&secret, "private").unwrap();
+    let kernel = folder.start().with_surface(dist);
+    let script = kernel.surface_file("snippets/a.js");
+    assert_eq!(script.as_deref(), Some(&b"a"[..]));
+    for name in [
+        "../secret.txt",
+        "snippets/../../secret.txt",
+        "/../secret.txt",
+        secret.to_str().unwrap(),
+    ] {
+        assert_eq!(kernel.surface_file(name), None, "{name}");
+    }
+}
+
+#[test]
 fn a_taken_address_is_named_in_the_error() {
     let folder = Folder::new("address");
     let first = folder.start().surface_listener().unwrap();

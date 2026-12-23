@@ -187,7 +187,8 @@ pub struct TerminalEvent {
 pub enum TerminalOutput {
     /// The next byte is not contiguous. Reset the decoder and terminal parser.
     Gap,
-    /// Standard padded base64 of exact PTY bytes, including escape sequences.
+    /// Standard padded base64 of PTY text and allowed screen-control bytes.
+    /// The service removes control strings and terminal queries before replay.
     /// Feed decoded bytes to one streaming terminal parser, not per-frame UTF-8.
     Output {
         bytes_b64: String,

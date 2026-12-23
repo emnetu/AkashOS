@@ -1,10 +1,8 @@
 //! Serves the surface's own files, and tells the browser what the surface may do.
 
-use std::{
-    path::{Component, Path, PathBuf},
-    sync::Arc,
-};
+use std::sync::Arc;
 
+use akash_kernel::SharedKernel;
 use akash_proto::EMBED_ORIGINS;
 use axum::{
     Router,
@@ -39,37 +37,36 @@ const NOT_BUILT: &str = "<!doctype html><meta charset=utf-8><title>AkashOS</titl
 pub enum Surface {
     /// Built into the program. This is how AkashOS ships.
     Bundled(&'static [(&'static str, &'static [u8])]),
-    /// For development: read again for every request, so a rebuild shows on reload.
-    Folder(PathBuf),
+    /// For development: the folder the kernel was given, read again for every request,
+    /// so a rebuild shows on reload.
+    Folder,
 }
 
-impl Surface {
+struct Files {
+    surface: Surface,
+    kernel: SharedKernel,
+}
+
+impl Files {
     fn read(&self, name: &str) -> Option<Bytes> {
-        match self {
-            Self::Bundled(files) => files
+        match self.surface {
+            Surface::Bundled(files) => files
                 .iter()
                 .find(|(known, _)| *known == name)
                 .map(|(_, bytes)| Bytes::from_static(bytes)),
-            Self::Folder(folder) => {
-                let name = Path::new(name);
-                let stays_inside = name
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_)));
-                stays_inside
-                    .then(|| std::fs::read(folder.join(name)).ok())
-                    .flatten()
-                    .map(Bytes::from)
-            }
+            Surface::Folder => self.kernel.surface_file(name).map(Bytes::from),
         }
     }
 }
 
-pub fn router(surface: Surface) -> Router {
-    Router::new().fallback(serve).with_state(Arc::new(surface))
+pub fn router(surface: Surface, kernel: SharedKernel) -> Router {
+    Router::new()
+        .fallback(serve)
+        .with_state(Arc::new(Files { surface, kernel }))
 }
 
 async fn serve(
-    State(surface): State<Arc<Surface>>,
+    State(files): State<Arc<Files>>,
     method: Method,
     uri: Uri,
     asked: HeaderMap,
@@ -83,7 +80,7 @@ async fn serve(
     }
     // A name without an extension is a place inside the surface rather than a file.
     let name = if name.contains('.') { name } else { ENTRY };
-    let Some(body) = surface.read(name) else {
+    let Some(body) = files.read(name) else {
         return match name {
             ENTRY => (StatusCode::SERVICE_UNAVAILABLE, Html(NOT_BUILT)).into_response(),
             _ => Fault::missing().into_response(),
@@ -182,26 +179,6 @@ mod tests {
             scripts,
             " 'self' 'wasm-unsafe-eval' 'sha256-wN9nxLyi8VoA6DVSQRqD2x0hSXhWXBQh6BXDnC8XneI='"
         );
-    }
-
-    #[test]
-    fn a_folder_never_gives_out_what_is_next_to_it() {
-        let root = std::env::temp_dir().join(format!("akash-surface-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("dist/snippets")).unwrap();
-        std::fs::write(root.join("secret.txt"), "private").unwrap();
-        std::fs::write(root.join("dist/snippets/a.js"), "a").unwrap();
-        let surface = Surface::Folder(root.join("dist"));
-        assert_eq!(surface.read("snippets/a.js").as_deref(), Some(&b"a"[..]));
-        let absolute = root.join("secret.txt");
-        for name in [
-            "../secret.txt",
-            "snippets/../../secret.txt",
-            "/../secret.txt",
-            absolute.to_str().unwrap(),
-        ] {
-            assert_eq!(surface.read(name), None, "{name}");
-        }
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

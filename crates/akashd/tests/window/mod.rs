@@ -230,12 +230,15 @@ async fn another_local_address_with_the_browser_host_cannot_read_or_write() {
             ("GET", "/api/boot", ""),
             ("GET", "/api/item/note-three-am", ""),
             ("PUT", "/api/settings", "{}"),
+            ("POST", "/api/live/read", "{}"),
+            ("POST", "/api/live/terminal/open", "{}"),
         ] {
             let socket = TcpSocket::new_v4().unwrap();
             socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
             let mut stream = socket.connect(address).await.unwrap();
             let request = format!(
                 "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n\
+                 Origin: http://127.0.0.1:7777\r\nSec-Fetch-Site: same-origin\r\n\
                  Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );

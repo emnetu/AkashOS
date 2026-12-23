@@ -18,6 +18,7 @@ use std::{
 use akash_agent::Agent;
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
+use akash_live::Workspace;
 use axum::{Router, serve::ListenerExt};
 use tokio::{net::TcpListener, sync::oneshot, time::sleep};
 
@@ -31,6 +32,7 @@ struct Services {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
     agent: Agent,
+    live: Workspace,
     window: Arc<Window>,
     changing: Mutex<()>,
 }
@@ -45,6 +47,11 @@ impl Services {
 
 /// Opens the person's data and starts renewing the launcher's ticket on the Tokio runtime.
 pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
+    // Writable files must never become same-origin scripts with terminal access.
+    if !kernel.projects().is_empty() && matches!(surface, Surface::Folder) {
+        anyhow::bail!("Live projects require a trusted, embedded surface.");
+    }
+    let live = Workspace::new(kernel.clone())?;
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
     let agent = Agent::new(fs.clone(), kernel.clone())?;
     let services = Services {
@@ -52,6 +59,7 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
         fs,
         kernel,
         agent,
+        live,
         changing: Mutex::new(()),
     };
     Ok(api::router(Arc::new(services), surface))

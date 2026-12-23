@@ -3,7 +3,7 @@ use std::{
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
     io::{self, Read, Write},
     net::TcpListener,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -22,7 +22,8 @@ pub struct LinuxKernel {
     data: PathBuf,
     keys: PathBuf,
     scratch: Option<PathBuf>,
-    project: Option<Arc<ProjectDir>>,
+    projects: Vec<Arc<dyn Project>>,
+    surface: Option<PathBuf>,
     address: String,
     fixed_now: Option<i64>,
     started: Instant,
@@ -41,15 +42,17 @@ impl LinuxKernel {
             data,
             keys,
             scratch: None,
-            project: None,
+            projects: Vec::new(),
+            surface: None,
             address: address.into(),
             fixed_now: None,
             started: Instant::now(),
         })
     }
 
-    /// Reads `AKASH_DATA`, `AKASH_KEYS`, `AKASH_SCRATCH`, `AKASH_PROJECT`, `AKASH_ADDR`
-    /// and, for repeatable tests, `AKASH_NOW_MS`. Empty variables count as unset.
+    /// Reads `AKASH_DATA`, `AKASH_KEYS`, `AKASH_SCRATCH`, `AKASH_PROJECT(S)`,
+    /// `AKASH_ADDR` and, for repeatable tests, `AKASH_NOW_MS`. Empty variables
+    /// count as unset.
     pub fn from_env() -> Result<Self> {
         Self::from_settings(|name| std::env::var_os(name))
     }
@@ -95,23 +98,49 @@ impl LinuxKernel {
         if let Some(path) = set("AKASH_PROJECT") {
             kernel = kernel.with_project(path)?;
         }
+        if let Some(grants) = set("AKASH_PROJECTS") {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Grant {
+                path: PathBuf,
+                bridge: Option<PathBuf>,
+            }
+            let grants = grants.to_str().ok_or(KernelError::UnsafeProject)?;
+            for grant in serde_json::from_str::<Vec<Grant>>(grants)
+                .map_err(|_| KernelError::UnsafeProject)?
+            {
+                kernel = kernel.grant(&grant.path, grant.bridge)?;
+            }
+        }
         Ok(kernel)
     }
 
-    pub fn with_project(mut self, path: impl AsRef<Path>) -> Result<Self> {
-        if !self
-            .address
-            .parse::<std::net::SocketAddr>()
-            .is_ok_and(|address| address.ip().is_loopback())
-        {
+    pub fn with_project(self, path: impl AsRef<Path>) -> Result<Self> {
+        self.grant(path.as_ref(), None)
+    }
+
+    fn grant(mut self, path: &Path, bridge: Option<PathBuf>) -> Result<Self> {
+        if self.projects.len() >= 16 {
             return Err(KernelError::UnsafeProject);
         }
-        let project = ProjectDir::open(path.as_ref())?;
+        for existing in &self.projects {
+            existing.require_separate(path)?;
+            if let Some(bridge) = &bridge {
+                existing.require_separate(bridge)?;
+            }
+        }
+        let project = ProjectDir::open(path, bridge)?;
         for private in [&self.data, &self.keys].into_iter().chain(&self.scratch) {
             project.require_separate(private)?;
         }
-        self.project = Some(Arc::new(project));
+        self.projects.push(Arc::new(project));
         Ok(self)
+    }
+
+    /// Where someone is working on the surface.
+    pub fn with_surface(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.surface = Some(folder.into());
+        self
     }
 
     pub fn at_fixed_time(mut self, now_ms: i64) -> Self {
@@ -195,8 +224,16 @@ impl Kernel for LinuxKernel {
         verify_scratch(root)
     }
 
-    fn project(&self) -> Option<Arc<dyn Project>> {
-        self.project.clone().map(|p| p as Arc<dyn Project>)
+    fn projects(&self) -> &[Arc<dyn Project>] {
+        &self.projects
+    }
+
+    fn surface_file(&self, name: &str) -> Option<Vec<u8>> {
+        let (folder, name) = (self.surface.as_ref()?, Path::new(name));
+        let stays_inside = name
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+        stays_inside.then(|| fs::read(folder.join(name)).ok())?
     }
 
     fn surface_listener(&self) -> Result<TcpListener> {
@@ -495,6 +532,51 @@ mod tests {
     }
 
     #[test]
+    fn a_project_grant_does_not_decide_where_the_service_listens() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        fs::create_dir(root.join("work")).unwrap();
+        let kernel = LinuxKernel::from_settings(|name| match name {
+            "AKASH_ADDR" => Some("0.0.0.0:7777".into()),
+            "AKASH_PROJECT" => Some(root.join("work").into()),
+            "AKASH_DATA" | "AKASH_KEYS" => Some(root.join(name).into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(kernel.projects()[0].name(), "work");
+    }
+
+    #[test]
+    fn only_explicit_non_overlapping_startup_grants_are_accepted() {
+        use serde_json::json;
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let a = root.join("a");
+        let b = root.join("b");
+        fs::create_dir_all(a.join("child")).unwrap();
+        fs::create_dir(&b).unwrap();
+        let start = |grants: serde_json::Value| {
+            LinuxKernel::from_settings(|name| match name {
+                "AKASH_DATA" | "AKASH_KEYS" => Some(root.join(name).into()),
+                "AKASH_PROJECTS" => Some(grants.to_string().into()),
+                _ => None,
+            })
+        };
+        let kernel = start(json!([{"path": a}, {"path": b}])).unwrap();
+        assert_eq!(kernel.projects()[0].name(), "a");
+        assert_eq!(kernel.projects()[1].name(), "b");
+        for grants in [
+            json!([{"path":a},{"path":a.join("child")}]),
+            json!([{"path":a.join("child")},{"path":a}]),
+            json!([{"path":a,"command":"test"}]),
+            json!([{"path":b,"bridge":b}]),
+            json!([{"path":root.join("AKASH_KEYS")}]),
+        ] {
+            assert!(start(grants).is_err());
+        }
+    }
+
+    #[test]
     fn a_volume_that_cannot_be_locked_is_refused() {
         let without_locks = || Err(TryLockError::Error(io::ErrorKind::Unsupported.into()));
         assert!(matches!(
@@ -510,7 +592,7 @@ mod tests {
             LinuxKernel::from_settings(|name| match name {
                 "AKASH_NOW_MS" => Some(now.into()),
                 "AKASH_ADDR" => Some("".into()),
-                "AKASH_PROJECT" => None,
+                "AKASH_PROJECT" | "AKASH_PROJECTS" => None,
                 _ => Some(folder.join(name).into()),
             })
         };

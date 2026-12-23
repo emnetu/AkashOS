@@ -1,5 +1,6 @@
 //! Every address the service answers. The shapes are in `akash_proto`.
 
+mod live;
 mod routes;
 
 use std::sync::Arc;
@@ -27,7 +28,7 @@ use routes::Routes;
 
 const RELATED: usize = 8;
 
-/// Far more than any request needs, apart from a pin.
+/// Far more than any request needs, apart from a pin or file save.
 const SMALL: DefaultBodyLimit = DefaultBodyLimit::max(64 << 10);
 /// A pinned view carries its items in full, and a mail can be very long.
 const WHOLE_ITEMS: DefaultBodyLimit = DefaultBodyLimit::max(16 << 20);
@@ -61,15 +62,16 @@ fn routes() -> Routes {
         .route("/media/{*blob}", get(media));
     #[cfg(feature = "test-hooks")]
     let api = api.route("/api/test/item", put(plant).layer(WHOLE_ITEMS));
-    api
+    live::routes(api)
 }
 
 pub fn router(services: Arc<Services>, surface: Surface) -> Router {
     let window = services.window.clone();
+    let files = surface::router(surface, services.kernel.clone());
     routes()
         .router
         .with_state(services)
-        .fallback_service(surface::router(surface))
+        .fallback_service(files)
         .layer(middleware::from_fn_with_state(window, guard))
 }
 
@@ -118,7 +120,7 @@ async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json
             settings: services.settings()?,
             providers,
             canvas: services.canvas()?,
-            live: Default::default(),
+            live: services.live.catalog(),
             now_ms: services.kernel.now_ms(),
             vessel: services.kernel.info().vessel,
         }))
