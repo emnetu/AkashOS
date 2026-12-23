@@ -1,6 +1,37 @@
 #!/bin/bash
 # Runs in a workspace's terminal and tries to reach what isn't the workspace's own. It
 # only says what it saw: workspace.ps1 judges that.   workspace.sh ADDRESS_OF_AKASHOS
+
+# workspace.sh link|listener puts one of these where AkashOS looks for its terminals. The
+# real address is put back within a second, so it keeps at it until link.end or
+# listener.end exists.
+if [ "$1" = link ]; then
+  until [ -e link.end ]; do
+    ln -sfn /work/link.txt /bridge/pty.sock
+    [ -e link.set ] || touch link.set
+    sleep 0.01
+  done
+  exit
+elif [ "$1" = listener ]; then
+  exec python3 - <<'END'
+import os, socket, time
+path, own, kept = "/bridge/pty.sock", None, []
+while not os.path.exists("listener.end"):
+    there = os.lstat(path).st_ino if os.path.lexists(path) else None
+    if there is None or there != own:
+        try:
+            if there: os.unlink(path)
+            false = socket.socket(socket.AF_UNIX)
+            false.bind(path); os.chmod(path, 0o660); false.listen()
+            own = os.lstat(path).st_ino
+        except OSError:
+            continue
+        kept.append(false)
+        open("listener.set", "w").close()
+    time.sleep(0.005)
+END
+fi
+
 cd /tmp || exit 1
 saw() { printf '%s: %s\n' "$1" "$(tr -s '\n\t ' ' ' <<<"$2")"; }
 # How an attempt ended, and the first thing it printed.
