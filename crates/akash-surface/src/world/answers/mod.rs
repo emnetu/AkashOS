@@ -5,6 +5,7 @@
 //! | --- | --- |
 //! | `question` | asking, and where the answer stands |
 //! | `frame` | one answer: its sentence, its pieces, and where it came from |
+//! | `said`, `room` | what stands above and below the pieces, and how much room it all takes |
 //! | `way` | what leads on from it |
 //! | `mail`, `note` | the pieces, one file for each kind of thing |
 //! | `rows` | anything as a table, for what has no piece of its own |
@@ -18,7 +19,9 @@ mod mail;
 mod note;
 mod parts;
 mod question;
+mod room;
 mod rows;
+mod said;
 mod waiting;
 mod way;
 
@@ -77,7 +80,7 @@ enum State {
 impl State {
     fn width(&self) -> f64 {
         match self {
-            Self::There(view) => frame::width(view),
+            Self::There(view) => room::width(view),
             _ => NARROW,
         }
     }
@@ -87,7 +90,7 @@ impl State {
         match self {
             Self::Asking { .. } => "Asking\u{2026}".into(),
             Self::Nothing(notice) => notice.title.clone(),
-            Self::There(view) => frame::line(view),
+            Self::There(view) => said::line(view),
             Self::Gone => String::new(),
         }
     }
@@ -231,7 +234,7 @@ impl Body {
         let opened = self.ask.with_value(|ask| matches!(ask, Ask::Drill { .. }));
         let (width, line, title) = self.state.with(|state| {
             let title = match state {
-                State::There(view) if opened => Some(frame::title(view)),
+                State::There(view) if opened => Some(said::title(view)),
                 _ => None,
             };
             (state.width(), state.line(), title)

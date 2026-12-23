@@ -8,8 +8,9 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use super::{
-    Body, Here, frame,
+    Body, Here,
     parts::{Icon, Sign},
+    room, said,
 };
 use crate::{
     live,
@@ -38,11 +39,11 @@ pub fn restore(world: World) {
             continue;
         };
         let corner = (z == HERE).then_some(Point { x, y });
-        let height = frame::tall(&view);
+        let height = room::tall(&view);
         let new = New {
             id: format!("kept-{}", view.id),
-            title: frame::title(&view),
-            line: frame::line(&view),
+            title: said::title(&view),
+            line: said::line(&view),
             body: areas::Body::Answer(world.lasting(|| Body::there(view))),
         };
         world.stand_again(new, corner, height);
