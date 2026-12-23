@@ -8,6 +8,7 @@ default-members = [
   "crates/akash-cards",
   "crates/akash-figures",
   "crates/akash-space",
+  "crates/akash-checkpoints",
   "crates/akash-agent",
   "crates/akash-live",
   "crates/akashd",
@@ -27,12 +28,15 @@ akash-figures = { path = "crates/akash-figures" }
 akash-space = { path = "crates/akash-space" }
 akash-agent = { path = "crates/akash-agent" }
 akash-live = { path = "crates/akash-live" }
+akash-checkpoints = { path = "crates/akash-checkpoints" }
 
 anyhow = "1"
 axum = "0.8"
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.3"
+# Has the hash table that the standard library builds its maps on, but keeps private.
+hashbrown = { version = "0.17", default-features = false }
 image-webp = "0.2"
 # Of its tokenizer backends, "wasm" is the one that needs no C or C++ compiler.
 model2vec-rs = { version = "0.6", default-features = false, features = ["wasm"] }

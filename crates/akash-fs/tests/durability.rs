@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use akash_fs::{AkashFs, FsError, LOGINS, Query};
+use akash_fs::{AkashFs, FsError, LOGINS, MAX_ITEM_BYTES, Query};
 use akash_kernel::{Kernel, LinuxKernel, MemoryKernel};
 use akash_proto::{Item, ItemBody, ItemId, Metric, Note, Point, Rollup, Unit};
 
@@ -242,6 +242,39 @@ fn a_metric_that_could_not_be_read_back_is_refused_with_its_whole_batch() {
         drop(fs);
         as_before(&AkashFs::open(kernel).unwrap());
     }
+}
+
+#[test]
+fn an_item_over_the_limit_is_refused_with_its_whole_batch() {
+    let of_size = |n, bytes| {
+        let mut item = note(n);
+        let around = serde_json::to_vec(&item).unwrap().len();
+        if let ItemBody::Note(note) = &mut item.body {
+            let more = bytes - around;
+            note.text.push_str(&"x".repeat(more));
+        }
+        item
+    };
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    let largest = of_size(1, MAX_ITEM_BYTES);
+    fs.put(largest.clone()).unwrap();
+    // Before the larger one by id, so it is written before that is refused.
+    let larger = of_size(2, MAX_ITEM_BYTES + 1);
+    let saved = fs.put_all(vec![note(0), larger.clone()]);
+    assert!(
+        matches!(&saved, Err(FsError::TooLarge { id, bytes })
+            if *id == larger.id && *bytes == MAX_ITEM_BYTES + 1),
+        "{saved:?}"
+    );
+
+    let as_before = |fs: &AkashFs| {
+        assert!(fs.get(&largest.id).unwrap() == Some(largest.clone()));
+        assert_eq!(fs.find(&Query::default()).unwrap().len(), 1);
+    };
+    as_before(&fs);
+    drop(fs);
+    as_before(&AkashFs::open(kernel).unwrap());
 }
 
 #[test]

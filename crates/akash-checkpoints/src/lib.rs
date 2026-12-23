@@ -1,0 +1,272 @@
+//! Earlier versions of a project's files, and the way back to them.
+//!
+//! Whoever is about to change files keeps them here first. If that fails, the change must
+//! not happen. Each project has a volume of its own for this, named after
+//! [`Project::identity`], which neither a terminal nor an agent can reach. Contents are
+//! stored in sealed pieces, and what is there already takes no more room.
+//!
+//! Everything here blocks, so call it from a thread that may.
+
+mod seal;
+mod store;
+
+use std::{
+    collections::HashMap,
+    io,
+    sync::{Arc, Mutex, PoisonError, RwLock},
+};
+
+use akash_kernel::{KernelError, Project, ProjectReader, SharedKernel};
+use akash_proto::CheckpointId;
+use store::{Row, Store};
+
+/// A larger file isn't kept.
+const MOST_FILE_BYTES: usize = 100 << 20;
+
+/// A sentence for the person. It can hold the name of a file, so it doesn't belong in a log.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("This earlier version isn't there any more.")]
+    Gone,
+    #[error("{0} wasn't kept in this checkpoint.")]
+    NotKept(String),
+    #[error("{0} can't be read as a file, so there would be no way back to it.")]
+    Unreadable(String),
+    #[error("{0} is too large to be kept.")]
+    TooLarge(String),
+    #[error("There isn't enough room to keep earlier versions.")]
+    Full,
+    #[error("The earlier versions of this project were kept with another key than this machine's.")]
+    Locked,
+    #[error("This earlier version is damaged.")]
+    Damaged,
+    #[error("The earlier versions of this project can't be reached.")]
+    Storage,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A file as it was.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Version {
+    pub data: Vec<u8>,
+    /// Always false where files have no such bit.
+    pub executable: bool,
+}
+
+/// One for the whole service, because a volume has one holder at a time.
+pub struct Checkpoints {
+    kernel: SharedKernel,
+    open: Mutex<HashMap<String, Arc<Shelf>>>,
+}
+
+/// One project's store. Empty until it is needed, and again after a disk error.
+type Shelf = RwLock<Option<Store>>;
+
+impl Checkpoints {
+    pub fn new(kernel: SharedKernel) -> Self {
+        Self {
+            kernel,
+            open: Mutex::default(),
+        }
+    }
+
+    /// Keeps these files exactly as they are now, also that one isn't there. When this
+    /// returns, all of it is on disk. After an error, nothing of it is kept.
+    ///
+    /// `note` is one line that says what is about to happen.
+    pub fn keep(
+        &self,
+        project: &dyn Project,
+        paths: &[String],
+        note: &str,
+    ) -> Result<CheckpointId> {
+        self.keep_with(project, paths, note, None)
+    }
+
+    /// Keeps one file that is about to become `next`, so that [`Self::before`] can find it.
+    pub fn keep_before(
+        &self,
+        project: &dyn Project,
+        path: &str,
+        next: &[u8],
+        note: &str,
+    ) -> Result<CheckpointId> {
+        self.keep_with(project, &[path.into()], note, Some(next))
+    }
+
+    fn keep_with(
+        &self,
+        project: &dyn Project,
+        paths: &[String],
+        note: &str,
+        next: Option<&[u8]>,
+    ) -> Result<CheckpointId> {
+        let mut reader = project.reader();
+        self.on(project.identity(), true, |store| {
+            let number = store.write(|change| {
+                let mut row = Row {
+                    at_ms: self.kernel.now_ms(),
+                    note: note.into(),
+                    files: Vec::with_capacity(paths.len()),
+                    became: None,
+                };
+                for path in paths {
+                    let found = read(&mut reader, path)?;
+                    // Otherwise the way back would end at a save that changed nothing.
+                    if let Some(next) = next
+                        && found.as_ref().is_none_or(|found| found.data != next)
+                    {
+                        row.became = Some(change.became(path, next));
+                    }
+                    let file = found.map(|found| change.file(&found.data, found.executable));
+                    row.files.push((path.clone(), file.transpose()?));
+                }
+                change.checkpoint(&*self.kernel, &row)
+            })?;
+            Ok(id(project, number))
+        })
+    }
+
+    /// The newest checkpoint of what this file was before it became `now`. `None` when it
+    /// got there in another way than through [`Self::keep_before`].
+    pub fn before(
+        &self,
+        project: &dyn Project,
+        path: &str,
+        now: &[u8],
+    ) -> Result<Option<CheckpointId>> {
+        match self.on(project.identity(), false, |store| store.before(path, now)) {
+            Err(Error::Gone) => Ok(None),
+            found => Ok(found?.map(|number| id(project, number))),
+        }
+    }
+
+    /// What this file was. `None` when it wasn't there. It is an error when the checkpoint
+    /// doesn't cover this file.
+    pub fn version(&self, checkpoint: &CheckpointId, path: &str) -> Result<Option<Version>> {
+        let (identity, number) = parts(checkpoint)?;
+        self.on(identity, false, |store| {
+            let row = store.row(number)?;
+            let kept = row.files.iter().find(|(kept, _)| kept == path);
+            let (_, file) = kept.ok_or_else(|| Error::NotKept(path.into()))?;
+            let version = |file| {
+                Ok(Version {
+                    data: store.contents(file)?,
+                    executable: file.executable,
+                })
+            };
+            file.as_ref().map(version).transpose()
+        })
+    }
+
+    /// Nobody will ask for it again. Does nothing when it is gone already.
+    pub fn forget(&self, checkpoint: &CheckpointId) -> Result<()> {
+        let (identity, number) = parts(checkpoint)?;
+        let forgotten = self.on(identity, false, |store| {
+            store.write(|change| change.remove(number))
+        });
+        match forgotten {
+            Err(Error::Gone) => Ok(()),
+            forgotten => forgotten,
+        }
+    }
+
+    /// [`Error::Gone`] when nothing was ever kept for this project and `create` is false.
+    fn on<T>(
+        &self,
+        project: &str,
+        create: bool,
+        work: impl FnOnce(&Store) -> Result<T>,
+    ) -> Result<T> {
+        let shelf = {
+            let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+            open.entry(project.into()).or_default().clone()
+        };
+        let done = loop {
+            let store = shelf.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some(store) = &*store {
+                break work(store);
+            }
+            drop(store);
+            let mut store = shelf.write().unwrap_or_else(PoisonError::into_inner);
+            if store.is_none() {
+                let opened = Store::open(&*self.kernel, project, create)?;
+                *store = Some(opened.ok_or(Error::Gone)?);
+            }
+        };
+        if matches!(done, Err(Error::Full | Error::Storage)) {
+            // The database refuses everything after a disk error until it is opened again.
+            *shelf.write().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+        done
+    }
+}
+
+/// `None` when there is no such file. Anything else that isn't one is an error, because
+/// nobody could bring it back.
+fn read(reader: &mut ProjectReader, path: &str) -> Result<Option<Version>> {
+    use io::ErrorKind::{FileTooLarge, NotADirectory, NotFound};
+    match reader.read_private(path, MOST_FILE_BYTES) {
+        Ok((data, executable)) => Ok(Some(Version {
+            data,
+            executable: executable.unwrap_or_default(),
+        })),
+        Err(e) => match e.kind() {
+            NotFound | NotADirectory => Ok(None),
+            FileTooLarge => Err(Error::TooLarge(path.into())),
+            _ => Err(Error::Unreadable(path.into())),
+        },
+    }
+}
+
+fn id(project: &dyn Project, number: u64) -> CheckpointId {
+    CheckpointId(format!("{}-{number}", project.identity()))
+}
+
+fn parts(checkpoint: &CheckpointId) -> Result<(&str, u64)> {
+    let (project, number) = checkpoint.0.rsplit_once('-').ok_or(Error::Gone)?;
+    let plain = project.len() == 64
+        && project
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    match number.parse() {
+        Ok(number) if plain => Ok((project, number)),
+        _ => Err(Error::Gone),
+    }
+}
+
+impl From<KernelError> for Error {
+    fn from(error: KernelError) -> Self {
+        match error {
+            KernelError::Storage(e) if full(&e) => Self::Full,
+            error => {
+                tracing::error!(%error, "could not reach the checkpoints of a project");
+                Self::Storage
+            }
+        }
+    }
+}
+
+macro_rules! from_redb {
+    ($($error:ident)*) => {
+        $(impl From<redb::$error> for Error {
+            fn from(error: redb::$error) -> Self {
+                match redb::Error::from(error) {
+                    redb::Error::Io(e) if full(&e) => Self::Full,
+                    error => {
+                        tracing::error!(%error, "could not use the checkpoints of a project");
+                        Self::Storage
+                    }
+                }
+            }
+        })*
+    };
+}
+
+from_redb!(DatabaseError TransactionError TableError StorageError CommitError);
+
+fn full(error: &io::Error) -> bool {
+    use io::ErrorKind::{QuotaExceeded, StorageFull};
+    matches!(error.kind(), StorageFull | QuotaExceeded)
+}

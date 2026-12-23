@@ -32,7 +32,32 @@ pub(crate) enum Field {
     Body,
 }
 
+/// The index keeps a field as its place in [`Field::ALL`].
+const _: () = {
+    let mut at = 0;
+    while at < Field::ALL.len() {
+        assert!(Field::ALL[at] as usize == at);
+        at += 1;
+    }
+};
+
 impl Field {
+    pub const ALL: [Self; 13] = [
+        Self::From,
+        Self::With,
+        Self::By,
+        Self::To,
+        Self::Role,
+        Self::Kind,
+        Self::Title,
+        Self::Album,
+        Self::Place,
+        Self::Project,
+        Self::Tag,
+        Self::Gist,
+        Self::Body,
+    ];
+
     /// How much a word here tells about the whole item. Asked for a person, what they
     /// sent or attend says more than where they are mentioned.
     pub fn weight(self, is_name: bool) -> f32 {

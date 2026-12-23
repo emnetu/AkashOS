@@ -41,6 +41,8 @@ pub enum FsError {
     Damaged(serde_json::Error),
     #[error("{0} has a reading or a goal that is not a finite number")]
     NotFinite(ItemId),
+    #[error("an item of {bytes} bytes is over the limit of {MAX_ITEM_BYTES}")]
+    TooLarge { id: ItemId, bytes: usize },
 }
 
 impl From<serde_json::Error> for FsError {
@@ -56,6 +58,10 @@ impl fmt::Debug for FsError {
 }
 
 pub type Result<T> = std::result::Result<T, FsError>;
+
+/// The most that one item can take up, written as JSON. This only stops new ones: what
+/// is in the store already can be read, whatever its size.
+pub const MAX_ITEM_BYTES: usize = 8_000_000;
 
 /// The space for sealed logins. Once a record in here is changed or removed, nothing of
 /// what it held before is left in the data files.
@@ -190,10 +196,11 @@ impl AkashFs {
 
     /// Saves an item, replacing any with the same id. Once this returns, the item
     /// survives a power cut. A metric is refused when a reading or its goal is not a
-    /// finite number, because that could not be read back.
+    /// finite number, because that could not be read back. Anything over
+    /// [`MAX_ITEM_BYTES`] is refused too, so whoever brings in mail shortens it first.
     ///
-    /// Every item is kept whole, however large. For finding it, only its first 100 KB
-    /// of text count, and only the first 200 of its tags and of its people.
+    /// An item is kept whole. For finding it, only its first 100 KB of text count, and
+    /// only the first 200 of its tags and of its people.
     pub fn put(&self, item: Item) -> Result<()> {
         self.put_all(vec![item])
     }

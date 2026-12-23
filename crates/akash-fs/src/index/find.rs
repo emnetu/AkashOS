@@ -233,24 +233,28 @@ impl Entry {
         let mut named = 0;
         // Where the last word was that the request could mean, and which it could be.
         let mut before = (0, Field::Title, 0u16);
-        for (at, (word, field)) in self.said.iter().enumerate() {
-            let alike = reading.of(*word);
+        for (at, said) in self.said.iter().enumerate() {
+            let alike = reading.of(said.word());
             if alike.is_empty() {
                 continue;
             }
+            let field = said.field();
             let mut here = 0u16;
             for (term, likely) in alike {
                 let weight = field.weight(reading.terms[*term].is_name);
                 sure[*term] = sure[*term].max(likely * weight);
                 here |= 1 << term;
             }
-            named += i32::from(*field == Field::Title);
-            if (before.0 + 1, before.1) == (at, *field) {
+            named += i32::from(field == Field::Title);
+            if (before.0 + 1, before.1) == (at, field) {
                 pairs |= here & (before.2 << 1) | before.2 & (here << 1);
             }
-            before = (at, *field, here);
+            before = (at, field, here);
         }
-        let title = self.said.iter().take_while(|(_, f)| *f == Field::Title);
+        let title = self
+            .said
+            .iter()
+            .take_while(|said| said.field() == Field::Title);
         Coverage {
             sure,
             pairs,

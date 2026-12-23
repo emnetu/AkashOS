@@ -8,6 +8,7 @@
 //!   id was replaced with the real item it names.
 
 mod api;
+mod checkpoint;
 mod code;
 mod deed;
 mod history;
@@ -22,6 +23,7 @@ mod view;
 mod web;
 
 pub use api::*;
+pub use checkpoint::*;
 pub use code::*;
 pub use deed::*;
 pub use history::*;
