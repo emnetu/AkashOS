@@ -167,11 +167,13 @@ pub fn is_alone(world: World) -> bool {
     whom::connected(world).is_empty()
 }
 
-/// The way to a first model.
+/// The way to the chosen provider, or to a first model.
 #[component]
-pub fn Connect(class: &'static str) -> impl IntoView {
+pub fn Connect(
+    class: &'static str,
+    #[prop(default = ProviderId::Copilot)] provider: ProviderId,
+) -> impl IntoView {
     let Here { world, .. } = Here::expect();
-    let provider = ProviderId::Copilot;
     view! {
         <button type="button" class=class data-field=WHOLE on:click=move |_| world.run(Deed::Connect { provider })>
             "Connect "
