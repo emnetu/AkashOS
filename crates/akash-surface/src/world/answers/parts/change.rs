@@ -70,6 +70,8 @@ pub struct Picture {
     pub height: f64,
     /// Where the days stand.
     pub base: f64,
+    /// Where their names begin. Lower than the days when some of them lie below zero.
+    pub under: f64,
     /// The stretches with records, if the days stand on zero.
     pub ground: Vec<(f64, f64)>,
     pub form: Form,
@@ -269,13 +271,13 @@ fn marks(picture: &Picture, walk: Walk) -> AnyView {
 }
 
 fn words(picture: &Picture) -> impl IntoView + use<> {
-    let base = picture.base;
+    let under = picture.under;
     // Beside somebody's work a day can be too narrow for its value. It is still read there.
     let longest = picture.named.iter().filter_map(|named| named.value.as_ref());
     let longest = longest.map(|value| value.chars().count()).max();
     let roomy = longest.is_some_and(|letters| (letters * picture.named.len()) as f64 * 7.8 > 372.0);
     let named = picture.named.iter().map(|named| {
-        let place = format!("left:{:.3}%;top:{:.0}px", named.x * 100.0, base + 7.0);
+        let place = format!("left:{:.3}%;top:{:.0}px", named.x * 100.0, under + 7.0);
         let value = named.value.clone();
         view! {
             <span class="at" style=place>
