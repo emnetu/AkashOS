@@ -18,7 +18,7 @@ install -m 644 "$kernel/boot/vmlinuz-$version" "$out/kernel"
 depmod -b "$kernel" "$version"
 # Keep dependency order but leave the other hardware drivers out of the image.
 modprobe -d "$kernel" -S "$version" --show-depends -a \
-    virtio_blk virtio_gpu virtio_net virtio_rng virtio_input evdev button ext4 squashfs \
+    virtio_blk virtio_gpu virtio_net virtio_rng virtio_input evdev button qemu_fw_cfg ext4 squashfs \
     >"$init/modules"
 awk '$1 == "insmod" && !seen[$2]++ && !/crc32c-intel/ {print $2}' "$init/modules" |
     while read -r module; do
@@ -32,8 +32,9 @@ chroot "$root" /usr/bin/gio-querymodules /usr/lib/x86_64-linux-gnu/gio/modules
 ldconfig -r "$root"
 ln -sf busybox "$root/usr/bin/sh"
 ln -sf /run/machine-id "$root/etc/machine-id"
+ln -sf /run/localtime "$root/etc/localtime"
 ln -sf /proc/mounts "$root/etc/mtab"
-install -m 644 "$here"/guest/boot "$here"/guest/stop "$here"/guest/inittab "$root/etc/"
+install -m 644 "$here"/guest/boot "$here"/guest/stop "$here"/guest/inittab "$here"/guest/button "$root/etc/"
 install -m 644 "$here/guest/power" "$root/etc/acpi/events/power"
 cat >"$root/etc/passwd" <<'EOF'
 root:x:0:0::/root:/bin/sh
@@ -56,6 +57,41 @@ install -Dm 644 "$product/etc/ssl/certs/ca-certificates.crt" "$root/etc/ssl/cert
 install -m 755 "$product/akashd" "$root/usr/bin/akashd"
 install -m 755 "$product/usr/bin/copilot" "$root/usr/bin/copilot"
 cp -a "$product/usr/lib/copilot" "$root/usr/lib/"
+
+# Git runs only in the builder. Give Notebook one commit and one working-tree change.
+(
+    mkdir -p "$root/usr/share/akash/Notebook/src"
+    cd "$root/usr/share/akash/Notebook"
+    git init -q --template= -b main
+    printf '%s\n' '[package]' 'name = "notebook"' 'version = "0.1.0"' 'edition = "2024"' >Cargo.toml
+    cat >src/main.rs <<'EOF'
+mod labels;
+
+fn main() {
+    for pages in [1, 12] {
+        println!("{}", labels::pages(pages));
+    }
+}
+EOF
+    cat >src/labels.rs <<'EOF'
+pub fn pages(count: usize) -> String {
+    format!("{count} pages")
+}
+EOF
+    export GIT_AUTHOR_DATE=2026-12-01T12:00:00Z
+    export GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
+    git add Cargo.toml src
+    git -c user.name=Notebook -c user.email=notebook@example.invalid commit -qm 'Show the page count'
+    # Rebuild without the builder's inode numbers and timestamps.
+    rm .git/index
+    git read-tree HEAD
+    cat >src/labels.rs <<'EOF'
+pub fn pages(count: usize) -> String {
+    let unit = if count == 1 { "page" } else { "pages" };
+    format!("{count} {unit}")
+}
+EOF
+)
 
 # Use the guest's own glibc and C++ runtime, not a second loader from the product.
 for file in "$root/usr/bin/copilot" "$root"/usr/lib/copilot/prebuilds/*/*.node; do
