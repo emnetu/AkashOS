@@ -22,6 +22,21 @@ async function ticket() {
   return stdout.trim();
 }
 
+/// A ticket works once, and test files run side by side: another one may have been faster.
+async function enter(page) {
+  for (let left = 8; left > 0; left -= 1) {
+    const answer = page.waitForResponse(response => new URL(response.url()).pathname === "/api/enter");
+    await page.goto(`${origin}/#enter=${await ticket()}`);
+    if ((await answer).ok()) {
+      await page.waitForFunction(() => !location.hash.includes("enter"));
+      page.wrong.length = 0;
+      return;
+    }
+    await page.goto("about:blank");
+  }
+  assert.fail("The service let nobody in");
+}
+
 export async function browser() {
   return chromium.launch({
     executablePath: String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
@@ -42,8 +57,7 @@ export async function open(chrome, { hash = "#next/fixture", search = "", width 
   page.on("console", message => {
     if (message.type() === "error") page.wrong.push(message.text());
   });
-  await page.goto(`${origin}/#enter=${await ticket()}`);
-  await page.waitForFunction(() => !location.hash.includes("enter"));
+  await enter(page);
   const cdp = await context.newCDPSession(page);
   if (before) await before(page, cdp);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpu });
