@@ -124,6 +124,28 @@ impl Memories {
         self.read(&mut book)
     }
 
+    /// Resolve only when the window reads the event. The stream keeps no
+    /// sentence that a correction, undo, expiry or forget could leave behind.
+    pub fn current_receipt(&self, seq: u64) -> Result<Option<Remembered>> {
+        let mut book = self.lock()?;
+        if !book.consent.enabled {
+            return Ok(None);
+        }
+        let Some((id, sealed)) = self.fs.current_memory(seq)? else {
+            return Ok(None);
+        };
+        let memory = book.decode(&id, &sealed)?;
+        if memory
+            .fact
+            .expires_ms
+            .is_some_and(|end| end <= self.kernel.now_ms())
+        {
+            self.erase(&mut book, vec![id])?;
+            return Ok(None);
+        }
+        Ok(Some(receipt((memory, seq))))
+    }
+
     pub(super) fn read(&self, book: &mut Book) -> Result<Vec<Memory>> {
         let now = self.kernel.now_ms();
         let mut out = Vec::new();

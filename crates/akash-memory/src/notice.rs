@@ -14,7 +14,7 @@ impl Memories {
     /// is safe and cannot leave a removed sentence eligible for noticing.
     pub fn undo(&self, seq: u64) -> Result<Option<UndoOutcome>> {
         let person = self.fs.by(Actor::Person);
-        let Some((id, sealed)) = self.fs.memory_to_undo(seq)? else {
+        let Some((id, sealed)) = self.fs.current_memory(seq)? else {
             return Ok(person.undo(seq)?);
         };
         let mut book = self.lock()?;
@@ -157,6 +157,11 @@ mod tests {
         );
         let other = store.notice(typed(new, "river")).unwrap().unwrap();
         let change = store.notice(typed(new, "lake")).unwrap().unwrap();
+        assert!(store.current_receipt(first.undo).unwrap().is_none());
+        assert_eq!(
+            store.current_receipt(change.undo).unwrap().unwrap().message,
+            change.message
+        );
         assert!(first.memory.id == change.memory.id && other.memory.id != change.memory.id);
         let all = store.export().unwrap();
         assert_eq!(all.len(), 2);
@@ -165,6 +170,7 @@ mod tests {
                 .all(|m| m.fact.sentence == new && m.source.guessed())
         );
         store.undo(change.undo).unwrap().unwrap();
+        assert!(store.current_receipt(change.undo).unwrap().is_none());
         assert!(store.export().unwrap().contains(&first.memory));
         assert!(store.notice(typed(new, "lake")).unwrap().is_none());
     }

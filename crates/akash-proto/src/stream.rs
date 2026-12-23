@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    FileEvent, MachineReading, RunCursor, RunUpdates, SessionId, TerminalCursor, TerminalEvent,
-    WatchFile,
+    FileEvent, MachineReading, Remembered, RunCursor, RunUpdates, SessionId, TerminalCursor,
+    TerminalEvent, WatchFile,
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -24,6 +24,9 @@ pub struct StreamRequest {
     /// Opt in to the latest reading and, on the first update, the preceding hour.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub machine: bool,
+    /// New automatic saves only. No replay of the person's list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory: bool,
 }
 
 /// One JSON object per line. Sources advance and end independently.
@@ -47,5 +50,8 @@ pub enum StreamEvent {
     Machine {
         #[serde(flatten)]
         reading: MachineReading,
+    },
+    Memory {
+        receipt: Remembered,
     },
 }

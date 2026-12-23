@@ -242,7 +242,10 @@ impl Area {
         let event = match event {
             StreamEvent::File { event } => event,
             StreamEvent::World => return self.news.update(|news| *news += 1),
-            StreamEvent::Terminal { .. } | StreamEvent::Runs(_) | StreamEvent::Machine { .. } => {
+            StreamEvent::Terminal { .. }
+            | StreamEvent::Runs(_)
+            | StreamEvent::Machine { .. }
+            | StreamEvent::Memory { .. } => {
                 return;
             }
         };

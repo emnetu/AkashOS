@@ -233,9 +233,9 @@ impl AkashFs {
             .collect())
     }
 
-    /// Only the current sealed value about to be undone, never a past version.
-    /// The service serializes this and the undo with other memory changes.
-    pub fn memory_to_undo(&self, seq: u64) -> Result<Option<(MemoryId, Vec<u8>)>> {
+    /// Only if this change still describes the current sealed value. Never
+    /// returns a past version, even if it could be brought back.
+    pub fn current_memory(&self, seq: u64) -> Result<Option<(MemoryId, Vec<u8>)>> {
         let Some(PastChange {
             target: HistoryTarget::Memory { id },
             can_undo: true,

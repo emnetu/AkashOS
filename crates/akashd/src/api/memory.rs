@@ -5,6 +5,7 @@ use std::sync::Arc;
 use akash_memory::{Error, Memories};
 use akash_proto::{
     ConfirmForget, ConfirmGuess, Forget, Memory, MemoryConsent, MemoryId, MemoryQuery, Remember,
+    StreamEvent,
 };
 use axum::{
     Json,
@@ -13,6 +14,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+
+use futures_util::stream::{self, BoxStream, StreamExt};
+use tokio::sync::broadcast::error::RecvError;
 
 use super::{Routes, SMALL, Shared, WHOLE_ITEMS, wait};
 use crate::{
@@ -130,4 +134,31 @@ async fn forget(State(s): Shared, Body(yes): Body<ConfirmForget>) -> Reply<Respo
         Ok(StatusCode::NO_CONTENT)
     })
     .await
+}
+
+pub(super) fn follow(s: Arc<Services>) -> BoxStream<'static, StreamEvent> {
+    let saves = s.memory_saves.subscribe();
+    stream::unfold((s, saves), |(s, mut saves)| async move {
+        loop {
+            let seq = match saves.recv().await {
+                Ok(seq) => seq,
+                Err(RecvError::Lagged(_)) => {
+                    tracing::warn!("window missed memory receipts");
+                    continue;
+                }
+                Err(RecvError::Closed) => return None,
+            };
+            let current = wait(s.clone(), move |s| {
+                let _alone = s.alone();
+                Ok(s.memories.current_receipt(seq)?)
+            })
+            .await;
+            match current {
+                Ok(Some(receipt)) => return Some((StreamEvent::Memory { receipt }, (s, saves))),
+                Ok(None) => continue,
+                Err(_) => tracing::error!("could not read a memory receipt"),
+            }
+        }
+    })
+    .boxed()
 }
