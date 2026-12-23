@@ -1,5 +1,6 @@
 //! The only entry points for live actions. None are agent tools or GETs.
 
+mod checkpoints;
 mod code;
 
 use akash_live::Error;
@@ -19,7 +20,7 @@ use super::{Routes, SMALL, Shared};
 use crate::reply::{Body, Fault, Reply};
 
 pub(super) fn routes(api: Routes) -> Routes {
-    let api = code::routes(api);
+    let api = checkpoints::routes(code::routes(api));
     api.route("/api/live/terminal/open", post(open).layer(SMALL))
         .route("/api/live/terminal/input", post(input).layer(SMALL))
         .route("/api/live/terminal/resize", post(resize).layer(SMALL))
@@ -46,10 +47,12 @@ impl From<Error> for Fault {
             | Error::Query => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
             Error::Terminal | Error::UnconfirmedInput => StatusCode::SERVICE_UNAVAILABLE,
-            Error::Id | Error::Storage | Error::Checkpoint(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Error::Id | Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+            Error::Checkpoint(ref error) => checkpoints::status(error),
             Error::Denied | Error::Private | Error::FolderBlocked => StatusCode::FORBIDDEN,
             Error::Missing | Error::NoUndo => StatusCode::NOT_FOUND,
             Error::Conflict
+            | Error::OpenTerminal
             | Error::Superseded
             | Error::NameTaken
             | Error::NotEmpty
