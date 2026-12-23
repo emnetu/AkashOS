@@ -12,6 +12,7 @@ mod find;
 mod head;
 mod hits;
 mod kept;
+mod last;
 mod lines;
 mod merge;
 mod page;

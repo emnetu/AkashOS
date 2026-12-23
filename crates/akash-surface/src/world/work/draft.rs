@@ -9,6 +9,7 @@ use std::ops::Range;
 use leptos::prelude::*;
 
 use super::{
+    last::Last,
     merge::{Clash, Hunk, Merge, hunks, merge, rebase, waiting},
     state::File,
     text::{How, Line, Moved, Span, Spot, Text, behind, join, same},
@@ -52,6 +53,12 @@ pub struct Draft {
     pub wrote: RwSignal<Option<String>>,
     /// Someone pressed save again before the last one was done.
     pub again: StoredValue<bool>,
+    /// The edits that were counted, and when.
+    pub typed: StoredValue<(u32, i64)>,
+    /// What the last save from here changed.
+    pub last: StoredValue<Option<Last>>,
+    /// Lines that show someone who comes back where they were, until they type again.
+    pub marked: RwSignal<Vec<usize>>,
     /// Changes that aren't drawn yet.
     moves: StoredValue<Vec<Moved>>,
     disk: StoredValue<Disk, LocalStorage>,
@@ -82,6 +89,9 @@ impl Draft {
             saving: RwSignal::new(false),
             wrote: RwSignal::new(None),
             again: StoredValue::new(false),
+            typed: StoredValue::new((0, 0)),
+            last: StoredValue::new(None),
+            marked: RwSignal::new(Vec::new()),
             moves: StoredValue::new(Vec::new()),
             disk: StoredValue::new_local(Disk::default()),
             before: StoredValue::new_local(None),
@@ -150,6 +160,9 @@ impl File {
         self.draft.moves.update_value(|moves| moves.push(moved));
         self.span.set(span);
         self.compare();
+        if self.draft.marked.with_untracked(|lines| !lines.is_empty()) {
+            self.draft.marked.set(Vec::new());
+        }
         let is_over = |note: &Option<Note>| note.as_ref().is_some_and(|note| note.until < now());
         if self.draft.note.with_untracked(is_over) {
             self.draft.note.set(None);
@@ -163,6 +176,24 @@ impl File {
             .moves
             .try_update_value(std::mem::take)
             .unwrap_or_default()
+    }
+
+    /// What was changed here last, saved or not.
+    pub fn last_change(&self) -> Option<Last> {
+        let (_, at_ms) = self.draft.typed.get_value();
+        match self.draft.is_open() {
+            true => self
+                .text
+                .with_value(|text| self.changes(text.lines(), at_ms)),
+            false => self.draft.last.get_value(),
+        }
+    }
+
+    /// What someone typed to arrive at this text, without what others saved meanwhile.
+    pub fn changes(&self, text: &[Line], at_ms: i64) -> Option<Last> {
+        self.draft
+            .disk
+            .with_value(|disk| Last::between(&disk.base, text, at_ms))
     }
 
     // The file on disk.
@@ -259,11 +290,17 @@ impl File {
             };
             // The line someone looks at stays where it is, although lines came or went
             // above it.
+            let follow = |line: usize| moved.map(Spot::new(line, 0)).line;
             self.top.update_value(|top| {
                 if let Some(top) = top {
-                    top.line = moved.map(Spot::new(top.line, 0)).line;
+                    top.line = follow(top.line);
                 }
             });
+            if self.draft.marked.with_untracked(|lines| !lines.is_empty()) {
+                let along =
+                    |lines: &mut Vec<usize>| lines.iter_mut().for_each(|it| *it = follow(*it));
+                self.draft.marked.update(along);
+            }
         }
         self.draft.disk.update_value(|disk| {
             disk.base = rebase(&disk.base, &theirs, &found.clashes);
