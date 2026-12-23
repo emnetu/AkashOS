@@ -288,6 +288,7 @@ impl Area {
             StreamEvent::Terminal { .. }
             | StreamEvent::Runs(_)
             | StreamEvent::Machine { .. }
+            | StreamEvent::Memory { .. }
             | StreamEvent::Checkpoints { .. } => return,
         };
         let Some(place) = self.world.place_of(&event.project_id) else {

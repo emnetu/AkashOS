@@ -13,6 +13,7 @@ use tokio::{sync::oneshot, task::spawn_blocking, time::sleep};
 use crate::{
     Answer, Error,
     copy::{Copy, No, Trouble},
+    given,
     handover::{Finished, Listed, in_its_copy},
     office::{Draft, Office},
     question::used,
@@ -126,7 +127,12 @@ impl Desk {
     /// Goes through the project once and lists what stays out of the copy.
     pub(crate) async fn set_up(&self) -> Result<(), String> {
         self.blocking(|desk| {
-            let kept = desk.office.looks.at(&*desk.project, &desk.stop);
+            let Ok(record) = desk.office.record(&desk.run) else {
+                return;
+            };
+            let named = given::named(record.about.as_ref(), &record.may_change);
+            let looks = &desk.office.looks;
+            let kept = looks.at(&*desk.project, &named, &desk.stop);
             let _alone = desk.office.alone();
             let Some(mut draft) = desk.office.draft_by(&desk.run, &desk.stop) else {
                 return;
@@ -267,8 +273,8 @@ impl Desk {
             }
             .into());
         }
-        let may = &record.may_change;
-        let copy = Copy::open(&*self.project, &self.office.store, &self.run, may)?;
+        let (may, about) = (&record.may_change, record.about.as_ref());
+        let copy = Copy::open(&*self.project, &self.office.store, &self.run, may, about)?;
         let listed = record.listed.is_some();
         let now_ms = self.office.kernel.now_ms();
         call(&copy, name, input, listed, now_ms, &self.stop)

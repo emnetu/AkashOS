@@ -28,6 +28,7 @@ mod focus;
 mod help;
 mod icon;
 mod input;
+mod keys;
 mod layout;
 mod look;
 mod measure;

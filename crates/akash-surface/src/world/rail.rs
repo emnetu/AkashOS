@@ -6,6 +6,7 @@ use leptos::prelude::*;
 use super::{
     areas, ask, deeds, flag, help,
     icon::{Icon, Sign},
+    keys::{self, Keys},
     place::Name,
     state::World,
 };
@@ -40,8 +41,12 @@ pub fn Bottom() -> impl IntoView {
             </div>
             <div class="w-foot-end">
                 <areas::FootRight />
-                <button aria-label="Keys" on:click=move |_| help::open(world)>
-                    <kbd>"?"</kbd>
+                <button
+                    aria-label="Keys"
+                    aria-keyshortcuts=keys::spoken("?")
+                    on:click=move |_| help::open(world)
+                >
+                    <Keys of="?" />
                 </button>
             </div>
         </footer>
@@ -78,7 +83,7 @@ fn Whereabouts() -> impl IntoView {
                     <Sign icon=Icon::All />
                     "Everything"
                     <Show when=move || esc_leads_out.get()>
-                        <kbd>"Esc"</kbd>
+                        <Keys of="Esc" />
                     </Show>
                 </button>
             </Show>
