@@ -379,6 +379,42 @@ async fn a_cold_copilot_login_can_outlast_an_api_check_but_cannot_hang() {
     program.until(|s| s.ended).await;
 }
 
+#[tokio::test]
+async fn an_unfinished_login_explains_what_happened_without_connecting() {
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+    let agent = Agent::new(fs, kernel).unwrap();
+    let id = ProviderId::Copilot;
+    for (expires_ms, failure, reason) in [
+        (1000, Problem::Rejected, Problem::NotApproved),
+        (0, Problem::Timeout, Problem::CodeExpired),
+        (0, Problem::Offline, Problem::Offline),
+    ] {
+        let task = tokio::spawn(async move { Err(failure) });
+        while !task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        *agent.providers.login.lock().await = Some(Pending {
+            state: ProviderState::AwaitingSignIn {
+                url: "https://github.com/login/device".into(),
+                code: None,
+                expires_ms,
+            },
+            task,
+        });
+        let statuses = agent.providers().await;
+        let state = &statuses
+            .iter()
+            .find(|status| status.id == id)
+            .unwrap()
+            .state;
+        assert!(
+            matches!(state, ProviderState::Failed { message } if message == &reason.to_string())
+        );
+        assert_eq!(agent.state(id).await.unwrap(), ProviderState::Disconnected);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_copilot_conversation_is_deleted_however_the_request_ends() {
     for (story, script, problem) in [

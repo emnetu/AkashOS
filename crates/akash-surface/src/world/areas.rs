@@ -130,8 +130,8 @@ pub fn tells(world: World, place: Place) -> bool {
 
 /// What the sheet shows while there is no project: how to begin. Without it, one sentence
 /// says where projects come from.
-pub fn first_start(_world: World) -> Option<AnyView> {
-    None
+pub fn first_start(world: World) -> Option<AnyView> {
+    (!world.sample).then(|| system::connect::first_start(world).into_any())
 }
 
 /// The way to any file, at the right end of a heading: of one project, or of all of them.
