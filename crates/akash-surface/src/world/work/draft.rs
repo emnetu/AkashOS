@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use super::{
     merge::{Clash, Hunk, Merge, hunks, merge, rebase, waiting},
     state::File,
-    text::{How, Line, Moved, Span, Spot, Text, behind, same},
+    text::{How, Line, Moved, Span, Spot, Text, behind, join, same},
 };
 use crate::canvas::cards::format::capital;
 
@@ -94,6 +94,11 @@ impl Draft {
 
     pub fn is_open(&self) -> bool {
         self.standing.get_untracked() != Standing::Saved
+    }
+
+    /// The text that the typing began from.
+    pub fn base(&self) -> String {
+        self.disk.with_value(|disk| join(&disk.base, false))
     }
 
     /// Something new can come while someone types, so it stays long enough to be read. What
