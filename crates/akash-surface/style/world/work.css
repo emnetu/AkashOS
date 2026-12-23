@@ -216,6 +216,12 @@
   font-weight: bold;
 }
 
+/* Everything is selected */
+.w-work-lines[data-all] .w-work-line {
+  color: var(--on-action);
+  background: var(--action) content-box;
+}
+
 /* Long lines go on to the right. */
 
 .w-work-lines:not([data-wrap]) .w-work-block {
