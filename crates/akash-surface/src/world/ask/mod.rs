@@ -460,9 +460,13 @@ pub fn Field() -> impl IntoView {
                     on:paste=move |_| asking.source.set_value(MemoryInput::Pasted)
                     on:drop=move |_| asking.source.set_value(MemoryInput::Pasted)
                     on:input=move |event| {
-                        let kind = event.dyn_ref::<web_sys::InputEvent>().map(|e| e.input_type());
-                        let source = memory::edited(asking.source.get_value(), event.is_trusted(), kind.as_deref());
-                        asking.write(event_target_value(&event), source);
+                        let text = event_target_value(&event);
+                        let input = event.dyn_ref::<web_sys::InputEvent>();
+                        let kind = input.map(|e| e.input_type());
+                        let whole = input.and_then(|e| e.data()).is_some_and(|data| data == text);
+                        let was = asking.source.get_value();
+                        let source = memory::edited(was, event.is_trusted(), kind.as_deref(), whole);
+                        asking.write(text, source);
                     }
                     on:keydown=press
                 />

@@ -82,7 +82,7 @@ async fn reach(request: Result<Request, gloo_net::Error>) -> Result<Response, Re
     }
     let request = web_sys::Request::new_with_request_and_init(&request.into(), &options)
         .map_err(|_| UNPREPARED)?;
-    if path.starts_with("/api/") && path != "/api/enter" {
+    if (path.starts_with("/api/") && path != "/api/enter") || path.starts_with("/media/") {
         request
             .headers()
             .set(WINDOW_HEADER, &entry::proof()?)
@@ -130,6 +130,39 @@ pub async fn post<A: DeserializeOwned>(
 
 pub async fn delete<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {
     read(reach(Request::delete(path).build()).await?).await
+}
+
+/// A picture from the service, for as long as somebody holds it.
+#[derive(Debug, PartialEq)]
+pub struct Picture(String);
+
+impl Picture {
+    pub fn address(&self) -> String {
+        self.0.clone()
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        let _ = web_sys::Url::revoke_object_url(&self.0);
+    }
+}
+
+/// Gets a picture with the window's proof, which an `<img>` can't send by itself.
+pub async fn picture(path: &str) -> Result<Picture, Refused> {
+    let response = reach(Request::get(path).build()).await?;
+    let kind = response.headers().get("content-type").unwrap_or_default();
+    if !kind.starts_with("image/") {
+        return Err(UNREADABLE.into());
+    }
+    let bytes = response.binary().await.map_err(|_| OFFLINE)?;
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes.as_slice()));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(&kind);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+        .map_err(|_| UNREADABLE)?;
+    let address = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| UNREADABLE)?;
+    Ok(Picture(address))
 }
 
 /// A reply without a body says that something is done, or that there is nothing.

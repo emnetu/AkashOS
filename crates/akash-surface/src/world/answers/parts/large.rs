@@ -1,9 +1,11 @@
 //! One picture, as large as there is room for it, with its words below it or beside it.
 
-use leptos::{html, prelude::*};
+use std::sync::Arc;
+
+use leptos::{html, prelude::*, task::spawn_local};
 
 use super::pictures::Shot;
-use crate::world::answers::Drill;
+use crate::{live, world::answers::Drill};
 
 /// The words of all of them share a place, and only those of the one that is shown can be
 /// read. So going from one to the next changes the height of nothing.
@@ -62,6 +64,14 @@ pub fn Large(
 pub fn framed(shot: &Shot, large: bool) -> impl IntoView + use<> {
     let image = NodeRef::<html::Img>::new();
     let (there, lost) = (RwSignal::new(false), RwSignal::new(false));
+    let picture = RwSignal::new(None::<Arc<live::Picture>>);
+    let source = shot.source.clone();
+    spawn_local(async move {
+        match live::picture(&source).await {
+            Ok(got) => drop(picture.try_set(Some(Arc::new(got)))),
+            Err(_) => drop(lost.try_set(true)),
+        }
+    });
     Effect::new(move |_| {
         // The browser may have had it before anybody listened.
         if image
@@ -86,7 +96,7 @@ pub fn framed(shot: &Shot, large: bool) -> impl IntoView + use<> {
         >
             <img
                 node_ref=image
-                src=shot.source.clone()
+                src=move || picture.with(|got| got.as_ref().map(|got| got.address()))
                 alt=alt
                 loading=if large { "eager" } else { "lazy" }
                 decoding="async"
