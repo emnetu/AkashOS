@@ -37,7 +37,7 @@ RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     set -eu; target="$(uname -m)-unknown-linux-musl"; \
     find crates -type f -exec touch {} +; \
     cargo test --locked --target "$target" -p akash-kernel --features pty-worker \
-        --lib --bin akash-pty -- pty:: sandbox::tests; \
+        --lib --bin akash-pty -- pty:: sandbox::tests worker::tests; \
     cargo clean --locked --target "$target" -p akashd; \
     cargo test --locked --target "$target" -p akashd --test service --no-run; \
     install "$(find "target/$target/debug" -type f -name 'service-*' -executable)" /service-test
