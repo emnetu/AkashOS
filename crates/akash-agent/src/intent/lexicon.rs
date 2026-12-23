@@ -272,7 +272,8 @@ const WORDS: &[(Sense, &str)] = &[
     ),
     (
         Sense::Shape(Shape::Bars),
-        "bar histogram day_by_day by_day by_the_day each_day every_day daily nightly every_night",
+        "bar histogram day_by_day by_day by_the_day each_day every_day daily nightly every_night
+         night_by_night by_night each_night week_by_week by_week",
     ),
     (
         Sense::Shape(Shape::Compare),
@@ -370,7 +371,7 @@ const WORDS: &[(Sense, &str)] = &[
          say write ask tell send hear mention want contact forward touch promise happen edit
          matter thought work start stop finish away look_like coming_in
          good nice great big small little long short whole
-         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out together mark flag label whatever whoever whichever sender behind where when who whom whose why
+         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out together mark flag label begin commence occur take_place whatever whoever whichever sender behind where when who whom whose why
          aren isn wasn weren doesn didn don won haven hasn hadn couldn shouldn wouldn",
     ),
 ];
@@ -559,7 +560,8 @@ const ALIKE: &str = "
     rent landlord lease tenancy
     venue hall location
     deck slide presentation keynote slideshow powerpoint ppt
-    spreadsheet sheet excel workbook xlsx csv
+    spreadsheet sheet excel workbook xlsx csv export
+    send post dispatch submit
     talk speech word toast remark say
     opening intro introduction beginning
     idea thought brainstorm concept
@@ -851,6 +853,16 @@ impl Lexicon {
     pub fn plain(&self, words: &[Word]) -> Option<(usize, &'static str)> {
         TOGETHER.iter().find_map(|(said, plain)| {
             let n = said.split(' ').count();
+            // "Sign it off"
+            if let ([first, it, last, ..], Some((a, b))) = (words, said.split_once(' '))
+                && matches!(it.text.as_str(), "it" | "them")
+                && !b.contains(' ')
+                && matches!(b, "off" | "back" | "down" | "aside")
+                && (first.text == a || first.stem == a)
+                && last.text == b
+            {
+                return Some((3, *plain));
+            }
             let run = words.get(..n)?;
             let same = said.split(' ').zip(run).enumerate().all(|(i, (s, word))| {
                 (i == 0 || word.gap == Gap::Space) && (word.text == s || word.stem == s)

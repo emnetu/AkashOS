@@ -1435,7 +1435,7 @@ impl<'a> Reading<'a> {
         // "The email, not the task, about the headcount" is all about the email.
         let goes_on = matches!(
             self.text(right),
-            "about" | "from" | "for" | "of" | "regarding" | "with" | "to"
+            "about" | "from" | "for" | "of" | "regarding" | "with" | "to" | "in" | "as"
         );
         if and.is_none() && goes_on {
             self.close(false);
@@ -1734,6 +1734,17 @@ impl<'a> Reading<'a> {
                 // "List the files" is an order.
                 Sense::Leans(ItemKind::Note)
                     if first && word == "list" && self.text(i + 1) != "of" => {}
+                // "What's on my list for Sunday?"
+                Sense::Leans(ItemKind::Note)
+                    if word == "list"
+                        && self.before(i) == "my"
+                        && i > 1
+                        && self.text(i - 2) == "on" =>
+                {
+                    self.part(Need::Kind(ItemKind::Todo), at, 1.0, 1.0);
+                    self.clause.count = Count::Many;
+                    return;
+                }
                 // "The list behind them", and not only what is on it.
                 Sense::Leans(ItemKind::Note)
                     if word == "list"
@@ -2217,6 +2228,16 @@ impl<'a> Reading<'a> {
                 "the" | "that" | "this" | "a" | "an" | "my" | "our"
             ) || self.words[i].owner
         });
+        // "What's next on my calendar" is one thing, however full it is.
+        let calendar = matches!(
+            last.text.as_str(),
+            "calendar" | "schedule" | "agenda" | "diary"
+        );
+        let next = matches!(
+            self.clause.order,
+            Some(Order::Soonest | Order::First | Order::Newest | Order::Oldest)
+        );
+        let many = many && !(calendar && next);
         // "Which PDF shows the hall" expects one.
         let pointed = pointed || self.before(at.start) == "which";
         // "Photo of the lamp" is one photo. "Kenji email" could be many.

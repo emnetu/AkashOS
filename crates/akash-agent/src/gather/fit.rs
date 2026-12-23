@@ -102,7 +102,7 @@ impl Finder<'_> {
             Need::Kind(kind) if item.kind() == *kind => 1.0,
             // "The message about the pictures" may call them photos.
             Need::Kind(ItemKind::Media) => {
-                let photos = [("photo".to_owned(), 0.95), ("shot".to_owned(), 0.8)];
+                let photos = ["photo", "imag", "pictur", "shot"].map(|w| (w.to_owned(), 0.95));
                 named().max(0.9 * self.world.uses(i, &photos))
             }
             Need::Kind(_) => named(),
@@ -325,6 +325,18 @@ impl Finder<'_> {
             let second = self.pick_as(&wider, intent);
             if matches!(second, Ok((_, None))) {
                 return (second, wider);
+            }
+        }
+        // "The photo proof at the printer" is no photo. The word may only describe it.
+        let kinds: Vec<ItemKind> = clause.kinds().collect();
+        let real = |i: &usize| kinds.contains(&self.item(*i).kind());
+        let real = matches!(&found, Ok((items, _)) if items.first().is_some_and(real));
+        if !real && !kinds.is_empty() && clause.topics().count() > 1 {
+            let plain = clause.described();
+            let second = self.pick_as(&plain, intent);
+            let known = |i: &usize| clause.topics().all(|p| self.explains(p, *i) >= FITS);
+            if matches!(&second, Ok((items, None)) if items.first().is_some_and(known)) {
+                return (second, plain);
             }
         }
         // "How tall is the lamp" is not answered by a call that has to do with lamps.
@@ -735,7 +747,7 @@ impl Finder<'_> {
             fits.retain(given);
         }
         if !named {
-            fits = self.insisting(clause, fits);
+            fits = self.insisting(clause, fits, !intent.yes_no);
         }
         let past = self.past || intent.settled;
         let total = |f: &Fit| {
@@ -942,7 +954,7 @@ impl Finder<'_> {
 
     /// "When do I fly to Tokyo" wants the flight, even if a letter about flying lamps to
     /// Tokyo says it more literally.
-    fn insisting(&self, clause: &Clause, fits: Vec<Fit>) -> Vec<Fit> {
+    fn insisting(&self, clause: &Clause, fits: Vec<Fit>, lists: bool) -> Vec<Fit> {
         let subjects = fits.first().map_or(0, |f| f.each.len());
         let reach: Vec<f32> = (0..subjects)
             .map(|n| fits.iter().map(|f| f.each[n]).fold(0.0, f32::max))
@@ -962,7 +974,7 @@ impl Finder<'_> {
         }
         // What someone needs to do or bring may be on a list in their notes. "What should I
         // pack" is answered by the list, and not by the task to pack.
-        let ought = strongest >= 2.0;
+        let ought = strongest >= 2.0 && lists;
         let listed = |f: &Fit| match &self.item(f.item).body {
             ItemBody::Note(n) => whole(f) && n.text.starts_with("- "),
             _ => false,
@@ -1104,7 +1116,7 @@ impl Finder<'_> {
             _ if single && narrow => items.truncate(1),
             Count::Many if clause.order == Some(Order::Newest) => self.lately(&mut items),
             _ if clause.parts.iter().any(threaded) => self.whole_threads(&mut items),
-            _ if subject => self.whole_albums(&mut items),
+            _ if subject => self.whole_albums(clause, &mut items),
             _ => {}
         }
         items
@@ -1148,7 +1160,7 @@ impl Finder<'_> {
 
     /// When most of an album fits, the album is what was meant, and a stray photo from
     /// another one is not.
-    fn whole_albums(&self, items: &mut Vec<usize>) {
+    fn whole_albums(&self, clause: &Clause, items: &mut Vec<usize>) {
         if items.iter().any(|&i| self.album(i).is_none()) {
             return;
         }
@@ -1161,7 +1173,21 @@ impl Finder<'_> {
                 continue;
             }
             let all = &self.world.albums[album];
-            if 2 * all.iter().filter(|i| found.contains(i)).count() >= all.len() {
+            // "The weekend by the sea" is the album of that weekend, and not the one photo that
+            // is called the sea.
+            let titles = |w: &str| {
+                all.iter()
+                    .any(|&i| self.world.title_says(i, &[w.to_owned()]))
+            };
+            let photos = |w: &str| matches!(w, "photo" | "shot" | "pictur" | "imag" | "album");
+            let named = words::read(album)
+                .into_iter()
+                .filter(|w| !photos(&w.stem))
+                .any(|w| {
+                    let mut echoes = clause.parts.iter().flat_map(|p| &p.echoes);
+                    echoes.any(|(e, sure)| *sure > 0.9 && *e == w.stem) && !titles(&w.stem)
+                });
+            if named || 2 * all.iter().filter(|i| found.contains(i)).count() >= all.len() {
                 whole.extend(all);
             }
         }

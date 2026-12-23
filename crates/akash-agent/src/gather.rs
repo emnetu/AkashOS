@@ -936,7 +936,9 @@ impl Finder<'_> {
             .iter_mut()
             .flat_map(|c| &mut c.parts)
             .collect();
+        // "How much have we taken this month" can only be about money.
         let number = parts.iter().any(|p| tracked(p));
+        let unsaid = intent.asks.contains(&Asks::HowMuch) && !number && intent.counted.is_none();
         for part in &mut parts {
             // What is counted, unless the count is one that is kept.
             let counted = intent.counted.as_ref() == Some(&part.echoes);
@@ -944,6 +946,21 @@ impl Finder<'_> {
                 part.gain = 1.0;
                 part.cost = 1.0;
             }
+        }
+        if unsaid && !moving {
+            let money = Part {
+                need: Need::Topic,
+                said: "money".into(),
+                echoes: self.world.echoes("money"),
+                gain: 1.0,
+                cost: 1.0,
+                ..Part::kind(ItemKind::Metric)
+            };
+            if tracked(&money) {
+                intent.clauses[0].parts.push(money);
+                intent.clauses[0].parts.push(Part::kind(ItemKind::Metric));
+            }
+            return;
         }
         // "Are we doing better than last week?" is about all of them.
         if number || moving {
@@ -1260,7 +1277,7 @@ impl Clause {
     }
 
     /// The same clause with the kinds it names taken as part of a description.
-    fn described(&self) -> Self {
+    pub(super) fn described(&self) -> Self {
         let mut clause = self.clone();
         for part in &mut clause.parts {
             if matches!(part.need, Need::Kind(_)) && !part.said.is_empty() {
