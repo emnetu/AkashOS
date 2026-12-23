@@ -24,6 +24,7 @@ use crate::{
     canvas::cards::format::Clock,
     live,
     world::{
+        areas::Pressed,
         icon::{Icon, Sign},
         state::{Thing, World},
     },
@@ -44,6 +45,8 @@ struct Page {
     list: List,
     field: NodeRef<html::Input>,
     lines: NodeRef<html::Div>,
+    /// Whether typing was the last thing someone did here.
+    typed: StoredValue<bool>,
 }
 
 /// Opens the page beside where someone is. With `bin`, only what is deleted is listed.
@@ -65,7 +68,25 @@ pub fn turn(world: World) {
 
 impl Page {
     fn press(self, event: &KeyboardEvent) {
-        if event.alt_key() || event.meta_key() || event.shift_key() || event.is_composing() {
+        if event.alt_key() || event.is_composing() {
+            return;
+        }
+        // The caret is always in a text here. `Ctrl Z` is for that text only if typing was
+        // the last thing someone did.
+        let key = Pressed {
+            event,
+            writing: self.typed.get_value(),
+            thing: None,
+        };
+        let undo = !key.writing && key.ctrl("z");
+        if undo && !event.repeat() {
+            self.world.undo();
+        }
+        if undo || super::press(self.world, &key) {
+            event.prevent_default();
+            return;
+        }
+        if event.meta_key() || event.shift_key() {
             return;
         }
         let nothing_typed = self.list.wanted.with_untracked(|of| of.words.is_empty());
@@ -147,7 +168,12 @@ pub fn draw(world: World, _thing: Thing) -> AnyView {
         list,
         field: NodeRef::new(),
         lines: NodeRef::new(),
+        typed: StoredValue::new(false),
     };
+    Effect::new(move |_| {
+        saving.follow();
+        page.typed.set_value(false);
+    });
     Effect::new(move |_| {
         list.wanted.track();
         saving.follow();
@@ -188,6 +214,7 @@ pub fn draw(world: World, _thing: Thing) -> AnyView {
                 node_ref=page.field
                 prop:value=move || list.wanted.with(|of| of.words.clone())
                 on:input=move |event| {
+                    page.typed.set_value(true);
                     list.wanted.update(|of| of.words = event_target_value(&event));
                 }
             />

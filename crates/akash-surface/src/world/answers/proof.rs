@@ -31,7 +31,7 @@ fn pieces(title: &str, evidence: &Evidence) -> Vec<(String, Option<Way>)> {
         let words = typeset(words);
         let from = title.find(&words)?;
         let record = evidence.records.iter().find(|record| record.id == *id)?;
-        let way = Way::there(record.opens.clone()?);
+        let way = Way::there(record.opens.as_ref()?)?;
         Some((from, from + words.len(), way))
     };
     let mentions = evidence.mentions.iter();

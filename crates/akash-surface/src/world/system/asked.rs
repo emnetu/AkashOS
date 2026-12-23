@@ -553,6 +553,9 @@ mod tests {
             [show(Name::TextSize), show(Name::CodeSize)]
         );
         assert_eq!(shown("claude"), [show(Name::Provider)]);
+        assert_eq!(shown("long lines"), [show(Name::WrapLines)]);
+        // Light and dark are the only colours there are.
+        assert_eq!(shown("change the colours"), [show(Name::Appearance)]);
         assert_eq!(shown("text size 40"), [show(Name::TextSize)]);
         assert_eq!(
             shown("How do I change the text size?"),
