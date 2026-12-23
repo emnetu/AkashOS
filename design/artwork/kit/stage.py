@@ -205,6 +205,48 @@ def copies(name, source, places):
     return out
 
 
+def scatter(name, sources, places, seed=1):
+    """Thousands of light copies, each of a mesh picked from `sources`.
+
+    `places` has a row per copy: x, y, z, three angles and a size. The sources
+    themselves disappear from the scene.
+    """
+    places = np.asarray(places, np.float32)
+    data = bpy.data.meshes.new(name)
+    data.vertices.add(len(places))
+    data.vertices.foreach_set("co", places[:, :3].ravel())
+    data.attributes.new("turn", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", places[:, 3:6].ravel())
+    data.attributes.new("size", "FLOAT", "POINT").data.foreach_set("value", places[:, 6])
+    pick = np.random.default_rng(seed).integers(0, len(sources), len(places)).astype(np.int32)
+    data.attributes.new("pick", "INT", "POINT").data.foreach_set("value", pick)
+    kept = bpy.data.collections.new(f"{name} sources")
+    for source in sources:
+        for home in list(source.users_collection):
+            home.objects.unlink(source)
+        kept.objects.link(source)
+
+    tree = bpy.data.node_groups.new(name, "GeometryNodeTree")
+    for way in ("INPUT", "OUTPUT"):
+        tree.interface.new_socket("Geometry", in_out=way, socket_type="NodeSocketGeometry")
+    start, end = tree.nodes.new("NodeGroupInput"), tree.nodes.new("NodeGroupOutput")
+    choice = tree.nodes.new("GeometryNodeCollectionInfo")
+    choice.inputs["Collection"].default_value = kept
+    choice.inputs["Separate Children"].default_value = choice.inputs["Reset Children"].default_value = True
+    put = tree.nodes.new("GeometryNodeInstanceOnPoints")
+    put.inputs["Pick Instance"].default_value = True
+    tree.links.new(start.outputs[0], put.inputs["Points"])
+    tree.links.new(choice.outputs[0], put.inputs["Instance"])
+    for key, kind, socket in (("pick", "INT", "Instance Index"), ("turn", "FLOAT_VECTOR", "Rotation"), ("size", "FLOAT", "Scale")):
+        read = tree.nodes.new("GeometryNodeInputNamedAttribute")
+        read.data_type = kind
+        read.inputs["Name"].default_value = key
+        tree.links.new(next(s for s in read.outputs if s.enabled), put.inputs[socket])
+    tree.links.new(put.outputs[0], end.inputs[0])
+    thing = link(bpy.data.objects.new(name, data))
+    thing.modifiers.new("Scatter", "NODES").node_group = tree
+    return thing
+
+
 class moved:
     """Everything made inside the block is moved together: `with moved(turn=30): ...`"""
 
@@ -394,6 +436,17 @@ def sun(name, towards, strength, colour=(1, 1, 1), softness=0.53):
     thing = link(bpy.data.objects.new(name, data))
     thing.rotation_euler = Vector(towards).to_track_quat("-Z", "Y").to_euler()
     return thing
+
+
+def reach(light, things, spare=False):
+    """Lets a light fall only on `things`, or on everything but them."""
+    kept = bpy.data.collections.new(f"{light.name} reach")
+    for thing in things:
+        kept.objects.link(thing)
+    light.light_linking.receiver_collection = kept
+    if spare:
+        for held in kept.collection_objects:
+            held.light_linking.link_state = "EXCLUDE"
 
 
 def world(colour=(0, 0, 0), strength=1.0):

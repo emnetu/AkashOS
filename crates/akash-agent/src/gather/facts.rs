@@ -1,9 +1,9 @@
 //! Quantities people write down in passing: "80 people standing in the main hall",
 //! "about 40 hours", "would cost $1,870".
 
-use akash_proto::{Item, ItemBody};
+use akash_proto::{Item, ItemBody, Unit};
 
-use crate::intent::words::{Gap, Word, read};
+use crate::intent::words::{Gap, Word, read, stem};
 
 /// What kind of quantity a question is after.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +67,81 @@ pub(crate) fn split(text: &str) -> Vec<&str> {
     found
 }
 
+/// What some things are given in, by the stems of the words that ask for it.
+const UNITS: &[(&str, &str)] = &[
+    (
+        "weigh weight heavi heavy",
+        "kg kilo kilogram gram g lb pound tonne",
+    ),
+    (
+        "power electricity electric energi energy wattage watt consum consumption",
+        "watt w kw kwh",
+    ),
+    (
+        "tall height wide width high deep depth dimension thick",
+        "cm mm metre meter m centimetre centimeter inch",
+    ),
+    ("warm hot temperature degree cold", "degree celsius"),
+    ("bright brightness lumen", "lumen lux"),
+];
+
+/// Words for an amount of money, by stem. They say what is asked, not what about.
+const AMOUNTS: &str = "price pric cost charg charge pay paid fee worth spend spent money sum
+    left remain leftover";
+
+/// Whether a word only names the quantity that is asked for: "cost", "weigh".
+pub(crate) fn names_a_quantity(word: &str) -> bool {
+    let stem = stem(word);
+    let among = |list: &str| list.split_whitespace().any(|w| w == stem || w == word);
+    among(AMOUNTS) || UNITS.iter().any(|(asked, _)| among(asked))
+}
+
+/// What a number is given in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Given {
+    Money,
+    Share,
+    Time,
+    Score,
+}
+
+impl Given {
+    /// "How much money" is answered in money, "what percentage" with a share.
+    pub fn asked(word: &str) -> Option<Self> {
+        Some(match stem(word).as_str() {
+            "money" | "cash" | "incom" | "earn" | "dollar" | "buck" | "turnover" | "taking"
+            | "revenu" | "worth" | "valu" => Self::Money,
+            "percent" | "percentag" | "proportion" | "fraction" | "shar" => Self::Share,
+            "hour" | "minut" => Self::Time,
+            "star" | "scor" | "rating" => Self::Score,
+            _ => return None,
+        })
+    }
+
+    pub fn fits(self, unit: &Unit) -> bool {
+        match unit {
+            Unit::Currency { .. } => self == Self::Money,
+            Unit::Percent => self == Self::Share,
+            Unit::Hours | Unit::Minutes => self == Self::Time,
+            Unit::Rating { .. } => self == Self::Score,
+            _ => false,
+        }
+    }
+}
+
+/// Whether something is called a price, so that a plain number in it is one.
+fn priced(item: &Item) -> bool {
+    let labels = std::iter::once(&item.title).chain(&item.tags);
+    labels
+        .flat_map(|label| read(label))
+        .any(|w| matches!(w.stem.as_str(), "price" | "pric"))
+}
+
+/// A file's extent, in its own words.
+fn extent(word: &str) -> bool {
+    matches!(word, "page" | "slid" | "slide")
+}
+
 fn numeric(word: &Word) -> bool {
     const NUMBERS: &str = "one two three four five six seven eight nine ten eleven twelve fifteen
         twenty thirty forty fifty sixty seventy eighty ninety hundred thousand half both";
@@ -75,25 +150,85 @@ fn numeric(word: &Word) -> bool {
 }
 
 impl Quantity {
-    /// How surely an item gives such a quantity.
-    pub fn given_by(&self, item: &Item) -> f32 {
+    /// What the answer to "how heavy" or "how much power" would be given in.
+    pub fn measured(word: &str) -> Option<Self> {
+        let stem = stem(word);
+        let asked = |list: &str| list.split_whitespace().any(|w| w == stem || w == word);
+        let (_, units) = UNITS.iter().find(|(words, _)| asked(words))?;
+        let units = units.split_whitespace().map(|unit| (self::stem(unit), 1.0));
+        Some(Self::Of(units.collect()))
+    }
+
+    /// How surely an item gives such a quantity. A length of time has to be said of the
+    /// subject itself, going by `says`, and so does a price in the middle of a letter.
+    pub fn given_by(&self, item: &Item, says: &dyn Fn(&str) -> bool) -> f32 {
         match (self, &item.body) {
             (Self::Time, ItemBody::Event(_)) => 0.6,
-            _ => self.in_item(item).map_or(0.0, |(worth, _)| worth),
+            // How long something written is, in pages or words.
+            (Self::Time, ItemBody::File(f)) if f.pages.is_some() => 0.3,
+            (Self::Of(named), ItemBody::File(f))
+                if f.pages.is_some() && named.iter().any(|(w, _)| extent(w)) =>
+            {
+                0.6
+            }
+            (Self::Time, ItemBody::Note(_)) => 0.2,
+            (Self::Of(named), ItemBody::Note(_))
+                if named.iter().any(|(w, s)| *s > 0.9 && w == "word") =>
+            {
+                0.6
+            }
+            _ => {
+                let all = self.statements(item).into_iter();
+                let about = all.filter(|(worth, line)| match self {
+                    Self::Of(_) => true,
+                    Self::Money => *worth > 0.5 || says(line),
+                    Self::Time => says(line),
+                });
+                let best = about.map(|(worth, _)| worth).fold(0.0, f32::max);
+                if best > 0.0 && *self == Self::Money && priced(item) {
+                    1.0
+                } else {
+                    best
+                }
+            }
         }
     }
 
-    /// The first sentence of an item that gives such a quantity, and how much of the point
-    /// of the item that is.
-    pub fn in_item<'a>(&self, item: &'a Item) -> Option<(f32, &'a str)> {
-        let worth = [0.6, 0.35];
-        passages(item)
-            .into_iter()
-            .zip(worth)
-            .find_map(|(text, worth)| {
-                let mut all = text.split('\n').flat_map(split);
-                Some((worth, all.find(|sentence| self.in_sentence(sentence))?))
+    /// What an item says that gives such a quantity, and how much of the point of the item
+    /// that is. Its title says things too: "Write to the 34 people".
+    pub fn statements<'a>(&self, item: &'a Item) -> Vec<(f32, &'a str)> {
+        let bare = *self == Self::Money && priced(item);
+        let title = std::iter::once((0.6, item.title.as_str()));
+        let texts = passages(item).into_iter().zip([0.6, 0.35]);
+        // Lines in a note belong together. The gist of a letter is made of sentences.
+        let note = matches!(item.body, ItemBody::Note(_));
+        let lines = texts.flat_map(move |(text, worth)| {
+            let lines = text.split('\n').flat_map(move |line| {
+                // "- To make one: 97", "1. guest list is 96 yes"
+                let line = line.trim().trim_start_matches("- ");
+                let line = match line.split_once(". ") {
+                    Some((n, rest)) if n.len() < 3 && n.parse::<u8>().is_ok() => rest,
+                    _ => line,
+                };
+                if note && line.chars().count() <= 90 {
+                    vec![line]
+                } else {
+                    split(line)
+                }
+            });
+            lines.map(move |line| (worth, line))
+        });
+        title
+            .chain(lines)
+            .filter(|(_, line)| !line.ends_with('?'))
+            .filter(|(_, line)| {
+                self.in_sentence(line)
+                    || bare
+                        && read(line)
+                            .iter()
+                            .any(|w| w.text.starts_with(|c: char| c.is_ascii_digit()))
             })
+            .collect()
     }
 
     fn in_sentence(&self, sentence: &str) -> bool {
@@ -113,13 +248,16 @@ impl Quantity {
                 w.gap == Gap::Space
                     && match self {
                         Self::Of(named) => {
-                            named.iter().any(|(n, sure)| *sure > 0.7 && *n == w.stem)
+                            named.iter().any(|(n, sure)| *sure > 0.5 && *n == w.stem)
                         }
                         _ => UNITS.split_whitespace().any(|unit| unit == w.text),
                     }
             })
         };
-        (0..words.len()).any(|i| numeric(&words[i]) && close(i))
+        // "One of us said" counts nothing.
+        let one =
+            |i: usize| words[i].text == "one" && words.get(i + 1).is_some_and(|w| w.text == "of");
+        (0..words.len()).any(|i| numeric(&words[i]) && !one(i) && close(i))
     }
 }
 

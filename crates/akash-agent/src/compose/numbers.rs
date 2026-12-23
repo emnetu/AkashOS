@@ -11,7 +11,7 @@ use super::{
 use crate::{
     gather::{Answer, Group},
     intent::{
-        Asks, Clause, Order, Shape, When,
+        Asks, Clause, Order, Part, Shape, When,
         words::{self, stem},
     },
 };
@@ -98,7 +98,7 @@ impl Answer {
             && metric.rollup == Rollup::Sum;
         let days = if sought || everything {
             known
-        } else if metric.goal.is_some() && self.intent.shape.is_none() {
+        } else if metric.goal.is_some() && self.shape(&group.clause).is_none() {
             known.min(7)
         } else {
             known.min(30)
@@ -145,7 +145,11 @@ impl Answer {
         let dates = self.day.dates(1 - i64::from(n) - ago, -ago);
         match days.when.map(|w| w.said.as_str()) {
             Some(said) if said.starts_with("since") => said.into(),
+            // "In December"
+            Some(said) if ago == 0 && said.starts_with("in ") => said.into(),
             _ if ago == 0 => format!("in the last {n} days"),
+            // The dates would need their years as well.
+            Some(said) if said.ends_with("year") => said.into(),
             Some(said) if said.starts_with("last") => format!("{said}, {dates}"),
             _ => format!("from {dates}"),
         }
@@ -210,7 +214,10 @@ impl Answer {
             let over = self.over(item, days, Some(&whole));
             (whole, over)
         };
-        let each = Written::full(reading.value / reading.recorded as f64, &metric.unit);
+        let mean = reading.value / reading.recorded as f64;
+        // Nobody sells 27.7 lamps.
+        let whole = metric.unit == Unit::Count && mean >= 10.0;
+        let each = Written::full(if whole { mean.round() } else { mean }, &metric.unit);
         let figure = self.figure(item, metric, &each.to_string());
         Some(format!("About {figure} a {} {over}", self.beat(item)))
     }
@@ -283,6 +290,16 @@ impl Answer {
         let story = metric.story.clone().or_else(|| self.stands_out(&reading));
         let sentence = moved.as_ref().map(|m| m.sentence(""));
         let next = sentence.clone().or_else(|| story.clone());
+        // "How many trial lamps are out there" is in the story, not in the figure.
+        let counts = |p: &Part| {
+            let at = self.world.find(&item.id);
+            at.is_some_and(|at| self.world.counts(at, &p.echoes))
+        };
+        if !clause.topics().any(counts)
+            && let Some(quantity) = self.quantity_in(clause, item)
+        {
+            return Said::new(quantity, measure);
+        }
         if let Some((above, limit)) = self.intent.bound {
             return Said::new(self.passed(item, metric, days, above, limit), measure);
         }
@@ -303,7 +320,8 @@ impl Answer {
         {
             return Said::new(story.clone(), measure);
         }
-        let comparing = clause.asks(Asks::Trend) || self.intent.shape == Some(Shape::Compare);
+        let comparing =
+            clause.asks(Asks::Trend) || self.shape(&group.clause) == Some(Shape::Compare);
         if comparing {
             match (&moved, &reading.change) {
                 (Some(moved), Ok(change)) => {
@@ -523,6 +541,15 @@ impl Answer {
                 Some((self.noun(item), self.moved(item, metric, r, days)?))
             })
             .collect();
+        // Among others, a night is a day.
+        let moves: Vec<(String, Moved)> = moves
+            .into_iter()
+            .map(|(noun, m)| {
+                let cover = m.cover.map(|c| c.replace("nights", "days"));
+                let before = m.before.replace("the night", "the day");
+                (noun, Moved { cover, before, ..m })
+            })
+            .collect();
         let like = moves
             .iter()
             .find(|(_, m)| m.size.is_some())
@@ -537,7 +564,7 @@ impl Answer {
             .collect();
         let same = capital(&list(&same));
         let frame = like.frame();
-        if self.intent.shape == Some(Shape::Compare) {
+        if self.shape(&group.clause) == Some(Shape::Compare) {
             Said::new(format!("{same}. {frame}"), format!("{values} {over}")).headed(same, frame)
         } else {
             let moves = format!("{same}. {frame}");

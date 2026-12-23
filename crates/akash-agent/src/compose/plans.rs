@@ -9,16 +9,18 @@ use super::{
 };
 use crate::{
     gather::{Answer, Finder, Group},
-    intent::{Asks, Clause, Need, words},
+    intent::{Asks, Clause, Need, Part, words},
 };
 
 impl Answer {
+    /// Its time has passed, if only by a minute.
     pub(super) fn late(&self, t: &Todo) -> bool {
-        !t.done && t.due_ms.is_some_and(|ms| self.day.distance(ms) < 0)
+        !t.done && t.due_ms.is_some_and(|ms| ms < self.day.now)
     }
 
+    /// Still to be done before the day is over.
     pub(super) fn today(&self, t: &Todo) -> bool {
-        !t.done && t.due_ms.is_some_and(|ms| self.day.distance(ms) == 0)
+        !t.done && !self.late(t) && t.due_ms.is_some_and(|ms| self.day.distance(ms) == 0)
     }
 
     /// "“Pay Ines's invoice” is 4 days late", "Call Dad by 19:30 today"
@@ -33,6 +35,7 @@ impl Answer {
         match self.day.distance(ms) {
             -1 => format!("{title} was due yesterday"),
             n if n < 0 => format!("{title} is {} days late", -n),
+            0 if self.late(t) => format!("{title} was due today at {}", self.day.time(ms)),
             // Tasks are written as something to do, so they read as one.
             0 => format!("{} by {} today", unstopped(&item.title), self.day.time(ms)),
             n => format!("{title} is due {}", self.day.name(n)),
@@ -57,13 +60,23 @@ impl Answer {
             // "Is Ines paid?" and "did I call Dad?" ask about this very task.
             let asked = self.intent.yes_no && clause.topics().next().is_some();
             let detail = lead.detail.clone();
+            if let Some(quantity) = self.quantity_in(clause, item) {
+                // What else the note says about it comes before when it is due.
+                let rest = detail
+                    .as_deref()
+                    .and_then(|d| d.strip_prefix(quantity.as_str()));
+                let rest = rest.map(str::trim).filter(|r| !r.is_empty());
+                return Said::new(quantity, rest.map_or(state, str::to_owned));
+            }
             return match (self.intent.yes_no, asked, lead.done) {
                 (true, _, true) => {
                     let done = format!("Yes, done {}", self.day_of(item.updated_ms));
                     Said::new(done, detail.unwrap_or_else(|| quoted(&item.title)))
                 }
-                (true, true, false) => Said::new(format!("Not yet: {state}"), detail),
-                (true, false, false) => Said::new(format!("Yes: {state}"), detail),
+                (true, true, false) if !self.any_at_all() => {
+                    Said::new(format!("Not yet: {state}"), detail)
+                }
+                (true, _, false) => Said::new(format!("Yes: {state}"), detail),
                 _ => Said::new(state, detail),
             };
         }
@@ -155,9 +168,21 @@ impl Answer {
             return self.event(&group.clause, item, lead);
         }
         let next = events.iter().find(|(_, e)| e.end_ms > self.day.now);
-        let next = next.map(|(item, e)| (unstopped(&item.title), self.starts(e)));
+        let next = next.map(|(item, e)| {
+            let starts = if e.start_ms <= self.day.now {
+                format!("on now, until {}", self.day.time(e.end_ms))
+            } else {
+                self.starts(e)
+            };
+            (titled(item), starts)
+        });
         let Some((title, starts)) = next else {
-            return Said::new(total, hours);
+            let over = if events.len() == 2 {
+                "both over"
+            } else {
+                "all over"
+            };
+            return Said::new(format!("{total}, {over}"), hours);
         };
         if group.clause.asks(Asks::HowMany) {
             return Said::new(total, format!("Next is {title}, {starts}"));
@@ -175,7 +200,7 @@ impl Answer {
     }
 
     fn event(&self, clause: &Clause, item: &Item, e: &Event) -> Said {
-        let title = unstopped(&item.title);
+        let title = &titled(item);
         let past = e.end_ms <= self.day.now;
         let is = if past { "was" } else { "is" };
         let starts = self.starts(e);
@@ -184,6 +209,12 @@ impl Answer {
             format!("{starts}, {}", away(days))
         } else {
             starts.clone()
+        };
+        let running = e.start_ms <= self.day.now && !past;
+        let time = if running {
+            format!("on now, until {}", self.day.time(e.end_ms))
+        } else {
+            time
         };
         let when = format!("{title} {is} {time}");
         // Once it has been named, "it" will do.
@@ -211,11 +242,21 @@ impl Answer {
         }
         if clause.asks(Asks::Where) {
             return match place {
+                // "Moth launch at Kura Hall is at Kura Hall" says it twice.
+                Some(place) if title.contains(place.split(',').next().unwrap_or(place)) => {
+                    Said::new(format!("At {place}"), when).headed(place, framed)
+                }
                 Some(place) => {
                     Said::new(format!("{title} {is} at {place}"), then).headed(place, framed)
                 }
                 None => Said::new(format!("No place is noted for {title}"), then),
             };
+        }
+        // "Who's got the window seat" is written down, and not a list of who is coming.
+        if clause.asks(Asks::Who)
+            && let Some(fact) = self.fact(clause, item)
+        {
+            return Said::new(fact, when);
         }
         if clause.asks(Asks::Who) {
             let names: Vec<String> = e.people.iter().map(|p| self.called(&p.name)).collect();
@@ -239,9 +280,7 @@ impl Answer {
         let [detail, at] = facts;
         if timed {
             let time = capital(time.trim_start_matches("on "));
-            return Said::new(when, detail)
-                .then(at)
-                .headed(time, title.to_owned());
+            return Said::new(when, detail).then(at).headed(time, title.clone());
         }
         let point = if self.intent.yes_no {
             format!("Yes: {when}")
@@ -263,17 +302,73 @@ impl Answer {
         })
     }
 
-    /// A sentence of an item that gives the quantity asked for.
+    /// What an item says that gives the quantity asked for: of several amounts, the one that
+    /// uses the most of what was asked.
     pub(super) fn quantity_in(&self, clause: &Clause, item: &Item) -> Option<String> {
         let finder = Finder::new(&self.world, self.day, false);
         let quantity = finder.quantity(clause, &self.intent)?;
-        quantity
-            .in_item(item)
-            .map(|(_, sentence)| stopped(sentence))
+        let asked: Vec<&Part> = clause
+            .parts
+            .iter()
+            .filter(|p| p.need == Need::Topic && !p.not && p.said != "one")
+            .collect();
+        let uses = |line: &str| -> f32 {
+            let words = words::read(line);
+            let sure = |p: &&Part| {
+                let says = |(e, _): &&(String, f32)| words.iter().any(|w| w.stem == *e);
+                let sure = p.echoes.iter().find(says).map_or(0.0, |(_, sure)| *sure);
+                sure * p.gain.max(0.1)
+            };
+            asked.iter().map(sure).sum()
+        };
+        let at = self.world.find(&item.id)?;
+        if finder.gives(clause, &quantity, at) == 0.0 {
+            return None;
+        }
+        // A task or an event is called by its title anyway.
+        let titled = matches!(item.body, ItemBody::Todo(_) | ItemBody::Event(_));
+        let mut best: Option<(f32, &str)> = None;
+        for (worth, line) in quantity.statements(item) {
+            // The gist says it better than the letter.
+            let score = 2.0 * worth + uses(line);
+            let skip = titled && line == item.title;
+            if !skip && best.is_none_or(|(most, _)| score > most + 0.01) {
+                best = Some((score, line));
+            }
+        }
+        let (_, line) = best?;
+        // What somebody wrote stays in their own words.
+        let theirs = matches!(&item.body, ItemBody::Email(m) if !m.gist.contains(line) && line != item.title);
+        Some(if theirs {
+            quoted(unstopped(line))
+        } else {
+            stopped(line)
+        })
     }
 }
 
-fn gives_a_time(text: &str) -> bool {
+/// "Dentist", but "“Read the talk to Noor”": a title that is something to do needs quotes to
+/// be the subject of a sentence.
+pub(super) fn titled(item: &Item) -> String {
+    const DOING: &[&str] = &[
+        "read", "pick", "drop", "take", "get", "bring", "meet", "see", "send", "write", "buy",
+        "pay", "collect", "fix", "make", "finish", "prepare", "print", "pack", "choose", "go",
+        "watch",
+    ];
+    let title = unstopped(&item.title);
+    let first = title
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    if DOING.contains(&first.as_str()) {
+        quoted(title)
+    } else {
+        title.to_owned()
+    }
+}
+
+pub(super) fn gives_a_time(text: &str) -> bool {
     text.split_whitespace().any(|word| {
         let mut parts = word.trim_end_matches(['.', ',']).split(':');
         let digits = |p: Option<&str>| p.is_some_and(|p| p.len() == 2 && p.parse::<u8>().is_ok());

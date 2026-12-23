@@ -146,7 +146,8 @@ fn push(token: &str, words: &mut Vec<Word>) {
                     return add(&[head, "not"]);
                 }
                 match token.strip_suffix('s') {
-                    Some(head) if ASKING.contains(&head) => (head, "s"),
+                    // "Its" is a word of its own.
+                    Some(head) if ASKING.contains(&head) && head != "it" => (head, "s"),
                     _ => return add(&[token]),
                 }
             }
@@ -200,6 +201,7 @@ const IRREGULAR: &[(&str, &str)] = &[
     ("held", "hold"),
     ("fell", "fall"),
     ("rose", "rise"),
+    ("risen", "rise"),
     ("grew", "grow"),
     ("grown", "grow"),
     ("broke", "break"),
@@ -221,6 +223,9 @@ const IRREGULAR: &[(&str, &str)] = &[
     ("rating", "rating"),
     ("ratings", "rating"),
     ("people", "person"),
+    // Not a plan.
+    ("plane", "airplane"),
+    ("planes", "airplane"),
     ("children", "child"),
 ];
 
@@ -347,9 +352,10 @@ pub(crate) fn slip(typed: &str, word: &str) -> Option<usize> {
         letters.retain(|c| !"aeiou".contains(*c));
         (all - letters.len(), letters)
     };
-    if typed.len() > 3 && typed.len() < word.len() {
+    if typed.len() > 2 && typed.len() < word.len() {
         let ((few, a), (many, b)) = (bones(typed), bones(word));
-        if a == b && a.len() > 2 && few < 2 && few < many {
+        let brief = typed.len() > 3 || few == 0;
+        if a == b && a.len() > 2 && brief && few < 2 && few < many {
             return Some(1);
         }
     }

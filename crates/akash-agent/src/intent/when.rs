@@ -195,7 +195,7 @@ impl When {
 
     /// "Before the launch", for something `n` days away.
     pub fn beside(word: &str, n: i64, name: &str) -> Self {
-        let said = format!("{word} {name}");
+        let said = format!("{word} “{name}”");
         let (back, ahead) = match word {
             "before" => ((-EVER, n - 1), (0.min(n - 1), n - 1)),
             // Something written after a visit may well be from the same evening.
@@ -222,6 +222,11 @@ impl When {
             Some("last week") => 7,
             Some("last month") => 30,
             Some("yesterday") => 1,
+            // "Versus a month ago"
+            _ if self.said.ends_with(" days ago") => {
+                let n = self.said.split(' ').next()?.parse().ok()?;
+                return Some(Self::last(n));
+            }
             _ if ago > 0 => round,
             _ => return None,
         };
@@ -413,7 +418,10 @@ impl Reader<'_> {
 
     fn phrase(&self, i: usize) -> Option<(usize, When)> {
         let point = |i| self.point(i);
-        let named = |word: &str, p: &When| format!("{word} {}", p.said.trim_start_matches("on "));
+        let named = |word: &str, p: &When| {
+            let said = p.said.trim_start_matches("on ").trim_start_matches("in ");
+            format!("{word} {said}")
+        };
         match self.at(i) {
             "between" | "from" => {
                 let (j, a) = point(i + 1)?;
@@ -490,6 +498,12 @@ impl Reader<'_> {
             "on" if weekday(self.at(i + 1)).is_none()
                 && self.date(i + 1).is_none()
                 && self.at(i + 1) != "the" =>
+            {
+                None
+            }
+            // "Have to be at tomorrow" is not "at tomorrow".
+            "at" if clock(self.at(i + 1)).is_none()
+                && !matches!(self.at(i + 1), "the" | "noon" | "midday" | "night") =>
             {
                 None
             }
@@ -677,7 +691,9 @@ impl Reader<'_> {
         if next == "weekend" {
             return Some((i + 2, self.weekend(step)));
         }
-        if word == "past" {
+        // "Last month" is on the calendar. "The last month" is the thirty days up to now.
+        let article = i > 0 && self.at(i - 1) == "the";
+        if word == "past" || word == "last" && article && unit(next).is_some_and(|n| n > 1) {
             return Some((i + 2, When::last(unit(next)?)));
         }
         Some((i + 2, self.period(step, next)?))
@@ -723,7 +739,7 @@ impl Reader<'_> {
         let said = match step {
             1 => "next weekend",
             -1 => "last weekend",
-            _ => "this weekend",
+            _ => "over the weekend",
         };
         let span = if step < 0 { back } else { ahead };
         When::new(

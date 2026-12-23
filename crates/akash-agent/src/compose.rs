@@ -9,8 +9,8 @@ use akash_proto::{
 };
 
 use crate::{
-    gather::{Answer, Finder, Gap, Group},
-    intent::{Asks, Clause, Count, Scope, Shape, State},
+    gather::{Answer, Finder, Gap, Group, facts::Given},
+    intent::{Asks, Clause, Count, Part, Scope, Shape, State},
 };
 
 mod glance;
@@ -68,7 +68,8 @@ impl Answer {
             || clause.states().next().is_some()
             || clause.when().is_some()
             || self.intent.pressing
-            || self.intent.missed;
+            || self.intent.missed
+            || self.gap == Some(Gap::Unknown);
         if !understood || matches!(self.gap, Some(Gap::Unmatched(_) | Gap::Cannot(_))) {
             return None;
         }
@@ -220,23 +221,27 @@ impl Answer {
             Asks::Average,
             Asks::Goal,
         ];
+        let shape = self.shape(&group.clause);
         let along = days >= 14
             && group.clause.when().is_some_and(|w| w.rolling)
             && !sums.iter().any(|a| group.clause.asks(*a));
+        // "The percentage of visitors who order" is a figure, whatever the days.
+        let share = |p: &Part| Given::asked(&p.said) == Some(Given::Share);
+        let along = along && !group.clause.parts.iter().any(share);
         // Two numbers in one question are held against each other.
         let together = items.len() > 1 && self.apart(&group.clause);
         // One day is a figure, not a line.
         let moving = days > 1
             && (along
                 || together
-                || self.intent.shape.is_some()
+                || shape.is_some()
                 || group.clause.asks(Asks::Trend)
                 || group.clause.asks(Asks::Why)
                 || self.extreme(group).is_some()
                 || self.intent.scope == Scope::Item);
         match (moving, items.len()) {
             (true, 1) => {
-                let bars = self.intent.shape == Some(Shape::Bars) || days <= 14;
+                let bars = shape == Some(Shape::Bars) || days <= 14;
                 (CardKind::Chart, if bars { "bars" } else { "line" })
             }
             (true, 2..=4) => (CardKind::Chart, "compare"),
@@ -244,6 +249,14 @@ impl Answer {
             (_, 1) => (CardKind::Metric, "stat"),
             _ => (CardKind::Metric, "strip"),
         }
+    }
+
+    /// How some numbers are to be drawn. Of several things asked for, each has its own way.
+    pub(crate) fn shape(&self, clause: &Clause) -> Option<Shape> {
+        if self.groups.len() > 1 && self.intent.shape != Some(Shape::Compare) {
+            return clause.shape;
+        }
+        self.intent.shape
     }
 
     fn apart(&self, clause: &Clause) -> bool {
@@ -394,7 +407,12 @@ impl Answer {
             Scope::Briefing => when.map_or("Today".into(), |w| {
                 capital(w.said.trim_start_matches("on "))
             }),
-            Scope::Related => self.request.clone(),
+            Scope::Related => match self.about.map(|i| &self.item(i).title) {
+                Some(title) if plain_text(title, MAX_TITLE - 16) => {
+                    format!("What goes with {title}")
+                }
+                _ => "What goes with it".into(),
+            },
             Scope::Overview => self
                 .groups
                 .first()
@@ -438,9 +456,12 @@ impl Answer {
             for (other, _) in self.world.linked(i) {
                 let title = &self.item(other).title;
                 if title.chars().count() <= 48 && next.len() < 2 {
-                    next.push(format!("Open {title}"));
+                    next.push(format!("Open “{title}”"));
                 }
             }
+        }
+        if lead.is_none() && self.lapsed() > 0 {
+            next.push("What's overdue?".into());
         }
         if let Some(who) = self.person().filter(|_| lead.is_some()) {
             let name = self.called(&self.world.people[who].person.name);
@@ -463,7 +484,10 @@ impl Answer {
                     next.push(format!("What was the best day for {title}?"));
                 }
                 ItemKind::Event => {
-                    next.insert(0, format!("How long until {title}?"));
+                    let item = self.item(group.items[0]);
+                    if matches!(&item.body, ItemBody::Event(e) if e.start_ms > self.day.now) {
+                        next.insert(0, format!("How long until {}?", plans::titled(item)));
+                    }
                     next.push("What's on this week?".into());
                 }
                 ItemKind::Media => next.push("All my photos".into()),

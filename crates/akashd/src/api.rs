@@ -84,6 +84,7 @@ async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json
             settings: services.settings()?,
             providers,
             canvas: services.canvas()?,
+            live: Default::default(),
             now_ms: services.kernel.now_ms(),
             vessel: services.kernel.info().vessel,
         }))

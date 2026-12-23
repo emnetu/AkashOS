@@ -6,9 +6,16 @@ edition.workspace = true
 repository.workspace = true
 
 [dependencies]
+cap-fs-ext = "4"
+cap-std = "4"
+cap-tempfile = "4"
 getrandom.workspace = true
 tempfile = "3"
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.32", default-features = false, features = ["fs", "user"] }
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+junction = "2"

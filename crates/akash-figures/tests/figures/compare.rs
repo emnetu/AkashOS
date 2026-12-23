@@ -124,7 +124,16 @@ fn the_newest_recording_is_at_the_edge_whichever_metric_has_it() {
 
 #[test]
 fn a_month_begins_on_its_first_day() {
-    let both = compare(&[&sales([5.0; 170]), &monthly()], 366);
+    let days = sales([5.0; 170]);
+    let mut no_march = monthly();
+    no_march.points.remove(2);
+    for (from_today, spots) in stops(&compare(&[&days, &no_march], 366)) {
+        let month = FIRSTS.iter().rposition(|first| *first <= from_today);
+        let month = month.filter(|i| *i != 2).map(|i| i - usize::from(i > 2));
+        assert_eq!(spots[1], month, "{from_today}, without March");
+    }
+
+    let both = compare(&[&days, &monthly()], 366);
     assert_eq!(both.stops.len(), 170);
     for (from_today, spots) in stops(&both) {
         let month = FIRSTS.iter().rposition(|first| *first <= from_today);

@@ -1,4 +1,5 @@
 use crate::{
+    calendar::month,
     frame::Frame,
     window::{DAY, Now},
 };
@@ -100,10 +101,10 @@ impl Across {
         }
         let rules: [fn(i64) -> bool; 5] = [
             |day| (day + 3).rem_euclid(7) == 0,
-            |day| matches!(calendar(day).1, 1 | 15),
-            |day| calendar(day).1 == 1,
-            |day| matches!(calendar(day), (1 | 4 | 7 | 10, 1)),
-            |day| calendar(day) == (1, 1),
+            |day| matches!(month(day).1, 1 | 15),
+            |day| month(day).1 == 1,
+            |day| matches!(month(day), (m, 1) if m % 3 == 0),
+            |day| matches!(month(day), (m, 1) if m % 12 == 0),
         ];
         rules
             .iter()
@@ -124,15 +125,4 @@ pub(crate) fn some(times: &[TimeTick], most: usize) -> Vec<TimeTick> {
     let mut some: Vec<_> = newest_first.take(most).copied().collect();
     some.reverse();
     some
-}
-
-/// Month and day of the month, from days since 1 January 1970.
-fn calendar(day: i64) -> (i64, i64) {
-    // Howard Hinnant's civil_from_days, with years that start in March.
-    let of_era = (day + 719_468).rem_euclid(146_097);
-    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year + year / 4 - year / 100);
-    let month = (5 * of_year + 2) / 153;
-    let date = of_year - (153 * month + 2) / 5 + 1;
-    ((month + 2) % 12 + 1, date)
 }
