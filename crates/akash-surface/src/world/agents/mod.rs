@@ -171,7 +171,10 @@ impl Crew {
         let name = if group.count() == 1 {
             self.label(&run)
         } else {
-            let practice = if run.by == RunAgent::Practice {
+            let practice = if group.members().all(|member| {
+                self.find(&member.run)
+                    .is_some_and(|r| r.by == RunAgent::Practice)
+            }) {
                 " practice"
             } else {
                 ""
@@ -422,11 +425,11 @@ pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
     let crew = Crew::of(world);
     let places = world.places.get();
     crew.runs.with(|runs| {
-        let questions: HashSet<_> = runs
-            .iter()
-            .filter_map(|run| Some(question_id(&run.run_id, run.question.as_ref()?)))
-            .collect();
-        all.retain(|(need, _)| !questions.contains(&need.id));
+        all.retain(|(need, _)| {
+            !matches!(&need.from, NeedFrom::Run { run } if
+                runs.iter().any(|r| r.run_id == *run && r.question.is_some())
+                && need.offers.iter().all(|offer| matches!(offer.deed, Deed::AnswerRun { .. })))
+        });
         let mut groups = together::waiting(runs);
         if history {
             groups.extend(

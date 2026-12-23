@@ -1,9 +1,9 @@
-//! Only a shared, checked place with the same decision can stand for several
-//! questions. Each agent still gets an answer to its own version.
+//! The service identifies a shared decision. Each agent still gets an answer
+//! to its own version.
 
 use std::cmp::Reverse;
 
-use akash_proto::{QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunReply, RunState};
+use akash_proto::{QuestionId, QuestionState, Run, RunAnswer, RunReply, RunState};
 use leptos::prelude::*;
 
 use super::{Asked, Crew, question};
@@ -20,16 +20,10 @@ fn same(a: &Run, b: &Run) -> bool {
     let (Some(left), Some(right)) = (&a.question, &b.question) else {
         return false;
     };
-    a.project_id.is_some()
+    !left.cause.is_empty()
+        && left.cause == right.cause
+        && a.project_id.is_some()
         && a.project_id == b.project_id
-        && (a.by == RunAgent::Practice) == (b.by == RunAgent::Practice)
-        && left.place.as_ref().is_some_and(|p| !p.lines.is_empty())
-        && left.place == right.place
-        && left.before == right.before
-        && left.after == right.after
-        && left.choices == right.choices
-        && left.suggestion == right.suggestion
-        && left.found == right.found
         && left.outdated.is_empty()
         && right.outdated.is_empty()
 }
@@ -173,21 +167,25 @@ mod tests {
     use crate::world::agents::sample;
 
     #[test]
-    fn three_copies_one_decision_but_another_place_or_edit_never_joins() {
+    fn three_copies_one_cause_but_lookalikes_or_stale_questions_never_join() {
         let mut runs = sample::twelve();
         assert_eq!(waiting(&runs).iter().map(Vec::len).collect::<Vec<_>>(), [3]);
-        runs[1].question.as_mut().unwrap().choices[0].writes[0]
-            .becomes
-            .clear();
+        runs[1].question.as_mut().unwrap().cause = "another cause".into();
         assert_eq!(
             waiting(&runs).iter().map(Vec::len).collect::<Vec<_>>(),
             [2, 1]
         );
-        runs[2].project_id = None;
+        runs[2]
+            .question
+            .as_mut()
+            .unwrap()
+            .outdated
+            .push("prices.toml".into());
         assert_eq!(waiting(&runs).len(), 3);
         for r in &mut runs {
             if let Some(q) = &mut r.question {
-                q.place = None;
+                q.cause.clear();
+                q.outdated.clear();
             }
         }
         assert_eq!(waiting(&runs).len(), 3);

@@ -133,6 +133,7 @@ impl Sample {
                     run.question = Some(RunQuestion {
                         question_id: first.clone(),
                         first,
+                        cause: "sample-practice".into(),
                         asked_ms: LATER,
                         doing: Said(
                             "Showing what a run looks like. This is practice, not real work."
@@ -305,6 +306,7 @@ pub(super) fn kite() -> Run {
     let question = RunQuestion {
         question_id: QuestionId(SWAP.into()),
         first: QuestionId(SWAP.into()),
+        cause: SWAP.into(),
         asked_ms,
         doing: Said("I’ve written it, except for one rule. I found two answers to that one.".into()),
         before: Said("When a boat is cancelled, people can swap their ticket for ".into()),
@@ -437,6 +439,7 @@ pub(super) fn twelve() -> Vec<Run> {
         run.question = Some(RunQuestion {
             question_id: first.clone(),
             first,
+            cause: "sample-tax".into(),
             asked_ms,
             doing: Said(doing.into()),
             before: Said("On an invoice, prices are shown ".into()),
