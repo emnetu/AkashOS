@@ -253,6 +253,26 @@ async fn an_answer_arrives_as_lines_and_ends_with_done() {
 }
 
 #[tokio::test]
+async fn only_a_test_build_can_plant_items() {
+    let app = service();
+    let item = json!({
+        "id": "todo-planted",
+        "title": "Planted",
+        "created_ms": NOW,
+        "updated_ms": NOW,
+        "body": { "kind": "todo", "done": false, "priority": "normal" },
+    });
+    let planted = call(&app, Method::PUT, "/api/test/item", &item.to_string()).await;
+    let found = call(&app, Method::GET, "/api/item/todo-planted", "").await;
+    let expected = if cfg!(feature = "test-hooks") {
+        StatusCode::OK
+    } else {
+        StatusCode::NOT_FOUND
+    };
+    assert_eq!((planted.status, found.status), (expected, expected));
+}
+
+#[tokio::test]
 async fn settings_pins_and_finished_todos_survive_a_power_cut() {
     let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
     let todo = json!({

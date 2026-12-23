@@ -33,6 +33,11 @@
   letter-spacing: -0.02em;
 }
 
+/* Let the fold pass through this spot on its way back from the foot of the wall. */
+[data-calm="false"] body:not(:has(.view, .canvas-notice)) :is(.ask-door-words, .first-question) {
+  animation: ink-in var(--calm) var(--release) backwards;
+}
+
 .ask-shortcut,
 .ask-progress,
 .first-question,
@@ -135,7 +140,7 @@ body:has(.view, .canvas-notice) .ask-wash {
   animation: ink-in 130ms var(--settle);
 }
 
-body:has(.ask-layer) .swarm {
+body:has(.ask-layer[open]) .swarm {
   z-index: 38;
 }
 
@@ -182,7 +187,6 @@ body:has(.ask-layer) .swarm {
   caret-color: var(--hue);
   min-width: 0;
   padding: 0 0 0.08em;
-  transition: font-size var(--calm) var(--settle);
 }
 
 .answered .ask-line input {
@@ -191,8 +195,13 @@ body:has(.ask-layer) .swarm {
   color: var(--ink-2);
 }
 
-[data-calm="true"] .ask-line input {
-  transition: none;
+[data-calm="false"] .answered .ask-line input {
+  transform-origin: left center;
+  animation: step-back var(--calm) var(--settle);
+}
+
+@keyframes step-back {
+  from { transform: scale(1.08); }
 }
 
 .ask-line:focus-within {

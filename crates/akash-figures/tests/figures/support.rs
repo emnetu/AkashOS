@@ -88,7 +88,7 @@ pub fn sample(title: &str) -> Metric {
 }
 
 /// Sizes a card can have, also before it has been laid out.
-pub fn frames() -> [Frame; 7] {
+pub fn frames() -> [Frame; 8] {
     [
         Frame::new(400.0, 160.0),
         Frame::new(320.0, 90.0).inset(8.0, 40.0, 20.0, 8.0),
@@ -97,12 +97,20 @@ pub fn frames() -> [Frame; 7] {
         Frame::new(0.0, 0.0),
         Frame::new(f64::NAN, -5.0),
         Frame::new(20.0, 20.0).inset(30.0, 30.0, 30.0, 30.0),
+        // Written out, with padding taken from nothing.
+        Frame {
+            left: 8.0,
+            top: 8.0,
+            width: -16.0,
+            height: -16.0,
+        },
     ]
 }
 
 /// Whether a point is in a frame, give or take a hundredth.
 pub fn inside(frame: Frame, (x, y): (f64, f64)) -> bool {
     let slack = 0.01;
+    let frame = frame.inset(0.0, 0.0, 0.0, 0.0);
     (frame.left - slack..=frame.right() + slack).contains(&x)
         && (frame.top - slack..=frame.bottom() + slack).contains(&y)
 }

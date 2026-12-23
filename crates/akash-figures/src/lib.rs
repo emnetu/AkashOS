@@ -22,6 +22,10 @@
 //! # fn example(metric: &akash_proto::Metric, window: Window) -> Option<()> {
 //! let reading = Reading::of(metric, window)?;
 //! let headline = reading.text.to_string(); // "$149,040"
+//! let days = match &reading.over {
+//!     Some(over) => format!("the {over} on record"), // some days are missing
+//!     None => format!("the last {} days", window.days),
+//! };
 //! let change = match &reading.change {
 //!     // The total has today in it. The change leaves today out until it is over.
 //!     Ok(change) => match &change.over {
@@ -118,6 +122,7 @@
 //!         Row::Event(entry) => {
 //!             let event = events[entry.event];
 //!             let faded = entry.when == When::Past;
+//!             let same_time = entry.clashes_with.map(|i| events[i]);
 //!         }
 //!         Row::Free { from_ms, to_ms } => {
 //!             let free = Written::length(to_ms - from_ms); // "4 h"
@@ -161,6 +166,20 @@
 //! };
 //! # }
 //! ```
+//!
+//! # A question about a metric
+//!
+//! ```
+//! # use akash_figures::*;
+//! # fn example(metric: &akash_proto::Metric, window: Window, now: Now) -> Option<()> {
+//! // "How many in total?"
+//! let total = Reading::of(metric, Window::all(metric, now))?.text;
+//! // "How many nights did I sleep more than 7 hours?"
+//! let nights = Tally::above(metric, window, 7.0)?;
+//! let answer = format!("{} of {} were above {}", nights.days, nights.out_of, nights.line);
+//! # Some(())
+//! # }
+//! ```
 
 mod across;
 mod agenda;
@@ -185,7 +204,7 @@ pub use frame::Frame;
 pub use line::{Line, Spot};
 pub use moment::{Moment, MomentKind};
 pub use number::{Part, Written};
-pub use reading::{Change, Direction, Goal, Mark, NoChange, Reading, Track};
+pub use reading::{Change, Direction, Goal, Mark, NoChange, Reading, Tally, Track};
 pub use scale::{Scale, Tick};
 pub use timetable::{Block, Column, Free, HourTick, Timetable};
 pub use window::{Now, Window};

@@ -1,4 +1,4 @@
-use akash_figures::{Direction, MomentKind, NoChange, Now, Reading, Window};
+use akash_figures::{Direction, MomentKind, NoChange, Now, Reading, Tally, Window};
 use akash_proto::{Metric, Rollup, Unit};
 
 use crate::support::{DAY, HOUR, NOW, awkward, chance, daily, day, last, monthly, sales, sample};
@@ -246,6 +246,120 @@ fn a_goal_for_each_day_is_held_against_the_same_days_as_a_total() {
     metric.rollup = Rollup::Mean;
     let goal = read(&metric, last(5)).goal.unwrap();
     assert_eq!(goal.target, 4.0);
+}
+
+fn tally(tally: Option<Tally>) -> Option<(usize, usize)> {
+    tally.map(|tally| (tally.days, tally.out_of))
+}
+
+#[test]
+fn a_day_counts_against_a_line_once_it_is_known_on_which_side_it_ends() {
+    // Today has 5 so far.
+    let mut metric = sales([9.0, 7.0, 6.0, 3.0, 5.0]);
+    let sides = |metric: &Metric, window, line| {
+        let above = tally(Tally::above(metric, window, line));
+        (above, tally(Tally::below(metric, window, line)))
+    };
+    // It may still get past 6.
+    assert_eq!(sides(&metric, last(5), 6.0), (Some((2, 4)), Some((1, 4))));
+    // It is past 4 for good.
+    assert_eq!(sides(&metric, last(5), 4.0), (Some((4, 5)), Some((1, 5))));
+    let before = last(4).ending(1);
+    assert_eq!(sides(&metric, before, 6.0), (Some((2, 4)), Some((1, 4))));
+    assert_eq!(sides(&metric, last(1), 6.0), (None, None));
+    assert_eq!(sides(&metric, last(5), f64::NAN), (None, None));
+    // Money can also be paid back.
+    metric.points[3].value = -3.0;
+    assert_eq!(sides(&metric, last(5), 4.0), (Some((3, 4)), Some((1, 4))));
+
+    let sleep = daily(Unit::Hours, Rollup::Mean, [7.0, 7.004, 8.0, 6.0]);
+    assert_eq!(sides(&sleep, last(4), 7.0), (Some((1, 4)), Some((1, 4))));
+    let line = Tally::above(&sleep, last(4), 7.5).unwrap().line;
+    assert_eq!(line.to_string(), "7 h 30 min");
+}
+
+#[test]
+fn days_counted_against_the_goal_are_the_days_on_the_goal_card() {
+    for (name, mut metric) in awkward() {
+        let values = metric.points.iter().map(|p| p.value);
+        let mut goals: Vec<f64> = values.filter(|value| value.is_finite()).collect();
+        goals.sort_by(f64::total_cmp);
+        goals.dedup();
+        for goal in goals {
+            metric.goal = Some(goal);
+            for more in [true, false] {
+                metric.higher_is_better = more;
+                let wrong_side = if more { Tally::below } else { Tally::above };
+                for window in [1, 2, 7, 30].map(last) {
+                    let on_card = Reading::of(&metric, window).and_then(|r| r.goal);
+                    let on_card = on_card.map_or((0, 0), |goal| (goal.days_met, goal.days));
+                    let missed = tally(wrong_side(&metric, window, goal)).unwrap_or_default();
+                    assert_eq!((missed.1 - missed.0, missed.1), on_card, "{name}, {goal}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn everything_on_record_goes_back_to_the_first_recording() {
+    let every = |step_ms: i64, count: i64| {
+        let mut metric = sales((0..count).map(|_| 1.0));
+        metric.step_ms = step_ms;
+        for (point, back) in metric.points.iter_mut().zip((0..count).rev()) {
+            point.at_ms = NOW.ms - back * step_ms;
+        }
+        metric
+    };
+    let all = |metric: &Metric| {
+        let reading = read(metric, Window::all(metric, NOW));
+        assert_eq!(reading.recorded, metric.points.len());
+        reading.asked
+    };
+    for step_ms in [DAY, 36 * HOUR, 7 * DAY, 365 * DAY / 12, 365 * DAY] {
+        for count in [1, 2, 3, 13, 90] {
+            assert_eq!(all(&every(step_ms, count)), count as usize, "{step_ms}");
+        }
+    }
+    // Since 20:20 yesterday, which is less than a day ago.
+    all(&every(HOUR, 20));
+    // The number for 23:20 yesterday came in at five past midnight.
+    let mut late = every(2 * HOUR, 9);
+    late.points[0].at_ms += 45 * 60_000;
+    all(&late);
+    all(&monthly());
+
+    let mut gaps = every(DAY, 90);
+    gaps.points
+        .retain(|point| (NOW.ms - point.at_ms) / DAY % 2 == 1);
+    assert_eq!(all(&gaps), 90);
+    // It stopped a while ago.
+    gaps.points.truncate(20);
+    assert_eq!(all(&gaps), 90);
+
+    let nothing = sales([]);
+    assert_eq!(Window::all(&nothing, NOW).days, 1);
+}
+
+#[test]
+fn a_value_says_how_much_time_it_covers_when_days_are_missing() {
+    let covers = |metric: &Metric, days| {
+        let over = read(metric, last(days)).over;
+        over.map(|over| over.to_string())
+    };
+    let mut metric = sales([4.0, f64::NAN, 2.0, f64::NAN, 3.0, 1.0]);
+    assert_eq!(covers(&metric, 2), None);
+    assert_eq!(covers(&metric, 6).as_deref(), Some("4 days"));
+    assert_eq!(covers(&metric, 30).as_deref(), Some("4 days"));
+    // The newest number is still that, whatever is missing before it.
+    metric.rollup = Rollup::Last;
+    assert_eq!(covers(&metric, 6), None);
+
+    let mut months = monthly();
+    assert_eq!(covers(&months, 90), None);
+    months.step_ms = 30 * DAY;
+    months.points.remove(4);
+    assert_eq!(covers(&months, 90).as_deref(), Some("60 days"));
 }
 
 #[test]

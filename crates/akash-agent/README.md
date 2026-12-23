@@ -86,13 +86,13 @@ words), dates and times against the request, shown items (including the exact
 excerpts sent), counts and metric windows. The provider gets the requested and
 previous periods' readings from `akash-figures`. Metric and chart cards inherit
 the requested period if omitted; a conflicting period fails validation.
-The provider is asked to label a total
-that includes an unfinished day "so far" and to say how many days a shorter
-comparison covers. Whole-history stories are background, not evidence for a
-number in the selected period. After one correction, sentences with unsupported
-figures are dropped and the remaining view is validated again. This checks
-values, not what the model says about them. Other invalid output after one
-correction is a notice.
+The provider is asked to label a total that includes an unfinished day "so far"
+and to state the duration of a shorter comparison, as given by `Change.over`.
+Whole-history stories are background, not evidence for a number in the selected
+period. After one correction, sentences with unsupported figures are dropped
+and the remaining view is validated again. This checks values, not what the
+model says about them. Other invalid output after one correction is a notice.
+
 Connection and turn deadlines are 12 and 35 seconds respectively. Dropping
 the response cancels the operation.
 
@@ -106,10 +106,14 @@ credentials, prompts or provider response bodies in diagnostics.
 runtime-generated inputs and a real `AkashFs` over `MemoryKernel`. No real
 Anthropic or OpenAI API key was available. ChatGPT sign-in, JWKS, token rotation,
 revocation, model discovery and streaming also use local stand-ins and fresh
-test signing keys, **not a live ChatGPT account**. For Quality builds only, feature
-`test-hooks` accepts `AKASH_TEST_PROVIDER_URL=http://127.0.0.1:<port>` with
-no path; the API-key adapters add `/v1`. This does not redirect OAuth traffic.
-Use only disposable data and simulated keys.
+test signing keys, **not a live ChatGPT account**.
+
+Normal builds ignore `AKASH_TEST_PROVIDER_URL`. For Quality, build with
+`cargo build -p akashd --features akash-agent/test-hooks` and set
+`AKASH_TEST_PROVIDER_URL=http://127.0.0.1:<port>` (no path). Both API-key
+adapters check `GET /v1/models/{model}` there, then use `POST /v1/messages`
+for Claude or `POST /v1/responses` for GPT. This does not redirect ChatGPT
+sign-in or plan requests. Use only disposable data and simulated keys.
 
 One live Copilot request through the signed-in CLI returned a valid plan for
 fictional unread mail, bound to the actual supplied item (4.04 s including
@@ -124,5 +128,6 @@ are ignored by default. With the complete sample store and real search,
 "What needs a reply?" produced exactly the three matching messages in one
 Copilot turn (4.80 s for `Agent::ask`, excluding initial sign-in). The
 slowest local glance over all prefixes of that question took 18.23 ms.
-A separate live Copilot turn for weekly preorders (7.96 s) included
-"211" and "so far" and passed the number check without correction.
+Two live Copilot turns for weekly preorders (7.96 s and 6.36 s, the latter
+using `Change.over`) included "211" and "so far" and passed the number check
+without correction.

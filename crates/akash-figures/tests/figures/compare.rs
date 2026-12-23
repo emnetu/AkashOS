@@ -1,7 +1,9 @@
 use akash_figures::{Compare, Frame, Line};
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::support::{DAY, HOUR, awkward, daily, day, frames, inside, last, sales, sample};
+use crate::support::{
+    DAY, FIRSTS, HOUR, awkward, daily, day, frames, inside, last, monthly, sales, sample,
+};
 
 const FRAME: Frame = Frame {
     left: 0.0,
@@ -99,15 +101,14 @@ fn every(hours: i64, from_ms: i64, count: usize) -> Metric {
 
 #[test]
 fn an_hour_belongs_to_the_day_it_is_in() {
-    // Ten minutes before each hour, for two days. Then a day with only a daily number.
+    // Ten minutes before each hour, for two days. The first day begins without one.
     let hourly = every(1, day(-2) + HOUR * 5 / 6, 48);
     let both = compare(&[&sales([7.0, 8.0, 9.0]), &hourly], 3);
     assert_eq!(both.stops.len(), 49);
-    for stop in &both.stops {
+    for (stop, hours) in both.stops.iter().zip(0usize..) {
         let days_in = (stop.at_ms - day(-2)) / DAY;
-        assert_eq!(stop.spots[0], Some(days_in as usize));
+        assert_eq!(stop.spots, [Some(days_in as usize), hours.checked_sub(1)]);
     }
-    assert_eq!(both.stops[48].spots[1], None);
 }
 
 #[test]
@@ -120,6 +121,53 @@ fn the_newest_recording_is_at_the_edge_whichever_metric_has_it() {
     assert_eq!((end.x, end.at_ms), (400.0, day(0) + 15 * HOUR));
     assert_eq!(end.spots, [Some(14), Some(5)]);
 }
+
+#[test]
+fn a_month_begins_on_its_first_day() {
+    let both = compare(&[&sales([5.0; 170]), &monthly()], 366);
+    assert_eq!(both.stops.len(), 170);
+    for (from_today, spots) in stops(&both) {
+        let month = FIRSTS.iter().rposition(|first| *first <= from_today);
+        assert_eq!(spots[1], month, "{from_today}");
+    }
+    let months = &both.lines[1].as_ref().unwrap().spots;
+    for (month, first) in months.iter().zip(FIRSTS) {
+        assert_eq!(month.x, both.stops[(first + 169) as usize].x);
+    }
+}
+
+#[test]
+fn weeks_that_begin_on_different_days_each_have_their_own() {
+    let mondays = every(7 * 24, day(-18), 3);
+    let thursdays = every(7 * 24, day(-15), 3);
+    let both = compare(&[&mondays, &thursdays], 30);
+    assert_eq!(
+        stops(&both),
+        [
+            (-18, vec![Some(0), None]),
+            (-15, vec![Some(0), Some(0)]),
+            (-11, vec![Some(1), Some(0)]),
+            (-8, vec![Some(1), Some(1)]),
+            (-4, vec![Some(2), Some(1)]),
+            (-1, vec![Some(2), Some(2)]),
+        ]
+    );
+}
+
+#[test]
+fn an_hour_is_one_stop_even_if_the_clocks_disagree() {
+    let sharp = every(1, day(0), 12);
+    let mut late = every(1, day(0), 12);
+    for (point, seconds) in late.points.iter_mut().zip([2, 0, 9, 1].into_iter().cycle()) {
+        point.at_ms += seconds * 1000;
+    }
+    for metrics in [[&sharp, &late], [&late, &sharp]] {
+        let both = compare(&metrics, 1);
+        let same = (0..12).map(|hour| vec![Some(hour); 2]);
+        assert!(both.stops.iter().map(|s| s.spots.clone()).eq(same));
+    }
+}
+
 #[test]
 fn nothing_awkward_reaches_the_charts() {
     let all = awkward();

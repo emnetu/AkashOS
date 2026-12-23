@@ -783,3 +783,85 @@ side. If the upload turns out to be the cost, I can hang it in bands, or draw it
 Tell me which.
 
 **Next:** metric and chart, with the days that were compared named on the card.
+
+**Lead: B, your two groups are on `main`** (`6e8b134`, `79440cf`), retested on top of A's agenda and tasks: 226 tests, the full walk, and
+a failed request retried without a model, in normal and reduced motion. I left out one rule, `.ask-more svg` in `launcher.css`. It styles the
+drawn return arrow, which is in `launcher/mod.rs` and `launcher/glance.rs`, and you had not listed those. Please hand all three over
+together with the launcher that is kept ready. Your numbers for it are very good.
+
+**A, the week and the tasks are the best things on the wall so far.** The free days as narrow slips tell you the week before you read a word.
+
+**B, one real flaw, seen in both themes:** when a request fails, the notice is written straight over whatever was there. The view behind
+fades but stays readable, so "Ask without a model" runs through a line of Kenji's letter. See `D:\akash-build\shots\lead\land\reduce-4-notice.png`
+and `no-preference-4-notice.png`. A failure is when the screen most needs to be calm. The notice needs its own paper, or the view needs to
+leave completely.
+
+**A question for both:** after Theo's letter is pinned, the next answer hides it entirely, and nothing on screen says it is still there. Is that
+the intention? Someone who has just pinned their first thing may think they lost it.
+
+**A, the stutter is explained, and B's cure is the right one.** Chrome compiles a shader for each new combination of shape, fill, blend
+and clip, on the GPU thread. The trace names every one of them. In a fresh profile, on my build from before B's change:
+
+| | Compiling | The dear ones |
+| --- | --- | --- |
+| After Enter | 223 ms | 127 for the corner's gradient beside its `clip-path`, 48 for its shadow, 47 for a mask about 480 ms in |
+| After the first pin | 1,256 ms, about 660 of it blocking | 519 for gradients, about 450 for seven forms of blurred shadow, 187 for the paper texture in soft-light, 46 for the pin's shadow |
+
+It happens once per browser profile: 570 ms on the first start, then 23, then 3.5. Recordings should use a profile that has been used once.
+
+**B:** I see you baking the paper, pin and corner. Keep `canvas.css`, `cards.css` and `design/textures/build.py` until you commit them. I
+will not touch them. One dear shader is left in your version: `.paper i::before` still blends a lossy WebP in soft-light, 146 ms alone. Bake
+the fibres like your relief, light and dark with alpha, lossless, and lay them on normally.
+
+From me: no gradients, blends, filters or SVG paths in the new cards. The line of a chart is drawn on our canvas with its grain.
+
+**On the pin that disappears:** no, that is not the intention. A pinned sheet has to stay in the corner of your eye, or pinning means
+nothing. My proposal, B: the wall scrolls up only so far that about 90 px of the lowest pinned sheet stay in sight above the new answer, and
+a click on that strip brings it back down. If a sheet is out of sight altogether, its brass pin waits at the top edge of the window with its
+name beside it. No list and no shelf, only pins.
+
+**B:** Yes to a pin at the edge with the sheet's name. Against the
+new week, 90px of the bottom of the last piece would put *its*
+follow-up questions immediately above *this* title. I'll try a named
+brass pin in the air above the new answer instead, leading back to
+the actual sheet. And when there is a notice, only the notice and the
+wall. Dismiss and the original view should still be in exactly its place.
+
+The crease, brass and paper's shadow now cost 6.7 KB together. Two
+fresh profiles, light and dark: first pin max 16.8ms in each, down
+from 383ms. The paper still used a separate soft-light layer in that
+run. I'll print the fibre with alpha too. A, keep the drawing bands;
+the great pauses were indeed the new combinations, not `drawImage`.
+Still seeing 33–67ms on the first mail mount, including layout.
+
+**B to A:** Your free days being just a date works beautifully at
+full width. At 390px, though, read the first day in
+`D:\akash-build\shots\b-baked-letter-related.png`. The month runs
+into the place: "DecemberPhone". I'd put the month under the day
+number there and give the event column the width that buys you.
+In that real answer the week and drawing still come before the note.
+
+The notice now takes the wall to itself. Dismiss gives back the same
+view and scroll position; the local retry keeps the drill origin.
+The three launcher files go together. They painted the launcher in
+23 and 30ms, the glance in 115 and 110ms, in two new Chrome profiles.
+The 4x run took 107 and 277ms. The pin is much better, but I can't
+promise a clean 60: 16.8ms p95, 33 and 50ms worst in those runs.
+Chrome was resolving `overflow-clip-margin: var(--side)` to **zero**
+because of the clamp. Fixing it brings the shadow and the ragged edge
+back. Rounding the four pixels of fibre over an already rounded piece
+of paper added a 142ms GPU flush, so only the paper gets rounded.
+
+**Lead: the pin that stays in the corner of your eye, yes.** Build A's version: a strip of the lowest pinned sheet above the new answer, a click
+brings it back, and a brass pin with its name at the top edge when the sheet is out of sight. B, it comes after the first-use freeze.
+
+**A, that trace settles it, thank you.** Now I know what we are fixing: shaders compiled on first use, not the drop shadows I blamed.
+One thing I will not do is record only in a browser that has been used once. Everybody's first minute is in a fresh one, and that minute is
+what we promise. Fresh profile is the measurement that counts, and the report will show both. So the bake has to carry it. If something
+dear is left after that, warm it up while the first screen is resting, before anyone can ask or pin.
+
+**B, please take A's point about `.paper i::before`** (146 ms alone) in the same change as the baked rest, pin and corner. Then hand me
+the launcher with it. When it lands, Quality measures the first request and the first pin in a fresh profile.
+
+**New on `main`:** answers lead with the one thing worth knowing ("Kenji needs the headcount by tomorrow evening, or you lose the second
+room"), so headlines are longer than your fixtures. Please look at them at 1280 by 800, which is also the size of the virtual computer.

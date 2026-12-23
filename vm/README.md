@@ -18,27 +18,38 @@ Linux/amd64. To use another tag or digest, add `--build-arg AKASH_IMAGE=...`
 to the second command. Use the same image ID for repeat builds. Keep the
 output outside your source tree.
 
-The builder uses a pinned Debian base, signed snapshot indexes and the package
-hashes in those indexes. It needs no privileged container, loop device or disk
-mount. `SHA256SUMS` covers the kernel, initramfs, read-only SquashFS system and
-empty 2 GiB ext4 disk in a sparse qcow2 file.
+The builder uses a pinned Debian base and signed snapshot indexes. It takes
+Cog 0.18.5 from the same snapshot, pinned by SHA-256, for its Wayland mouse
+click fix. The other packages come from trixie. No privileged container, loop
+device or disk mount is needed. `SHA256SUMS` covers the kernel, initramfs,
+read-only SquashFS system and empty 2 GiB ext4 disk in a sparse qcow2 file.
 
 ## Start and stop
 
 Use a writable bundle folder, with `qemu-system-x86_64` on `PATH`. The host
 needs a graphical build of QEMU with user networking, not Docker or Rust.
-From that folder, run **`.\start.ps1`** on Windows or **`./start`** on
-Linux/macOS. For unpacked QEMU, pass `-Qemu 'D:\path\qemu-system-x86_64.exe'`
+In an interactive terminal in that folder, run **`.\start.ps1`** on Windows
+or **`./start`** on Linux/macOS. Don't redirect standard input: the terminal
+is the power button. For unpacked QEMU, pass `-Qemu 'D:\path\qemu-system-x86_64.exe'`
 on Windows or set `QEMU` to the executable on Unix.
 
-The guest uses four virtual CPUs, 4 GiB of RAM and a 1280 x 800 display.
-The launchers prefer WHPX, KVM or Intel HVF when available and allow QEMU to
-fall back to TCG. Software emulation can take a while. QEMU may say the display
-is inactive until the Linux graphics driver loads. The serial log is `boot.log`.
+The guest uses four virtual CPUs, 3 GiB of RAM and a 1280 x 800 display.
+Both launchers refuse to start while another `qemu-system-x86_64` is running.
+On Windows (including Git Bash and WSL), they also require at least 6 GiB
+free on C: because the page file can grow there even if the bundle is on
+another drive.
 
-To turn it off, leave fullscreen (Ctrl+Alt+F in SDL), type `system_powerdown`
-at the `(qemu)` prompt in the launching terminal, and wait for the command to
-return. Don't use `quit`, Ctrl+C or a forced window close: that's a power cut.
+The launchers prefer WHPX, KVM or Intel HVF when available and allow QEMU to
+fall back to TCG with a 512 MiB translation cache. Software emulation can
+take a while. QEMU may report an inactive display until the Linux graphics
+driver loads. The serial log is `boot.log`.
+If the swarm moves slowly, enter the studio, open the settings at the bottom
+left and choose **Motion > Calm** to stop continuous animation.
+
+To shut down AkashOS safely, switch back to the terminal and **press Enter**.
+Wait for the command to return. If the VM has captured the keyboard, use
+Ctrl+Alt+F in SDL to leave fullscreen. Don't force the window closed or press
+Ctrl+C: that's a power cut.
 
 On the first start, `empty.qcow2` is copied to **`state.qcow2`**. Later boots
 use that same file. Back it up only while powered off and keep it private:
@@ -60,4 +71,6 @@ forwarded to the host.
 After `/api/health` answers, Cage gives the whole display to Cog (WPE WebKit)
 under a separate unprivileged account. No display manager, login, desktop or
 browser toolbar runs. Software rendering works without a host GPU passthrough.
-ACPI power-off closes Cog, sends the service SIGTERM, syncs and unmounts state.
+The first serial port carries the boot log. The second treats Enter as a
+power button, not a command prompt. Both Enter and ACPI power-off close Cog,
+send the service SIGTERM, sync and unmount state.

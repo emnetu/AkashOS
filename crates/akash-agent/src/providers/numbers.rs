@@ -80,7 +80,9 @@ impl Facts {
             self.prose(&change.to_string());
             self.number(change.now, unit);
             self.number(change.before, unit);
-            self.0.insert(Claim::number(change.days as f64, "days"));
+            if let Some(over) = change.over {
+                self.prose(&over.to_string());
+            }
         }
         let value = reading.value;
         self.number(value, unit);

@@ -8,9 +8,9 @@ use super::{Entry, Index, USUAL, why};
 use crate::{
     Query,
     describe::Field,
-    meaning::{Direction, NOWHERE, closeness},
-    vocabulary::{MOST_TERMS, Reading},
-    words::{asks_for_latest, is_filler, is_time, words},
+    meaning::{Direction, NOWHERE, toward},
+    vocabulary::{Asked, MOST_TERMS, Reading},
+    words::{Age, is_filler, is_particle, is_time, repeats_period, words},
 };
 
 /// A request word counts as answered from here. Below, its meaning may still help.
@@ -45,25 +45,34 @@ impl Index {
         if said.is_empty() && !query.text.trim().is_empty() {
             return Vec::new();
         }
-        let latest = said.iter().any(|word| asks_for_latest(&word.plain));
-        let mut asked: Vec<String> = Vec::new();
-        for word in said {
+        let age = said.iter().find_map(|word| Age::asked_by(&word.plain));
+        let mut asked: Vec<Asked> = Vec::new();
+        for (i, word) in said.iter().enumerate() {
             // Far more than are compared, so that a pasted book takes no longer.
             if asked.len() == 4 * MOST_TERMS {
                 break;
             }
-            if !is_filler(&word.plain) && !asked.contains(&word.plain) {
-                asked.push(word.plain);
+            let plain = &word.plain;
+            if is_filler(plain) || asked.iter().any(|known| known.plain == *plain) {
+                continue;
             }
+            let next = said.get(i + 1).map(|next| &next.plain);
+            let next = next.filter(|next| !is_filler(next) || is_particle(next));
+            asked.push(Asked {
+                plain: plain.clone(),
+                joined: next.map(|next| format!("{plain}{next}")),
+            });
         }
-        if asked.iter().any(|word| !is_time(word)) {
-            asked.retain(|word| !is_time(word));
+        if query.since_ms.is_some() || query.until_ms.is_some() {
+            asked.retain(|word| !repeats_period(&word.plain));
+        } else if asked.iter().any(|word| !is_time(&word.plain)) {
+            asked.retain(|word| !is_time(&word.plain));
         }
         if asked.is_empty() {
             return self.around_now(query, limit, now_ms);
         }
-        let reading = self.vocabulary.read(&asked, &self.meaning);
-        let (ranked, weights) = self.rank(query, &reading, latest, now_ms);
+        let reading = self.vocabulary.read(asked, &self.meaning);
+        let (ranked, weights) = self.rank(query, &reading, age, now_ms);
         ranked
             .into_iter()
             .take(limit)
@@ -97,7 +106,7 @@ impl Index {
         &self,
         query: &Query,
         reading: &Reading,
-        latest: bool,
+        age: Option<Age>,
         now_ms: i64,
     ) -> (Vec<Ranked<'_>>, Vec<f32>) {
         // What the filters leave out still counts for its links: the photos linked to
@@ -146,9 +155,10 @@ impl Index {
                 score *= 0.8;
             }
             score *= 0.95 + 0.05 * said.title;
-            score *= match latest {
-                true => 0.5 + 0.5 * entry.freshness(now_ms, 5.0),
-                false => 0.9 + 0.1 * entry.freshness(now_ms, 14.0),
+            score *= match age {
+                Some(Age::Latest) => 0.5 + 0.5 * entry.freshness(now_ms, 5.0),
+                Some(Age::Older) => 1.0 - 0.5 * entry.freshness(now_ms, 14.0),
+                None => 0.9 + 0.1 * entry.freshness(now_ms, 14.0),
             };
             ranked.push(Ranked {
                 entry,
@@ -160,9 +170,9 @@ impl Index {
         self.follow_links(&mut ranked);
         let is_guess = ranked.iter().all(|hit| hit.score < LIKELY);
         ranked.retain(|hit| hit.passes);
-        ranked.sort_by(|a, b| best_first(&(a.score, a.entry), &(b.score, b.entry)));
-        let best = ranked.first().map_or(0.0, |hit| hit.score);
+        let best = ranked.iter().map(|hit| hit.score).fold(0.0, f32::max);
         ranked.retain(|hit| hit.score >= f32::max(LEAST, 0.4 * best));
+        ranked.sort_by(|a, b| best_first(&(a.score, a.entry), &(b.score, b.entry)));
         if is_guess {
             ranked.truncate(GUESSES);
         }
@@ -219,46 +229,48 @@ impl Entry {
     fn cover(&self, reading: &Reading) -> Coverage {
         let mut sure = [0.0f32; MOST_TERMS];
         let mut pairs = 0u16;
-        let (mut title, mut named) = (0, 0);
-        let mut before = (Field::Title, 0u16);
-        for (word, field) in &self.said {
+        let mut named = 0;
+        // Where the last word was that the request could mean, and which it could be.
+        let mut before = (0, Field::Title, 0u16);
+        for (at, (word, field)) in self.said.iter().enumerate() {
+            let alike = reading.of(*word);
+            if alike.is_empty() {
+                continue;
+            }
             let mut here = 0u16;
-            for (term, likely) in reading.of(*word) {
+            for (term, likely) in alike {
                 let weight = field.weight(reading.terms[*term].is_name);
                 sure[*term] = sure[*term].max(likely * weight);
                 here |= 1 << term;
             }
-            if *field == Field::Title {
-                title += 1;
-                named += i32::from(here != 0);
+            named += i32::from(*field == Field::Title);
+            if (before.0 + 1, before.1) == (at, *field) {
+                pairs |= here & (before.2 << 1) | before.2 & (here << 1);
             }
-            if before.0 == *field {
-                pairs |= here & (before.1 << 1) | before.1 & (here << 1);
-            }
-            before = (*field, here);
+            before = (at, *field, here);
         }
+        let title = self.said.iter().take_while(|(_, f)| *f == Field::Title);
         Coverage {
             sure,
             pairs,
-            title: named as f32 / title.max(1) as f32,
+            title: named as f32 / title.count().max(1) as f32,
         }
     }
 }
 
 /// What some words of a request mean together, the telling ones most.
 fn direction_of(terms: u16, reading: &Reading, weights: &[f32]) -> Option<Direction> {
-    let mut sum = NOWHERE;
+    let mut sum = NOWHERE.map(f32::from);
     for (t, term) in reading.terms.iter().enumerate() {
         if let Some(direction) = &term.direction
             && terms & 1 << t != 0
         {
             for (sum, part) in sum.iter_mut().zip(direction) {
-                *sum += part * weights[t];
+                *sum += f32::from(*part) * weights[t];
             }
         }
     }
-    let length = closeness(&sum, &sum).sqrt();
-    (length > 1e-3).then(|| sum.map(|part| part / length))
+    Some(toward(&sum)).filter(|direction| *direction != NOWHERE)
 }
 
 /// How far a passage answers words it does not say, given how close they are in meaning.

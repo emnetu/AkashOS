@@ -25,14 +25,14 @@ fn test_endpoint(address: &str) -> Call<String> {
 
 impl Api {
     pub fn new() -> Call<Self> {
-        #[cfg(any(test, feature = "test-hooks"))]
-        let endpoint = if cfg!(feature = "test-hooks") {
-            std::env::var_os("AKASH_TEST_PROVIDER_URL")
-                .map(|v| test_endpoint(v.to_str().ok_or(Problem::TestEndpoint)?))
-                .transpose()?
-        } else {
-            None
-        };
+        Self::from_settings(|name| std::env::var_os(name))
+    }
+
+    fn from_settings(_read: impl FnOnce(&str) -> Option<std::ffi::OsString>) -> Call<Self> {
+        #[cfg(feature = "test-hooks")]
+        let endpoint = _read("AKASH_TEST_PROVIDER_URL")
+            .map(|v| test_endpoint(v.to_str().ok_or(Problem::TestEndpoint)?))
+            .transpose()?;
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(6))
             .redirect(reqwest::redirect::Policy::none())
@@ -41,8 +41,10 @@ impl Api {
             .map_err(|_| Problem::Offline)?;
         Ok(Self {
             client,
-            #[cfg(any(test, feature = "test-hooks"))]
+            #[cfg(feature = "test-hooks")]
             endpoint,
+            #[cfg(all(test, not(feature = "test-hooks")))]
+            endpoint: None,
         })
     }
 
@@ -207,6 +209,27 @@ pub(super) fn transport(error: reqwest::Error) -> Problem {
         Problem::Timeout
     } else {
         Problem::Offline
+    }
+}
+
+#[test]
+fn only_test_hooks_builds_consult_the_provider_url() {
+    let mut consulted = false;
+    let api = Api::from_settings(|name| {
+        consulted = true;
+        assert_eq!(name, "AKASH_TEST_PROVIDER_URL");
+        Some("http://127.0.0.1:7802".into())
+    })
+    .unwrap();
+    let bases = [ProviderId::Claude, ProviderId::Gpt].map(|id| api.base(id));
+    if cfg!(feature = "test-hooks") {
+        assert_eq!(bases, ["http://127.0.0.1:7802/v1"; 2]);
+    } else {
+        assert!(!consulted);
+        assert_eq!(
+            bases,
+            ["https://api.anthropic.com/v1", "https://api.openai.com/v1"]
+        );
     }
 }
 

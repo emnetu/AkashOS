@@ -239,6 +239,19 @@ fn a_month_is_named_by_the_day_it_was_recorded_on() {
 }
 
 #[test]
+fn a_recording_that_came_early_or_late_is_where_its_day_is() {
+    let mut weekly = sales([4.0, 6.0, 5.0]);
+    weekly.step_ms = 7 * DAY;
+    for (point, from_today) in weekly.points.iter_mut().zip([-16, -4, 0]) {
+        point.at_ms = day(from_today);
+    }
+    let line = line(&weekly, 28);
+    let places: Vec<f64> = line.spots.iter().map(|spot| spot.x).collect();
+    assert_eq!(places, [0.0, 300.0, 400.0]);
+    assert_eq!(line.gaps, "");
+}
+
+#[test]
 fn a_recording_that_starts_at_noon_is_named_too() {
     let mut metric = sales([1.0, 2.0]);
     metric.step_ms = 36 * HOUR;

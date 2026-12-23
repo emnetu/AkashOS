@@ -31,7 +31,7 @@ const MEDIA_CACHE: &str = "private, max-age=300, stale-while-revalidate=604800";
 type Shared = State<Arc<Services>>;
 
 pub fn router(services: Arc<Services>, surface: Surface) -> Router {
-    Router::new()
+    let api = Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/boot", get(boot))
         .route("/api/settings", put(save_settings))
@@ -45,8 +45,10 @@ pub fn router(services: Arc<Services>, surface: Surface) -> Router {
         .route("/api/providers/{id}", delete(disconnect))
         .route("/api/providers/{id}/connect", post(connect))
         .route(CALLBACK, get(callback))
-        .route("/media/{*blob}", get(media))
-        .with_state(services)
+        .route("/media/{*blob}", get(media));
+    #[cfg(feature = "test-hooks")]
+    let api = api.route("/api/test/item", put(plant));
+    api.with_state(services)
         .fallback_service(surface::router(surface))
         .layer(middleware::from_fn(guard))
 }
@@ -186,6 +188,15 @@ async fn act(
                 ));
             }
         }
+        services.fs.put(item.clone())?;
+        Ok(Json(item))
+    })
+    .await
+}
+
+#[cfg(feature = "test-hooks")]
+async fn plant(State(services): Shared, Body(item): Body<Item>) -> Reply<Json<Item>> {
+    wait(services, move |services| {
         services.fs.put(item.clone())?;
         Ok(Json(item))
     })

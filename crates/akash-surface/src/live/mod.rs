@@ -83,8 +83,16 @@ pub fn ask(shell: Shell, ask: Ask, from: Option<Rect>) {
     submit(shell, ask, from, false);
 }
 
-pub fn retry_local(shell: Shell, ask: Ask) {
-    submit(shell, ask, None, true);
+#[derive(Clone)]
+pub struct Retry {
+    ask: Ask,
+    from: Option<Rect>,
+}
+
+impl Retry {
+    pub fn locally(&self, shell: Shell) {
+        submit(shell, self.ask.clone(), self.from, true);
+    }
 }
 
 pub fn cancel(shell: Shell) {
@@ -155,7 +163,11 @@ fn finish(shell: Shell, request: AskRequest, from: Option<Rect>, answer: Result<
             can_compose_locally: can_retry,
         },
     };
-    shell.canvas.decline(notice, Some(request.ask));
+    let retry = (notice.can_compose_locally && !request.compose_locally).then_some(Retry {
+        ask: request.ask,
+        from,
+    });
+    shell.canvas.decline(notice, retry);
 }
 
 fn invalid_view(can_compose_locally: bool) -> Notice {

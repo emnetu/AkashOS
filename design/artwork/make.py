@@ -6,7 +6,9 @@ With no ids it makes all of them. `--print-only` skips rendering and develops th
 frames already in the cache again, which is how a grade is adjusted. `--through`
 puts another command in front of Blender, such as a queue for a shared graphics card.
 
-Needs Python with numpy, scipy and Pillow, Blender 5.3 and an NVIDIA RTX card.
+Needs Python with numpy, scipy and Pillow, an NVIDIA RTX card and Blender 5.3. The
+committed pictures were made with blender-5.3.1-windows-x64.zip, whose SHA-256 is
+7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005.
 
 Every shape, texture and light is made here. The one thing by someone else is the
 typeface of the labels on the contact sheet: Aileron, CC0, which comes with Pillow
@@ -72,7 +74,7 @@ def contact_sheet(path, width=2400, gap=26, small=140):
         height = min(round((width - gap * (len(names) + 1)) / sum(shapes)), 760)
         rows.append((names, y, height))
         y += height + 48
-    sheet = Image.new("RGB", (width, y + small + gap), WALL)
+    sheet = Image.new("RGB", (width, y + 2 * (small + 10) + gap), WALL)
     draw, font = ImageDraw.Draw(sheet), ImageFont.load_default(17)
     for names, top, height in rows:
         x = gap
@@ -84,6 +86,8 @@ def contact_sheet(path, width=2400, gap=26, small=140):
     x = gap
     for image in pictures.values():
         image.thumbnail((small, small), Image.LANCZOS)
+        if x + image.width > width - gap:
+            x, y = gap, y + small + 10
         sheet.paste(image, (x, y))
         x += image.width + 10
     quality, size = darkroom.write_webp(sheet, path, most_kb=900)
