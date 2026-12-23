@@ -219,15 +219,23 @@ and the historical `path` and `line` when requested. Each page scans at most
 `next` to continue, even after an empty page. `shallow` means earlier
 history is missing locally, not that the boundary author wrote every line.
 
-Only a local `.git` directory in the grant is used. Rust reads Git data via
-the kernel, never runs Git, never discovers parents or follows a gitdir
-pointer, and does not load config, hooks, alternates, remotes or accounts.
+Rust reads Git data via the kernel, never runs Git, never discovers parents
+or follows a host path in a gitdir pointer, and does not load config, hooks,
+alternates, remotes or accounts. A local `.git` directory needs no setup.
+For a linked worktree or separately granted submodule the launcher can add
+`"git_dir":"/git"` to its `AKASH_PROJECTS` entry. This is a separate,
+read-only grant of the common Git directory, never an editor or worker
+mount. The launcher must verify the checkout, get consent and mount that
+folder read-only. Only `worktrees/<name>` from the end of a `.git` file can
+select the linked HEAD and index inside the grant. Without it repository
+calls explain the missing grant (422); ordinary editing and search still work.
+
 This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
 local ignore files. Working bytes are compared literally: no filters or
 line-ending conversion. The compact status reports both paths of a rename
 as delete/add; `diff` pairs them. Only editor-visible
-untracked files are listed. No linked worktrees, split or sparse indexes,
-submodule inspection, network requests, issues or pull requests.
+untracked files are listed. No split or sparse indexes, recursive submodule
+inspection, network requests, issues or pull requests.
 
 One scan at a time. Limits: 16,384 entries each for the tree, index and
 worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,

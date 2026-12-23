@@ -71,6 +71,10 @@ pub enum Error {
     Storage,
     #[error("The local repository is damaged or uses an unsupported format.")]
     Repository,
+    #[error(
+        "This checkout stores Git data separately. Grant its Git folder at startup to use repository tools."
+    )]
+    GitGrant,
     #[error("Choose a line in a text file to see its history.")]
     HistoryLine,
     #[error("Use a nonempty search of at most 256 bytes and a valid, simple pattern.")]

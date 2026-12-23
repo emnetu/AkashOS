@@ -41,6 +41,7 @@ impl From<Error> for Fault {
             | Error::InvalidEdit
             | Error::InvalidWatch
             | Error::HistoryLine
+            | Error::GitGrant
             | Error::Repository
             | Error::Query => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,

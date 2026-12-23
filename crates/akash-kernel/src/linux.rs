@@ -109,22 +109,29 @@ impl LinuxKernel {
                 path: PathBuf,
                 bridge: Option<PathBuf>,
                 id: Option<String>,
+                git_dir: Option<PathBuf>,
             }
             let grants = grants.to_str().ok_or(KernelError::UnsafeProject)?;
             for grant in serde_json::from_str::<Vec<Grant>>(grants)
                 .map_err(|_| KernelError::UnsafeProject)?
             {
-                kernel = kernel.grant(&grant.path, grant.bridge, grant.id)?;
+                kernel = kernel.grant(&grant.path, grant.bridge, grant.id, grant.git_dir)?;
             }
         }
         Ok(kernel)
     }
 
     pub fn with_project(self, path: impl AsRef<Path>) -> Result<Self> {
-        self.grant(path.as_ref(), None, None)
+        self.grant(path.as_ref(), None, None, None)
     }
 
-    fn grant(mut self, path: &Path, bridge: Option<PathBuf>, id: Option<String>) -> Result<Self> {
+    fn grant(
+        mut self,
+        path: &Path,
+        bridge: Option<PathBuf>,
+        id: Option<String>,
+        git_dir: Option<PathBuf>,
+    ) -> Result<Self> {
         if self.projects.len() >= 16 {
             return Err(KernelError::UnsafeProject);
         }
@@ -133,8 +140,11 @@ impl LinuxKernel {
             if let Some(bridge) = &bridge {
                 existing.require_separate(bridge)?;
             }
+            if let Some(git) = &git_dir {
+                existing.require_separate(git)?;
+            }
         }
-        let project = ProjectDir::open(path, bridge, id)?;
+        let project = ProjectDir::open(path, bridge, id, git_dir)?;
         if self
             .projects
             .iter()
@@ -610,6 +620,73 @@ mod tests {
             json!([{"path":a,"command":"test"}]),
             json!([{"path":b,"bridge":b}]),
             json!([{"path":root.join("AKASH_KEYS")}]),
+        ] {
+            assert!(start(grants).is_err());
+        }
+    }
+
+    #[test]
+    fn only_the_launcher_can_grant_separate_read_only_git_metadata() {
+        use serde_json::json;
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let work = root.join("copy");
+        let git = root.join("common");
+        let admin = git.join("worktrees").join("fix");
+        fs::create_dir_all(&admin).unwrap();
+        fs::create_dir_all(work.join("child")).unwrap();
+        fs::create_dir_all(git.join("refs").join("heads")).unwrap();
+        fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(git.join("refs").join("heads").join("fix"), "tip").unwrap();
+        fs::write(admin.join("HEAD"), "ref: refs/heads/fix\n").unwrap();
+        fs::write(admin.join("index"), "index of fix").unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        let pointer = work.join(".git");
+        fs::write(&pointer, "gitdir: C:/not-mounted/main/.git/worktrees/fix\n").unwrap();
+        let start = |grants: serde_json::Value| {
+            LinuxKernel::from_settings(|name| match name {
+                "AKASH_DATA" | "AKASH_KEYS" => Some(root.join(name).into()),
+                "AKASH_PROJECTS" => Some(grants.to_string().into()),
+                _ => None,
+            })
+        };
+        let linked = start(json!([{"path":work, "git_dir":git}])).unwrap();
+        let project = &linked.projects()[0];
+        assert_eq!(
+            project.git_file("HEAD", 128).unwrap(),
+            b"ref: refs/heads/fix\n"
+        );
+        assert_eq!(project.git_file("index", 128).unwrap(), b"index of fix");
+        assert_eq!(project.git_file("refs/heads/fix", 128).unwrap(), b"tip");
+        assert!(project.git_file("config", 128).is_err());
+        assert!(project.git_file("worktrees/fix/HEAD", 128).is_err());
+        assert!(project.read_private(".git", 128).is_err());
+        assert!(
+            project
+                .editor(true)
+                .create("../common/other", b"", false)
+                .is_err()
+        );
+        fs::write(&pointer, "gitdir: other/worktrees/..\n").unwrap();
+        assert!(start(json!([{"path":work, "git_dir":git}])).is_err());
+        fs::write(&pointer, "gitdir: ../.git/modules/copy\n").unwrap();
+        let module = start(json!([{"path":work, "git_dir":git}])).unwrap();
+        assert_eq!(
+            module.projects()[0].git_file("HEAD", 128).unwrap(),
+            b"ref: refs/heads/main\n"
+        );
+        // Changing a pointer in the checkout cannot retarget a grant.
+        assert_eq!(
+            project.git_file("HEAD", 128).unwrap(),
+            b"ref: refs/heads/fix\n"
+        );
+        for grants in [
+            json!([{"path":work, "git_dir":work.join("child")}]),
+            json!([{"path":work, "git_dir":root.join("AKASH_KEYS")}]),
+            json!([{"path":work, "git_dir":root.join("AKASH_DATA")}]),
+            json!([{"path":work, "git_dir":git},{"path":git}]),
+            json!([{"path":git},{"path":work, "git_dir":git}]),
+            json!([{"path":work, "git_dir":"."}]),
         ] {
             assert!(start(grants).is_err());
         }
