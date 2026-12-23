@@ -1087,7 +1087,10 @@ impl World {
         thing.slot.set(Slot { rect, scale: 1.0 });
         thing.placed.set(true);
         if self.at.get_untracked().thing == Some(thing.key) {
-            self.travel(self.as_now(self.with_room_for(thing, from)));
+            // Whoever sees all of it already is reading, and nothing may move under their eyes.
+            if first || !from.eye(self.sky()).holds(&rect) {
+                self.travel(self.as_now(self.with_room_for(thing, from)));
+            }
         }
     }
 

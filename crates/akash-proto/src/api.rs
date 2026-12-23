@@ -282,6 +282,14 @@ pub enum ProviderId {
     Copilot,
 }
 
+impl ProviderId {
+    /// Whether its model can work on a project already: read it for an answer, or change a
+    /// copy of it.
+    pub fn works_on_projects(self) -> bool {
+        self == Self::Copilot
+    }
+}
+
 /// `GET /api/providers`. Never contains a credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderStatus {

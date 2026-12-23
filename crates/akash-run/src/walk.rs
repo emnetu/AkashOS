@@ -11,7 +11,6 @@ use akash_proto::LeftOutWhy;
 use crate::{
     copy::{below, join},
     ignored::{Ignored, Unknown},
-    names,
 };
 
 const ENTRIES: usize = 100_000;
@@ -82,7 +81,7 @@ impl Walk<'_> {
                 Some(LeftOutWhy::Git)
             } else if entry.blocked {
                 Some(LeftOutWhy::Unsafe)
-            } else if entry.private || names::private(&path) {
+            } else if entry.private {
                 Some(LeftOutWhy::Private)
             } else if self.ignored.leaves_out(false, &path, entry.directory) {
                 Some(LeftOutWhy::Ignored)

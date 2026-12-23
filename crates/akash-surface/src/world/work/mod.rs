@@ -5,6 +5,7 @@
 //! [`find`] searches from the asking field, and [`lines`] draws the text.
 
 mod away;
+mod back;
 mod clash;
 mod code;
 pub(crate) mod diff;
@@ -77,7 +78,7 @@ impl Body {
 }
 
 /// What stands in a project, the work itself first.
-pub fn things_in(world: World, place: Place) -> Vec<New> {
+pub fn things_in(_world: World, place: Place) -> Vec<New> {
     if place.project.with_untracked(Option::is_none) {
         return Vec::new();
     }
@@ -87,7 +88,7 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
         line: "No files open".to_owned(),
         body: areas::Body::Work(Body::Code(place.key)),
     };
-    vec![code, page::thing(world, place)]
+    vec![code]
 }
 
 /// Everything that was typed in any project and isn't saved. A file whose name looks private

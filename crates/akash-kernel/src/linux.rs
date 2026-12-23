@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     Kernel, KernelError, KernelInfo, Project, ProjectRecovery, Result, Volume, check_volume_name,
-    project::ProjectDir, system_random, window,
+    persons_git::PersonsGit, project::ProjectDir, system_random, window,
 };
 
 const DEFAULT_KEYS: &str = "data/keys";
@@ -22,6 +22,7 @@ pub struct LinuxKernel {
     data: PathBuf,
     keys: PathBuf,
     scratch: Option<PathBuf>,
+    persons_git: Option<PersonsGit>,
     projects: Vec<Arc<dyn Project>>,
     recoveries: Vec<(String, ProjectRecovery)>,
     surface: Option<PathBuf>,
@@ -45,6 +46,7 @@ impl LinuxKernel {
             data,
             keys,
             scratch: None,
+            persons_git: None,
             projects: Vec::new(),
             recoveries: Vec::new(),
             surface: None,
@@ -58,7 +60,7 @@ impl LinuxKernel {
 
     /// Reads `AKASH_DATA`, `AKASH_KEYS`, `AKASH_SCRATCH`, `AKASH_PROJECT(S)`,
     /// `AKASH_ADDR` and, for repeatable tests, `AKASH_NOW_MS`. Empty variables
-    /// count as unset.
+    /// count as unset. Outside a container it also finds the person's Git settings.
     pub fn from_env() -> Result<Self> {
         Self::from_settings(|name| std::env::var_os(name))
     }
@@ -101,6 +103,7 @@ impl LinuxKernel {
         )?;
         kernel.scratch = set("AKASH_SCRATCH").map(PathBuf::from);
         kernel.fixed_now = fixed_now;
+        kernel.persons_git = PersonsGit::find(&read);
         if let Some(path) = set("AKASH_PROJECT") {
             kernel = kernel.with_project(path)?;
         }
@@ -123,6 +126,12 @@ impl LinuxKernel {
             }
         }
         Ok(kernel)
+    }
+
+    /// The home of the person whose Git settings count in every project granted after this.
+    pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
+        self.persons_git = Some(PersonsGit::at(home.into()));
+        self
     }
 
     pub fn with_project(self, path: impl AsRef<Path>) -> Result<Self> {
@@ -148,7 +157,8 @@ impl LinuxKernel {
                 existing.require_separate(git)?;
             }
         }
-        let project = ProjectDir::open(path, bridge, real, git_dir)?;
+        let mut project = ProjectDir::open(path, bridge, real, git_dir)?;
+        project.persons_git.clone_from(&self.persons_git);
         if self
             .projects
             .iter()

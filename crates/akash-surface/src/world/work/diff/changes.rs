@@ -2,12 +2,18 @@
 
 use std::sync::Arc;
 
-use akash_proto::{CompareProject, Comparison, DiffIssue, DiffKind, FileDiff, ProjectDiff};
+use akash_proto::{
+    CompareProject, Comparison, DiffHunk, DiffIssue, DiffKind, FileDiff, ProjectDiff,
+};
 use leptos::{prelude::*, task::spawn_local};
 use web_sys::AbortController;
 
 use super::{
-    super::{service, spot::quantity, state::Work},
+    super::{
+        service,
+        spot::quantity,
+        state::{File, State, Work},
+    },
     sheet,
 };
 
@@ -109,19 +115,75 @@ pub(super) fn show(work: Work, file: &FileDiff) -> AnyView {
     if file.issue != Some(DiffIssue::FileRequired) {
         return draw(work, file);
     }
-    let path = file.path.clone();
+    one(
+        work,
+        file.path.clone(),
+        "This file no longer has the same changes. Compare again to update the list.",
+    )
+}
+
+pub(super) fn saved(work: Work, file: File) -> AnyView {
+    one(
+        work,
+        file.path.get_value(),
+        "No saved change is listed for this file.",
+    )
+}
+
+fn one(work: Work, path: String, absent: &'static str) -> AnyView {
     load(work, Some(path.clone()), move |project| {
-        match project.files.iter().find(|f| f.path == path) {
+        match project
+            .files
+            .iter()
+            .find(|f| f.path == path || f.old_path.as_ref() == Some(&path))
+        {
             Some(file) => draw(work, file),
             None => status(
                 work,
                 Some(&path),
-                incomplete(&project).as_deref().unwrap_or(
-                    "This file no longer has the same changes. Compare again to update the list.",
-                ),
+                incomplete(&project).as_deref().unwrap_or(absent),
             ),
         }
     })
+}
+
+type Changes = Option<Result<Arc<Vec<DiffHunk>>, String>>;
+
+fn edits(file: File, visible: impl Fn() -> bool + Send + Sync + 'static) -> Memo<Changes> {
+    Memo::new(move |was: Option<&Changes>| {
+        // The editor covers the comparison. Keep its scroll and expanded lines, but
+        // unsubscribe from typing until the person comes back.
+        if !visible() {
+            return was.cloned().flatten();
+        }
+        Some(match file.state.get() {
+            State::Loading => return None,
+            State::Refused(why) => Err(why.message),
+            State::Ready if file.gone.get() => {
+                Err("The saved file was deleted. Your draft is still in the editor.".into())
+            }
+            State::Ready => file.differences().map(Arc::new).map_err(|e| e.to_string()),
+        })
+    })
+}
+
+pub(super) fn draft(work: Work, file: File) -> AnyView {
+    let parts = edits(file, move || {
+        work.reading.open.get() && work.current.with(Option::is_none)
+    });
+    let path = file.path.get_value();
+    (move || match parts.get() {
+        None => status(work, Some(&path), "Opening the saved file..."),
+        Some(Err(why)) => status(work, Some(&path), why),
+        Some(Ok(hunks)) if hunks.is_empty() => {
+            status(work, Some(&path), "No unsaved changes in this file.")
+        }
+        Some(Ok(hunks)) => {
+            let title = header(work, Some(&path), hunks.len());
+            view! { {title}{sheet::draft(work, file, hunks)} }.into_any()
+        }
+    })
+    .into_any()
 }
 
 fn draw(work: Work, file: &FileDiff) -> AnyView {
@@ -174,4 +236,38 @@ fn description(file: &FileDiff) -> Option<String> {
         _ => return None,
     };
     Some(words.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::text::{How, Spot, Text};
+    use super::*;
+
+    #[test]
+    fn a_covered_comparison_waits_for_the_editor_then_follows_the_draft_and_disk() {
+        let owner = Owner::new();
+        owner.set();
+        let file = File::new(1, "pier.rs");
+        file.begin(Text::new("quay\n"));
+        file.state.set(State::Ready);
+        let visible = RwSignal::new(true);
+        let changes = edits(file, move || visible.get());
+        let read = || changes.get_untracked().unwrap().unwrap();
+        assert!(read().is_empty());
+        visible.set(false);
+        let start = Spot::new(0, 0);
+        file.write(start, start, "// ", How::Typed);
+        assert!(read().is_empty());
+        visible.set(true);
+        let hunks = read();
+        assert_eq!(hunks[0].lines[1].text, "// quay");
+        file.take_back(&hunks[0]);
+        assert!(read().is_empty());
+        file.undo();
+        assert!(*read() == *hunks);
+        file.saved(file.text.with_value(|text| text.lines().to_vec()));
+        assert!(read().is_empty());
+        file.gone.set(true);
+        assert!(changes.get_untracked().unwrap().is_err());
+    }
 }

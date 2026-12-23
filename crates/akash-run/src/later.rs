@@ -194,6 +194,13 @@ impl Rule {
         let mut files = self.files.split_whitespace();
         files.any(|pattern| stands_for(pattern, path))
     }
+
+    fn says(&self, deleted: bool) -> RunsLater {
+        RunsLater {
+            kind: self.kind,
+            why: if deleted { self.gone } else { self.why }.into(),
+        }
+    }
 }
 
 fn stands_for(pattern: &str, path: &str) -> bool {
@@ -211,6 +218,19 @@ fn stands_for(pattern: &str, path: &str) -> bool {
     };
     wildmatch(pattern.into(), part.into(), Mode::NO_MATCH_SLASH_LITERAL)
 }
+
+/// Files that keep others out. One more rule in them does no harm, so they count only when a
+/// change can let something in. For what a checker overlooks it is the other way round.
+const IGNORE: Rule = Rule {
+    kind: RunsLaterKind::Ignore,
+    why: "It keeps files out of Git, of a release or of an agent's reach. This can let some in.",
+    gone: "It kept files out of Git, of a release or of an agent's reach. Some can get in now.",
+    files: "
+        .gitignore .dockerignore .containerignore .npmignore .vscodeignore .vercelignore
+        .helmignore .cursorignore .cursorindexingignore .codeiumignore .geminiignore
+        .aiexclude .aiignore .clineignore .rooignore .aiderignore .copilotignore .claudeignore
+    ",
+};
 
 /// A name with a dot that no rule knows.
 const DOTTED: Rule = Rule {
@@ -232,6 +252,13 @@ pub(crate) fn runs_later(
 ) -> Option<RunsLater> {
     // Some filesystems take "\u{17f}" for an "s". Upper and then lower case makes it one.
     let path = path.to_uppercase().to_lowercase();
+    if IGNORE.fits(&path) {
+        let new_at_top = start.is_none() && path.starts_with('.');
+        return match lets_in(&path, start, agent) {
+            true => Some(IGNORE.says(agent.is_none())),
+            false => new_at_top.then(|| DOTTED.says(false)),
+        };
+    }
     let mut texts = [start, agent].into_iter().flatten();
     let script = texts.any(|text| text.starts_with(b"#!"));
     let mut rules = RULES.iter();
@@ -239,15 +266,24 @@ pub(crate) fn runs_later(
     let harmless = || HARMLESS.split(' ').any(|file| stands_for(file, &path));
     let dotted = || path.split('/').any(|name| name.starts_with('.')) && !harmless();
     let found = known.or_else(|| dotted().then_some(&DOTTED))?;
-    Some(RunsLater {
-        kind: found.kind,
-        why: if agent.is_some() {
-            found.why
-        } else {
-            found.gone
+    Some(found.says(agent.is_none()))
+}
+
+/// Whether a rule is gone or has another place, or a new one takes files back in.
+fn lets_in(path: &str, start: Option<&[u8]>, agent: Option<&[u8]>) -> bool {
+    // Some tools go by `.gitignore` only as long as they have no such file of their own.
+    if start.is_none() && !stands_for(".gitignore", path) {
+        return true;
+    }
+    let [start, agent] = [start, agent].map(|text| String::from_utf8_lossy(text.unwrap_or(b"")));
+    let rule = |line: &&str| !line.trim().is_empty() && !line.starts_with('#');
+    let mut before = start.lines().filter(rule).peekable();
+    for line in agent.lines().filter(rule) {
+        if before.next_if_eq(&line).is_none() && line.trim_start().starts_with('!') {
+            return true;
         }
-        .into(),
-    })
+    }
+    before.next().is_some()
 }
 
 #[cfg(test)]
@@ -340,5 +376,43 @@ mod tests {
                 .contains("A check may be missing")
         );
         assert_eq!(why("notes.md", Some(b"a"), None), None);
+    }
+
+    #[test]
+    fn a_file_that_keeps_others_out_counts_when_it_can_let_some_in() {
+        use RunsLaterKind::*;
+        let kind = |path: &str, start: Option<&str>, agent: Option<&str>| {
+            let [start, agent] = [start, agent].map(|text| text.map(str::as_bytes));
+            runs_later(path, start, agent).map(|later| later.kind)
+        };
+        let rules = "# Mine\nsettings.json\n\n!kept.json\n*.log\n";
+        for agent in [
+            Some("!kept.json\n*.log\n"),
+            Some("settings.json\n*.log\n!kept.json\n"),
+            Some("settings.json\n!kept.json\n!mine.json\n*.log\n"),
+            Some("# settings.json\n!kept.json\n*.log\n"),
+            None,
+        ] {
+            for path in [".gitignore", "web/.dockerignore", ".cursorignore"] {
+                assert_eq!(kind(path, Some(rules), agent), Some(Ignore), "{agent:?}");
+            }
+        }
+        for agent in [
+            "settings.json\n!kept.json\n*.log\n",
+            "dist/\n# Mine\nsettings.json\n!kept.json\n*.tmp\n*.log\ntarget/\n",
+        ] {
+            assert_eq!(kind(".gitignore", Some(rules), Some(agent)), None);
+            assert_eq!(
+                kind(".gitleaksignore", Some(rules), Some(agent)),
+                Some(Program)
+            );
+        }
+        assert_eq!(kind("web/.gitignore", None, Some("dist/\n")), None);
+        assert_eq!(
+            kind("web/.gitignore", None, Some("!settings.json\n")),
+            Some(Ignore)
+        );
+        assert_eq!(kind("web/.npmignore", None, Some("test/\n")), Some(Ignore));
+        assert_eq!(kind(".gitignore", None, Some("dist/\n")), Some(Program));
     }
 }

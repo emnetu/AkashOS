@@ -59,7 +59,7 @@ docker network create $n-other >/dev/null
   one refuses "Docker's usual privileges" $(without --cap-drop)
   one refuses 'a single privilege' $all --cap-add=NET_RAW
   one refuses 'the administrator' $all --user=0:0
-  one refuses 'another account' $all --user=1000:1000
+  one refuses 'another account' $all --user=4321:4321
   one refuses 'another group' $all --group-add=0
   one refuses 'not being the first program' $all --init
   one refuses "the computer's own programs" $all --pid=host

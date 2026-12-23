@@ -2,6 +2,8 @@
 //! other. The figure is in the sentence, so a picture never has to say how much it is.
 
 mod days;
+#[cfg(test)]
+mod tests;
 mod together;
 
 use akash_figures::Reading;
@@ -30,6 +32,11 @@ pub fn piece(card: &Card, head: Head, around: &Around, offset_min: i32) -> Optio
         }
         several => together::draw(several, &card.variant, head),
     }
+}
+
+/// Sleep is recorded on the morning after.
+fn by_night(asked: &Asked) -> bool {
+    asked.name().eq_ignore_ascii_case("sleep")
 }
 
 /// How many days from one name below a picture to the next: weeks, when there are many.
@@ -64,7 +71,10 @@ pub fn sentence(asked: &Asked) -> (String, Option<String>) {
         None => {
             // "Moth preorders in the last 30 days" is a name and no sentence yet.
             let name = asked.name();
-            let over = told.strip_prefix(&name).unwrap_or(&told);
+            let mut over = told.strip_prefix(&name).unwrap_or(&told).to_owned();
+            if by_night(asked) {
+                over = over.replacen(" today.", " last night.", 1);
+            }
             split(&format!("{name}: {figure}{over}"), more)
         }
     }
@@ -134,7 +144,14 @@ fn about(asked: &Asked, reading: &Reading, days: &days::Drawn) -> String {
     });
     let goal = reading.goal.as_ref().filter(|_| picture.goal.is_some());
     let goal = goal.and_then(reached);
-    let goal = goal.map(|said| said.replace("reached it", "reached the goal"));
+    let goal = goal.map(|said| {
+        let said = said.replace("reached it", "reached the goal");
+        if by_night(asked) {
+            said.replace("days", "nights")
+        } else {
+            said
+        }
+    });
     let grains = matches!(picture.form, Form::Piles { .. }).then(|| {
         if asked.window.days == 1 {
             "Each grain is one of them, and the days before are paler.".to_owned()
@@ -145,7 +162,9 @@ fn about(asked: &Asked, reading: &Reading, days: &days::Drawn) -> String {
     let mut said: Vec<String> = [gaps, goal, grains].into_iter().flatten().collect();
     // With a value below every day, everybody sees which of them is the highest.
     if said.is_empty() || !days.roomy {
-        said.push(days.most.clone());
+        let told = asked.said.as_deref().unwrap_or_default();
+        let new = days.ends.iter().find(|(figure, _)| !told.contains(figure));
+        said.extend(new.map(|(_, said)| said.clone()));
     }
     said.truncate(2);
     typeset(&capital(&said.join(" ")))

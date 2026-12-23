@@ -426,7 +426,7 @@
 }
 
 .w-thing[data-chosen] :is(.w-full, .w-short) {
-  border-color: var(--w-ink);
+  border-color: var(--w-accent);
 }
 
 .w-thing:focus-visible :is(.w-full, .w-short) {
