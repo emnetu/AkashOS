@@ -137,6 +137,9 @@ pub(crate) struct When {
     pub window: Option<(u16, u16)>,
     /// How to say it back: "tomorrow", "in the last 7 days", "on Thursday".
     pub said: String,
+    /// The same for whatever looks back, where that is another day: "on 14 December" for "the
+    /// 14th", which is "on 14 January" for plans.
+    pub was: Option<String>,
     /// "My day" is today only until someone says which day.
     pub vague: bool,
     /// Measured from one of the person's own events.
@@ -164,11 +167,26 @@ impl When {
                 )
             }),
             said: said.into(),
+            was: None,
             vague: false,
             beside: false,
             shift: 0,
             rolling: false,
             edge: None,
+        }
+    }
+
+    /// From when these days end: "from Friday" for "until Friday".
+    pub fn onwards(&mut self) {
+        self.ahead = (self.ahead.1, EVER);
+        self.back = (0, 0);
+        self.said = self.said.replacen("until", "from", 1);
+    }
+
+    /// Looking back, "the 14th" is the last one there was.
+    pub fn look_back(&mut self) {
+        if let Some(was) = self.was.take() {
+            self.said = was;
         }
     }
 
@@ -471,7 +489,8 @@ impl Reader<'_> {
                 (self.at(i) == "from").then_some((j, a))
             }
             "since" => {
-                let (end, p) = point(i + 1)?;
+                let (end, mut p) = point(i + 1)?;
+                p.look_back();
                 Some((
                     end,
                     When::new((p.back.0, 0), (p.back.0, 0), named("since", &p)),
@@ -588,10 +607,15 @@ impl Reader<'_> {
         let next = self.at(i + 1);
         // "Tomorrow", "Friday" and the like can each be followed by a part of the day.
         let parted = |end: usize, mut when: When| {
-            if let Some(hours) = part(self.at(end)) {
+            // "Tomorrow morning", "on the 20th in the morning"
+            let apart = self.at(end) == "in" && self.at(end + 1) == "the";
+            let at = end + if apart { 2 } else { 0 };
+            if let Some(hours) = part(self.at(at)) {
+                let of = if apart { "in the " } else { "" };
                 when.hours = Some(hours);
-                when.said = format!("{} {}", when.said, self.at(end));
-                return Some((end + 1, when));
+                when.said = format!("{} {of}{}", when.said, self.at(at));
+                when.was = when.was.map(|was| format!("{was} {of}{}", self.at(at)));
+                return Some((at + 1, when));
             }
             if self.at(end) == "at"
                 && let Some(time) = clock(self.at(end + 1)).or_else(|| hour(self.at(end + 1)))
@@ -617,6 +641,19 @@ impl Reader<'_> {
                 // "How many a day" is a rate, not a stretch of time.
                 _ if number(word).is_some() => return Some((end, When::last(days))),
                 _ => {}
+            }
+        }
+        // "At noon tomorrow", "at 3pm on Friday"
+        let noon = matches!(word, "noon" | "midday").then_some(12 * 60);
+        if let Some(time) = clock(word).or(noon) {
+            let next = i + 1 + usize::from(self.at(i + 1) == "on");
+            let dated = !self.at(next).is_empty();
+            let that_day = dated.then(|| self.point(next)).flatten();
+            let that_day = that_day.filter(|(_, d)| d.ahead.0 == d.ahead.1 && d.hours.is_none());
+            if let Some((end, mut when)) = that_day {
+                when.hours = Some((time, time));
+                when.said = format!("{} at {word}", when.said);
+                return Some((end, when));
             }
         }
         if let Some(time) = clock(word) {
@@ -664,6 +701,23 @@ impl Reader<'_> {
                 when.said = "last night".into();
                 return Some((i + 2, when));
             }
+            // "The last day of the year"
+            ("last" | "first", "day") if self.at(i + 2) == "of" => {
+                let j = i + 3 + usize::from(matches!(self.at(i + 3), "the" | "this"));
+                let (year, month, _) = civil(day.today());
+                let (from, next) = match self.at(j) {
+                    "year" => (days(year, 1, 1), days(year + 1, 1, 1)),
+                    "month" => (
+                        days(year, month, 1),
+                        days(year + month / 12, month % 12 + 1, 1),
+                    ),
+                    "week" => (day.today() - today, day.today() - today + 7),
+                    _ => return None,
+                };
+                let at = if word == "last" { next - 1 } else { from } - day.today();
+                let span = (at.min(0), at.min(0));
+                return Some((j + 1, When::new(span, (at, at), day.name(at))));
+            }
             ("end" | "rest", "of") => {
                 let j = i + 2 + usize::from(self.at(i + 2) == "the");
                 let to = match self.at(j) {
@@ -692,6 +746,19 @@ impl Reader<'_> {
         }
         // "The start of November", "the beginning of the month"
         if matches!(word, "start" | "beginning") && next == "of" {
+            // The month on the calendar, and not the last thirty days.
+            let j = i + 2 + usize::from(matches!(self.at(i + 2), "the" | "this" | "our"));
+            let (year, _, date) = civil(day.today());
+            let first = match self.at(j) {
+                "week" => Some(-today),
+                "month" => Some(1 - date),
+                "year" => Some(days(year, 1, 1) - day.today()),
+                _ => None,
+            };
+            if let Some(first) = first {
+                let said = format!("the start of the {}", self.at(j));
+                return Some((j + 1, When::new((first, first), (first, first), said)));
+            }
             let (end, whole) = self.point(i + 2)?;
             let first = whole.back.0;
             let said = whole.said.trim_start_matches("in ").to_owned();
@@ -886,7 +953,10 @@ impl Reader<'_> {
             Some(_) => format!("on {}", self.day.date(ahead.0)),
             None => format!("in {}", MONTHS[month? as usize - 1]),
         };
-        Some((end, When::new((back.0, back.1.min(0)), ahead, said)))
+        let mut when = When::new((back.0, back.1.min(0)), ahead, said);
+        let other = date.is_some() && back.0 != ahead.0;
+        when.was = other.then(|| format!("on {}", self.day.date(back.0)));
+        Some((end, when))
     }
 }
 

@@ -10,19 +10,27 @@
 mod api;
 mod code;
 mod deed;
+mod history;
 mod item;
 mod live;
+mod machine;
 mod place;
 mod run;
+mod screen;
+mod stream;
 mod view;
 mod web;
 
 pub use api::*;
 pub use code::*;
 pub use deed::*;
+pub use history::*;
 pub use item::*;
 pub use live::*;
+pub use machine::*;
 pub use place::*;
 pub use run::*;
+pub use screen::*;
+pub use stream::*;
 pub use view::*;
 pub use web::*;

@@ -4,18 +4,17 @@ mod code;
 
 use akash_live::Error;
 use akash_proto::{
-    OpenFile, ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository, SaveFile,
-    TerminalClose, TerminalCursor, TerminalInput, TerminalOpen, TerminalResize, TerminalSession,
+    OpenFile, PartialInput, ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository,
+    SaveFile, TerminalClose, TerminalInput, TerminalOpen, TerminalResize, TerminalSession,
     WatchFile,
 };
 use axum::{
     Json,
     extract::{DefaultBodyLimit, State},
-    http::{StatusCode, header},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
 };
-use futures_util::stream;
 
 use super::{Routes, SMALL, Shared};
 use crate::reply::{Body, Fault, Reply};
@@ -27,7 +26,6 @@ pub(super) fn routes(api: Routes) -> Routes {
     api.route("/api/live/terminal/open", post(open).layer(SMALL))
         .route("/api/live/terminal/input", post(input).layer(SMALL))
         .route("/api/live/terminal/resize", post(resize).layer(SMALL))
-        .route("/api/live/terminal/stream", post(stream).layer(SMALL))
         .route("/api/live/terminal/close", post(close).layer(SMALL))
         .route("/api/live/list", post(list).layer(SMALL))
         .route("/api/live/read", post(read).layer(SMALL))
@@ -40,6 +38,7 @@ impl From<Error> for Fault {
     fn from(error: Error) -> Self {
         let status = match error {
             Error::Ended => StatusCode::GONE,
+            Error::PartialInput { .. } => StatusCode::REQUEST_TIMEOUT,
             Error::Input
             | Error::Size
             | Error::Binary
@@ -62,9 +61,20 @@ async fn open(State(s): Shared, Body(request): Body<TerminalOpen>) -> Reply<Json
     Ok(Json(s.live.open(request).await?))
 }
 
-async fn input(State(s): Shared, Body(request): Body<TerminalInput>) -> Reply<StatusCode> {
-    s.live.input(request).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn input(State(s): Shared, Body(request): Body<TerminalInput>) -> Reply<Response> {
+    match s.live.input(request).await {
+        Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Err(error @ Error::PartialInput { written, total }) => Ok((
+            StatusCode::REQUEST_TIMEOUT,
+            Json(PartialInput {
+                written,
+                total,
+                message: error.to_string(),
+            }),
+        )
+            .into_response()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 async fn resize(State(s): Shared, Body(request): Body<TerminalResize>) -> Reply<StatusCode> {
@@ -101,21 +111,4 @@ async fn watch(State(s): Shared, Body(request): Body<WatchFile>) -> Reply<Respon
 
 async fn repository(State(s): Shared, Body(request): Body<ProjectRef>) -> Reply<Json<Repository>> {
     Ok(Json(s.live.repository(request).await?))
-}
-
-async fn stream(State(s): Shared, Body(request): Body<TerminalCursor>) -> Reply<Response> {
-    let listener = s.live.listen(request)?;
-    let lines = stream::unfold(listener, |mut listener| async move {
-        let event = listener.next_event().await?;
-        let line = serde_json::to_vec(&event).map(|mut json| {
-            json.push(b'\n');
-            json
-        });
-        Some((line, listener))
-    });
-    Ok((
-        [(header::CONTENT_TYPE, "application/x-ndjson")],
-        axum::body::Body::from_stream(lines),
-    )
-        .into_response())
 }

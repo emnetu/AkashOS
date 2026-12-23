@@ -2,9 +2,13 @@
 
 use std::time::Duration;
 
-use akash_proto::{WebAddress, WebFrame, WebPlayer};
+use akash_proto::{DevServer, Live, WebAddress, WebFrame, WebPlayer};
 use leptos::{ev, html, prelude::*};
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{
+    AbortController, ReferrerPolicy, RequestCache, RequestCredentials, RequestInit, RequestMode,
+};
 
 #[component]
 pub fn Lab() -> impl IntoView {
@@ -35,6 +39,7 @@ pub fn Lab() -> impl IntoView {
                     }
                 }>"Open"</button>
                 <p class="small">"Opening a player contacts YouTube, Vimeo or Spotify."</p>
+                <p class="small">"For a local server, enter http://localhost:3000 or http://127.0.0.1:3000 with your port."</p>
             </div>
             {move || opened.get().map(|result| match result {
                 Ok(address) => view! {
@@ -87,6 +92,9 @@ pub enum WebState {
     Offline,
     Unavailable,
     External,
+    OwnPort,
+    Answered,
+    Retrying,
 }
 
 impl WebState {
@@ -112,8 +120,44 @@ impl WebState {
         true
     }
 
-    fn message(self) -> &'static str {
+    fn server_start(self, server: DevServer, origin: &str) -> Self {
+        if !server.can_preview_on(origin) {
+            Self::OwnPort
+        } else if self == Self::Loading {
+            Self::Loading
+        } else {
+            Self::Waiting
+        }
+    }
+
+    fn checking_server(self) -> bool {
+        matches!(self, Self::Loading | Self::Answered | Self::Retrying)
+    }
+
+    fn server_reply(&mut self, answered: bool) -> bool {
+        let next = if answered {
+            Self::Answered
+        } else {
+            Self::Retrying
+        };
+        if !self.checking_server() || *self == next {
+            return false;
+        }
+        *self = next;
+        true
+    }
+
+    fn message(self, server: bool) -> &'static str {
         match self {
+            Self::Waiting if server => "Open the preview to contact this port.",
+            Self::Loading if server => "Checking the local server...",
+            Self::Unavailable if server => "This browser couldn't start the preview.",
+            Self::External if server => {
+                "This browser can't isolate a local preview. Open it in your browser instead."
+            }
+            Self::OwnPort => "AkashOS can't preview its own port. Choose another port.",
+            Self::Answered => "The server answered. If it blocks previews, use Open in browser.",
+            Self::Retrying => "No answer on this port. Trying again automatically.",
             Self::Waiting => "Open this player to contact the site.",
             Self::Loading => "Loading the player...",
             Self::Ready => "",
@@ -132,10 +176,18 @@ pub fn Web(
     #[prop(into)] size: Signal<(f64, f64)>,
     state: RwSignal<WebState>,
 ) -> impl IntoView {
-    let frame = address.live().and_then(|live| live.web_frame());
+    let live = address.live();
+    let frame = live.as_ref().and_then(Live::web_frame);
+    let server = match live {
+        Some(Live::DevServer(server)) => Some(server),
+        _ => None,
+    };
     let link = NodeRef::<html::A>::new();
     let opened = state.get_untracked() == WebState::Loading;
-    if frame.is_none() {
+    if let Some(server) = server {
+        // Loopback works without an Internet connection.
+        state.update(|s| *s = s.server_start(server, &window().origin()));
+    } else if frame.is_none() {
         state.set(WebState::External);
     } else {
         let connection = move |online| state.update(|s| *s = s.connection(online));
@@ -159,37 +211,139 @@ pub fn Web(
             let _ = link.focus_with_options(&focus);
         }
     });
+    let site = server.map_or_else(|| address.site().to_owned(), DevServer::url);
+    let own_port = state.get_untracked() == WebState::OwnPort;
+    let server = server.filter(|_| !own_port);
     view! {
         <section style="display:flex;flex-direction:column;overflow:clip"
             style:width=move || format!("{}px", size.get().0)
             style:height=move || format!("{}px", size.get().1)>
             <header style="display:flex;align-items:center;justify-content:space-between">
-                <h2 style="overflow-wrap:anywhere">{address.site().to_owned()}</h2>
-                <a class="pen-link" node_ref=link href=address.href().to_owned()
-                    target="_blank" rel="noopener noreferrer"
-                    on:click=move |e| if !e.is_trusted() { e.prevent_default(); }
-                    on:keydown=move |e| if e.key() == "Enter" && e.repeat() { e.prevent_default(); }>
-                    "Open in browser"
-                </a>
+                <h2 style="overflow-wrap:anywhere">{site}</h2>
+                <Show when=move || server.is_some() && state.get().checking_server()>
+                    <button type="button" class="pen-link" on:click=move |_| state.set(WebState::Waiting)>
+                        "Stop preview"
+                    </button>
+                </Show>
+                {(!own_port).then(|| view! {
+                    <a class="pen-link" node_ref=link href=address.href().to_owned()
+                        target="_blank" rel="noopener noreferrer"
+                        on:click=move |e| if !e.is_trusted() { e.prevent_default(); }
+                        on:keydown=move |e| if e.key() == "Enter" && e.repeat() { e.prevent_default(); }>
+                        "Open in browser"
+                    </a>
+                })}
             </header>
-            <div style="position:relative;flex:1;min-height:0">
+            <div style="position:relative;display:flex;flex-direction:column;align-items:start;flex:1;min-height:0">
                 {frame.map(|frame| view! {
                     <Show when=move || state.get().mounted()>
                         <Player frame=frame.clone() state />
                     </Show>
                 })}
-                <p role="status">{move || state.get().message()}</p>
+                <p role="status">{move || state.get().message(server.is_some())}</p>
+                {server.map(|server| view! {
+                    <Show when=move || state.get().checking_server()>
+                        <ServerPreview server state />
+                    </Show>
+                })}
                 <Show when=move || matches!(state.get(), WebState::Waiting | WebState::Unavailable)>
                     <button type="button" class="pen-link" on:click=move |e| {
                         if e.is_trusted() {
-                            state.set(WebState::Loading.connection(window().navigator().on_line()));
+                            state.set(if server.is_some() {
+                                WebState::Loading
+                            } else {
+                                WebState::Loading.connection(window().navigator().on_line())
+                            });
                         }
                     }>
-                        {move || if state.get() == WebState::Waiting { "Open player" } else { "Try again" }}
+                        {move || match (state.get(), server) {
+                            (WebState::Waiting, Some(_)) => "Open preview",
+                            (WebState::Waiting, None) => "Open player",
+                            _ => "Try again",
+                        }}
                     </button>
                 </Show>
             </div>
         </section>
+    }
+}
+
+#[component]
+fn ServerPreview(server: DevServer, state: RwSignal<WebState>) -> impl IntoView {
+    // A frame fires load even on connection refusal. A no-CORS HEAD needs no
+    // cooperation from the server, but must follow redirects. Give the check a
+    // scriptless document whose CSP restricts even redirects to the chosen port.
+    let policy = format!(
+        r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src {}">"#,
+        server.url()
+    );
+    let probe = NodeRef::<html::Iframe>::new();
+    let loaded = RwSignal::new(false);
+    Effect::new(move |_| {
+        if !loaded.get() {
+            return;
+        }
+        // Vite's modules need their own origin. Don't share ambient cookies
+        // across ports in a browser that can't give the frame fresh storage.
+        let Some(scope) = probe
+            .get_untracked()
+            .filter(|frame| frame.has_attribute("credentialless"))
+            .and_then(|frame| frame.content_document())
+            .filter(|doc| doc.url().as_deref() == Ok("about:srcdoc"))
+            .and_then(|doc| doc.default_view())
+        else {
+            state.set(WebState::External);
+            return;
+        };
+        let request = RequestInit::new();
+        request.set_method("HEAD");
+        request.set_mode(RequestMode::NoCors);
+        request.set_credentials(RequestCredentials::Omit);
+        request.set_referrer_policy(ReferrerPolicy::NoReferrer);
+        request.set_cache(RequestCache::NoStore);
+        let pending = StoredValue::new_local(None::<AbortController>);
+        on_cleanup(move || {
+            if let Some(request) = pending.get_value() {
+                request.abort();
+            }
+        });
+        let check = move || {
+            if let Some(previous) = pending.get_value() {
+                previous.abort();
+                state.maybe_update(|s| s.server_reply(false));
+            }
+            let Ok(controller) = AbortController::new() else {
+                state.set(WebState::Unavailable);
+                return;
+            };
+            let signal = controller.signal();
+            pending.set_value(Some(controller));
+            request.set_signal(Some(&signal));
+            let reply = scope.fetch_with_str_and_init(&server.url(), &request);
+            spawn_local(async move {
+                // Opaque success means HTTP answered, not that framing is permitted.
+                let answered = JsFuture::from(reply).await.is_ok();
+                if !signal.aborted() {
+                    pending.set_value(None);
+                    state.maybe_update(|s| s.server_reply(answered));
+                }
+            });
+        };
+        check();
+        match set_interval_with_handle(check, Duration::from_secs(2)) {
+            Ok(timer) => on_cleanup(move || timer.clear()),
+            Err(_) => state.set(WebState::Unavailable),
+        }
+    });
+    view! {
+        <iframe hidden title="Local server check" node_ref=probe sandbox="allow-same-origin"
+            prop:credentialless=true referrerpolicy="no-referrer" srcdoc=policy
+            on:load=move |_| loaded.set(true)></iframe>
+        <Show when=move || state.get() == WebState::Answered>
+            <iframe title="Local development server" sandbox="allow-scripts allow-same-origin"
+                prop:credentialless=true referrerpolicy="no-referrer"
+                style="flex:1;min-height:0;border:0;width:100%" src=server.url()></iframe>
+        </Show>
     }
 }
 
@@ -319,6 +473,43 @@ mod tests {
 
     fn no_code() -> Option<f64> {
         panic!("Only a YouTube onError signal may read an error code")
+    }
+
+    #[test]
+    fn only_an_explicit_open_can_start_checking_a_different_port() {
+        let server = DevServer {
+            host: akash_proto::DevHost::Localhost,
+            port: 3000.try_into().unwrap(),
+        };
+        let origin = "http://127.0.0.1:7777";
+        for restored in [WebState::default(), WebState::Answered, WebState::Retrying] {
+            assert_eq!(restored.server_start(server, origin), WebState::Waiting);
+        }
+        let mut own = WebState::Loading.server_start(server, "http://127.0.0.1:3000");
+        assert_eq!(own, WebState::OwnPort);
+        assert!(!own.checking_server());
+        assert!(!own.server_reply(true));
+        assert!(
+            WebState::Loading
+                .server_start(server, origin)
+                .checking_server()
+        );
+    }
+
+    #[test]
+    fn checks_recover_without_reloading_a_running_page_or_reviving_a_stopped_one() {
+        let mut state = WebState::Loading;
+        assert!(state.server_reply(false));
+        assert_eq!(state, WebState::Retrying);
+        assert!(state.server_reply(true));
+        assert_eq!(state, WebState::Answered);
+        assert!(!state.server_reply(true));
+        assert!(state.server_reply(false));
+        assert!(state.checking_server());
+        assert!(state.server_reply(true));
+        state = WebState::Waiting;
+        assert!(!state.server_reply(true));
+        assert!(!state.checking_server());
     }
 
     #[test]

@@ -234,13 +234,15 @@ impl Scan {
             }
             let take = self.pending.len().min(PAGE - matches.len());
             matches.extend(self.pending.drain(..take));
+            let elapsed = kernel.uptime_us().saturating_sub(start);
             if self.done
                 || matches.len() == PAGE
-                || kernel.uptime_us().saturating_sub(start) >= PAGE_US
+                || elapsed >= PAGE_US
+                || (!matches.is_empty() && elapsed >= 15_000)
             {
                 break;
             }
-            match self.walk.step(project, |_| false) {
+            match self.walk.step(&mut reader, |_| false) {
                 Ok(Step::Continue) => continue,
                 Ok(Step::Done) => self.done = true,
                 Ok(Step::File { path, private }) => {

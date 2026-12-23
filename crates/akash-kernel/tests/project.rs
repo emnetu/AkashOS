@@ -115,19 +115,35 @@ fn dotfiles_are_visible_and_only_the_editor_can_opt_into_private_bytes() {
     for name in [".github", ".git", ".ssh"] {
         fs::create_dir(dir.join(name)).unwrap();
     }
-    for name in [".env.example", ".eslintrc.json", ".ssh/config", ".git/HEAD"] {
+    for name in [
+        ".env.example",
+        ".eslintrc.json",
+        ".ssh/config",
+        ".git/HEAD",
+        "tokens.css",
+        "auth-tokens.css",
+        "tokens.json",
+        ".tokens.css",
+    ] {
         fs::write(dir.join(name), "example").unwrap();
     }
     let names = grant.browse("").unwrap();
-    assert_eq!(names.len(), 5);
+    assert_eq!(names.len(), 9);
     assert!(names.iter().any(|e| e.name == ".git" && e.blocked));
     assert!(names.iter().any(|e| e.name == ".env.example" && e.private));
     assert!(grant.browse(".ssh").unwrap()[0].private);
-    assert_eq!(grant.list("").unwrap().len(), 2);
+    assert_eq!(grant.list("").unwrap().len(), 3);
     assert!(grant.browse(".git").is_err());
     assert!(grant.read_private(".git/HEAD", 10).is_err());
     assert_eq!(grant.read(".eslintrc.json", 10).unwrap(), b"example");
-    for name in [".env.example", ".ssh/config"] {
+    assert_eq!(grant.read("tokens.css", 10).unwrap(), b"example");
+    for name in [
+        ".env.example",
+        ".ssh/config",
+        "auth-tokens.css",
+        "tokens.json",
+        ".tokens.css",
+    ] {
         assert!(grant.read(name, 10).is_err());
         assert_eq!(grant.read_private(name, 10).unwrap(), b"example");
     }
@@ -222,4 +238,40 @@ fn a_new_file_replaces_nothing_and_only_known_contents_are_removed() {
     assert!(dir.join("alias").exists());
     assert_eq!(fs::read(outside.join("other")).unwrap(), b"outside");
     assert_eq!(fs::read_dir(&outside).unwrap().count(), kept);
+}
+
+#[test]
+fn moves_never_replace_another_entry_or_change_which_bytes_are_private() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let grant = project(tmp.path());
+    let edit = grant.editor(false);
+    edit.create_folder("src").unwrap();
+    grant.create("old", b"hello", true).unwrap();
+    grant.create("src/kept", b"untouched", false).unwrap();
+    for dest in ["src/kept", "src", ".git", ".env", "../new"] {
+        assert!(edit.rename("old", dest, Some(b"hello")).is_err());
+    }
+    assert!(edit.rename("old", "src/new", Some(b"stale")).is_err());
+    assert!(edit.rename("old", "src/new", None).is_err());
+    edit.rename("old", "src/new", Some(b"hello")).unwrap();
+    assert!(grant.read("old", 10).is_err());
+    assert!(edit.remove_folder("src").is_err());
+    edit.create_folder("existing").unwrap();
+    assert!(edit.rename("src", "existing", None).is_err());
+    edit.rename("src", "dest", None).unwrap();
+    assert_eq!(grant.read("dest/kept", 10).unwrap(), b"untouched");
+    assert_eq!(grant.read("dest/new", 10).unwrap(), b"hello");
+    grant.replace("dest/new", b"hello", b"saved").unwrap();
+    #[cfg(unix)]
+    assert_eq!(grant.read_tracked("dest/new", 10).unwrap().1, Some(true));
+    grant
+        .editor(true)
+        .create(".env.example", b"sample", false)
+        .unwrap();
+    assert!(grant.replace(".env.example", b"sample", b"wrong").is_err());
+    grant
+        .editor(true)
+        .replace(".env.example", b"sample", b"demo")
+        .unwrap();
+    assert_eq!(grant.read_private(".env.example", 10).unwrap(), b"demo");
 }

@@ -6,7 +6,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use akash_kernel::Project;
+use akash_kernel::{Entry, Project, ProjectReader};
 use akash_proto::LeftOutWhy;
 use bstr::ByteSlice;
 use gix_glob::pattern::Case;
@@ -29,7 +29,7 @@ pub(crate) enum Seen<'a> {
 /// Answers `false` when it stopped before the end, because of `visit`, `stop` or its limit.
 ///
 /// The code search for the person has a walk of its own in `akash-live`. That one doesn't
-/// need to say what it skipped.
+/// need to say what it skipped, and shows private names to the person.
 pub(crate) fn walk(
     project: &dyn Project,
     under: &str,
@@ -41,7 +41,7 @@ pub(crate) fn walk(
         let _ = rules.add_patterns_buffer(&bytes, "info/exclude", None, Default::default());
     }
     let mut walk = Walk {
-        project,
+        reader: project.reader(),
         under,
         stop,
         rules,
@@ -52,7 +52,7 @@ pub(crate) fn walk(
 }
 
 struct Walk<'a> {
-    project: &'a dyn Project,
+    reader: ProjectReader<'a>,
     under: &'a str,
     stop: &'a AtomicBool,
     rules: gix_ignore::Search,
@@ -63,7 +63,7 @@ struct Walk<'a> {
 impl Walk<'_> {
     fn folder(&mut self, folder: &str) -> ControlFlow<()> {
         // It may have gone since its parent was read.
-        let Ok(entries) = self.project.scan(folder) else {
+        let Ok(entries) = self.reader.scan(folder) else {
             return ControlFlow::Continue(());
         };
         // Build output, also where no rule says so.
@@ -72,9 +72,8 @@ impl Walk<'_> {
             return ControlFlow::Continue(());
         }
         let before = self.rules.patterns.len();
-        let has_rules = |entry: &akash_kernel::Entry| {
-            entry.name == ".gitignore" && !entry.directory && !entry.blocked
-        };
+        let has_rules =
+            |entry: &Entry| entry.name == ".gitignore" && !entry.directory && !entry.blocked;
         if entries.iter().any(has_rules) {
             self.add_rules(&join(folder, ".gitignore"));
         }
@@ -121,7 +120,7 @@ impl Walk<'_> {
     }
 
     fn add_rules(&mut self, path: &str) {
-        let Ok(bytes) = self.project.read(path, RULES_BYTES) else {
+        let Ok((bytes, _)) = self.reader.read_tracked(path, RULES_BYTES) else {
             return;
         };
         let root = Path::new("project");

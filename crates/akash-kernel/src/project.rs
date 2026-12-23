@@ -25,30 +25,71 @@ pub struct Entry {
 /// adjacent entries, never file contents or handles across requests.
 pub struct ProjectReader<'a> {
     project: &'a ProjectDir,
-    parent: Option<(String, Dir)>,
+    parents: Vec<(String, Dir)>,
+}
+
+/// A single explicit editor operation. Automatic clients use `Project`'s
+/// non-private operations instead.
+pub struct ProjectEditor<'a> {
+    project: &'a ProjectDir,
+    allow_private: bool,
 }
 
 impl ProjectReader<'_> {
+    fn directory(&mut self, path: &str) -> io::Result<&Dir> {
+        if path.is_empty() {
+            return Ok(&self.project.root);
+        }
+        let mut depth = 0;
+        for name in path.split('/') {
+            if self
+                .parents
+                .get(depth)
+                .is_none_or(|(cached, _)| cached != name)
+            {
+                self.parents.truncate(depth);
+                let parent = self
+                    .parents
+                    .last()
+                    .map_or(&self.project.root, |(_, dir)| dir);
+                self.parents.push((name.to_owned(), descend(parent, name)?));
+            }
+            depth += 1;
+        }
+        Ok(&self.parents[depth - 1].1)
+    }
+
+    /// No per-file stat for searches. The file is still checked on open.
+    pub fn scan(&mut self, directory: &str) -> io::Result<Vec<Entry>> {
+        if !directory.is_empty() {
+            check_project_path(directory)?;
+        }
+        if private_project_path(directory) {
+            return Err(DENIED.into());
+        }
+        entries(self.directory(directory)?, directory, false)
+    }
+
     pub fn read_tracked(
         &mut self,
         path: &str,
         limit: usize,
     ) -> io::Result<(Vec<u8>, Option<bool>)> {
-        check_project_path(path)?;
         if private_project_path(path) {
             return Err(DENIED.into());
         }
+        self.read_private(path, limit)
+    }
+
+    /// Includes private names only for an explicitly requested file.
+    pub fn read_private(
+        &mut self,
+        path: &str,
+        limit: usize,
+    ) -> io::Result<(Vec<u8>, Option<bool>)> {
+        check_project_path(path)?;
         let (parent, name) = split(path);
-        let dir = match &mut self.parent {
-            Some((path, dir)) if path == parent => dir,
-            _ => {
-                &mut self
-                    .parent
-                    .insert((parent.into(), self.project.directory(parent)?))
-                    .1
-            }
-        };
-        let file = ordinary(dir, name)?;
+        let file = ordinary(self.directory(parent)?, name)?;
         #[cfg(unix)]
         let executable = {
             use cap_std::fs::PermissionsExt;
@@ -64,7 +105,8 @@ impl ProjectReader<'_> {
 #[async_trait::async_trait]
 pub trait Terminal: Send + Sync + 'static {
     async fn read(&self, buffer: &mut [u8]) -> io::Result<usize>;
-    async fn write(&self, bytes: &[u8]) -> io::Result<()>;
+    /// One write, returning the number of input bytes accepted by the PTY.
+    async fn write(&self, bytes: &[u8]) -> io::Result<usize>;
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
 }
 
@@ -80,9 +122,6 @@ pub trait Project: Send + Sync + 'static {
     fn require_separate(&self, private: &Path) -> Result<()>;
     /// Names for the person, including entries that cannot safely be opened.
     fn browse(&self, directory: &str) -> io::Result<Vec<Entry>>;
-    /// As `browse`, without the per-file size and hard link inspection.
-    /// Opening a matched file still performs all checks.
-    fn scan(&self, directory: &str) -> io::Result<Vec<Entry>>;
     /// Automatic walks never descend into a private directory or a link.
     fn list(&self, directory: &str) -> io::Result<Vec<Entry>> {
         let mut entries = self.browse(directory)?;
@@ -100,15 +139,24 @@ pub trait Project: Send + Sync + 'static {
     fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)> {
         self.reader().read_tracked(path, limit)
     }
+    fn editor(&self, allow_private: bool) -> ProjectEditor<'_>;
     /// Replace an existing ordinary file only if its contents still match.
-    fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()>;
+    fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
+        self.editor(false).replace(path, expected, data)
+    }
     /// Put a new file where nothing is yet, with the folders it needs. Never replaces anything.
     /// `executable` only means something on filesystems that have such a bit.
-    fn create(&self, path: &str, data: &[u8], executable: bool) -> io::Result<()>;
+    fn create(&self, path: &str, data: &[u8], executable: bool) -> io::Result<()> {
+        self.editor(false).create(path, data, executable)
+    }
     /// Remove an ordinary file only if its contents still match.
-    fn remove(&self, path: &str, expected: &[u8]) -> io::Result<()>;
+    fn remove(&self, path: &str, expected: &[u8]) -> io::Result<()> {
+        self.editor(false).remove(path, expected)
+    }
     /// Remove a folder only if nothing is in it.
-    fn remove_folder(&self, path: &str) -> io::Result<()>;
+    fn remove_folder(&self, path: &str) -> io::Result<()> {
+        self.editor(false).remove_folder(path)
+    }
     /// Read-only repository metadata. No discovery, config, hooks or alternates.
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
     fn git_packs(&self) -> io::Result<Vec<String>>;
@@ -271,108 +319,24 @@ impl Project for ProjectDir {
         entries(&self.directory(directory)?, directory, true)
     }
 
-    fn scan(&self, directory: &str) -> io::Result<Vec<Entry>> {
-        entries(&self.directory(directory)?, directory, false)
-    }
-
     fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
-        let (dir, name) = self.parent(path, true)?;
-        contents(ordinary(&dir, name)?, limit)
+        self.reader()
+            .read_private(path, limit)
+            .map(|(bytes, _)| bytes)
     }
 
     fn reader(&self) -> ProjectReader<'_> {
         ProjectReader {
             project: self,
-            parent: None,
+            parents: Vec::new(),
         }
     }
 
-    fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
-        let _guard = self.guard()?;
-        let (dir, name) = self.parent(path, false)?;
-        let original = ordinary(&dir, name)?;
-        let permissions = original.metadata()?.permissions();
-        if permissions.readonly() {
-            return Err(DENIED.into());
+    fn editor(&self, allow_private: bool) -> ProjectEditor<'_> {
+        ProjectEditor {
+            project: self,
+            allow_private,
         }
-        #[cfg(unix)]
-        {
-            use cap_std::fs::PermissionsExt;
-            if permissions.mode() & 0o7000 != 0 {
-                return Err(DENIED.into());
-            }
-        }
-        drop(original);
-        let mut draft = cap_tempfile::TempFile::new(&dir)?;
-        draft.as_file().set_permissions(permissions)?;
-        draft.write_all(data)?;
-        draft.as_file().sync_all()?;
-        // Reopen under the same parent handle *after* flushing the draft.
-        unchanged(ordinary(&dir, name)?, expected)?;
-        draft.replace(name)?;
-        #[cfg(unix)]
-        dir.open(".")?.sync_all()?;
-        Ok(())
-    }
-
-    fn create(&self, path: &str, data: &[u8], executable: bool) -> io::Result<()> {
-        check_project_path(path)?;
-        if private_project_path(path) {
-            return Err(DENIED.into());
-        }
-        let (parent, name) = split(path);
-        let _guard = self.guard()?;
-        let mut dir = self.root.try_clone()?;
-        for folder in parent.split('/').filter(|folder| !folder.is_empty()) {
-            dir = match descend(&dir, folder) {
-                Err(e) if e.kind() == ErrorKind::NotFound => {
-                    dir.create_dir(folder)?;
-                    descend(&dir, folder)?
-                }
-                found => found?,
-            };
-        }
-        let mut options = cap_std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        if executable {
-            use cap_std::fs::OpenOptionsExt;
-            options.mode(0o777);
-        }
-        #[cfg(not(unix))]
-        let _ = executable;
-        let mut file = dir.open_with(name, &options)?;
-        let written = file.write_all(data).and_then(|()| file.sync_all());
-        drop(file);
-        if written.is_err() {
-            let _ = dir.remove_file(name);
-        }
-        written?;
-        #[cfg(unix)]
-        dir.open(".")?.sync_all()?;
-        Ok(())
-    }
-
-    fn remove(&self, path: &str, expected: &[u8]) -> io::Result<()> {
-        let _guard = self.guard()?;
-        let (dir, name) = self.parent(path, false)?;
-        let file = ordinary(&dir, name)?;
-        if file.metadata()?.permissions().readonly() {
-            return Err(DENIED.into());
-        }
-        unchanged(file, expected)?;
-        dir.remove_file(name)?;
-        #[cfg(unix)]
-        dir.open(".")?.sync_all()?;
-        Ok(())
-    }
-
-    fn remove_folder(&self, path: &str) -> io::Result<()> {
-        let _guard = self.guard()?;
-        let (dir, name) = self.parent(path, false)?;
-        // Windows would remove a junction as if it were an empty folder.
-        drop(descend(&dir, name)?);
-        dir.remove_dir(name)
     }
 
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
@@ -409,6 +373,190 @@ impl Project for ProjectDir {
                 .collect(),
         )
     }
+}
+
+impl ProjectEditor<'_> {
+    pub fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        let original = ordinary(&dir, name)?;
+        let permissions = original.metadata()?.permissions();
+        if permissions.readonly() {
+            return Err(DENIED.into());
+        }
+        #[cfg(unix)]
+        {
+            use cap_std::fs::PermissionsExt;
+            if permissions.mode() & 0o7000 != 0 {
+                return Err(DENIED.into());
+            }
+        }
+        drop(original);
+        let mut draft = cap_tempfile::TempFile::new(&dir)?;
+        draft.as_file().set_permissions(permissions.clone())?;
+        draft.write_all(data)?;
+        draft.as_file().sync_all()?;
+        // Reopen under the same parent handle *after* flushing the draft.
+        let current = ordinary(&dir, name)?;
+        if current.metadata()?.permissions() != permissions {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        unchanged(current, expected)?;
+        draft.replace(name)?;
+        sync_parent(&dir)
+    }
+
+    pub fn create(&self, path: &str, data: &[u8], executable: bool) -> io::Result<()> {
+        check_project_path(path)?;
+        if !self.allow_private && private_project_path(path) {
+            return Err(DENIED.into());
+        }
+        let (parent, name) = split(path);
+        let _guard = self.project.guard()?;
+        let mut dir = self.project.root.try_clone()?;
+        for folder in parent.split('/').filter(|folder| !folder.is_empty()) {
+            dir = match descend(&dir, folder) {
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    dir.create_dir(folder)?;
+                    sync_parent(&dir)?;
+                    descend(&dir, folder)?
+                }
+                found => found?,
+            };
+        }
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if executable {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o777);
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
+        let mut file = dir.open_with(name, &options)?;
+        let written = file.write_all(data).and_then(|()| file.sync_all());
+        drop(file);
+        if written.is_err() {
+            dir.remove_file(name)?;
+        }
+        written?;
+        sync_parent(&dir)
+    }
+
+    pub fn create_folder(&self, path: &str) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        dir.create_dir(name)?;
+        sync_parent(&dir)
+    }
+
+    pub fn remove(&self, path: &str, expected: &[u8]) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        let file = ordinary(&dir, name)?;
+        if file.metadata()?.permissions().readonly() {
+            return Err(DENIED.into());
+        }
+        unchanged(file, expected)?;
+        dir.remove_file(name)?;
+        sync_parent(&dir)
+    }
+
+    pub fn remove_folder(&self, path: &str) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        // Windows would remove a junction as if it were an empty folder.
+        drop(descend(&dir, name)?);
+        dir.remove_dir(name)?;
+        sync_parent(&dir)
+    }
+
+    /// `None` is a directory move, never an unchecked file move.
+    pub fn rename(&self, path: &str, to: &str, expected: Option<&[u8]>) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (from, name) = self.project.parent(path, self.allow_private)?;
+        let (into, dest) = self.project.parent(to, self.allow_private)?;
+        if let Some(expected) = expected {
+            unchanged(ordinary(&from, name)?, expected)?;
+        } else {
+            drop(descend(&from, name)?);
+        }
+        move_new(&from, name, &into, dest)?;
+        sync_parent(&into)?;
+        sync_parent(&from)
+    }
+}
+
+fn sync_parent(_dir: &Dir) -> io::Result<()> {
+    #[cfg(unix)]
+    _dir.open(".")?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn move_new(from: &Dir, name: &str, into: &Dir, dest: &str) -> io::Result<()> {
+    use rustix::fs::{RenameFlags, renameat_with};
+    renameat_with(from, name, into, dest, RenameFlags::NOREPLACE)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn move_new(from: &Dir, name: &str, into: &Dir, dest: &str) -> io::Result<()> {
+    use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+    use cap_std::fs::{OpenOptions, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_RENAME_INFORMATION, FileRenameInformation, NtSetInformationFile,
+    };
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .follow(FollowSymlinks::No);
+    let file = from.open_with(name, &options)?;
+    reject_reparse(&file.metadata()?)?;
+    let wide: Vec<_> = dest.encode_utf16().collect();
+    let bytes = wide.len() * size_of::<u16>();
+    let len = size_of::<FILE_RENAME_INFORMATION>() + bytes;
+    let mut storage = vec![0usize; len.div_ceil(size_of::<usize>())];
+    let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+    let mut result = IO_STATUS_BLOCK::default();
+    // The zeroed, pointer-aligned header leaves ReplaceIfExists false. Its
+    // trailing UTF-16 array holds one checked leaf relative to `into`.
+    let status = unsafe {
+        (*info).RootDirectory = into.as_raw_handle();
+        (*info).FileNameLength = bytes as u32;
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr(),
+            (&raw mut (*info).FileName).cast(),
+            wide.len(),
+        );
+        NtSetInformationFile(
+            file.as_raw_handle(),
+            &mut result,
+            info.cast(),
+            len as u32,
+            FileRenameInformation,
+        )
+    };
+    if status < 0 {
+        return Err(io::Error::from_raw_os_error(unsafe {
+            RtlNtStatusToDosError(status) as i32
+        }));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn move_new(_: &Dir, _: &str, _: &Dir, _: &str) -> io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
 }
 
 fn split(path: &str) -> (&str, &str) {
@@ -470,6 +618,17 @@ pub fn private_project_path(path: &str) -> bool {
 
 fn private_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
+    // Public design tokens are CSS values, not sign-ins. Keep hidden names
+    // and more specific names such as auth-tokens.css behind the prompt.
+    if matches!(
+        lower.rsplit_once('.'),
+        Some((
+            "tokens" | "design-tokens" | "design_tokens",
+            "css" | "scss" | "sass" | "less"
+        ))
+    ) {
+        return false;
+    }
     let name = lower.trim_start_matches('.');
     matches!(
         name,
@@ -565,10 +724,11 @@ fn entries(dir: &Dir, parent: &str, details: bool) -> io::Result<Vec<Entry>> {
 }
 
 fn contents(file: File, limit: usize) -> io::Result<Vec<u8>> {
-    if file.metadata()?.len() > limit as u64 {
+    let len = file.metadata()?.len();
+    if len > limit as u64 {
         return Err(ErrorKind::FileTooLarge.into());
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(len as usize);
     file.take(limit.saturating_add(1) as u64)
         .read_to_end(&mut bytes)?;
     if bytes.len() > limit {
@@ -588,12 +748,10 @@ fn unchanged(file: File, expected: &[u8]) -> io::Result<()> {
 }
 
 fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
-    let link = dir.symlink_metadata(name)?;
-    if !link.is_file() {
+    #[cfg(not(windows))]
+    if !dir.symlink_metadata(name)?.is_file() {
         return Err(DENIED.into());
     }
-    #[cfg(windows)]
-    reject_reparse(&link)?;
     #[cfg(target_os = "linux")]
     let file = File::from_std(open_beneath(dir, name, rustix::fs::OFlags::NONBLOCK)?);
     #[cfg(not(target_os = "linux"))]
@@ -601,6 +759,12 @@ fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
         use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
         let mut options = cap_std::fs::OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No);
+        #[cfg(windows)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
         dir.open_with(name, &options)?
     };
     let meta = file.metadata()?;

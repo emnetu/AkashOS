@@ -3,10 +3,18 @@
 # The Windows twin is akash.ps1: keep their words and steps the same.
 set -u
 
+# Whether ./akash <folder> lets AkashOS work in a folder. Off until changes there can be
+# undone. The lab tries it with AKASH_FOLDERS=1.
+folders=${AKASH_FOLDERS:-}
+
 usage() {
   cat <<'END'
 ./akash         build AkashOS, start it and open its window
 ./akash stop    stop it, keeping everything you pinned
+END
+  [ -z "$folders" ] ||
+    echo "./akash FOLDER  the same, and let AkashOS work in that folder until you stop it"
+  cat <<'END'
 
 AKASH_PORT=8080 uses that port. AKASH_NO_WINDOW=1 starts without opening a window.
 END
@@ -66,24 +74,67 @@ END
   fi
 }
 
-# Docker Desktop keeps the network away by itself, so only Linux's own Docker is asked.
-needs_docker_28() {
-  [ "$(uname)" = Linux ] || return
-  engine=$(docker version --format '{{.Server.Platform.Name}} {{.Server.Version}}' 2>/dev/null)
-  case $engine in *Desktop*) return ;; esac
-  version=${engine##* }
-  [ "${version%%.*}" -lt 28 ] 2>/dev/null || return
-  give_up <<END
-Docker needs an update first. Yours is version $version. From version 28 on, it keeps
-other computers on your network away from programs that are only meant for this one.
-This page shows how to update: https://docs.docker.com/engine/install/
+# The folder a running AkashOS works in, if there is one.
+folder_in_use() {
+  docker container inspect --format \
+    '{{if .State.Running}}{{index .Config.Labels "akashos.folder"}}{{end}}' akashos 2>/dev/null
+}
 
-Then run this again.
+# Decides who AkashOS and the tools run as. Docker Desktop lets any user into a folder.
+# Elsewhere only its owner can be sure to get in, so they run as that owner, and nothing
+# in the folder has to change hands.
+check_folder() {
+  case $(cd && pwd -P)/ in "${folder%/}"/*) give_up <<'END' ;;
+That folder holds more than one project. Choose the folder of a single project.
 END
+  esac
+  [ "$(uname)" = Linux ] || return 0
+  case $(docker info --format '{{.OperatingSystem}} {{.SecurityOptions}}' 2>/dev/null) in
+    "Docker Desktop"*) return ;;
+    *name=rootless* | *name=userns*) give_up <<'END' ;;
+Docker is set up to give programs other user numbers than yours (rootless or
+userns-remap), so AkashOS can't work in your folders here.
+END
+  esac
+  owner=$(stat -c %u:%g "$folder")
+  worker=$owner
+  case $owner in 0:*) give_up <<'END' ;;
+That folder belongs to this computer's administrator. Choose one of your own.
+END
+  esac
+}
+
+ask() {
+  cat <<END
+
+You are letting AkashOS work in this folder until you stop it:
+$folder
+
+Tools here can change every file in this folder and reach the internet and other
+programs on this computer, just like programs you run yourself.
+
+END
+  printf 'Type yes to go on: '
+  read -r answer
+  case $answer in [Yy] | [Yy][Ee][Ss]) ;; *) give_up <<'END' ;;
+Nothing was changed.
+END
+  esac
 }
 
 image() {
-  docker image inspect --format '{{.Id}}' akashos 2>/dev/null
+  docker image inspect --format '{{.Id}}' "${1:-akashos}" 2>/dev/null
+}
+
+build_tools() {
+  echo "Building the tools for your folder. The first time takes several minutes."
+  docker build --provenance=false --tag akashos-tools \
+    --file crates/akash-live/Dockerfile --target worker \
+    --build-arg "WORKSPACE_UID=${worker%:*}" --build-arg "WORKSPACE_GID=${worker#*:}" . ||
+    give_up <<'END'
+The tools for your folder couldn't be built. The lines above say why.
+If your internet connection dropped, run this again. It carries on where it stopped.
+END
 }
 
 build() {
@@ -104,17 +155,23 @@ END
 already_running() {
   state=$(docker container inspect \
     --format '{{.State.Running}} {{.HostConfig.NetworkMode}} {{.Image}}' akashos 2>/dev/null)
-  [ "$state" = "true akashos $(image)" ] || return 1
+  [ "$state" = "true akashos $(image)" ] && [ "$(folder_in_use)" = "$folder" ] || return 1
+  if [ -n "$folder" ]; then
+    state=$(docker container inspect \
+      --format '{{.State.Running}} {{.Image}}' akashos-tools 2>/dev/null)
+    [ "$state" = "true $(image akashos-tools)" ] || return 1
+  fi
   at=$(docker port akashos 7777/tcp 2>/dev/null)
   at=${at##*:}
   [ -n "$at" ] && [ "${AKASH_PORT:-$at}" = "$at" ] || return 1
   port=$at
 }
 
-remove_container() {
+remove_containers() {
   # Asks nicely first, so the last change is safely on disk.
   docker stop akashos >/dev/null 2>&1
-  docker rm --force akashos >/dev/null 2>&1
+  docker rm --force akashos akashos-tools >/dev/null 2>&1
+  docker volume rm akashos-bridge >/dev/null 2>&1
 }
 
 could_not_start() {
@@ -124,19 +181,77 @@ $problem
 END
 }
 
+# A network of its own, apart from every other container.
+make_network() {
+  docker network inspect "$1" >/dev/null 2>&1 ||
+    problem=$(docker network create "$1" 2>&1 >/dev/null) || could_not_start
+}
+
+# Docker reads --mount as a line of CSV. In quotes a folder's name may have commas, and a
+# quote is written twice.
+mounted_at() {
+  printf 'type=bind,"src=%s","dst=%s",bind-recursive=disabled' \
+    "$(printf %s "$folder" | sed 's/"/""/g')" "$(printf %s "$1" | sed 's/"/""/g')"
+}
+
+# The folder's tools get a container and a network of their own, and a home that stays.
+# They meet AkashOS only in the folder and at a socket.
+start_tools() {
+  make_network akashos-tools
+  cpus=$(docker info --format '{{.NCPU}}')
+  [ "$cpus" -lt 2 ] || cpus=2
+  problem=$(docker run --detach --name akashos-tools --pull never \
+    --network akashos-tools --user "$worker" \
+    --mount "$(mounted_at /work)" --volume "$home:/home/workspace" \
+    --volume akashos-bridge:/bridge --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=128m \
+    --env "AKASH_SERVICE_UID=${owner%:*}" --env "AKASH_WORKER_UID=${worker%:*}" \
+    --env "AKASH_WORKSPACE_GID=${worker#*:}" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --memory 1g --memory-swap 1g --pids-limit 256 --cpus "$cpus" \
+    akashos-tools 2>&1 >/dev/null) || could_not_start
+  wait_until_ready akashos-tools "AkashOS can't work in that folder. To start it without, run ./akash." \
+    docker exec akashos-tools test -S /bridge/pty.sock
+}
+
+# What AkashOS remembers belongs to whoever it runs as. This may only change owners.
+hand_over() {
+  docker run --rm --pull never --network none --read-only --user 0:0 --entrypoint chown \
+    --cap-drop ALL --cap-add CHOWN --cap-add DAC_READ_SEARCH --security-opt no-new-privileges \
+    --volume akashos-data:/data --volume akashos-keys:/keys \
+    akashos-tools -R "$owner" /data /keys
+}
+
 start() {
-  remove_container
-  # A network of its own, apart from every other container.
-  docker network inspect akashos >/dev/null 2>&1 ||
-    problem=$(docker network create akashos 2>&1 >/dev/null) || could_not_start
+  remove_containers
+  make_network akashos
+  as_is=
+  set --
+  if [ -n "$folder" ]; then
+    home=$(docker volume ls --quiet --filter "label=akashos.folder=$folder")
+    home=${home:-$(docker volume create --label "akashos.folder=$folder" "akashos-home-$(date +%s)")}
+  fi
+  if [ "$(uname)" = Linux ] && [ -n "$(docker volume ls --quiet --filter name=akashos-home-)" ]; then
+    [ -n "$(image akashos-tools)" ] || build_tools
+    problem=$(hand_over 2>&1) || could_not_start
+    as_is=:nocopy
+  fi
+  if [ -n "$folder" ]; then
+    start_tools
+    name=${folder##*/}
+    set -- --user "$owner" --label "akashos.folder=$folder" \
+      --mount "$(mounted_at "/projects/$name")" --volume akashos-bridge:/bridge:ro \
+      --env "AKASH_SERVICE_UID=${owner%:*}" --env "AKASH_WORKER_UID=${worker%:*}" \
+      --env "AKASH_WORKSPACE_GID=${worker#*:}" \
+      --env "AKASH_PROJECTS=[{\"path\":\"/projects/$(printf %s "$name" | sed 's/["\\]/\\&/g')\",\"bridge\":\"/bridge\"}]"
+  fi
   for port in ${AKASH_PORT:-7777 7778 7779 7780 7781 7782 7783 7784 7785 7786}; do
     problem=$(docker run --detach --name akashos --pull never \
       --network akashos --publish "127.0.0.1:$port:7777" \
-      --volume akashos-data:/data --volume akashos-keys:/keys \
-      --tmpfs /run/akash:noexec,nosuid,nodev,size=64m,mode=0700,uid=65532,gid=65532 \
+      --volume "akashos-data:/data$as_is" --volume "akashos-keys:/keys$as_is" \
+      --tmpfs "/run/akash:noexec,nosuid,nodev,size=64m,mode=0700,uid=${owner%:*},gid=${owner#*:}" \
       --read-only --cap-drop ALL --security-opt no-new-privileges \
       --memory 2g --memory-swap 2g --pids-limit 512 \
-      akashos 2>&1 >/dev/null) && return
+      "$@" akashos 2>&1 >/dev/null) && return
     docker rm --force akashos >/dev/null 2>&1
     case $problem in
       *"already allocated"* | *"already in use"* | *"orts are not available"*) ;;
@@ -157,15 +272,20 @@ answers() {
   fi
 }
 
+# Waits for a container until a command succeeds, or gives up with these words.
 wait_until_ready() {
+  container=$1
+  words=$2
+  shift 2
   tries=0
-  until answers; do
+  until "$@" 2>/dev/null; do
     tries=$((tries + 1))
-    running=$(docker container inspect --format '{{.State.Running}}' akashos 2>/dev/null)
+    running=$(docker container inspect --format '{{.State.Running}}' "$container" 2>/dev/null)
     if [ "$running" != true ] || [ "$tries" -ge 60 ]; then
       give_up <<END
-AkashOS started but isn't answering. This is the last thing it said:
-$(docker logs --tail 5 akashos 2>&1)
+$words
+This is the last thing it said:
+$(docker logs --tail 5 "$container" 2>&1)
 END
     fi
     sleep 0.5
@@ -225,15 +345,39 @@ open_window() {
   esac
 }
 
+folder=
+owner=65532:65532
+worker=65531:65532
+wish=${1:-start}
+case $wish in
+  start | stop) ;;
+  *)
+    if [ -z "$folders" ]; then
+      usage
+      exit
+    fi
+    folder=$(CDPATH='' cd -- "$wish" 2>/dev/null && pwd -P) || give_up <<END
+There is no folder called $wish.
+END
+    wish=start
+    ;;
+esac
+
 cd "$(dirname "$0")" || exit 1
-case ${1:-start} in
+case $wish in
   start)
     needs_docker
-    needs_docker_28
+    if [ -n "$folders" ]; then
+      using=$(folder_in_use)
+      folder=${folder:-$using}
+      [ -z "$folder" ] || check_folder
+      [ "$folder" = "$using" ] || ask
+    fi
     build
+    [ -z "$folder" ] || build_tools
     already_running || start
     url="http://127.0.0.1:$port"
-    wait_until_ready
+    wait_until_ready akashos "AkashOS started but isn't answering." answers
     [ -z "$before" ] || [ "$before" = "$(image)" ] || docker image rm "$before" >/dev/null 2>&1
     echo
     if [ -n "${AKASH_NO_WINDOW:-}" ] || ! open_window; then
@@ -244,14 +388,12 @@ case ${1:-start} in
       echo "AkashOS is open. To open its window again, run ./akash again."
     fi
     echo "It keeps what you pinned when you close its window."
+    [ -z "$folder" ] || echo "Until you stop it, it can work in $folder"
     echo "To stop it: ./akash stop"
     ;;
   stop)
     needs_docker
-    remove_container
+    remove_containers
     echo "AkashOS has stopped. Everything you pinned is kept for next time."
-    ;;
-  *)
-    usage
     ;;
 esac

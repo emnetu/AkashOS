@@ -5,10 +5,13 @@
 
 mod describe;
 mod index;
+mod logins;
 mod meaning;
 mod media;
 mod sample;
 mod store;
+#[cfg(test)]
+mod testing;
 mod vocabulary;
 mod words;
 
@@ -22,6 +25,7 @@ use akash_kernel::SharedKernel;
 use akash_proto::{Hit, Item, ItemId, ItemKind};
 use describe::said;
 use index::{Entry, Index};
+use logins::Logins;
 use sample::Today;
 use store::Store;
 
@@ -53,6 +57,10 @@ impl fmt::Debug for FsError {
 
 pub type Result<T> = std::result::Result<T, FsError>;
 
+/// The space for sealed logins. Once a record in here is changed or removed, nothing of
+/// what it held before is left in the data files.
+pub const LOGINS: &str = "provider-credentials";
+
 #[derive(Debug, Clone, Default)]
 pub struct Query {
     /// Natural language. Blank, or without a telling word as in "show me everything",
@@ -80,6 +88,7 @@ pub struct Blob {
 pub struct AkashFs {
     kernel: SharedKernel,
     store: Store,
+    logins: Logins,
     index: RwLock<Index>,
     /// Held for a whole change, so memory follows the disk in the same order.
     changing: Mutex<()>,
@@ -89,7 +98,7 @@ impl AkashFs {
     /// Opens the store and builds the in-memory indexes. Only one `AkashFs` can hold
     /// the store at a time.
     pub fn open(kernel: SharedKernel) -> Result<Self> {
-        let store = Store::open(kernel.volume("akash")?)?;
+        let (store, logins) = store::open(|name| kernel.volume(name))?;
         let mut items = Vec::new();
         store.for_each_item(|id, bytes| match serde_json::from_slice::<Item>(bytes) {
             Ok(mut item) => {
@@ -109,6 +118,7 @@ impl AkashFs {
         let fs = Self {
             kernel,
             store,
+            logins,
             index: RwLock::new(Index::new()?),
             changing: Mutex::default(),
         };
@@ -259,24 +269,38 @@ impl AkashFs {
         }))
     }
 
-    /// Small private records for the services: settings, canvas, sealed keys.
+    /// Small private records for the services: settings, canvas, and logins in [`LOGINS`].
     /// Not indexed and never returned by `find`.
     pub fn record(&self, space: &str, key: &str) -> Result<Option<Vec<u8>>> {
+        if space == LOGINS {
+            return Ok(self.logins.read(|kept| kept.get(key).cloned()));
+        }
         self.store.record(space, key)
     }
 
     /// Every record in a space, ordered by key.
     pub fn records(&self, space: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        if space == LOGINS {
+            return Ok(self.logins.read(|kept| kept.clone().into_iter().collect()));
+        }
         self.store.records(space)
     }
 
     pub fn set_record(&self, space: &str, key: &str, value: &[u8]) -> Result<()> {
+        if space == LOGINS {
+            return self.logins.change(|kept| {
+                kept.insert(key.into(), value.into());
+            });
+        }
         self.store
             .write(|change| change.set_record(space, key, value))
     }
 
     /// Returns whether there was such a record.
     pub fn remove_record(&self, space: &str, key: &str) -> Result<bool> {
+        if space == LOGINS {
+            return self.logins.change(|kept| kept.remove(key).is_some());
+        }
         self.store.write(|change| change.remove_record(space, key))
     }
 

@@ -6,6 +6,7 @@
 //! something else means writing one new implementation of this trait.
 
 mod linux;
+mod machine;
 mod memory;
 mod project;
 #[cfg(target_os = "linux")]
@@ -13,9 +14,11 @@ mod pty;
 mod window;
 
 pub use linux::{LinuxKernel, PrivateScratch};
+pub use machine::{MachineSubscription, Workload, Workloads};
 pub use memory::MemoryKernel;
 pub use project::{
-    Entry, Project, ProjectReader, Terminal, check_project_path, private_project_path,
+    Entry, Project, ProjectEditor, ProjectReader, Terminal, check_project_path,
+    private_project_path,
 };
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
 pub use pty::{SERVICE_UID, WORKER_UID, open_pty};
@@ -28,6 +31,8 @@ pub enum KernelError {
     Storage(#[from] std::io::Error),
     #[error("entropy unavailable: {0}")]
     Entropy(String),
+    #[error("cannot start machine readings: {0}")]
+    Machine(std::io::Error),
     #[error("no private memory filesystem configured")]
     ScratchUnavailable,
     #[error("AKASH_SCRATCH must be a private, user-owned directory on tmpfs")]
@@ -92,6 +97,14 @@ pub trait Kernel: Send + Sync + 'static {
     /// Microseconds on a clock that only moves forward, for measuring how long
     /// something took. Where it starts counting means nothing.
     fn uptime_us(&self) -> u64;
+    /// One sampler per kernel. Subscribers receive the latest reading, never a backlog.
+    fn subscribe_machine(&self) -> Result<MachineSubscription> {
+        Ok(MachineSubscription::unavailable(self.now_ms()))
+    }
+    /// For the code that starts a program. The handle does not keep the kernel alive.
+    fn workloads(&self) -> Workloads {
+        Workloads::default()
+    }
     fn fill_random(&self, out: &mut [u8]) -> Result<()>;
     /// Opens a named volume, creating it when it does not exist. A volume has one
     /// holder at a time; anyone else gets [`KernelError::VolumeBusy`]. Where the system

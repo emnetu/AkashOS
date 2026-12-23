@@ -223,9 +223,10 @@ pub(crate) fn look(project: &dyn Project, path: &str) -> Result<(Found, bool), O
     let mut folder = String::new();
     let mut built = names::made_by_tools(path);
     let parts: Vec<&str> = path.split('/').collect();
+    let mut reader = project.reader();
     for (i, name) in parts.iter().enumerate() {
         let last = i + 1 == parts.len();
-        let entries = match project.scan(&folder) {
+        let entries = match reader.scan(&folder) {
             // It was there a moment ago.
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok((Found::Nothing, built)),
             Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(Obstacle::Link),
@@ -389,7 +390,7 @@ impl<'a> Copy<'a> {
         self.folder(folder)?;
         let mut names = BTreeMap::new();
         let mut left_out = 0;
-        let entries = match self.project.scan(folder) {
+        let entries = match self.project.reader().scan(folder) {
             // Only the agent's own files are in it.
             Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
             entries => entries.map_err(|_| No::unreadable(folder))?,

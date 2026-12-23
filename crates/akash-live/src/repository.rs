@@ -1,6 +1,7 @@
 //! Git's data formats, not a Git process. All parsers get bytes from the
 //! project capability. A checkout cannot supply config, hooks or programs.
 
+mod compare;
 mod index;
 mod objects;
 
@@ -10,7 +11,10 @@ use std::{
 };
 
 use akash_kernel::{Project, ProjectReader};
-use akash_proto::{Change, ChangeKind, ProjectEntry, ProjectRef, RecentCommit, Repository};
+use akash_proto::{
+    Change, ChangeKind, CompareProject, ProjectDiff, ProjectEntry, ProjectRef, RecentCommit,
+    Repository,
+};
 use gix_hash::{Kind::Sha1, ObjectId};
 use gix_object::{CommitRef, Kind, TreeRefIter, bstr::ByteSlice, tree::EntryMode};
 
@@ -26,11 +30,32 @@ const WORKTREE: usize = 64 * 1024 * 1024;
 type Tree = BTreeMap<String, (ObjectId, EntryMode)>;
 
 impl Workspace {
-    pub async fn repository(&self, request: ProjectRef) -> Result<Repository> {
+    async fn inspect<T: Send + 'static>(
+        &self,
+        id: akash_proto::ProjectId,
+        operation: impl FnOnce(&dyn Project) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let inspecting = self.inspecting.clone();
-        self.work(request.project_id, move |project, _| {
+        self.work(id, move |project, _| {
             let _slot = inspecting.try_acquire().map_err(|_| Error::Busy)?;
-            inspect(project, FILES)
+            operation(project)
+        })
+        .await
+    }
+
+    pub async fn repository(&self, request: ProjectRef) -> Result<Repository> {
+        self.inspect(request.project_id, |project| inspect(project, FILES))
+            .await
+    }
+
+    pub async fn diff(&self, request: CompareProject) -> Result<ProjectDiff> {
+        self.inspect(request.project_id, move |project| {
+            compare::compare(
+                project,
+                request.comparison,
+                request.path.as_deref(),
+                request.allow_private,
+            )
         })
         .await
     }
@@ -115,8 +140,9 @@ fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
         );
     }
     let mut walk = Walk::start(project, false, limit)?;
+    let mut reader = project.reader();
     loop {
-        match walk.step(project, |path| tracked.contains(path))? {
+        match walk.step(&mut reader, |path| tracked.contains(path))? {
             Step::File { path, .. } => {
                 changes
                     .entry(path.clone())
@@ -179,12 +205,12 @@ fn history(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<Rec
     let shallow = optional(project.git_file("shallow", 64 * 1024))?.unwrap_or_default();
     let mut objects = Objects::new(project);
     let mut commits = Vec::new();
-    let mut pending = Vec::new();
+    let mut root = None;
     while let Some(id) = head {
         let data = objects.read(id, Kind::Commit)?;
         let commit = CommitRef::from_bytes(&data, Sha1).map_err(|_| Error::Repository)?;
         if commits.is_empty() {
-            pending.push((String::new(), oid(commit.tree)?));
+            root = Some(oid(commit.tree)?);
         }
         let subject = commit
             .message_summary()
@@ -201,6 +227,14 @@ fn history(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<Rec
         head = commit.parents.first().map(|id| oid(id)).transpose()?;
     }
 
+    Ok((commits, read_tree(&mut objects, root)?))
+}
+
+fn read_tree(objects: &mut Objects<'_>, root: Option<ObjectId>) -> Result<Tree> {
+    let mut pending = root
+        .into_iter()
+        .map(|id| (String::new(), id))
+        .collect::<Vec<_>>();
     let mut tree = Tree::new();
     let mut budget = FILES;
     while let Some((prefix, id)) = pending.pop() {
@@ -223,7 +257,7 @@ fn history(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<Rec
             }
         }
     }
-    Ok((commits, tree))
+    Ok(tree)
 }
 
 struct Budget {

@@ -1,11 +1,13 @@
 //! The person's tools, not agent tools. A grant lasts for the life of the
 //! service. Neither opening a page nor restoring a placement creates a session.
 
+mod diff;
 mod files;
 mod repository;
 mod search;
 mod terminal;
 
+pub use diff::diff_text;
 pub use terminal::Listener;
 
 use std::sync::Arc;
@@ -25,6 +27,8 @@ pub enum Error {
     Terminal,
     #[error("Terminal input must contain between 1 and 8192 bytes.")]
     Input,
+    #[error("The terminal accepted {written} of {total} bytes. Check the line before typing more.")]
+    PartialInput { written: usize, total: usize },
     #[error("Choose between 1 and 512 columns and rows.")]
     Size,
     #[error("AkashOS could not assign a workspace id.")]

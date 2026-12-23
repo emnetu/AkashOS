@@ -417,22 +417,6 @@ impl Finder<'_> {
         if unmatched.iter().any(|p| p.must) {
             return Err(missing());
         }
-        // "Order me a pizza" is not about orders, nor "play some music" about a mention of it.
-        if intent.command.is_some() {
-            let about = |p: &&Part| {
-                p.echoes
-                    .iter()
-                    .any(|(w, sure)| *sure > 0.45 && self.world.titled(w))
-            };
-            let not: Vec<String> = topics
-                .iter()
-                .filter(|p| !about(p))
-                .map(|p| p.said.clone())
-                .collect();
-            if !not.is_empty() {
-                return Err(Gap::Unmatched(not));
-            }
-        }
         let near = self.near(&clause);
         let weight = |parts: &[&Part]| parts.iter().map(|p| p.cost).sum::<f32>();
         let all: Vec<&Part> = topics.iter().collect();
@@ -656,7 +640,11 @@ impl Finder<'_> {
         if !timed || clause.asks(Asks::Free) {
             fits.retain(|f| !self.stale(f.item));
         }
-        // "My errands" are the tasks that are called that, if some are.
+        self.leaning(clause, self.so_called(clause, fits), 0.0)
+    }
+
+    /// "My errands" are the tasks that are called that, if some are.
+    fn so_called(&self, clause: &Clause, mut fits: Vec<Fit>) -> Vec<Fit> {
         let called = |f: &Fit| {
             let mut kinds = clause
                 .parts
@@ -671,7 +659,7 @@ impl Finder<'_> {
         if tasks && fits.iter().any(called) {
             fits.retain(called);
         }
-        self.leaning(clause, fits, 0.0)
+        fits
     }
 
     /// Everything that explains about as much as the best item does.
@@ -780,7 +768,7 @@ impl Finder<'_> {
             fits.retain(|f| !self.stale(f.item));
         }
         if named {
-            return fits;
+            return self.so_called(clause, fits);
         }
         let mut fits = self.leaning(clause, fits, 0.9 * top);
         // Asked for closely, the thing itself comes before mail about it.
