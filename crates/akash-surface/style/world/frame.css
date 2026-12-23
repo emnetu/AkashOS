@@ -436,6 +436,11 @@
   visibility: hidden;
 }
 
+/* What is inside keeps its keys, so the way out takes one more. */
+.w-thing:has([data-keys="own"]:focus-within) .w-bar :is(.w-close kbd, .w-out)::before {
+  content: "Shift ";
+}
+
 .w-close {
   flex: none;
   padding: 0;

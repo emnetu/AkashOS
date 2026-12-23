@@ -332,12 +332,9 @@ fn block(change: &RunLines) -> RunBlock {
     ] {
         for (at, text) in text.iter().enumerate() {
             let n = change.line + at as u32;
-            lines.push(DiffLine::new(
-                text,
-                LineEnding::Lf,
-                (kind == DiffLineKind::Removal).then_some(n),
-                (kind == DiffLineKind::Addition).then_some(n),
-            ));
+            let old = (kind == DiffLineKind::Removal).then_some(n);
+            let new = (kind == DiffLineKind::Addition).then_some(n);
+            lines.push(DiffLine::new(text, LineEnding::Lf, old, new));
         }
     }
     RunBlock {

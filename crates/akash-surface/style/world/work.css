@@ -87,8 +87,21 @@
   background: var(--rule);
 }
 
-.w-work-brief h3:not(:first-child) {
+.w-work-brief > h3 {
   margin-top: var(--space-8);
+}
+
+.w-work-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.w-work-head .link {
+  flex: none;
+  font-size: var(--size-control);
+  font-weight: var(--weight-action);
 }
 
 .w-work-brief h3 code {

@@ -4,21 +4,17 @@
 //! chosen here shows at once in everything around it.
 
 use akash_proto::{Deed, Setting, SettingName, WhyNot};
-use leptos::{
-    prelude::*,
-    task::{spawn_local, tick},
-};
+use leptos::prelude::*;
 use web_sys::KeyboardEvent;
 
 use super::{
-    Body, row,
+    Body,
+    page::{self, refocus},
+    row,
     saving::Saving,
     sentences::{self, GROUPS, is_number, step},
 };
-use crate::world::{
-    areas, focus,
-    state::{New, Thing, World},
-};
+use crate::world::state::{Thing, World};
 
 const ID: &str = "settings";
 const CODE: &str = ":is(.source, .terminal, .hunk, .w-code, .w-log)";
@@ -63,35 +59,17 @@ pub fn open(world: World, about: Option<SettingName>) {
         true => SettingName::CodeSize,
         false => SettingName::Appearance,
     });
-    let here = world.here().map(|place| place.key);
-    if let Some(elsewhere) = find(world).filter(|thing| thing.place != here) {
-        world.close(elsewhere);
-    }
     Saving::of(world).leave();
     Open::of(world).0.set(about);
-    let new = New {
-        id: ID.into(),
-        title: "Settings".into(),
-        line: "Everything you can change".into(),
-        body: areas::Body::System(Body::Settings),
-    };
-    refocus(world, world.open(new, None));
+    let line = "Everything you can change";
+    page::open(world, ID, "Settings", line, Body::Settings);
 }
 
 /// The key that shows the page closes it again.
 pub fn turn(world: World) {
-    let at = world.at.get_untracked().thing;
-    match find(world).filter(|thing| at == Some(thing.key)) {
-        Some(thing) => world.close(thing),
-        None => open(world, None),
+    if !page::close(world, ID) {
+        open(world, None);
     }
-}
-
-fn find(world: World) -> Option<Thing> {
-    let is_it = |thing: &&Thing| thing.id.with_value(|id| id == ID);
-    world
-        .loose
-        .with_untracked(|loose| loose.iter().find(is_it).copied())
 }
 
 /// Whether what someone is at shows code.
@@ -100,17 +78,6 @@ pub fn is_at_code(world: World) -> bool {
         let code = document().query_selector(&format!("#thing-{key} {CODE}"));
         code.is_ok_and(|code| code.is_some())
     })
-}
-
-/// The caret goes to what is open now, once that is drawn.
-fn refocus(world: World, thing: Thing) {
-    spawn_local(async move {
-        tick().await;
-        if world.at.get_untracked().thing == Some(thing.key) && !world.asking.is_open() {
-            thing.last.set_value(None);
-            focus::into(world, thing);
-        }
-    });
 }
 
 impl Page {

@@ -1,0 +1,325 @@
+//! A file or a folder, asked for by its name or by some words of it.
+//!
+//! "Open the checkout test" means a file only if there is one whose path explains every one of
+//! these words. So nothing here has to know what else people open.
+
+mod fit;
+
+use std::{collections::HashSet, sync::Arc};
+
+use akash_proto::{Deed, Offer, Place, ProjectId};
+
+use super::{
+    Here, MOST_OFFERS, called, go_to, offer,
+    said::{self, *},
+};
+use fit::{Fit, Word, fit, order, written};
+
+/// The files of a project as last seen, with `/` between the folders. Never waits.
+pub type Files<'a> = &'a dyn Fn(&ProjectId) -> Option<Arc<[String]>>;
+
+/// In a larger project only exact names are found, because everything takes longer there.
+const MOST_WITH_SLIPS: usize = 20_000;
+
+/// What was said about a file.
+#[derive(Debug, Default)]
+struct Asked {
+    name: Vec<String>,
+    line: Option<u32>,
+    place: Option<usize>,
+    /// "File" was said, or "folder".
+    file: bool,
+    folder: bool,
+    verb: Option<Verb>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Verb {
+    /// Then a name is enough.
+    Open,
+    /// Then the name of a file is enough: "go to work" is no way into a folder.
+    Go,
+    /// That could be about anything else, too.
+    Show,
+}
+
+/// One thing it can be.
+struct Found<'a> {
+    fit: Fit,
+    path: String,
+    place: &'a Place,
+    project: ProjectId,
+    folder: bool,
+}
+
+pub(super) fn offers(text: &str, here: &Here, files: Files<'_>) -> Option<Vec<Offer>> {
+    whole(text, here, files).or_else(|| {
+        // "Open lib.rs ag" is still about the same, until it can't be "again" any more.
+        let (before, last) = text.rsplit_once(' ')?;
+        let goes_on = said::tiny().any(|word| word.starts_with(&last.to_lowercase()));
+        (goes_on && !last.is_empty()).then(|| whole(before, here, files))?
+    })
+}
+
+fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>> {
+    let asked = asked(text, here)?;
+    let open = text.ends_with(|c: char| c.is_alphanumeric() || ".-_".contains(c));
+    let near = if asked.place.is_some() || here.place().is_some() {
+        here.meant(asked.place)
+    } else {
+        here.places.iter().collect()
+    };
+    if asked.place.is_some() && near.iter().all(|place| place.project.is_none()) {
+        return Some(near.into_iter().map(go_to).collect());
+    }
+    let look = |places: Vec<&'a Place>| {
+        let mut found: Vec<Found> = vec![];
+        for place in places {
+            let Some(project) = &place.project else {
+                continue;
+            };
+            let Some(files) = files(project) else {
+                continue;
+            };
+            let fits = looked(&asked, open, &files).into_iter();
+            found.extend(fits.map(|(fit, path, folder)| Found {
+                fit,
+                path,
+                place,
+                project: project.clone(),
+                folder,
+            }));
+        }
+        found
+    };
+    let mut found = look(near);
+    if found.is_empty() && asked.place.is_none() {
+        // It isn't here, so it can only be somewhere else.
+        let others = here.places.iter();
+        found = look(
+            others
+                .filter(|place| here.at.as_ref() != Some(&place.id))
+                .collect(),
+        );
+    }
+    found.sort_by(|a, b| {
+        let folder = |it: &Found| (it.fit, it.folder);
+        let first = folder(a).cmp(&folder(b));
+        first.then_with(|| order(&(a.fit, &a.path), &(b.fit, &b.path)))
+    });
+    let best = found.first()?.fit;
+    found.retain(|it| (it.fit.unsaid, it.fit.unsure) == (best.unsaid, best.unsure));
+    let first = &found[0];
+    let (project, place, folder) = (first.project.clone(), first.place, first.folder);
+    let all = found.iter().filter(|it| it.project == project).count();
+    // Several files are called "mod.rs". The likeliest come first, and then a way to all.
+    let more = (all > MOST_OFFERS && !folder).then(|| {
+        let name = asked.name.join(" ");
+        let label = format!("Show all {all} files that fit “{name}”");
+        offer(
+            label,
+            called(place),
+            Deed::Find {
+                project: Some(project),
+                words: format!("file {name}"),
+            },
+        )
+    });
+    let most = MOST_OFFERS - usize::from(more.is_some());
+    let elsewhere = |place: &Place| here.at.as_ref() != Some(&place.id);
+    found.truncate(most);
+    let offers = found.iter().map(|it| {
+        let (above, _) = it.path.rsplit_once('/').unwrap_or(("", ""));
+        let others = found.iter().filter(|other| other.path != it.path);
+        let name = apart(&it.path, others.map(|other| other.path.as_str()));
+        let place = elsewhere(it.place).then(|| format!(" in {}", called(it.place)));
+        let place = place.unwrap_or_default();
+        if it.folder {
+            let words = format!("file {}/", it.path);
+            let project = Some(it.project.clone());
+            return offer(
+                format!("Show the files in {}{place}", it.path),
+                "Then choose one of them.",
+                Deed::Find { project, words },
+            );
+        }
+        let line = asked
+            .line
+            .map_or(String::new(), |line| format!(" at line {line}"));
+        let above = if above.is_empty() {
+            "At the top of the project."
+        } else {
+            above
+        };
+        offer(
+            format!("Open {name}{line}{place}"),
+            above,
+            Deed::OpenFile {
+                project: it.project.clone(),
+                path: it.path.clone(),
+                line: asked.line,
+            },
+        )
+    });
+    Some(offers.chain(more).collect())
+}
+
+/// As much of a path as tells it from the others: "ask/mod.rs" beside "work/mod.rs".
+fn apart<'a>(path: &'a str, others: impl Iterator<Item = &'a str> + Clone) -> &'a str {
+    let starts = path.rmatch_indices('/').map(|(at, _)| &path[at + 1..]);
+    let same = |other: &str, end: &str| {
+        other
+            .strip_suffix(end)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+    };
+    let mut names = starts.filter(|end| !others.clone().any(|other| same(other, end)));
+    names.next().unwrap_or(path)
+}
+
+/// "`src/lib.rs:40`" as the name and the line. Others write it "lib.rs#L40" or "lib.rs(40)".
+fn piece(text: &str) -> (String, Option<u32>) {
+    let text = text.trim_start_matches(|c: char| !c.is_alphanumeric() && !"._/\\".contains(c));
+    let text = text.trim_end_matches(|c: char| !c.is_alphanumeric() && !"_/\\".contains(c));
+    let (name, rest) = text.split_at(text.find([':', '#', '(']).unwrap_or(text.len()));
+    let line = rest.trim_start_matches(|c: char| ":#(L".contains(c));
+    let digits = line.find(|c: char| !c.is_ascii_digit());
+    let line = line[..digits.unwrap_or(line.len())].parse().ok();
+    let name = if rest.is_empty() || line.is_some() {
+        name
+    } else {
+        text
+    };
+    (name.replace('\\', "/").to_lowercase(), line)
+}
+
+/// Whether there is a name in it that was written like one.
+pub(super) fn written_in(text: &str) -> bool {
+    text.split_whitespace().any(|it| written(&piece(it).0))
+}
+
+/// `None` when it can't be about a file, whatever there is.
+fn asked(text: &str, here: &Here) -> Option<Asked> {
+    let mut asked = Asked {
+        folder: text.ends_with('/'),
+        ..Asked::default()
+    };
+    let mut said = vec![];
+    for (name, line) in text.split_whitespace().map(piece) {
+        if written(&name) {
+            asked.line = asked.line.or(line);
+            said.push(name);
+        } else {
+            said.extend(said::words(&name));
+        }
+    }
+    let names = here.names();
+    let (said, asks) = plain(said, &names);
+    let mut rest = said.as_slice();
+    let mut place = None;
+    let mut asking = false;
+    while let Some(next) = rest.first() {
+        if written(next) {
+            asked.name.push(next.clone());
+            rest = &rest[1..];
+            continue;
+        }
+        let run = rest
+            .iter()
+            .position(|word| written(word))
+            .unwrap_or(rest.len());
+        let mut read = read(&rest[..run], &names).into_iter().peekable();
+        while let Some(word) = read.next() {
+            // "Where can I find" is all about showing.
+            let first = asked.name.is_empty() && (asked.verb.is_none() || asking);
+            let can = |roles| word.roles.meets(roles);
+            if can(LINE)
+                && let Some(number) = read.peek().and_then(|next| next.number)
+            {
+                read.next();
+                asked.line = Some(number);
+                // "Open lib.rs and go to line 40"
+                asked.name.retain(|name| !name.starts_with("go"));
+            } else if word.place.is_some() && asked.place.is_none() {
+                asked.place = word.place;
+                place = Some(word.text);
+            } else if first && can(OPEN | SHOW | GO | READ | WHERE | WHAT)
+                || can(OPEN) && asked.verb.is_none()
+            {
+                asking = can(WHERE | WHAT);
+                asked.verb = Some(if can(OPEN) {
+                    Verb::Open
+                } else if can(GO) {
+                    Verb::Go
+                } else {
+                    Verb::Show
+                });
+            } else if can(FILES) {
+                asked.file |= word.text == "file";
+                asked.folder |= word.text != "file";
+            } else if can(FOLDER | ALL) {
+                asked.folder = true;
+            } else if !can(TINY | I) && !(can(IS) && asks) {
+                asked.name.push(word.text);
+            }
+        }
+        rest = &rest[run..];
+    }
+    let told = asked.file || asked.folder;
+    // "Open the harbor file"
+    if asked.name.is_empty()
+        && told
+        && let Some(name) = place
+    {
+        asked.place = None;
+        asked.name = said::words(&name);
+    }
+    let marked = asked.name.iter().any(|name| written(name));
+    // "Where is checkout.rs" and "what is in docs", but not "is checkout.rs done".
+    let first = said.first().map_or("", String::as_str);
+    let within = asked.folder && said.iter().any(|word| word == "in" || word == "inside");
+    let asks = asks && first != "where" && !(within && matches!(first, "what" | "which"));
+    let meant = match asked.verb {
+        Some(Verb::Open | Verb::Go) => true,
+        // Two words that both belong to one file are hardly about anything else.
+        Some(Verb::Show) => told || marked || asked.name.len() > 1,
+        None => told || marked && asked.name.len() == 1,
+    };
+    (meant && !asks && !asked.name.is_empty()).then_some(asked)
+}
+
+/// Files and folders of one project that fit.
+fn looked(asked: &Asked, open: bool, files: &[String]) -> Vec<(Fit, String, bool)> {
+    // "Open checkout" is not yet about "checkout_summary", but "the checkout file" may be.
+    let marked = asked.file || asked.folder || asked.name.iter().any(|word| written(word));
+    let enough = |fit: &Fit| marked || fit.unsaid == 0;
+    let look = |words: &[Word]| {
+        let mut found = vec![];
+        if !asked.folder {
+            let fits = files
+                .iter()
+                .filter_map(|path| Some((fit(path, words)?, path.clone(), false)));
+            found.extend(fits.filter(|(fit, ..)| enough(fit)));
+        }
+        if !asked.file && (marked || asked.verb == Some(Verb::Open)) && asked.line.is_none() {
+            let mut folders = HashSet::new();
+            let mut before = "";
+            for path in files {
+                let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+                if folder != before {
+                    folders.extend(path.match_indices('/').map(|(end, _)| &path[..end]));
+                    before = folder;
+                }
+            }
+            let fits = folders
+                .into_iter()
+                .filter_map(|path| Some((fit(path, words)?, path.to_owned(), true)));
+            found.extend(fits.filter(|(fit, ..)| enough(fit)));
+        }
+        found
+    };
+    let found = look(&fit::words(&asked.name, open));
+    if !found.is_empty() || files.len() > MOST_WITH_SLIPS {
+        return found;
+    }
+    fit::corrected(&asked.name, files).map_or(found, |words| look(&words))
+}

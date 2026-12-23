@@ -23,7 +23,7 @@ use super::{
     find::{FILE, Find},
     service,
     spot::{Refusal, quantity},
-    start::Start,
+    start::{Start, Turns},
     text::{Span, Spot, Target, Text, moved, split},
 };
 use crate::live;
@@ -48,6 +48,7 @@ pub struct Area {
     /// Goes up when something changed in a project, so that its folder is read again.
     pub news: RwSignal<u32>,
     works: StoredValue<Vec<Work>>,
+    pub turns: Turns,
     /// The window onto the world, as large as it is while nobody asks.
     room: RwSignal<Size>,
 }
@@ -150,6 +151,7 @@ impl Area {
             meant: RwSignal::new(None),
             news: RwSignal::new(0),
             works: StoredValue::new(Vec::new()),
+            turns: Turns::new(),
             room: RwSignal::new(world.view.screen()),
         };
         // The list of the asking field takes a part of the window, and gives it back.
