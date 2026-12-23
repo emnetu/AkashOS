@@ -144,6 +144,7 @@ pub fn is_why_slow(deed: &Deed) -> bool {
 /// Without what this window has no way to do yet. If nothing else is left, the first of
 /// them says so.
 fn possible(mut offers: Vec<Offer>) -> Vec<Offer> {
+    offers.retain(|offer| areas::knows(&offer.deed));
     let first = offers.first().cloned();
     offers.retain(|offer| areas::missing(&offer.deed).is_none());
     if offers.is_empty()
@@ -264,6 +265,26 @@ mod tests {
 
     fn labels(offers: &[Offer]) -> Vec<&str> {
         offers.iter().map(|offer| offer.label.as_str()).collect()
+    }
+
+    #[test]
+    fn what_this_window_cannot_do_says_so_and_what_it_does_not_have_is_left_out() {
+        let set = |to: Setting| Deed::Set {
+            was: to.clone(),
+            to,
+        };
+        let colours = offer("Tidal", set(Setting::Theme("tidal".into())));
+        let about = Some(SettingName::Theme);
+        let choices = offer("Other colours", Deed::ShowSettings { about });
+        let wrap = offer("Wrap", set(Setting::WrapLines(true)));
+        let about = MachineQuestion::Memory;
+        let memory = offer("Memory", Deed::ShowMachine { about });
+        assert_eq!(possible(vec![colours.clone(), choices]), []);
+        let left = possible(vec![colours.clone(), wrap.clone(), memory.clone()]);
+        assert_eq!(left, [wrap]);
+        let left = possible(vec![colours, memory]);
+        assert_eq!(labels(&left), ["Memory"]);
+        assert!(matches!(left[0].deed, Deed::NotPossible { .. }));
     }
 
     #[test]

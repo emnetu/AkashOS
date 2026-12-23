@@ -81,6 +81,17 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     None
 }
 
+/// Whether there is anything here that this could be about. The service still offers other
+/// colours, and the new look has none.
+pub fn knows(deed: &Deed) -> bool {
+    let about = match deed {
+        Deed::Set { to, .. } => Some(to.name()),
+        Deed::ShowSettings { about } => *about,
+        _ => None,
+    };
+    about.and_then(sentences::missing).is_none()
+}
+
 /// What is in the bin, each item with the change that deleted it, for whoever shows one.
 /// `bin_until_ms` of the change is how long it is kept.
 pub fn gone(world: World) -> ReadSignal<HashMap<ItemId, PastChange>> {
