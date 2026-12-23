@@ -1,8 +1,9 @@
 //! What the person does with agents. An agent itself can't reach any of this.
 
 use akash_proto::{
-    Run, RunAnswer, RunApply, RunCursor, RunDetail, RunFile, RunPath, RunRef, RunResult, RunResume,
-    RunReview, RunStart, RunUpdates, StreamEvent,
+    ChangeRules, ProjectRef, Run, RunAnswer, RunApply, RunCursor, RunDetail, RunFile, RunPath,
+    RunPlan, RunPreview, RunRef, RunResult, RunResume, RunReview, RunRules, RunStart, RunUpdates,
+    StreamEvent,
 };
 use akash_run::Error;
 use axum::{
@@ -27,7 +28,10 @@ const PACE: Duration = Duration::from_millis(100);
 pub(super) fn routes(api: Routes) -> Routes {
     // The script of a practice run can hold whole files, and a choice every place of a result.
     const LARGE: DefaultBodyLimit = DefaultBodyLimit::max(1 << 20);
-    api.route("/api/run/start", post(start).layer(LARGE))
+    api.route("/api/run/preview", post(preview).layer(LARGE))
+        .route("/api/run/rules", post(rules).layer(SMALL))
+        .route("/api/run/rules/change", post(change_rules).layer(LARGE))
+        .route("/api/run/start", post(start).layer(LARGE))
         .route("/api/run/updates", post(updates).layer(SMALL))
         .route("/api/run/get", post(get).layer(SMALL))
         .route("/api/run/answer", post(answer).layer(SMALL))
@@ -55,6 +59,18 @@ impl From<Error> for Fault {
         };
         Self::new(status, error.to_string())
     }
+}
+
+async fn preview(State(s): Shared, Body(plan): Body<RunPlan>) -> Reply<Json<RunPreview>> {
+    wait(s, move |s| Ok(Json(s.runs.preview(plan)?))).await
+}
+
+async fn rules(State(s): Shared, Body(project): Body<ProjectRef>) -> Reply<Json<RunRules>> {
+    wait(s, move |s| Ok(Json(s.runs.rules(&project.project_id)?))).await
+}
+
+async fn change_rules(State(s): Shared, Body(change): Body<ChangeRules>) -> Reply<Json<RunRules>> {
+    wait(s, move |s| Ok(Json(s.runs.change_rules(&change)?))).await
 }
 
 async fn start(State(s): Shared, Body(request): Body<RunStart>) -> Reply<Json<Run>> {

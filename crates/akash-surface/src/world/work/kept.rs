@@ -5,7 +5,11 @@
 //! looks private never is. If something typed can't be kept, the browser asks before the
 //! window closes.
 
-use leptos::{ev, prelude::*, task::spawn_local};
+use leptos::{
+    ev,
+    prelude::*,
+    task::{spawn_local, tick},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use web_sys::Storage;
 
@@ -24,6 +28,9 @@ const WITHIN_MS: i32 = 400;
 struct Pile {
     files: Vec<Page>,
     current: Option<String>,
+    /// Someone was in the text of the current one.
+    #[serde(default)]
+    within: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -106,6 +113,17 @@ impl Work {
         let is_current = |file: &&File| Some(file.path.get_value()) == pile.current;
         self.current.set(files.iter().find(is_current).copied());
         self.files.set(files);
+        if pile.within {
+            spawn_local(async move {
+                tick().await;
+                let is_free = document()
+                    .active_element()
+                    .is_none_or(|active| active.tag_name() == "BODY");
+                if is_free && self.area.world.here() == Some(self.place) {
+                    self.go_in();
+                }
+            });
+        }
 
         // Only what shows is read, and what has something to say about itself.
         Effect::new(move |_| {
@@ -157,8 +175,14 @@ impl Work {
         let is_kept = |file: &File| !file.private.get_value();
         let files = self.files.get_untracked().into_iter().filter(is_kept);
         let current = self.current.get_untracked().filter(is_kept);
+        let has_focus = |file: &File| {
+            document()
+                .active_element()
+                .is_some_and(|active| active.get_attribute("data-field") == Some(file.field()))
+        };
         let pile = Pile {
             files: files.map(page).collect(),
+            within: current.as_ref().is_some_and(has_focus),
             current: current.map(|file| file.path.get_value()),
         };
         match pile.files.is_empty() {

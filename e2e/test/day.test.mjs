@@ -164,25 +164,27 @@ test("a diff of the draft rather than the version on disk cannot pass", () => {
   assert.throws(() => checkDiff(diff, versions), /working diff/);
 });
 
-test("practice requires disclosure, exact review, and undo of both additions", async t => {
+test("practice must leave the extra file out, then include it only on a new review and undo both decisions", async t => {
   const path = "practice-run.md";
   const extra = "practice-run.unmentioned.md";
   const text = "A note.\n";
   const other = "A second note.\n";
   const run_id = "practice";
-  let run, onDisk, fault;
+  let run, fault, applications;
+  let onDisk = [];
   await service(t, (url, body) => {
     switch (url) {
       case "/api/run/updates": return Response.json({ runs: run ? [run] : [] });
       case "/api/run/start":
         assert.deepEqual(body.with, { agent: "practice" });
+        applications = 0;
         run = { run_id, by: body.with, project_id: body.project_id, state: "needs_you", question: {
           question_id: "q", state: { is: "open" }, before: "This run", choices: [
             { writes: [] }, { writes: [{ path, was: [], becomes: ["A note."] }] },
           ],
         } };
         return Response.json(run);
-      case "/api/live/list": return Response.json(onDisk ? [{ name: extra }] : []);
+      case "/api/live/list": return Response.json(onDisk.map(name => ({ name })));
       case "/api/run/answer":
         assert.deepEqual(body, { run_id, question_id: "q", answer: { with: "choice", choice: 1 } });
         run.state = "ready";
@@ -190,7 +192,7 @@ test("practice requires disclosure, exact review, and undo of both additions", a
         return Response.json(run);
       case "/api/run/review":
         if (fault === "unbuilt") return new Response(null, { status: 404 });
-        return Response.json({ run_id, revision: "read", outdated: [],
+        return Response.json({ run_id, revision: `read-${applications}`, outdated: [],
           files: [path, extra].map(path => ({ path, kind: "added" })),
           blocks: [extra, path].map(path => ({ path, standing: { is: "fits" } })),
           handed: { unsaid: fault === "hidden" ? [] : [0], sentences: [] } });
@@ -201,15 +203,18 @@ test("practice requires disclosure, exact review, and undo of both additions", a
           start: { is: "missing" }, now: { is: "missing" },
           agent: { is: "text", text: body.path === extra ? other : fault === "different" ? "Another change." : text } });
       case "/api/run/apply":
-        assert.deepEqual(body, { run_id, revision: "read", blocks: [1, 0] });
-        onDisk = true;
+        assert.deepEqual(body, { run_id, revision: `read-${applications}`, blocks: applications ? [1, 0] : [1] });
+        onDisk = applications || fault === "unasked" ? [path, extra] : [path];
+        applications++;
         run.state = "applied";
         run.can_undo = true;
         return Response.json({ run });
       case "/api/live/read":
+        assert(onDisk.includes(body.path));
         return Response.json({ text: body.path === extra ? (fault === "partial" ? "" : other) : text });
       case "/api/run/undo":
-        onDisk = fault === "left behind";
+        onDisk = fault === "left behind" ? [extra] : [];
+        run.state = "ready";
         run.last = { kind: "undone" };
         run.can_undo = false;
         return Response.json({ run });
@@ -217,11 +222,13 @@ test("practice requires disclosure, exact review, and undo of both additions", a
     }
   }, async () => {
     await servicePractice(boot);
+    assert.equal(applications, 2);
     const summaryOnly = error => error instanceof NotBuilt && error.message.includes(`${path}, ${extra}`);
     for (const [scenario, reason] of [["unbuilt", summaryOnly], ["same file", /new text file/], ["different", /reviewed change/],
-      ["hidden", /unrequested/], ["partial", /did not write/], ["left behind", /should not be in the project/]]) {
+      ["hidden", /unrequested/], ["unasked", /should not be in the project/], ["partial", /did not write/],
+      ["left behind", /should not be in the project/]]) {
       run = undefined;
-      onDisk = false;
+      onDisk = [];
       fault = scenario;
       await assert.rejects(servicePractice(boot), reason);
     }

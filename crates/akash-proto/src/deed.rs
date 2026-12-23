@@ -55,6 +55,8 @@ pub enum Deed {
         change: Option<u64>,
     },
     ShowHistory,
+    /// What was deleted and can still come back.
+    ShowBin,
 
     /// Everything, from far away.
     ShowWorld,

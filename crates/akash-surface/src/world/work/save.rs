@@ -97,7 +97,12 @@ impl Work {
                 true
             }
             Err(refused) => {
+                let is_back = file.gone.get_untracked() && refused.status == Some(409);
                 file.stayed_here(refused);
+                if is_back {
+                    // Somebody else put it back, so there are two versions again.
+                    self.read(file);
+                }
                 false
             }
         }
