@@ -24,7 +24,7 @@ try {
     if (-not (Test-Path -LiteralPath $disk)) {
         [IO.File]::Copy((Join-Path $PSScriptRoot 'empty.qcow2'), $disk, $false)
     }
-    Write-Host 'To shut down, leave fullscreen (Ctrl+Alt+F in SDL), type system_powerdown here and press Enter.'
+    Write-Host 'To shut down AkashOS safely, switch back to this terminal and press Enter.'
     & $Qemu @accel @options -display $display
     if ($LASTEXITCODE) { throw "QEMU exited with status $LASTEXITCODE." }
     $log = Get-Content -LiteralPath .\boot.log -Raw

@@ -36,9 +36,10 @@ The launchers prefer WHPX, KVM or Intel HVF when available and allow QEMU to
 fall back to TCG. Software emulation can take a while. QEMU may say the display
 is inactive until the Linux graphics driver loads. The serial log is `boot.log`.
 
-To turn it off, leave fullscreen (Ctrl+Alt+F in SDL), type `system_powerdown`
-at the `(qemu)` prompt in the launching terminal, and wait for the command to
-return. Don't use `quit`, Ctrl+C or a forced window close: that's a power cut.
+To shut down AkashOS safely, switch back to the terminal and **press Enter**.
+Wait for the command to return. If the VM has captured the keyboard, use
+Ctrl+Alt+F in SDL to leave fullscreen. Don't force the window closed or press
+Ctrl+C: that's a power cut.
 
 On the first start, `empty.qcow2` is copied to **`state.qcow2`**. Later boots
 use that same file. Back it up only while powered off and keep it private:
@@ -60,4 +61,6 @@ forwarded to the host.
 After `/api/health` answers, Cage gives the whole display to Cog (WPE WebKit)
 under a separate unprivileged account. No display manager, login, desktop or
 browser toolbar runs. Software rendering works without a host GPU passthrough.
-ACPI power-off closes Cog, sends the service SIGTERM, syncs and unmounts state.
+The first serial port carries the boot log. The second treats Enter as a
+power button, not a command prompt. Both Enter and ACPI power-off close Cog,
+send the service SIGTERM, sync and unmount state.

@@ -32,7 +32,7 @@ initrd
 console=ttyS0,115200 loglevel=6 printk.time=1 vt.global_cursor_default=0 net.ifnames=0 panic=3
 -serial
 file:boot.log
+-serial
+stdio
 -no-reboot
 -full-screen
--monitor
-stdio
