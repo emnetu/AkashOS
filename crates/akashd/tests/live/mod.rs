@@ -246,7 +246,6 @@ async fn a_restored_reference_and_every_call_on_an_ended_session_are_inert() {
     let saved = call(&app, Method::PUT, "/api/canvas/shell", &pin.to_string()).await;
     assert_eq!(saved.status, StatusCode::OK);
     for (action, body) in [
-        ("stream", json!({"session_id":"gone","after":0})),
         ("input", json!({"session_id":"gone","input":"x"})),
         (
             "resize",
@@ -261,4 +260,43 @@ async fn a_restored_reference_and_every_call_on_an_ended_session_are_inert() {
     let restored = boot(&app).await;
     assert_eq!(serde_json::to_value(&restored.canvas[0]).unwrap(), pin);
     assert!(restored.live.terminals.is_empty());
+}
+
+#[tokio::test]
+async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_independently() {
+    let app = service().await;
+    let path = "/api/stream";
+    let body = json!({"terminals":[{"session_id":"gone","after":55},{"session_id":"other"}]});
+    let no_origin = call(&app, Method::POST, path, &body.to_string()).await;
+    assert_eq!(no_origin.status, StatusCode::FORBIDDEN);
+    let mut proxy = request(path, body.clone());
+    proxy
+        .headers_mut()
+        .insert("x-forwarded-host", "127.0.0.1:7777".parse().unwrap());
+    assert_eq!(send(&app, proxy).await.status, StatusCode::FORBIDDEN);
+    let answer = post(&app, path, body).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header("content-type"), "application/x-ndjson");
+    let mut ids = std::str::from_utf8(&answer.body)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let event: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(event["source"], "terminal");
+            assert_eq!(event["type"], "ended");
+            event["session_id"].as_str().unwrap().to_owned()
+        })
+        .collect::<Vec<_>>();
+    ids.sort();
+    assert_eq!(ids, ["gone", "other"]);
+    for invalid in [
+        json!({}),
+        json!({"terminals":[{"session_id":"a"},{"session_id":"a"}]}),
+        json!({"terminals":[{"session_id":"a","command":"no"}]}),
+    ] {
+        assert_eq!(
+            post(&app, path, invalid).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
 }

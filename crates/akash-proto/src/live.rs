@@ -181,8 +181,7 @@ pub struct TerminalCursor {
     pub after: u64,
 }
 
-/// `POST /api/live/terminal/stream`: newline-delimited events. Reconnect
-/// after the last sequence number, or from zero for all retained scrollback.
+/// Resume each terminal after its own sequence number, or from zero.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TerminalEvent {
     pub seq: u64,

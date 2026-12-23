@@ -10,11 +10,13 @@
 mod api;
 mod item;
 mod live;
+mod stream;
 mod view;
 mod web;
 
 pub use api::*;
 pub use item::*;
 pub use live::*;
+pub use stream::*;
 pub use view::*;
 pub use web::*;

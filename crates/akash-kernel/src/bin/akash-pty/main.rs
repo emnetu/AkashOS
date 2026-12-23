@@ -75,7 +75,7 @@ mod worker {
         }
         let listener = UnixListener::bind(SOCKET)?;
         fs::set_permissions(SOCKET, fs::Permissions::from_mode(0o660))?;
-        let slots = Arc::new(Semaphore::new(8));
+        let slots = Arc::new(Semaphore::new(16));
         let mut stop = signal(SignalKind::terminate())?;
         loop {
             let (socket, _) = tokio::select! {

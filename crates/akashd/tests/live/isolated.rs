@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use akash_proto::{
-    ChangeKind, ProjectFile, Repository, SessionId, TerminalEvent, TerminalOutput, TerminalSession,
+    ChangeKind, ProjectFile, Repository, SessionId, StreamEvent, TerminalOutput, TerminalSession,
     TerminalSize,
 };
 use axum::body::BodyDataStream;
@@ -16,8 +16,8 @@ use super::*;
 
 async fn stream(app: &Router, id: &SessionId, after: u64) -> BodyDataStream {
     let req = request(
-        "/api/live/terminal/stream",
-        json!({"session_id":id,"after":after}),
+        "/api/stream",
+        json!({"terminals":[{"session_id":id,"after":after}]}),
     );
     let response = app.clone().oneshot(req).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -49,7 +49,7 @@ async fn until(stream: &mut BodyDataStream, marker: &[u8]) -> u64 {
         while let Some(chunk) = stream.next().await {
             let line = chunk.unwrap();
             assert!(line.ends_with(b"\n"));
-            let event: TerminalEvent = serde_json::from_slice(&line).unwrap();
+            let StreamEvent::Terminal { event, .. } = serde_json::from_slice(&line).unwrap();
             match event.event {
                 TerminalOutput::Output { bytes_b64 } => {
                     output.extend(STANDARD.decode(bytes_b64).unwrap())
@@ -265,7 +265,7 @@ async fn real_pty_through_the_service() {
     assert_eq!(changed.text, "done");
     let mut replay = stream(&app, id, 0).await;
     let first_line = replay.next().await.unwrap().unwrap();
-    let gap = serde_json::from_slice::<TerminalEvent>(&first_line).unwrap();
+    let StreamEvent::Terminal { event: gap, .. } = serde_json::from_slice(&first_line).unwrap();
     assert!(matches!(gap.event, TerminalOutput::Gap));
     until(&mut replay, b"burst-finished").await;
     input(

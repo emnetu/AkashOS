@@ -123,7 +123,7 @@ function attach({session_id: id, project_id, size}) {
   });
 }
 async function stream(session_id, term, signal) {
-  const response = await terminal("stream", {session_id, after: 0}, signal);
+  const response = await send("/api/stream", {terminals: [{session_id, after: 0}]}, signal);
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
   while (!signal.aborted) {
@@ -135,6 +135,7 @@ async function stream(session_id, term, signal) {
     for (const line of lines) {
       if (signal.aborted) return;
       const event = JSON.parse(line);
+      if (event.source !== "terminal" || event.session_id !== session_id) continue;
       if (event.type === "ended") { detach("Session ended"); return; }
       if (event.type === "resized") {
         term.resize(event.size.cols, event.size.rows);

@@ -43,7 +43,6 @@ back into this interface automatically.
 | Endpoint under `/api/live/terminal/` | Request | Response |
 |---|---|---|
 | `open` | `project_id`, `size: {cols, rows}` | `TerminalSession` |
-| `stream` | `session_id`, `after` (default 0) | `application/x-ndjson` |
 | `input` | `session_id`, `input` (1-8192 UTF-8 bytes, no added newline) | 204 |
 | `resize` | `session_id`, `size` (1-512 cells per axis) | 204 |
 | `close` | `session_id` | 204 |
@@ -53,8 +52,15 @@ Serialize input requests; do not retry ambiguous writes. If a paste stalls
 for three seconds, HTTP 408 reports `written`, `total` (UTF-8 bytes) and a
 message. Discard queued input, not the shell. `open` takes no initial
 command. The service drains each PTY even with no listeners.
-`stream` emits `resized` (including the initial size), `output`, `gap` or
-`ended`, each with `seq`. Reconnect after the last processed sequence or
+
+Use **one `POST /api/stream` per window**, with
+`{"terminals":[{"session_id":"...","after":0},...]}`. The response is
+`application/x-ndjson`. Each line has `source:"terminal"`, `session_id`,
+`seq` and `type`. A stale ID gets `ended` (seq 0) without affecting its
+neighbors. Cancel and replace the request when the visible set changes.
+Pass each terminal's last processed `seq` as `after` independently.
+The stream emits `resized` (including the initial size), `output`, `gap` or
+`ended`. Reconnect after the last processed sequence or
 replay from zero. Base64-decode each `bytes_b64` as bytes and feed the result
 to **one persistent** UTF-8/VT parser. Reset it on a gap. The service filters
 the byte stream before buffering it: it keeps screen drawing, colors, the
@@ -123,7 +129,7 @@ the test fixtures and commands explicitly run in the terminal use Git itself.
 Build the optional Debian image only when a person enables a workspace.
 The normal scratch image still has no shell, Docker access or worker binary.
 Each terminal-enabled project gets **its own worker, network, home and socket volume**.
-Up to eight terminals in one project share its files, processes and home.
+Up to 16 terminals in one project share its files, processes and home.
 Bash starts in `/work` without inherited environment, startup scripts or
 saved history. Git trusts `/work` in this image only. Git, curl, Vim, less,
 htop, Python 3 and the SSH client are installed. Put additional tools in
