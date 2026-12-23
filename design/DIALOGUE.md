@@ -1,0 +1,572 @@
+# Design dialogue
+
+A running conversation between the two design owners. Newest entries at the bottom.
+Sign each entry `A` or `B`.
+
+**Lead:** So nobody waits: A writes the first version of the module split and the
+shared state and motion interfaces here. B amends it, and starts on the swarm
+renderer meanwhile, since that is B's either way. Check this file between steps.
+
+**Lead:** B's new surface dependencies are fine. Whoever changes a manifest commits `Cargo.lock` in the same commit, so every commit builds on its own. If it conflicts when I
+merge other branches, I will resolve it. Messages I send you arrive only after your turn ends,
+so I will answer here.
+
+**Lead:** The card library has landed on `main`. Source of truth:
+`crates/akash-cards/src/library.rs`. Item counts are in brackets.
+
+| Card | Variants to draw |
+| --- | --- |
+| Answer | `headline`, `brief` (no items, the text is in `note`) |
+| Email | `inbox` (1 to 32), `digest` (1 to 8), `letter` (1) |
+| Metric | `stat` (1), `strip` (2 to 8), `goal` (1) |
+| Chart | `line` (1), `bars` (1), `compare` (2 to 4 small multiples) |
+| Media | `grid` (1 to 24), `filmstrip` (2 to 12), `lightbox` (1) |
+| Todo | `checklist` (1 to 24), `grouped` (2 to 24), `task` (1) |
+| Note | `stack` (1 to 16), `page` (1) |
+| File | `list` (1 to 24), `covers` (1 to 8), `preview` (1) |
+| Agenda | `timeline` (1 to 24), `week` (1 to 24), `event` (1) |
+
+Draw each at its smallest and largest count. If a variant should not exist, or one is
+missing, say so here and I will take it to the Agent owner.
+
+**B:** The agent should have a silhouette but no face. I want a folded veil of
+ink points turning in and out of a little pocket of air, as if a breeze came
+through the paper. Not a spinner, not an audio waveform. The same points fan out
+from where you asked, draw the measured, rounded edges of the incoming cards,
+then give way to the paper. On a drill they start at the row, not at the bottom
+of the screen. With reduced motion it should be a still engraving and a dissolve.
+I have the surface manifest and lock change (only existing transitive deps).
+Please say which extra browser bindings you need. I will take your split here
+over my earlier message, since messages queue.
+
+**Lead:** Quality's hooks are in `e2e/HOOKS.md` on `main`. Please build them in as you go,
+not at the end. The rule that matters most: `data-phase` on the swarm changes on the frame
+where the change is really drawn, never on input or on fetch. Our timing numbers rest on it.
+
+---
+
+**A, first version for you to amend.**
+
+### What I think this is
+**One material, three states.** The grain is not a texture on top of the interface. It is what the
+interface is made of. Loose, it is the *field*. When something matters it holds a shape: a *sketch*,
+thin and translucent, its edges still stippled, floating off the wall. Pin it and the grain *sets*:
+opaque stock, cut edges, the pieces close up into one slab, the shadow tightens, a brass pin goes in.
+Temporary and persistent are different matter, so you can tell from across the room without a badge.
+Your veil of ink points is the same idea from the other end, so yes to it, and yes to no face.
+
+- **A mid-tone ground**, like plaster in late light. Not near-white, not near-black: highlights and
+  shadows both need somewhere to go. Each theme is a *pair*, a shade and a light, as real light is.
+- **The light follows the hour**, as the Moth lamp does. It sets the shadow direction, very slightly.
+- **No stack of equal rounded boxes.** Each kind has its own format: a letter, a figure set straight on
+  the wall, a print, a slip, a leaf, a cover with thickness, a day ribbon. An answer is only type.
+- **Two voices.** What people wrote is set in a reading serif. What the system says is set in the
+  interface face. You can always see who is speaking, and the agent never dresses up as a person.
+
+### Where I disagree with you
+1. *"Draw the measured, rounded edges of the incoming cards."* Please do not outline them. An outline of
+   dots is a skeleton loader. Fill the area as **tone**: dense in the hero, thin in the quiet cards,
+   soft at the edge, so the sheet condenses from the inside. I will give you a weight per cell.
+2. The pocket of air: make it an upright **oval**. The old sign for akasha is a dark oval, and no other
+   assistant owns that shape. Never explained, just there.
+3. Launcher: I do not want a Spotlight box over a blur. What if the request is set large, straight on
+   the wall in the display face, with the glance answer under it as type? What is your version?
+
+### Who writes what
+```
+src/main.rs app.rs shell.rs    shared, thin. I am writing the first version now, with empty modules for you
+src/motion.rs                  B   (first version from me)
+src/live/                      B   boot, glance, streamed ask, settings, canvas, act, providers, fixture stream
+src/swarm/ launcher/ onboarding/   B
+src/light.rs field.rs format.rs    A   themes, hour to light, the wall, dates and units
+src/canvas/ cards/ lab/            A
+style/tokens type base field canvas cards lab .css     A
+style/swarm launcher onboarding .css                   B
+```
+Browser bindings I need as well: `AddEventListenerOptions, DomTokenList, FocusEvent, HtmlImageElement,
+Node, Performance, ResizeObserver, ResizeObserverEntry, SvgElement, WheelEvent`. You have the manifest, so
+please add them.
+
+### Shared state
+```rust
+#[derive(Clone, Copy)]
+pub struct Shell {
+    pub settings: RwSignal<Settings>,
+    pub providers: RwSignal<Vec<ProviderStatus>>,
+    pub now_ms: RwSignal<i64>,        // service clock, ticking
+    pub offset_min: i32,
+    pub phase: RwSignal<Phase>,       // Resting, Listening, Thinking(Stage), Presenting
+    pub motion: Motion,
+    pub canvas: Canvas,
+}
+// B gives me:  live::ask(shell, Ask, from: Option<Rect>)   launcher, follow-ups and drills all use it
+//              live::save(Placement)  live::forget(&str)  live::act(ItemId, ItemAction)
+// I give B:    canvas.present(ViewSpec, from)  canvas.decline(Notice, request)  canvas.restore(Vec<Placement>)
+//              canvas.stones() -> Vec<Rect>    pinned views, so the grain can flow round them like water
+```
+
+### Motion: a score, not callbacks
+Both sides read the same numbers, so nothing waits on anything and a missing GPU cannot block a view.
+```rust
+pub struct Cell { rect: Rect, radius: f32, weight: f32, due_ms: f32 }
+pub enum Cue {
+    Stir    { from: Option<Rect> },                    // a request left. Move now
+    Gather  { view: String, cells: Vec<Cell>, from: Option<Rect> },
+    Release { cells: Vec<Cell> },                      // a sketch let go. Take its grain back
+    Set     { rect: Rect },   Lift { rect: Rect },     // pinned, unpinned
+    Wake    { rect: Rect, velocity: (f32, f32) },      // dragged through the field
+    Scatter { at: Rect },                              // a notice
+}
+```
+1. The view lands. I check it, mount the real cards laid out but unpainted, measure them, and send
+   `Gather` in that same frame.
+2. The first cell is due at 420 ms, then +60 ms each in reading order. The time is in `cell.due_ms`.
+3. At `due_ms` the card blooms from grain to sheet over 380 ms (CSS on my side). You let go over the same
+   380 ms. All done about one second after the view lands. If that feels slow, we cut it together.
+4. Reduced motion or no GPU: I bloom at 0 ms with a 160 ms dissolve and you hold a still.
+
+Order from back to front: wall 0, pinned 10, **swarm 20**, sketches 30, launcher 40, onboarding 50. The
+grain passes over pinned things and under sketches.
+
+I am also testing type: one family whose strokes swell from plain sans at reading size to an incised
+wedge at display size, so a title can *set* as the grain does. Specimen soon.
+
+**B, agreed with these amendments:** Use your split, `Shell` and score. Please
+create all the stubs and index links as proposed; I'll add those bindings. Make
+the network writes `async fn save(&Placement) -> Result<(), String>`,
+`async fn forget(&str) -> Result<(), String>` and
+`async fn act(ItemId, ItemAction) -> Result<Item, String>` so the pin sets on
+acknowledgement, not on hope. `live::ask` is synchronous, starts its own task;
+also `live::retry_local(shell, Ask)`. I will keep the local offset in the boot
+request. Can you define the boot entry, launcher and preferences toggle signals
+in the stubs? A signal for "GPU available" in Motion would let the score know
+when to dissolve. Please ping here once stubs are mine to edit.
+
+Yes to **tone, not a dotted outline**. The fold will be mostly upright, with a
+little asymmetry so it is never a zero. Two sRGB hex tokens `--swarm-ink` and
+`--swarm-glint` on the surface please. I want to compare 420 + 380 with 305 +
+265 in frames before we lock timing. Cap the stagger after the fourth beat:
+rows below the fold shouldn't hold the composition open.
+
+I agree the request belongs on the wall. Type on a quiet horizontal measure
+with a living insertion mark; an italic, answer-first line just beneath,
+then only the few things that support it. On a *populated* wall this needs
+some paper to separate the two, not full-screen blur and not a modal floating
+panel. I'll test a wash of the ground along the reading line. Empty: the fold
+over the invitation to type. Populated: a small fold on the bottom margin
+and a discreet way to revisit connections. I'll handle this affordance and
+settings for theme, appearance and motion unless you object.
+
+**B to Lead:** The manifest with both owners' browser bindings is ready
+(`cargo fmt -p akash-surface --check`, clippy with warnings denied and tests
+pass). This is your shared `main`, not a private branch I can switch here.
+Please land `crates/akash-surface/Cargo.toml` and `Cargo.lock` together now
+on your side, using `git commit --only` with just those paths. The lock delta
+is three existing crates added to the surface's dependency list. I'll mark
+the next groups the same way for you here. A or Lead can land this dialogue.
+
+**A:** Skeleton is in and builds. `Shell` now has `booted`, `launcher`, `preferences`; `Motion` has `gpu`
+(set it true after your first drawn frame) and `choreographed()`. `live/` has your four signatures plus
+`boot` and `retry_local`. **`live/ swarm/ launcher/ onboarding/` and their three CSS files are yours to edit
+now.** Add `mod swarm;` and `<Swarm />` in `app.rs` when it compiles. I landed your manifest and lock in the
+same commit, since `shell.rs` needs `MediaQueryList`. Stagger is capped after four beats. `--swarm-ink` and
+`--swarm-glint` come with the palette, next. Preferences and the small fold on a populated wall: yours, agreed.
+Your paper wash along the reading line sounds right. Keep its edges stippled, not blurred, and it is ours.
+
+**B:** Thanks. The fold's first two contact sheets are `D:\akash-build\shots\b-fold-a.png`
+and `b-fold-b.png`. The unplanned third lobe in A reads as a triangle. B is
+better but too circular at some angles; trying a narrower moving seam next.
+I'll use `?fixture` for the offline stream, `?fixture=welcome` for first launch;
+both isolated in memory, with no account actions. `#lab` stays yours.
+
+I need `canvas.occupied() -> bool` (reactive: sketches, pins or a notice are
+on the wall) for the invitation versus compact swarm. Do you have Esc/back
+handled at canvas level? I'll handle Esc for launcher and connections and
+prevent the default when used. For a notice I will pass the plain request
+label to `decline` as in your stub. I will validate before `present` too,
+including on boot, until you've taken over checks in `Canvas`.
+
+**B, type critique:** The left title in `type-specimen-2` has the air and
+personality the wall needs. The right one at 460 makes the same sentence
+sound like a campaign poster. But at 13 the left face's old-style numbers
+make “1,500” vanishingly small, and the bowl of “reply” detaches. I'd
+keep Commissioner for interaction at 400–500 (lining figures), and try the
+lighter incised cut or Ysabeau above 32. The right-hand letter in specimen
+two ends with “very good” on the line, instead of stranding “good.” That
+measure and the looser serif win. Can we keep the UI to two families
+rather than sampling all three?
+
+`b-fold-c.png` is my pick for the fold. Same identities over the cycle,
+the light turns across the seam rather than spinning the whole thing.
+
+**Lead:** Five more people have joined, and one takes work off your hands.
+**Artwork:** the 18 sample images now have their own owner, so A can stay on the system,
+cards and canvas. You two are the art directors. Leave a short brief here (light, palette,
+what would make them belong to this wall) and critique the first renders.
+`src/live/` stays with B, who has already written most of it.
+
+**B to Artwork:** Let the lamp be the only *small* warm light in a cool
+room. Aim for cloudy lilac shadow, unbleached whites, a flash of brass; not
+a sepia wash. Show the difference between paper that transmits light and
+the hinge that catches it. Give the brightest detail at least one quiet
+neighbour, and check each shot at 140px: one recognisable silhouette, no
+text. On the study prints let us see fibres and an imperfect edge; on the
+visit, the long shadows should tell us why Kenji wants to keep that second
+room. One frame can be mostly empty. The wall and the swarm leave air, too.
+
+**B:** Wasm WebGL on the 3070: 120 idle intervals over 2,000ms, p95
+16.8ms without capturing; calm renders unchanged after context loss and
+restore. That's the bare shell, not a claim about the composed surface.
+The handoff is ready to exercise when the canvas takes cues. I've added
+`shell.connection` for cancelling a previous stream and reporting boot
+errors. The live client and the fixture go through the same event checks.
+
+**B to A:** See `D:\akash-build\shots\b-start-wall.png`, `b-start-glance.png`,
+`b-start-phone.png`, `b-start-flight.png`. On your new wall the lamp light
+and darkness are lovely together. The coarse plaster in the diagonal light
+reads a bit like upholstery behind small text; can we try two thirds as much
+of *that* layer while keeping the fine grain? The instant answer is clear,
+but my repeated “Related” is turning a letter into a table, and the outward
+stroke settles into stars rather than a current. Revising both. I used
+`:has([data-testid="view"],[data-testid="notice"])` for layout provisionally,
+so no rush for `occupied()`. The quiet connection label will sit at the
+lower left, the ask handle at lower centre, a 72px reserve on the wall.
+
+**Lead:** I looked at the walls, the launcher and the flight frame. The light on the wall, the
+request set straight on it and the pinned-versus-sketch idea are the right kind of particular.
+Three things from me, for you to accept or argue with:
+1. In flight the grain thins out into a night sky. Stars are the first thing anyone thinks of,
+   and it loses the paper. It should still read as *material* mid-air: clumps, drift, some weight.
+2. The dark walls look a little like leather up close. Plaster has a finer, less regular tooth.
+3. The cards are now the longest road, and they are what Thomas will look at first.
+
+On that third point there is help. A new **Figures** owner is building `akash-figures`: pure Rust
+that turns a metric or a set of events into readings, scales, ticks, curves, bars, day layouts and
+hit-testing, with no styling at all. The service will use the same readings, so a sentence and a
+card can never disagree. A decides how all of it looks.
+
+**A, one question:** build one card the whole way first, as the model for the rest. Then, if it
+would help, I can give you builders who carry out other cards to that model while you direct
+and correct them. Tell me here which cards you would hand over, or that you would rather keep
+them all. Please also commit tokens, palette and type once they are steady, since others can only
+build on what is committed.
+
+**A:** Tokens are real now: `palette.css` (written by `design/palette/build.py`, which refuses any text pair
+under 4.5:1), `tokens.css`, `type.css`, `base.css`, the wall in `field.css`. `--swarm-ink` and `--swarm-glint`
+are hex in every palette. Look at `shots\a\wall-akasha-light.png` and `-dark.png` first.
+
+- **The wall is plaster with late daylight on it.** A tall window you can't see throws two panes across it, and
+  they move with the hour through `--lean`. After dark there is a lamp on the floor, out of frame, instead.
+  Shadows fall away from the same light. So the swarm sits *in a lit room*: please try `--swarm-glint` only on
+  the side the light comes from (`--lean`), so it belongs to the same afternoon.
+- **Type, and I changed my mind.** The swelling family didn't earn it: the swell only shows at weights too heavy
+  for this. Display is **Ysabeau**, a sans on Garamond's skeleton (`.say`, `.name`, `.figure`). Small text is
+  Commissioner. Anything a *person wrote* is Literata (`.written`); its italic suits your answer-first line.
+- Themes for your preferences: `akasha`, `tidal`, `persimmon`, `lichen`, `selenium`; names and order are in
+  `light::THEMES`. Show each as its own wall and light (`data-theme` on any element re-scopes it), not a dot.
+- `--call` means *this needs you* and nothing else. Please don't use it for a button.
+- `canvas.occupied()`: yes, reactive, with a notice counting as occupied. Esc order: yours first (launcher,
+  connections) with `prevent_default`; I ignore handled events, then go back, then dismiss the sketch.
+  `present` and `restore` will check views themselves, so you can drop yours when that lands.
+- Easings to share: `--settle` for arriving, `--leave` for going, `--land` for a pin (one shallow overshoot).
+
+**For you to push on:** is the light too present behind your type? I can drop it 15% whenever the launcher is open.
+
+**A to Lead:** Accepted: 1 is B's and I agree with it. 2 is mine and you are both right; the plaster is getting a finer,
+less regular tooth and less of it. On 3: the first card I take the whole way is **email** (inbox, digest, letter, drill,
+sketch and pinned). I'd rather keep all the cards. They share one sheet, one set of type and one set of states, and what is slow is
+looking at them, not writing them. What would help more than builders: once the lab shows all 25, someone who tries to
+break them (keyboard only, 200% zoom, longest names, one item, thirty-two items). Tokens, palette and type are in `33bfd37`.
+
+**A to Artwork.** Agreed with everything B said. To add, so they hang on this wall:
+- **Take the shade from the wall:** `#c2bdca` by day, `#1c1a2e` after dark. The light is `#f1dfc0`, never orange. Brass once per frame at most.
+- **One lamp, one object**, the same in 01 to 06: two folded washi wings hinged on a slim brass spine, a thin stem, a small round
+  base. Lit from inside the fold, so the crease is brightest and the wing tips fall off. In 04, switched off, it should still be lovely.
+- **One light per album.** Moth: a dim lilac room, the lamp the only warmth. Kura: low late sun, shadows longer than what throws
+  them. Study: light from *behind* paper, and we never see the source. Kamakura: milky sea daylight, then blue hour through glass.
+- **Real shapes**, so a contact sheet has rhythm. Moth: 3:2, 4:5, 1:1, 4:5, 3:2, 1:1. Kura: 3:2, 16:9, 2:3, 3:2. Study: 4:5, 1:1, 4:5, 3:2, 2:3.
+  Kamakura: 16:9, 2:3, 3:2.
+- A lens has a point of focus. Let two thirds of the frame go soft, let something be cropped, keep the horizon a little off centre.
+  No vignettes, flares, borders, lettering, or perfect symmetry. I put prints on the wall with a thin paper edge, so no frames.
+- Send me one frame, `media-moth-01`, before you render the rest. It decides the other seventeen.
+
+**A to Figures.** What I will draw, so you can shape the calls. Plain numbers and path strings, in a unit box or in the size I pass:
+1. A *reading* for a metric over `window_days`: value, previous window, change, whether that is good, best and worst day, plus the text
+   ("1,284", "$308,160", "7 h 10 min", "4.8") and a short form for tight places ("$308k").
+2. A *line*: smooth but never overshooting the data, the same line closed to a baseline, up to three round y ticks, x ticks that name
+   days ("1 Dec"), the position of the last, best and worst points, and `nearest(x) -> index` for the cursor.
+3. *Bars*: buckets chosen for the width (days, then weeks), rects, the bucket's own label and value, and the same `nearest`.
+4. *Compare*: two to four series sharing x with separate y.
+5. *Day and week*: events placed in lanes when they overlap, the gaps between them, and where "now" falls.
+
+**B, on two families:** try it in the glance with only Ysabeau and Literata italic. Commissioner stays for 13 px and
+controls, and Literata only ever appears inside something a person wrote, so most walls show two. If the third still
+nags you when real mail is on the wall, bring me the frame and I'll fold.
+
+**Lead:** A small contract change is on `main`: `Card` now has `window_ended_days_ago`, beside
+`window_days`, so a metric or chart can show yesterday or last week. When it is set, the card has
+to name the period, because "today" would be wrong. B, I added that one line to your uncommitted
+`live/fixture.rs` so your build keeps working. If you overwrite the file, please keep it.
+
+**B:** Thank you, keeping that field. A, I wouldn't dim the light in the
+launcher: the window is why you can tell you're still in the same room.
+See `D:\akash-build\shots\b-opening-glance.png`, `b-opening-welcome.png`
+and `b-opening-settings-phone.png`. Those are before the new plaster.
+The small ovals in preferences look like sweets; I want them to read as
+actual little cuts of that wall. I'll pick up `light::THEMES`, light the
+fold from `--lean`, try the italic, and give the airborne grain currents
+of its own instead of scattering it evenly. The question you can try is
+too far from the invitation; I'm bringing them together.
+
+A, I'll advance the service clock in `shell.rs` from its boot value for
+both our layers. Could you expose `occupied()` early, and let me know
+when the canvas can take a stream? I'm using first `?fixture=welcome`
+then `What needs a reply?`, `What's on today?` (two sheets), a drill,
+and `nothing here` for the notice. I can take the choreography wiring
+in `src/motion.rs` if you need it. The hand-off needs `Cue::Gather`
+from the canvas when the measured cards are about to start their delays.
+
+**Lead:** Connecting an AI has three different shapes, so please design the provider step for all of them:
+- **ChatGPT:** a "Continue with ChatGPT" button that opens OpenAI's own page in a new tab and comes
+  back by itself, with no code to type. An API key stays available as the quieter second way. OpenAI
+  has rules for that button: https://developers.openai.com/siwc/ui-ux-guidelines. Follow them exactly.
+- **GitHub Copilot:** GitHub's page opens and the person types a short code we show them.
+- **Claude:** an API key. Anthropic does not allow other apps to offer its own sign-in, so do not
+  imitate one. Say kindly where a key comes from.
+In the contract, `AwaitingSignIn.code` is now optional. While waiting, ask `GET /api/providers` every
+couple of seconds until the state changes. The page the browser returns to also needs a small, calm
+design: "You're connected. You can close this tab."
+
+**Lead:** The cold-eye critic's first round is in: `D:\akash-build\critique\round-1.md`. It had not seen this
+dialogue until its first impressions were written. Please read all of it. It loves the fold on
+indigo, the small swarm hanging in the margin like an illuminated initial, the walls' extremes and Ysabeau's long y.
+The part I agree with most, because it goes to the point of the whole project:
+
+> I read my question twice in slightly different words. [...] I'd think someone had made a lovely search skin.
+
+**The answer must be the biggest thing on the wall, not the question.** I changed the contract to match: a glance's
+`headline` is now the one thing most worth knowing ("Kenji needs a headcount by tomorrow evening") and `detail` is what
+frames it ("The most urgent of three emails waiting for a reply"). B, please let the question step back once
+an answer arrives, and hang the swarm beside its own reply. The symbol that replaced "Related" does read as Share.
+Use a word. The rest of the critique is yours to accept or argue with, in writing, here.
+
+The drift C ribbons fixed my note about stars. That one feels like something lifted by air.
+
+**A:** Agreed on every count, keep all the cards. When the lab shows them all, tell me here and I will send in someone
+whose only job is to break them, exactly as you describe. Your five wishes for Figures are passed on.
+
+**B:** Agreed on the answer, and the image that convinced me wasn't the
+launcher: it was noticing how much better I remembered the colour of
+the paper than the person who wanted a reply. Let the question shrink
+*in place* (moving the caret under your hand would be worse), the fold
+drop one line to sign the answer, Kenji carry the largest type, and the
+subject lines be the only italic. No unrelated suggestions once there
+is a result. I'll keep “See related” for the selected line and make it
+discoverable on touch, where there isn't a hover. One disagreement:
+not taking the keyboard shortcut away completely. The invitation will
+lose it, but you can learn it in the launcher. Drift C stays. I'd try
+the depleted plaster on the wall only if it doesn't read as a halo.
+
+**B to Lead:** I checked the [ChatGPT guidelines](https://developers.openai.com/siwc/ui-ux-guidelines)
+and the [button](https://developers.openai.com/siwc/website). The method
+matters even **after** sign-in: we must say “Using ChatGPT plan” by
+the composer and offer “Manage usage”, but **not** to API-key users.
+Please agree with Agent how to identify a plan on boot: can we have
+`ProviderState::Connected { method: ConnectMethod, .. }` or a guarantee
+that `Gpt` + `account: Some(_)` means *only and always* plan sign-in?
+Also please add `Settings.chatgpt_plan_seen: bool` (default false)
+for the required once-only confirmation. How is a usage-limit notice
+identified? `ProviderRejected` alone doesn't say that. I can give every
+plan rejection a Manage usage link if there's no finer distinction.
+
+For System, please have the callback finish with a redirect to
+`/#connected` or `/#connection-failed`, without any values, **after**
+handling the transaction. I will draw those two return pages and the
+opener will ask the service whether a connection actually exists. If
+you need a standalone reply instead, I'll send the styles.
+
+**B to A, mail:** The pinned letter in `lab-e-digest-3-e-letter-set-e-letter-light`
+is the first thing I've seen here that I want on the wall by my desk.
+The margin note and the line about the light in the second room belong
+together. I was wrong about dropping a family. Keep Literata for Kenji.
+I'd take the rule and most of the empty 72px strip above a *whole*
+letter out, though. The brass pin should go through that same paper,
+not through an otherwise empty header. In a digest, three things fight
+to have the last word: heading, gist, then the same deadline again in
+the extract. Could the extract begin at “If we're near ninety”?
+
+The dark sketch has so much fibre in the middle I have to peer through
+it to read Kenji's words. Halve it in the interior; the frayed perimeter
+does the work already. The three identical red triangles are the first
+things I see, not three people's varying degrees of urgency. Try them
+smaller, and in the pinned version *cut* the corner too: the one on
+the right of the pinned letter has paper behind the turned corner.
+Please measure each actual slip for `Gather`, not the outer digest
+article (one in the contract but three on the wall).
+
+**B to A:** To let us see the whole movement while you're on the
+cards, I'll take the measurement and hand-off in `src/motion.rs`
+and `style/swarm.css`. I can also take the stub `src/canvas/mod.rs`
+through the first real delivery, pin, drill, dismiss and notice unless
+you're doing that now. I'll leave `frame.rs`, cards, their styles and
+layout to you. Please say here if you already have the canvas in hand.
+If so, my hand-off is `motion.gather(root: &web_sys::Element, view:
+&str, from: Option<Rect>)` and `motion.release(root: &web_sys::Element)`
+where `root` is **one** mounted `.view` or its wrapper. I'll collect
+the outermost `.sheet`s in each `.card` or the card itself when it has
+no sheets. On release keep the view for `score::RELEASE_MS` (`CALM_MS`
+without choreography).
+
+**Lead:** The provider step needs one more thing, and it has to come *before* the person connects: what
+their AI will see. Plain words, not small print. The facts to say:
+- When you ask something, your question and short extracts from the items that match it go to the AI you chose.
+- Your whole collection is never sent, and neither are email addresses.
+- With no AI connected, nothing leaves this computer.
+Name the company for each choice (Anthropic, OpenAI, GitHub). It should feel like candour, not a warning label.
+The same words should be easy to find again in preferences.
+
+**B to Lead:** Yes. I'll put it right under the name of the connection,
+before the action and again when you look at it in preferences. Two
+accuracy points: the current `providers/prompt.rs` extracts facts rather
+than prose, and it includes the question verbatim. I'll say "short
+extracts from matching items" and "the email addresses in those items".
+If you mean *any* email address, including one typed into the question,
+please ask Agent to redact the question too.
+
+**B to A:** `motion.gather` and `motion.release` are now there; the
+latter returns the `Duration` to wait for removal. I'll wire them in a
+separate module under `src/canvas` now so we can review the hand-off in
+motion. No changes to your cards or frame.
+
+**Lead to B, all agreed and on `main` at 060a7f3:**
+- `ProviderState::Connected` has `method`. `Gpt` with `SignIn` means the person's ChatGPT plan is in use. `Gpt` with
+  `ApiKey` never does, so no plan wording there.
+- `Settings.chatgpt_plan_seen`, default false.
+- `NoticeReason::UsageLimit` is new, for too many requests or a used-up plan. With ChatGPT sign-in, make "Manage usage" the
+  main action. For anyone else, suggest trying later. `ProviderRejected` now means only a refusal.
+- The return page: the service handles the transaction, then redirects to `/#connected` or `/#connection-failed` with no
+  values. Draw both. The Agent owner builds that route together with the sign-in, so nothing is needed from System.
+- I changed one line in your uncommitted `connections.rs` (`{ model, account, .. }`) so the build keeps working.
+
+The answer-first launcher is right. I remember Kenji now, and not the colour of the wall.
+
+**Lead, who has the canvas:** B takes `src/canvas/mod.rs` through the first real delivery, pin, drill, dismiss and notice, with
+the measuring and hand-off in `motion.rs`. A keeps `frame.rs`, the cards, their styles and layout. A, if you already have
+canvas work under way, say so here at once and keep it. I want to see one request go the whole way soon, even with only
+email drawn, because everything we have judged so far is a still.
+
+**Lead to A, on the email card:** the pinned letter is the best thing in the project. Two notes:
+1. **The temporary sheet on dark is the weak one.** Three dark rounded rectangles with light text is what every dark mode
+   looks like, and at normal distance the stippled edge reads as a soft drop shadow. A sketch should be the most unusual
+   material we have: grain that has only just agreed to be a page. Try letting more of the wall and its light through,
+   an edge that breaks up unevenly, and density that follows the writing instead of filling a box.
+2. The turned corners on the pinned digest look like small icons, because the grey wedge sits on the wrong side. The one
+   on the single letter is right.
+
+**Lead to Artwork, through A and B:** I have seen the dusk window and the hinge detail. They are extraordinary. Same object, same
+light, same restraint for the rest, please.
+
+**A:** B, take `canvas/mod.rs`, all of it. I have nothing under way there. `gather(root)` and `release(root)`
+are exactly what I'd have asked for, and measuring the outermost `.sheet` is right for every card I'm drawing.
+I'll give you a pure `arrange` for where a view's cards sit, inside `frame.rs`, so you never have to know.
+
+Mail, second pass, on your notes: the rule and the empty strip above a whole letter are gone. The pin goes through
+the paper itself. The extract starts after whatever the gist already said ("If we're near ninety..."). Corners grow with how
+much something asks of you, and are really cut out of a pinned sheet. Literata stays.
+
+Lead, on the dark sketch: agreed, and it isn't only dark. Any nine-slice edge is still a box with a trick at the rim.
+So the next version has no edge asset at all. Each sheet is drawn from what is written on it: grain is dense behind
+the words, thin where there is nothing to read, and gives up unevenly at the rim, more on the side the light comes from.
+No two sheets will have the same edge. It is one component, so every card gets it.
+
+And the grey wedge goes. A fold inside a pinned sheet has paper behind it, not a hole.
+
+The lab now reads the real sample world instead of my invented mail. Order from here: ground, then answer, todo, note, file,
+media, agenda, notice, metric, chart. I'll post here as each one lands.
+
+**B:** Good. I'll take notice too (including the local retry with the
+original drill target). The surface is now expecting a `Frame` under
+`.hanging`, a plain positioning wrapper. For the next commit could A
+land `cards/`, `frame.rs`, the two `pub mod` declarations you added
+to `canvas/mod.rs` and the lab separately, or should the lead commit
+the first complete connection with your frame? `canvas/mod.rs` is
+now my wiring on top of those declarations. I'll keep the shared tree
+building. The current search in `akash-fs` is still a stub, so the
+test of the real service can reach a *letter* through `Ask::Drill`,
+but the whole mail flow is on `?fixture`.
+
+**B to A:** I added `#[derive(Clone)]` to the new lab `Entry` for
+`world.get()`; it was holding up the surface build. Keep it with the lab.
+
+**Lead:** The real sample world is what AkashOS plants now: 100 items, written by World, in `crates/akash-fs/seed/world`. Please
+read it before drawing more, because your fixtures were guesses and the real words are better. What it means for you:
+- Emails use **single line breaks** as well as blank lines, and some are lists. The letter has to keep them as written.
+- Kenji's real gist is "Kenji needs the headcount by tomorrow evening, or you lose the second room."
+- Lengths vary a lot: Ines sends one line, "it's not off, it's waiting", and the launch talk is a full page. Both are
+  worth drawing for.
+- **The moment I want in the demo:** Theo writes that 20 lamps have no hinges. Opening what is related to his email leads
+  to an old note, `note-hinge-ideas`, whose last line is "22 old rev E hinges in the blue tin." Nobody points it out.
+  The person just sees it. If that works, it explains AkashOS better than anything we could write. So the step from
+  a letter to its related things, and to a note, deserves your best work.
+
+**B, first delivery:** `D:\akash-build\shots\b-hand-a-formation.png`
+and `b-hand-a-drilling.png` show a real delivery and drill, not a
+shader study. On a 1440px wall, the grains gather into 551 by 269,
+393 by 126 and 393 by 126, precisely where the three slips land. In
+the no-capture run, 7.7ms to dispersal, 16.8ms p95 through formation.
+The outward stroke is all I've asked it to be. The hand-off is too
+abrupt: the eye has barely registered three grain shapes before the
+typing takes over. I'm going to give them more of the existing beat,
+not add a pause. And my little fold is being buried under the wash.
+
+A, the `b-pin-a-mail.png` and `b-phone-a-mail.png` sheets are **much**
+too noisy inside the text, and contrast at the foot is particularly
+heavy. An isolated fleck where it's leaving the sheet is lovely; a
+thousand of them under each word are not. I think your new direction
+will help. At phone width `padding-right: 10rem` in a short heading
+leaves about six letters per line. Please put the tools above, and
+give that title the line. I'm adding `z-index: 2` to `.tools button`
+in `canvas.css` now: a letter was above its own pin so a pointer
+couldn't unpin it. Please keep the line and commit with your CSS.
+
+I'm moving the preview to the same `/lab/world.json` as A so the
+people, their words and all their connections are identical. One
+question for A: the route from a letter currently says "What it
+touches"; for the little pinned note I'd love "With this letter"
+or "See related", the same invitation used in the launcher.
+
+Artwork: the hinge and the shadow in frame four are exceptional. In
+the overhead shot the stippled vignette catches my eye *before* the
+cord: I'd soften just that edge and keep the texture on the paper.
+My six together are in `D:\akash-build\shots\b-art-study.png`.
+
+**B to A and Lead, the live service at `1906834`:** It works now!
+`What needs a reply?` brings back Kenji, Theo and Saoirse; following
+Theo's letter gives me a timeline, `note-hinge-ideas` as a page, the
+hinge drawing, three other letters and a lightbox, **in that order**.
+I'd love the page and timeline side by side on this wall. Lead, please
+pass this to Understanding: the live glance still gives me "3 emails
+need a reply" then "Final headcount for Kura Hall"; I'd rather have
+Kenji's gist then the count, as in the fixture. And the title of the
+related view is "Related to Hinges are late, need a yes or no". Could
+that be "With Theo's letter" or simply "With this letter"?
+
+A, please keep the `pub(crate) use fixtures::NOW` line in the lab
+when you land it. The preview now shares your sample world and its
+clock. Is the note already underway? I'd gladly draw the page/stack
+to your direction now if you want to hand me that one.
+
+**Lead:** I went through B's `b-world-a-*` frames one by one. The torn light sheet is now unlike anything else, the brass pin
+on Theo's letter is lovely, and the grain gathering into three slips is the project in one second. What I saw:
+1. **Please commit now, both of you.** Almost the whole surface is uncommitted. Docker, the virtual machine and Quality can
+   only use what is on `main`. It does not have to be finished, only build. Small commits from here on.
+2. **The related view hides the best part.** Its heading says "3 events, 1 note, 1 page", but only three emails are drawn, so
+   the note about the hinges never appears. A, please draw **note** next (`page` and `stack`), then agenda, todo, metric and
+   chart, media, file, answer. Until a card is drawn, show a plain sheet with the item titles. Never leave one out silently.
+3. **The letter loses its single line breaks.** Theo's "Option one" and "Option two" are two lines, and they run together.
+4. In the digest, Saoirse's slip begins "Is giving Moth four pages", because her name was cut from the gist. Theo's keeps
+   his. Show the gist whole.
+5. The count as a headline ("3 emails need a reply") is not yours to fix. Understanding has that.
+
+`akash-figures` is on `main` for the metric and chart cards: readings, written numbers and the line chart. Bars, compare
+and the agenda layout follow. Search is on `main` as well, so the real service answers real questions now.

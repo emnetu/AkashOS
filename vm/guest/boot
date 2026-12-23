@@ -1,0 +1,57 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/usr/bin:/usr/sbin
+trap 'rc=$?; if ! [ -e /run/stopping ]; then echo "AkashOS: session ended ($rc)"; busybox poweroff; fi' EXIT
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=0755 tmpfs /run
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm
+mount -t ext4 -o nodev,nosuid,noexec /dev/vdb /state
+echo "AkashOS: system and state mounted"
+
+umask 077
+mkdir -p /state/data /state/keys /run/kiosk
+chown 65532:65532 /state/data /state/keys
+chown 1000:1000 /run/kiosk
+umask 022
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
+dbus-uuidgen --ensure=/run/machine-id
+/usr/lib/systemd/systemd-udevd --daemon
+udevadm trigger --action=add
+udevadm settle
+/usr/sbin/acpid -S -p /run/acpid.pid
+SEATD_VTBOUND=0 seatd -g kiosk &
+seat=$!
+
+export AKASH_ADDR=127.0.0.1:7804 AKASH_VESSEL=vm
+export AKASH_DATA=/state/data AKASH_KEYS=/state/keys
+/usr/bin/setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/akashd &
+service=$!
+echo "$service" >/run/akashd.pid
+url="http://$AKASH_ADDR"
+attempt=0
+until [ -S /run/seatd.sock ] && wget -q -T 2 -O /dev/null "$url/api/health" 2>/dev/null; do
+    kill -0 "$seat" "$service"
+    attempt=$((attempt + 1))
+    if [ "$attempt" -gt 600 ]; then echo "AkashOS: startup timed out"; exit 1; fi
+    sleep 0.2
+done
+echo "AkashOS: service ready, starting kiosk"
+
+export HOME=/run/kiosk XDG_RUNTIME_DIR=/run/kiosk XDG_SESSION_TYPE=wayland
+export LIBSEAT_BACKEND=seatd WLR_RENDERER=pixman
+export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/kiosk/bus
+/usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+    dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
+/usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+    cage -d -- cog --platform=wl --webprocess-failure=exit "$url/" &
+echo "$!" >/run/kiosk.pid
+wait -n

@@ -1,0 +1,72 @@
+/* Shape, space, shadow and time. Colour is in palette.css. */
+
+@property --lean {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: -0.4;
+}
+
+:root {
+  /* Space. Each step is about half as big again as the last. */
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1.125rem;
+  --s5: 1.75rem;
+  --s6: 2.625rem;
+  --s7: 4rem;
+  --s8: 6rem;
+
+  /* A cut edge, a print, a held edge, and a sketch whose rim is still loose. */
+  --r-print: 2px;
+  --r-cut: 4px;
+  --r-held: 9px;
+  --r-loose: 20px;
+
+  --line: color-mix(in srgb, var(--ink) 15%, transparent);
+  --line-soft: color-mix(in srgb, var(--ink) 9%, transparent);
+  --wash: color-mix(in srgb, var(--ink) 6%, transparent);
+  --wash-strong: color-mix(in srgb, var(--ink) 11%, transparent);
+  --brass: #b98a3e;
+  --focus: var(--ink);
+
+  /* Light comes from --lean (-1 left, 1 right), so everything falls the other way. */
+  --fall: calc(var(--lean) * -1px);
+  --shadow-rest:
+    calc(var(--fall) * 0.6) 0.5px 0.5px color-mix(in srgb, var(--shade) 34%, transparent),
+    calc(var(--fall) * 2) 2px 3px -0.5px color-mix(in srgb, var(--shade) 20%, transparent),
+    calc(var(--fall) * 7) 9px 16px -7px color-mix(in srgb, var(--shade) 34%, transparent);
+  --shadow-float:
+    calc(var(--fall) * 9) 14px 30px -14px color-mix(in srgb, var(--shade) 30%, transparent),
+    calc(var(--fall) * 30) 46px 90px -26px color-mix(in srgb, var(--shade) 36%, transparent);
+  --shadow-carry:
+    calc(var(--fall) * 14) 22px 36px -14px color-mix(in srgb, var(--shade) 34%, transparent),
+    calc(var(--fall) * 46) 74px 120px -30px color-mix(in srgb, var(--shade) 44%, transparent);
+
+  /* The score. src/motion.rs has the same numbers. */
+  --gather: 420ms;
+  --stagger: 60ms;
+  --bloom: 380ms;
+  --release: 260ms;
+  --calm: 160ms;
+
+  --settle: cubic-bezier(0.18, 0.89, 0.24, 1);
+  --leave: cubic-bezier(0.5, 0, 0.85, 0.4);
+  /* A small weight coming to rest: one shallow overshoot. */
+  --land: linear(0, 0.42 12%, 0.79 24%, 0.97 34%, 1.028 43%, 1.031 50%, 1.012 63%, 0.998 77%, 1);
+}
+
+[data-mode="dark"] {
+  --line: color-mix(in srgb, var(--ink) 17%, transparent);
+  --brass: #d9a95a;
+  --shadow-rest:
+    calc(var(--fall) * 0.6) 0.5px 0.5px color-mix(in srgb, var(--shade) 75%, transparent),
+    calc(var(--fall) * 2) 3px 5px color-mix(in srgb, var(--shade) 45%, transparent),
+    calc(var(--fall) * 7) 12px 22px -7px color-mix(in srgb, var(--shade) 72%, transparent);
+  --shadow-float:
+    calc(var(--fall) * 9) 14px 34px -10px color-mix(in srgb, var(--shade) 60%, transparent),
+    calc(var(--fall) * 30) 46px 100px -22px color-mix(in srgb, var(--shade) 78%, transparent);
+  --shadow-carry:
+    calc(var(--fall) * 14) 24px 44px -12px color-mix(in srgb, var(--shade) 70%, transparent),
+    calc(var(--fall) * 46) 74px 130px -26px color-mix(in srgb, var(--shade) 90%, transparent);
+}

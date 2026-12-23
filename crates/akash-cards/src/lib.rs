@@ -3,8 +3,21 @@
 //! Runs in two places: in the service, on what an agent wrote, and again in the
 //! surface, on what arrived. Must stay free of I/O so it compiles to WebAssembly.
 
-use akash_proto::{CardKind, ItemKind, ViewPlan, ViewSpec};
+use akash_proto::{CardKind, ItemKind};
+use serde::Serialize;
 
+mod library;
+mod search;
+mod validate;
+
+pub use library::library;
+pub use search::{search, word_score};
+pub use validate::{
+    MAX_CARDS, MAX_REQUEST, MAX_TITLE, MAX_WINDOW_DAYS, check_plan, check_view, plain_text,
+    valid_item,
+};
+
+#[derive(Serialize)]
 pub struct CardDef {
     pub kind: CardKind,
     pub name: &'static str,
@@ -17,12 +30,20 @@ pub struct CardDef {
     pub drill: &'static str,
 }
 
+#[derive(Clone, Copy, Serialize)]
 pub struct Accepts {
     pub kinds: &'static [ItemKind],
     pub min: usize,
     pub max: usize,
 }
 
+impl Accepts {
+    pub fn count(&self, count: usize) -> bool {
+        (self.min..=self.max).contains(&count)
+    }
+}
+
+#[derive(Serialize)]
 pub struct Variant {
     pub id: &'static str,
     pub purpose: &'static str,
@@ -36,21 +57,12 @@ pub struct Fault {
     pub problem: String,
 }
 
-pub fn library() -> &'static [CardDef] {
-    &[]
-}
-
-/// Fuzzy search over tags, names and purposes, best first.
-pub fn search(_request: &str) -> Vec<(&'static CardDef, f32)> {
-    Vec::new()
-}
-
-/// Checks what an agent wrote, before any item is read.
-pub fn check_plan(_plan: &ViewPlan) -> Result<(), Vec<Fault>> {
-    Ok(())
-}
-
-/// Checks a finished view, including that each item suits its card.
-pub fn check_view(_view: &ViewSpec) -> Result<(), Vec<Fault>> {
-    Ok(())
+/// An omitted variant means the first one that fits, never an unknown name.
+pub fn variant(kind: CardKind, id: Option<&str>, count: usize) -> Option<&'static Variant> {
+    library()
+        .iter()
+        .find(|card| card.kind == kind)?
+        .variants
+        .iter()
+        .find(|v| id.is_none_or(|id| v.id == id) && v.accepts.count(count))
 }

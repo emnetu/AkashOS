@@ -1,0 +1,201 @@
+/* Written by design/palette/build.py. Change the colours there. */
+
+[data-theme="akasha"][data-mode="light"] {
+  color-scheme: light;
+  --ground: #c2bdca;
+  --far: #aeaabf;
+  --light: #f8e3c1;
+  --paper: #f8f4ec;
+  --veil: #e2d9e1;
+  --ink: #291d31;
+  --ink-2: #3a2f42;
+  --ink-3: #473d50;
+  --hue: #7d385c;
+  --pair: #b78641;
+  --call: #ed5a2d;
+  --call-ink: #270d09;
+  --call-text: #7f1e0a;
+  --shade: #392f4b;
+  --swarm-ink: #352645;
+  --swarm-glint: #d38d40;
+}
+
+[data-theme="akasha"][data-mode="dark"] {
+  color-scheme: dark;
+  --ground: #1c1a2e;
+  --far: #0e0d1e;
+  --light: #734c27;
+  --paper: #372f3c;
+  --veil: #2b2638;
+  --ink: #f0e9dc;
+  --ink-2: #d3c7bb;
+  --ink-3: #beaebc;
+  --hue: #e19abb;
+  --pair: #e8ba72;
+  --call: #fa844b;
+  --call-ink: #220d06;
+  --call-text: #fba26f;
+  --shade: #020208;
+  --swarm-ink: #e2d6c0;
+  --swarm-glint: #f8ab57;
+}
+
+[data-theme="tidal"][data-mode="light"] {
+  color-scheme: light;
+  --ground: #acc5c8;
+  --far: #90b2bd;
+  --light: #f8e5cb;
+  --paper: #f7f6ef;
+  --veil: #d0e0e0;
+  --ink: #042736;
+  --ink-2: #163946;
+  --ink-3: #234652;
+  --hue: #1a5d7a;
+  --pair: #c37746;
+  --call: #ea5a51;
+  --call-ink: #290b0c;
+  --call-text: #7d1d1e;
+  --shade: #063645;
+  --swarm-ink: #033144;
+  --swarm-glint: #d2824e;
+}
+
+[data-theme="tidal"][data-mode="dark"] {
+  color-scheme: dark;
+  --ground: #052129;
+  --far: #00131a;
+  --light: #6a4b2c;
+  --paper: #20373b;
+  --veil: #132d33;
+  --ink: #e7eee1;
+  --ink-2: #b8cfcc;
+  --ink-3: #9dbabc;
+  --hue: #77c6d4;
+  --pair: #f4b07c;
+  --call: #f7806a;
+  --call-ink: #230c0a;
+  --call-text: #fb9f89;
+  --shade: #000307;
+  --swarm-ink: #c2e3db;
+  --swarm-glint: #f9a96f;
+}
+
+[data-theme="persimmon"][data-mode="light"] {
+  color-scheme: light;
+  --ground: #d7b5aa;
+  --far: #ce9c98;
+  --light: #fddab0;
+  --paper: #fcf4ec;
+  --veil: #ecd6cc;
+  --ink: #3e171a;
+  --ink-2: #512524;
+  --ink-3: #5f322e;
+  --hue: #8e322e;
+  --pair: #b58839;
+  --call: #284ea7;
+  --call-ink: #fbf6ee;
+  --call-text: #183b92;
+  --shade: #572124;
+  --swarm-ink: #591f24;
+  --swarm-glint: #2f59ab;
+}
+
+[data-theme="persimmon"][data-mode="dark"] {
+  color-scheme: dark;
+  --ground: #311214;
+  --far: #1f070b;
+  --light: #863e18;
+  --paper: #472927;
+  --veil: #3f1f1e;
+  --ink: #f5e9dc;
+  --ink-2: #ddc4b4;
+  --ink-3: #cfada0;
+  --hue: #ec9b7f;
+  --pair: #e3c17d;
+  --call: #7bc3ee;
+  --call-ink: #051525;
+  --call-text: #8ecaee;
+  --shade: #080001;
+  --swarm-ink: #f0d6bc;
+  --swarm-glint: #7bc3ee;
+}
+
+[data-theme="lichen"][data-mode="light"] {
+  color-scheme: light;
+  --ground: #b7c3ad;
+  --far: #98b39d;
+  --light: #efe9bb;
+  --paper: #f7f6ed;
+  --veil: #d8decd;
+  --ink: #132819;
+  --ink-2: #233b28;
+  --ink-3: #304733;
+  --hue: #2c613d;
+  --pair: #af7641;
+  --call: #ee5533;
+  --call-ink: #290c08;
+  --call-text: #7e1d0c;
+  --shade: #1c3723;
+  --swarm-ink: #163520;
+  --swarm-glint: #da6e3b;
+}
+
+[data-theme="lichen"][data-mode="dark"] {
+  color-scheme: dark;
+  --ground: #0f2117;
+  --far: #04130c;
+  --light: #664f1c;
+  --paper: #273629;
+  --veil: #1d2e21;
+  --ink: #eceddb;
+  --ink-2: #c6cdb5;
+  --ink-3: #abb9a1;
+  --hue: #9ac891;
+  --pair: #e4b475;
+  --call: #f98455;
+  --call-ink: #230d06;
+  --call-text: #faa177;
+  --shade: #000301;
+  --swarm-ink: #dbdfb9;
+  --swarm-glint: #fba65c;
+}
+
+[data-theme="selenium"][data-mode="light"] {
+  color-scheme: light;
+  --ground: #c4c1be;
+  --far: #b1acaa;
+  --light: #f1eee7;
+  --paper: #f9f8f5;
+  --veil: #e0ddda;
+  --ink: #1d1817;
+  --ink-2: #342f2d;
+  --ink-3: #443f3d;
+  --hue: #433b38;
+  --pair: #8a817b;
+  --call: #f3442c;
+  --call-ink: #1b0a08;
+  --call-text: #8a0700;
+  --shade: #312927;
+  --swarm-ink: #231e1c;
+  --swarm-glint: #e7422c;
+}
+
+[data-theme="selenium"][data-mode="dark"] {
+  color-scheme: dark;
+  --ground: #1b1817;
+  --far: #0e0c0b;
+  --light: #504941;
+  --paper: #302d2b;
+  --veil: #262422;
+  --ink: #efece8;
+  --ink-2: #cbc7c3;
+  --ink-3: #b4b0ab;
+  --hue: #d4d0ca;
+  --pair: #99928c;
+  --call: #ff7550;
+  --call-ink: #1b0a07;
+  --call-text: #ff9069;
+  --shade: #010101;
+  --swarm-ink: #e4e1db;
+  --swarm-glint: #ff7550;
+}

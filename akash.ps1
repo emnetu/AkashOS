@@ -1,0 +1,182 @@
+# Builds AkashOS from the source next to this file, starts it and opens its window.
+# Run it through akash.cmd. The Mac and Linux twin is akash: keep their words and steps
+# the same. Plain ASCII, because Windows PowerShell 5.1 misreads anything else.
+param([string]$Do = 'start')
+
+$PSNativeCommandUseErrorActionPreference = $false
+
+$usage = @'
+akash.cmd         build AkashOS, start it and open its window
+akash.cmd stop    stop it, keeping everything you pinned
+
+Set AKASH_PORT to use another port, and AKASH_NO_WINDOW to start without a window.
+'@
+
+function Stop-Because([string]$Words) {
+    Write-Host "`n$Words`n"
+    exit 1
+}
+
+# What docker printed, as plain text. $LASTEXITCODE says whether it worked.
+function Invoke-Docker {
+    (& docker @args 2>&1 | ForEach-Object { "$_" }) -join "`n"
+}
+
+function Confirm-Docker {
+    if (-not (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue)) {
+        # A window that was open during the installation hasn't heard of docker yet.
+        $installed = "$env:ProgramFiles\Docker\Docker\resources\bin"
+        if (Test-Path "$installed\docker.exe") {
+            $env:PATH = "$installed;$env:PATH"
+        } else {
+            Stop-Because @'
+AkashOS needs Docker, a free program that keeps it apart from the rest of your
+computer. Docker isn't installed yet.
+
+  1. Get it from https://www.docker.com/products/docker-desktop/
+  2. Install it and start it.
+  3. Run this again.
+'@
+        }
+    }
+
+    $system = Invoke-Docker version --format '{{.Server.Os}}'
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Because @'
+Docker is installed, but it isn't running.
+Open Docker Desktop and wait until it says it is running.
+Then run this again.
+'@
+    }
+    if ($system -eq 'windows') {
+        Stop-Because @'
+Docker is set up for Windows containers, and AkashOS needs Linux ones.
+Right-click the Docker icon near the clock and choose "Switch to Linux containers".
+Then run this again.
+'@
+    }
+
+    $null = Invoke-Docker buildx version
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Because @'
+Docker is missing the part that builds programs, called buildx.
+Updating Docker Desktop adds it: https://www.docker.com/products/docker-desktop/
+Then run this again.
+'@
+    }
+}
+
+function Get-Image {
+    $id = Invoke-Docker image inspect --format '{{.Id}}' akashos
+    if ($LASTEXITCODE -eq 0) { $id }
+}
+
+function Build-Image {
+    Write-Host 'Building AkashOS from source. The first time takes several minutes.'
+    & docker build --provenance=false --tag akashos $PSScriptRoot
+    if ($LASTEXITCODE -eq 0) { return }
+    if (-not $before) {
+        Stop-Because @'
+AkashOS couldn't be built. The lines above say why.
+If your internet connection dropped, run this again. It carries on where it stopped.
+'@
+    }
+    Write-Host "`nThis version couldn't be built, so here is the last one that worked."
+}
+
+# The port, if this very version is already running where it was asked to be.
+function Get-RunningPort {
+    $state = Invoke-Docker container inspect --format '{{.State.Running}} {{.Image}}' akashos
+    if ($state -ne "true $(Get-Image)") { return }
+    $at = (Invoke-Docker port akashos 7777/tcp) -replace '.*:'
+    if ($at -and (-not $env:AKASH_PORT -or $env:AKASH_PORT -eq $at)) { $at }
+}
+
+function Remove-Container {
+    # Asks nicely first, so the last change is safely on disk.
+    $null = Invoke-Docker stop akashos
+    $null = Invoke-Docker rm --force akashos
+}
+
+function Start-Container {
+    Remove-Container
+    $ports = if ($env:AKASH_PORT) { $env:AKASH_PORT } else { 7777..7786 }
+    foreach ($port in $ports) {
+        $problem = Invoke-Docker run --detach --name akashos --pull never `
+            --publish "127.0.0.1:${port}:7777" `
+            --volume akashos-data:/data --volume akashos-keys:/keys `
+            --read-only --cap-drop ALL --security-opt no-new-privileges akashos
+        if ($LASTEXITCODE -eq 0) { return $port }
+        $null = Invoke-Docker rm --force akashos
+        if ($problem -notmatch 'already allocated|already in use|ports are not available') {
+            Stop-Because "Docker couldn't start AkashOS. It said:`n$problem"
+        }
+    }
+    Stop-Because @"
+Another program is using port $(@($ports)[0]), so AkashOS can't.
+Close that program, or choose another port by setting AKASH_PORT.
+"@
+}
+
+function Wait-UntilReady([string]$Url) {
+    for ($tries = 0; $tries -lt 60; $tries++) {
+        & curl.exe --silent --fail --noproxy '*' --max-time 2 --output NUL "$Url/api/health"
+        if ($LASTEXITCODE -eq 0) { return }
+        $running = Invoke-Docker container inspect --format '{{.State.Running}}' akashos
+        if ($running -ne 'true') { break }
+        Start-Sleep -Milliseconds 500
+    }
+    Stop-Because @"
+AkashOS started but isn't answering. This is the last thing it said:
+$(Invoke-Docker logs --tail 5 akashos)
+"@
+}
+
+# A window without tabs or an address bar. Chrome and its relatives can do that. It gets
+# a profile of its own, so browser extensions can't read along. The other settings keep
+# it that way: Edge would sign in by itself and bring them back, and all of them would
+# download things that this window never uses.
+$window = '--start-maximized', "--user-data-dir=`"$env:LOCALAPPDATA\AkashOS\Window`"",
+    '--no-first-run', '--no-default-browser-check',
+    '--disable-extensions', '--disable-sync', '--disable-background-networking',
+    '--disable-component-update', '--disable-features=msImplicitSignin,OptimizationHints'
+
+function Open-Window([string]$Url) {
+    foreach ($browser in 'chrome.exe', 'msedge.exe', 'brave.exe') {
+        foreach ($hive in 'HKCU:', 'HKLM:') {
+            $key = "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$browser"
+            $path = "$((Get-ItemProperty $key -ErrorAction SilentlyContinue).'(default)')".Trim('"')
+            if (-not $path -or -not (Test-Path $path)) { continue }
+            Start-Process $path -ArgumentList (@("--app=$Url") + $window)
+            return
+        }
+    }
+    Start-Process $Url
+}
+
+switch ($Do) {
+    'start' {
+        Confirm-Docker
+        $before = Get-Image
+        Build-Image
+        $port = Get-RunningPort
+        if (-not $port) { $port = Start-Container }
+        $url = "http://127.0.0.1:$port"
+        Wait-UntilReady $url
+        if ($before -and $before -ne (Get-Image)) { $null = Invoke-Docker image rm $before }
+        if ($env:AKASH_NO_WINDOW) {
+            Write-Host "`nAkashOS is ready. Open $url in a browser on this computer."
+        } else {
+            Open-Window $url
+            Write-Host "`nAkashOS is open. You can also find it at $url"
+        }
+        Write-Host 'It keeps what you pinned when you close its window.'
+        Write-Host 'To stop it: akash.cmd stop'
+    }
+    'stop' {
+        Confirm-Docker
+        Remove-Container
+        Write-Host 'AkashOS has stopped. Everything you pinned is kept for next time.'
+    }
+    default { Write-Host $usage }
+}

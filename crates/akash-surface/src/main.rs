@@ -1,24 +1,25 @@
-use akash_proto::Boot;
-use gloo_net::http::Request;
+mod app;
+mod canvas;
+mod field;
+mod lab;
+mod launcher;
+mod light;
+mod live;
+mod motion;
+mod onboarding;
+mod shell;
+
 use leptos::prelude::*;
 
 fn main() {
     console_error_panic_hook::set_once();
-    leptos::mount::mount_to_body(Surface);
-}
-
-#[component]
-fn Surface() -> impl IntoView {
-    let boot = LocalResource::new(async || {
-        Request::get("/api/boot")
-            .send()
-            .await
-            .ok()?
-            .json::<Boot>()
-            .await
-            .ok()
-    });
-    view! {
-        <main data-ready=move || boot.get().flatten().is_some().to_string()></main>
+    let lab = window()
+        .location()
+        .hash()
+        .is_ok_and(|hash| hash.starts_with("#lab"));
+    if lab {
+        leptos::mount::mount_to_body(lab::Lab);
+    } else {
+        leptos::mount::mount_to_body(app::App);
     }
 }

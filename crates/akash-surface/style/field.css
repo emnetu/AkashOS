@@ -1,0 +1,90 @@
+/* The wall: a colour, the light falling on it, and the grain it is made of. */
+
+.wall {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(
+      120% 105% at calc(50% + var(--lean) * -62%) 108%,
+      var(--far) 0%,
+      transparent 68%
+    ),
+    var(--ground);
+}
+
+/* Daylight through a tall window somewhere behind you. It crosses the wall as the day goes.
+   The penumbra is in the gradient, so there is no blur to pay for. */
+.wall-light {
+  --lit: var(--light);
+  --half: color-mix(in srgb, var(--light) 55%, transparent);
+  --thin: color-mix(in srgb, var(--light) 16%, transparent);
+  position: absolute;
+  top: -14%;
+  left: calc(50% + var(--lean) * 25%);
+  width: 78vmax;
+  height: 112vmax;
+  opacity: 0.6;
+  background: linear-gradient(
+    90deg,
+    transparent 3%,
+    var(--thin) 10%,
+    var(--half) 16%,
+    var(--lit) 24%,
+    var(--lit) 43%,
+    var(--half) 47%,
+    var(--thin) 49.5%,
+    var(--thin) 51.5%,
+    var(--half) 54%,
+    var(--lit) 58%,
+    var(--lit) 77%,
+    var(--half) 85%,
+    var(--thin) 91%,
+    transparent 98%
+  );
+  transform-origin: 50% 0;
+  transform: translateX(-50%) skewX(calc(var(--lean) * 24deg - 3deg)) rotate(calc(var(--lean) * 5deg));
+  mask-image: linear-gradient(180deg, #000 4%, rgb(0 0 0 / 0.78) 30%, rgb(0 0 0 / 0.3) 58%, transparent 80%);
+}
+
+.wall-plaster,
+.wall-grain {
+  position: absolute;
+  inset: 0;
+}
+.wall-plaster {
+  background: url("/textures/plaster.webp") 0 0 / 1100px;
+  mix-blend-mode: soft-light;
+  opacity: 0.4;
+}
+.wall-grain {
+  background: url("/textures/grain.png") 0 0 / 96px;
+  mix-blend-mode: overlay;
+  opacity: 0.34;
+}
+
+/* After dark there is a lamp on the floor instead, out of sight, washing up the wall. */
+[data-mode="dark"] .wall-light {
+  top: 8%;
+  left: calc(50% + var(--lean) * 58%);
+  width: 150vmax;
+  height: 130vmax;
+  opacity: 0.8;
+  background: radial-gradient(
+    50% 50% at 50% 48%,
+    var(--light) 0%,
+    color-mix(in srgb, var(--light) 62%, transparent) 26%,
+    color-mix(in srgb, var(--light) 26%, transparent) 54%,
+    transparent 100%
+  );
+  transform: translateX(-50%) rotate(calc(var(--lean) * -9deg));
+  mask-image: none;
+}
+[data-mode="dark"] .wall-plaster {
+  opacity: 0.3;
+}
+[data-mode="dark"] .wall-grain {
+  opacity: 0.26;
+}
