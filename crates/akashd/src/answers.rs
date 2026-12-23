@@ -2,6 +2,7 @@
 //! `akash_answers` says it. No model takes part, and mail is never asked.
 
 mod computer;
+mod kept;
 mod stopped;
 
 use std::sync::Arc;
@@ -11,6 +12,8 @@ use akash_proto::{AgentEvent, Ask, AskRequest, DrillTarget, Stage, ViewSpec};
 use tokio::{sync::mpsc, task::spawn_blocking};
 
 use crate::Services;
+
+pub use kept::renew;
 
 /// `false` when the question is about something else. Nothing was sent then.
 pub async fn answer(
