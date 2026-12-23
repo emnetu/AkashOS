@@ -9,6 +9,7 @@
 
 mod api;
 mod deed;
+mod history;
 mod item;
 mod live;
 mod place;
@@ -17,6 +18,7 @@ mod web;
 
 pub use api::*;
 pub use deed::*;
+pub use history::*;
 pub use item::*;
 pub use live::*;
 pub use place::*;
