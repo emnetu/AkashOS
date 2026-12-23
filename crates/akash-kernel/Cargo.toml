@@ -17,5 +17,8 @@ thiserror.workspace = true
 nix = { version = "0.32", default-features = false, features = ["fs", "user"] }
 rustix = { version = "1", features = ["fs"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
+
 [target.'cfg(windows)'.dev-dependencies]
 junction = "2"
