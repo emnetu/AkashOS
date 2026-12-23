@@ -2,7 +2,7 @@
 //! back to it.
 
 use akash_proto::{Checkpoint, CheckpointId, Covers, Deed, RestoreScope};
-use leptos::prelude::*;
+use leptos::{ev, prelude::*};
 
 use super::{
     ahead,
@@ -11,11 +11,14 @@ use super::{
 };
 use crate::{
     canvas::cards::format::Clock,
-    world::{keys::Keys, state::Place},
+    world::{
+        keys::Keys,
+        state::{Place, Thing},
+    },
 };
 
 /// Keeps someone at a line that is listed, and finds out what going back there changes.
-pub fn follow(page: Page) {
+pub fn follow(page: Page, thing: Thing) {
     let versions = page.versions;
     let is_there = Memo::new(move |_| versions.all.with(Option::is_some));
     Effect::new(move |_| {
@@ -33,7 +36,22 @@ pub fn follow(page: Page) {
             }
         }
     });
-    on_cleanup(move || versions.stop());
+    let is_here = Memo::new(move |_| page.world.at.get().thing == Some(thing.key));
+    Effect::new(move |was_here: Option<bool>| {
+        if is_here.get() && was_here == Some(false) {
+            versions.compare_again();
+        }
+        is_here.get()
+    });
+    let returns = window_event_listener(ev::focus, move |_| {
+        if is_here.get_untracked() {
+            versions.compare_again();
+        }
+    });
+    on_cleanup(move || {
+        returns.remove();
+        versions.stop();
+    });
 }
 
 /// The version so many lines further down, or up.
