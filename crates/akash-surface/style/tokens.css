@@ -28,6 +28,12 @@
   --wash: color-mix(in srgb, var(--ink) 6%, transparent);
   --wash-strong: color-mix(in srgb, var(--ink) 11%, transparent);
   --brass: #b98a3e;
+  /* How far the fibre in the paper is hidden. */
+  --held-back: 0%;
+  /* How much of it is smoothed away in the middle, where the writing is. */
+  --smoothed: 0;
+  /* How much of the lamp reaches the paper. */
+  --lit: 0%;
   --focus: var(--ink);
 
   /* Light comes from --lean (-1 left, 1 right), so everything falls the other way. */
@@ -36,6 +42,11 @@
     calc(var(--fall) * 0.6) 0.5px 0.5px color-mix(in srgb, var(--shade) 34%, transparent),
     calc(var(--fall) * 2) 2px 3px -0.5px color-mix(in srgb, var(--shade) 20%, transparent),
     calc(var(--fall) * 7) 9px 16px -7px color-mix(in srgb, var(--shade) 34%, transparent);
+  /* The same, for paper with a corner cut out of it. */
+  --drop-rest: drop-shadow(
+      calc(var(--fall) * 0.6) 0.5px 0.5px color-mix(in srgb, var(--shade) 34%, transparent)
+    )
+    drop-shadow(calc(var(--fall) * 4) 5px 5px color-mix(in srgb, var(--shade) 24%, transparent));
   --shadow-float:
     calc(var(--fall) * 9) 14px 30px -14px color-mix(in srgb, var(--shade) 30%, transparent),
     calc(var(--fall) * 30) 46px 90px -26px color-mix(in srgb, var(--shade) 36%, transparent);
@@ -59,10 +70,17 @@
 [data-mode="dark"] {
   --line: color-mix(in srgb, var(--ink) 17%, transparent);
   --brass: #d9a95a;
+  --held-back: 45%;
+  --smoothed: 0.85;
+  --lit: 9%;
   --shadow-rest:
     calc(var(--fall) * 0.6) 0.5px 0.5px color-mix(in srgb, var(--shade) 75%, transparent),
     calc(var(--fall) * 2) 3px 5px color-mix(in srgb, var(--shade) 45%, transparent),
     calc(var(--fall) * 7) 12px 22px -7px color-mix(in srgb, var(--shade) 72%, transparent);
+  --drop-rest: drop-shadow(
+      calc(var(--fall) * 0.6) 0.5px 0.5px color-mix(in srgb, var(--shade) 75%, transparent)
+    )
+    drop-shadow(calc(var(--fall) * 4) 7px 9px color-mix(in srgb, var(--shade) 62%, transparent));
   --shadow-float:
     calc(var(--fall) * 9) 14px 34px -10px color-mix(in srgb, var(--shade) 60%, transparent),
     calc(var(--fall) * 30) 46px 100px -22px color-mix(in srgb, var(--shade) 78%, transparent);

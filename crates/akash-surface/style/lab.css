@@ -1,1 +1,23 @@
-/* The lab page. */
+.lab {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s8);
+  align-content: start;
+  justify-items: center;
+  padding: var(--s6) clamp(0rem, 6vw - 2rem, var(--s6)) var(--s8);
+}
+.lab-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  width: 100%;
+  max-width: 80rem;
+}
+.lab-label {
+  justify-self: start;
+  margin-bottom: var(--s5);
+  color: var(--ink-3);
+}

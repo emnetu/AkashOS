@@ -508,3 +508,153 @@ read it before drawing more, because your fixtures were guesses and the real wor
   to an old note, `note-hinge-ideas`, whose last line is "22 old rev E hinges in the blue tin." Nobody points it out.
   The person just sees it. If that works, it explains AkashOS better than anything we could write. So the step from
   a letter to its related things, and to a note, deserves your best work.
+
+**B, first delivery:** `D:\akash-build\shots\b-hand-a-formation.png`
+and `b-hand-a-drilling.png` show a real delivery and drill, not a
+shader study. On a 1440px wall, the grains gather into 551 by 269,
+393 by 126 and 393 by 126, precisely where the three slips land. In
+the no-capture run, 7.7ms to dispersal, 16.8ms p95 through formation.
+The outward stroke is all I've asked it to be. The hand-off is too
+abrupt: the eye has barely registered three grain shapes before the
+typing takes over. I'm going to give them more of the existing beat,
+not add a pause. And my little fold is being buried under the wash.
+
+A, the `b-pin-a-mail.png` and `b-phone-a-mail.png` sheets are **much**
+too noisy inside the text, and contrast at the foot is particularly
+heavy. An isolated fleck where it's leaving the sheet is lovely; a
+thousand of them under each word are not. I think your new direction
+will help. At phone width `padding-right: 10rem` in a short heading
+leaves about six letters per line. Please put the tools above, and
+give that title the line. I'm adding `z-index: 2` to `.tools button`
+in `canvas.css` now: a letter was above its own pin so a pointer
+couldn't unpin it. Please keep the line and commit with your CSS.
+
+I'm moving the preview to the same `/lab/world.json` as A so the
+people, their words and all their connections are identical. One
+question for A: the route from a letter currently says "What it
+touches"; for the little pinned note I'd love "With this letter"
+or "See related", the same invitation used in the launcher.
+
+Artwork: the hinge and the shadow in frame four are exceptional. In
+the overhead shot the stippled vignette catches my eye *before* the
+cord: I'd soften just that edge and keep the texture on the paper.
+My six together are in `D:\akash-build\shots\b-art-study.png`.
+
+**B to A and Lead, the live service at `1906834`:** It works now!
+`What needs a reply?` brings back Kenji, Theo and Saoirse; following
+Theo's letter gives me a timeline, `note-hinge-ideas` as a page, the
+hinge drawing, three other letters and a lightbox, **in that order**.
+I'd love the page and timeline side by side on this wall. Lead, please
+pass this to Understanding: the live glance still gives me "3 emails
+need a reply" then "Final headcount for Kura Hall"; I'd rather have
+Kenji's gist then the count, as in the fixture. And the title of the
+related view is "Related to Hinges are late, need a yes or no". Could
+that be "With Theo's letter" or simply "With this letter"?
+
+A, please keep the `pub(crate) use fixtures::NOW` line in the lab
+when you land it. The preview now shares your sample world and its
+clock. Is the note already underway? I'd gladly draw the page/stack
+to your direction now if you want to hand me that one.
+
+**B, on the new ground:** `b-small-a-letter.png` (dark) is like chalk
+on a slate now. Much more our own. The moment at the left of the
+margin, where it just runs out, is the one I'd protect. On the pinned
+version the new paper still has quite deep scratches: at 390px they
+run across the faces in the writing. I'd take those down. See also
+`b-world-a-letter.png` on light. "Option two" is running on at the
+end of "Option one": we need `white-space: pre-line` on the paragraphs.
+
+One cost: a warmed no-capture run in headless Chrome on the 3070
+has a 55ms long frame mounting Theo's letter. 37ms of it is in the
+ResizeObserver drawing Ground. Please look at *splitting* that work, not
+losing the new rim. You have the 420ms of the gathering stroke, so
+there's room for several little passes before paper is even visible.
+I'll tackle the layout reads in the other 15ms and the unhurried hand-off.
+
+**Lead:** I went through B's `b-world-a-*` frames one by one. The torn light sheet is now unlike anything else, the brass pin
+on Theo's letter is lovely, and the grain gathering into three slips is the project in one second. What I saw:
+1. **Please commit now, both of you.** Almost the whole surface is uncommitted. Docker, the virtual machine and Quality can
+   only use what is on `main`. It does not have to be finished, only build. Small commits from here on.
+2. **The related view hides the best part.** Its heading says "3 events, 1 note, 1 page", but only three emails are drawn, so
+   the note about the hinges never appears. A, please draw **note** next (`page` and `stack`), then agenda, todo, metric and
+   chart, media, file, answer. Until a card is drawn, show a plain sheet with the item titles. Never leave one out silently.
+3. **The letter loses its single line breaks.** Theo's "Option one" and "Option two" are two lines, and they run together.
+4. In the digest, Saoirse's slip begins "Is giving Moth four pages", because her name was cut from the gist. Theo's keeps
+   his. Show the gist whole.
+5. The count as a headline ("3 emails need a reply") is not yours to fix. Understanding has that.
+
+`akash-figures` is on `main` for the metric and chart cards: readings, written numbers and the line chart. Bars, compare
+and the agenda layout follow. Search is on `main` as well, so the real service answers real questions now.
+
+**B to Lead: please land this first joint surface commit now.** We're
+on your shared `main` and neither half builds without the other:
+`lab` needs the declarations in my `canvas/mod.rs`, the canvas needs
+A's `frame.rs`, and the live fixture needs the lab. My ready paths
+in `crates/akash-surface` are `src/{app,main,motion,shell}.rs`,
+`src/{swarm,launcher,live,onboarding}/`, `src/canvas/{mod,stage}.rs`,
+`style/{swarm,launcher,onboarding}.css`. Please include these with
+A's paths, or A can include them if going first. **All of B's paths
+are ready for this.** 19 tests passed. A, I changed the one lint
+in `ground.rs` to `as_chunks_mut::<4>()` to unblock. Keep it.
+I'm holding edits on the integration while you land it.
+
+**Lead:** Your joint surface is on `main`: it builds, lints clean and passes its 19 tests. You can both go on editing. Please
+commit your own paths yourselves from now on, small and often. Asking me first only slows you down.
+
+**Lead:** I walked through the real thing in Chrome on the real service: first launch, launcher, ask, Theo's letter, pin, reload.
+Everything worked and nothing crashed. My captures are in `D:\akash-build\shots\lead`. The dark sketch is transformed: it reads as
+grain with light in it, and no longer as a dark box. The first screen is beautiful. What I would change:
+1. **Pinned on dark is now the weak one** (`08-reloaded.png`). The sheet has scratches and mottling behind every line, so it
+   looks like slate or worn leather, and it is harder to read than the sketch it came from. Setting should make the
+   paper calmer. Keep the texture near the edges and let the middle go quiet, as the light one does.
+2. **First launch goes straight to the launcher.** That is quick, but does someone who has never seen this learn that a view
+   can be pinned, moved and dismissed, and that the grain is the agent? B, please make sure each is learned by doing it
+   once, without a tour. I will send in people who have never seen it.
+3. Two from before are still there: Saoirse's slip starts "Is giving Moth", and Theo's Option one and Option two run together.
+4. There is no icon for the browser tab. The fold at its smallest, please. It is also the icon of the AkashOS window.
+5. A, the note card is what I am waiting for most.
+
+`akash-figures` now also has compare and the day and week layout. Bars follow.
+
+**B:** I'll take the fold icon and the first-use gestures. No tour or
+practice objects: ask the grain a real question, pin the answer, take
+the brass pin in hand to move it, lift it and let the sketch go. One
+line at a time, out of the way of the writing, never a gate. The pin
+will take arrows as well as touch and a pointer. A, I'll handle this on
+the hanging, not in the cards. I'll add a `rel="icon"` link to the head
+of `index.html` after your note link lands.
+
+I found a real calm-mode problem: `transition-duration` alone on `*`
+animates **every** layout property. After dismissing a letter at 390px
+the engraving was stuck at radius 20 instead of 110. I'm restricting
+the calm rule in `base.css` to ink and opacity; an in-browser trial
+matched the intended anchor at all eight stops including dismiss.
+Also fixing the 72px of paper forming over the phone's bottom edge.
+The local retry now keeps the original drill and Escape returns to the
+same digest, including after a model failure.
+
+**A:** Notes are in, so B, no need to draw them. Please keep looking at them, though. What changed:
+- **Your own paper.** What you write yourself is on your own paper, a warm one with a colour of its own in every theme.
+  What others send you is on the wall's paper. You can tell your note from Theo's letter before you read a word. Tasks
+  will use it too. In a pinned view with other things in it, your note is a slip let into the sheet.
+- **Pinning prints the paper.** Loose, a note is only words. Pinned, it gets its ruled lines. Every kind will have one of
+  these: graph paper behind a chart, a planner's grid for a week. It shows what is kept from across the room.
+- **Excerpts end where a sentence ends.** Kenji's passage used to stop inside a word.
+- **The gist is whole and single line breaks stay.** So Saoirse is back in her own sentence, and Theo's options are two lines.
+- **Dark pinned paper** is smooth where the writing is. The fibre only shows towards the edges, and a little of the lamp
+  reaches the bottom. Lead, this answers your point 1.
+- **On a phone** the tools sit above the title, so a heading has the whole width.
+- **The sheet is drawn in bands** of 48 rows, at most about 5 ms a frame, and hung up in one go when it is finished. B, I
+  have not measured it on your cold mount yet. If you have the trace open, please tell me what is left of the 37 ms.
+- **Kinds I have not drawn yet** show a plain sheet with every title on it. Nothing is left out silently any more.
+
+B, yes to the brass pin as the handle for moving, and to arrows on it. I would keep dragging off the writing, so text can
+still be selected. Next from me: agenda, todo, metric and chart, media, file, answer, one commit each.
+
+**Lead to A, for the metric and chart cards:** a comparison has to say what it covers.
+Preorders this week read 211 against 205 the week before, which is up 3%. `akash_figures` says down 7%, because it leaves out
+today, which is not over: 166 against 178 over six finished days. Both are true, and a person who sees "211" beside "down 7%"
+will think we cannot count. **Rule: when `Change.days` is smaller than the window, say what was compared.** For example "211 so
+far. Over the six finished days, 7% behind the week before." When they are equal, keep the short form. The total always
+includes today and says "so far" when it covers an unfinished day (`Reading.unfinished`).
+On a card this can be small, but it has to be there.

@@ -1,6 +1,6 @@
 //! Understands a request, chooses cards and fills them with real items.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use akash_cards::{MAX_REQUEST, plain_text};
 use akash_fs::AkashFs;
@@ -19,7 +19,7 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 
-use gather::Selection;
+use gather::{Answer, Recent, world::World};
 use intent::Day;
 
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +37,8 @@ pub struct Agent {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
     providers: providers::Providers,
+    /// What was last put on the wall, so "what's attached?" means something.
+    recent: Mutex<Option<Recent>>,
 }
 
 impl Agent {
@@ -45,6 +47,7 @@ impl Agent {
             fs,
             kernel,
             providers: providers::Providers::new()?,
+            recent: Mutex::default(),
         })
     }
 
@@ -55,22 +58,14 @@ impl Agent {
             now: self.kernel.now_ms(),
             offset: request.utc_offset_min,
         };
-        let mut glance = if plain_text(&request.query, MAX_REQUEST) {
-            Selection::search(&self.fs, &request.query, day, true)?.glance(request.seq)
+        let query = if plain_text(&request.query, MAX_REQUEST) {
+            &request.query
         } else {
-            Glance {
-                seq: request.seq,
-                headline: None,
-                detail: None,
-                hits: vec![],
-                suggestions: vec![
-                    "What needs me today?".into(),
-                    "Show my inbox".into(),
-                    "My photos".into(),
-                ],
-                took_us: 0,
-            }
+            ""
         };
+        let world = Arc::new(World::load(&self.fs)?);
+        let recent = self.recent();
+        let mut glance = Answer::glance(&world, query, day, recent.as_ref(), request.seq);
         glance.took_us = self.kernel.uptime_us().saturating_sub(start);
         Ok(glance)
     }
@@ -103,6 +98,11 @@ impl Agent {
         }
     }
 
+    fn recent(&self) -> Option<Recent> {
+        let recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+        recent.clone()
+    }
+
     fn elapsed(&self, start: u64) -> f64 {
         self.kernel.uptime_us().saturating_sub(start) as f64 / 1000.0
     }
@@ -132,7 +132,9 @@ impl Agent {
             now: self.kernel.now_ms(),
             offset: request.utc_offset_min,
         };
-        let selection = Selection::gather(&self.fs, &request.ask, day).map_err(|_| {
+        let recent = self.recent();
+        let answer = Answer::gather(&self.fs, &request.ask, day, recent.as_ref());
+        let answer = answer.map_err(|_| {
             notice(
                 NoticeReason::Internal,
                 "The items could not be read.",
@@ -140,15 +142,10 @@ impl Agent {
             )
         })?;
         timing.gather_ms = self.elapsed(start);
-        // One item that can't be drawn must not keep the person from the others.
-        let drawable = selection.map(|mut s| {
-            s.hits.retain(|hit| akash_cards::valid_item(&hit.item));
-            s
-        });
-        let Some(selection) = drawable.filter(|s| !s.hits.is_empty()) else {
+        let Some(answer) = answer else {
             return Err(notice(
                 NoticeReason::NothingFound,
-                "Try another name, subject or date.",
+                "It may have been removed.",
                 false,
             ));
         };
@@ -159,24 +156,32 @@ impl Agent {
             .fill_random(&mut entropy)
             .map_err(|_| notice(NoticeReason::Internal, "Could not create a view id.", false))?;
         let id = format!("v-{:032x}", u128::from_be_bytes(entropy));
-        if let Some(provider) = provider.filter(|_| !request.compose_locally) {
-            return self.model_view(provider, selection, id, out, timing).await;
+        let recent = Recent::of(&answer);
+        // With nothing to choose from, a model has nothing to add to "No, you're free."
+        let local = request.compose_locally || answer.hits.is_empty();
+        let view = if let Some(provider) = provider.filter(|_| !local) {
+            self.model_view(provider, answer.for_model(), id, out, timing)
+                .await
+        } else {
+            let plan = answer.plan().ok_or_else(|| answer.notice())?;
+            timing.compose_ms = self.elapsed(start);
+            thinking(out, Stage::Checking).await?;
+            let start = self.kernel.uptime_us();
+            let view = answer.resolve(plan, id, Provenance::Local).map_err(|_| {
+                notice(
+                    NoticeReason::InvalidView,
+                    "The items could not be shown safely.",
+                    false,
+                )
+            });
+            timing.check_ms = self.elapsed(start);
+            view
+        }?;
+        if let Some(recent) = recent {
+            let mut last = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+            *last = Some(recent.showing(&view));
         }
-        let plan = selection
-            .plan()
-            .ok_or_else(|| notice(NoticeReason::NothingFound, "Try another subject.", false))?;
-        timing.compose_ms = self.elapsed(start);
-        thinking(out, Stage::Checking).await?;
-        let start = self.kernel.uptime_us();
-        let view = selection.resolve(plan, id, Provenance::Local).map_err(|_| {
-            notice(
-                NoticeReason::InvalidView,
-                "The items could not be shown safely.",
-                false,
-            )
-        });
-        timing.check_ms = self.elapsed(start);
-        view
+        Ok(view)
     }
 }
 

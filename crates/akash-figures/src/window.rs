@@ -1,11 +1,13 @@
 use akash_proto::Card;
 
-pub(crate) const DAY: i64 = 86_400_000;
+pub(crate) const HOUR: i64 = 3_600_000;
+pub(crate) const DAY: i64 = 24 * HOUR;
 
 /// The moment something is drawn for, on the person's own clock.
 ///
 /// For metrics and charts pass `view.created_ms`, not a ticking clock. The service
-/// wrote its sentence for that moment, and both have to look at the same days.
+/// wrote its sentence for that moment, and both have to look at the same days. An
+/// agenda is about the present, so for that pass a clock that ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Now {
     pub ms: i64,

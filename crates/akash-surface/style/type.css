@@ -1,7 +1,7 @@
 /* Three faces, each with one job.
 
-   Ysabeau       the surface speaking: headlines, names, numbers. Old-style figures in
-                 a sentence, lining figures when the number is the point.
+   Ysabeau       the surface speaking: headlines, names, numbers. Always lining figures:
+                 its old-style nought reads as an o.
    Commissioner  labels, times and anything small.
    Literata      words a person wrote. */
 
@@ -55,8 +55,13 @@ html {
 }
 
 /* The surface speaking. */
-.say {
+.say,
+.name,
+.gist {
   font-family: var(--voice);
+  font-variant-numeric: lining-nums;
+}
+.say {
   font-size: var(--t-say);
   font-weight: 370;
   line-height: 1.03;
@@ -82,7 +87,6 @@ html {
 }
 
 .name {
-  font-family: var(--voice);
   font-size: var(--t-name);
   font-weight: 600;
   line-height: 1.2;

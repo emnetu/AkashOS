@@ -135,6 +135,17 @@ fn today_can_already_be_the_best_day() {
 }
 
 #[test]
+fn a_day_that_can_still_fall_is_not_the_best_one_yet() {
+    // Refunds can still take today's profit away.
+    let mut metric = daily(usd(), Rollup::Sum, [-20.0, 30.0, 10.0, 90.0]);
+    metric.goal = Some(25.0);
+    let reading = read(&metric, last(4));
+    assert_eq!(reading.best.unwrap().at_ms, day(-2));
+    let goal = reading.goal.unwrap();
+    assert_eq!((goal.days_met, goal.days), (1, 3));
+}
+
+#[test]
 fn an_earlier_window_is_compared_with_the_one_before_it() {
     let metric = sales((1..=28).map(f64::from));
     let week_before = read(&metric, last(7).ending(7));

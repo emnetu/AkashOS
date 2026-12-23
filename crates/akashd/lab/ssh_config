@@ -1,0 +1,10 @@
+Host akash-lab
+  HostName 127.0.0.1
+  Port 7822
+  User root
+  IdentityFile D:/akash-build/lab/id_ed25519
+  IdentitiesOnly yes
+  UserKnownHostsFile D:/akash-build/lab/known_hosts
+  StrictHostKeyChecking accept-new
+  LogLevel ERROR
+  BatchMode yes

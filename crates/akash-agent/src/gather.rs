@@ -1,13 +1,46 @@
-use std::cmp::Ordering;
+//! Finds what a request is about and sorts it into what belongs on each card.
 
-use akash_cards::{MAX_TITLE, plain_text, word_score};
-use akash_fs::AkashFs;
-use akash_proto::{
-    Ask, DrillTarget, Hit, Importance, Item, ItemBody, ItemKind, Person, Relation, Unit,
+use std::{collections::HashSet, ops::Deref, sync::Arc};
+
+use akash_cards::{MAX_TITLE, plain_text, valid_item};
+use akash_fs::{AkashFs, Query};
+use akash_proto::{Ask, DrillTarget, Hit, Importance, ItemBody, ItemKind, Relation};
+
+use crate::{
+    compose::capital,
+    intent::{Asks, Clause, Count, Day, Intent, Need, Part, Scope, When},
 };
+use world::World;
 
-use crate::intent::{Day, Intent, Scope, words};
+pub(crate) mod facts;
+mod fit;
+mod recent;
+pub(crate) mod world;
 
+pub(crate) use fit::Finder;
+pub(crate) use recent::Recent;
+
+/// Items of one kind that belong on one card.
+#[derive(Debug, Clone)]
+pub(crate) struct Group {
+    pub kind: ItemKind,
+    pub items: Vec<usize>,
+    /// What was asked about these.
+    pub clause: Clause,
+}
+
+/// Why the answer is not quite what was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Gap {
+    /// Nothing mentions these words. What is shown fits the rest.
+    Unmatched(Vec<String>),
+    /// There is one, but not at that time.
+    OtherTime,
+    /// Nothing fits.
+    Nothing,
+}
+
+/// A request as understood, and the items a view for it may use, best first.
 pub(crate) struct Selection {
     pub request: String,
     pub day: Day,
@@ -15,282 +48,579 @@ pub(crate) struct Selection {
     pub hits: Vec<Hit>,
 }
 
+/// What the local composer found.
+pub(crate) struct Answer {
+    pub selection: Selection,
+    pub groups: Vec<Group>,
+    pub gap: Option<Gap>,
+    pub world: Arc<World>,
+}
+
+impl Deref for Answer {
+    type Target = Selection;
+
+    fn deref(&self) -> &Selection {
+        &self.selection
+    }
+}
+
 impl Selection {
-    pub fn gather(fs: &AkashFs, ask: &Ask, day: Day) -> akash_fs::Result<Option<Self>> {
+    /// What a model may choose from, for a request that leans on nothing before it.
+    #[cfg(test)]
+    pub fn gather(fs: &Arc<AkashFs>, ask: &Ask, day: Day) -> akash_fs::Result<Option<Self>> {
+        Ok(Answer::gather(fs, ask, day, None)?.map(Answer::for_model))
+    }
+}
+
+/// The most items ever considered for one request.
+const EVERYTHING: usize = 4096;
+/// How many more items a model gets to choose from than the local composer shows.
+const FOR_MODELS: usize = 24;
+
+impl Answer {
+    pub fn gather(
+        fs: &Arc<AkashFs>,
+        ask: &Ask,
+        day: Day,
+        recent: Option<&Recent>,
+    ) -> akash_fs::Result<Option<Self>> {
+        let world = Arc::new(World::load(fs)?);
         let target = match ask {
             Ask::Request { request }
             | Ask::Drill {
                 target: DrillTarget::Ask { request },
-            } => {
-                return Self::search(fs, request, day, false).map(Some);
-            }
+            } => return Ok(Some(Self::read(&world, request, day, recent))),
             Ask::Drill { target } => target,
         };
-        let (key, scope) = match target {
+        let more = match target {
+            DrillTarget::Related { id } => fs.related(id, 16)?,
+            _ => vec![],
+        };
+        Ok(Self::open(&world, target, day, more))
+    }
+
+    /// One item, or everything around it.
+    pub fn open(
+        world: &Arc<World>,
+        target: &DrillTarget,
+        day: Day,
+        more: Vec<Hit>,
+    ) -> Option<Self> {
+        let (id, scope) = match target {
             DrillTarget::Item { id } => (id, Scope::Item),
             DrillTarget::Related { id } => (id, Scope::Related),
-            DrillTarget::Ask { .. } => unreachable!(),
+            DrillTarget::Ask { .. } => return None,
         };
-        let Some(item) = fs.get(key)? else {
-            return Ok(None);
-        };
-        let mut intent = Intent::parse("", false);
-        intent.scope = scope;
-        let title = if plain_text(&item.title, MAX_TITLE - 12) {
-            &item.title
+        let at = world.find(id)?;
+        let title = &world.items[at].title;
+        let title = if plain_text(title, MAX_TITLE - 12) {
+            title
         } else {
             "this item"
         };
-        let (request, hits) = if scope == Scope::Item {
-            (
-                format!("Open {title}"),
-                vec![Hit {
-                    item,
-                    score: 1.0,
-                    why: None,
-                }],
-            )
+        let (request, items) = if scope == Scope::Item {
+            (format!("Open {title}"), vec![at])
         } else {
-            let mut hits = fs.related(key, 16)?;
-            hits.retain(|hit| hit.item.id != *key);
-            (format!("Related to {title}"), hits)
-        };
-        Ok(Some(Self {
-            request,
-            day,
-            intent,
-            hits,
-        }))
-    }
-
-    pub fn search(fs: &AkashFs, request: &str, day: Day, partial: bool) -> akash_fs::Result<Self> {
-        let intent = Intent::parse(request, partial);
-        let hits = fs.find(&intent.query())?;
-        Ok(Self::select(request, day, intent, hits))
-    }
-
-    pub fn select(request: &str, day: Day, intent: Intent, mut hits: Vec<Hit>) -> Self {
-        let mut best = 0.0_f32;
-        hits.retain_mut(|hit| {
-            let item = &hit.item;
-            if !accepts(&intent, day, item) {
-                return false;
-            }
-            let score = relevance(&intent, hit);
-            if score <= 0.0 {
-                return false;
-            }
-            best = best.max(score);
-            hit.score = score.min(1.0);
-            true
-        });
-        if intent.scope == Scope::Search && !intent.terms.is_empty() && intent.kinds.len() <= 1 {
-            hits.retain(|h| h.score >= best * 0.6);
-        }
-        hits.sort_by(|a, b| order(&intent, a, b));
-        if intent.has("next")
-            && intent.kinds == [ItemKind::Event]
-            && !intent.any(&["week", "day", "month"])
-        {
-            hits.truncate(1);
-        }
-        Self {
-            request: request.to_owned(),
-            day,
-            intent,
-            hits,
-        }
-    }
-}
-
-fn accepts(q: &Intent, day: Day, item: &Item) -> bool {
-    if !q.kinds.is_empty() && !q.kinds.contains(&item.kind()) {
-        return false;
-    }
-    let brief = q.scope == Scope::Briefing;
-    let launch = q.scope == Scope::Launch;
-    match &item.body {
-        ItemBody::Email(m) => {
-            if brief || launch {
-                return m.needs_reply || m.importance == Importance::High;
-            }
-            (!q.has("reply") || m.needs_reply)
-                && (!q.has("unread") || m.unread)
-                && (!q.has("important") || m.importance == Importance::High)
-                && (!q.any(&["attachment", "attachments"])
-                    || item
-                        .links
-                        .iter()
-                        .any(|l| l.relation == Relation::Attachment))
-                && q.date_matches(day.distance(m.sent_ms), false)
-        }
-        ItemBody::Todo(t) => {
-            if t.done != (q.has("done") && !q.has("get") && !brief)
-                && !(q.has("all") && !q.any(&["overdue", "due", "unfinished", "done", "today"]))
-            {
-                return false;
-            }
-            if q.has("important") && !brief && t.priority != Importance::High {
-                return false;
-            }
-            let due = t.due_ms.map(|ms| day.distance(ms));
-            if brief {
-                return due
-                    .is_some_and(|d| (!q.has("tomorrow") && d < 0) || q.date_matches(d, true));
-            }
-            if q.has("overdue") {
-                return due.is_some_and(|d| d < 0 || (q.has("today") && d == 0));
-            }
-            if q.any(&[
-                "today",
-                "tomorrow",
-                "yesterday",
-                "day",
-                "week",
-                "month",
-                "upcoming",
-            ]) {
-                return due.is_some_and(|d| q.date_matches(d, true));
-            }
-            !q.has("due") || due.is_some()
-        }
-        ItemBody::Event(e) => {
-            (!q.has("next") || e.end_ms > day.now) && q.date_matches(day.distance(e.start_ms), true)
-        }
-        ItemBody::Metric(m) => !m.points.is_empty(),
-        _ => q.date_matches(day.distance(item.updated_ms), false),
-    }
-}
-
-fn order(q: &Intent, a: &Hit, b: &Hit) -> Ordering {
-    let (x, y) = (&a.item, &b.item);
-    let score = b.score.total_cmp(&a.score);
-    if q.kinds.is_empty() {
-        return score.then(y.updated_ms.cmp(&x.updated_ms));
-    }
-    let rank = |item: &Item| q.kinds.iter().position(|&k| k == item.kind());
-    let group = rank(x).cmp(&rank(y));
-    let by_content = match (&x.body, &y.body) {
-        (ItemBody::Email(l), ItemBody::Email(r)) if !q.has("recent") => (
-            r.importance,
-            r.needs_reply,
-            r.unread,
-            r.sent_ms,
-        )
-            .cmp(&(l.importance, l.needs_reply, l.unread, l.sent_ms)),
-        (ItemBody::Todo(l), ItemBody::Todo(r)) => (l.done, l.due_ms.unwrap_or(i64::MAX))
-            .cmp(&(r.done, r.due_ms.unwrap_or(i64::MAX)))
-            .then(r.priority.cmp(&l.priority)),
-        (ItemBody::Event(l), ItemBody::Event(r)) => l.start_ms.cmp(&r.start_ms),
-        _ => y.updated_ms.cmp(&x.updated_ms),
-    };
-    // Do not let the filesystem's recency tie-break bury an urgent task.
-    if q.terms.is_empty() && q.scope != Scope::Launch {
-        group.then(by_content).then(score)
-    } else {
-        group.then(score).then(by_content)
-    }
-}
-
-fn relevance(q: &Intent, hit: &Hit) -> f32 {
-    let item = &hit.item;
-    if q.scope == Scope::Launch {
-        return match &item.body {
-            ItemBody::Metric(m)
-                if matches!(m.unit, Unit::Currency { .. } | Unit::Count | Unit::Percent) =>
-            {
-                0.9
-            }
-            ItemBody::Email(_) => 0.9,
-            _ if keywords(item).iter().any(|w| w == "launch") => 1.0,
-            _ => 0.0,
-        };
-    }
-    if q.terms.is_empty() {
-        return if q.kinds.is_empty() { 0.0 } else { 1.0 };
-    }
-    let labels = keywords(item);
-    let body = match &item.body {
-        ItemBody::Email(m) => words(&m.gist),
-        ItemBody::Note(n) => words(&n.text),
-        ItemBody::File(f) => words(&f.summary),
-        ItemBody::Media(m) => words(&m.caption),
-        ItemBody::Event(e) => e.detail.as_deref().map(words).unwrap_or_default(),
-        ItemBody::Todo(t) => t.detail.as_deref().map(words).unwrap_or_default(),
-        ItemBody::Metric(_) => vec![],
-    };
-    let mut terms: Vec<_> = q.terms.iter().map(String::as_str).collect();
-    if let ItemBody::Metric(m) = &item.body {
-        let wanted: Vec<_> = q.metric_terms().collect();
-        if !wanted.is_empty() {
-            let matches = wanted.iter().any(|&w| match w {
-                "revenue" => matches!(m.unit, Unit::Currency { .. }),
-                "preorders" | "visits" | "subscribers" => {
-                    m.unit == Unit::Count && labels.iter().any(|l| l == w)
+            let mut items: Vec<_> = world.linked(at).into_iter().map(|(i, _)| i).collect();
+            for hit in more {
+                if let Some(i) = world.find(&hit.item.id)
+                    && i != at
+                    && !items.contains(&i)
+                {
+                    items.push(i);
                 }
-                "conversion" => m.unit == Unit::Percent,
-                "rating" => matches!(m.unit, Unit::Rating { .. }),
-                _ => labels.iter().any(|l| l == w),
-            });
-            return if matches { 1.0 } else { 0.0 };
-        }
-    } else if q.kinds.len() > 1 {
-        terms.retain(|t| !q.metric_terms().any(|m| m == *t));
-        if terms.is_empty() {
-            return 1.0;
-        }
-    }
-    let mut matched = 0.0;
-    for term in &terms {
-        let best = |list: &[String]| {
-            list.iter()
-                .map(|w| {
-                    if q.partial && !term.is_empty() && w.starts_with(term) {
-                        1.0
-                    } else {
-                        word_score(term, w)
-                    }
-                })
-                .fold(0.0, f32::max)
+            }
+            (format!("Related to {title}"), items)
         };
-        matched += best(&labels).max(best(&body) * 0.7);
-    }
-    if matched == 0.0 {
-        // Strong semantic matches can bridge synonyms, but mere proximity in
-        // embedding space is not evidence for an arbitrary sender or subject.
-        return if !q.has("from") && hit.score >= 0.75 {
-            hit.score * 0.5
-        } else {
-            0.0
+        let found = Found {
+            groups: by_kind(world, items, &Clause::default()),
+            scope,
+            gap: None,
         };
+        Some(Self::new(world, &request, day, Intent::default(), found))
     }
-    0.9 * matched / terms.len() as f32 + 0.1 * hit.score
+
+    pub fn read(world: &Arc<World>, request: &str, day: Day, recent: Option<&Recent>) -> Self {
+        let mut intent = Intent::read(request, world, day);
+        let finder = Finder::new(world, day, intent.past);
+        let found = recent
+            .and_then(|recent| recent.carry_on(&finder, &mut intent))
+            .unwrap_or_else(|| finder.answer(&mut intent));
+        Self::new(world, request, day, intent, found)
+    }
+
+    fn new(
+        world: &Arc<World>,
+        request: &str,
+        day: Day,
+        mut intent: Intent,
+        mut found: Found,
+    ) -> Self {
+        found.groups.retain(|g| !g.items.is_empty());
+        if found.groups.is_empty() && found.gap.is_none() {
+            found.gap = Some(Gap::Nothing);
+        }
+        let hits = found
+            .groups
+            .iter()
+            .flat_map(|group| group.items.iter().map(|&i| (i, &group.clause)))
+            .enumerate()
+            .map(|(rank, (i, clause))| Hit {
+                item: world.items[i].clone(),
+                score: (1.0 - rank as f32 * 0.02).max(0.1),
+                why: why(world, day, clause, i),
+            })
+            .collect();
+        intent.scope = found.scope;
+        let asked = found.groups.iter().find_map(|g| g.clause.when()?.window);
+        intent.days = asked.map_or(30, |(days, _)| days);
+        Self {
+            selection: Selection {
+                request: request.into(),
+                day,
+                intent,
+                hits,
+            },
+            groups: found.groups,
+            gap: found.gap,
+            world: world.clone(),
+        }
+    }
+
+    /// What a model may choose from: what was found here first, then what else could
+    /// matter, in case it understands more.
+    pub fn for_model(self) -> Selection {
+        let Self {
+            mut selection,
+            groups,
+            world,
+            ..
+        } = self;
+        if selection.intent.scope == Scope::Item {
+            return selection;
+        }
+        let mut more: Vec<usize> = vec![];
+        for &i in groups.iter().flat_map(|g| &g.items).take(8) {
+            more.extend(world.linked(i).into_iter().map(|(other, _)| other));
+        }
+        let mut near: Vec<(usize, f32)> = world.near(&selection.request, &[]).into_iter().collect();
+        near.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        more.extend(near.into_iter().map(|(i, _)| i));
+        let mut added = 0;
+        for i in more {
+            let item = &world.items[i];
+            if added < FOR_MODELS && !selection.hits.iter().any(|h| h.item.id == item.id) {
+                added += 1;
+                selection.hits.push(Hit {
+                    item: item.clone(),
+                    score: 0.1,
+                    why: None,
+                });
+            }
+        }
+        selection
+    }
 }
 
-fn keywords(item: &Item) -> Vec<String> {
-    let mut labels = words(&item.title);
-    labels.extend(item.tags.iter().flat_map(|s| words(s)));
-    let person = |p: &Person| {
-        let mut keys = words(&p.name);
-        keys.extend(p.role.iter().chain(p.address.iter()).flat_map(|s| words(s)));
-        keys
-    };
-    match &item.body {
-        ItemBody::Email(m) => labels.extend(person(&m.from)),
-        ItemBody::Event(e) => {
-            labels.extend(e.people.iter().flat_map(person));
-            labels.extend(e.place.iter().flat_map(|s| words(s)));
-        }
-        ItemBody::File(f) => {
-            labels.extend(words(&f.format));
-            labels.extend(words(&f.extension));
-            labels.extend(f.author.iter().flat_map(person));
-        }
-        ItemBody::Media(m) => {
-            labels.extend(m.album.iter().chain(m.place.iter()).flat_map(|s| words(s)))
-        }
-        ItemBody::Todo(t) => labels.extend(t.project.iter().flat_map(|s| words(s))),
-        _ => {}
+/// Why something is on show, in a few words.
+fn why(world: &World, day: Day, clause: &Clause, i: usize) -> Option<String> {
+    let item = &world.items[i];
+    if let Some(who) = clause.who()
+        && world.by(i) == Some(who)
+    {
+        let name = &world.people[who].person.name;
+        return plain_text(name, 60).then(|| format!("From {name}"));
     }
-    labels
+    let on = |ms: i64| day.name(day.distance(ms));
+    Some(match &item.body {
+        ItemBody::Email(m) if m.needs_reply => "Needs a reply".into(),
+        ItemBody::Email(m) if m.unread => "Unread".into(),
+        ItemBody::Email(m) => capital(&on(m.sent_ms)),
+        ItemBody::Todo(t) if t.done => "Done".into(),
+        ItemBody::Todo(t) if day.distance(t.due_ms?) < 0 => "Overdue".into(),
+        ItemBody::Todo(t) => format!("Due {}", on(t.due_ms?)),
+        ItemBody::Event(e) => {
+            format!("{} at {}", capital(&on(e.start_ms)), day.time(e.start_ms))
+        }
+        _ => return None,
+    })
+}
+
+impl World {
+    pub fn load(fs: &Arc<AkashFs>) -> akash_fs::Result<Self> {
+        let hits = fs.find(&Query {
+            limit: EVERYTHING,
+            ..Query::default()
+        })?;
+        // One item that cannot be drawn must not keep the person from the others.
+        let items = hits.into_iter().map(|hit| hit.item).filter(valid_item);
+        // "Closest to now" changes by the minute. An order that stays put is easier to trust.
+        let mut items: Vec<_> = items.collect();
+        items.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut world = Self::new(items);
+        world.fs = Some(fs.clone());
+        Ok(world)
+    }
+}
+
+/// Splits items by kind, keeping their order.
+fn by_kind(world: &World, items: Vec<usize>, clause: &Clause) -> Vec<Group> {
+    let mut groups: Vec<Group> = vec![];
+    for i in items {
+        let kind = world.items[i].kind();
+        match groups.iter_mut().find(|g| g.kind == kind) {
+            Some(group) => group.items.push(i),
+            None => groups.push(Group {
+                kind,
+                items: vec![i],
+                clause: clause.clone(),
+            }),
+        }
+    }
+    groups
+}
+
+/// The items to show, what sort of answer they make, and what is missing from it.
+#[derive(Default)]
+pub(crate) struct Found {
+    pub groups: Vec<Group>,
+    pub scope: Scope,
+    pub gap: Option<Gap>,
+}
+
+impl Finder<'_> {
+    pub fn answer(&self, intent: &mut Intent) -> Found {
+        self.promote(intent);
+        let reaches = |c: &Clause| c.anchored() || !intent.pressing && c.hinted();
+        // "Before my next call, what should I look at first?" wants the second half.
+        if intent.overall || !intent.clauses.iter().any(reaches) {
+            let when = intent.clauses.iter().find_map(|c| c.when().cloned());
+            let states = intent.clauses.iter().flat_map(Clause::states).next();
+            if intent.pressing || intent.missed || when.is_some() || states.is_some() {
+                return self.brief(intent, when.as_ref());
+            }
+            return Found::default();
+        }
+        if intent.pressing {
+            // "What's going on with Theo" is not only about meetings.
+            for clause in &mut intent.clauses {
+                clause.leans.retain(|(_, weight)| *weight > 1.0);
+            }
+        }
+        self.share(&mut intent.clauses);
+        let whole = self
+            .in_question(intent)
+            .or_else(|| self.both(intent))
+            .or_else(|| self.as_one(intent));
+        if let Some(found) = whole {
+            return found;
+        }
+        let mut found = Found::default();
+        for clause in &intent.clauses {
+            match self.pick(clause, intent) {
+                Ok((items, note)) => {
+                    found.gap = found.gap.or(note);
+                    let groups = by_kind(self.world, items, clause);
+                    if groups.len() > 1 {
+                        found.scope = Scope::Overview;
+                    }
+                    for group in groups {
+                        match found.groups.iter_mut().find(|g| g.kind == group.kind) {
+                            Some(known) => {
+                                for i in group.items {
+                                    if !known.items.contains(&i) {
+                                        known.items.push(i);
+                                    }
+                                }
+                            }
+                            None => found.groups.push(group),
+                        }
+                    }
+                }
+                Err(gap) => found.gap = found.gap.or(Some(gap)),
+            }
+        }
+        if intent.asks(Asks::Attached) {
+            found.groups = self.attached(&found.groups);
+        }
+        if intent.around || intent.pressing {
+            self.surround(&mut found, intent.around);
+        }
+        if found.scope == Scope::Overview && intent.clauses.len() == 1 && !intent.everything {
+            found.groups.sort_by_key(|g| self.urgency(g));
+        }
+        found
+    }
+
+    /// Whether one item, and not just the clause as a whole, covers every subject.
+    fn covers(&self, clause: &Clause, items: &[usize]) -> bool {
+        let first = items.first();
+        first.is_some_and(|&i| {
+            let mut topics = clause.topics().peekable();
+            topics.peek().is_some() && topics.all(|p| self.explains(p, i) >= 0.35)
+        })
+    }
+
+    /// "Have we booked the flights?" is about the task, if there is one.
+    fn in_question(&self, intent: &Intent) -> Option<Found> {
+        let [clause] = intent.clauses.as_slice() else {
+            return None;
+        };
+        if !intent.own {
+            return None;
+        }
+        // The pictures are part of what was to be done, not what is wanted.
+        let mut task = clause.described();
+        task.parts
+            .retain(|p| !matches!(p.need, Need::State(_) | Need::When(_)));
+        task.parts.push(Part::kind(ItemKind::Todo));
+        task.count = Count::One;
+        let (items, gap) = self.pick(&task, intent).ok()?;
+        (gap.is_none() && self.covers(&task, &items)).then(|| Found {
+            groups: by_kind(self.world, items, &task),
+            ..Found::default()
+        })
+    }
+
+    /// "Pictures and facts for journalists" is one thing, if one thing has them all.
+    fn as_one(&self, intent: &Intent) -> Option<Found> {
+        let [first, second] = intent.clauses.as_slice() else {
+            return None;
+        };
+        let bare = first
+            .parts
+            .iter()
+            .all(|p| matches!(p.need, Need::Kind(_)) || !p.weighs());
+        if !bare || first.kinds().next().is_none() || second.kinds().next().is_some() {
+            return None;
+        }
+        let mut one = first.described();
+        one.parts.extend(second.parts.iter().cloned());
+        let (items, gap) = self.pick(&one, intent).ok()?;
+        (gap.is_none() && self.covers(&one, &items)).then(|| Found {
+            groups: by_kind(self.world, items, &one),
+            ..Found::default()
+        })
+    }
+
+    /// Adds what the things found are linked to, or only what is pressing among that.
+    fn surround(&self, found: &mut Found, everything: bool) {
+        let mut items: Vec<usize> = found.groups.iter().flat_map(|g| g.items.clone()).collect();
+        for i in items.clone() {
+            for (other, _) in self.world.linked(i) {
+                let wanted = match &self.item(other).body {
+                    ItemBody::Email(m) => everything || m.needs_reply,
+                    _ => everything && !self.stale(other),
+                };
+                if wanted && !items.contains(&other) {
+                    items.push(other);
+                }
+            }
+        }
+        if items.len() < 2 {
+            return;
+        }
+        let clause = found.groups.first().map(|g| g.clause.clone());
+        found.groups = by_kind(self.world, items, &clause.unwrap_or_default());
+        found.scope = Scope::Overview;
+    }
+
+    /// Someone waiting comes first, then mail from whoever was asked about, then what is
+    /// due or about to happen.
+    fn urgency(&self, group: &Group) -> u8 {
+        let soon = |ms: i64| self.day.distance(ms) <= 14;
+        let theirs = group.clause.who().is_some();
+        let first = group.items.iter().map(|&i| match &self.item(i).body {
+            ItemBody::Email(m) if m.needs_reply => 0,
+            ItemBody::Email(_) if theirs => 1,
+            ItemBody::Todo(t) if !t.done && t.due_ms.is_some_and(soon) => 2,
+            ItemBody::Event(e) if e.end_ms > self.day.now && soon(e.start_ms) => 2,
+            _ => 3,
+        });
+        first.min().unwrap_or(3)
+    }
+
+    /// "How much did we make", "how many people are coming": when a number is wanted and
+    /// nothing names one, the small words get to say which.
+    fn promote(&self, intent: &mut Intent) {
+        if intent.clauses.iter().any(Clause::anchored) {
+            return;
+        }
+        let amounts = [Asks::HowMuch, Asks::HowMany, Asks::Average, Asks::Total];
+        let moves = [Asks::Goal, Asks::Trend];
+        let amount = amounts.into_iter().any(|a| intent.asks(a));
+        let moving = intent.faring || moves.into_iter().any(|a| intent.asks(a));
+        if !amount && !moving {
+            return;
+        }
+        let tracked = |part: &Part| {
+            let mut items = 0..self.world.items.len();
+            part.need == Need::Topic && items.any(|i| self.world.counts(i, &part.echoes))
+        };
+        let mut parts: Vec<&mut Part> = intent
+            .clauses
+            .iter_mut()
+            .flat_map(|c| &mut c.parts)
+            .collect();
+        let number = parts.iter().any(|p| tracked(p));
+        for part in &mut parts {
+            // What is counted, unless the count is one that is kept.
+            let counted = intent.counted.as_ref() == Some(&part.echoes);
+            if tracked(part) || !number && counted {
+                part.gain = 1.0;
+                part.cost = 1.0;
+            }
+        }
+        // "Are we doing better than last week?" is about all of them.
+        if number || moving {
+            intent.clauses[0].parts.push(Part::kind(ItemKind::Metric));
+        }
+    }
+
+    /// "Unread and important" is both at once if anything is. "Overdue and due today"
+    /// cannot be, so it stays either.
+    fn both(&self, intent: &Intent) -> Option<Found> {
+        let bare = |c: &Clause| {
+            c.states().next().is_some() && c.topics().next().is_none() && c.who().is_none()
+        };
+        if intent.clauses.len() < 2 || !intent.clauses.iter().all(bare) {
+            return None;
+        }
+        let kinds: HashSet<ItemKind> = intent.clauses.iter().flat_map(Clause::kinds).collect();
+        if kinds.len() > 1 {
+            return None;
+        }
+        let mut both = Clause::default();
+        for clause in &intent.clauses {
+            both.parts.extend(clause.parts.iter().cloned());
+        }
+        let (items, _) = self.pick(&both, intent).ok()?;
+        Some(Found {
+            groups: by_kind(self.world, items, &both),
+            ..Found::default()
+        })
+    }
+
+    /// "My tasks and meetings for tomorrow": what one side leaves out, the other lends.
+    fn share(&self, clauses: &mut [Clause]) {
+        for i in 0..clauses.len() {
+            let clause = &clauses[i];
+            let bare = clause.topics().next().is_none();
+            let number = !bare && clause.when().is_none() && self.measured(clause);
+            if !bare && !number {
+                continue;
+            }
+            let has =
+                |test: fn(&Need) -> bool| clause.parts.iter().any(|p| test(&p.need) && p.weighs());
+            let kind = has(|n| matches!(n, Need::Kind(_)));
+            let rest = has(|n| matches!(n, Need::When(_) | Need::Who(..) | Need::State(_)));
+            if kind && rest {
+                continue;
+            }
+            let near = [i.checked_sub(1), Some(i + 1)];
+            for j in near.into_iter().flatten().filter(|j| *j < clauses.len()) {
+                let lent: Vec<Part> = clauses[j]
+                    .parts
+                    .iter()
+                    .filter(|p| match p.need {
+                        Need::When(_) => true,
+                        // "Kenji and Theo's emails" lends the kind to the left.
+                        Need::Kind(_) => bare && !kind,
+                        Need::Who(..) | Need::Topic => bare && kind && p.weighs(),
+                        Need::State(_) => false,
+                    })
+                    .cloned()
+                    .collect();
+                if lent.is_empty() {
+                    continue;
+                }
+                let mut more = clauses[i].clone();
+                more.parts.extend(lent);
+                let whole = self.pick(&more, &Intent::default());
+                if whole.is_ok_and(|(_, gap)| gap.is_none()) {
+                    clauses[i] = more;
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Whether a clause is about numbers that are tracked.
+    fn measured(&self, clause: &Clause) -> bool {
+        let found = self.pick(clause, &Intent::default());
+        found.is_ok_and(|(items, _)| {
+            let mut kinds = items.iter().map(|&i| self.item(i).kind());
+            kinds.all(|kind| kind == ItemKind::Metric)
+        })
+    }
+
+    fn attached(&self, groups: &[Group]) -> Vec<Group> {
+        let mut files = vec![];
+        for &i in groups.iter().flat_map(|g| &g.items) {
+            for (other, relation) in self.world.linked(i) {
+                let file = self.item(other).kind() == ItemKind::File;
+                if relation == Relation::Attachment && file && !files.contains(&other) {
+                    files.push(other);
+                }
+            }
+        }
+        by_kind(self.world, files, &Clause::default())
+    }
+
+    /// What matters over these days: people waiting, things due, places to be.
+    fn brief(&self, intent: &Intent, when: Option<&When>) -> Found {
+        let today = When::last(1);
+        let span = when.unwrap_or(&today);
+        let (from, to) = if self.past { span.back } else { span.ahead };
+        let now = from <= 0 && to >= 0;
+        let missed = intent.missed;
+        let mut found: Vec<usize> = (0..self.world.items.len())
+            .filter(|&i| match &self.item(i).body {
+                ItemBody::Email(m) if missed => m.unread && m.importance != Importance::Low,
+                ItemBody::Email(m) => now && m.needs_reply,
+                ItemBody::Todo(t) => {
+                    let due = t.due_ms.map(|ms| self.day.distance(ms));
+                    !t.done
+                        && due.is_some_and(|d| {
+                            (now || missed) && d < 0 || !missed && (from..=to).contains(&d)
+                        })
+                }
+                ItemBody::Event(e) if !missed => {
+                    self.within(span, self.item(i)) && (self.past || e.end_ms > self.day.now)
+                }
+                _ => false,
+            })
+            .collect();
+        found.sort_by_key(|&i| self.order(None, i));
+        let first = if now || missed {
+            [ItemKind::Email, ItemKind::Todo, ItemKind::Event]
+        } else {
+            [ItemKind::Event, ItemKind::Todo, ItemKind::Email]
+        };
+        found.sort_by_key(|&i| first.iter().position(|k| *k == self.item(i).kind()));
+        let clause = intent.clauses.first().cloned().unwrap_or_default();
+        Found {
+            groups: by_kind(self.world, found, &clause),
+            scope: if missed {
+                Scope::Missed
+            } else {
+                Scope::Briefing
+            },
+            gap: None,
+        }
+    }
+}
+
+impl Clause {
+    /// The same clause with the kinds it names taken as part of a description.
+    fn described(&self) -> Self {
+        let mut clause = self.clone();
+        for part in &mut clause.parts {
+            if matches!(part.need, Need::Kind(_)) && !part.said.is_empty() {
+                part.need = Need::Topic;
+            }
+        }
+        clause.parts.retain(|p| !matches!(p.need, Need::Kind(_)));
+        clause
+    }
 }
