@@ -5,8 +5,8 @@ use akash_proto::{Card, DrillTarget, Email, Item, ItemBody};
 use leptos::prelude::*;
 
 use super::{
-    Desk, Drill, Ground, Turned,
-    format::{beside_name, typeset},
+    Desk, Drill, Ground, Turned, beside,
+    format::{sentences, typeset},
 };
 
 const REPLY: &str = "Needs a reply. ";
@@ -56,13 +56,14 @@ fn pulled(text: &str, gist: &str) -> String {
         }
         rest = after.trim_start();
     }
-    typeset(rest)
+    let whole = sentences(rest, 260);
+    typeset(if whole.is_empty() { rest } else { whole })
 }
 
 fn weighty(sentence: &str) -> Vec<String> {
     sentence
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| word.len() > 3)
+        .filter(|word| word.len() > 4)
         .map(str::to_lowercase)
         .collect()
 }
@@ -74,13 +75,7 @@ fn letter((mail, item): (Email, Item)) -> impl IntoView {
         let clock = desk.clock.get();
         format!("{}, {}", clock.day(sent), clock.time(sent))
     };
-    let around = (!item.links.is_empty()).then(|| {
-        view! {
-            <Drill class="turn-to small" to=DrillTarget::Related { id: item.id.clone() }>
-                "What it touches"
-            </Drill>
-        }
-    });
+    let around = beside(&item);
     view! {
         <div
             class="sheet letter"
@@ -94,7 +89,7 @@ fn letter((mail, item): (Email, Item)) -> impl IntoView {
                 <p class="name">{mail.from.name.clone()}</p>
                 <p class="small quiet">{mail.from.role}</p>
                 <p class="small quiet">{when}</p>
-                <p class="gist">{beside_name(&mail.gist, &mail.from.name)}</p>
+                <p class="gist">{typeset(&mail.gist)}</p>
                 {around}
             </div>
             <div class="letter-body">
@@ -147,9 +142,7 @@ fn digest(mail: Vec<(Email, Item)>) -> impl IntoView {
                                         {move || desk.clock.get().stamp(sent)}
                                     </time>
                                 </span>
-                                <span class="gist">
-                                    {beside_name(&mail.gist, &mail.from.name)}
-                                </span>
+                                <span class="gist">{typeset(&mail.gist)}</span>
                                 {words}
                             </Drill>
                         </li>
@@ -209,7 +202,7 @@ fn credit(desk: Desk, (mail, item): (Email, Item)) -> impl IntoView {
                 </span>
                 <span class="credit-gist">
                     {move || unread().then(|| view! { <span class="unseen">"Unread. "</span> })}
-                    {beside_name(&mail.gist, &mail.from.name)}
+                    {typeset(&mail.gist)}
                 </span>
                 <time>{move || desk.clock.get().time(sent)}</time>
             </Drill>

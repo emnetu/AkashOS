@@ -16,6 +16,7 @@ OUT = Path(__file__).parents[2] / "crates/akash-surface/style/palette.css"
 # ground   the wall                    far     the wall away from the light
 # light    where the light lands       paper   a pinned sheet
 # dust     what a sketch is made of    ink..   text: main, secondary, quiet
+# own      the same two for things you wrote yourself: notes and tasks are on your own paper
 # hue      charts and selection        pair    the second series
 # call     "this needs you", nothing else       call-ink  text on it, `call-text` as text
 THEMES = {
@@ -27,6 +28,7 @@ THEMES = {
             hue=(0.445, 0.105, 350), pair=(0.655, 0.105, 74),
             call=(0.655, 0.190, 37), call_ink=(0.200, 0.045, 30), call_text=(0.395, 0.135, 33),
             shade=(0.330, 0.050, 300), swarm_ink=(0.300, 0.058, 305), swarm_glint=(0.700, 0.125, 66),
+            own=(0.945, 0.044, 93), own_paper=(0.946, 0.040, 92),
         ),
         "dark": dict(
             ground=(0.232, 0.038, 288), far=(0.172, 0.034, 284), light=(0.452, 0.074, 62),
@@ -35,6 +37,7 @@ THEMES = {
             hue=(0.765, 0.095, 350), pair=(0.815, 0.105, 78),
             call=(0.735, 0.160, 45), call_ink=(0.190, 0.040, 40), call_text=(0.832, 0.104, 53),
             shade=(0.090, 0.025, 285), swarm_ink=(0.880, 0.032, 84), swarm_glint=(0.800, 0.135, 66),
+            own=(0.782, 0.062, 80), own_paper=(0.322, 0.034, 70),
         ),
     },
     "tidal": {
@@ -45,6 +48,7 @@ THEMES = {
             hue=(0.450, 0.080, 232), pair=(0.640, 0.115, 52),
             call=(0.655, 0.180, 27), call_ink=(0.200, 0.050, 20), call_text=(0.392, 0.130, 25),
             shade=(0.310, 0.055, 225), swarm_ink=(0.295, 0.058, 232), swarm_glint=(0.680, 0.120, 52),
+            own=(0.942, 0.038, 72), own_paper=(0.944, 0.034, 74),
         ),
         "dark": dict(
             ground=(0.232, 0.036, 218), far=(0.172, 0.032, 224), light=(0.440, 0.062, 66),
@@ -53,6 +57,7 @@ THEMES = {
             hue=(0.780, 0.080, 210), pair=(0.810, 0.105, 58),
             call=(0.730, 0.150, 32), call_ink=(0.190, 0.040, 25), call_text=(0.830, 0.092, 38),
             shade=(0.090, 0.025, 225), swarm_ink=(0.890, 0.036, 180), swarm_glint=(0.800, 0.120, 56),
+            own=(0.800, 0.058, 64), own_paper=(0.322, 0.030, 58),
         ),
     },
     "persimmon": {
@@ -63,6 +68,7 @@ THEMES = {
             hue=(0.450, 0.125, 26), pair=(0.655, 0.110, 78),
             call=(0.450, 0.150, 264), call_ink=(0.975, 0.012, 80), call_text=(0.385, 0.150, 264),
             shade=(0.330, 0.080, 20), swarm_ink=(0.330, 0.085, 18), swarm_glint=(0.480, 0.140, 262),
+            own=(0.948, 0.046, 96), own_paper=(0.948, 0.044, 96),
         ),
         "dark": dict(
             ground=(0.232, 0.050, 18), far=(0.172, 0.042, 12), light=(0.452, 0.110, 46),
@@ -71,6 +77,7 @@ THEMES = {
             hue=(0.765, 0.105, 40), pair=(0.825, 0.095, 84),
             call=(0.785, 0.095, 236), call_ink=(0.190, 0.040, 250), call_text=(0.818, 0.080, 236),
             shade=(0.090, 0.030, 15), swarm_ink=(0.890, 0.045, 66), swarm_glint=(0.785, 0.095, 236),
+            own=(0.805, 0.064, 82), own_paper=(0.322, 0.038, 74),
         ),
     },
     "lichen": {
@@ -81,6 +88,7 @@ THEMES = {
             hue=(0.445, 0.082, 152), pair=(0.615, 0.100, 62),
             call=(0.650, 0.195, 34), call_ink=(0.200, 0.050, 30), call_text=(0.392, 0.135, 32),
             shade=(0.310, 0.050, 150), swarm_ink=(0.300, 0.054, 152), swarm_glint=(0.655, 0.150, 44),
+            own=(0.944, 0.046, 88), own_paper=(0.946, 0.042, 90),
         ),
         "dark": dict(
             ground=(0.230, 0.032, 158), far=(0.170, 0.028, 162), light=(0.440, 0.074, 84),
@@ -89,6 +97,7 @@ THEMES = {
             hue=(0.785, 0.090, 140), pair=(0.800, 0.098, 74),
             call=(0.735, 0.155, 42), call_ink=(0.190, 0.040, 38), call_text=(0.833, 0.098, 50),
             shade=(0.085, 0.022, 160), swarm_ink=(0.890, 0.050, 112), swarm_glint=(0.795, 0.135, 60),
+            own=(0.800, 0.058, 84), own_paper=(0.320, 0.034, 84),
         ),
     },
     "selenium": {
@@ -99,6 +108,7 @@ THEMES = {
             hue=(0.360, 0.012, 45), pair=(0.610, 0.014, 60),
             call=(0.640, 0.215, 31), call_ink=(0.170, 0.030, 30), call_text=(0.400, 0.160, 30),
             shade=(0.290, 0.012, 40), swarm_ink=(0.240, 0.008, 40), swarm_glint=(0.620, 0.205, 31),
+            own=(0.922, 0.014, 78), own_paper=(0.926, 0.012, 80),
         ),
         "dark": dict(
             ground=(0.212, 0.005, 50), far=(0.158, 0.004, 50), light=(0.410, 0.016, 72),
@@ -107,6 +117,7 @@ THEMES = {
             hue=(0.860, 0.010, 80), pair=(0.665, 0.012, 65),
             call=(0.720, 0.185, 36), call_ink=(0.170, 0.030, 32), call_text=(0.812, 0.115, 43),
             shade=(0.070, 0.003, 50), swarm_ink=(0.910, 0.008, 85), swarm_glint=(0.720, 0.185, 36),
+            own=(0.770, 0.016, 72), own_paper=(0.330, 0.012, 66),
         ),
     },
 }
@@ -154,19 +165,23 @@ def problems(theme, mode, c):
         "wall in light": mix(c["light"], c["ground"], 0.72),
         "wall in shade": mix(c["far"], c["ground"], 0.6),
         "sheet": c["paper"],
+        "own sheet": c["own_paper"],
     }
     # By day a sketch is mostly paper. After dark it is a haze, and at its brightest
     # when it hangs near the lamp.
     if mode == "light":
         behind["sketch"] = mix(c["dust"], c["ground"], 0.6)
+        behind["own sketch"] = mix(c["own"], c["ground"], 0.6)
     else:
         behind["sketch"] = mix(c["dust"], c["ground"], 0.2)
         behind["sketch by the lamp"] = mix(c["dust"], mix(c["light"], c["ground"], 0.5), 0.2)
+        behind["own sketch"] = mix(c["own"], c["ground"], 0.2)
+        behind["own sketch by the lamp"] = mix(c["own"], mix(c["light"], c["ground"], 0.5), 0.2)
     needs = {"ink": 7, "ink2": 5.5, "ink3": 4.5, "call_text": 4.5, "hue": 3}
     for name, least in needs.items():
         for where, back in behind.items():
             got = contrast(c[name], back)
-            if got < (min(least, 5) if where == "sketch by the lamp" else least):
+            if got < (min(least, 5) if "lamp" in where else least):
                 yield f"{theme} {mode}: {name} on {where} is {got:.2f}, needs {least}"
     if contrast(c["call_ink"], c["call"]) < 4.5:
         yield f"{theme} {mode}: call_ink on call is {contrast(c['call_ink'], c['call']):.2f}"

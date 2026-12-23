@@ -11,6 +11,7 @@ use crate::motion::Rect;
 mod email;
 pub mod format;
 mod ground;
+mod note;
 
 use format::Clock;
 use ground::Ground;
@@ -54,10 +55,50 @@ pub fn CardView(card: Card) -> impl IntoView {
         >
             {match kind {
                 CardKind::Email => email::draw(card).into_any(),
-                _ => ().into_any(),
+                CardKind::Note => note::draw(card).into_any(),
+                _ => plain(card).into_any(),
             }}
         </article>
     }
+}
+
+/// Until a kind has a format of its own, at least nothing in it is left out.
+fn plain(card: Card) -> impl IntoView {
+    let said = card.note.as_deref().map(format::typeset);
+    view! {
+        <div class="sheet plain">
+            <Ground />
+            {said.map(|said| view! { <p class="gist">{said}</p> })}
+            <ul>
+                {card
+                    .items
+                    .into_iter()
+                    .map(|item| {
+                        let id = item.id.clone();
+                        view! {
+                            <li data-testid="item" data-item-id=item.id.0>
+                                <Drill class="plain-open gist" to=DrillTarget::Item { id }>
+                                    {format::typeset(&item.title)}
+                                </Drill>
+                            </li>
+                        }
+                    })
+                    .collect_view()}
+            </ul>
+        </div>
+    }
+}
+
+/// The way to everything an item is linked to.
+fn beside(item: &Item) -> Option<impl IntoView + use<>> {
+    let id = item.id.clone();
+    (!item.links.is_empty()).then(|| {
+        view! {
+            <Drill class="turn-to small" to=DrillTarget::Related { id }>
+                "See what goes with it"
+            </Drill>
+        }
+    })
 }
 
 /// The way from a piece to what is behind it.
