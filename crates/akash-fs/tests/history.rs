@@ -239,10 +239,21 @@ fn undoing_an_undo_brings_the_change_back() {
     me.put(edited.clone()).unwrap();
     let mut seq = 2;
     for _ in 0..3 {
-        seq = undone(&me, seq).seq;
+        // However often it goes back and forth, it is the change itself that is undone.
+        let undo = undone(&me, seq);
         assert_eq!(fs.get(&lease().id).unwrap(), Some(lease()));
-        seq = undone(&me, seq).seq;
+        assert_eq!(undo.sentence, "Changed Lease draft back");
+        assert_eq!(undo.undoes, Some(2));
+        let last = fs.newest_undone().unwrap().unwrap();
+        let (at_ms, by) = (NOW, Some(undo.seq));
+        assert_eq!(last.seq, 2);
+        assert_eq!(last.since, Some(Since::Undone { at_ms, by }));
+
+        let again = undone(&me, undo.seq);
         assert_eq!(fs.get(&lease().id).unwrap(), Some(edited.clone()));
+        assert_eq!(again.sentence, "Changed Lease draft");
+        assert_eq!(fs.newest_undone().unwrap(), None);
+        seq = again.seq;
     }
     // The change itself is in effect again, so it can be undone as well.
     undone(&me, 2);
@@ -510,8 +521,10 @@ fn an_undo_can_be_undone_even_when_the_change_itself_is_forgotten() {
     kernel.set_now_ms(NOW + 31 * DAY);
     let undo = fs.newest_undone().unwrap().unwrap();
     assert_eq!((undo.undoes, undo.since), (Some(deleted.seq), None));
-    undone(&me, undo.seq);
+    let again = undone(&me, undo.seq);
+    assert_eq!(again.sentence, "Deleted Lease draft");
     assert_eq!(fs.get(&lease().id).unwrap(), None);
+    assert_eq!(undone(&me, again.seq).sentence, "Brought back Lease draft");
 }
 
 #[test]
