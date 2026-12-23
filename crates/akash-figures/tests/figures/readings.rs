@@ -248,6 +248,32 @@ fn a_goal_for_each_day_is_held_against_the_same_days_as_a_total() {
     assert_eq!(goal.target, 4.0);
 }
 
+#[test]
+fn review_a_month_is_current_on_its_first_recorded_day() {
+    let metric = monthly();
+    for point in &metric.points {
+        let ago = ((day(0) - point.at_ms) / DAY) as u16;
+        let on_that_day = read(&metric, last(1).ending(ago));
+        assert_eq!(on_that_day.value, point.value, "{ago} days ago");
+    }
+}
+
+#[test]
+fn review_a_missing_day_counts_toward_neither_total_nor_goal() {
+    let mut metric = sales([10.0, NAN, 10.0, 10.0]);
+    metric.goal = Some(10.0);
+    let goal = read(&metric, last(3).ending(1)).goal.unwrap();
+    assert_eq!((goal.target, goal.met), (20.0, true));
+}
+
+#[test]
+fn review_a_whole_dollar_goal_still_counts_cents() {
+    let mut metric = daily(usd(), Rollup::Last, [9.80]);
+    metric.goal = Some(10.0);
+    let goal = read(&metric, last(1)).goal.unwrap();
+    assert_eq!((goal.met, goal.days_met), (false, 0));
+}
+
 fn tally(tally: Option<Tally>) -> Option<(usize, usize)> {
     tally.map(|tally| (tally.days, tally.out_of))
 }
