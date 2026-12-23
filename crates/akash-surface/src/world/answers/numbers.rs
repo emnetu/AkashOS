@@ -47,7 +47,7 @@ pub fn sentence(asked: &Asked) -> (String, Option<String>) {
         let (heading, rest) = first(whole);
         let rest = [rest.map(str::to_owned), more].into_iter().flatten();
         let rest = rest.reduce(|a, b| format!("{a} {b}"));
-        (typeset(heading), rest.as_deref().map(typeset))
+        (bound(&typeset(heading)), rest.as_deref().map(typeset))
     };
     let Some(reading) = asked.reading() else {
         let nothing = format!("Nothing was recorded for {} then.", asked.name());
@@ -68,6 +68,16 @@ pub fn sentence(asked: &Asked) -> (String, Option<String>) {
             split(&format!("{name}: {figure}{over}"), more)
         }
     }
+}
+
+/// The same words, but a number stays on one line with the word after it.
+fn bound(text: &str) -> String {
+    let words = text.split_inclusive(' ').map(|word| {
+        let number = word.strip_suffix(' ');
+        let number = number.filter(|word| word.ends_with(|c: char| c.is_ascii_digit()));
+        number.map_or_else(|| word.to_owned(), |number| format!("{number}\u{a0}"))
+    });
+    words.collect()
 }
 
 /// One number. If it is the whole answer, its sentence is over the page.

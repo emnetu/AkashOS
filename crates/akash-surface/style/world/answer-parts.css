@@ -68,6 +68,7 @@
   /* Days. A pile has a grain for each thing: whole rows below, and the started row on top. */
   .daily { --row:var(--wide); --up:calc(var(--each) * var(--row)); margin-right:var(--beside); touch-action:pan-y; }
   .daily i { position:absolute; display:block; }
+  .daily .value { --over:var(--wide); }
   .daily b { display:block; }
   .rung { left:0; right:0; height:1px; background:var(--edge); }
   .rung:has(span) { background:var(--rule); }
@@ -310,6 +311,7 @@
     .table td.number:not(.sorted)::before { content:attr(data-name) "\00a0"; color:var(--quiet); }
     .web { grid-template-columns:minmax(0,27%) minmax(0,17%) minmax(0,1fr); column-gap:var(--space-2); }
     .daily { --row:var(--narrow); margin-right:0; }
+    .daily .value { --over:var(--narrow); }
     .rung span { left:auto; right:0; padding:0 0 2px; transform:translateY(-100%); }
     .daily .roomy, .by-day .near, .rung br { display:none; }
     .several .numbers { grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--space-4); }

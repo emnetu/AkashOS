@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// How high the picture of one number is: among many, or beside one or two others.
-const STRIP: f64 = 30.0;
+const STRIP: f64 = 28.0;
 const COMPARE: f64 = 96.0;
 
 /// `None` when nothing was recorded for any of them.

@@ -9,7 +9,7 @@ use crate::{
         format::{capital, count, typeset},
         measure::Asked,
     },
-    world::answers::parts::{Day, Form, Mark, Named, Picture, WIDE},
+    world::answers::parts::{Day, Form, Mark, Named, Picture, Told, WIDE},
 };
 
 const HEIGHT: f64 = 236.0;
@@ -17,11 +17,15 @@ const HEIGHT: f64 = 236.0;
 const TOP: [f64; 2] = [30.0, 10.0];
 /// Room at both ends of a line, so that its last day isn't cut in half.
 const EDGE: f64 = 12.0;
+/// Room for a value below a line.
+const UNDER: f64 = 24.0;
+/// About how wide a letter of a value is.
+const LETTER: f64 = 8.0;
 const DAY: i64 = 86_400_000;
 /// Up to this many days, each has room for its value.
 const ROOMY: usize = 8;
 /// How wide all days are together: on a plane of their own, and beside somebody's work.
-const WIDTHS: [f64; 2] = [784.0, 372.0];
+const WIDTHS: [f64; 2] = [832.0, 372.0];
 /// How much of its room a pile takes. The style has the same number.
 const PILE: f64 = 0.74;
 
@@ -40,7 +44,7 @@ struct Spot {
 
 pub struct Drawn {
     pub picture: Picture,
-    /// "The most on one day was 55, on Thursday 11 December." Where every day has its value
+    /// "The most was 55, on Thursday 11 December." Where every day has its value
     /// below it, nobody needs to be told.
     pub most: Option<String>,
 }
@@ -81,7 +85,11 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
         let goal = bars.goal.zip(aim);
         (form, spots.collect(), bars.baseline, ticks, goal, true)
     } else {
-        let line = Line::of(metric, window, frame.inset(0.0, EDGE, 0.0, EDGE))?;
+        let frame = frame.inset(0.0, EDGE, 0.0, EDGE);
+        let mut line = Line::of(metric, window, frame)?;
+        if line.scale.low > 0.0 {
+            line = Line::of(metric, window, frame.inset(0.0, 0.0, UNDER, 0.0))?;
+        }
         let spots = line.spots.iter().map(|spot| Spot {
             x: spot.x / WIDE,
             y: spot.y,
@@ -141,7 +149,12 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
         y,
         text: text.to_string(),
     };
-    let scale = ticks.into_iter().filter(|tick| !roomy && tick.value != 0.0);
+    let apart = |y: f64| {
+        goal.as_ref()
+            .is_none_or(|(goal, _)| (goal - y).abs() > 24.0)
+    };
+    let scale = ticks.into_iter();
+    let scale = scale.filter(|tick| !roomy && tick.value != 0.0 && apart(tick.y));
     let days = spots.iter().enumerate().map(|(at, spot)| Day {
         x: spot.x,
         y: spot.y,
@@ -171,7 +184,11 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
         told: if roomy {
             Vec::new()
         } else {
-            told(&spots, highest, &form)
+            told(
+                &spots,
+                highest,
+                matches!(form, Form::Line { .. }).then_some(under),
+            )
         },
         days: days.collect(),
         slot,
@@ -184,10 +201,10 @@ fn most(asked: &Asked, spot: &Spot) -> String {
     let much = most_of(asked);
     if spot.from == spot.to {
         let day = asked.when((spot.from, spot.to), spot.open);
-        format!("The {much} on one day was {}, {day}.", spot.text)
+        format!("The {much} was {}, {day}.", spot.text)
     } else {
         let week = asked.clock.span(spot.from, spot.to);
-        format!("The {much} in one week was {}, from {week}.", spot.text)
+        format!("The {much} was {}, from {week}.", spot.text)
     }
 }
 
@@ -257,19 +274,37 @@ fn stretches(spots: &[Spot], slot: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// The highest and the newest value stand in the picture itself.
-fn told(spots: &[Spot], highest: usize, form: &Form) -> Vec<(usize, String, bool)> {
-    let last = spots.len() - 1;
-    let text = |at: usize| match &spots[at] {
-        spot if spot.open => format!("{} so far", spot.text),
-        spot => spot.text.clone(),
+/// The highest and the newest value stand in the picture itself. Below a line there is room
+/// for one down to `floor`.
+fn told(spots: &[Spot], highest: usize, floor: Option<f64>) -> Vec<Told> {
+    let tell = |at: usize, over| Told {
+        at,
+        text: match &spots[at] {
+            spot if spot.open => format!("{} so far", spot.text),
+            spot => spot.text.clone(),
+        },
+        over,
     };
-    let mut told = vec![(highest, text(highest), false)];
+    let mut told = vec![tell(highest, Some([0.0; 2]))];
+    let last = spots.len() - 1;
+    let newest = &spots[last];
     // Closer than this, the words would lie on each other.
-    if spots[last].x - spots[highest].x > 0.1 {
-        let falls = spots[last].y > spots[last - 1].y;
-        let below = matches!(form, Form::Line { .. }) && falls;
-        told.push((last, text(last), below && spots[last].y < HEIGHT - 60.0));
+    if newest.x - spots[highest].x > 0.1 {
+        let mut words = tell(last, None);
+        let long = words.text.chars().count() as f64 * LETTER;
+        // It ends at the edge, so the days before it can stand in its way.
+        let beside = WIDTHS.map(|width| {
+            let days = spots.iter().filter(|spot| spot.value.is_some());
+            let days = days.filter(|spot| newest.x - spot.x < long / width);
+            days.fold((newest.y, newest.y), |(top, low), spot| {
+                (top.min(spot.y), low.max(spot.y))
+            })
+        });
+        let over = beside.map(|(top, _)| newest.y - top);
+        let clear = beside.iter().all(|(_, low)| low - newest.y < 3.0);
+        let below = floor.is_some_and(|floor| clear && newest.y + UNDER <= floor);
+        words.over = (over[0] < 3.0 || !below).then_some(over);
+        told.push(words);
     }
     told
 }

@@ -29,7 +29,7 @@ mod text;
 use leptos::{either::EitherOf3, prelude::*};
 
 pub use cell::{Cell, Column, Row, Voice};
-pub use change::{Change, Day, Form, Mark, Named, Picture, WIDE};
+pub use change::{Change, Day, Form, Mark, Named, Picture, Told, WIDE};
 pub use number::{Figure, Number};
 pub use several::{Series, Several, Shared};
 pub use table::Table;

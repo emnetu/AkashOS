@@ -31,11 +31,12 @@ fn room(card: &Card) -> f64 {
         "timeline" => 608.0,
         "week" if items > 3 => 1056.0,
         "event" => 640.0,
+        // One width for every number, so that asking on about it moves nothing.
+        "stat" | "goal" | "line" | "bars" | "strip" | "compare" => 880.0,
         "stack" if items == 1 => 440.0,
         "stack" if items > 4 || items == 3 => 992.0,
         "stack" | "task" | "preview" | "headline" | "brief" => 704.0,
-        "line" | "compare" | "grid" | "filmstrip" | "covers" => 992.0,
-        "bars" => 832.0,
+        "grid" | "filmstrip" | "covers" => 992.0,
         _ => 832.0,
     }
 }

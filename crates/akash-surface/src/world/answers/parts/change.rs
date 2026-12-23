@@ -64,6 +64,16 @@ pub struct Mark {
     pub text: String,
 }
 
+/// A value that stands in the picture itself, at its day.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Told {
+    pub at: usize,
+    pub text: String,
+    /// How much higher than its day it stands, in a wide and in a narrow picture, so that
+    /// no other day runs through it. `None` puts it below the line.
+    pub over: Option<[f64; 2]>,
+}
+
 /// A picture of days, measured before it is drawn. Heights are in pixels and places are
 /// shares of the width.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,9 +94,8 @@ pub struct Picture {
     pub named: Vec<Named>,
     pub scale: Vec<Mark>,
     pub goal: Option<Mark>,
-    /// Values that stand in the picture itself: which day, what it says, and whether that
-    /// stands below the line.
-    pub told: Vec<(usize, String, bool)>,
+    /// The highest first.
+    pub told: Vec<Told>,
 }
 
 /// The unit the paths are drawn in. They are as wide as the picture.
@@ -301,9 +310,9 @@ fn words(picture: &Picture) -> impl IntoView + use<> {
         }
     });
     let highest = picture.told.first();
-    let highest = highest.and_then(|(at, ..)| Some(picture.days.get(*at)?.x));
-    let told = picture.told.iter().filter_map(|(at, text, below)| {
-        let day = picture.days.get(*at)?;
+    let highest = highest.and_then(|told| Some(picture.days.get(told.at)?.x));
+    let told = picture.told.iter().filter_map(|told| {
+        let day = picture.days.get(told.at)?;
         // Beside somebody's work these words would touch.
         let apart = (day.x - highest?).abs();
         let near = apart > 0.0 && apart < 0.25;
@@ -318,19 +327,22 @@ fn words(picture: &Picture) -> impl IntoView + use<> {
             } else {
                 0.0
             };
-        let place = if *below {
-            format!("left:{:.3}%;top:{:.1}px", x * 100.0, day.y + 7.0)
-        } else {
+        let place = if let Some([wide, narrow]) = told.over {
             let row = match picture.form {
                 Form::Piles { .. } => "var(--up)",
                 _ => "7px",
             };
             let up = above(picture, day.value, day.y);
-            format!("left:{:.3}%;bottom:calc({up} + {row})", x * 100.0)
+            format!(
+                "left:{:.3}%;--wide:{wide:.0}px;--narrow:{narrow:.0}px;bottom:calc({up} + {row} + var(--over))",
+                x * 100.0
+            )
+        } else {
+            format!("left:{:.3}%;top:{:.1}px", x * 100.0, day.y + 7.0)
         };
         Some(view! {
             <span class=class class:near=near style=place>
-                {text.clone()}
+                {told.text.clone()}
             </span>
         })
     });
