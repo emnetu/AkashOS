@@ -48,6 +48,11 @@ pub(crate) struct Part {
 }
 
 impl Part {
+    /// Whether missing it matters.
+    pub fn weighs(&self) -> bool {
+        self.cost > WEAK
+    }
+
     /// A kind nobody said out loud, but that follows from what was said.
     pub fn kind(kind: ItemKind) -> Self {
         Self {
@@ -83,8 +88,28 @@ pub(crate) struct Clause {
     pub nth: Option<usize>,
 }
 
+/// What sort of answer a request gets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// Just what was asked for.
+    #[default]
+    Search,
+    /// What matters over some days.
+    Briefing,
+    /// What came in or lapsed while away.
+    Missed,
+    /// Everything around a person or a subject.
+    Overview,
+    /// One item, opened.
+    Item,
+    Related,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Intent {
+    pub scope: Scope,
+    /// How many days of numbers to look at when nothing says otherwise.
+    pub days: u16,
     pub clauses: Vec<Clause>,
     pub asks: Vec<Asks>,
     pub shape: Option<Shape>,
@@ -104,6 +129,10 @@ pub(crate) struct Intent {
     pub rising: Option<bool>,
     /// "More than 7": above or below, and how much.
     pub bound: Option<(bool, f64)>,
+    /// What "how many" counts, by the words that would name it.
+    pub counted: Option<Vec<(String, f32)>>,
+    /// Asked for everything there is, not for the point.
+    pub everything: bool,
     pub points: Option<Points>,
     /// Starts the way people carry on: "and", "what about", "just the".
     pub carries: bool,
@@ -155,7 +184,7 @@ impl Clause {
     pub fn topics(&self) -> impl Iterator<Item = &Part> {
         self.parts
             .iter()
-            .filter(|p| p.need == Need::Topic && !p.not && p.cost > WEAK)
+            .filter(|p| p.need == Need::Topic && !p.not && p.weighs())
     }
 
     /// "What did I write last week": no kind and no subject, but a verb and a time.
@@ -171,7 +200,7 @@ impl Clause {
 
     /// Nothing but a time: "After the launch, ..."
     fn only_time(&self) -> bool {
-        let costly = |p: &&Part| p.cost > WEAK;
+        let costly = |p: &&Part| p.weighs();
         self.order.is_none()
             && self.nth.is_none()
             && self.when().is_some()
@@ -186,13 +215,20 @@ impl Clause {
     fn dependent(&self) -> bool {
         self.order.is_none()
             && self.nth.is_none()
-            && self.parts.iter().all(|p| p.cost <= WEAK || p.not)
+            && self.parts.iter().all(|p| !p.weighs() || p.not)
     }
 }
 
 impl Intent {
     pub fn asks(&self, what: Asks) -> bool {
         self.asks.contains(&what)
+    }
+
+    /// Reads a request without knowing what the person has.
+    #[cfg(test)]
+    pub fn parse(request: &str, _partial: bool) -> Self {
+        let day = Day { now: 0, offset: 0 };
+        Self::read(request, &World::new(vec![]), day)
     }
 
     pub fn read(request: &str, world: &World, day: Day) -> Self {
@@ -217,6 +253,7 @@ impl Intent {
 /// Undoes slips and shorthand, and splits or joins words the way this person writes them.
 fn repair(typed: Vec<Word>, world: &World) -> Vec<Word> {
     let lexicon = lexicon();
+    let typed = plainly(typed);
     let known = |text: &str| {
         lexicon.knows(text)
             || world.knows(&stem(text))
@@ -247,7 +284,10 @@ fn repair(typed: Vec<Word>, world: &World) -> Vec<Word> {
         {
             let joined = format!("{}{}", before.text, word.text);
             let stem = stem(&joined);
-            let apart = world.knows(&before.stem) && world.knows(&word.stem);
+            // "Set up" is a setup, if that is what things here are called.
+            let apart = world.knows(&before.stem)
+                && world.knows(&word.stem)
+                && (!world.labelled(&stem) || world.phrase(&[&before.stem, &word.stem]));
             if (world.knows(&stem) || lexicon.exact(&joined).is_some()) && !apart {
                 *before = Word {
                     text: joined,
@@ -273,7 +313,9 @@ fn repair(typed: Vec<Word>, world: &World) -> Vec<Word> {
             });
             continue;
         }
-        if let Some((a, b)) = halves(world, &word.text) {
+        if !english(&word.text)
+            && let Some((a, b)) = halves(world, &word.text)
+        {
             words.push(same(&a));
             words.push(Word {
                 gap: Gap::Space,
@@ -285,6 +327,47 @@ fn repair(typed: Vec<Word>, world: &World) -> Vec<Word> {
             Some(meant) if !english(&word.text) => words.push(same(&meant)),
             _ => words.push(word.clone()),
         }
+    }
+    words
+}
+
+/// Swaps words that mean something else together for one word that says it: "look after"
+/// for "care", "people like" for "rating".
+fn plainly(typed: Vec<Word>) -> Vec<Word> {
+    const CROWD: &[&str] = &[
+        "people",
+        "customers",
+        "owners",
+        "buyers",
+        "users",
+        "everyone",
+    ];
+    const JUDGE: &[&str] = &[
+        "like", "love", "enjoy", "think", "feel", "rate", "hate", "happy",
+    ];
+    let mut words: Vec<Word> = vec![];
+    let mut i = 0;
+    while i < typed.len() {
+        let next = typed.get(i + 1).map_or("", |w| w.text.as_str());
+        let crowd = CROWD.contains(&typed[i].text.as_str()) && JUDGE.contains(&next);
+        // "Hear back from" someone is about a reply, not a return.
+        let hearing = typed[..i].iter().any(|w| w.stem == "hear");
+        let (n, plain) = if crowd {
+            (2, "rating")
+        } else if hearing {
+            (1, "")
+        } else {
+            lexicon().plain(&typed[i..]).unwrap_or((1, ""))
+        };
+        words.push(if plain.is_empty() {
+            typed[i].clone()
+        } else {
+            Word {
+                gap: typed[i].gap,
+                ..Word::new(plain)
+            }
+        });
+        i += n;
     }
     words
 }
@@ -560,7 +643,13 @@ impl<'a> Reading<'a> {
 
     /// A word that is a subject only if the person's own things use it.
     fn maybe_topic(&mut self, at: Range<usize>, gain: f32, cost: f32) {
+        let several = at.len() > 1;
         for i in at {
+            // The small words in "set up" and "how do I" are no subject.
+            let quiet = |senses: &[Sense]| senses.contains(&Sense::Quiet);
+            if several && lexicon().exact(self.text(i)).is_some_and(quiet) {
+                continue;
+            }
             let echoes = self.world.echoes(&self.words[i].stem);
             let used = echoes
                 .iter()
@@ -657,8 +746,16 @@ impl<'a> Reading<'a> {
         let rest = &rest[..until];
         let ones = |t: &Token| matches!(self.text(t.at.start), "one" | "ones");
         let kind = |t: &Token| Self::does(Some(t), Self::is_kind);
-        let same = rest.iter().any(ones) && !rest.iter().any(kind);
-        if !(same && self.clause.kinds().next().is_some()) {
+        let named = rest.iter().any(kind);
+        let same = rest.iter().any(ones) && !named;
+        // "Where is the paper? Has it shipped?" is all about the paper.
+        let back = |t: &Token| match self.text(t.at.start) {
+            "it" | "they" | "them" => self.clause.anchored(),
+            "he" | "she" | "him" | "her" => self.clause.who().is_some(),
+            _ => false,
+        };
+        let more = and.is_none() && !named && rest.iter().any(back);
+        if !(more || same && self.clause.kinds().next().is_some()) {
             self.close(and.is_some());
         }
     }
@@ -755,6 +852,9 @@ impl<'a> Reading<'a> {
                     }
                     if self.asked(t, what) {
                         spent = true;
+                        if what == Asks::HowMany {
+                            self.intent.counted = self.counted(t);
+                        }
                         if !self.intent.asks.contains(&what) {
                             self.intent.asks.push(what);
                         }
@@ -770,7 +870,13 @@ impl<'a> Reading<'a> {
                         return self.close(true);
                     }
                 }
+                // "List the files" is an order.
+                Sense::Leans(ItemKind::Note)
+                    if first && word == "list" && self.text(i + 1) != "of" => {}
                 Sense::Leans(kind) => {
+                    if word == "list" && self.text(i + 1) == "of" {
+                        self.clause.count = Count::One;
+                    }
                     // What I said is in my notes. What others said is in my mail.
                     let own = kind == ItemKind::Email && self.mine(i);
                     let lean = if own && matches!(self.words[i].stem.as_str(), "writ" | "say") {
@@ -823,6 +929,11 @@ impl<'a> Reading<'a> {
                         self.clause.count = Count::One;
                     }
                 }
+                // "What am I worried about" may be written down somewhere.
+                Sense::Pressing
+                    if matches!(self.words[i].stem.as_str(), "worry" | "concern")
+                        && self.world.labelled(&self.words[i].stem)
+                        && !self.any(|s| *s == Sense::Ought) => {}
                 Sense::Pressing => {
                     self.intent.pressing = true;
                     self.pressed = true;
@@ -833,6 +944,7 @@ impl<'a> Reading<'a> {
                     self.clause.count = Count::One;
                 }
                 Sense::All => {
+                    self.intent.everything |= word == "everything";
                     if !matches!(word, "any" | "anything") {
                         self.clause.count = Count::Many;
                     }
@@ -842,9 +954,14 @@ impl<'a> Reading<'a> {
                 _ => {}
             }
         }
-        // Small words still count a little when an item uses them too.
-        let leans = senses.iter().any(|s| matches!(s, Sense::Leans(_)));
-        if spent || at.len() > 1 && !leans || has(Sense::Quiet) || has(Sense::Vague) {
+        // Small words still count a little when an item uses them too. Several of them make
+        // a thing: "the name" is part of something, "names" may be what a list is called.
+        let last = &self.words[at.end - 1];
+        let several = has(Sense::Vague) && last.text.ends_with('s') && last.text != last.stem;
+        let title = several && self.world.labelled(&last.stem);
+        let leans = title || senses.iter().any(|s| matches!(s, Sense::Leans(_)));
+        let small = has(Sense::Quiet) || has(Sense::Vague) && !title;
+        if spent || at.len() > 1 && !leans || small {
             self.topic(at, 0.15, 0.0);
         } else {
             let from = self.clause.parts.len();
@@ -853,6 +970,14 @@ impl<'a> Reading<'a> {
                 part.spare = leans;
             }
         }
+    }
+
+    /// "How many people": the noun that follows, unless it is a kind of item.
+    fn counted(&self, t: usize) -> Option<Vec<(String, f32)>> {
+        let next = self.tokens.get(t + 1)?;
+        let kind = Self::does(Some(next), Self::is_kind);
+        let word = self.words.get(next.at.start)?;
+        (!kind && !little(&word.text)).then(|| self.world.echoes(&word.stem))
     }
 
     /// Whether a question word is really asking here.
@@ -942,7 +1067,7 @@ impl<'a> Reading<'a> {
         });
         // "Photo of the lamp" is one photo. "Kenji email" could be many.
         let next = self.text(at.end);
-        let opens = !self.clause.parts.iter().any(|p| p.cost > WEAK)
+        let opens = !self.clause.parts.iter().any(Part::weighs)
             && matches!(next, "of" | "about" | "from" | "on" | "for" | "with");
         self.part(Need::Kind(kind), at, 1.0, 1.0);
         self.clause.count = match self.clause.count {
@@ -1000,8 +1125,26 @@ impl<'a> Reading<'a> {
     }
 
     fn point(&mut self, t: usize, points: Points) {
-        let word = self.text(self.tokens[t].at.start);
+        let i = self.tokens[t].at.start;
+        let word = self.text(i);
         let next = self.tokens.get(t + 1);
+        // Something this request has already named.
+        let clauses = || self.intent.clauses.iter().chain([&self.clause]);
+        let within = match word {
+            "it" | "they" | "them" => clauses().any(Clause::anchored),
+            "he" | "she" | "him" => clauses().any(|c| c.who().is_some()),
+            _ => false,
+        };
+        // "How much is it to fly there": nothing in particular.
+        let nothing = word == "it"
+            && matches!(
+                self.before(i),
+                "is" | "was" | "does" | "did" | "will" | "would"
+            )
+            && (1..=2).any(|n| self.text(i + n) == "to");
+        if within || nothing {
+            return;
+        }
         let owns = matches!(word, "its" | "his" | "her" | "their");
         // "That email", "those photos": the thing is right there.
         let plain = matches!(next.map(|t| &t.mark), Some(Mark::Plain | Mark::Person(_)));

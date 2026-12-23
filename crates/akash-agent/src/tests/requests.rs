@@ -1,12 +1,15 @@
 //! Judges answers to `requests.txt`. What counts as right comes from the items
 //! themselves, never from what the composer happened to do.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use akash_proto::*;
 
 use super::world::{TODAY, world};
-use crate::intent::Day;
+use crate::{gather::world::World, intent::Day};
 
 const DAY: i64 = 86_400_000;
 
@@ -275,8 +278,14 @@ fn judge(case: &Case, reply: &Reply, items: &[Item], day: Day) -> Option<&'stati
     let mut worst = None;
     let right = case.answers.iter().any(|answer| {
         let wanted = wanted(answer, items, day, &case.source);
+        // "Everything about" asks for more than the point.
+        let most = if case.source.contains("verything") {
+            8
+        } else {
+            4
+        };
         let fits = if answer.loose {
-            cards <= 4
+            cards <= most
                 && wanted
                     .iter()
                     .all(|(kind, ids)| shown.get(kind).is_some_and(|got| got.is_superset(ids)))
@@ -316,8 +325,13 @@ pub(crate) struct Score {
 }
 
 /// Asks everything in `text` and describes what went wrong, grouped by kind of request.
-pub(crate) fn score(text: &str, day: Day, ask: impl Fn(&[Item], &[String], Day) -> Reply) -> Score {
-    let items = world(day);
+pub(crate) fn score(
+    text: &str,
+    day: Day,
+    ask: impl Fn(&Arc<World>, &[String], Day) -> Reply,
+) -> Score {
+    let world = world(day);
+    let items = &world.items;
     let cases = cases(text, day);
     let known_gaps = cases.iter().filter(|c| c.known_gap).count();
     let mut groups: Vec<(String, usize, usize)> = vec![];
@@ -328,8 +342,8 @@ pub(crate) fn score(text: &str, day: Day, ask: impl Fn(&[Item], &[String], Day) 
         }
         let group = groups.last_mut().unwrap();
         group.2 += 1;
-        let reply = ask(&items, &case.turns, day);
-        match judge(&case, &reply, &items, day) {
+        let reply = ask(&world, &case.turns, day);
+        match judge(&case, &reply, items, day) {
             None => group.1 += 1,
             Some(reason) => {
                 misses.push_str(&format!(
@@ -369,12 +383,22 @@ fn everyday_requests_find_the_right_things() {
 #[test]
 #[ignore = "prints how the requests in AKASH_ASK are read"]
 fn trace() {
-    let items = world(TODAY);
+    let fs = super::world::planted(TODAY);
+    let world = world(TODAY);
     for ask in std::env::var("AKASH_ASK").unwrap().split(" / ") {
         let turns: Vec<String> = ask.split(" >> ").map(|t| dated(t, TODAY)).collect();
         println!("\n{ask}");
-        super::describe(&items, turns.last().unwrap(), TODAY);
-        let reply = super::reply(&items, &turns, TODAY);
+        super::describe(&world, turns.last().unwrap(), TODAY);
+        let query = akash_fs::Query {
+            text: turns.last().unwrap().clone(),
+            limit: 6,
+            ..Default::default()
+        };
+        for hit in fs.find(&query).unwrap() {
+            let why = hit.why.unwrap_or_default();
+            println!("    near {:.2} {} ({why})", hit.score, hit.item.id);
+        }
+        let reply = super::reply(&world, &turns, TODAY);
         println!("  got  {:?}\n  said {}", reply.shown(), reply.said);
     }
 }

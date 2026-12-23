@@ -291,6 +291,10 @@ pub(crate) fn kin(a: &str, b: &str) -> f32 {
     if a == b {
         return 1.0;
     }
+    // One is about whose, the other about who.
+    if matches!((a, b), ("person", "personal") | ("personal", "person")) {
+        return 0.0;
+    }
     let shared = a
         .char_indices()
         .zip(b.chars())

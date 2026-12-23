@@ -1,8 +1,12 @@
 //! What the person has, indexed by the words they would use for it.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-use akash_proto::{Item, ItemBody, ItemId, Person, Relation, Unit};
+use akash_fs::{AkashFs, Query};
+use akash_proto::{Hit, Item, ItemBody, ItemId, ItemKind, Person, Relation, Unit};
 
 use crate::intent::{
     lexicon::{Sense, lexicon},
@@ -10,7 +14,10 @@ use crate::intent::{
 };
 
 pub(crate) struct World {
+    /// Where the items came from, to search them by meaning.
+    pub fs: Option<Arc<AkashFs>>,
     pub items: Vec<Item>,
+    places: HashMap<ItemId, usize>,
     pub people: Vec<Somebody>,
     entries: Vec<Entry>,
     /// How many items use a word, and the best place it appears in, by stem.
@@ -33,8 +40,10 @@ pub(crate) struct Somebody {
 struct Entry {
     /// The best place each word appears in, by stem. A little more for each other place.
     words: HashMap<String, f32>,
-    /// Titles, albums, projects and places, as sequences of stems.
+    /// Titles, albums and projects, as sequences of stems.
     names: Vec<Vec<String>>,
+    /// Where it is, which is a name too, but not its own.
+    place: Vec<String>,
     /// What a metric counts, in a word or two.
     measures: Vec<String>,
     /// Who sent it, wrote it or takes part, and who else is on it.
@@ -91,6 +100,8 @@ fn head(words: &[Word]) -> Option<&str> {
 impl World {
     pub fn new(items: Vec<Item>) -> Self {
         let mut world = Self {
+            fs: None,
+            places: HashMap::new(),
             people: vec![],
             entries: vec![],
             known: HashMap::new(),
@@ -107,6 +118,11 @@ impl World {
             }
             world.entries.push(entry);
         }
+        world.places = items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| (item.id.clone(), i))
+            .collect();
         world.items = items;
         world
     }
@@ -170,7 +186,7 @@ impl World {
             }
             ItemBody::Media(m) => {
                 name(self, &mut entry, &m.album);
-                name(self, &mut entry, &m.place);
+                self.place(&mut entry, &m.place);
                 self.add(&mut entry, &read(&m.caption), GIST);
             }
             ItemBody::Todo(t) => {
@@ -187,7 +203,7 @@ impl World {
                 }
             }
             ItemBody::Event(e) => {
-                name(self, &mut entry, &e.place);
+                self.place(&mut entry, &e.place);
                 entry.with = e.people.iter().map(|p| self.meet(p)).collect();
                 for person in &e.people {
                     self.role(&mut entry, person);
@@ -217,6 +233,12 @@ impl World {
                 seen.1 += 1;
             }
         }
+    }
+
+    fn place(&mut self, entry: &mut Entry, place: &Option<String>) {
+        let words = read(place.as_deref().unwrap_or_default());
+        self.add(entry, &words, NAME);
+        entry.place = words.into_iter().map(|w| w.stem).collect();
     }
 
     fn head(&mut self, entry: &mut Entry, title: &[Word], head: String) {
@@ -317,9 +339,14 @@ impl World {
         self.known.contains_key(stem)
     }
 
-    /// Whether something is called this, rather than only mentioning it.
+    /// Whether something is about this, rather than only mentioning it.
     pub fn titled(&self, stem: &str) -> bool {
         self.known.get(stem).is_some_and(|(_, best)| *best >= GIST)
+    }
+
+    /// Whether something is called or tagged this.
+    pub fn labelled(&self, stem: &str) -> bool {
+        self.known.get(stem).is_some_and(|(_, best)| *best >= TAG)
     }
 
     /// 1 for a word one item uses, falling to a little over half for one that is everywhere.
@@ -408,7 +435,7 @@ impl World {
     pub fn phrase(&self, stems: &[&str]) -> bool {
         self.entries
             .iter()
-            .flat_map(|e| &e.names)
+            .flat_map(|e| e.names.iter().chain([&e.place]))
             .any(|name| name.windows(stems.len()).any(|w| w == stems))
     }
 
@@ -483,7 +510,20 @@ impl World {
     }
 
     pub fn find(&self, id: &ItemId) -> Option<usize> {
-        self.items.iter().position(|item| item.id == *id)
+        self.places.get(id).copied()
+    }
+
+    /// What search by meaning makes of some words, from 0.3 to 1.
+    pub fn near(&self, text: &str, kinds: &[ItemKind]) -> HashMap<usize, f32> {
+        let query = Query {
+            text: text.into(),
+            kinds: kinds.to_vec(),
+            limit: 24,
+            ..Query::default()
+        };
+        let hits = self.fs.as_ref().and_then(|fs| fs.find(&query).ok());
+        let place = |hit: Hit| Some((self.find(&hit.item.id)?, hit.score));
+        hits.into_iter().flatten().filter_map(place).collect()
     }
 
     /// Everything linked to an item, in either direction.

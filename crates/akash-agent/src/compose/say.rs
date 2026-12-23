@@ -7,13 +7,13 @@ use super::text::{
     away, capital, count, duration, list, quoted, shorten, size, stopped, uncapital, verb,
 };
 use crate::{
-    gather::{Gap, Group, Scope, Selection, world::Tie},
-    intent::{Asks, Clause, Need, Order, State, words},
+    gather::{Answer, Gap, Group, facts::sentences, world::Tie},
+    intent::{Asks, Clause, Need, Order, Scope, State, words},
 };
 
 const SUMMARY: usize = 260;
 
-impl Selection {
+impl Answer {
     /// One or two sentences: the answer, then the thing most worth knowing next.
     pub(super) fn summary(&self) -> Option<String> {
         let mut said = String::new();
@@ -30,7 +30,7 @@ impl Selection {
 
     /// Whole sentences, the most important first.
     pub(super) fn lines(&self) -> Vec<String> {
-        let mut lines = match self.scope {
+        let mut lines = match self.intent.scope {
             _ if self.groups.is_empty() => vec![self.nothing()],
             Scope::Briefing | Scope::Missed => self.briefing(),
             Scope::Overview | Scope::Related => self.overview(),
@@ -743,16 +743,9 @@ fn best_sentence(text: &str, clause: &Clause) -> Option<String> {
         words::read(sentence).iter().map(sure).sum::<f32>()
     };
     let mut best: Option<(f32, &str)> = None;
-    for sentence in text
-        .split('\n')
-        .flat_map(|line| line.split_inclusive(['.', '?', '!']))
-    {
-        let sentence = sentence.trim().trim_start_matches("- ");
-        if !(12..160).contains(&sentence.chars().count()) {
-            continue;
-        }
+    for sentence in sentences(text) {
         let worth = worth(sentence);
-        if best.is_none_or(|(w, _)| worth > w) {
+        if sentence.chars().count() < 160 && best.is_none_or(|(w, _)| worth > w) {
             best = Some((worth, sentence));
         }
     }

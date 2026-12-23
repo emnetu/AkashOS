@@ -6,19 +6,20 @@ use akash_cards::{MAX_REQUEST, plain_text};
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_proto::{
-    AgentEvent, Ask, AskRequest, Connect, DrillTarget, Glance, GlanceRequest, Notice, NoticeReason,
-    Provenance, ProviderId, ProviderStatus, Stage, Timing, ViewSpec,
+    AgentEvent, Ask, AskRequest, DrillTarget, Glance, GlanceRequest, Notice, NoticeReason,
+    Provenance, ProviderId, Stage, Timing, ViewSpec,
 };
 use tokio::sync::mpsc;
 
 mod compose;
 mod gather;
 mod intent;
+mod providers;
 mod resolve;
 #[cfg(test)]
 mod tests;
 
-use gather::{Recent, Selection, world::World};
+use gather::{Answer, Recent, world::World};
 use intent::Day;
 
 #[derive(Debug, thiserror::Error)]
@@ -35,6 +36,7 @@ pub type Result<T> = std::result::Result<T, AgentError>;
 pub struct Agent {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
+    providers: providers::Providers,
     /// What was last put on the wall, so "what's attached?" means something.
     recent: Mutex<Option<Recent>>,
 }
@@ -44,6 +46,7 @@ impl Agent {
         Ok(Self {
             fs,
             kernel,
+            providers: providers::Providers::new()?,
             recent: Mutex::default(),
         })
     }
@@ -62,7 +65,7 @@ impl Agent {
         };
         let world = Arc::new(World::load(&self.fs)?);
         let recent = self.recent();
-        let mut glance = Selection::glance(&world, query, day, recent.as_ref(), request.seq);
+        let mut glance = Answer::glance(&world, query, day, recent.as_ref(), request.seq);
         glance.took_us = self.kernel.uptime_us().saturating_sub(start);
         Ok(glance)
     }
@@ -75,7 +78,7 @@ impl Agent {
         provider: Option<ProviderId>,
         out: mpsc::Sender<AgentEvent>,
     ) {
-        let start = self.kernel.now_ms();
+        let start = self.kernel.uptime_us();
         let mut timing = Timing::default();
         if thinking(&out, Stage::Listening).await.is_err() {
             return;
@@ -100,8 +103,8 @@ impl Agent {
         recent.clone()
     }
 
-    fn elapsed(&self, start: i64) -> f64 {
-        self.kernel.now_ms().saturating_sub(start).max(0) as f64
+    fn elapsed(&self, start: u64) -> f64 {
+        self.kernel.uptime_us().saturating_sub(start) as f64 / 1000.0
     }
 
     async fn answer(
@@ -124,21 +127,22 @@ impl Agent {
             ));
         }
         thinking(out, Stage::Gathering).await?;
+        let start = self.kernel.uptime_us();
         let day = Day {
             now: self.kernel.now_ms(),
             offset: request.utc_offset_min,
         };
         let recent = self.recent();
-        let selection =
-            Selection::gather(&self.fs, &request.ask, day, recent.as_ref()).map_err(|_| {
-                notice(
-                    NoticeReason::Internal,
-                    "The items could not be read.",
-                    false,
-                )
-            })?;
-        timing.gather_ms = self.elapsed(day.now);
-        let Some(selection) = selection else {
+        let answer = Answer::gather(&self.fs, &request.ask, day, recent.as_ref());
+        let answer = answer.map_err(|_| {
+            notice(
+                NoticeReason::Internal,
+                "The items could not be read.",
+                false,
+            )
+        })?;
+        timing.gather_ms = self.elapsed(start);
+        let Some(answer) = answer else {
             return Err(notice(
                 NoticeReason::NothingFound,
                 "It may have been removed.",
@@ -146,35 +150,38 @@ impl Agent {
             ));
         };
         thinking(out, Stage::Composing).await?;
-        let start = self.kernel.now_ms();
+        let start = self.kernel.uptime_us();
         let mut entropy = [0; 16];
         self.kernel
             .fill_random(&mut entropy)
             .map_err(|_| notice(NoticeReason::Internal, "Could not create a view id.", false))?;
         let id = format!("v-{:032x}", u128::from_be_bytes(entropy));
-        if provider.is_some() && !request.compose_locally {
-            return Err(notice(
-                NoticeReason::ProviderRejected,
-                "Connect this provider before asking.",
-                true,
-            ));
+        let recent = Recent::of(&answer);
+        // With nothing to choose from, a model has nothing to add to "No, you're free."
+        let local = request.compose_locally || answer.hits.is_empty();
+        let view = if let Some(provider) = provider.filter(|_| !local) {
+            self.model_view(provider, answer.for_model(), id, out, timing)
+                .await
+        } else {
+            let plan = answer.plan().ok_or_else(|| answer.notice())?;
+            timing.compose_ms = self.elapsed(start);
+            thinking(out, Stage::Checking).await?;
+            let start = self.kernel.uptime_us();
+            let view = answer.resolve(plan, id, Provenance::Local).map_err(|_| {
+                notice(
+                    NoticeReason::InvalidView,
+                    "The items could not be shown safely.",
+                    false,
+                )
+            });
+            timing.check_ms = self.elapsed(start);
+            view
+        }?;
+        if let Some(recent) = recent {
+            let mut last = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+            *last = Some(recent.showing(&view));
         }
-        let plan = selection.plan().ok_or_else(|| selection.notice())?;
-        timing.compose_ms = self.elapsed(start);
-        thinking(out, Stage::Checking).await?;
-        let start = self.kernel.now_ms();
-        let view = selection.resolve(plan, id, Provenance::Local).map_err(|_| {
-            notice(
-                NoticeReason::InvalidView,
-                "The items could not be shown safely.",
-                false,
-            )
-        });
-        timing.check_ms = self.elapsed(start);
-        if let (Ok(_), Some(recent)) = (&view, Recent::of(&selection)) {
-            *self.recent.lock().unwrap_or_else(PoisonError::into_inner) = Some(recent);
-        }
-        view
+        Ok(view)
     }
 }
 
@@ -190,6 +197,7 @@ fn notice(reason: NoticeReason, detail: &str, can_compose_locally: bool) -> Noti
         NoticeReason::NothingFound => "Nothing found",
         NoticeReason::ProviderUnreachable => "Couldn't reach the provider",
         NoticeReason::ProviderRejected => "The provider declined the request",
+        NoticeReason::UsageLimit => "You've reached a usage limit",
         NoticeReason::Internal => "Couldn't build the view",
     };
     Notice {
@@ -197,19 +205,5 @@ fn notice(reason: NoticeReason, detail: &str, can_compose_locally: bool) -> Noti
         title: title.into(),
         detail: detail.into(),
         can_compose_locally,
-    }
-}
-
-impl Agent {
-    pub async fn providers(&self) -> Vec<ProviderStatus> {
-        Vec::new()
-    }
-
-    pub async fn connect(&self, _id: ProviderId, _how: Connect) -> Result<ProviderStatus> {
-        Err(AgentError::Provider("Not available yet.".into()))
-    }
-
-    pub async fn disconnect(&self, _id: ProviderId) -> Result<ProviderStatus> {
-        Err(AgentError::Provider("Not available yet.".into()))
     }
 }

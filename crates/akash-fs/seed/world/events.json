@@ -1,0 +1,216 @@
+[
+  {
+    "id": "event-noor-checkin",
+    "title": "Check-in with Noor",
+    "created": { "day": -7, "time": "10:35" },
+    "updated": { "day": -1, "time": "21:50" },
+    "tags": ["studio", "planning"],
+    "links": [{ "to": "todo-headcount", "relation": "about" }],
+    "body": {
+      "kind": "event",
+      "start": { "day": 0, "time": "10:00" },
+      "end": { "day": 0, "time": "10:30" },
+      "place": "Studio, the big table",
+      "people": [{ "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }],
+      "detail": "Kenji's number, the hinges, Ines's invoice. She's bringing the good bread."
+    }
+  },
+  {
+    "id": "event-theo-call",
+    "title": "Call with Theo",
+    "created": { "day": -1, "time": "20:15" },
+    "updated": { "day": -1, "time": "20:15" },
+    "tags": ["hinge", "freight", "lamp"],
+    "links": [{ "to": "email-brass-delay", "relation": "about" }],
+    "body": {
+      "kind": "event",
+      "start": { "day": 0, "time": "14:30" },
+      "end": { "day": 0, "time": "15:00" },
+      "place": "Phone",
+      "people": [{ "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" }],
+      "detail": "Fly the 40 or wait for all 60. He wants a yes or a no, not a chat."
+    }
+  },
+  {
+    "id": "event-care-card-proof",
+    "title": "Care card proof at the printer",
+    "created": { "day": -4, "time": "15:20" },
+    "updated": { "day": -4, "time": "15:20" },
+    "tags": ["print", "moth"],
+    "links": [{ "to": "file-care-card", "relation": "about" }],
+    "body": {
+      "kind": "event",
+      "start": { "day": 1, "time": "11:00" },
+      "end": { "day": 1, "time": "11:30" },
+      "place": "The printer on the corner",
+      "people": [],
+      "detail": "Take a real lamp to hold the grey against."
+    }
+  },
+  {
+    "id": "event-dentist",
+    "title": "Dentist",
+    "created": { "day": -180, "time": "09:15" },
+    "updated": { "day": -180, "time": "09:15" },
+    "tags": ["health"],
+    "links": [],
+    "body": {
+      "kind": "event",
+      "start": { "day": 2, "time": "08:40" },
+      "end": { "day": 2, "time": "09:10" },
+      "place": "Quill Street Dental",
+      "people": [],
+      "detail": "Back left. Be honest about the flossing."
+    }
+  },
+  {
+    "id": "event-talk-rehearsal",
+    "title": "Read the talk to Noor",
+    "created": { "day": -5, "time": "17:45" },
+    "updated": { "day": -5, "time": "17:45" },
+    "tags": ["launch", "talk"],
+    "links": [{ "to": "note-launch-talk", "relation": "about" }, { "to": "event-moth-launch", "relation": "part_of" }],
+    "body": {
+      "kind": "event",
+      "start": { "day": 4, "time": "16:00" },
+      "end": { "day": 4, "time": "16:30" },
+      "place": "Studio",
+      "people": [{ "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }],
+      "detail": "Standing up, out loud, no phone. She has promised not to do the face."
+    }
+  },
+  {
+    "id": "event-flight-tokyo",
+    "title": "Flight to Tokyo",
+    "created": { "day": -20, "time": "19:40" },
+    "updated": { "day": -20, "time": "19:40" },
+    "tags": ["travel", "tokyo", "launch"],
+    "links": [{ "to": "event-moth-launch", "relation": "part_of" }],
+    "body": {
+      "kind": "event",
+      "start": { "day": 6, "time": "10:55" },
+      "end": { "day": 6, "time": "23:20" },
+      "place": "Terminal 2",
+      "people": [{ "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }],
+      "detail": "Plover Air. The two spare lamps go in hand luggage, not in the hold."
+    }
+  },
+  {
+    "id": "event-kura-setup",
+    "title": "Setup at Kura Hall",
+    "created": { "day": -33, "time": "11:10" },
+    "updated": { "day": -15, "time": "09:20" },
+    "tags": ["launch", "tokyo", "venue"],
+    "links": [
+      { "to": "event-moth-launch", "relation": "part_of" },
+      { "to": "file-kura-floorplan", "relation": "attachment" }
+    ],
+    "body": {
+      "kind": "event",
+      "start": { "day": 8, "time": "09:00" },
+      "end": { "day": 8, "time": "18:00" },
+      "place": "Kura Hall, Tokyo",
+      "people": [
+        { "name": "Kenji Mori", "address": "kenji@kurahall.example", "role": "Events at Kura Hall" },
+        { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" },
+        { "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" }
+      ],
+      "detail": "Loading door is open 09:00 to 11:00 and not a minute more. Bring the passes."
+    }
+  },
+  {
+    "id": "event-moth-launch",
+    "title": "Moth launch at Kura Hall",
+    "created": { "day": -33, "time": "11:05" },
+    "updated": { "day": -2, "time": "23:35" },
+    "tags": ["launch", "moth", "tokyo"],
+    "links": [
+      { "to": "file-tokyo-deck", "relation": "attachment" },
+      { "to": "note-launch-talk", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "event",
+      "start": { "day": 9, "time": "18:30" },
+      "end": { "day": 9, "time": "21:00" },
+      "place": "Kura Hall, Tokyo",
+      "people": [
+        { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" },
+        { "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" },
+        { "name": "Ines Duarte", "address": "ines@duarte.example", "role": "Photographer" },
+        { "name": "Kenji Mori", "address": "kenji@kurahall.example", "role": "Events at Kura Hall" },
+        { "name": "Saoirse Quinn", "address": "saoirse@slowobjects.example", "role": "Editor at Slow Objects" }
+      ],
+      "detail": "Doors at 18:30. Talk at 19:00, then Kenji turns the hall lights off."
+    }
+  },
+  {
+    "id": "event-flight-home",
+    "title": "Flight home",
+    "created": { "day": -20, "time": "19:41" },
+    "updated": { "day": -20, "time": "19:41" },
+    "tags": ["travel", "tokyo"],
+    "links": [{ "to": "event-flight-tokyo", "relation": "follows_up" }],
+    "body": {
+      "kind": "event",
+      "start": { "day": 11, "time": "11:10" },
+      "end": { "day": 11, "time": "23:50" },
+      "place": "Tokyo",
+      "people": [{ "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }],
+      "detail": "Plover Air. Noor has the window seat. This was negotiated."
+    }
+  },
+  {
+    "id": "event-dad-birthday",
+    "title": "Dad's birthday lunch",
+    "created": { "day": -17, "time": "20:05" },
+    "updated": { "day": -17, "time": "20:05" },
+    "tags": ["family", "birthday"],
+    "links": [{ "to": "note-dad-birthday", "relation": "about" }],
+    "body": {
+      "kind": "event",
+      "start": { "day": 13, "time": "13:00" },
+      "end": { "day": 13, "time": "16:00" },
+      "place": "Dad's",
+      "people": [{ "name": "Dad", "address": "dad@family.example", "role": "Family" }],
+      "detail": "Seventy. He says no fuss, which means some fuss."
+    }
+  },
+  {
+    "id": "event-moth-shoot",
+    "title": "Photo shoot with Ines",
+    "created": { "day": -31, "time": "12:30" },
+    "updated": { "day": -24, "time": "17:40" },
+    "tags": ["moth", "photography"],
+    "links": [],
+    "body": {
+      "kind": "event",
+      "start": { "day": -24, "time": "09:00" },
+      "end": { "day": -24, "time": "17:30" },
+      "place": "Studio",
+      "people": [
+        { "name": "Ines Duarte", "address": "ines@duarte.example", "role": "Photographer" },
+        { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }
+      ],
+      "detail": "Window light only. She sent her own flash home in a taxi."
+    }
+  },
+  {
+    "id": "event-kura-visit",
+    "title": "First visit to Kura Hall",
+    "created": { "day": -52, "time": "10:10" },
+    "updated": { "day": -38, "time": "16:45" },
+    "tags": ["venue", "tokyo"],
+    "links": [],
+    "body": {
+      "kind": "event",
+      "start": { "day": -38, "time": "15:00" },
+      "end": { "day": -38, "time": "16:30" },
+      "place": "Kura Hall, Tokyo",
+      "people": [
+        { "name": "Kenji Mori", "address": "kenji@kurahall.example", "role": "Events at Kura Hall" },
+        { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }
+      ],
+      "detail": "Kenji turned the lights off so we could see the room. We booked it on the way out."
+    }
+  }
+]

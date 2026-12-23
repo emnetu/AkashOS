@@ -76,6 +76,19 @@ impl Day {
         format!("{date} {}", MONTHS[month as usize - 1])
     }
 
+    /// "14 to 20 December", "28 November to 4 December"
+    pub fn dates(self, from: i64, to: i64) -> String {
+        let (_, a, first) = civil(self.today() + from);
+        let (_, b, _) = civil(self.today() + to);
+        if from == to {
+            self.date(to)
+        } else if a == b {
+            format!("{first} to {}", self.date(to))
+        } else {
+            format!("{} to {}", self.date(from), self.date(to))
+        }
+    }
+
     /// "today", "tomorrow", "on Thursday", "on 31 December".
     pub fn name(self, day: i64) -> String {
         match day {
@@ -623,12 +636,7 @@ impl Reader<'_> {
         };
         let said = format!("{} {said}", if step > 0 { "next" } else { "last" });
         let when = When::new(span, span, said);
-        // A number for "last week" is read over the days a card can show.
-        Some(if step < 0 {
-            when.rolling(days as u16)
-        } else {
-            when
-        })
+        Some(when)
     }
 
     fn weekend(&self, step: i64) -> When {

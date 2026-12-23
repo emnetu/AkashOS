@@ -1,0 +1,12 @@
+[package]
+name = "akash-figures"
+description = "Readings, scales and shapes for metric, chart and agenda cards. No styling."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+akash-proto.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

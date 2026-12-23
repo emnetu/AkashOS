@@ -7,8 +7,8 @@ use akash_proto::{
 };
 
 use crate::{
-    gather::{Gap, Group, Scope, Selection},
-    intent::{Asks, Clause, Shape, State},
+    gather::{Answer, Gap, Group},
+    intent::{Asks, Clause, Scope, Shape, State},
 };
 
 mod glance;
@@ -16,13 +16,14 @@ mod numbers;
 mod say;
 mod text;
 
+pub(crate) use numbers::reading;
 pub(crate) use text::capital;
 
 /// More than this is a pile, not an answer.
 const CARDS: usize = 4;
 
-impl Selection {
-    /// `None` when there is nothing to draw. [`Selection::notice`] then says why.
+impl Answer {
+    /// `None` when there is nothing to draw. [`Answer::notice`] then says why.
     pub fn plan(&self) -> Option<ViewPlan> {
         if self.groups.is_empty() {
             return self.answer();
@@ -30,7 +31,11 @@ impl Selection {
         let cards: Vec<CardPlan> = self
             .groups
             .iter()
-            .take(CARDS)
+            .take(if self.intent.everything {
+                2 * CARDS
+            } else {
+                CARDS
+            })
             .enumerate()
             .map(|(at, group)| self.card(group, at))
             .collect();
@@ -79,6 +84,7 @@ impl Selection {
                 note: Some(self.nothing()),
                 items: vec![],
                 window_days: None,
+                window_ended_days_ago: None,
                 drill: None,
             }],
             followups: self.followups(),
@@ -115,17 +121,8 @@ impl Selection {
             .map_or(1, |v| v.accepts.max);
         let shown = items.len().min(most);
         debug_assert!(variant(kind, Some(style), shown).is_some());
-        let window_days = items.first().and_then(|item| match &item.body {
-            ItemBody::Metric(metric) => {
-                let (days, ago) = self.window(group, metric);
-                // A chart of a single day needs the days around it.
-                let around = if kind == CardKind::Chart && days == 1 {
-                    14
-                } else {
-                    days
-                };
-                Some((around + ago).clamp(1, 366))
-            }
+        let window = items.first().and_then(|item| match &item.body {
+            ItemBody::Metric(metric) => Some(self.window(group, metric)),
             _ => None,
         });
         let first = &items[0].id;
@@ -135,7 +132,7 @@ impl Selection {
                     request: format!("Chart {}", items[0].title),
                 }
             }
-            _ if self.scope == Scope::Item => DrillTarget::Related { id: first.clone() },
+            _ if self.intent.scope == Scope::Item => DrillTarget::Related { id: first.clone() },
             _ => DrillTarget::from(first),
         };
         CardPlan {
@@ -149,7 +146,8 @@ impl Selection {
             title: (items.len() > 1).then(|| self.heading(group)),
             note: (shown < items.len()).then(|| format!("The first {shown} of {}.", items.len())),
             items: items.iter().take(shown).map(|i| i.id.clone()).collect(),
-            window_days,
+            window_days: window.map(|(days, _)| days),
+            window_ended_days_ago: window.map(|(_, ago)| ago).filter(|ago| *ago > 0),
             drill: Some(drill),
         }
     }
@@ -205,14 +203,14 @@ impl Selection {
         let ItemBody::Metric(metric) = &items[0].body else {
             return (CardKind::Metric, "strip");
         };
-        let (days, ago) = self.window(group, metric);
-        let moving = self.intent.shape.is_some()
-            || self.asks(Asks::Trend)
-            || self.asks(Asks::Why)
-            || self.extreme(group).is_some()
-            || self.scope == Scope::Item
-            // A single figure always covers the days up to now.
-            || ago > 0;
+        let (days, _) = self.window(group, metric);
+        // One day is a figure, not a line.
+        let moving = days > 1
+            && (self.intent.shape.is_some()
+                || self.asks(Asks::Trend)
+                || self.asks(Asks::Why)
+                || self.extreme(group).is_some()
+                || self.intent.scope == Scope::Item);
         match (moving, items.len()) {
             (true, 1) => {
                 let bars = self.intent.shape == Some(Shape::Bars) || days <= 14;
@@ -253,7 +251,7 @@ impl Selection {
         let clause = &group.clause;
         let has = |state: State| clause.states().any(|s| s == state);
         let when = clause.when().map(|w| w.said.clone());
-        let briefing = matches!(self.scope, Scope::Briefing | Scope::Missed);
+        let briefing = matches!(self.intent.scope, Scope::Briefing | Scope::Missed);
         let named = |noun: &str| match self.subject(clause) {
             Some(subject) if clause.who().is_none() => format!("{subject}, {noun}"),
             _ => capital(noun),
@@ -349,7 +347,7 @@ impl Selection {
 
     fn title(&self) -> String {
         let when = self.intent.clauses.iter().find_map(Clause::when);
-        let title = match self.scope {
+        let title = match self.intent.scope {
             Scope::Missed => "What you missed".into(),
             Scope::Briefing => when.map_or("Today".into(), |w| {
                 capital(w.said.trim_start_matches("on "))
@@ -392,7 +390,7 @@ impl Selection {
         let mut next: Vec<String> = vec![];
         let lead = self.groups.first();
         let first = lead.map(|g| g.items[0]);
-        let single = self.hits.len() == 1 || self.scope == Scope::Item;
+        let single = self.hits.len() == 1 || self.intent.scope == Scope::Item;
         if let Some(i) = first.filter(|_| single) {
             // What it is connected to, by name.
             for (other, _) in self.world.linked(i) {
@@ -404,10 +402,10 @@ impl Selection {
         }
         if let Some(who) = self.person().filter(|_| lead.is_some()) {
             let name = self.called(&self.world.people[who].person.name);
-            if self.hits.len() > 1 && self.scope != Scope::Overview {
+            if self.hits.len() > 1 && self.intent.scope != Scope::Overview {
                 next.push(format!("What does {name} want?"));
             }
-            if self.scope != Scope::Overview {
+            if self.intent.scope != Scope::Overview {
                 next.push(format!("Everything from {name}"));
             }
         }

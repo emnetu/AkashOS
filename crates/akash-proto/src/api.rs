@@ -27,6 +27,8 @@ pub struct Settings {
     pub motion: MotionPreference,
     /// The provider answering requests. `None` means the local composer.
     pub provider: Option<ProviderId>,
+    /// The one-time "You're using your ChatGPT plan" message has been dismissed.
+    pub chatgpt_plan_seen: bool,
 }
 
 impl Default for Settings {
@@ -38,6 +40,7 @@ impl Default for Settings {
             theme: "akasha".into(),
             motion: MotionPreference::Auto,
             provider: None,
+            chatgpt_plan_seen: false,
         }
     }
 }
@@ -89,8 +92,11 @@ pub struct GlanceRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Glance {
     pub seq: u32,
-    /// The answer itself, when the items support one: "3 emails need a reply".
+    /// The one thing most worth knowing, drawn largest: "Kenji needs a headcount by
+    /// tomorrow evening". Not a restatement of the question, and not a bare count when
+    /// one item clearly matters more than the rest.
     pub headline: Option<String>,
+    /// What frames it: "The most urgent of three emails waiting for a reply".
     pub detail: Option<String>,
     pub hits: Vec<Hit>,
     /// Requests worth asking next.
@@ -171,6 +177,8 @@ pub enum NoticeReason {
     NothingFound,
     ProviderUnreachable,
     ProviderRejected,
+    /// Too many requests, or a plan's allowance is used up. Trying later can work.
+    UsageLimit,
     Internal,
 }
 
@@ -219,7 +227,8 @@ pub struct ProviderStatus {
 #[serde(rename_all = "snake_case")]
 pub enum ConnectMethod {
     ApiKey,
-    /// The provider's own sign-in page, confirmed with a short code.
+    /// The provider's own sign-in page. Some show a short code to type, others return
+    /// to `GET /auth/callback`, which leads on to `/#connected` or `/#connection-failed`.
     SignIn,
 }
 
@@ -227,15 +236,19 @@ pub enum ConnectMethod {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ProviderState {
     Disconnected,
-    /// Waiting for the person to finish on the provider's page.
+    /// Waiting for the person to finish on the provider's page, opened from `url`.
     AwaitingSignIn {
         url: String,
-        code: String,
+        /// Shown for the person to type there. `None` when the page comes back by itself.
+        code: Option<String>,
         expires_ms: i64,
     },
     Connected {
         model: String,
         account: Option<String>,
+        /// How this connection was made. `Gpt` with `SignIn` means requests use the
+        /// person's ChatGPT plan. With `ApiKey` they never do.
+        method: ConnectMethod,
     },
     Failed {
         message: String,

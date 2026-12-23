@@ -80,6 +80,10 @@ pub struct CardPlan {
     /// How many days of history a metric or chart covers.
     #[serde(default)]
     pub window_days: Option<u16>,
+    /// How many days ago that window ended. Left out, it ends today. With a window
+    /// of 1, a value of 1 is yesterday. With 7 and 7, it is the week before this one.
+    #[serde(default)]
+    pub window_ended_days_ago: Option<u16>,
     #[serde(default)]
     pub drill: Option<DrillTarget>,
 }
@@ -128,6 +132,8 @@ pub struct Card {
     pub items: Vec<Item>,
     #[serde(default)]
     pub window_days: Option<u16>,
+    #[serde(default)]
+    pub window_ended_days_ago: Option<u16>,
     #[serde(default)]
     pub drill: Option<DrillTarget>,
 }

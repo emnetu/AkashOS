@@ -47,6 +47,7 @@ impl Selection {
                 note: card.note,
                 items,
                 window_days: card.window_days,
+                window_ended_days_ago: card.window_ended_days_ago,
                 drill: card.drill,
             });
         }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use akash_proto::*;
 
 use crate::{
-    gather::{Recent, Selection, world::World},
+    gather::{Answer, Recent, world::World},
     intent::Day,
 };
 
@@ -87,20 +87,20 @@ fn metric(id: &str, title: &str, unit: Unit, rollup: Rollup) -> Hit {
     )
 }
 
-pub(crate) fn select(request: &str, hits: Vec<Hit>) -> Selection {
+pub(crate) fn select(request: &str, hits: Vec<Hit>) -> Answer {
     let world = Arc::new(World::new(hits.into_iter().map(|h| h.item).collect()));
     let day = Day {
         now: NOW,
         offset: -180,
     };
-    Selection::read(&world, request, day, None)
+    Answer::read(&world, request, day, None)
 }
 
 fn compose(request: &str, hits: Vec<Hit>) -> ViewSpec {
     view(&select(request, hits)).expect(request)
 }
 
-fn view(selection: &Selection) -> Option<ViewSpec> {
+fn view(selection: &Answer) -> Option<ViewSpec> {
     let plan = selection.plan()?;
     let view = selection.resolve(plan, "v".into(), Provenance::Local);
     Some(view.unwrap_or_else(|faults| panic!("{}: {faults:?}", selection.request)))
@@ -170,7 +170,7 @@ fn metric_windows_use_sum_mean_and_last_instead_of_retyping_values() {
     assert!(view.summary.unwrap().contains("329"));
     let view = compose("How much sleep this week?", hits.clone());
     assert_eq!(view.cards[0].kind, CardKind::Metric);
-    assert!(view.summary.unwrap().contains("27.0 h"));
+    assert!(view.summary.unwrap().contains("27 h of sleep"));
     let view = compose("Compare sleep and subscribers over 7 days", hits);
     assert_eq!(view.cards[0].variant, "compare");
 }
@@ -189,12 +189,11 @@ fn hydration_is_limited_to_the_selection() {
 }
 
 /// Asks each turn in order, remembering what was shown, and returns the last answer.
-fn reply(items: &[Item], turns: &[String], day: Day) -> requests::Reply {
-    let world = Arc::new(World::new(items.to_vec()));
+fn reply(world: &Arc<World>, turns: &[String], day: Day) -> requests::Reply {
     let mut recent: Option<Recent> = None;
     let mut last = None;
     for turn in turns {
-        let selection = Selection::read(&world, turn, day, recent.as_ref());
+        let selection = Answer::read(world, turn, day, recent.as_ref());
         recent = Recent::of(&selection).or(recent);
         last = Some(selection);
     }
@@ -214,9 +213,8 @@ fn reply(items: &[Item], turns: &[String], day: Day) -> requests::Reply {
     };
     requests::Reply { view, said }
 }
-fn describe(items: &[Item], request: &str, day: Day) {
-    let world = World::new(items.to_vec());
-    let intent = crate::intent::Intent::read(request, &world, day);
+fn describe(world: &World, request: &str, day: Day) {
+    let intent = crate::intent::Intent::read(request, world, day);
     println!(
         "  asks {:?} shape {:?} pressing {} missed {} yes_no {} settled {} carries {} points {:?}",
         intent.asks,

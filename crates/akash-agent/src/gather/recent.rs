@@ -2,10 +2,10 @@
 
 use std::mem::discriminant;
 
-use akash_proto::{ItemBody, ItemId, ItemKind};
+use akash_proto::{ItemBody, ItemId, ItemKind, ViewSpec};
 
-use super::{Finder, Found, Gap, Scope, Selection, by_kind, world::Tie};
-use crate::intent::{Asks, Clause, Count, Intent, Need, Part, Points, Shape, State};
+use super::{Answer, Finder, Found, Gap, by_kind, world::Tie};
+use crate::intent::{Asks, Clause, Count, Intent, Need, Part, Points, Scope, Shape, State};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Recent {
@@ -17,15 +17,24 @@ pub(crate) struct Recent {
 }
 
 impl Recent {
-    pub fn of(selection: &Selection) -> Option<Self> {
-        let first = selection.groups.first()?;
+    pub fn of(answer: &Answer) -> Option<Self> {
+        let first = answer.groups.first()?;
         Some(Self {
             clause: first.clause.clone(),
-            asks: selection.intent.asks.clone(),
-            shape: selection.intent.shape,
-            scope: selection.scope,
-            shown: selection.hits.iter().map(|h| h.item.id.clone()).collect(),
+            asks: answer.intent.asks.clone(),
+            shape: answer.intent.shape,
+            scope: answer.intent.scope,
+            shown: answer.hits.iter().map(|h| h.item.id.clone()).collect(),
         })
+    }
+
+    /// The same request, answered with whatever this view shows.
+    pub fn showing(self, view: &ViewSpec) -> Self {
+        let items = view.cards.iter().flat_map(|card| &card.items);
+        Self {
+            shown: items.map(|item| item.id.clone()).collect(),
+            ..self
+        }
     }
 
     /// Reads a request that leans on the last answer. `None` when it stands on its own.

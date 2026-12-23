@@ -1,24 +1,23 @@
-//! Finds the items that explain the most of what was said.
-//!
-//! Every item is held against every part of a clause. A kind, a state, a time or a person
-//! has to fit. Every subject is a constraint too: once something fits all of them, things
-//! that miss one are out. What is left after that is the answer.
+//! Finds what a request is about and sorts it into what belongs on each card.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, ops::Deref, sync::Arc};
 
-use akash_cards::{MAX_TITLE, plain_text};
+use akash_cards::{MAX_TITLE, plain_text, valid_item};
 use akash_fs::{AkashFs, Query};
-use akash_proto::{Ask, DrillTarget, Hit, Importance, Item, ItemBody, ItemKind, Relation};
+use akash_proto::{Ask, DrillTarget, Hit, Importance, ItemBody, ItemKind, Relation};
 
 use crate::{
     compose::capital,
-    intent::{Asks, Clause, Count, Day, Intent, Need, Order, Part, State, When, words::stem},
+    intent::{Asks, Clause, Count, Day, Intent, Need, Part, Scope, When},
 };
-use world::{Tie, World};
+use world::World;
 
+pub(crate) mod facts;
+mod fit;
 mod recent;
 pub(crate) mod world;
 
+pub(crate) use fit::Finder;
 pub(crate) use recent::Recent;
 
 /// Items of one kind that belong on one card.
@@ -28,21 +27,6 @@ pub(crate) struct Group {
     pub items: Vec<usize>,
     /// What was asked about these.
     pub clause: Clause,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Scope {
-    /// Just what was asked for.
-    Search,
-    /// What matters over some days.
-    Briefing,
-    /// What came in or lapsed while away.
-    Missed,
-    /// Everything around a person or a subject.
-    Overview,
-    /// One item, opened.
-    Item,
-    Related,
 }
 
 /// Why the answer is not quite what was asked for.
@@ -56,24 +40,38 @@ pub(crate) enum Gap {
     Nothing,
 }
 
+/// A request as understood, and the items a view for it may use, best first.
 pub(crate) struct Selection {
     pub request: String,
     pub day: Day,
     pub intent: Intent,
-    /// Everything shown. A plan can refer to nothing else.
     pub hits: Vec<Hit>,
+}
+
+/// What the local composer found.
+pub(crate) struct Answer {
+    pub selection: Selection,
     pub groups: Vec<Group>,
-    pub scope: Scope,
     pub gap: Option<Gap>,
     pub world: Arc<World>,
 }
 
+impl Deref for Answer {
+    type Target = Selection;
+
+    fn deref(&self) -> &Selection {
+        &self.selection
+    }
+}
+
 /// The most items ever considered for one request.
 const EVERYTHING: usize = 4096;
+/// How many more items a model gets to choose from than the local composer shows.
+const FOR_MODELS: usize = 24;
 
-impl Selection {
+impl Answer {
     pub fn gather(
-        fs: &AkashFs,
+        fs: &Arc<AkashFs>,
         ask: &Ask,
         day: Day,
         recent: Option<&Recent>,
@@ -136,18 +134,20 @@ impl Selection {
 
     pub fn read(world: &Arc<World>, request: &str, day: Day, recent: Option<&Recent>) -> Self {
         let mut intent = Intent::read(request, world, day);
-        let finder = Finder {
-            world,
-            day,
-            past: intent.past,
-        };
+        let finder = Finder::new(world, day, intent.past);
         let found = recent
             .and_then(|recent| recent.carry_on(&finder, &mut intent))
             .unwrap_or_else(|| finder.answer(&mut intent));
         Self::new(world, request, day, intent, found)
     }
 
-    fn new(world: &Arc<World>, request: &str, day: Day, intent: Intent, mut found: Found) -> Self {
+    fn new(
+        world: &Arc<World>,
+        request: &str,
+        day: Day,
+        mut intent: Intent,
+        mut found: Found,
+    ) -> Self {
         found.groups.retain(|g| !g.items.is_empty());
         if found.groups.is_empty() && found.gap.is_none() {
             found.gap = Some(Gap::Nothing);
@@ -163,16 +163,54 @@ impl Selection {
                 why: why(world, day, clause, i),
             })
             .collect();
+        intent.scope = found.scope;
+        let asked = found.groups.iter().find_map(|g| g.clause.when()?.window);
+        intent.days = asked.map_or(30, |(days, _)| days);
         Self {
-            request: request.into(),
-            day,
-            intent,
-            hits,
+            selection: Selection {
+                request: request.into(),
+                day,
+                intent,
+                hits,
+            },
             groups: found.groups,
-            scope: found.scope,
             gap: found.gap,
             world: world.clone(),
         }
+    }
+
+    /// What a model may choose from: what was found here first, then what else could
+    /// matter, in case it understands more.
+    pub fn for_model(self) -> Selection {
+        let Self {
+            mut selection,
+            groups,
+            world,
+            ..
+        } = self;
+        if selection.intent.scope == Scope::Item {
+            return selection;
+        }
+        let mut more: Vec<usize> = vec![];
+        for &i in groups.iter().flat_map(|g| &g.items).take(8) {
+            more.extend(world.linked(i).into_iter().map(|(other, _)| other));
+        }
+        let mut near: Vec<(usize, f32)> = world.near(&selection.request, &[]).into_iter().collect();
+        near.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        more.extend(near.into_iter().map(|(i, _)| i));
+        let mut added = 0;
+        for i in more {
+            let item = &world.items[i];
+            if added < FOR_MODELS && !selection.hits.iter().any(|h| h.item.id == item.id) {
+                added += 1;
+                selection.hits.push(Hit {
+                    item: item.clone(),
+                    score: 0.1,
+                    why: None,
+                });
+            }
+        }
+        selection
     }
 }
 
@@ -201,12 +239,19 @@ fn why(world: &World, day: Day, clause: &Clause, i: usize) -> Option<String> {
 }
 
 impl World {
-    pub fn load(fs: &AkashFs) -> akash_fs::Result<Self> {
+    pub fn load(fs: &Arc<AkashFs>) -> akash_fs::Result<Self> {
         let hits = fs.find(&Query {
             limit: EVERYTHING,
             ..Query::default()
         })?;
-        Ok(Self::new(hits.into_iter().map(|hit| hit.item).collect()))
+        // One item that cannot be drawn must not keep the person from the others.
+        let items = hits.into_iter().map(|hit| hit.item).filter(valid_item);
+        // "Closest to now" changes by the minute. An order that stays put is easier to trust.
+        let mut items: Vec<_> = items.collect();
+        items.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut world = Self::new(items);
+        world.fs = Some(fs.clone());
+        Ok(world)
     }
 }
 
@@ -228,57 +273,25 @@ fn by_kind(world: &World, items: Vec<usize>, clause: &Clause) -> Vec<Group> {
 }
 
 /// The items to show, what sort of answer they make, and what is missing from it.
+#[derive(Default)]
 pub(crate) struct Found {
     pub groups: Vec<Group>,
     pub scope: Scope,
     pub gap: Option<Gap>,
 }
 
-pub(crate) struct Finder<'a> {
-    pub world: &'a World,
-    pub day: Day,
-    /// "What did", "was there": plans are looked for behind us too.
-    pub past: bool,
-}
-
-/// How well one item answers one clause.
-#[derive(Debug, Clone)]
-struct Fit {
-    item: usize,
-    /// One value for each subject.
-    each: Vec<f32>,
-    /// Those together, weighed.
-    topic: f32,
-    /// What only breaks ties.
-    edge: f32,
-    /// How far its name had to stand in: "Brand notes" is a file, not a note.
-    loose: u8,
-}
-
-/// Below this, a kind, state, time or person does not fit.
-const FITS: f32 = 0.6;
-
 impl Finder<'_> {
-    fn item(&self, i: usize) -> &Item {
-        &self.world.items[i]
-    }
-
     pub fn answer(&self, intent: &mut Intent) -> Found {
         self.promote(intent);
         let reaches = |c: &Clause| c.anchored() || !intent.pressing && c.hinted();
-        let anchored = intent.clauses.iter().any(reaches);
         // "Before my next call, what should I look at first?" wants the second half.
-        if !anchored || intent.overall {
+        if intent.overall || !intent.clauses.iter().any(reaches) {
             let when = intent.clauses.iter().find_map(|c| c.when().cloned());
             let states = intent.clauses.iter().flat_map(Clause::states).next();
             if intent.pressing || intent.missed || when.is_some() || states.is_some() {
                 return self.brief(intent, when.as_ref());
             }
-            return Found {
-                groups: vec![],
-                scope: Scope::Search,
-                gap: Some(Gap::Nothing),
-            };
+            return Found::default();
         }
         if intent.pressing {
             // "What's going on with Theo" is not only about meetings.
@@ -287,15 +300,14 @@ impl Finder<'_> {
             }
         }
         self.share(&mut intent.clauses);
-        let whole = self.in_question(intent).or_else(|| self.both(intent));
+        let whole = self
+            .in_question(intent)
+            .or_else(|| self.both(intent))
+            .or_else(|| self.as_one(intent));
         if let Some(found) = whole {
             return found;
         }
-        let mut found = Found {
-            groups: vec![],
-            scope: Scope::Search,
-            gap: None,
-        };
+        let mut found = Found::default();
         for clause in &intent.clauses {
             match self.pick(clause, intent) {
                 Ok((items, note)) => {
@@ -326,10 +338,19 @@ impl Finder<'_> {
         if intent.around || intent.pressing {
             self.surround(&mut found, intent.around);
         }
-        if found.scope == Scope::Overview && intent.clauses.len() == 1 {
+        if found.scope == Scope::Overview && intent.clauses.len() == 1 && !intent.everything {
             found.groups.sort_by_key(|g| self.urgency(g));
         }
         found
+    }
+
+    /// Whether one item, and not just the clause as a whole, covers every subject.
+    fn covers(&self, clause: &Clause, items: &[usize]) -> bool {
+        let first = items.first();
+        first.is_some_and(|&i| {
+            let mut topics = clause.topics().peekable();
+            topics.peek().is_some() && topics.all(|p| self.explains(p, i) >= 0.35)
+        })
     }
 
     /// "Have we booked the flights?" is about the task, if there is one.
@@ -340,25 +361,37 @@ impl Finder<'_> {
         if !intent.own {
             return None;
         }
-        let mut task = clause.clone();
+        // The pictures are part of what was to be done, not what is wanted.
+        let mut task = clause.described();
         task.parts
             .retain(|p| !matches!(p.need, Need::State(_) | Need::When(_)));
-        for part in &mut task.parts {
-            // The pictures are part of what was to be done, not what is wanted.
-            if matches!(part.need, Need::Kind(_)) && !part.said.is_empty() {
-                part.need = Need::Topic;
-            }
-        }
-        task.parts.retain(|p| !matches!(p.need, Need::Kind(_)));
         task.parts.push(Part::kind(ItemKind::Todo));
         task.count = Count::One;
         let (items, gap) = self.pick(&task, intent).ok()?;
-        let first = *items.first()?;
-        let all = task.topics().all(|p| self.explains(p, first) >= 0.35);
-        (all && gap.is_none() && task.topics().next().is_some()).then(|| Found {
+        (gap.is_none() && self.covers(&task, &items)).then(|| Found {
             groups: by_kind(self.world, items, &task),
-            scope: Scope::Search,
-            gap: None,
+            ..Found::default()
+        })
+    }
+
+    /// "Pictures and facts for journalists" is one thing, if one thing has them all.
+    fn as_one(&self, intent: &Intent) -> Option<Found> {
+        let [first, second] = intent.clauses.as_slice() else {
+            return None;
+        };
+        let bare = first
+            .parts
+            .iter()
+            .all(|p| matches!(p.need, Need::Kind(_)) || !p.weighs());
+        if !bare || first.kinds().next().is_none() || second.kinds().next().is_some() {
+            return None;
+        }
+        let mut one = first.described();
+        one.parts.extend(second.parts.iter().cloned());
+        let (items, gap) = self.pick(&one, intent).ok()?;
+        (gap.is_none() && self.covers(&one, &items)).then(|| Found {
+            groups: by_kind(self.world, items, &one),
+            ..Found::default()
         })
     }
 
@@ -384,20 +417,23 @@ impl Finder<'_> {
         found.scope = Scope::Overview;
     }
 
-    /// Someone waiting comes first, then what is due or about to happen.
+    /// Someone waiting comes first, then mail from whoever was asked about, then what is
+    /// due or about to happen.
     fn urgency(&self, group: &Group) -> u8 {
         let soon = |ms: i64| self.day.distance(ms) <= 14;
+        let theirs = group.clause.who().is_some();
         let first = group.items.iter().map(|&i| match &self.item(i).body {
             ItemBody::Email(m) if m.needs_reply => 0,
-            ItemBody::Todo(t) if !t.done && t.due_ms.is_some_and(soon) => 1,
-            ItemBody::Event(e) if e.end_ms > self.day.now && soon(e.start_ms) => 1,
-            _ => 2,
+            ItemBody::Email(_) if theirs => 1,
+            ItemBody::Todo(t) if !t.done && t.due_ms.is_some_and(soon) => 2,
+            ItemBody::Event(e) if e.end_ms > self.day.now && soon(e.start_ms) => 2,
+            _ => 3,
         });
-        first.min().unwrap_or(2)
+        first.min().unwrap_or(3)
     }
 
-    /// "How much did we make": when a number is wanted and nothing names one, the small
-    /// words get to say which.
+    /// "How much did we make", "how many people are coming": when a number is wanted and
+    /// nothing names one, the small words get to say which.
     fn promote(&self, intent: &mut Intent) {
         if intent.clauses.iter().any(Clause::anchored) {
             return;
@@ -405,24 +441,30 @@ impl Finder<'_> {
         let amounts = [Asks::HowMuch, Asks::HowMany, Asks::Average, Asks::Total];
         let moves = [Asks::Goal, Asks::Trend];
         let amount = amounts.into_iter().any(|a| intent.asks(a));
-        let move_ = intent.faring || moves.into_iter().any(|a| intent.asks(a));
-        if !amount && !move_ {
+        let moving = intent.faring || moves.into_iter().any(|a| intent.asks(a));
+        if !amount && !moving {
             return;
         }
-        let metrics: Vec<usize> = (0..self.world.items.len())
-            .filter(|&i| self.item(i).kind() == ItemKind::Metric)
+        let tracked = |part: &Part| {
+            let mut items = 0..self.world.items.len();
+            part.need == Need::Topic && items.any(|i| self.world.counts(i, &part.echoes))
+        };
+        let mut parts: Vec<&mut Part> = intent
+            .clauses
+            .iter_mut()
+            .flat_map(|c| &mut c.parts)
             .collect();
-        let mut named = false;
-        for part in intent.clauses.iter_mut().flat_map(|c| &mut c.parts) {
-            let uses = |&i: &usize| self.world.counts(i, &part.echoes);
-            if part.need == Need::Topic && metrics.iter().any(uses) {
+        let number = parts.iter().any(|p| tracked(p));
+        for part in &mut parts {
+            // What is counted, unless the count is one that is kept.
+            let counted = intent.counted.as_ref() == Some(&part.echoes);
+            if tracked(part) || !number && counted {
                 part.gain = 1.0;
                 part.cost = 1.0;
-                named = true;
             }
         }
         // "Are we doing better than last week?" is about all of them.
-        if named || move_ {
+        if number || moving {
             intent.clauses[0].parts.push(Part::kind(ItemKind::Metric));
         }
     }
@@ -447,8 +489,7 @@ impl Finder<'_> {
         let (items, _) = self.pick(&both, intent).ok()?;
         Some(Found {
             groups: by_kind(self.world, items, &both),
-            scope: Scope::Search,
-            gap: None,
+            ..Found::default()
         })
     }
 
@@ -461,9 +502,8 @@ impl Finder<'_> {
             if !bare && !number {
                 continue;
             }
-            let has = |test: fn(&Need) -> bool| {
-                clause.parts.iter().any(|p| test(&p.need) && p.cost > 0.3)
-            };
+            let has =
+                |test: fn(&Need) -> bool| clause.parts.iter().any(|p| test(&p.need) && p.weighs());
             let kind = has(|n| matches!(n, Need::Kind(_)));
             let rest = has(|n| matches!(n, Need::When(_) | Need::Who(..) | Need::State(_)));
             if kind && rest {
@@ -478,7 +518,7 @@ impl Finder<'_> {
                         Need::When(_) => true,
                         // "Kenji and Theo's emails" lends the kind to the left.
                         Need::Kind(_) => bare && !kind,
-                        Need::Who(..) | Need::Topic => bare && kind && p.cost > 0.3,
+                        Need::Who(..) | Need::Topic => bare && kind && p.weighs(),
                         Need::State(_) => false,
                     })
                     .cloned()
@@ -517,529 +557,6 @@ impl Finder<'_> {
             }
         }
         by_kind(self.world, files, &Clause::default())
-    }
-
-    /// How well a part fits an item, from 0 to 1.
-    fn explains(&self, part: &Part, i: usize) -> f32 {
-        let item = self.item(i);
-        // A word for a kind, a state or a day can also be part of a name: "brand notes",
-        // "the Kamakura weekend".
-        let named = || 0.9 * self.world.uses(i, &part.echoes);
-        match &part.need {
-            Need::Topic => self.world.uses(i, &part.echoes),
-            Need::Kind(kind) if item.kind() == *kind => 1.0,
-            Need::Kind(_) => named(),
-            Need::State(state) => match self.holds(*state, item) {
-                Some(true) => 1.0,
-                Some(false) => 0.0,
-                None => named(),
-            },
-            Need::When(when) if self.within(when, item) => 1.0,
-            Need::When(_) => named(),
-            Need::Who(who, tie) => {
-                let tied = self.world.tied(i, *who, *tie);
-                match (&item.body, tie) {
-                    // Mail that only mentions someone is not theirs.
-                    (ItemBody::Email(_), Tie::Any) if tied < 1.0 => tied * 0.5,
-                    _ => tied,
-                }
-            }
-        }
-    }
-
-    /// Whether a part fits an item only because its name happens to use the word.
-    fn only_named(&self, part: &Part, i: usize) -> bool {
-        match &part.need {
-            Need::Kind(kind) => *kind != self.item(i).kind(),
-            Need::When(when) => !self.within(when, self.item(i)),
-            Need::State(state) => self.holds(*state, self.item(i)).is_none(),
-            _ => false,
-        }
-    }
-
-    /// `None` when an item of this kind has no such state.
-    fn holds(&self, state: State, item: &Item) -> Option<bool> {
-        Some(match (state, &item.body) {
-            (State::Reply, ItemBody::Email(m)) => m.needs_reply,
-            (State::Unread, ItemBody::Email(m)) => m.unread,
-            (State::Important, ItemBody::Email(m)) => m.importance == Importance::High,
-            (State::Important, ItemBody::Todo(t)) => t.priority == Importance::High,
-            (State::Minor, ItemBody::Email(m)) => m.importance == Importance::Low,
-            (State::Minor, ItemBody::Todo(t)) => t.priority == Importance::Low,
-            (State::Overdue, ItemBody::Todo(t)) => {
-                !t.done && t.due_ms.is_some_and(|ms| self.day.distance(ms) < 0)
-            }
-            (State::Due, ItemBody::Todo(t)) => !t.done && t.due_ms.is_some(),
-            (State::Done, ItemBody::Todo(t)) => t.done,
-            (State::Open, ItemBody::Todo(t)) => !t.done,
-            _ => return None,
-        })
-    }
-
-    pub fn within(&self, when: &When, item: &Item) -> bool {
-        let day = self.day;
-        let at = |ms: i64| day.distance(ms);
-        let minutes = |ms: i64| Some((day.minute(ms), day.minute(ms)));
-        match &item.body {
-            ItemBody::Metric(_) => when.window.is_some(),
-            ItemBody::Email(m) => when.holds(at(m.sent_ms), minutes(m.sent_ms), false),
-            ItemBody::Todo(t) if t.done => when.holds(at(item.updated_ms), None, false),
-            ItemBody::Todo(t) => t
-                .due_ms
-                .is_some_and(|ms| when.holds(at(ms), minutes(ms), !self.past)),
-            ItemBody::Event(e) => {
-                let span = (day.minute(e.start_ms), day.minute(e.end_ms - 1));
-                when.holds(at(e.start_ms), Some(span), !self.past)
-            }
-            _ => when.holds(at(item.updated_ms), minutes(item.updated_ms), false),
-        }
-    }
-
-    /// Finished tasks and past events: there if asked for, out of the way otherwise.
-    fn stale(&self, i: usize) -> bool {
-        match &self.item(i).body {
-            ItemBody::Todo(t) => t.done,
-            ItemBody::Event(e) => e.end_ms <= self.day.now,
-            _ => false,
-        }
-    }
-
-    fn fit(&self, clause: &Clause, i: usize, said: &HashSet<String>) -> Option<Fit> {
-        let mut fit = Fit {
-            item: i,
-            each: vec![],
-            topic: 0.0,
-            edge: 0.0,
-            loose: 0,
-        };
-        let mut unwanted: Option<(f32, f32)> = None;
-        for part in &clause.parts {
-            let sure = self.explains(part, i);
-            if part.not {
-                let (got, all) = unwanted.unwrap_or_default();
-                unwanted = Some((got + sure * part.gain, all + part.gain));
-            } else if part.need != Need::Topic {
-                if sure < FITS {
-                    return None;
-                }
-                if self.only_named(part, i) {
-                    fit.loose += if matches!(part.need, Need::Kind(_)) {
-                        2
-                    } else {
-                        1
-                    };
-                }
-            } else if part.cost > 0.3 {
-                fit.each.push(sure);
-                fit.topic += part.gain * sure;
-            } else {
-                fit.edge += part.gain * sure;
-            }
-        }
-        if unwanted.is_some_and(|(got, all)| got >= FITS * all) {
-            return None;
-        }
-        fit.edge += 0.2 * self.world.named(i, said);
-        if self.item(i).kind() == ItemKind::Email {
-            // A message about the contract is not the contract.
-            fit.edge -= 0.1;
-        }
-        Some(fit)
-    }
-
-    /// The items for one clause, best first, and what is not quite right about them.
-    pub fn pick(&self, clause: &Clause, intent: &Intent) -> Result<(Vec<usize>, Option<Gap>), Gap> {
-        let mut clause = clause.clone();
-        self.lean(&mut clause, intent);
-        self.relax(&mut clause, intent);
-        let topics: Vec<&Part> = clause.topics().collect();
-        let unmatched: Vec<&Part> = topics
-            .iter()
-            .copied()
-            .filter(|p| (0..self.world.items.len()).all(|i| self.explains(p, i) < 0.35))
-            .collect();
-        let missing = || Gap::Unmatched(unmatched.iter().map(|p| p.said.clone()).collect());
-        // "Order me a pizza" is not about orders.
-        if unmatched.iter().any(|p| p.must) || intent.command && !unmatched.is_empty() {
-            return Err(missing());
-        }
-        let weight = |parts: &[&Part]| parts.iter().map(|p| p.cost).sum::<f32>();
-        if !topics.is_empty() && weight(&unmatched) > 0.66 * weight(&topics) {
-            // Someone's mail is still worth showing when its subject is worded differently.
-            if clause.who().is_none() {
-                return Err(missing());
-            }
-            let mut rest = clause.clone();
-            rest.parts
-                .retain(|p| p.need != Need::Topic || p.cost <= 0.3);
-            let (items, _) = self.pick(&rest, intent)?;
-            return Ok((items, Some(missing())));
-        }
-        let subject = !topics.is_empty();
-        let found = self.cluster(&clause, intent);
-        if found.is_empty() {
-            let pinned = subject || clause.who().is_some();
-            if clause.when().is_some() && pinned {
-                let mut any_time = clause.clone();
-                any_time.parts.retain(|p| !matches!(p.need, Need::When(_)));
-                any_time.count = Count::One;
-                any_time.order = Some(Order::Newest);
-                let (items, _) = self.pick(&any_time, intent)?;
-                return Ok((items, Some(Gap::OtherTime)));
-            }
-            return Err(if subject && clause.kinds().next().is_some() {
-                Gap::Unmatched(topics.iter().map(|p| p.said.clone()).collect())
-            } else {
-                Gap::Nothing
-            });
-        }
-        let doubt = !unmatched.is_empty() && weight(&unmatched) >= 0.49 * weight(&topics);
-        Ok((self.settle(&clause, intent, found), doubt.then(missing)))
-    }
-
-    /// Lets go of words that turn out not to be constraints.
-    fn relax(&self, clause: &mut Clause, intent: &Intent) {
-        let all = 0..self.world.items.len();
-        // "Anything planned for the weekend": the time says it all, unless something then
-        // really is called a plan.
-        let framed: Vec<usize> = all
-            .clone()
-            .filter(|&i| {
-                let mut frame = clause
-                    .parts
-                    .iter()
-                    .filter(|p| p.need != Need::Topic && !p.not);
-                frame.all(|p| self.explains(p, i) >= FITS && !self.only_named(p, i))
-            })
-            .collect();
-        // "How many lamps have we sold" is about the number sold, whatever was sold.
-        let amounts = [
-            Asks::HowMany,
-            Asks::HowMuch,
-            Asks::Average,
-            Asks::Total,
-            Asks::Trend,
-            Asks::Goal,
-            Asks::Doing,
-        ];
-        let counting = clause.kinds().next().is_none() && amounts.iter().any(|a| intent.asks(*a));
-        let metrics: Vec<usize> = all
-            .filter(|&i| counting && self.item(i).kind() == ItemKind::Metric)
-            .collect();
-        let explained = |p: &Part, among: &[usize], least: f32| {
-            among
-                .iter()
-                .any(|&i| self.world.uses(i, &p.echoes) >= least)
-        };
-        let counted = |p: &Part| metrics.iter().any(|&i| self.world.counts(i, &p.echoes));
-        let tracked = clause.topics().any(counted);
-        if tracked {
-            clause.parts.push(Part::kind(ItemKind::Metric));
-        }
-        for part in &mut clause.parts {
-            let loose = part.spare && !explained(part, &framed, 0.4);
-            let counted = tracked && !part.must && !explained(part, &metrics, 0.35);
-            if part.need == Need::Topic && (loose || counted) {
-                part.cost = 0.0;
-            }
-        }
-    }
-
-    /// Question words say which kinds are likely, on top of what the verbs said.
-    fn lean(&self, clause: &mut Clause, intent: &Intent) {
-        let mut add = |kind: ItemKind| clause.leans.push((kind, 1.5));
-        for ask in &intent.asks {
-            match ask {
-                Asks::When | Asks::HowLong | Asks::Until | Asks::Where | Asks::Free => {
-                    add(ItemKind::Event);
-                }
-                Asks::HowBig => {
-                    add(ItemKind::Metric);
-                    add(ItemKind::File);
-                }
-                Asks::HowMany
-                | Asks::HowMuch
-                | Asks::Average
-                | Asks::Total
-                | Asks::Goal
-                | Asks::Trend
-                | Asks::Doing => add(ItemKind::Metric),
-                _ => {}
-            }
-        }
-        let extreme = matches!(clause.order, Some(Order::Highest | Order::Lowest));
-        if intent.shape.is_some() || intent.bound.is_some() || extreme {
-            add(ItemKind::Metric);
-        }
-        // "Preorders" means the number before it means anything that mentions them.
-        let head = |i: usize| clause.topics().any(|p| self.world.counts(i, &p.echoes));
-        let named = (0..self.world.items.len()).any(head);
-        if named && !intent.asks(Asks::Who) && !intent.asks(Asks::Where) {
-            clause.leans.push((ItemKind::Metric, 0.9));
-        }
-    }
-
-    /// Everything that explains about as much as the best item does.
-    fn cluster(&self, clause: &Clause, intent: &Intent) -> Vec<Fit> {
-        let said: HashSet<String> = clause
-            .parts
-            .iter()
-            .filter(|p| !p.not)
-            .flat_map(|p| p.echoes.iter().filter(|(_, sure)| *sure > 0.75))
-            .map(|(word, _)| word.clone())
-            .collect();
-        let mut fits: Vec<Fit> = (0..self.world.items.len())
-            .filter_map(|i| self.fit(clause, i, &said))
-            .collect();
-        let most = |fits: &[Fit]| fits.iter().map(|f| f.topic).fold(0.0, f32::max);
-        let subject = clause.topics().next().is_some();
-        // A thing of the named kind comes before a thing merely named like it.
-        let least = fits.iter().map(|f| f.loose).min().unwrap_or(0);
-        let real: Vec<Fit> = fits.iter().filter(|f| f.loose == least).cloned().collect();
-        if real.len() < fits.len() {
-            if subject && most(&real) < 0.8 * most(&fits) {
-                fits.retain(|f| f.loose > least);
-            } else {
-                fits = real;
-            }
-        }
-        // What comes next is not what should have been done already.
-        if clause.order == Some(Order::Soonest) {
-            fits.retain(|f| match &self.item(f.item).body {
-                ItemBody::Todo(t) => t.due_ms.is_some_and(|ms| self.day.distance(ms) >= 0),
-                ItemBody::Event(e) => e.start_ms > self.day.now,
-                _ => true,
-            });
-        }
-        let past = self.past || intent.settled;
-        if !subject {
-            let timed = clause.when().is_some() || clause.states().any(|s| s == State::Done);
-            if !timed {
-                fits.retain(|f| !self.stale(f.item));
-            }
-            return self.leaning(clause, fits, 0.0);
-        }
-        fits.retain(|f| f.topic > 0.0);
-        let lean = |f: &Fit| self.leaned(clause, f.item).min(1.0) * 0.25;
-        let total = |f: &Fit| {
-            let late = if self.stale(f.item) && !past {
-                0.2
-            } else {
-                0.0
-            };
-            f.topic + f.edge + lean(f) - late
-        };
-        let Some(best) = fits
-            .iter()
-            .max_by(|a, b| total(a).total_cmp(&total(b)))
-            .cloned()
-        else {
-            return vec![];
-        };
-        // Every subject the best one covers has to be covered.
-        fits.retain(|f| {
-            let mut each = f.each.iter().zip(&best.each);
-            each.all(|(got, best)| *best < 0.45 || *got >= 0.4 * best)
-        });
-        let named = clause.kinds().next().is_some();
-        // Numbers sit close together, so be strict: "preorders" is not "preorder revenue".
-        let numbers = clause.kinds().any(|k| k == ItemKind::Metric);
-        let share = if named && !numbers { 0.72 } else { 0.85 };
-        let top = most(&fits);
-        fits.retain(|f| f.topic >= share * top);
-        if !past && !fits.iter().all(|f| self.stale(f.item)) {
-            fits.retain(|f| !self.stale(f.item));
-        }
-        if named {
-            return fits;
-        }
-        // Called exactly this.
-        let exact = |f: &Fit| self.world.named(f.item, &said) > 0.99;
-        if fits.iter().any(exact) {
-            fits.retain(exact);
-        }
-        let single = clause.count == Count::One;
-        let kind = self.item(best.item).kind();
-        let mut fits = self.leaning(clause, fits, 0.9 * top);
-        // Asked for closely, the thing itself comes before mail about it.
-        let mail = |f: &Fit| self.item(f.item).kind() == ItemKind::Email;
-        if self.closely(clause) && fits.iter().any(|f| !mail(f) && f.topic >= 0.9 * top) {
-            fits.retain(|f| !mail(f));
-        }
-        if single && fits.iter().any(|f| self.item(f.item).kind() == kind) {
-            fits.retain(|f| self.item(f.item).kind() == kind);
-        }
-        // How something is going shows in what is planned, due and waiting.
-        if (intent.asks(Asks::Doing) || intent.asks(Asks::Goal))
-            && fits
-                .iter()
-                .any(|f| self.item(f.item).kind() == ItemKind::Todo)
-        {
-            fits.retain(|f| {
-                matches!(
-                    self.item(f.item).kind(),
-                    ItemKind::Todo | ItemKind::Event | ItemKind::Email
-                )
-            });
-        }
-        fits
-    }
-
-    /// Whether a clause gives more than one subject, not counting a name as several.
-    fn closely(&self, clause: &Clause) -> bool {
-        let stems: Vec<String> = clause.topics().map(|p| stem(&p.said)).collect();
-        let apart = stems
-            .windows(2)
-            .filter(|w| !self.world.phrase(&[&w[0], &w[1]]));
-        apart.count() > 0
-    }
-
-    fn leaned(&self, clause: &Clause, i: usize) -> f32 {
-        let kind = self.item(i).kind();
-        let of = clause.leans.iter().filter(|(k, _)| *k == kind);
-        of.map(|(_, weight)| *weight).fold(0.0, f32::max)
-    }
-
-    /// Keeps the likeliest kinds, if they hold something good enough.
-    fn leaning(&self, clause: &Clause, fits: Vec<Fit>, enough: f32) -> Vec<Fit> {
-        if clause.kinds().next().is_some() {
-            return fits;
-        }
-        let good = |f: &&Fit| f.topic >= enough;
-        let strongest = fits
-            .iter()
-            .filter(good)
-            .map(|f| self.leaned(clause, f.item))
-            .fold(0.0, f32::max);
-        if strongest == 0.0 {
-            return fits;
-        }
-        let likely = |f: &Fit| self.leaned(clause, f.item) >= strongest;
-        fits.into_iter().filter(likely).collect()
-    }
-
-    /// Puts what was found in order and keeps as many as were asked for.
-    fn settle(&self, clause: &Clause, intent: &Intent, mut fits: Vec<Fit>) -> Vec<usize> {
-        let subject = clause.topics().next().is_some();
-        // A question with one answer: who, where, when, how long.
-        let factual = [
-            Asks::Who,
-            Asks::Where,
-            Asks::When,
-            Asks::Until,
-            Asks::HowLong,
-            Asks::HowBig,
-        ];
-        let single = clause.count == Count::One
-            || clause.count == Count::Unsaid
-                && subject
-                && factual.into_iter().any(|a| intent.asks(a));
-        let total = |f: &Fit| f.topic + f.edge;
-        // When only one can win, a better match beats a more pressing one.
-        fits.sort_by(|a, b| {
-            if subject && single && (total(a) - total(b)).abs() > 0.12 {
-                return total(b).total_cmp(&total(a));
-            }
-            let key = |f: &Fit| self.order(clause.order, f.item);
-            key(a).cmp(&key(b))
-        });
-        let mut ranked: Vec<&Fit> = fits.iter().collect();
-        ranked.sort_by(|a, b| total(b).total_cmp(&total(a)));
-        let mut kinds: Vec<ItemKind> = vec![];
-        for fit in ranked {
-            let kind = self.item(fit.item).kind();
-            if !kinds.contains(&kind) {
-                kinds.push(kind);
-            }
-        }
-        let mut items: Vec<usize> = fits.iter().map(|f| f.item).collect();
-        items.sort_by_key(|&i| kinds.iter().position(|k| *k == self.item(i).kind()));
-        if let Some(n) = clause.nth {
-            return items.get(n).map(|&i| vec![i]).unwrap_or_default();
-        }
-        let narrow = subject || clause.who().is_some() || clause.order.is_some();
-        match clause.count {
-            Count::Exactly(n) => items.truncate(n),
-            _ if single && narrow => items.truncate(1),
-            Count::Many if clause.order == Some(Order::Newest) => self.lately(&mut items),
-            _ if subject => self.whole_album(&mut items),
-            _ => {}
-        }
-        items
-    }
-
-    /// "Latest photos" are the last batch. "Latest emails" are a handful.
-    fn lately(&self, items: &mut Vec<usize>) {
-        let Some(&first) = items.first() else { return };
-        match &self.item(first).body {
-            ItemBody::Media(newest) => items.retain(
-                |&i| matches!(&self.item(i).body, ItemBody::Media(m) if m.album == newest.album),
-            ),
-            _ => items.truncate(5),
-        }
-    }
-
-    /// When most of an album fits, the album is what was meant.
-    fn whole_album(&self, items: &mut Vec<usize>) {
-        let album = |i: usize| match &self.item(i).body {
-            ItemBody::Media(m) => m.album.as_deref(),
-            _ => None,
-        };
-        let Some(name) = items.first().and_then(|&i| album(i)) else {
-            return;
-        };
-        if items.iter().any(|&i| album(i) != Some(name)) {
-            return;
-        }
-        let mut all: Vec<usize> = (0..self.world.items.len())
-            .filter(|&i| album(i) == Some(name))
-            .collect();
-        if 2 * items.len() >= all.len() {
-            all.sort_by_key(|&i| self.order(None, i));
-            *items = all;
-        }
-    }
-
-    /// Smaller comes first.
-    pub fn order(&self, order: Option<Order>, i: usize) -> (i64, i64, i64) {
-        let item = self.item(i);
-        let at = match &item.body {
-            ItemBody::Email(m) => m.sent_ms,
-            ItemBody::Todo(t) => t.due_ms.unwrap_or(i64::MAX / 4),
-            ItemBody::Event(e) => e.start_ms,
-            _ => item.updated_ms,
-        };
-        match (order, &item.body) {
-            (Some(Order::Newest), _) => return (-at, 0, 0),
-            (Some(Order::Oldest | Order::First), _) => return (at, 0, 0),
-            (Some(Order::Biggest), ItemBody::File(f)) => return (-(f.size_bytes as i64), 0, 0),
-            (Some(Order::Smallest), ItemBody::File(f)) => return (f.size_bytes as i64, 0, 0),
-            _ => {}
-        }
-        match &item.body {
-            ItemBody::Email(m) => {
-                let rank = 2 * i64::from(m.importance == Importance::High)
-                    + 4 * i64::from(m.needs_reply)
-                    + i64::from(m.importance != Importance::Low);
-                (-rank, -at, 0)
-            }
-            ItemBody::Todo(t) => (i64::from(t.done), at, -(t.priority as i64)),
-            ItemBody::Event(_) => (i64::from(self.stale(i)), at, 0),
-            // An album stays together, in the order it was taken.
-            ItemBody::Media(m) => {
-                let others = self
-                    .world
-                    .items
-                    .iter()
-                    .filter_map(|other| match &other.body {
-                        ItemBody::Media(o) if o.album == m.album => Some(other.updated_ms),
-                        _ => None,
-                    });
-                (-others.max().unwrap_or(at), at, 0)
-            }
-            ItemBody::Metric(_) => (i as i64, 0, 0),
-            _ => (-at, 0, 0),
-        }
     }
 
     /// What matters over these days: people waiting, things due, places to be.
@@ -1083,5 +600,19 @@ impl Finder<'_> {
             },
             gap: None,
         }
+    }
+}
+
+impl Clause {
+    /// The same clause with the kinds it names taken as part of a description.
+    fn described(&self) -> Self {
+        let mut clause = self.clone();
+        for part in &mut clause.parts {
+            if matches!(part.need, Need::Kind(_)) && !part.said.is_empty() {
+                part.need = Need::Topic;
+            }
+        }
+        clause.parts.retain(|p| !matches!(p.need, Need::Kind(_)));
+        clause
     }
 }

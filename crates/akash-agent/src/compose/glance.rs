@@ -9,9 +9,9 @@ use std::sync::Arc;
 use akash_proto::{Glance, Hit};
 
 use crate::{
-    gather::{Recent, Scope, Selection, world::World},
+    gather::{Answer, Recent, world::World},
     intent::{
-        Day,
+        Day, Scope,
         lexicon::{Sense, lexicon},
     },
 };
@@ -38,7 +38,7 @@ fn useful(sense: &Sense) -> f32 {
     }
 }
 
-impl Selection {
+impl Answer {
     pub fn glance(
         world: &Arc<World>,
         query: &str,
@@ -77,7 +77,7 @@ impl Selection {
         let mut hits = vec![];
         let most = self.groups.iter().map(|g| g.items.len()).max().unwrap_or(0);
         let mixed = matches!(
-            self.scope,
+            self.intent.scope,
             Scope::Briefing | Scope::Missed | Scope::Overview
         );
         if !mixed {
@@ -98,9 +98,9 @@ impl Selection {
 }
 
 /// What a request in progress is about, or `None` when it is too early to say.
-fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> Option<Selection> {
-    let read = |request: &str| Selection::read(world, request, day, recent);
-    let fits = |found: &Selection| !found.hits.is_empty() && found.gap.is_none();
+fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> Option<Answer> {
+    let read = |request: &str| Answer::read(world, request, day, recent);
+    let fits = |found: &Answer| !found.hits.is_empty() && found.gap.is_none();
     let query = query.trim_start();
     let typing = query.ends_with(|c: char| c.is_alphanumeric());
     if !typing {
@@ -153,7 +153,7 @@ fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> 
 }
 
 /// Whether there is an answer, or at least a reason for not having one.
-fn says_something(found: &Selection) -> bool {
+fn says_something(found: &Answer) -> bool {
     !found.hits.is_empty()
         || found
             .intent

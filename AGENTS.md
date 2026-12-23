@@ -13,6 +13,7 @@ Read `docs/ARCHITECTURE.md` first, then `crates/akash-proto`: it is the contract
 | System | `crates/akashd`, `Dockerfile`, `akash`, `akash.ps1` |
 | Machine | `vm/` |
 | Design | `crates/akash-surface`, and the rest of `design/` |
+| Figures | `crates/akash-figures`: readings, scales and shapes for metric, chart and agenda cards. No styling |
 | Quality | `e2e/`, `docs/METRICS.md` |
 | Safety | Reviews everything, owns nothing. Findings go to the lead |
 | Lead | `crates/akash-proto`, root `Cargo.toml`, `README.md`, `docs/ARCHITECTURE.md`, merges to `main` |
@@ -29,11 +30,14 @@ cargo run -p akashd                                      # http://127.0.0.1:7777
 cd crates\akash-surface; trunk build --release
 ```
 
-Eleven agents share 24 threads and 32 GB of memory, so also set
-`CARGO_BUILD_JOBS=6`.
+Many agents share 24 threads and 32 GB of memory, so also set
+`CARGO_BUILD_JOBS=4`.
 
 Use your own port (`AKASH_ADDR`) and data folder (`AKASH_DATA`, `AKASH_KEYS`), so
 two agents never share a store. Stop processes by PID, never by name.
+Closing the shell that started `akashd` can leave it running on Windows. Before you trust a
+restart or a measurement, check that the process on your port is new:
+`Get-NetTCPConnection -LocalPort <port> -State Listen`.
 
 ## Rules
 - Rust for everything that ships. Test and capture scripts under `e2e/` may use Node.
@@ -44,6 +48,7 @@ two agents never share a store. Stop processes by PID, never by name.
 - Say what you observed. If something was not run, say it was not run.
 - `cargo fmt`, `cargo clippy -- -D warnings` and `cargo test` pass before a commit.
 - Small commits that each work. Commit on your own branch; the lead merges.
+- Do not leave work in `git stash`. All checkouts share it. Commit before you merge `main`.
 
 ## Sample world format
 Files in `crates/akash-fs/seed/world/`, one per kind: `emails.json`, `metrics.json`,

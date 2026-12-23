@@ -1,0 +1,213 @@
+#!/bin/sh
+# Builds AkashOS from the source next to this file, starts it and opens its window.
+# The Windows twin is akash.ps1: keep their words and steps the same.
+set -u
+
+usage() {
+  cat <<'END'
+./akash         build AkashOS, start it and open its window
+./akash stop    stop it, keeping everything you pinned
+
+AKASH_PORT=8080 uses that port. AKASH_NO_WINDOW=1 starts without opening a window.
+END
+}
+
+give_up() {
+  echo >&2
+  cat >&2
+  exit 1
+}
+
+needs_docker() {
+  if ! command -v docker >/dev/null 2>&1; then
+    case $(uname) in
+      Darwin) page=https://www.docker.com/products/docker-desktop/ ;;
+      *) page=https://docs.docker.com/engine/install/ ;;
+    esac
+    give_up <<END
+AkashOS needs Docker, a free program that keeps it apart from the rest of your
+computer. Docker isn't installed yet.
+
+  1. Get it from $page
+  2. Install it and start it.
+  3. Run this again.
+END
+  fi
+
+  if ! problem=$(docker version --format '{{.Server.Version}}' 2>&1 >/dev/null); then
+    case $problem in
+      *"permission denied"*) give_up <<'END' ;;
+Docker is running, but your account isn't allowed to use it yet.
+This page shows how to change that:
+https://docs.docker.com/engine/install/linux-postinstall/
+
+Then sign out of your computer, sign back in and run this again.
+END
+    esac
+    case $(uname) in
+      Darwin) how="Open Docker Desktop and wait until it says it is running." ;;
+      *) how="Open Docker Desktop, or start the service: sudo systemctl start docker" ;;
+    esac
+    give_up <<END
+Docker is installed, but it isn't running.
+$how
+Then run this again.
+END
+  fi
+
+  if ! docker buildx version >/dev/null 2>&1; then
+    give_up <<'END'
+Docker is missing the part that builds programs, called buildx.
+On Ubuntu and Debian this adds it: sudo apt install docker-buildx
+For other systems, see https://docs.docker.com/go/buildx/
+
+Then run this again.
+END
+  fi
+}
+
+image() {
+  docker image inspect --format '{{.Id}}' akashos 2>/dev/null
+}
+
+build() {
+  before=$(image)
+  echo "Building AkashOS from source. The first time takes several minutes."
+  if docker build --provenance=false --tag akashos .; then
+    return
+  fi
+  [ -n "$before" ] || give_up <<'END'
+AkashOS couldn't be built. The lines above say why.
+If your internet connection dropped, run this again. It carries on where it stopped.
+END
+  echo
+  echo "This version couldn't be built, so here is the last one that worked."
+}
+
+# Succeeds if this very version is already running where it was asked to be.
+already_running() {
+  state=$(docker container inspect --format '{{.State.Running}} {{.Image}}' akashos 2>/dev/null)
+  [ "$state" = "true $(image)" ] || return 1
+  at=$(docker port akashos 7777/tcp 2>/dev/null)
+  at=${at##*:}
+  [ -n "$at" ] && [ "${AKASH_PORT:-$at}" = "$at" ] || return 1
+  port=$at
+}
+
+remove_container() {
+  # Asks nicely first, so the last change is safely on disk.
+  docker stop akashos >/dev/null 2>&1
+  docker rm --force akashos >/dev/null 2>&1
+}
+
+start() {
+  remove_container
+  for port in ${AKASH_PORT:-7777 7778 7779 7780 7781 7782 7783 7784 7785 7786}; do
+    problem=$(docker run --detach --name akashos --pull never \
+      --publish "127.0.0.1:$port:7777" \
+      --volume akashos-data:/data --volume akashos-keys:/keys \
+      --read-only --cap-drop ALL --security-opt no-new-privileges \
+      akashos 2>&1 >/dev/null) && return
+    docker rm --force akashos >/dev/null 2>&1
+    case $problem in
+      *"already allocated"* | *"already in use"* | *"orts are not available"*) ;;
+      *) give_up <<END ;;
+Docker couldn't start AkashOS. It said:
+$problem
+END
+    esac
+  done
+  give_up <<END
+Another program is using port ${AKASH_PORT:-7777}, so AkashOS can't.
+Close that program, or choose another port: AKASH_PORT=8080 ./akash
+END
+}
+
+answers() {
+  if command -v curl >/dev/null 2>&1; then
+    curl --silent --fail --noproxy '*' --max-time 2 --output /dev/null "$url/api/health"
+  else
+    wget -q -T 2 -O /dev/null "$url/api/health" 2>/dev/null
+  fi
+}
+
+wait_until_ready() {
+  tries=0
+  until answers; do
+    tries=$((tries + 1))
+    running=$(docker container inspect --format '{{.State.Running}}' akashos 2>/dev/null)
+    if [ "$running" != true ] || [ "$tries" -ge 60 ]; then
+      give_up <<END
+AkashOS started but isn't answering. This is the last thing it said:
+$(docker logs --tail 5 akashos 2>&1)
+END
+    fi
+    sleep 0.5
+  done
+}
+
+# A window without tabs or an address bar. Chrome and its relatives can do that. It gets
+# a profile of its own, so browser extensions can't read along. The other settings keep
+# it that way: Edge would sign in by itself and bring them back, and all of them would
+# download things that this window never uses.
+as_window() {
+  "$@" --app="$url" --start-maximized --user-data-dir="$profile" \
+    --no-first-run --no-default-browser-check \
+    --disable-extensions --disable-sync --disable-background-networking \
+    --disable-component-update --disable-features=msImplicitSignin,OptimizationHints
+}
+
+open_window() {
+  case $(uname) in
+    Darwin)
+      profile="$HOME/Library/Application Support/AkashOS/Window"
+      for app in "Google Chrome" "Microsoft Edge" "Brave Browser" Chromium; do
+        [ -d "/Applications/$app.app" ] || [ -d "$HOME/Applications/$app.app" ] || continue
+        as_window open -na "$app" --args
+        return
+      done
+      open "$url"
+      ;;
+    *)
+      [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return
+      for app in google-chrome google-chrome-stable chromium chromium-browser \
+        microsoft-edge microsoft-edge-stable brave-browser; do
+        at=$(command -v "$app" 2>/dev/null) || continue
+        profile="${XDG_DATA_HOME:-$HOME/.local/share}/akashos/window"
+        # A browser installed as a snap may only write to a folder of its own.
+        case $at in /snap/*) profile="$HOME/snap/$app/common/akashos" ;; esac
+        as_window nohup "$app" >/dev/null 2>&1 &
+        return
+      done
+      command -v xdg-open >/dev/null 2>&1 && xdg-open "$url" >/dev/null 2>&1
+      ;;
+  esac
+}
+
+cd "$(dirname "$0")" || exit 1
+case ${1:-start} in
+  start)
+    needs_docker
+    build
+    already_running || start
+    url="http://127.0.0.1:$port"
+    wait_until_ready
+    [ -z "$before" ] || [ "$before" = "$(image)" ] || docker image rm "$before" >/dev/null 2>&1
+    echo
+    if [ -n "${AKASH_NO_WINDOW:-}" ] || ! open_window; then
+      echo "AkashOS is ready. Open $url in a browser on this computer."
+    else
+      echo "AkashOS is open. You can also find it at $url"
+    fi
+    echo "It keeps what you pinned when you close its window."
+    echo "To stop it: ./akash stop"
+    ;;
+  stop)
+    needs_docker
+    remove_container
+    echo "AkashOS has stopped. Everything you pinned is kept for next time."
+    ;;
+  *)
+    usage
+    ;;
+esac

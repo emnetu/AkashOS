@@ -3,8 +3,22 @@
 //! There are no paths and no folders. Things are found by what they mean, who
 //! they involve, how recent they are and what they are connected to.
 
+mod describe;
+mod index;
+mod meaning;
+mod media;
+mod sample;
+mod store;
+mod vocabulary;
+mod words;
+
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
 use akash_kernel::SharedKernel;
 use akash_proto::{Hit, Item, ItemId, ItemKind};
+use index::Index;
+use sample::Today;
+use store::Store;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FsError {
@@ -20,11 +34,16 @@ pub type Result<T> = std::result::Result<T, FsError>;
 
 #[derive(Debug, Clone, Default)]
 pub struct Query {
-    /// Natural language. Empty means "everything that passes the filters".
+    /// Natural language. Blank, or without a telling word as in "show me everything",
+    /// means all that passes the filters, what is closest to now first.
     pub text: String,
     /// Empty means any kind.
     pub kinds: Vec<ItemKind>,
+    /// Leaves out what only mattered before this moment. An email matters when it was
+    /// sent, an event while it lasts, an open todo when it is due, media when it was
+    /// made, a metric over all its points, and anything else when it last changed.
     pub since_ms: Option<i64>,
+    /// Leaves out what only matters from this moment on.
     pub until_ms: Option<i64>,
     /// 0 means the default of 12.
     pub limit: usize,
@@ -35,64 +54,184 @@ pub struct Blob {
     pub bytes: Vec<u8>,
 }
 
+/// Safe to share between threads. Reading never waits for a change to reach the disk.
 pub struct AkashFs {
-    _kernel: SharedKernel,
+    kernel: SharedKernel,
+    store: Store,
+    index: RwLock<Index>,
+    /// Held for a whole change, so memory follows the disk in the same order.
+    changing: Mutex<()>,
 }
 
 impl AkashFs {
-    /// Opens the store and builds the in-memory indexes.
+    /// Opens the store and builds the in-memory indexes. Only one `AkashFs` can hold
+    /// the store at a time.
     pub fn open(kernel: SharedKernel) -> Result<Self> {
-        Ok(Self { _kernel: kernel })
+        let store = Store::open(kernel.volume("akash")?)?;
+        let mut items = Vec::new();
+        store.for_each_item(|id, bytes| match serde_json::from_slice::<Item>(bytes) {
+            Ok(item) => items.push(item),
+            // One unreadable item must not keep the person from everything else.
+            Err(error) => tracing::error!(id, %error, "left out an item that cannot be read"),
+        })?;
+        Ok(Self {
+            kernel,
+            store,
+            index: RwLock::new(Index::new(items)?),
+            changing: Mutex::default(),
+        })
     }
 
     /// Plants the bundled sample world in an empty store, around the person's local
     /// day. On a later day, moves untouched sample items forward by whole days so
     /// "today" in the sample world is always today. Returns whether anything changed.
-    pub fn prepare_sample_world(&self, _utc_offset_min: i32) -> Result<bool> {
-        Ok(false)
+    ///
+    /// The world is written again for the day and only what differs is stored, so
+    /// weekdays in the text keep up too, and so does a new version of AkashOS that
+    /// ships other pictures or words. Whatever the person changed or removed is theirs
+    /// and stays as they left it.
+    pub fn prepare_sample_world(&self, utc_offset_min: i32) -> Result<bool> {
+        let _changing = self.change();
+        let planted = self.store.samples()?;
+        let (changed, retired) = {
+            let known = self.read();
+            if planted.is_empty() && !known.is_empty() {
+                return Ok(false);
+            }
+            let world = sample::world(&Today::new(self.kernel.now_ms(), utc_offset_min));
+            let retired: Vec<ItemId> = planted
+                .iter()
+                .filter(|(id, theirs)| !**theirs && !world.iter().any(|item| item.id == **id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            let is_ours = |id: &ItemId| match planted.get(id) {
+                Some(theirs) => !theirs,
+                None => known.get(id).is_none(),
+            };
+            let changed: Vec<Item> = world
+                .into_iter()
+                .filter(|item| is_ours(&item.id) && known.get(&item.id) != Some(item))
+                .collect();
+            (changed, retired)
+        };
+        if changed.is_empty() && retired.is_empty() {
+            return Ok(false);
+        }
+        self.store.write(|change| {
+            changed
+                .iter()
+                .try_for_each(|item| change.plant_sample(item))?;
+            retired.iter().try_for_each(|id| change.uproot_sample(id))
+        })?;
+        let mut index = self.write();
+        index.insert(changed);
+        for id in &retired {
+            index.remove(id);
+        }
+        Ok(true)
     }
 
-    pub fn get(&self, _id: &ItemId) -> Result<Option<Item>> {
-        Ok(None)
+    pub fn get(&self, id: &ItemId) -> Result<Option<Item>> {
+        Ok(self.read().get(id).cloned())
     }
 
-    pub fn put(&self, _item: Item) -> Result<()> {
+    /// Saves an item, replacing any with the same id. Once this returns, the item
+    /// survives a power cut.
+    pub fn put(&self, item: Item) -> Result<()> {
+        self.put_all(vec![item])
+    }
+
+    /// Saves several items as one change: all of them, or none.
+    pub fn put_all(&self, items: Vec<Item>) -> Result<()> {
+        let _changing = self.change();
+        let items: Vec<Item> = {
+            let known = self.read();
+            let is_new = |item: &Item| known.get(&item.id) != Some(item);
+            items.into_iter().filter(is_new).collect()
+        };
+        if items.is_empty() {
+            return Ok(());
+        }
+        self.store.write(|change| {
+            for item in &items {
+                change.put_item(item)?;
+                change.claim_sample(&item.id)?;
+            }
+            Ok(())
+        })?;
+        self.write().insert(items);
         Ok(())
     }
 
-    pub fn remove(&self, _id: &ItemId) -> Result<bool> {
-        Ok(false)
+    /// Returns whether there was such an item.
+    pub fn remove(&self, id: &ItemId) -> Result<bool> {
+        let _changing = self.change();
+        if self.read().get(id).is_none() {
+            return Ok(false);
+        }
+        self.store.write(|change| {
+            change.remove_item(id)?;
+            change.claim_sample(id)
+        })?;
+        self.write().remove(id);
+        Ok(true)
     }
 
-    /// Meaning, words, near-misses and recency, blended into one ranking.
-    pub fn find(&self, _query: &Query) -> Result<Vec<Hit>> {
-        Ok(Vec::new())
+    /// Meaning, words, near-misses, people, links and recency, blended into one ranking,
+    /// best first. Finding nothing is an answer too.
+    ///
+    /// A score near 1 says every word of the request. Around 0.5, about half of it is
+    /// there, or all of it in other words. Nothing under 0.3 is returned. Each hit says
+    /// why it was found, except when the request has no telling word.
+    pub fn find(&self, query: &Query) -> Result<Vec<Hit>> {
+        Ok(self.read().find(query, self.kernel.now_ms()))
     }
 
-    /// Explicit links first, then close neighbours in meaning.
-    pub fn related(&self, _id: &ItemId, _limit: usize) -> Result<Vec<Hit>> {
-        Ok(Vec::new())
+    /// What belongs with an item: its links in both directions, then the rest of its
+    /// conversation, album, project and people, then what is much like it. A limit of 0
+    /// means 12. Nothing is related to an unknown id.
+    pub fn related(&self, id: &ItemId, limit: usize) -> Result<Vec<Hit>> {
+        Ok(self.read().related(id, limit, self.kernel.now_ms()))
     }
 
-    pub fn blob(&self, _name: &str) -> Result<Option<Blob>> {
-        Ok(None)
+    /// The bytes behind [`akash_proto::Media::blob`], by that name.
+    pub fn blob(&self, name: &str) -> Result<Option<Blob>> {
+        Ok(media::picture(name).map(|picture| Blob {
+            mime: media::MIME.into(),
+            bytes: picture.bytes.into(),
+        }))
     }
 
     /// Small private records for the services: settings, canvas, sealed keys.
     /// Not indexed and never returned by `find`.
-    pub fn record(&self, _space: &str, _key: &str) -> Result<Option<Vec<u8>>> {
-        Ok(None)
+    pub fn record(&self, space: &str, key: &str) -> Result<Option<Vec<u8>>> {
+        self.store.record(space, key)
     }
 
-    pub fn records(&self, _space: &str) -> Result<Vec<(String, Vec<u8>)>> {
-        Ok(Vec::new())
+    /// Every record in a space, ordered by key.
+    pub fn records(&self, space: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        self.store.records(space)
     }
 
-    pub fn set_record(&self, _space: &str, _key: &str, _value: &[u8]) -> Result<()> {
-        Ok(())
+    pub fn set_record(&self, space: &str, key: &str, value: &[u8]) -> Result<()> {
+        self.store
+            .write(|change| change.set_record(space, key, value))
     }
 
-    pub fn remove_record(&self, _space: &str, _key: &str) -> Result<bool> {
-        Ok(false)
+    /// Returns whether there was such a record.
+    pub fn remove_record(&self, space: &str, key: &str) -> Result<bool> {
+        self.store.write(|change| change.remove_record(space, key))
+    }
+
+    fn change(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn read(&self) -> RwLockReadGuard<'_, Index> {
+        self.index.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, Index> {
+        self.index.write().unwrap_or_else(PoisonError::into_inner)
     }
 }

@@ -4,16 +4,24 @@ description = "The AkashOS service: one process that serves the surface and answ
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+
 [dependencies]
 akash-agent.workspace = true
+akash-cards.workspace = true
 akash-fs.workspace = true
 akash-kernel.workspace = true
 akash-proto.workspace = true
 anyhow.workspace = true
 axum.workspace = true
+base64.workspace = true
+futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
-tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
+tower = { version = "0.5", features = ["util"] }

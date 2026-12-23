@@ -8,7 +8,7 @@ use std::{
 
 use akash_proto::ItemKind::{self, *};
 
-use super::words::{Word, stem};
+use super::words::{Gap, Word, stem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Sense {
@@ -154,8 +154,12 @@ const WORDS: &[(Sense, &str)] = &[
         "buy pay renew book promise finish",
     ),
     (Sense::Ought, "need_to have_to got_to should must ought supposed_to remember_to"),
-    (Sense::Leans(File), "edit version attach attachment sign"),
-    (Sense::Leans(Note), "idea thought jot scribble speech list"),
+    (
+        Sense::Leans(File),
+        "how_do_i how_to how_do_you edit version attach attachment sign contract agreement budget floor_plan floorplan kit
+         manual brochure certificate instruction guideline",
+    ),
+    (Sense::Leans(Note), "idea thought jot scribble speech list how_do_i how_to how_do_you"),
     (Sense::Leans(Media), "landscape camera"),
     (Sense::Leans(Metric), "rate percentage percent average total"),
     (
@@ -219,7 +223,7 @@ const WORDS: &[(Sense, &str)] = &[
     (Sense::Asks(Asks::Attached), "attached attachment enclosed"),
     (
         Sense::Asks(Asks::Goal),
-        "goal target on_track enough quota on_course how_far_from",
+        "goal target on_track enough quota on_course how_far_from how_close how_ready how_far_along",
     ),
     (
         Sense::Asks(Asks::Average),
@@ -323,8 +327,7 @@ const WORDS: &[(Sense, &str)] = &[
          say write ask tell send hear mention want contact forward touch promise happen edit
          matter thought work start stop finish away look_like coming_in
          good nice great big small little long short whole
-         who's let's gonna wanna gotta cannot
-         on_the_calendar in_my_calendar in_the_calendar",
+         who's let's gonna wanna gotta cannot",
     ),
 ];
 
@@ -344,6 +347,30 @@ const SHORT: &[(&str, &str)] = &[
     ("eod", "end of day"),
     ("eow", "end of week"),
     ("vid", "video"),
+];
+
+/// Verbs that mean something else together, and a plain word for it.
+const TOGETHER: &[(&str, &str)] = &[
+    ("look after", "care"),
+    ("set aside", "reserve"),
+    ("put aside", "reserve"),
+    ("put by", "reserve"),
+    ("keep me up", "worry"),
+    ("keep me awake", "worry"),
+    ("take off", "flight"),
+    ("hold up", "delay"),
+    ("put off", "delay"),
+    ("go live", "launch"),
+    ("go on sale", "launch"),
+    ("hand back", "return"),
+    ("give back", "return"),
+    ("bring back", "return"),
+    ("get back from", "return"),
+    ("back from", "return"),
+    ("come back", "return"),
+    ("be back", "return"),
+    ("fly back", "return"),
+    ("wake up", "sleep"),
 ];
 
 /// Days are read elsewhere, but have to be known here so slips in them can be undone.
@@ -415,6 +442,8 @@ const ALIKE: &str = "
     brand identity style logo
     care maintenance clean instruction
     interview question
+    worry worried anxious afraid stress nervous
+    return back home
     dad father papa
     mum mother mom
     call phone ring talk chat conversation
@@ -464,6 +493,8 @@ pub(crate) struct Lexicon {
     /// Keyed by the word as written, or words joined by a space.
     exact: HashMap<String, Vec<Sense>>,
     stems: HashMap<String, Vec<Sense>>,
+    /// Every word used in a row that joins several.
+    joined: HashSet<String>,
     alike: HashMap<String, Vec<String>>,
     /// Ordinary English, so a word that is spelled right is left alone.
     english: HashSet<&'static str>,
@@ -477,9 +508,13 @@ pub(crate) fn lexicon() -> &'static Lexicon {
     LEXICON.get_or_init(|| {
         let mut exact: HashMap<String, Vec<Sense>> = HashMap::new();
         let mut stems: HashMap<String, Vec<Sense>> = HashMap::new();
+        let mut joined = HashSet::new();
         for (sense, words) in WORDS {
             for word in words.split_whitespace() {
                 let parts: Vec<_> = word.split('_').collect();
+                if parts.len() > 1 {
+                    joined.extend(parts.iter().map(|p| (*p).to_owned()));
+                }
                 let add = |map: &mut HashMap<String, Vec<Sense>>, key: String| {
                     let senses = map.entry(key).or_default();
                     if !senses.contains(sense) {
@@ -521,6 +556,7 @@ pub(crate) fn lexicon() -> &'static Lexicon {
         Lexicon {
             exact,
             stems,
+            joined,
             alike,
             english: include_str!("english.txt").split_whitespace().collect(),
         }
@@ -555,12 +591,26 @@ impl Lexicon {
             .map(|(_, long)| *long)
     }
 
+    /// One plain word for the words at the start of `words`, and how many it stands for.
+    pub fn plain(&self, words: &[Word]) -> Option<(usize, &'static str)> {
+        TOGETHER.iter().find_map(|(said, plain)| {
+            let n = said.split(' ').count();
+            let run = words.get(..n)?;
+            let same = said.split(' ').zip(run).enumerate().all(|(i, (s, word))| {
+                (i == 0 || word.gap == Gap::Space) && (word.text == s || word.stem == s)
+            });
+            same.then_some((n, *plain))
+        })
+    }
+
     pub fn alike(&self, stem: &str) -> &[String] {
         self.alike.get(stem).map_or(&[], Vec::as_slice)
     }
 
     pub fn knows(&self, word: &str) -> bool {
-        self.exact.contains_key(word) || self.stems.contains_key(&stem(word))
+        self.exact.contains_key(word)
+            || self.stems.contains_key(&stem(word))
+            || self.joined.contains(word)
     }
 
     pub fn english(&self, word: &str) -> bool {

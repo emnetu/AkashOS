@@ -14,6 +14,7 @@ fn plan() -> ViewPlan {
             note: None,
             items: vec!["note-one".into()],
             window_days: None,
+            window_ended_days_ago: None,
             drill: Some(DrillTarget::Item {
                 id: "note-one".into(),
             }),
@@ -68,10 +69,18 @@ fn rejects_non_text_copy_and_invalid_windows() {
         p.cards[0].window_days = Some(days);
         assert!(check_plan(&p).is_err());
     }
+    let at = "cards[0].window_ended_days_ago";
+    p.cards[0].window_days = Some(1);
+    p.cards[0].window_ended_days_ago = Some(1);
+    assert!(check_plan(&p).is_ok());
+    p.cards[0].window_ended_days_ago = Some(u16::MAX);
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, at);
+    p.cards[0].window_days = None;
+    p.cards[0].window_ended_days_ago = Some(1);
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, at);
 }
 
-#[test]
-fn checks_finished_view_independently_of_plan() {
+fn note_view() -> ViewSpec {
     let item = Item {
         id: "note-one".into(),
         title: "The woods".into(),
@@ -84,7 +93,7 @@ fn checks_finished_view_independently_of_plan() {
             text: "Pine\n\n- Oak".into(),
         }),
     };
-    let mut view = ViewSpec {
+    ViewSpec {
         version: VIEW_VERSION,
         id: "view-1".into(),
         request: "Find my notes".into(),
@@ -100,12 +109,33 @@ fn checks_finished_view_independently_of_plan() {
             note: None,
             items: vec![item],
             window_days: None,
+            window_ended_days_ago: None,
             drill: None,
         }],
         followups: vec![],
         provenance: Provenance::Local,
         created_ms: 0,
-    };
+    }
+}
+
+#[test]
+fn literal_angle_brackets_belong_to_source_titles_only() {
+    let mut view = note_view();
+    for title in ["Proofs <final>", "A > B"] {
+        view.cards[0].items[0].title = title.into();
+        assert!(check_view(&view).is_ok());
+        view.cards[0].title = Some(title.into());
+        assert_eq!(check_view(&view).unwrap_err()[0].at, "cards[0].title");
+        view.cards[0].title = None;
+        let mut p = plan();
+        p.title = title.into();
+        assert_eq!(check_plan(&p).unwrap_err()[0].at, "title");
+    }
+}
+
+#[test]
+fn checks_finished_view_independently_of_plan() {
+    let mut view = note_view();
     assert!(check_view(&view).is_ok());
     view.cards[0].kind = CardKind::File;
     view.cards[0].variant = "preview".into();
@@ -117,4 +147,31 @@ fn checks_finished_view_independently_of_plan() {
     view.cards.pop();
     view.cards[0].note = Some("file:///unrelated".into());
     assert_eq!(check_view(&view).unwrap_err()[0].at, "cards[0].note");
+}
+
+#[test]
+fn real_titles_in_any_script_are_fine_and_disguised_ones_are_not() {
+    let titled = |title: &str| {
+        akash_cards::valid_item(&Item {
+            id: "note-one".into(),
+            title: title.into(),
+            created_ms: 0,
+            updated_ms: 0,
+            tags: vec![],
+            links: vec![],
+            sample: false,
+            body: ItemBody::Note(Note { text: "Hi".into() }),
+        })
+    };
+    for title in [
+        "Dinner \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "\u{200f}\u{0634}\u{0643}\u{0631}\u{0627}",
+        "\u{0645}\u{06cc}\u{200c}\u{062e}\u{0648}\u{0627}\u{0647}\u{0645}",
+        "Proofs\t<final>",
+    ] {
+        assert!(titled(title), "{title:?}");
+    }
+    for title in ["", "two\nlines", "invoice\u{202e}fdp.exe"] {
+        assert!(!titled(title), "{title:?}");
+    }
 }
