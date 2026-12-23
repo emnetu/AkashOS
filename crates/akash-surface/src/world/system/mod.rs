@@ -3,12 +3,14 @@
 //! The settings are sentences. What someone asks for ([asked]) and what they choose on the
 //! page ([settings]) are changed and saved in one place ([saving]).
 
+mod ahead;
 mod asked;
 mod back;
 mod bin;
 mod changes;
 pub(super) mod connect;
 mod deletion;
+mod earlier;
 mod effect;
 mod list;
 mod missing;
@@ -84,6 +86,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         }
         Deed::Delete { id } => Saving::of(world).delete(id),
         Deed::BringBack { id } => Saving::of(world).undo(Which::Deletion(id)),
+        Deed::ShowVersions { project, at } => changes::show(world, &project, at),
         Deed::GoBack {
             project: project_id,
             to,
@@ -144,7 +147,7 @@ pub fn hears(world: World, event: &StreamEvent) {
 /// The keys that work anywhere, for the page about keys: `("Ctrl P", "Find a file")`.
 pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl ,", "Settings, and back"),
-    ("Ctrl H", "What changed, and back"),
+    ("Ctrl H", "What changed here, then everywhere, and back"),
     ("Ctrl Shift Z", "Bring back what was undone"),
 ];
 

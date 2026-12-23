@@ -7,12 +7,14 @@
 use std::{collections::HashMap, time::Duration};
 
 use akash_proto::{
-    Checkpoint, CheckpointId, CheckpointTrouble, CheckpointWork, Covers, PreviewRestore, ProjectId,
-    ProjectRef, RestorePreview, RestoreScope,
+    Checkpoint, CheckpointId, CheckpointTrouble, CheckpointWork, Covers, NotSaved, PreviewRestore,
+    ProjectId, ProjectRef, RestorePreview, RestoreScope,
 };
 use leptos::{leptos_dom::helpers::TimeoutHandle, prelude::*, task::spawn_local};
 
+use super::effect;
 use crate::{
+    canvas::cards::format::Clock,
     live::{self, Refused},
     world::state::{Place, World},
 };
@@ -21,6 +23,22 @@ const LIST: &str = "/api/live/checkpoints";
 const PREVIEW: &str = "/api/live/checkpoints/preview";
 /// Whoever is at a line this long wants to know what going back there would change.
 const PAUSE: Duration = Duration::from_millis(150);
+
+/// Whether what a line shows, or its day by any other name, has all of the words.
+fn fits(version: &Checkpoint, words: &str, clock: &Clock) -> bool {
+    let at = version.at_ms;
+    let (date, month) = clock.date(at);
+    let line = [
+        &effect::moment(clock, at),
+        &version.note,
+        clock.named(at),
+        clock.weekday(at),
+        &format!("{date} {month}"),
+    ];
+    let line = line.join(" ").to_lowercase();
+    let words = words.to_lowercase();
+    words.split_whitespace().all(|word| line.contains(word))
+}
 
 /// What going back to a version would change, or a sentence about why nobody can say.
 pub type Compared = Result<RestorePreview, String>;
@@ -39,8 +57,9 @@ pub struct Versions {
     pub compared: RwSignal<HashMap<CheckpointId, Compared>>,
     works: RwSignal<Vec<CheckpointWork>>,
     unsaved: RwSignal<Vec<CheckpointTrouble>>,
-    /// Looking saved this one. It's what is there now, so it isn't an earlier version yet.
-    now: StoredValue<Option<CheckpointId>>,
+    /// Looking saved these, because files had changed. They would push the others away under
+    /// someone's eyes, and in a project that always changes, each would lead to the next.
+    looked: StoredValue<Vec<CheckpointId>>,
     asked: StoredValue<u32>,
     /// Rises when nothing that was worked out before holds any more.
     round: StoredValue<u32>,
@@ -48,6 +67,8 @@ pub struct Versions {
     is_busy: StoredValue<bool>,
     /// The list has to be asked for again after that.
     is_stale: StoredValue<bool>,
+    /// They open once there is an answer, or without one when this rings.
+    pub coming: StoredValue<Option<TimeoutHandle>>,
 }
 
 impl Versions {
@@ -62,12 +83,13 @@ impl Versions {
                     compared: RwSignal::default(),
                     works: RwSignal::default(),
                     unsaved: RwSignal::default(),
-                    now: StoredValue::new(None),
+                    looked: StoredValue::default(),
                     asked: StoredValue::new(0),
                     round: StoredValue::new(0),
                     timer: StoredValue::new(None),
                     is_busy: StoredValue::new(false),
                     is_stale: StoredValue::new(false),
+                    coming: StoredValue::new(None),
                 };
                 provide_context(versions);
                 versions
@@ -82,6 +104,8 @@ impl Versions {
             self.all.set(None);
             self.place.set(place);
         }
+        // An answer that is still on its way may be about another project.
+        self.asked.update_value(|asked| *asked += 1);
         self.forget();
         self.trouble.set(None);
         self.at.set(at);
@@ -122,9 +146,10 @@ impl Versions {
             project_id: project.clone(),
         };
         let mut all = live::post::<Vec<Checkpoint>>(LIST, &body, None).await?;
-        let now = self.now.get_value();
-        all.retain(|version| {
-            matches!(version.covers, Covers::Project { .. }) && Some(&version.id) != now.as_ref()
+        self.looked.with_value(|looked| {
+            all.retain(|version| {
+                matches!(version.covers, Covers::Project { .. }) && !looked.contains(&version.id)
+            });
         });
         Ok(all)
     }
@@ -170,7 +195,7 @@ impl Versions {
     /// The files are others now, so all of it has to be worked out again.
     pub fn forget(self) {
         self.round.update_value(|round| *round += 1);
-        self.now.set_value(None);
+        self.looked.set_value(Vec::new());
         self.compared.update(HashMap::clear);
     }
 
@@ -213,7 +238,11 @@ impl Versions {
                     let mut all = all.iter().flatten();
                     all.any(|version| version.id == now.seen)
                 });
-                self.now.set_value((!is_listed).then(|| now.seen.clone()));
+                self.looked.update_value(|looked| {
+                    if !is_listed && !looked.contains(&now.seen) {
+                        looked.push(now.seen.clone());
+                    }
+                });
             }
             // It had to go, to make room.
             Err(refused) if refused.status == Some(404) => self.is_stale.set_value(true),
@@ -226,6 +255,27 @@ impl Versions {
             }
             compared.insert(to, answer.map_err(|refused| refused.message));
         });
+    }
+
+    /// Those that fit the words, the newest first.
+    pub fn narrowed(self, words: &str, clock: &Clock) -> Vec<Checkpoint> {
+        self.all.with(|all| {
+            let all = all.iter().flatten();
+            all.filter(|version| fits(version, words, clock))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// What isn't even in the newest one, so none of them brings it back.
+    pub fn never_kept(self) -> Vec<NotSaved> {
+        self.all.with(|all| {
+            let newest = all.as_ref().and_then(|all| all.first());
+            match newest.map(|version| &version.covers) {
+                Some(Covers::Project { not_saved, .. }) => not_saved.clone(),
+                _ => Vec::new(),
+            }
+        })
     }
 
     /// What the service is saving or putting back, and what it couldn't save.
@@ -258,5 +308,50 @@ impl Versions {
             let mut unsaved = unsaved.iter();
             unsaved.find(|one| one.project_id == project).cloned()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_is_found_by_its_time_its_day_and_what_it_was_kept_for() {
+        const HOUR: i64 = 3_600_000;
+        // Wednesday 23 December 2026, 14:00, an hour ahead of Greenwich.
+        let clock = Clock {
+            now_ms: 20_810 * 24 * HOUR + 13 * HOUR,
+            offset_min: 60,
+        };
+        let version = |ago: i64| Checkpoint {
+            id: CheckpointId("one".into()),
+            at_ms: clock.now_ms - ago,
+            note: "Before a terminal opened".into(),
+            covers: Covers::Project {
+                files: 3,
+                bytes: 9,
+                not_saved: Vec::new(),
+                not_saved_count: 0,
+            },
+            interrupted: None,
+        };
+        let (morning, monday) = (version(5 * HOUR), version(48 * HOUR));
+        for words in [
+            "",
+            "9:00",
+            "at 9:00",
+            "today",
+            "Terminal open",
+            "wednesday",
+            "23 dec",
+        ] {
+            assert!(fits(&morning, words, &clock), "{words}");
+        }
+        for words in ["10:00", "yesterday", "terminal closed", "monday"] {
+            assert!(!fits(&morning, words, &clock), "{words}");
+        }
+        for words in ["monday 14:00", "21 december", "monday terminal"] {
+            assert!(fits(&monday, words, &clock), "{words}");
+        }
     }
 }
