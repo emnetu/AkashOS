@@ -78,6 +78,7 @@ pub fn Rows(head: Head, items: Vec<Item>, heard: String, days: Days) -> impl Int
             Row {
                 id: item.id.to_string(),
                 way: Some(Way::item(&item)),
+                done: None,
                 cells: cells(&item, kind.is_some(), clock, &told, days),
             }
         };
