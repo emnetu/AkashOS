@@ -42,7 +42,7 @@ back into this interface automatically.
 
 | Endpoint under `/api/live/terminal/` | Request | Response |
 |---|---|---|
-| `open` | `project_id`, `size: {cols, rows}` | `TerminalSession` |
+| `open` | `project_id`, `size: {cols, rows}`, optional `without_checkpoint: true` | `TerminalSession` |
 | `input` | `session_id`, `input` (1-8192 UTF-8 bytes, no added newline) | 204 |
 | `resize` | `session_id`, `size` (1-512 cells per axis) | 204 |
 | `close` | `session_id` | 204 |
@@ -54,6 +54,14 @@ a stalled paste after three seconds. HTTP 408 reports `written`, `total`
 the count is **unknown**, not zero. Discard queued input, not the shell.
 `open` takes no initial command. The service drains each PTY even with no
 listeners.
+
+A command can change or delete anything in its project, so the whole project is
+saved before its first terminal opens, every ten minutes while one shows
+something new, and once after each one closed. The first save of a large project
+takes a while. `open` answers when it is done, and `{"checkpoints":true}` on the
+stream says how far it is. If the project can't be saved, `open` answers 424.
+`without_checkpoint: true` opens the terminal at once and saves meanwhile. Until
+that is done there is no way back, so ask the person first.
 
 Use **one `POST /api/stream` per window**, with
 `{"terminals":[{"session_id":"...","after":0},...]}`. The response is

@@ -150,11 +150,19 @@ pub struct TerminalSize {
 
 /// `POST /api/live/terminal/open` is the only operation that can create a
 /// session. It takes a granted project, never a program or a command.
+///
+/// The first terminal of a project opens when all of the project is saved, so the answer can
+/// take a while. [`StreamEvent::Checkpoints`](crate::StreamEvent::Checkpoints) says how far
+/// that is. The answer is 424 when the project can't be saved.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerminalOpen {
     pub project_id: ProjectId,
     pub size: TerminalSize,
+    /// Opens it at once and saves the project meanwhile. Only for a person who was told that
+    /// there is no way back from what happens in it until that is done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_checkpoint: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
