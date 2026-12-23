@@ -98,6 +98,12 @@ impl<'a> Series<'a> {
         slot == self.running && self.metric.rollup == Rollup::Sum
     }
 
+    /// Whether a total can go down again, as money that comes and goes can. If not, an
+    /// unfinished one can only end higher than it is.
+    pub fn falls(&self) -> bool {
+        self.cells.iter().any(|c| c.value < 0.0)
+    }
+
     /// The newest interval that is fair to hold against an earlier one. Sales, minutes
     /// and money add up through the day, so a day that is still going on is left out.
     /// The contract cannot say whether today's average of such a unit is final.
@@ -116,21 +122,23 @@ impl<'a> Series<'a> {
         let days = i64::from(window.days.max(1)) * DAY;
         let ended = self.today - i64::from(window.ended_days_ago);
         let last_day = self.now.midnight(ended) - self.newest_ms;
-        let (first, last, length) = if step >= DAY {
-            let last = last_day.div_euclid(step);
+        let (first, end, length) = if step >= DAY {
+            let end = last_day.div_euclid(step);
             let length = (days / step).max(1);
-            (last - length + 1, last, length)
+            (end - length + 1, end, length)
         } else {
             let from = |ms: i64| -(-ms).div_euclid(step);
             let until = last_day + DAY;
-            let last = (from(until) - 1).min(self.running);
-            (from(until - days), last, nearest(days, step).max(1))
+            let length = nearest(days, step).max(1);
+            (from(until - days), from(until) - 1, length)
         };
+        let last = end.min(self.running);
         let cells = self.between(first, last);
         (!cells.is_empty()).then_some(View {
             series: self,
             first,
             last,
+            end,
             length,
             cells,
         })
@@ -142,6 +150,8 @@ pub(crate) struct View<'a> {
     pub series: &'a Series<'a>,
     pub first: i64,
     pub last: i64,
+    /// The last interval of the last day. Later than `last` when it is still to come.
+    pub end: i64,
     /// Intervals from this window to the same place in the one before it.
     pub length: i64,
     /// Never empty.
@@ -152,6 +162,12 @@ impl View<'_> {
     /// The first interval there could be a recording for.
     pub fn begins(&self) -> i64 {
         self.first.max(self.series.cells[0].slot)
+    }
+
+    /// Each value, and whether it is a total that can still grow.
+    pub fn values(&self) -> impl Iterator<Item = (f64, bool)> {
+        let cells = self.cells.iter();
+        cells.map(|c| (c.value, self.series.unfinished(c.slot)))
     }
 }
 
