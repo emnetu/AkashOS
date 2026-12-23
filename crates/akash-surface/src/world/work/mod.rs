@@ -4,6 +4,7 @@
 //! changed and how to reach a file. [`state`] knows what is open and how to go back,
 //! [`find`] searches from the asking field, and [`lines`] draws the text.
 
+mod away;
 mod clash;
 mod code;
 pub(crate) mod diff;
@@ -12,6 +13,7 @@ mod find;
 mod head;
 mod hits;
 mod kept;
+mod last;
 mod lines;
 mod merge;
 mod page;
@@ -26,6 +28,7 @@ mod syntax;
 mod text;
 mod told;
 mod typing;
+mod unsaved;
 
 use akash_proto::{Deed, Offer, ProjectId};
 use akash_space::Size;
@@ -42,6 +45,7 @@ use find::{FILE, FIND};
 use query::Query;
 use state::{Area, THING, TITLE};
 use text::Target;
+use unsaved::Unsaved;
 
 #[derive(Clone)]
 pub enum Body {
@@ -89,6 +93,12 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     vec![code, page::thing(world, place)]
 }
 
+/// Everything that was typed in any project and isn't saved. A file whose name looks private
+/// isn't among it.
+pub fn unsaved(world: World) -> Vec<Unsaved> {
+    Area::of(world).unsaved()
+}
+
 /// What changed in a project and its latest commits, for the sheet with all of them.
 pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
     place.project.with_untracked(Option::is_some).then(|| {
@@ -108,7 +118,21 @@ pub fn tells(world: World, place: Place) -> bool {
     place.project.with(Option::is_some) && Area::of(world).work(place).start.tells()
 }
 
-/// The way to any file from further away. In a project its code says so itself.
+/// The ways to every file, in the line with the project's name. Below an open file they
+/// stand with the code, and the ones here stay away.
+pub fn ways(world: World, place: Place) -> Option<AnyView> {
+    place.project.with(Option::is_some).then(|| {
+        let work = Area::of(world).work(place);
+        view! {
+            <div class="w-ways" hidden=move || !work.is_empty()>
+                <code::Ways work />
+            </div>
+        }
+        .into_any()
+    })
+}
+
+/// The way to any file from further away. In a project its heading says so itself.
 pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
     let is_open = |place: &Place| place.project.with(Option::is_some);
     let any = match place {

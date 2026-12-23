@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { enterWindow, origin } from "./contract.mjs";
+import { enterWindow, windowOrigin, windowTimeout } from "./contract.mjs";
 import { NotBuilt } from "./day-project.mjs";
 
 export async function enterNext(page) {
   // The ticket and #next both use the fragment. The hash change starts its own reload.
+  const origin = windowOrigin();
   const [boot] = await Promise.all([
     page.waitForResponse(r => r.url().startsWith(`${origin}/api/boot`)),
     enterWindow(page),
@@ -32,22 +33,25 @@ export function onScreen(locator) {
   });
 }
 
-// The standing shares a wide paragraph with a timestamp and sometimes an action.
+// A standing can span a button and its punctuation beside an unrelated timestamp.
 function textEdges(locator, sentence) {
   return locator.evaluateAll((elements, sentence) => elements.map(el => {
     const text = new Range();
     text.selectNodeContents(el);
     if (sentence) {
+      let start = el.textContent.indexOf(sentence);
+      if (start < 0) return { start: false, end: false };
+      let end = start + sentence.length;
       const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let node;
-      while ((node = nodes.nextNode())) {
-        const start = node.data.indexOf(sentence);
-        if (start < 0) continue;
-        text.setStart(node, start);
-        text.setEnd(node, start + sentence.length);
-        break;
+      for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+        if (start >= 0 && start < node.length) text.setStart(node, start);
+        if (end <= node.length) {
+          text.setEnd(node, end);
+          break;
+        }
+        start -= node.length;
+        end -= node.length;
       }
-      if (!node) return { start: false, end: false };
     }
     const { left, right, top, bottom } = text.getBoundingClientRect();
     const visible = x => right > left && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
@@ -82,7 +86,7 @@ export async function readLines(page, code, { path, lines }, photo, name) {
 
 export async function show(locator, description, timeout = 5_000) {
   try {
-    await locator.first().waitFor({ timeout });
+    await locator.first().waitFor({ timeout: windowTimeout(timeout) });
   } catch (error) {
     if (error.name !== "TimeoutError") throw error;
     assert.fail(`Could not see ${description}.`);

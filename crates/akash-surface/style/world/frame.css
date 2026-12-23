@@ -100,8 +100,13 @@
 }
 
 .w-here span {
+  min-width: 0;
   overflow-x: clip;
   text-overflow: ellipsis;
+}
+
+.w-here .w-hint {
+  flex: none;
 }
 
 .w-here > svg {
@@ -255,18 +260,41 @@
   content-visibility: hidden;
 }
 
-/* If it gets longer while someone works below it, it grows up and covers nothing. */
+/* The name, how it stands, and what its agent does have a row each from the start, so an
+   agent that begins moves nothing. If there is more while someone works below, it grows up
+   and covers nothing. */
 .w-head {
   position: absolute;
   bottom: calc(100% - var(--head));
   left: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: var(--w-1);
   width: 100%;
 }
 
-.w-head .w-name {
+.w-head:not([data-desk]) {
+  min-height: calc(3 * max(var(--height-quiet), 1.45 * var(--w-read)) + 2 * var(--w-1));
+}
+
+/* The ways to its files keep the right end of this row, however long the name is. */
+.w-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--w-5);
+  min-height: var(--height-quiet);
+}
+
+.w-heading > .w-name {
+  min-width: 0;
   font-size: var(--w-name);
+  overflow-wrap: anywhere;
+}
+
+.w-ways {
+  flex: none;
 }
 
 .w-head > .w-line {
@@ -458,11 +486,6 @@
 .w-thing[data-id="page"]:not(:focus, :has(:focus:not(iframe))) .w-out,
 .w-thing:not([data-chosen]) .w-out {
   visibility: hidden;
-}
-
-/* What is inside keeps its keys, so the way out takes one more. */
-.w-thing:has([data-keys="own"]:focus-within) .w-bar :is(.w-close kbd, .w-out)::before {
-  content: "Shift ";
 }
 
 .w-close {

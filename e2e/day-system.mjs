@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { api, bootPath, ProtocolError, send } from "./contract.mjs";
+import { api, bootPath, ProtocolError, send, windowTimeout } from "./contract.mjs";
 import { file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
 import { action, answer, ask, enterNext, onScreen, show, textInSight, use } from "./day-ui.mjs";
 
@@ -28,15 +28,17 @@ export async function terminalRefusal(boot) {
   return `${message} HTTP 503, no session.`;
 }
 
+export async function openTerminal(page) {
+  const open = action(page, /^(?:(?:open|start|show) (?:a )?)?terminal\b/i);
+  if (await onScreen(open) && await open.isEnabled()) await open.click();
+  else await ask(page, "Open a terminal");
+}
+
 export async function terminal({ page, confirm, photo }) {
   const unavailable = responseText(page, /\b(?:terminal|shell)s?\b/i).filter({
     hasText: /\bunavailable|(?:not|isn['’]t|aren['’]t) (?:available|supported)|(?:can['’]t|cannot) (?:open|start|run)|(?:only|needs?|requires?) .*\b(?:linux|docker)\b|no (?:terminal|shell)s? on windows/i,
   });
-  if (!await unavailable.count()) {
-    const open = action(page, /^(?:(?:open|start|show) (?:a )?)?terminal\b/i);
-    if (await open.isVisible() && await open.isEnabled()) await open.click();
-    else await ask(page, "Open a terminal");
-  }
+  if (!await unavailable.count()) await openTerminal(page);
   await confirm();
   await answer(page, unavailable, "why this project cannot open a terminal");
   assert(await onScreen(unavailable.first()), "The terminal explanation is outside the window.");
@@ -63,7 +65,7 @@ async function savedWork(boot) {
   };
 }
 
-export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids }) {
+export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids, containers }) {
   const opened = page.getByRole("region", { name: projectName, exact: true });
   const location = opened.getByRole("heading", { name: projectName, exact: true });
   await show(location, "the open project before restart");
@@ -74,13 +76,21 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   await page.goto("about:blank");
   const after = await probe(restart);
   await confirm(async () => {
-    assert(servicePids.length === 2 && servicePids[0] !== servicePids[1], "The service did not restart.");
+    let source;
+    if (containers) {
+      assert(containers.length === 2 && containers[0].service !== containers[1].service &&
+        containers[0].tools !== containers[1].tools, "Both lab containers must restart.");
+      source = `New service and tools containers (${containers.map(c => c.service.slice(0, 12)).join(" to ")})`;
+    } else {
+      assert(servicePids.length === 2 && servicePids[0] !== servicePids[1], "The service did not restart.");
+      source = `PID ${servicePids.join(" to ")}`;
+    }
     assert.notEqual(grant(before).project_id, grant(after).project_id, "The old grant survived a restart.");
     const restored = await savedWork(after);
     for (const key of Object.keys(saved)) {
       assert.deepEqual(restored[key], saved[key], `Restart changed the saved ${key}.`);
     }
-    return `PID ${servicePids.join(" to ")}, new grant. Same place, view, saved file, settings, note and history. ` +
+    return `${source}, new grant. Same place, view, saved file, settings, note and history. ` +
       `Practice runs and questions retained: ${restored.runs.length}.`;
   });
   await enterNext(page);
@@ -91,7 +101,7 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   const standing = opened.getByText(line);
   await show(standing, "the restored project's current standing");
   // Let the camera finish returning without scrolling or moving it ourselves.
-  const deadline = performance.now() + 5_000;
+  const deadline = performance.now() + windowTimeout(5_000);
   while (!await textInSight(standing, line)) {
     assert(performance.now() < deadline, "The restored standing is outside the window.");
     await delay(50);
@@ -179,8 +189,8 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
     "a sentence confirming dark appearance");
   const change = await dark();
   await photo("dark");
-  const shortcut = { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i };
-  await use(page, action(page, /^undo(?:\s+alt\s*\+?\s*z)?$/i), "Undo appearance", shortcut);
+  const shortcut = { key: "Control+z", hint: /\bundo\b.*ctrl\s*\+?\s*z\b/i };
+  await use(page, action(page, /^undo(?:\s+ctrl\s*\+?\s*z)?$/i), "Undo appearance", shortcut);
   await show(page.getByText(/as before:.*(?:light|computer)|appearance (?:restored|undone)/i),
     "the original appearance restored");
   await appearanceBack(change, original.appearance);
@@ -210,7 +220,7 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
   }
   const seq = await deleted(item);
   await photo("deleted");
-  await use(page, action(page, /^(?:undo|bring it back|put it back|restore)(?:\s+alt\s*\+?\s*z)?$/i),
+  await use(page, action(page, /^(?:undo|bring it back|put it back|restore)(?:\s+ctrl\s*\+?\s*z)?$/i),
     "Bring the note back", shortcut);
   await show(page.getByText(/\b(?:restored|brought back|back again|is back|as before|undone)\b/i), "the note restored");
   await openNote(page, item);
@@ -221,14 +231,15 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
 
 // The runner has its own admitted window. Read just its first update, then
 // close the subscription; never add a second stream to the person's page.
-export async function serviceExplanation() {
-  const response = await send("/api/stream", "POST", { machine: true });
+export async function firstUpdate(subscription) {
+  const response = await send("/api/stream", "POST", subscription);
   if (!response.ok) {
     const unsupported = response.status === 422 &&
       (await response.json()).message === "AkashOS did not understand that request.";
     if (!response.bodyUsed) await response.body?.cancel();
     if (response.status === 404 || unsupported) {
-      throw new NotBuilt(`The stream does not accept machine readings in this build (${response.status}).`);
+      const source = subscription.machine ? "machine readings" : "terminal screens";
+      throw new NotBuilt(`The stream does not accept ${source} in this build (${response.status}).`);
     }
     throw new ProtocolError(`/api/stream: HTTP ${response.status}`);
   }
@@ -237,12 +248,16 @@ export async function serviceExplanation() {
     buffer += chunk;
     const end = buffer.indexOf("\n");
     if (end === -1) continue;
-    const { source, current, why_slow } = JSON.parse(buffer.slice(0, end));
-    assert(source === "machine" && current?.scope && Number.isSafeInteger(current.at_ms) &&
-      typeof why_slow === "string" && why_slow.trim(), "The service sent no dated machine explanation.");
-    return why_slow;
+    return JSON.parse(buffer.slice(0, end));
   }
-  assert.fail("The stream ended without a machine reading.");
+  assert.fail("The stream ended without an update.");
+}
+
+export async function serviceExplanation() {
+  const { source, current, why_slow } = await firstUpdate({ machine: true });
+  assert(source === "machine" && current?.scope && Number.isSafeInteger(current.at_ms) &&
+    typeof why_slow === "string" && why_slow.trim(), "The service sent no dated machine explanation.");
+  return why_slow;
 }
 
 export async function whySlow({ page, photo, confirm }) {

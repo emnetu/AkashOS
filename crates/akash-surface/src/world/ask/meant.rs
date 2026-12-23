@@ -106,9 +106,7 @@ impl Meant {
     pub fn offers(self, below: Option<&Found>) -> Vec<Offer> {
         let mut offers = self.understood.with(|(_, offers)| offers.clone());
         offers.retain(|offer| match (&offer.deed, below) {
-            (Deed::OpenFile { path, .. }, Some(below)) => {
-                !below.looking && !below.rows.iter().any(|row| shown(row) == *path)
-            }
+            (Deed::OpenFile { path, .. }, Some(below)) => !below.looking && !has(below, path),
             _ => true,
         });
         for offer in &mut offers {
@@ -148,6 +146,7 @@ pub fn is_why_slow(deed: &Deed) -> bool {
 /// Without what this window has no way to do yet. If nothing else is left, the first of
 /// them says so.
 fn possible(mut offers: Vec<Offer>) -> Vec<Offer> {
+    offers.retain(|offer| areas::knows(&offer.deed));
     let first = offers.first().cloned();
     offers.retain(|offer| areas::missing(&offer.deed).is_none());
     if offers.is_empty()
@@ -238,6 +237,15 @@ fn shown(row: &Row) -> String {
     format!("{}{}", row.folder, row.title)
 }
 
+/// Whether that file was found too. "src/board.rs:8:21" is the same file, and more exact.
+fn has(found: &Found, path: &str) -> bool {
+    found.rows.iter().any(|row| {
+        let row = shown(row);
+        let rest = row.strip_prefix(path);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+    })
+}
+
 /// Whether what was found is called that. A search also takes names that only have the letters
 /// somewhere, so "tasks" finds "tests/checkout.rs", and nobody meant that.
 fn is_called(words: &Words, found: &Found) -> bool {
@@ -288,6 +296,26 @@ mod tests {
 
     fn labels(offers: &[Offer]) -> Vec<&str> {
         offers.iter().map(|offer| offer.label.as_str()).collect()
+    }
+
+    #[test]
+    fn what_this_window_cannot_do_says_so_and_what_it_does_not_have_is_left_out() {
+        let set = |to: Setting| Deed::Set {
+            was: to.clone(),
+            to,
+        };
+        let colours = offer("Tidal", set(Setting::Theme("tidal".into())));
+        let about = Some(SettingName::Theme);
+        let choices = offer("Other colours", Deed::ShowSettings { about });
+        let wrap = offer("Wrap", set(Setting::WrapLines(true)));
+        let about = MachineQuestion::Memory;
+        let memory = offer("Memory", Deed::ShowMachine { about });
+        assert_eq!(possible(vec![colours.clone(), choices]), []);
+        let left = possible(vec![colours.clone(), wrap.clone(), memory.clone()]);
+        assert_eq!(left, [wrap]);
+        let left = possible(vec![colours, memory]);
+        assert_eq!(labels(&left), ["Memory"]);
+        assert!(matches!(left[0].deed, Deed::NotPossible { .. }));
     }
 
     #[test]
@@ -397,9 +425,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_file_comes_before_the_question_only_if_it_is_called_that() {
-        let found = |folder: &str, title: &str| Found {
+    fn found(folder: &str, title: &str) -> Found {
+        Found {
             asks: None,
             name: String::new(),
             line: String::new(),
@@ -410,7 +437,24 @@ mod tests {
             }]
             .into(),
             looking: false,
-        };
+        }
+    }
+
+    #[test]
+    fn a_place_in_a_file_is_that_file_too() {
+        for (title, is) in [
+            ("board.rs", true),
+            ("board.rs:8", true),
+            ("board.rs:8:21", true),
+            ("board.rst", false),
+            ("other.rs:8", false),
+        ] {
+            assert_eq!(has(&found("src/", title), "src/board.rs"), is, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_file_comes_before_the_question_only_if_it_is_called_that() {
         for (typed, folder, title, first) in [
             ("timeta", "src/", "timetable.rs", true),
             ("open Timeta", "src/", "timetable.rs", true),

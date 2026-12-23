@@ -88,6 +88,10 @@ impl Work {
         };
         match answer {
             Ok(saved) => {
+                // One that was only put back keeps what was known before.
+                if let Some(last) = file.changes(&sent, js_sys::Date::now() as i64) {
+                    file.draft.last.set_value(Some(last));
+                }
                 file.arrived_there(sent, saved);
                 true
             }
@@ -120,6 +124,7 @@ impl Work {
             Ok(before) => {
                 file.is_at(before.revision);
                 file.saved(split(&before.text).0);
+                draft.last.set_value(None);
                 draft.say("Save undone. Your changes are back in the draft.");
             }
             Err(Refused {

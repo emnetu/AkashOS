@@ -14,6 +14,7 @@ use crate::{
         Here, Way,
         parts::{Cell, Column, Head, Row, Table, Voice},
         rows::size,
+        said::span,
     },
 };
 
@@ -48,13 +49,15 @@ fn columns(kind: Option<RecordKind>, fields: &[FieldName], records: &[Record]) -
         Some(RecordKind::Commit) => "Commit",
         Some(RecordKind::Run) => "Agent",
         Some(RecordKind::Load) => "Running",
-        None => "What",
+        Some(RecordKind::Reply | RecordKind::Finding | RecordKind::Unanswered) | None => "What",
     });
     let column = |field: &FieldName| {
         let label = label(*field, kind);
         let mut known = records.iter().filter_map(|record| record.known(*field));
         match known.next() {
-            Some(Value::Number { .. } | Value::Bytes { .. }) => Column::number(label),
+            Some(Value::Number { .. } | Value::Bytes { .. } | Value::Span { .. }) => {
+                Column::number(label)
+            }
             Some(Value::Time { .. }) => Column::time(label),
             _ => Column::words(label),
         }
@@ -70,7 +73,8 @@ fn noun(kind: Option<RecordKind>) -> &'static str {
         Some(RecordKind::Edit) => "files",
         Some(RecordKind::Commit) => "commits",
         Some(RecordKind::Run) => "agents",
-        Some(RecordKind::Load) | None => "things",
+        Some(RecordKind::Finding) => "findings",
+        Some(RecordKind::Load | RecordKind::Reply | RecordKind::Unanswered) | None => "things",
     }
 }
 
@@ -89,6 +93,9 @@ fn label(field: FieldName, kind: Option<RecordKind>) -> &'static str {
         FieldName::Files => "Files",
         FieldName::Processor => "Processor",
         FieldName::Memory => "Memory",
+        FieldName::Says => "Said",
+        FieldName::Why => "Why",
+        FieldName::Took => "Took",
     }
 }
 
@@ -102,7 +109,7 @@ fn row(record: &Record, fields: &[FieldName], clock: Clock) -> Row {
     };
     Row {
         id: record.id.0.clone(),
-        way: record.opens.clone().map(Way::there),
+        way: record.opens.as_ref().and_then(Way::there),
         cells: std::iter::once(named)
             .chain(fields.iter().map(cell))
             .collect(),
@@ -124,6 +131,7 @@ fn cell(value: &Value, clock: Clock) -> Cell {
         } => Cell::sorted(number(*value, unit, *between), *value),
         Value::Bytes { used, of } => Cell::sorted(bytes(*used, *of), *used as f64),
         Value::Time { at_ms } => Cell::sorted(when(*at_ms, clock), *at_ms as f64),
+        Value::Span { ms } => Cell::sorted(span(*ms), *ms as f64),
         Value::Person(person) => Cell::text(person.name.clone()).small(person.address.clone()),
         Value::State(mark) => Cell::text(match mark {
             Mark::Done => "Done",

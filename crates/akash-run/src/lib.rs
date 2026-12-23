@@ -17,8 +17,10 @@ mod given;
 mod handover;
 #[cfg(test)]
 mod hostile;
+mod ignored;
 #[cfg(test)]
 mod lab;
+mod later;
 mod may;
 mod names;
 mod office;
@@ -32,6 +34,7 @@ mod runs;
 mod standing;
 mod store;
 mod tools;
+mod unseen;
 mod walk;
 
 use akash_kernel::Kernel;

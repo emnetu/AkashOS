@@ -15,6 +15,7 @@ use web_sys::Storage;
 
 use super::{
     draft::Standing,
+    last::Last,
     service,
     state::{Area, File, State, Top, Work},
     text::{Span, Spot, Text},
@@ -41,6 +42,9 @@ struct Page {
     head: (usize, usize),
     /// The line at the top, how much of it is hidden, and how far the view is to the right.
     top: Option<(usize, f64, f64)>,
+    /// What the last save changed.
+    #[serde(default)]
+    last: Option<Last>,
 }
 
 /// A text that isn't saved, and the one that the typing began from.
@@ -48,6 +52,9 @@ struct Page {
 pub struct Kept {
     pub mine: String,
     pub base: String,
+    /// When the last letter of it was typed.
+    #[serde(default)]
+    pub at_ms: i64,
 }
 
 /// What was last written of a file: its edits, its text and how it stood.
@@ -163,12 +170,25 @@ impl Work {
             .top
             .map(|(line, hidden, left)| Top { line, hidden, left });
         file.top.set_value(top);
+        file.draft.last.set_value(page.last.clone());
         file
     }
 
     /// What was typed into a file and never saved.
     pub fn kept(&self, file: File) -> Option<Kept> {
         read(&self.slot(file))
+    }
+
+    /// Every file of this project with something kept, also those that aren't open.
+    pub fn kept_files(&self) -> Vec<(String, Kept)> {
+        let Some(store) = store() else {
+            return Vec::new();
+        };
+        let slots = (0..store.length().unwrap_or(0)).filter_map(|at| store.key(at).ok()?);
+        let before = self.slots();
+        let paths = slots.filter_map(|slot| Some(slot.strip_prefix(&before)?.to_owned()));
+        let kept = paths.filter_map(|path| Some((path.clone(), read(&(before.clone() + &path))?)));
+        kept.collect()
     }
 
     fn keep(&self) {
@@ -189,8 +209,11 @@ impl Work {
             true => forget(&self.pile()),
             false => drop(write(&self.pile(), &pile)),
         }
-        for file in self.all().into_iter().filter(is_kept) {
-            self.keep_draft(file);
+        for file in self.all() {
+            file.notes_time();
+            if is_kept(&file) {
+                self.keep_draft(file);
+            }
         }
     }
 
@@ -213,6 +236,7 @@ impl Work {
             let text = Kept {
                 mine: file.text.with_value(Text::whole),
                 base: draft.base(),
+                at_ms: draft.typed.get_value().1,
             };
             let is_there = write(&self.slot(file), &text);
             file.kept.set_value(is_there.then_some(mark));
@@ -230,10 +254,25 @@ impl Work {
     }
 
     fn slot(&self, file: File) -> String {
-        let path = file.path.get_value();
+        file.path.with_value(|path| self.slots() + path)
+    }
+
+    /// How every slot for a draft of this project begins.
+    fn slots(&self) -> String {
         self.place
             .id
-            .with_value(|id| format!("akash.draft.{}/{path}", id.0))
+            .with_value(|id| format!("akash.draft.{}/", id.0))
+    }
+}
+
+impl File {
+    /// Something was typed since the last time, so it was typed now.
+    fn notes_time(&self) {
+        let edits = self.draft.edits.get_untracked();
+        if self.draft.typed.get_value().0 != edits {
+            let now = js_sys::Date::now() as i64;
+            self.draft.typed.set_value((edits, now));
+        }
     }
 }
 
@@ -245,6 +284,7 @@ fn page(file: File) -> Page {
         anchor: (span.anchor.line, span.anchor.at),
         head: (span.head.line, span.head.at),
         top: top.map(|top| (top.line, top.hidden, top.left)),
+        last: file.draft.last.get_value(),
     }
 }
 
@@ -252,13 +292,13 @@ fn store() -> Option<Storage> {
     window().local_storage().ok().flatten()
 }
 
-fn read<T: DeserializeOwned>(slot: &str) -> Option<T> {
+pub fn read<T: DeserializeOwned>(slot: &str) -> Option<T> {
     let text = store()?.get_item(slot).ok().flatten()?;
     serde_json::from_str(&text).ok()
 }
 
 /// Whether it is there now. The browser only gives so much room.
-fn write<T: Serialize>(slot: &str, what: &T) -> bool {
+pub fn write<T: Serialize>(slot: &str, what: &T) -> bool {
     let put = || {
         store()?
             .set_item(slot, &serde_json::to_string(what).ok()?)

@@ -1,7 +1,7 @@
 use std::fs;
 
 use akash_kernel::Kernel;
-use akash_proto::{Run, RunResume, RunsLaterKind};
+use akash_proto::{Run, RunResume, RunStep, RunStepKind, RunsLaterKind};
 use serde_json::{Value, json};
 
 use super::*;
@@ -41,6 +41,7 @@ async fn a_result_is_compared_with_the_project_as_it_is_now() {
         ("same.md", "Read too.\n"),
         ("sign.md", "Open.\n"),
         ("stand.md", "One.\n"),
+        ("verify.sh", "cargo test\n"),
     ];
     for (path, text) in files {
         fs::write(project.join(path), text).unwrap();
@@ -57,6 +58,7 @@ async fn a_result_is_compared_with_the_project_as_it_is_now() {
         write("prices.toml", "tea = 3\n"),
         write("sign.md", "Closed.\n"),
         write("stand.md", "Two.\n"),
+        using("delete_file", json!({ "path": "verify.sh" })),
         using(
             "finish",
             json!({
@@ -93,6 +95,7 @@ async fn a_result_is_compared_with_the_project_as_it_is_now() {
         ("prices.toml", "changed_meanwhile", 1, 1),
         ("sign.md", "already_there", 1, 1),
         ("stand.md", "blocked", 1, 1),
+        ("verify.sh", "fits", 0, 1),
     ];
     assert!(shown.eq(expected.map(|(path, is, added, removed)| (path, is.into(), added, removed))));
 
@@ -112,14 +115,63 @@ async fn a_result_is_compared_with_the_project_as_it_is_now() {
         files(|file| file.changed_meanwhile),
         ["hours.toml", "prices.toml"]
     );
-    assert_eq!(files(|file| file.runs_later.is_some()), ["build.rs"]);
+    assert_eq!(
+        files(|file| file.runs_later.is_some()),
+        ["build.rs", "verify.sh"]
+    );
     let later = review.files[0].runs_later.as_ref().unwrap();
     assert_eq!(later.kind, RunsLaterKind::Build);
     assert_eq!(review.outdated, ["read.md"]);
 
     let handed = review.handed.unwrap();
     assert_eq!(handed.sentences[0].blocks, [1]);
-    assert_eq!(handed.unsaid, [0, 2, 3, 4, 5, 6]);
+    assert_eq!(handed.unsaid, [0, 2, 3, 4, 5, 6, 7]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_nobody_can_see_stays_out_and_what_a_text_needs_is_marked() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("old.js"), "one\u{200b}\ntwo\n").unwrap();
+    let runs = lab.open().await;
+    let write = |path, text| using("write_file", json!({ "path": path, "text": text }));
+    let edit = |old, new| json!({ "path": "old.js", "old": old, "new": new });
+    let choice = json!({
+        "answer": "Yes", "effect": "It is done.", "edits": [edit("two", "two\u{e0041}")],
+    });
+    let ask = json!({
+        "doing": "Naming it.", "sentence": "Is it ___?", "path": "old.js", "line": 2,
+        "choices": [choice], "waiting": "Nothing.",
+    });
+    let script = vec![
+        using("read_file", json!({ "path": "old.js" })),
+        write("new.js", "let fine;\nconst { \u{3164} } = globalThis;\n"),
+        using("edit_file", edit("two", "two\u{200b}")),
+        using("ask_person", ask),
+        using("edit_file", edit("one", "1")),
+        write("hello.md", "می\u{200c}خواهم ✔\u{fe0f}\n"),
+        finish(),
+    ];
+    let run = start(&runs, script);
+    let run = until_it(&runs, &run, RunState::Ready).await;
+
+    let refused = |step: &&RunStep| step.kind == RunStepKind::Refused;
+    let steps = runs.get(&run.run_id).unwrap().steps;
+    let refused: Vec<_> = steps.iter().filter(refused).collect();
+    let why = "Wanted to write a character that nobody can see.";
+    assert!(refused.len() == 3 && refused.iter().all(|step| step.text == why));
+
+    let review = look(&runs, &run);
+    let marks = review.files.iter().map(|file| {
+        assert_eq!(file.unseen.len() as u32, file.unseen_count);
+        let marks = file.unseen.iter();
+        let marks: Vec<_> = marks.map(|mark| (mark.line, mark.at, mark.char)).collect();
+        (&*file.path, marks)
+    });
+    let expected = [
+        ("hello.md", vec![(1, 2, '\u{200c}'), (1, 10, '\u{fe0f}')]),
+        ("old.js", vec![(1, 1, '\u{200b}')]),
+    ];
+    assert!(marks.eq(expected));
 }
 
 #[tokio::test(flavor = "multi_thread")]

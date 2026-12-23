@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckpointTrouble, CheckpointWork, FileEvent, MachineReading, RunCursor, RunUpdates, SessionId,
-    TerminalCursor, TerminalEvent, WatchFile,
+    CheckpointTrouble, CheckpointWork, FileEvent, MachineReading, Remembered, RunCursor,
+    RunUpdates, SessionId, TerminalCursor, TerminalEvent, WatchFile,
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -27,6 +27,9 @@ pub struct StreamRequest {
     /// Projects that are being saved or put back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checkpoints: bool,
+    /// New automatic saves only. No replay of the person's list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory: bool,
 }
 
 /// One JSON object per line. Sources advance and end independently.
@@ -57,5 +60,8 @@ pub enum StreamEvent {
         works: Vec<CheckpointWork>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         trouble: Vec<CheckpointTrouble>,
+    },
+    Memory {
+        receipt: Remembered,
     },
 }

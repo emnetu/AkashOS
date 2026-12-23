@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use akash_proto::{
-    Change, ChangeKind, HistoryPage, ProjectHistory, ProjectId, ProjectRef, Repository,
+    Change, ChangeKind, HistoryPage, ProjectHistory, ProjectId, ProjectRef, Repository, git_skipped,
 };
 use leptos::{prelude::*, task::spawn_local};
 
@@ -185,15 +185,15 @@ impl Start {
     }
 }
 
-/// Changed files and the latest commits of a project, with room for so many files. The first
-/// heading ends with the `children`. In a window with this project `alone`, the way to all
-/// its files stands there.
+/// Changed files and the latest commits of a project, with room for so many files. In a
+/// window with this project `alone`, the way to all its files stands here too. As a `part`
+/// of the work it has that name, and may have the focus.
 #[component]
 pub fn Brief(
     work: Work,
     #[prop(into)] room: Signal<usize>,
     #[prop(optional, into)] alone: Signal<bool>,
-    #[prop(optional)] children: Option<Children>,
+    #[prop(optional)] part: Option<&'static str>,
 ) -> impl IntoView {
     let start = work.start;
     let news = work.area.news;
@@ -224,13 +224,14 @@ pub fn Brief(
         start.now.with(|now| match &now.known {
             Known::Repository(repository) => {
                 let what = match (repository.changes.is_empty(), repository.partial) {
-                    (false, _) => "Changed on",
-                    (true, false) => "All committed on",
-                    (true, true) => "Some files couldn't be compared on",
+                    (false, _) => "Changed".to_owned(),
+                    (true, false) => git_skipped(repository.skipped)
+                        .unwrap_or_else(|| "All committed".to_owned()),
+                    (true, true) => "Some files couldn't be compared".to_owned(),
                 };
                 let branch = repository.branch.clone();
                 let branch = branch.unwrap_or_else(|| "no branch".to_owned());
-                Some(view! { <h3>{what} " " <code>{branch}</code></h3> })
+                Some(view! { <h3>{what} " on " <code>{branch}</code></h3> })
             }
             _ => None,
         })
@@ -242,6 +243,11 @@ pub fn Brief(
     });
     let said = move || {
         let (said, is_late) = start.now.with(|now| match &now.known {
+            Known::Repository(repository)
+                if repository.partial || !repository.changes.is_empty() =>
+            {
+                git_skipped(repository.skipped).map(|note| (format!("{note}."), false))
+            }
             Known::Repository(_) => None,
             Known::Asking => Some(("Looking at what changed".to_owned(), true)),
             // Among others, a project with nothing to say only has its name.
@@ -269,7 +275,7 @@ pub fn Brief(
         clock.listed(ms)
     };
     view! {
-        <section class="w-work-brief" aria-label="What changed">
+        <section class="w-work-brief" aria-label="What changed" data-field=part tabindex=part.map(|_| "-1")>
             <div class="w-work-head">
                 {head}
                 <Show when=move || alone.get() && is_repository.get()>
@@ -277,7 +283,6 @@ pub fn Brief(
                         "All files " <kbd>"Ctrl P"</kbd>
                     </button>
                 </Show>
-                {children.map(|children| children())}
             </div>
             {said}
             <For each=shown key=|change| format!("{change:?}") let:change>
@@ -328,7 +333,7 @@ fn Changed(work: Work, change: Change) -> impl IntoView {
         move |_| work.compare(Some(path.clone()))
     };
     view! {
-        <button class="w-work-change" data-field=field on:click=compare>
+        <button class="w-work-change" data-field=field data-first on:click=compare>
             <Sign icon=Icon::File />
             <code class="link">{path}</code>
             {note}

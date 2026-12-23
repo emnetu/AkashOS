@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
+import { windowTimeout } from "./contract.mjs";
 import { grant, NotBuilt, projectName, route } from "./day-project.mjs";
 import { action, answer, ask, named, onScreen, readLines, show, type, use } from "./day-ui.mjs";
 import { pauseLine } from "./day-work.mjs";
@@ -12,7 +13,7 @@ const proof = "Practice used the answer. Only the requested note went in first, 
 const runs = async () => (await route("/api/run/updates", { after: 0 })).runs;
 
 async function waitForRun(project_id, state, run_id) {
-  const deadline = performance.now() + 15_000;
+  const deadline = performance.now() + windowTimeout(15_000);
   for (;;) {
     const current = await runs();
     assert(current.length <= 1, "Expected only the practice run in this new store.");
@@ -302,7 +303,7 @@ export async function practice({ page, boot, photo, confirm, probe }, whileWorki
     await practiceReceipt(page, "Put in", includeExtra ? "Put in" : "Left out");
     await photo(includeExtra ? "applied" : "requested-applied");
     await use(page, action(panel, /^(?:Undo: )?Take it out again\b/i), "Undo practice change",
-      { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i });
+      { key: "Control+z", hint: /\bundo\b.*ctrl\s*\+?\s*z\b/i });
     await practiceReceipt(page, "Taken out", includeExtra ? "Taken out" : null);
     await probe(() => undone(project_id, offer.run_id));
     await photo(includeExtra ? "undone" : "requested-undone");

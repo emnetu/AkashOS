@@ -215,6 +215,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-memory"
+version = "0.1.0"
+dependencies = [
+ "akash-cards",
+ "akash-fs",
+ "akash-kernel",
+ "akash-proto",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+ "zeroize",
+]
+
+[[package]]
 name = "akash-proto"
 version = "0.1.0"
 dependencies = [
@@ -234,7 +252,6 @@ dependencies = [
  "akash-proto",
  "async-trait",
  "base64 0.22.1",
- "bstr",
  "gix-glob",
  "gix-ignore",
  "junction",
@@ -258,6 +275,7 @@ name = "akash-surface"
 version = "0.1.0"
 dependencies = [
  "akash-cards",
+ "akash-diff",
  "akash-figures",
  "akash-proto",
  "akash-space",
@@ -286,6 +304,7 @@ dependencies = [
  "akash-fs",
  "akash-kernel",
  "akash-live",
+ "akash-memory",
  "akash-proto",
  "akash-run",
  "anyhow",

@@ -15,10 +15,14 @@ use crate::{
     blocks::{Compared, LINES},
     copy::now_in,
     handover::{Handed, Places},
+    later::runs_later,
     may::allows,
-    names::{holds_a_key, runs_later},
+    names::holds_a_key,
     store::{Record, Store, digest, digest_of, digest_of_text},
 };
+
+/// Marks in one file. The person hears how many there are, but nobody reads more of them.
+const MARKS: usize = 100;
 
 /// The contents of a file and whether it can be executed. `None` when it isn't there.
 type Now = Option<(Vec<u8>, bool)>;
@@ -112,14 +116,19 @@ impl Looked {
                     },
                 });
             }
-            let agent = file.versions.agent.as_deref();
+            let (start, agent) = (&file.versions.start, &file.versions.agent);
+            let mut unseen = compared.unseen();
+            let unseen_count = unseen.len() as u32;
+            unseen.truncate(MARKS);
             files.push(ReviewFile {
                 path: file.path.clone(),
                 kind: file.versions.change.kind(),
                 added,
                 removed,
                 changed_meanwhile: now.is_ok() && compared.others,
-                runs_later: agent.and_then(|text| runs_later(&file.path, Some(text))),
+                runs_later: runs_later(&file.path, start.as_deref(), agent.as_deref()),
+                unseen,
+                unseen_count,
             });
         }
         RunReview {
