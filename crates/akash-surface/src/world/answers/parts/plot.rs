@@ -132,6 +132,77 @@ impl Words {
     }
 }
 
+/// How somebody goes along a picture: with the pointer, or from place to place with keys.
+/// Left and down go back, right and up go on, as they do along time.
+#[derive(Clone, Copy)]
+pub struct Walk {
+    pub count: usize,
+    pub at: RwSignal<Option<usize>>,
+    pub node: NodeRef<html::Div>,
+}
+
+impl Walk {
+    pub fn new(count: usize) -> Self {
+        Self {
+            count,
+            at: RwSignal::new(None),
+            node: NodeRef::new(),
+        }
+    }
+
+    pub fn go(self, to: Option<usize>) {
+        if self.at.get_untracked() != to {
+            self.at.set(to);
+        }
+    }
+
+    /// Where the pointer is, from the left and from the top, and how wide the picture is.
+    pub fn place(self, event: &ev::PointerEvent) -> Option<(f64, f64, f64)> {
+        let node = self.node.get_untracked()?;
+        let shown = node.get_bounding_client_rect();
+        let (wide, high) = (
+            f64::from(node.offset_width()),
+            f64::from(node.offset_height()),
+        );
+        // The world can be drawn smaller than it is.
+        let x = (f64::from(event.client_x()) - shown.left()) / shown.width() * wide;
+        let y = (f64::from(event.client_y()) - shown.top()) / shown.height() * high;
+        Some((x, y, wide))
+    }
+
+    /// Whether the key belongs to the picture.
+    pub fn step(self, event: &ev::KeyboardEvent) -> bool {
+        if event.ctrl_key() || event.alt_key() || event.meta_key() || self.count == 0 {
+            return false;
+        }
+        let last = self.count - 1;
+        let at = self.at.get_untracked();
+        let to = match event.key().as_str() {
+            "ArrowLeft" | "ArrowDown" => at.map_or(last, |at| at.saturating_sub(1)),
+            "ArrowRight" | "ArrowUp" => at.map_or(0, |at| (at + 1).min(last)),
+            "PageDown" => at.unwrap_or(last).saturating_sub(7),
+            "PageUp" => (at.unwrap_or(last) + 7).min(last),
+            "Home" => 0,
+            "End" => last,
+            // It leads out of the picture first, and only then out of the answer.
+            "Escape" if at.is_some() => {
+                event.prevent_default();
+                self.go(None);
+                return true;
+            }
+            _ => return false,
+        };
+        event.prevent_default();
+        self.go(Some(to));
+        true
+    }
+
+    /// Which place somebody who hears the picture is at. Before the first step, the newest.
+    pub fn heard(self) -> usize {
+        self.at.get().unwrap_or(self.count.saturating_sub(1))
+    }
+}
+
 /// A picture. With grains it can be read: the pointer or the arrow keys choose the nearest
 /// one, and `read` gets its words. A press opens the record it stands for.
 #[component]
@@ -145,32 +216,27 @@ pub fn Plot(
     words: Vec<Words>,
 ) -> impl IntoView {
     let here = Here::expect();
-    let node = NodeRef::<html::Div>::new();
     let mut drawn = under;
     drawn.grains(&grains);
     drawn.0.push_str(&over.finish());
-    let count = grains.len();
+    let walk = Walk::new(grains.len());
     let opens = grains.iter().any(|grain| grain.way.is_some());
-    let label = (count > 1).then(|| {
+    let label = (walk.count > 1).then(|| {
         let enter = if opens { ", Enter opens it" } else { "" };
-        format!("{count} values. Left and right go from one to the next{enter}.")
+        format!(
+            "{} values. Left and right go from one to the next{enter}.",
+            walk.count
+        )
     });
     let grains = StoredValue::new(grains);
-    let chosen = RwSignal::new(None::<usize>);
-    let choose = move |next: Option<usize>| {
-        if chosen.get_untracked() != next {
-            chosen.set(next);
-            let says = |at: usize| grains.with_value(|grains| grains.get(at)?.says.clone().into());
-            read.set(next.and_then(says));
-        }
-    };
+    let chosen = walk.at;
+    let choose = move |next: Option<usize>| walk.go(next);
+    Effect::new(move |_| {
+        let says = |at: usize| grains.with_value(|grains| Some(grains.get(at)?.says.clone()));
+        read.set(chosen.get().and_then(says));
+    });
     let nearest = move |event: &ev::PointerEvent| {
-        let node = node.get_untracked()?;
-        let shown = node.get_bounding_client_rect();
-        let wide = f64::from(node.offset_width());
-        // The world can be drawn smaller than it is.
-        let x = (f64::from(event.client_x()) - shown.left()) / shown.width() * wide;
-        let y = (f64::from(event.client_y()) - shown.top()) / shown.height() * height;
+        let (x, y, wide) = walk.place(event)?;
         grains.with_value(|grains| {
             let far = |grain: &Grain| (grain.x * wide - x).hypot(grain.y - y);
             let near = grains.iter().map(far).enumerate();
@@ -185,26 +251,11 @@ pub fn Plot(
         }
     };
     let step = move |event: ev::KeyboardEvent| {
-        let last = count.saturating_sub(1);
-        let next = match (event.key().as_str(), chosen.get_untracked()) {
-            ("ArrowRight" | "ArrowDown", at) => at.map_or(0, |at| (at + 1).min(last)),
-            ("ArrowLeft" | "ArrowUp", at) => at.map_or(last, |at| at.saturating_sub(1)),
-            ("Home", _) => 0,
-            ("End", _) => last,
-            ("Enter", Some(_)) => {
-                event.prevent_default();
-                return press();
-            }
-            // It leads out of the picture first, and only then out of the answer.
-            ("Escape", Some(_)) => {
-                event.prevent_default();
-                return choose(None);
-            }
-            _ => return,
-        };
-        if count > 1 {
+        if event.key() == "Enter" && chosen.get_untracked().is_some() {
             event.prevent_default();
-            choose(Some(next));
+            press();
+        } else if walk.count > 1 {
+            walk.step(&event);
         }
     };
     let mark = move || {
@@ -227,7 +278,7 @@ pub fn Plot(
     view! {
         <div
             class="plot"
-            node_ref=node
+            node_ref=walk.node
             style=format!("height:{height}px")
             data-reads=opens
             tabindex=label.is_some().then_some("0")

@@ -3,8 +3,8 @@
 use std::fs;
 
 use akash_proto::{
-    Deed, FieldName, PlacementContent, ProjectId, Run, RunDetail, RunState, Value as Known,
-    ViewSpec,
+    Deed, FieldName, PlacementContent, ProjectId, RecordId, Run, RunDetail, RunState,
+    Value as Known, ViewSpec,
 };
 
 use super::{
@@ -34,6 +34,19 @@ async fn save(app: &Router, project: &str, path: &str, text: &str) {
     file["text"] = json!(text);
     let saved = post(app, "/api/live/save", file).await;
     assert_eq!(saved.status, StatusCode::OK);
+}
+
+/// The run, once it has stopped working.
+async fn worked(app: &Router, mut run: Run) -> Run {
+    for _ in 0..500 {
+        if run.state != RunState::Working {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        let known = post(app, "/api/run/get", json!({ "run_id": run.run_id })).await;
+        run = known.json::<RunDetail>().run;
+    }
+    run
 }
 
 /// The one answer that was kept, as it stands on the Desk now.
@@ -112,15 +125,8 @@ async fn what_agents_did_is_told_from_what_was_written_down_about_them() {
         "task": "Open on Saturdays too.",
         "with": { "agent": "practice", "script": [{ "do": "say", "text": "I had a look." }] },
     });
-    let mut run: Run = post(&app, "/api/run/start", start).await.json();
-    for _ in 0..500 {
-        if run.state != RunState::Working {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        let known = post(&app, "/api/run/get", json!({ "run_id": run.run_id })).await;
-        run = known.json::<RunDetail>().run;
-    }
+    let run = post(&app, "/api/run/start", start).await.json();
+    let run = worked(&app, run).await;
 
     let view = asked(&app, "What did the agents do today?").await;
     assert_eq!(
@@ -180,4 +186,111 @@ async fn a_kept_answer_stays_as_it_was_read_and_its_link_finds_the_project_again
     let app = granted(Arc::new(kernel), root).await;
     let closed = again(&app).await;
     assert_eq!((leads(&closed), &closed.title), (None, &view.title));
+}
+
+#[tokio::test]
+async fn what_an_agent_answers_about_a_project_stands_with_the_lines_that_show_it() {
+    let (tmp, kernel) = projects();
+    let river = tmp.path().join("river");
+    fs::write(river.join("board.rs"), "fn next() {\n    sort();\n}\n").unwrap();
+    let app = granted(kernel, tmp.path()).await;
+    let project = boot(&app).await.live.projects[0].clone();
+    let finish = |report: &str, found: Value, not_done: Value| {
+        json!({ "do": "use", "tool": "finish", "input": {
+            "report": report, "found": found, "not_done": not_done,
+        } })
+    };
+    let read = json!({ "do": "use", "tool": "read_file", "input": { "path": "board.rs" } });
+    let start = |may_change: &str| {
+        json!({
+            "project_id": project.project_id,
+            "task": "How is the board sorted?",
+            "may_change": { "is": may_change },
+            "with": { "agent": "practice", "script": [
+                { "do": "wait", "ms": 300 },
+                read,
+                finish(
+                    "By the time a ferry leaves.\nNothing else counts.",
+                    json!([
+                        { "says": "Delays may count too.", "path": "", "line": 0 },
+                        { "says": "Sorting happens here.", "path": "board.rs", "line": 2 },
+                    ]),
+                    json!([{ "says": "Who calls it.", "why": "I only read one file." }]),
+                ),
+                finish("Every minute.", json!([]), json!([])),
+            ] },
+        })
+    };
+    let reply = async |run: &Run| {
+        let about = json!({ "run_id": run.run_id });
+        post(&app, "/api/run/reply", about).await
+    };
+
+    let run: Run = post(&app, "/api/run/start", start("nothing")).await.json();
+    let early = reply(&run).await;
+    assert_eq!(early.status, StatusCode::CONFLICT);
+    assert_eq!(early.json::<Value>()["message"], "There is no answer yet.");
+
+    let run = worked(&app, run).await;
+    assert_eq!(run.state, RunState::Ready);
+    let view: ViewSpec = reply(&run).await.json();
+    assert_eq!(view.title, "How is the board sorted?");
+    let evidence = view.evidence.as_ref().unwrap();
+    let says = |id: &RecordId| {
+        let record = evidence.records.iter().find(|record| record.id == *id);
+        match record.unwrap().known(FieldName::Says).unwrap() {
+            Known::Said { text, .. } => text.as_str(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let answer: Vec<&str> = evidence.reply.iter().map(says).collect();
+    assert_eq!(
+        answer,
+        ["By the time a ferry leaves.", "Nothing else counts."]
+    );
+    let [found, open] = &evidence.parts[..] else {
+        panic!("{} parts", evidence.parts.len());
+    };
+    assert_eq!(says(&found.rows[0]), "Sorting happens here.");
+    assert_eq!(says(&found.rows[1]), "Delays may count too.");
+    assert_eq!(says(&open.rows[0]), "Who calls it.");
+    let shown = evidence
+        .records
+        .iter()
+        .find(|one| one.id == found.rows[0])
+        .unwrap();
+    let line = Deed::OpenFile {
+        project: project.project_id.clone(),
+        path: "board.rs".into(),
+        line: Some(2),
+    };
+    assert_eq!(shown.opens, Some(line));
+    assert_eq!(
+        shown.known(FieldName::Code),
+        Some(&Known::Code("sort();".into()))
+    );
+    let place = Deed::Go {
+        place: project.place.clone(),
+    };
+    assert!(
+        evidence
+            .records
+            .iter()
+            .any(|one| one.opens.as_ref() == Some(&place))
+    );
+
+    let again = json!({ "run_id": run.run_id, "words": "How often is it drawn?" });
+    let run = worked(&app, post(&app, "/api/run/resume", again).await.json()).await;
+    let next: ViewSpec = reply(&run).await.json();
+    assert_eq!(next.title, "How often is it drawn?");
+    assert_ne!(next.id, view.id);
+
+    let task: Run = post(&app, "/api/run/start", start("everything"))
+        .await
+        .json();
+    let task = worked(&app, task).await;
+    assert_eq!(reply(&task).await.status, StatusCode::CONFLICT);
+    let unknown = json!({ "run_id": "nobody" });
+    let unknown = post(&app, "/api/run/reply", unknown).await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }
