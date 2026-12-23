@@ -50,6 +50,7 @@ pub struct RecoveryFile {
     file: File,
     opened: Fingerprint,
     mode: u32,
+    names: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +141,7 @@ impl RecoveryFolder<'_> {
             file,
             opened: Fingerprint::of(&meta),
             mode: mode(&meta),
+            names: meta.nlink(),
         })
     }
 
@@ -413,6 +415,11 @@ impl RecoveryFile {
     /// The nine permission bits. Where files have none, only whether it is write-protected.
     pub fn mode(&self) -> u32 {
         self.mode
+    }
+
+    /// How many names lead to it, here and anywhere else.
+    pub fn names(&self) -> u64 {
+        self.names
     }
 
     /// Whether this is the file that was read before, and nobody has changed it since.
