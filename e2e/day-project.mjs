@@ -90,8 +90,8 @@ export function grant(boot) {
 }
 
 export async function currentStanding(project) {
-  // The first world response may arrive before Git has finished reading the copy.
-  const deadline = performance.now() + windowTimeout(5_000);
+  // Give the cold repository scan as long as the window gets to open the project.
+  const deadline = performance.now() + windowTimeout(12_000);
   for (;;) {
     const { places } = await route("/api/world");
     const place = places.find(p => p.id === project.place);
