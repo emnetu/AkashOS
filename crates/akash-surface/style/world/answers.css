@@ -274,9 +274,49 @@
 
 /* While it is being made, and when there is no answer. */
 
-.w-answer-body:has(> .w-answer-doing) {
+.w-answer-body:has(> :is(.w-answer-doing, [data-reading])) {
   /* The room of an answer with a few rows. */
   min-height: 480px;
+}
+
+/* What is read stands where the sentence will stand, and stays quiet until it's there. */
+
+.w-answer-head[data-reading="on"] h1 {
+  color: var(--quiet);
+}
+
+.w-answer-far {
+  grid-column: 2;
+  color: var(--quiet);
+  white-space: nowrap;
+
+  & [data-soon] {
+    visibility: hidden;
+  }
+}
+
+/* The sentence first, then what shows it, then where it's from. */
+
+@keyframes w-answer-comes {
+  from {
+    opacity: var(--from, 0);
+  }
+}
+
+.w-answer-view[data-fresh] {
+  & > * {
+    animation: w-answer-comes var(--reveal) var(--settle) var(--quick) backwards;
+  }
+
+  & > .w-answer-head {
+    --from: 0.45;
+    animation-duration: var(--quick);
+    animation-delay: 0s;
+  }
+
+  & > .w-answer-foot {
+    animation-delay: calc(var(--quick) * 1.5);
+  }
 }
 
 .w-answer-doing,

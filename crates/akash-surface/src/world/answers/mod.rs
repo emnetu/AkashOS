@@ -254,16 +254,20 @@ impl Body {
                 State::Gone => 4,
             })
         });
+        // Someone who waited sees it come. What was there before just stands there.
+        let waited = StoredValue::new(false);
         let contents = move || {
             // Read, and not only tracked: a memo nobody reads doesn't listen to anything.
-            let _ = phase.get();
+            waited.update_value(|waited| *waited |= phase.get() < 2);
             match self.state.get_untracked() {
                 State::Asking { .. } => view! { <waiting::Asking body=self /> }.into_any(),
                 State::Reading(_) => view! { <reading::Reading body=self /> }.into_any(),
                 State::Nothing(notice) => {
                     view! { <waiting::Nothing body=self notice /> }.into_any()
                 }
-                State::There(view) => view! { <frame::Frame view /> }.into_any(),
+                State::There(view) => {
+                    view! { <frame::Frame view fresh=waited.get_value() /> }.into_any()
+                }
                 State::Gone => ().into_any(),
             }
         };
