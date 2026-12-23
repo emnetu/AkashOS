@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 use akash_kernel::{LinuxKernel, SharedKernel};
+use akash_proto::{Spot, World};
 use serde_json::Value;
 
 use super::*;
@@ -139,12 +140,23 @@ async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
         json!({"project_id":river,"path":""}),
     )
     .await;
+    let entries = listing.json::<Vec<ProjectEntry>>();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].name, ".env");
+    assert!(entries[0].private && !entries[0].blocked);
+    assert_eq!(entries[1].name, "main.rs");
+    assert!(!entries[1].private && !entries[1].directory);
+    assert_eq!(entries[1].size, Some(5));
+    assert_eq!(entries[1].changed, None);
+    let mut private = json!({"project_id":river,"path":".env"});
     assert_eq!(
-        listing.json::<Vec<ProjectEntry>>(),
-        [ProjectEntry {
-            name: "main.rs".into(),
-            directory: false,
-        }]
+        post(&app, "/api/live/read", private.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    private["allow_private"] = json!(true);
+    assert_eq!(
+        post(&app, "/api/live/read", private).await.status,
+        StatusCode::OK
     );
     let file = json!({"project_id":river,"path":"main.rs"});
     let first = post(&app, "/api/live/read", file.clone())
@@ -200,7 +212,13 @@ async fn the_editor_rejects_paths_outside_the_grant_binary_files_and_large_files
         .await;
         assert_eq!(answer.status.as_u16(), status, "{name}");
         assert_eq!(answer.header("cache-control"), "no-store");
-        answer.json::<ApiError>();
+        let message = answer.json::<ApiError>().message;
+        match name {
+            "zero" => assert!(message.contains("binary")),
+            "binary" => assert!(message.contains("UTF-8")),
+            "large" => assert!(message.contains("256 KiB")),
+            _ => {}
+        }
     }
     let missing = post(
         &app,
@@ -209,6 +227,100 @@ async fn the_editor_rejects_paths_outside_the_grant_binary_files_and_large_files
     )
     .await;
     assert_eq!(missing.status, StatusCode::GONE);
+}
+
+#[tokio::test]
+async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_private_text() {
+    let (tmp, kernel) = projects();
+    let dir = tmp.path().join("river");
+    fs::create_dir(dir.join(".git")).unwrap();
+    fs::create_dir(dir.join("sources")).unwrap();
+    fs::write(dir.join(".gitignore"), "*.log\n!public.log\n").unwrap();
+    fs::write(dir.join("sources/.gitignore"), "/hidden\n").unwrap();
+    for name in [
+        ".env",
+        ".git/config",
+        "sources/hidden",
+        "private.log",
+        "public.log",
+    ] {
+        fs::write(dir.join(name), "match.42").unwrap();
+    }
+    fs::write(
+        dir.join("sources/renderer.rs"),
+        "first\r\n\u{1f34a} match.42 and MATCH.42 here\r\n",
+    )
+    .unwrap();
+    let app = granted(kernel, tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    let search = |kind: &str, query: &str, include: bool| {
+        post(
+            &app,
+            "/api/live/search",
+            json!({"project_id":id,"kind":kind,"query":query,"include_ignored":include}),
+        )
+    };
+    let names = search("name", "srcs/rendrer.rs", false)
+        .await
+        .json::<Value>();
+    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
+    assert_eq!(
+        names["matches"][0]["positions"],
+        json!([0, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18])
+    );
+    let names = search("name", "renedrer.rs", false).await.json::<Value>();
+    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
+    let plain = search("text", "match.42", false).await.json::<Value>();
+    let hits = plain["matches"].as_array().unwrap();
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits[0]["path"], "public.log");
+    assert_eq!(hits[1]["line"], 2);
+    assert_eq!(hits[1]["column"], 3);
+    assert_eq!(hits[2]["column"], 16);
+    assert_eq!(hits[2]["snippet"], "\u{1f34a} match.42 and MATCH.42 here");
+    assert_eq!(hits[2]["highlight"], json!({"start":15,"end":23}));
+    let all = search("regex", r"match\.\d+", true).await.json::<Value>();
+    assert_eq!(all["matches"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        search("regex", "[", true).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
+#[tokio::test]
+async fn a_new_project_search_invalidates_even_a_partially_consumed_page() {
+    let (tmp, kernel) = projects();
+    fs::write(tmp.path().join("river/many"), "word ".repeat(180)).unwrap();
+    let app = granted(kernel, tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    let first = post(
+        &app,
+        "/api/live/search",
+        json!({"project_id":id,"kind":"text","query":"word"}),
+    )
+    .await
+    .json::<Value>();
+    let more = |cursor: &Value| {
+        post(
+            &app,
+            "/api/live/search/more",
+            json!({"project_id":id,"cursor":cursor}),
+        )
+    };
+    let second = more(&first["cursor"]).await.json::<Value>();
+    assert!(second["matches"][0]["column"].as_u64().unwrap() > 1);
+    assert_eq!(more(&first["cursor"]).await.status, StatusCode::CONFLICT);
+    assert_eq!(
+        post(
+            &app,
+            "/api/live/search",
+            json!({"project_id":id,"kind":"name","query":"many"})
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(more(&second["cursor"]).await.status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
@@ -230,6 +342,16 @@ async fn repository_inspection_is_local_to_one_id_even_for_a_new_branch() {
     let snapshot = inspect(0).await.json::<akash_proto::Repository>();
     assert_eq!(snapshot.branch.as_deref(), Some("trunk"));
     assert_eq!(snapshot.changes[0].path, "new.rs");
+    let listing = post(
+        &app,
+        "/api/live/list",
+        json!({"project_id":projects[0].project_id,"path":""}),
+    )
+    .await
+    .json::<Value>();
+    assert_eq!(listing[0]["name"], ".git");
+    assert_eq!(listing[0]["blocked"], true);
+    assert_eq!(listing[1]["changed"], true);
     assert_eq!(inspect(1).await.status, StatusCode::NOT_FOUND);
     let extra = json!({"project_id": projects[0].project_id, "path":"../lake"});
     assert_eq!(
@@ -246,7 +368,6 @@ async fn a_restored_reference_and_every_call_on_an_ended_session_are_inert() {
     let saved = call(&app, Method::PUT, "/api/canvas/shell", &pin.to_string()).await;
     assert_eq!(saved.status, StatusCode::OK);
     for (action, body) in [
-        ("stream", json!({"session_id":"gone","after":0})),
         ("input", json!({"session_id":"gone","input":"x"})),
         (
             "resize",
@@ -261,4 +382,120 @@ async fn a_restored_reference_and_every_call_on_an_ended_session_are_inert() {
     let restored = boot(&app).await;
     assert_eq!(serde_json::to_value(&restored.canvas[0]).unwrap(), pin);
     assert!(restored.live.terminals.is_empty());
+}
+
+#[tokio::test]
+async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_independently() {
+    let app = service().await;
+    let path = "/api/stream";
+    let body = json!({"terminals":[{"session_id":"gone","after":55},{"session_id":"other"}]});
+    let no_origin = call(&app, Method::POST, path, &body.to_string()).await;
+    assert_eq!(no_origin.status, StatusCode::FORBIDDEN);
+    let mut proxy = request(path, body.clone());
+    proxy
+        .headers_mut()
+        .insert("x-forwarded-host", "127.0.0.1:7777".parse().unwrap());
+    assert_eq!(send(&app, proxy).await.status, StatusCode::FORBIDDEN);
+    let answer = post(&app, path, body).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header("content-type"), "application/x-ndjson");
+    let mut ids = std::str::from_utf8(&answer.body)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let event: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(event["source"], "terminal");
+            assert_eq!(event["type"], "ended");
+            event["session_id"].as_str().unwrap().to_owned()
+        })
+        .collect::<Vec<_>>();
+    ids.sort();
+    assert_eq!(ids, ["gone", "other"]);
+    for invalid in [
+        json!({}),
+        json!({"terminals":[{"session_id":"a"},{"session_id":"a"}]}),
+        json!({"terminals":[{"session_id":"a","command":"no"}]}),
+    ] {
+        assert_eq!(
+            post(&app, path, invalid).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_place_stays_where_it_was_put() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("river")).unwrap();
+    fs::create_dir(root.join("lake")).unwrap();
+    let start = async |folders: &[&str]| {
+        let mut kernel =
+            LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0").unwrap();
+        for name in folders {
+            kernel = kernel.with_project(root.join(name)).unwrap();
+        }
+        granted(Arc::new(kernel), root).await
+    };
+    let world =
+        async |app: &Router| -> World { call(app, Method::GET, "/api/world", "").await.json() };
+
+    let app = start(&["river", "lake"]).await;
+    let first = world(&app).await;
+    assert_eq!(first.places[1].name, "river");
+    assert!(first.places.iter().all(|p| p.spot.is_none()));
+    let river = format!("/api/world/place/{}", first.places[1].id.0);
+    let put = async |path: String, body: Value| {
+        call(&app, Method::PUT, &path, &body.to_string())
+            .await
+            .status
+    };
+    let view = json!({"x": 1.0, "y": 2.0, "zoom": 0.5});
+    assert_eq!(
+        put(format!("{river}/spot"), json!({"x": 40.0, "y": -7.5})).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        put("/api/world/view".into(), view.clone()).await,
+        StatusCode::NO_CONTENT
+    );
+    for (path, body, status) in [
+        (
+            format!("{river}/spot"),
+            json!({"x": 1e300, "y": 0.0}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "/api/world/view".into(),
+            json!({"x": 0.0, "y": 0.0, "zoom": 0.0}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "/api/world/place/unknown/spot".into(),
+            json!({"x": 0.0, "y": 0.0}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        assert_eq!(put(path, body).await, status);
+    }
+    let open = call(&app, Method::DELETE, &river, "").await;
+    assert_eq!(open.status, StatusCode::CONFLICT);
+    drop(app);
+
+    let app = start(&["river"]).await;
+    let again = world(&app).await;
+    let [lake, river] = again.places.as_slice() else {
+        panic!("{again:?}")
+    };
+    assert_eq!(river.id, first.places[1].id);
+    assert_ne!(river.project, first.places[1].project);
+    assert_eq!(river.spot, Some(Spot { x: 40.0, y: -7.5 }));
+    assert_eq!(serde_json::to_value(again.view).unwrap(), view);
+    assert_eq!((lake.project.as_ref(), lake.spot), (None, None));
+
+    let forgotten = format!("/api/world/place/{}", lake.id.0);
+    let answer = call(&app, Method::DELETE, &forgotten, "").await;
+    assert_eq!(answer.status, StatusCode::NO_CONTENT);
+    assert_eq!(world(&app).await.places.len(), 1);
+    assert!(root.join("lake").is_dir());
 }

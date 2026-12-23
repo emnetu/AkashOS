@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Video, WebPage};
+use crate::{DevServer, PlaceId, Video, WebPage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -23,6 +23,7 @@ pub enum Live {
     Repository { project_id: ProjectId },
     Video(Video),
     WebPage(WebPage),
+    DevServer(DevServer),
 }
 
 /// The active ids at boot, independent of the pins that reference them.
@@ -36,6 +37,8 @@ pub struct LiveCatalog {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrantedProject {
     pub project_id: ProjectId,
+    /// The same project after a restart, when it has a new `project_id`.
+    pub place: PlaceId,
     pub name: String,
 }
 
@@ -57,6 +60,18 @@ pub struct ProjectPath {
 pub struct ProjectEntry {
     pub name: String,
     pub directory: bool,
+    #[serde(default)]
+    pub private: bool,
+    /// A display name only, not a path to open (e.g. Git metadata or a link).
+    #[serde(default)]
+    pub blocked: bool,
+    #[serde(default)]
+    pub link: bool,
+    pub reason: Option<String>,
+    /// Byte length of a regular file, not a directory or link.
+    pub size: Option<u64>,
+    /// None for non-repositories or when a safe comparison wasn't possible.
+    pub changed: Option<bool>,
 }
 
 /// `POST /api/live/read`. Save and watch use the revision returned here.
@@ -164,36 +179,19 @@ pub struct TerminalInput {
     pub input: String,
 }
 
+/// HTTP 408 on a short write. Offsets count UTF-8 bytes, not characters.
+/// Never retry the whole input: its prefix may already have taken effect.
+#[derive(Serialize, Deserialize)]
+pub struct PartialInput {
+    pub written: usize,
+    pub total: usize,
+    pub message: String,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerminalCursor {
     pub session_id: SessionId,
     #[serde(default)]
     pub after: u64,
-}
-
-/// `POST /api/live/terminal/stream`: newline-delimited events. Reconnect
-/// after the last sequence number, or from zero for all retained scrollback.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct TerminalEvent {
-    pub seq: u64,
-    #[serde(flatten)]
-    pub event: TerminalOutput,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum TerminalOutput {
-    /// The next byte is not contiguous. Reset the decoder and terminal parser.
-    Gap,
-    /// Standard padded base64 of PTY text and allowed screen-control bytes.
-    /// The service removes control strings and terminal queries before replay.
-    /// Feed decoded bytes to one streaming terminal parser, not per-frame UTF-8.
-    Output {
-        bytes_b64: String,
-    },
-    Resized {
-        size: TerminalSize,
-    },
-    Ended,
 }

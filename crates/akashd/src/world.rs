@@ -1,0 +1,304 @@
+//! Every place the person has worked in, where it stands, and how it stands.
+//!
+//! Looking into a project can take a while, so asking about the world never waits long:
+//! it answers with what is known and goes on looking.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+use akash_live::Error;
+use akash_proto::{
+    ChangeKind, GrantedProject, Pace, Place, PlaceId, ProjectRef, Repository, Spot, Standing,
+    Viewpoint, World,
+};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use tokio::{sync::watch, time::timeout};
+
+use crate::{
+    Services,
+    reply::{Fault, Reply},
+    store::readable,
+};
+
+const PLACES: &str = "places";
+const WORLD: &str = "world";
+const VIEW: &str = "view";
+
+/// How long the first look may take before the world is shown without it.
+const PATIENCE: Duration = Duration::from_millis(250);
+/// Several windows asking at once are one look.
+const FRESH: Duration = Duration::from_secs(2);
+/// Far beyond any world, and far below where a number loses its precision.
+const EDGE: f64 = 1e9;
+
+/// What is kept about a place, also while its folder isn't granted.
+#[derive(Serialize, Deserialize)]
+struct Known {
+    name: String,
+    spot: Option<Spot>,
+}
+
+pub struct Standings {
+    seen: Mutex<HashMap<PlaceId, Standing>>,
+    /// Counts up whenever a place says something else than before.
+    changed: watch::Sender<u64>,
+    /// Held during a look. When the last one ended.
+    looking: tokio::sync::Mutex<Option<Instant>>,
+}
+
+impl Standings {
+    pub fn new() -> Self {
+        Self {
+            seen: Mutex::default(),
+            changed: watch::Sender::new(0),
+            looking: Default::default(),
+        }
+    }
+
+    fn seen(&self) -> MutexGuard<'_, HashMap<PlaceId, Standing>> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, place: PlaceId, standing: Standing) {
+        let before = self.seen().insert(place, standing.clone());
+        if before.as_ref() != Some(&standing) {
+            self.changed.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// For the window's stream: wakes when the world should be read again.
+    #[allow(dead_code, reason = "the shared stream arrives with the terminals")]
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+}
+
+/// Looks at every granted project, one after the other: only one repository is read at a
+/// time. Waits a moment for what isn't known yet, and never for news.
+pub async fn look(services: &Arc<Services>) {
+    let projects = services.live.catalog().projects;
+    let known = {
+        let seen = services.standings.seen();
+        projects.iter().all(|p| seen.contains_key(&p.place))
+    };
+    let services = services.clone();
+    let all = tokio::spawn(async move {
+        let Ok(mut last) = services.standings.looking.try_lock() else {
+            return;
+        };
+        if last.is_some_and(|ended| ended.elapsed() < FRESH) {
+            return;
+        }
+        for project in projects {
+            let standing = standing(&services, &project).await;
+            services.standings.set(project.place, standing);
+        }
+        *last = Some(Instant::now());
+    });
+    if !known {
+        let _ = timeout(PATIENCE, all).await;
+    }
+}
+async fn standing(services: &Services, project: &GrantedProject) -> Standing {
+    let project_id = project.project_id.clone();
+    let (line, pace) = match services.live.repository(ProjectRef { project_id }).await {
+        Ok(repository) => git(&repository),
+        // Without a repository there is nothing to report, and that is no fault.
+        Err(Error::Missing) => (String::new(), Pace::Quiet),
+        Err(Error::Busy) => match services.standings.seen().get(&project.place) {
+            Some(known) => return known.clone(),
+            None => (String::new(), Pace::Quiet),
+        },
+        Err(_) => (
+            "AkashOS can't read this project's history.".into(),
+            Pace::Quiet,
+        ),
+    };
+    Standing {
+        line,
+        since_ms: None,
+        pace,
+        needs: Vec::new(),
+    }
+}
+
+fn git(repository: &Repository) -> (String, Pace) {
+    let on = match &repository.branch {
+        Some(branch) => format!(" on {branch}"),
+        None => " on no branch".into(),
+    };
+    let conflicts = repository
+        .changes
+        .iter()
+        .filter(|c| [c.staged, c.unstaged].contains(&Some(ChangeKind::Conflict)))
+        .count();
+    if conflicts > 0 {
+        let line = match conflicts {
+            1 => format!("One file has a conflict{on}."),
+            n => format!("{n} files have conflicts{on}."),
+        };
+        return (line, Pace::Broken);
+    }
+    let line = match (repository.changes.len(), repository.partial) {
+        (0, false) => format!("Everything is committed{on}."),
+        (0, true) => "Some files couldn't be compared.".into(),
+        (1, false) => format!("One file changed{on}."),
+        (n, false) => format!("{n} files changed{on}."),
+        (1, true) => format!("At least one file changed{on}."),
+        (n, true) => format!("At least {n} files changed{on}."),
+    };
+    (line, Pace::Quiet)
+}
+
+impl Services {
+    pub fn world(&self) -> Reply<World> {
+        let _alone = self.alone();
+        let mut known: HashMap<PlaceId, Known> = self
+            .fs
+            .records(PLACES)?
+            .into_iter()
+            .filter_map(|(id, bytes)| Some((PlaceId(id), readable(PLACES, &bytes)?)))
+            .collect();
+        let mut places = Vec::new();
+        for project in self.live.catalog().projects {
+            let kept = known.remove(&project.place);
+            let renamed = kept.as_ref().is_none_or(|k| k.name != project.name);
+            let place = Known {
+                name: project.name,
+                spot: kept.and_then(|k| k.spot),
+            };
+            if renamed {
+                self.keep(&project.place, &place)?;
+            }
+            let standing = self.standings.seen().get(&project.place).cloned();
+            places.push(Place {
+                standing: standing.unwrap_or_else(quiet),
+                id: project.place,
+                project: Some(project.project_id),
+                name: place.name,
+                spot: place.spot,
+            });
+        }
+        places.extend(known.into_iter().map(|(id, place)| Place {
+            id,
+            name: place.name,
+            project: None,
+            spot: place.spot,
+            standing: Standing {
+                line: "Its folder isn't open.".into(),
+                ..quiet()
+            },
+        }));
+        places.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        let view = self.fs.record(WORLD, VIEW)?;
+        Ok(World {
+            places,
+            view: view.and_then(|bytes| readable(WORLD, &bytes)),
+        })
+    }
+
+    pub fn place_at(&self, id: &PlaceId, spot: Spot) -> Reply<()> {
+        within([spot.x, spot.y])?;
+        let _alone = self.alone();
+        let mut place: Known = self
+            .fs
+            .record(PLACES, &id.0)?
+            .and_then(|bytes| readable(PLACES, &bytes))
+            .ok_or_else(Fault::missing)?;
+        place.spot = Some(spot);
+        self.keep(id, &place)
+    }
+
+    /// Takes a place whose folder isn't open out of the world. Its files are untouched.
+    pub fn forget_place(&self, id: &PlaceId) -> Reply<()> {
+        let _alone = self.alone();
+        if self.live.catalog().projects.iter().any(|p| p.place == *id) {
+            return Err(Fault::new(
+                StatusCode::CONFLICT,
+                "This project is open, so its place stays.",
+            ));
+        }
+        match self.fs.remove_record(PLACES, &id.0)? {
+            true => Ok(()),
+            false => Err(Fault::missing()),
+        }
+    }
+
+    pub fn look_from(&self, view: Viewpoint) -> Reply<()> {
+        within([view.x, view.y])?;
+        if !(1e-4..=1e3).contains(&view.zoom) {
+            return Err(nowhere());
+        }
+        let bytes = serde_json::to_vec(&view).map_err(akash_fs::FsError::from)?;
+        Ok(self.fs.set_record(WORLD, VIEW, &bytes)?)
+    }
+
+    fn keep(&self, id: &PlaceId, place: &Known) -> Reply<()> {
+        let bytes = serde_json::to_vec(place).map_err(akash_fs::FsError::from)?;
+        Ok(self.fs.set_record(PLACES, &id.0, &bytes)?)
+    }
+}
+
+fn quiet() -> Standing {
+    Standing {
+        line: String::new(),
+        since_ms: None,
+        pace: Pace::Quiet,
+        needs: Vec::new(),
+    }
+}
+
+fn within(numbers: [f64; 2]) -> Reply<()> {
+    if numbers.iter().all(|n| n.abs() <= EDGE) {
+        return Ok(());
+    }
+    Err(nowhere())
+}
+
+fn nowhere() -> Fault {
+    Fault::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "That is outside the world.",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use akash_proto::Change;
+
+    use super::*;
+
+    #[test]
+    fn a_place_never_claims_more_than_was_compared() {
+        let change = |unstaged| Change {
+            path: "a".into(),
+            staged: None,
+            unstaged: Some(unstaged),
+        };
+        let line = |changes: Vec<Change>, partial| {
+            git(&Repository {
+                branch: Some("main".into()),
+                changes,
+                commits: Vec::new(),
+                partial,
+            })
+        };
+        let modified = || change(ChangeKind::Modified);
+        for (changes, partial, expected) in [
+            (vec![], false, "Everything is committed on main."),
+            (vec![], true, "Some files couldn't be compared."),
+            (vec![modified()], false, "One file changed on main."),
+            (vec![modified()], true, "At least one file changed on main."),
+        ] {
+            assert_eq!(line(changes, partial), (expected.into(), Pace::Quiet));
+        }
+        assert_eq!(
+            line(vec![modified(), change(ChangeKind::Conflict)], true),
+            ("One file has a conflict on main.".into(), Pace::Broken)
+        );
+    }
+}

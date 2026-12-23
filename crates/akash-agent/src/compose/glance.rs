@@ -10,9 +10,10 @@ use akash_cards::MAX_TITLE;
 use akash_proto::{Glance, Hit};
 
 use crate::{
-    gather::{Answer, Recent, world::World},
+    gather::{Answer, Gap, Recent, world::World},
     intent::{
         Asks, Day, Scope,
+        deeds::{is_app, object_begun},
         lexicon::{Sense, lexicon},
         words::{Word, stem},
     },
@@ -85,6 +86,10 @@ impl Answer {
                     Self::read(world, "What needs me today?", day, None).into_glance(seq);
                 if let Some(words) = missing {
                     glance.detail = Some(format!("Nothing here mentions {words} so far."));
+                } else if query.split_whitespace().count() > 3 {
+                    // It must not look like an answer to what was typed.
+                    glance.detail =
+                        Some("Not sure yet what you mean. This is what needs you today.".into());
                 }
                 glance
             }
@@ -157,10 +162,11 @@ fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> 
         return None;
     }
     let fits = |found: &Answer| !found.hits.is_empty() && found.gap.is_none();
+    let told = |found: &Answer| matches!(found.gap, Some(Gap::Cannot(_)));
     let naming = head.split_whitespace().next_back();
     let naming = naming.is_some_and(|w| NAMING.contains(&w.to_lowercase().as_str()));
     let known = match letters {
-        _ if word.starts_with(|c: char| c.is_ascii_digit()) => true,
+        _ if word.starts_with(|c: char| c.is_ascii_digit()) || is_app(word) => true,
         1 => false,
         2 => lexicon().writes(word) || world.person(&Word::new(word)).is_some(),
         _ => lexicon().writes(word) || world.writes(word),
@@ -176,21 +182,43 @@ fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> 
     // In the middle of a sentence "man" is on its way to "many".
     let wait = !alone && may_be_small(word, naming) && !world.labelled(&stem(word));
     let whole = (known && (!wait || lexicon().exact(word).is_some())).then(|| read(query));
-    if whole.as_ref().is_some_and(fits) {
+    if whole
+        .as_ref()
+        .is_some_and(|found| fits(found) || told(found))
+    {
         return whole;
     }
     let before = (!alone).then(|| read(head)).filter(says_something);
+    if !known && let Some(object) = object_begun(word) {
+        let meant = read(&format!("{head}{object}"));
+        if told(&meant) {
+            return Some(meant);
+        }
+    }
+    // "Print the fl": it is an instruction already. Only what it is about is still open.
+    if before.as_ref().is_some_and(told) {
+        let likely = completions(world, word, naming).into_iter().take(6);
+        let mut named = likely.map(|(candidate, _)| read(&format!("{head}{candidate}")));
+        let named = named.find(|found| told(found) && !found.hits.is_empty());
+        return named.or(before);
+    }
     // One letter more is worth waiting for, unless a name or a day has to come next.
     let enough = if alone || naming { 2 } else { 3 };
     if letters >= enough && !wait {
         let likely = completions(world, word, naming).into_iter().take(6);
-        let mut found = likely.map(|(candidate, _)| read(&format!("{head}{candidate}")));
-        if let Some(found) = found.find(fits) {
+        let found = likely.map(|(candidate, _)| read(&format!("{head}{candidate}")));
+        // "Open the termi" can only become one thing.
+        let sure = |(at, found): &(usize, Answer)| *at == 0 && letters > 3 && told(found);
+        let found = found.enumerate().find(|it| fits(&it.1) || sure(it));
+        if let Some((_, found)) = found {
             return Some(found);
         }
         // It is a word, or can no longer become one that is known. Then say what is wrong.
         let growing = growing || !known && (lexicon().slipping(word) || world.slipping(word));
-        if letters > 3 && !growing {
+        // "The 5th" is all there.
+        let date =
+            word.starts_with(|c: char| c.is_ascii_digit()) && !word.ends_with(char::is_numeric);
+        if (letters > 3 || date) && !growing {
             let whole = whole.unwrap_or_else(|| read(query));
             let better = before.is_none() || !whole.hits.is_empty() || whole.ruled_out();
             if better && says_something(&whole) {
@@ -204,6 +232,7 @@ fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> 
 /// Whether there is an answer, or at least a reason for not having one.
 fn says_something(found: &Answer) -> bool {
     !found.hits.is_empty()
+        || matches!(found.gap, Some(Gap::Cannot(_)))
         || found
             .intent
             .clauses

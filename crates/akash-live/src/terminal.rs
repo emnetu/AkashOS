@@ -1,11 +1,12 @@
-//! One PTY owner per session. HTTP connections hold only cursors into a
-//! bounded replay buffer, so a slow or absent reader cannot block the shell.
+//! One PTY and one VT parser per session. HTTP readers see only the latest
+//! published frame, so a slow or absent reader cannot block the shell.
 
+mod filter;
 mod screen;
 
 use std::{
-    collections::VecDeque,
     io,
+    pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -15,17 +16,16 @@ use akash_proto::{
     SessionId, TerminalClose, TerminalCursor, TerminalEvent, TerminalInput, TerminalOpen,
     TerminalOutput, TerminalResize, TerminalSession, TerminalSize,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
-    time::timeout,
+    time::{MissedTickBehavior, interval, timeout},
 };
 
 use crate::{Error, Result, Workspace, random_id};
+use screen::{Display, Frame};
 
-const BUFFER: usize = 256 * 1024;
-const EVENTS: usize = 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+const FRAME_TIME: Duration = Duration::from_millis(16);
 
 pub(super) struct Sessions {
     active: Arc<Mutex<Vec<Session>>>,
@@ -162,7 +162,12 @@ impl Sessions {
             .map_err(|_| Error::Terminal)?
             .map_err(|_| Error::Terminal)?;
         let id = info.session_id.clone();
-        let (output, tail) = watch::channel(Tail::new(info.clone()));
+        let mut display = Display::new(info.size);
+        let (output, tail) = watch::channel(Tail {
+            info: info.clone(),
+            frame: Arc::new(display.capture(None)),
+            ended: false,
+        });
         let (actions, incoming) = mpsc::channel(8);
         let (lifetime, stop) = oneshot::channel();
         {
@@ -179,12 +184,10 @@ impl Sessions {
         }
         let registry = Arc::downgrade(&self.active);
         tokio::spawn(async move {
-            // Reading must continue while a large paste is blocked on write.
             tokio::select! {
                 biased;
                 _ = stop => {}
-                _ = apply(pty.as_ref(), &output, incoming) => {}
-                _ = pump(pty.as_ref(), &output) => {}
+                _ = pump(pty.as_ref(), &output, incoming, &mut display) => {}
             }
             drop(pty);
             if let Some(active) = registry.upgrade() {
@@ -194,7 +197,8 @@ impl Sessions {
                     .retain(|s| s.id != id);
             }
             drop(slot);
-            output.send_modify(|tail| tail.push(TerminalOutput::Ended));
+            publish(&output, &mut display);
+            output.send_modify(|tail| tail.ended = true);
         });
         Ok(info)
     }
@@ -223,114 +227,144 @@ impl Sessions {
     }
 }
 
-async fn apply(
+async fn write(pty: &dyn Terminal, bytes: &[u8]) -> Result<()> {
+    let mut written = 0;
+    let total = bytes.len();
+    let result = timeout(IO_TIMEOUT, async {
+        while written < total {
+            match pty.write(&bytes[written..]).await? {
+                0 => return Err(io::ErrorKind::WriteZero.into()),
+                n if n <= total - written => written += n,
+                _ => return Err(io::ErrorKind::InvalidData.into()),
+            }
+        }
+        io::Result::Ok(())
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            tracing::warn!(kind = ?error.kind(), "terminal input was interrupted");
+            Err(Error::PartialInput { written, total })
+        }
+        Err(_) => Err(Error::PartialInput { written, total }),
+    }
+}
+
+fn publish(output: &watch::Sender<Tail>, display: &mut Display) {
+    let old = output.borrow().frame.clone();
+    let frame = display.capture(Some(&old));
+    if frame.seq != old.seq {
+        output.send_modify(|tail| {
+            tail.info.size = frame.size;
+            tail.frame = Arc::new(frame);
+        });
+    }
+}
+
+async fn pump(
     pty: &dyn Terminal,
     output: &watch::Sender<Tail>,
     mut incoming: mpsc::Receiver<Action>,
+    display: &mut Display,
 ) {
-    while let Some(Action { change, reply }) = incoming.recv().await {
-        if reply.is_closed() {
-            continue;
-        }
-        let result = match change {
-            Change::Size(size) => pty.resize(size.cols, size.rows).map(|()| {
-                output.send_modify(|tail| tail.push(TerminalOutput::Resized { size }));
-            }),
-            Change::Input(input) => timeout(IO_TIMEOUT, pty.write(input.as_bytes()))
-                .await
-                .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into())),
-        };
-        if let Err(error) = result {
-            // A partial write is not safe to retry.
-            tracing::warn!(kind = ?error.kind(), "a terminal stopped accepting input");
-            let _ = reply.send(Err(Error::Terminal));
-            return;
-        }
-        let _ = reply.send(Ok(()));
-    }
-}
-
-async fn pump(pty: &dyn Terminal, output: &watch::Sender<Tail>) {
     let mut buffer = [0; 8192];
-    let mut screen = screen::Filter::default();
-    let mut visible = Vec::with_capacity(buffer.len());
+    let mut frames = interval(FRAME_TIME);
+    frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut dirty = false;
+    let mut held = 0;
+    // User input and query answers must not interleave, even on a short
+    // write. Neither is allowed to stop the PTY reader.
+    let mut sending: Option<Pin<Box<dyn Future<Output = ()> + Send + '_>>> = None;
     loop {
-        let count = match pty.read(&mut buffer).await {
-            Ok(0) => return,
-            Ok(count) => count,
-            Err(error) => {
-                tracing::warn!(kind = ?error.kind(), "a terminal stopped sending output");
-                return;
+        tokio::select! {
+            _ = frames.tick(), if dirty => {
+                // An interrupted synchronized update must not hide the shell.
+                if display.synchronized() && held < 8 {
+                    held += 1;
+                } else {
+                    publish(output, display);
+                    held = 0;
+                    dirty = false;
+                }
             }
-        };
-        visible.clear();
-        screen.push(&buffer[..count], &mut visible);
-        if !visible.is_empty() {
-            let bytes_b64 = STANDARD.encode(&visible);
-            output.send_modify(|tail| tail.push(TerminalOutput::Output { bytes_b64 }));
+            _ = async { sending.as_mut().unwrap().await }, if sending.is_some() => sending = None,
+            action = incoming.recv(), if sending.is_none() => {
+                let Some(Action { change, reply }) = action else { return };
+                if reply.is_closed() {
+                    continue;
+                }
+                match change {
+                    Change::Size(size) => {
+                        let result = pty.resize(size.cols, size.rows).map(|()| {
+                            display.resize(size);
+                            publish(output, display);
+                            dirty = false;
+                            held = 0;
+                        }).map_err(|_| Error::Terminal);
+                        let _ = reply.send(result);
+                    }
+                    Change::Input(input) => {
+                        sending = Some(Box::pin(async move {
+                            let _ = reply.send(write(pty, input.as_bytes()).await);
+                        }));
+                    }
+                }
+            }
+            result = pty.read(&mut buffer) => {
+                let count = match result {
+                    Ok(0) => return,
+                    Ok(n) => n,
+                    Err(error) => {
+                        tracing::warn!(kind = ?error.kind(), "a terminal stopped sending output");
+                        return;
+                    }
+                };
+                display.process(&buffer[..count]);
+                dirty = true;
+                tokio::task::yield_now().await;
+            }
         }
-        tokio::task::yield_now().await;
+        if sending.is_none() {
+            let replies = display.replies();
+            if !replies.is_empty() {
+                sending = Some(Box::pin(async move {
+                    if let Err(error) = write(pty, &replies).await {
+                        tracing::warn!(%error, "a terminal query went unanswered");
+                    }
+                }));
+            }
+        }
     }
 }
 
+#[derive(Clone)]
 struct Tail {
     info: TerminalSession,
-    events: VecDeque<TerminalEvent>,
-    bytes: usize,
-    last: u64,
+    frame: Arc<Frame>,
+    ended: bool,
 }
 
 impl Tail {
-    fn new(info: TerminalSession) -> Self {
-        let size = info.size;
-        let mut tail = Self {
-            info,
-            events: VecDeque::new(),
-            bytes: 0,
-            last: 0,
-        };
-        tail.push(TerminalOutput::Resized { size });
-        tail
-    }
-
-    fn push(&mut self, event: TerminalOutput) {
-        match &event {
-            TerminalOutput::Resized { size } => self.info.size = *size,
-            TerminalOutput::Output { bytes_b64 } => self.bytes += bytes_b64.len(),
-            _ => {}
-        }
-        self.last += 1;
-        self.events.push_back(TerminalEvent {
-            seq: self.last,
-            event,
-        });
-        while self.bytes > BUFFER || self.events.len() > EVENTS {
-            if let Some(TerminalEvent {
-                event: TerminalOutput::Output { bytes_b64 },
-                ..
-            }) = self.events.pop_front()
-            {
-                self.bytes -= bytes_b64.len();
-            }
-        }
-    }
-
     fn ended(&self) -> bool {
-        matches!(
-            self.events.back().map(|e| &e.event),
-            Some(TerminalOutput::Ended)
-        )
+        self.ended
     }
 
     fn next(&self, after: u64) -> Option<TerminalEvent> {
-        let start = self.last - self.events.len() as u64;
-        if after < start || after > self.last {
-            return Some(TerminalEvent {
-                seq: start,
-                event: TerminalOutput::Gap,
+        let seq = self.frame.seq;
+        if self.ended && after == seq + 1 {
+            return None;
+        }
+        if after == seq {
+            return self.ended.then_some(TerminalEvent {
+                seq: seq + 1,
+                event: TerminalOutput::Ended,
             });
         }
-        self.events.get((after - start) as usize).cloned()
+        Some(TerminalEvent {
+            seq,
+            event: TerminalOutput::Screen(self.frame.after(after)),
+        })
     }
 }
 
@@ -343,7 +377,8 @@ pub struct Listener {
 impl Listener {
     pub async fn next_event(&mut self) -> Option<TerminalEvent> {
         loop {
-            if let Some(event) = self.tail.borrow_and_update().next(self.after) {
+            let tail = self.tail.borrow_and_update().clone();
+            if let Some(event) = tail.next(self.after) {
                 self.after = event.seq;
                 return Some(event);
             }

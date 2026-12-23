@@ -538,6 +538,8 @@ fn a_model_gets_what_matched_and_nothing_else() {
         "mail from Marcus",
         "am I free on sunday?",
         "play some music",
+        "order more brass",
+        "print the floor plan",
         "how many people work at Kura Hall?",
     ] {
         assert!(ask(&world, stays).stays_local(), "{stays}");
