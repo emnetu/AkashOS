@@ -76,6 +76,17 @@
     line-height: 1.28;
     letter-spacing: 0;
   }
+
+  /* Words that lead somewhere stay words of the sentence. */
+  & .link {
+    display: inline;
+    min-height: 0;
+    padding: 0;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: left;
+    white-space: normal;
+  }
 }
 
 .w-answer-keep {
@@ -148,6 +159,17 @@
 
   & td small {
     font-weight: var(--weight-body);
+  }
+
+  /* Somebody's own words are set like a letter, so nobody takes them for the answer. */
+  & td q {
+    font-family: var(--letter);
+    overflow-wrap: anywhere;
+    quotes: "\201c" "\201d" "\2018" "\2019";
+  }
+
+  & td .needs {
+    white-space: nowrap;
   }
 
   @container (min-width: 50em) {

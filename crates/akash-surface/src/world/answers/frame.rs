@@ -8,6 +8,7 @@ use leptos::prelude::*;
 use super::{
     Drill, Here, Way, kept, mail, note,
     parts::{Head, Heading},
+    proof,
     room::{columns, height},
     rows::Rows,
     said::{Top, facts, invented, is_opened, maker, only, read, size, title},
@@ -70,7 +71,14 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
         view! { <Drill way=Way::ask(&request)>{typeset(&request)}</Drill> }
     });
     let next = next.collect_view();
-    let heading = heading.map(|text| view! { <h1 data-size=size(&text)>{text.clone()}</h1> });
+    let heading = heading.map(|text| match &view.evidence {
+        Some(evidence) => proof::sentence(&view.title, evidence).into_any(),
+        None => view! { <h1 data-size=size(&text)>{text.clone()}</h1> }.into_any(),
+    });
+    let proof = match &view.evidence {
+        Some(evidence) => proof::parts(evidence).into_any(),
+        None => pieces(&view).into_any(),
+    };
     let provenance = match view.provenance {
         Provenance::Local => "local",
         Provenance::Model { .. } => "model",
@@ -92,7 +100,7 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
                 <kept::Keep view=view.clone() />
                 {rest.map(|text| view! { <p class="w-answer-says">{text}</p> })}
             </header>
-            {pieces(&view)}
+            {proof}
             <footer class="w-answer-foot line">
                 {next} <small class="tail">{made}</small>
             </footer>
