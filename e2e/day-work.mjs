@@ -4,8 +4,9 @@ import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { origin, send } from "./contract.mjs";
 import { file, findInProject, grant, halfName, NotBuilt, route, word } from "./day-project.mjs";
-import { action, answer, ask, named, onScreen, readLines, show, type, use } from "./day-ui.mjs";
+import { action, answer, ask, named, onScreen, readLines, show, textInSight, type, use } from "./day-ui.mjs";
 import { loopback } from "./faults.mjs";
+import { still } from "./world/window.mjs";
 
 const filename = basename(file);
 const fileLabel = new RegExp(RegExp.escape(filename), "i");
@@ -316,16 +317,19 @@ export async function preview({ page, boot, repo, photo, probe, confirm }) {
   await serve({ dir: repo.path, project_id, path, initial, updated }, async url => {
     const field = await openFile(page, path);
     assert((await probe(saved)).text === initial, "The preview source does not match the project.");
+    await still(page);
     const address = page.getByRole("textbox", { name: "Local address or port", exact: true });
     const reveal = action(page, /^Show a page\b/i);
     if (!await onScreen(address) && await onScreen(reveal)) {
+      await photo("show-page");
       await reveal.click();
       await show(address, "the local address or port");
+      await still(page);
       assert(await onScreen(address), "Show a page left the address outside the window.");
-      await photo("address");
     }
     if (await onScreen(address)) {
       await type(address, `${url}/`);
+      await photo("address");
       await use(page, action(page, /^Open page\b/i), "Open page");
     } else {
       await ask(page, `open page ${new URL(url).port}`);
@@ -333,28 +337,32 @@ export async function preview({ page, boot, repo, photo, probe, confirm }) {
     const frame = page.getByTitle("Local development server", { exact: true });
     await answer(page, frame, "the local development server beside the code");
     assert.equal(await frame.evaluate(el => el.src), `${url}/`, "The preview opened a different address.");
-    async function together(heading) {
-      await show(frame.contentFrame().getByRole("heading", { name: heading, exact: true }), `the page saying "${heading}"`);
-      assert(await onScreen(field) && await onScreen(frame), "The editor and the page are not both in sight.");
+    const close = action(page, /^close preview\b/i);
+    async function together(heading, name) {
+      const title = frame.contentFrame().getByRole("heading", { name: heading, exact: true });
+      await show(title, `the page saying "${heading}"`);
+      await still(page);
+      await photo(name);
+      if (!await textInSight(field, `<h1>${heading}</h1>`) || !await onScreen(frame) || !await textInSight(title)) {
+        if (await onScreen(close)) await close.click();
+        assert.fail(`The source line and page saying "${heading}" are not both in sight.`);
+      }
       const a = await field.boundingBox();
       const b = await frame.boundingBox();
       assert(a.x + a.width <= b.x || b.x + b.width <= a.x, "The page is not beside the editor.");
     }
-    await together(before);
-    await photo("page");
-    const close = action(page, /^close preview\b/i);
+    await together(before, "page");
     if (await readOnly(field)) {
       await use(page, close, "Close preview");
       throw new NotBuilt(`Saw "${before}" beside ${path}. The file is read-only, so no edit or refresh was tested.`);
     }
     await replaceLine(field, 2, `<h1>${after}</h1>`);
     await saveInWindow(page);
-    await together(after);
+    await together(after, "changed");
     await confirm(async () => {
       assert((await saved()).text === updated, "The displayed change did not reach the saved file.");
       return `Read back the new heading in ${path} from the granted project.`;
     });
-    await photo("changed");
     await use(page, close, "Close preview");
   });
   return `Beside the editor the local page changed from "${before}" to "${after}" after Save.`;
