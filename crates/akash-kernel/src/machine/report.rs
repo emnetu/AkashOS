@@ -1,4 +1,4 @@
-//! One optional, fixed-width report per second on an existing workspace lease.
+//! One optional, fixed-width report per second on a private workspace pipe.
 //! The worker cannot supply a session id, an owner, a scope or any text.
 
 use std::io;

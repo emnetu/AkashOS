@@ -14,8 +14,8 @@ mod session;
 mod work;
 #[cfg(target_os = "linux")]
 pub(crate) use monitor::Monitor;
-#[cfg(all(target_os = "linux", feature = "pty-worker"))]
-pub use session::SessionMeter;
+#[cfg(all(target_os = "linux", any(feature = "pty-worker", test)))]
+pub(crate) use session::report_session;
 pub use work::{Workload, Workloads};
 
 use std::{collections::VecDeque, time::Duration};

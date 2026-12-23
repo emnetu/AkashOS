@@ -3,6 +3,9 @@
 
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+use {std::io, tokio::net::unix::pipe};
+
 use super::{counters::percent, report::Report};
 
 #[derive(Default)]
@@ -39,70 +42,50 @@ impl Interval {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "pty-worker"))]
-pub struct SessionMeter {
-    group: Option<std::path::PathBuf>,
-    last: Option<Instant>,
-    interval: Interval,
-    pending: Option<([u8; super::report::SIZE], usize)>,
-}
+#[cfg(target_os = "linux")]
+pub(crate) async fn report_session(reports: pipe::Sender) -> io::Result<()> {
+    use std::path::Path;
 
-#[cfg(all(target_os = "linux", feature = "pty-worker"))]
-impl SessionMeter {
-    pub fn start() -> Self {
-        use std::path::Path;
-        Self {
-            group: super::counters::group_dir(Path::new("/proc"), Path::new("/sys/fs/cgroup")),
-            last: None,
-            interval: Interval::default(),
-            pending: None,
-        }
-    }
-
-    /// Called in the existing lease loop. Never change the socket's blocking
-    /// mode, wait for space, or queue a second report behind a partial write.
-    pub fn update(&mut self, lease: &std::os::unix::net::UnixStream) -> std::io::Result<()> {
-        use rustix::{
-            io::Errno,
-            net::{SendFlags, send},
-        };
-        use std::path::Path;
-
-        let now = Instant::now();
-        if self.pending.is_none()
-            && self
-                .last
-                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
-        {
-            self.last = Some(now);
-            let report = self.interval.measure(
-                now,
+    let procfs = Path::new("/proc");
+    let group = super::counters::group_dir(procfs, Path::new("/sys/fs/cgroup"));
+    let mut interval = Interval::default();
+    loop {
+        // The service may not have a machine subscriber yet. Never build a
+        // backlog or keep walking the process tree for an unread pipe.
+        if rustix::io::ioctl_fionread(&reports)? == 0 {
+            let group = group.clone();
+            let (totals, cores) = tokio::task::spawn_blocking(move || {
+                (
+                    super::process::session(procfs, std::process::id()),
+                    group.as_deref().and_then(super::counters::capacity),
+                )
+            })
+            .await?;
+            let report = interval.measure(
+                Instant::now(),
                 crate::linux::wall_time_ms(),
-                super::process::session(Path::new("/proc"), std::process::id()),
-                self.group.as_deref().and_then(super::counters::capacity),
+                totals,
+                cores,
                 rustix::param::clock_ticks_per_second(),
                 rustix::param::page_size() as u64,
             );
-            self.pending = Some((report.encode(), 0));
+            send(&reports, report)?;
+        } else {
+            interval = Interval::default();
         }
-        if let Some((frame, written)) = &mut self.pending {
-            match send(
-                lease,
-                &frame[*written..],
-                SendFlags::DONTWAIT | SendFlags::NOSIGNAL,
-            ) {
-                Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
-                Ok(n) => {
-                    *written += n;
-                    if *written == frame.len() {
-                        self.pending = None;
-                    }
-                }
-                Err(Errno::AGAIN | Errno::INTR) => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(())
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn send(reports: &pipe::Sender, report: Report) -> io::Result<()> {
+    use rustix::io::Errno;
+
+    // One nonblocking write below PIPE_BUF: a whole report or none at all.
+    match rustix::io::write(reports, &report.encode()) {
+        Ok(super::report::SIZE) | Err(Errno::AGAIN | Errno::INTR) => Ok(()),
+        Ok(_) => Err(io::ErrorKind::WriteZero.into()),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -137,35 +120,29 @@ mod tests {
         assert_eq!(measure(6, Some(95), None).processor_percent, None);
     }
 
-    #[cfg(all(target_os = "linux", feature = "pty-worker"))]
-    #[test]
-    fn a_full_lease_does_not_block_or_replace_a_partially_written_frame() {
-        use rustix::net::{SendFlags, send};
-        use std::{io::Read, os::unix::net::UnixStream};
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_full_pipe_drops_the_report_without_delaying_the_next_one() {
+        use tokio::io::AsyncReadExt;
 
-        let (worker, mut service) = UnixStream::pair().unwrap();
-        worker
-            .set_write_timeout(Some(Duration::from_secs(1)))
-            .unwrap();
+        let (worker, mut service) = pipe::pipe().unwrap();
         let mut sent = 0;
-        while let Ok(n) = send(&worker, &[0; 4096], SendFlags::DONTWAIT) {
+        while let Ok(n) = rustix::io::write(&worker, &[0; 4096]) {
             sent += n;
         }
-        let mut meter = SessionMeter::start();
-        let frame = Report {
+        assert!(sent > 0);
+        let mut report = Report {
             at_ms: 1234,
             processor_percent: None,
             resident_bytes: Some(800),
-        }
-        .encode();
-        meter.pending = Some((frame, 3));
-        meter.update(&worker).unwrap();
-        assert_eq!(meter.pending, Some((frame, 3)));
-        service.read_exact(&mut vec![0; sent]).unwrap();
-        meter.update(&worker).unwrap();
-        assert!(meter.pending.is_none());
-        let mut bytes = [0; super::super::report::SIZE - 3];
-        service.read_exact(&mut bytes).unwrap();
-        assert_eq!(bytes, frame[3..]);
+        };
+        send(&worker, report).unwrap();
+        service.read_exact(&mut vec![0; sent]).await.unwrap();
+        report.at_ms += 1000;
+        send(&worker, report).unwrap();
+        drop(worker);
+        let mut bytes = Vec::new();
+        service.read_to_end(&mut bytes).await.unwrap();
+        assert_eq!(bytes, report.encode());
     }
 }

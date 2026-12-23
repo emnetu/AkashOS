@@ -54,7 +54,7 @@ impl Workloads {
     pub(crate) fn track_workspace(
         &self,
         owner: MachineOwner,
-        lease: &Arc<tokio::net::UnixStream>,
+        reports: tokio::net::unix::pipe::Receiver,
     ) -> Option<Workload> {
         if !matches!(
             owner,
@@ -67,7 +67,7 @@ impl Workloads {
         self.registry.upgrade()?.register(
             owner,
             Source::Workspace {
-                lease: Arc::downgrade(lease),
+                reports,
                 inbox: super::report::Inbox::default(),
             },
         )
@@ -85,7 +85,7 @@ enum Source {
     Child(Process),
     #[cfg(target_os = "linux")]
     Workspace {
-        lease: Weak<tokio::net::UnixStream>,
+        reports: tokio::net::unix::pipe::Receiver,
         inbox: super::report::Inbox,
     },
 }
@@ -149,11 +149,11 @@ impl Registry {
             readings.extend(match &mut *source {
                 Source::Child(child) => local(&entry.owner, child),
                 #[cfg(target_os = "linux")]
-                Source::Workspace { lease, inbox } => lease.upgrade().and_then(|socket| {
+                Source::Workspace { reports, inbox } => {
                     inbox.read(&entry.owner, crate::linux::wall_time_ms(), |buf| {
-                        socket.try_read(buf)
+                        reports.try_read(buf)
                     })
-                }),
+                }
             });
         }
         readings
@@ -202,23 +202,17 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn workspace_readings_do_not_retain_a_lease_or_use_the_service_clock_or_budget() {
+    async fn workspace_readings_use_their_own_clock_and_budget_and_end_with_the_pty() {
         use crate::machine::report::Report;
-        use tokio::{io::AsyncWriteExt, net::UnixStream};
+        use tokio::{io::AsyncWriteExt, net::unix::pipe};
 
-        let (service, mut worker) = UnixStream::pair().unwrap();
-        let lease = Arc::new(service);
+        let (mut worker, reports) = pipe::pipe().unwrap();
         let registry = Arc::new(Registry::default());
         let owner = MachineOwner::Terminal {
             session_id: akash_proto::SessionId("one".into()),
         };
-        let _job = registry
-            .handle()
-            .track_workspace(owner.clone(), &lease)
-            .unwrap();
         let sample = empty(MachineScope::Container, 100);
         let read = || registry.read(None, &sample, None, 4096);
-        assert!(read().is_empty());
         let at_ms = crate::linux::wall_time_ms();
         let report = Report {
             at_ms,
@@ -226,15 +220,21 @@ mod tests {
             resident_bytes: Some(1000),
         };
         worker.write_all(&report.encode()).await.unwrap();
-        lease.readable().await.unwrap();
+        reports.readable().await.unwrap();
+        let job = registry
+            .handle()
+            .track_workspace(owner.clone(), reports)
+            .unwrap();
         let work = read();
         assert_eq!(work[0].owner, owner);
         assert_eq!(work[0].scope, MachineScope::WorkspaceContainer);
         assert_eq!(work[0].at_ms, at_ms);
         assert_eq!(work[0].processor_percent, Some(43.5));
-        drop(lease);
+        drop(job);
         assert!(read().is_empty());
-        worker.readable().await.unwrap();
-        assert_eq!(worker.try_read(&mut [0; 1]).unwrap(), 0);
+        assert_eq!(
+            worker.write_all(&report.encode()).await.unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
     }
 }
