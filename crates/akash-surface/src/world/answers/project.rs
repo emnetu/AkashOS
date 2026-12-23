@@ -2,8 +2,8 @@
 //! Their answer stands where it was asked. Whoever has left by then hears of it in the flag.
 
 use akash_proto::{
-    Deed, MayChange, Need, NeedFrom, Notice, NoticeReason, ProjectId, ProviderId, ProviderState,
-    Run, RunAgent, RunId, RunRef, RunResume, RunStart, RunState, RunWith, ViewSpec, reply_id,
+    Deed, MayChange, Need, NeedFrom, Notice, NoticeReason, ProjectId, ProviderId, Run, RunAgent,
+    RunId, RunRef, RunResume, RunStart, RunState, RunWith, ViewSpec, reply_id,
 };
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -11,6 +11,7 @@ use wasm_bindgen_futures::spawn_local;
 use super::{
     Asks, Body, State,
     question::{self, Question},
+    whom,
 };
 use crate::{
     canvas::cards::format::{capital, typeset},
@@ -29,6 +30,8 @@ pub struct Asked {
     question: String,
     /// Who answered what stood there when this was asked. They know what they read for it.
     before: Option<RunId>,
+    /// Who may read for it, although another model was chosen, or none.
+    pub allowed: Option<ProviderId>,
 }
 
 /// Asks, and opens the place where the answer will stand.
@@ -40,10 +43,13 @@ pub fn ask(world: World, project: ProjectId, question: String) {
     let at = at
         .and_then(|key| world.thing(key))
         .filter(|thing| thing.place == Some(place.key));
-    let before = at.and_then(|thing| match thing.body.get_value() {
-        areas::Body::Answer(body) => body.answered_by(world, &project),
+    let asked = at.and_then(|thing| match thing.body.get_value() {
+        areas::Body::Answer(body) => Some(body),
         _ => None,
     });
+    let before = asked.and_then(|body| body.answered_by(world, &project));
+    // Whoever may read for a question may also read for the next one to them.
+    let allowed = asked.filter(|_| before.is_some()).and_then(Body::allowed);
     Question {
         id: question::next(world),
         title: capital(&typeset(&question)),
@@ -51,6 +57,7 @@ pub fn ask(world: World, project: ProjectId, question: String) {
             project,
             question,
             before,
+            allowed,
         }),
         about: at.map(|thing| thing.key),
         place: Some(place),
@@ -91,21 +98,8 @@ pub fn follow(world: World, run: &Run) {
     };
 }
 
-/// The model that reads: the chosen one, or else the first that is connected.
-pub fn model(world: World) -> Option<ProviderId> {
-    let chosen = world.shell.settings.with(|settings| settings.provider);
-    world.shell.providers.with(|all| {
-        let connected = all
-            .iter()
-            .filter(|one| matches!(one.state, ProviderState::Connected { .. }));
-        let mut connected = connected.map(|one| one.id);
-        let first = connected.clone().next();
-        connected.find(|id| Some(*id) == chosen).or(first)
-    })
-}
-
 pub fn begin(body: Body, world: World, asked: Asked, arrived: impl FnOnce() + 'static) {
-    let Some(provider) = untrack(|| model(world)) else {
+    let Some(provider) = untrack(|| whom::reads(world, asked.allowed)) else {
         let place = world.place_of(&asked.project);
         let name = place.map(|place| place.name.get_untracked());
         body.state.set(State::Nothing(Notice {
@@ -114,7 +108,7 @@ pub fn begin(body: Body, world: World, asked: Asked, arrived: impl FnOnce() + 's
                 "Only a model can read {} for this.",
                 name.as_deref().unwrap_or("the project")
             ),
-            detail: "None is connected. What it reads goes to its provider.".into(),
+            detail: untrack(|| whom::why(world)),
             can_compose_locally: false,
         }));
         return arrived();
@@ -146,6 +140,7 @@ impl Asked {
             project: project.unwrap_or(ProjectId(String::new())),
             question: run.task.clone(),
             before: None,
+            allowed: None,
         }
     }
 

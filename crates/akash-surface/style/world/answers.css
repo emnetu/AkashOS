@@ -177,13 +177,12 @@
 
 .w-answer-quotes {
   margin: 0;
-
-  &:not(:first-child) {
-    margin-top: var(--space-2-half);
-  }
-
   padding: 0;
   list-style: none;
+
+  .w-answer-body header + & {
+    margin-top: var(--space-3);
+  }
 
   & > li {
     display: grid;
@@ -274,7 +273,7 @@
 
 /* While it is being made, and when there is no answer. */
 
-.w-answer-body:has(> :is(.w-answer-doing, [data-reading])) {
+.w-answer-body:has(> [data-reading]) {
   /* The room of an answer with a few rows. */
   min-height: 600px;
 }
@@ -317,13 +316,6 @@
   & > .w-answer-foot {
     animation-delay: calc(var(--quick) * 1.5);
   }
-}
-
-.w-answer-doing,
-.w-answer-nothing {
-  display: grid;
-  gap: var(--space-3);
-  justify-items: start;
 }
 
 /* Text at the length it was written, and a very long one in a window of its own. */
