@@ -47,7 +47,7 @@ pub fn pace(pace: Pace) -> &'static str {
     }
 }
 
-/// Every need once: first deadlines, then what holds up most, then the oldest.
+/// Every need once. After deadlines, the latest question or result from an agent comes first.
 pub fn needs(world: World) -> Vec<(Need, Key)> {
     collect(world, false)
 }
@@ -66,14 +66,20 @@ fn collect(world: World, history: bool) -> Vec<(Need, Key)> {
         }
     });
     areas::needs(world, &mut all, history);
+    order(&mut all);
+    all
+}
+
+fn order(all: &mut [(Need, Key)]) {
     all.sort_by_key(|(need, _)| {
+        let from_agent = matches!(need.from, NeedFrom::Run { .. });
         (
             need.by_ms.unwrap_or(i64::MAX),
+            Reverse(from_agent.then_some(need.since_ms)),
             Reverse(need.holds_up.len()),
             need.since_ms,
         )
     });
-    all
 }
 
 /// Goes to the next thing that needs someone, or back to the one before.
@@ -252,7 +258,8 @@ pub fn Standing(place: Place) -> impl IntoView {
             standing
                 .needs
                 .iter()
-                .find(|need| run_action(need).is_some())
+                .filter(|need| run_action(need).is_some())
+                .max_by_key(|need| need.since_ms)
                 .cloned()
         })
     });
@@ -272,6 +279,29 @@ pub fn Standing(place: Place) -> impl IntoView {
         </p>
         <areas::ProjectLine place />
     }
+}
+
+#[test]
+fn a_new_result_precedes_an_older_question_but_not_a_deadline() {
+    let need = |id: &str, since_ms, by_ms, holds_up: Vec<String>| Need {
+        id: id.into(),
+        asks: String::new(),
+        since_ms,
+        by_ms,
+        holds_up,
+        from: NeedFrom::Run {
+            run: akash_proto::RunId(id.into()),
+        },
+        offers: Vec::new(),
+    };
+    let mut all = [
+        (need("question", 10, None, vec!["Kite".into()]), 1),
+        (need("old result", 5, None, vec![]), 2),
+        (need("new result", 20, None, vec![]), 3),
+        (need("deadline", 1, Some(30), vec![]), 4),
+    ];
+    order(&mut all);
+    assert_eq!(all.map(|(_, key)| key), [4, 3, 1, 2]);
 }
 
 #[test]
