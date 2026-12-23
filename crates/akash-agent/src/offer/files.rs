@@ -130,8 +130,13 @@ fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>>
     found.truncate(most);
     let offers = found.iter().map(|it| {
         let (above, _) = it.path.rsplit_once('/').unwrap_or(("", ""));
-        let others = found.iter().filter(|other| other.path != it.path);
-        let name = apart(&it.path, others.map(|other| other.path.as_str()));
+        // Every other file with that name has another label.
+        let all = files(&it.project).unwrap_or_default();
+        let others = all.iter().chain(found.iter().map(|other| &other.path));
+        let others = others
+            .filter(|other| **other != it.path)
+            .map(String::as_str);
+        let name = apart(&it.path, others);
         let place = elsewhere(it.place).then(|| format!(" in {}", called(it.place)));
         let place = place.unwrap_or_default();
         if it.folder {

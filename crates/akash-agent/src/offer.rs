@@ -160,8 +160,9 @@ fn explains_itself(words: &[String]) -> bool {
 
 /// "Have an agent fix the login": everything after it is the task, in the person's words.
 fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
-    const FIRST: &str = "start run launch get have let ask tell put send use give assign make set
-        need want could can would should";
+    const FIRST: &str =
+        "start run launch prepare get have let ask tell put send use give assign make
+        set need want could can would should";
     const AROUND: &str =
         "a an the new another one more some my our please you i we like to let's us now
         just hey ok okay so and this that it on strat";
@@ -231,6 +232,12 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
         }
     }
     let task = task.trim_matches(|c: char| c.is_whitespace() || ".,:;!?".contains(c));
+    // “Fix the login” in Harbor
+    let quoted = task.strip_prefix('“').and_then(|rest| rest.split_once('”'));
+    let (task, after) = quoted.unwrap_or((task, ""));
+    if place.is_none() {
+        place = in_place(after.trim_start(), here).map(|(at, _)| at);
+    }
     // "Get an agent on this"
     let points = ["this", "that", "it", "me", "us", "here", "now"];
     let points = points.iter().any(|word| task.eq_ignore_ascii_case(word));
@@ -478,7 +485,10 @@ impl Heard<'_> {
     }
 
     fn number(&self) -> Option<u32> {
-        self.said.iter().find_map(|w| w.number)
+        // "From 15 to 17" leads to 17.
+        let mut to = self.said.windows(2).filter(|w| w[0].text == "to");
+        let to = to.find_map(|w| w[1].number);
+        to.or_else(|| self.said.iter().find_map(|w| w.number))
     }
 
     /// "Don't make it dark", "never start"
@@ -593,7 +603,7 @@ impl Heard<'_> {
             return None;
         }
         // "What did I change", "show me what changed", "show changed files", "what is different"
-        let told = self.has(WHAT | FILES) && self.has(ways);
+        let told = self.has(WHAT | FILES | ALL) && self.has(ways);
         // "What did I just do"
         let done = self.says("did") && self.says("do") || self.says("have") && self.says("done");
         let small = SMALL | I | WHAT | LATEST | DONE;
@@ -931,9 +941,11 @@ impl Heard<'_> {
     }
 
     fn motion(&self) -> Option<Vec<Offer>> {
-        let around = SMALL | I | CHANGE | BIT | LOTS | MODE;
+        let around = SMALL | I | CHANGE | BIT | LOTS | MODE | SHOW;
         let less = OFF | NOT | STOP | CALM | DOWN | TOO;
-        let more = ON | START | FULL | UP;
+        // "Show all movement"
+        let all = if self.has(SHOW) { ALL } else { Roles::NONE };
+        let more = ON | START | FULL | UP | all;
         if self.asks || !self.only(around | less | more | MOTION) || !self.has(MOTION) {
             return None;
         }
@@ -1105,13 +1117,17 @@ impl Heard<'_> {
         ];
         let around = SMALL | I | CHANGE | GO | SHOW | START | USED | ANSWER | CONNECT | OFF;
         let named = CLAUDE | GPT | COPILOT;
+        let choices = |label| vec![choices(SettingName::Provider, label)];
+        if self.says("who answers") && self.only(around) && !self.asks {
+            return Some(choices("Choose who answers"));
+        }
         if self.asks || self.count(named) != 1 || !self.only(around | named) || self.forbids() {
             return None;
         }
         let (_, provider, name) = known.into_iter().find(|(role, ..)| self.has(*role))?;
         if !self.has(CONNECT) {
             let wished = self.has(CHANGE | GO | START | USED | ANSWER);
-            return wished.then(|| vec![choices(SettingName::Provider, "Choose who answers")]);
+            return wished.then(|| choices("Choose who answers"));
         }
         Some(vec![if self.has(OFF) {
             Offer {
@@ -1146,19 +1162,18 @@ impl Heard<'_> {
 
     fn machine(&self) -> Option<Vec<Offer>> {
         let around = SMALL | I | IS | WHAT | HOW | WHY | WHEN | LOTS | USED | COMPUTER | CHANGE;
-        let parts = SLOW | MEMORY | STORAGE | PROCESSOR | NETWORK;
-        let around = if self.has(STORAGE) {
-            around | SPACE
-        } else {
-            around
-        };
+        let around = around | SHOW | GO;
+        // "How much space is left" is about the disk.
+        let space = self.has(STORAGE) || self.has(SPACE) && self.has(HOW) && self.has(USED);
+        let storage = if space { STORAGE | SPACE } else { STORAGE };
+        let parts = SLOW | MEMORY | PROCESSOR | NETWORK | storage;
         if !self.has(parts) || !self.only(around | parts | FULL | ALL) {
             return None;
         }
-        let asked = self.has(USED | HOW);
+        let asked = self.has(USED | HOW) || self.has(WHAT) && self.has(GO);
         let (about, label) = if self.has(SLOW) && self.has(IS | WHY | WHAT) {
             (MachineQuestion::WhySlow, "Why it's slow")
-        } else if self.has(STORAGE) {
+        } else if space {
             (MachineQuestion::Storage, "Show how much space is left")
         } else if self.has(MEMORY) && asked {
             (MachineQuestion::Memory, "Show how much memory is in use")

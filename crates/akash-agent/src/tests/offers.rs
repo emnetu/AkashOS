@@ -441,6 +441,39 @@ fn questions_about_things_are_never_taken_for_something_to_do() {
     );
 }
 
+/// Whoever types what stands on a line gets that line.
+#[test]
+fn the_label_of_an_offer_is_understood_as_that_offer() {
+    let mut wrong = std::collections::BTreeSet::new();
+    let mut all = std::collections::BTreeSet::new();
+    for case in cases() {
+        for offer in offers(&case.asked, &case.here, &deleted, &files) {
+            // These only say how things are, or how many there are.
+            let says = [
+                "AkashOS can't",
+                "It",
+                "The",
+                "Code is",
+                "All movement",
+                "Movement",
+                "Show all ",
+            ];
+            let moves = offer.label == "Show all movement" || offer.label == "Show all settings";
+            if says.iter().any(|start| offer.label.starts_with(start)) && !moves {
+                continue;
+            }
+            all.insert(offer.label.clone());
+            let again = offers(&offer.label, &case.here, &deleted, &files);
+            if !again.iter().any(|other| other.deed == offer.deed) {
+                let again: Vec<String> = again.iter().map(brief).collect();
+                wrong.insert(format!("{} => {}", offer.label, again.join("; ")));
+            }
+        }
+    }
+    println!("{} of {} labels", wrong.len(), all.len());
+    assert!(wrong.is_empty(), "{}", Vec::from_iter(wrong).join("\n"));
+}
+
 /// Ordinary requests, said by somebody who is in a project.
 /// `cargo test -p akash-agent --release ordinary_requests_in_a_project -- --ignored --nocapture`
 #[test]

@@ -124,6 +124,22 @@ test("What was changed is compared, and stands there once", async () => {
   await page.keyboard.press("Escape");
 });
 
+test("The words of every line the window offers lead to that line", async () => {
+  const own = new Set();
+  for (const typed of [" ", ..."abcdefghijklmnopqrstuvwxyz0123456789"]) {
+    await say(typed);
+    // Files, the question and a look into files stand for the words, not for themselves.
+    const lines = await page.locator(".w-entry strong:not(.w-entry-file)").allInnerTexts();
+    lines.filter(line => line !== "Ask" && !/^Find “/.test(line)).forEach(line => own.add(line));
+  }
+  assert.ok(own.size > 12, [...own].join(" | "));
+  for (const line of [...own, "undo", "what changed", "show my history", "connect Claude"]) {
+    const { taken, about } = await say(line);
+    if (own.has(line)) assert.equal(taken, line);
+    assert.doesNotMatch(`${taken} ${about}`, /can't/, `“${line}” is possible`);
+  }
+});
+
 test("Half a name finds the file, and a name inside files only offers to look there", async () => {
   const half = await say("timeta");
   assert.equal(half.taken.replace(/\s+/g, ""), "src/timetable.rs");
