@@ -97,12 +97,19 @@ text on disk afterwards, and disappear on undo. Merely reaching review is
 not a pass, even for the service. A picture of a missing interaction is
 taken before any service-only check can change the screen.
 
+Step 9 asks for dark appearance, takes it back, then deletes and recovers
+a sample note. History must link each undo to the right change. The note
+must really be gone, appear in the bin, and come back intact. The service
+probe changes appearance directly; it does **not** prove the request was
+understood. Step 10 asks why the computer is slow and looks for the actual
+explanation from a dated reading, including when no cause is known.
+
 Only visible results reached by clicks and keys **and** confirmed by the
 service count as **works**. A successful probe without a working window is
 **service only**. A missing feature is **not built yet**; a broken response,
 interaction or unadvertised shortcut as the only way forward **fails**.
 Neither the sample studio nor the workspace lab counts as a project.
-Steps 5, 6 and 8–11 are not exercised yet; the terminal needs Linux. A dash means
+Steps 5, 6, 8 and 11 are not exercised yet; the terminal needs Linux. A dash means
 not run, not a zero-time success.
 
 Times include the check and pictures; step 1 includes service and browser

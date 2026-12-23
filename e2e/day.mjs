@@ -8,6 +8,7 @@ import { withChrome, withPage } from "./browser.mjs";
 import { enterWindow, origin, ProtocolError } from "./contract.mjs";
 import { practice, servicePractice } from "./day-practice.mjs";
 import { copyProject, NotBuilt, projectName, standing } from "./day-project.mjs";
+import { serviceExplanation, serviceHistory, undoAndRestore, whySlow } from "./day-system.mjs";
 import { compare, edit, find, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
 import { withService } from "./service.mjs";
 
@@ -149,6 +150,8 @@ async function visit(page, dir, steps, boot, repo, started) {
   await step(3, edit, () => serviceConflict(boot, repo));
   await step(4, compare, () => serviceDiff(boot, repo));
   await step(7, practice, () => servicePractice(boot));
+  await step(9, undoAndRestore, serviceHistory);
+  await step(10, whySlow, serviceExplanation);
 }
 
 function escape(text) {
