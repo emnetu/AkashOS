@@ -1,9 +1,9 @@
 //! The whole service over HTTP, on a machine that only exists in memory.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use akash_fs::AkashFs;
-use akash_kernel::MemoryKernel;
+use akash_kernel::{LinuxKernel, MemoryKernel};
 use akash_proto::{
     AgentEvent, ApiError, Boot, ItemBody, ItemDetail, Placement, ProviderId, ProviderState,
     ProviderStatus, Settings,
@@ -268,6 +268,24 @@ async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
     );
     let boot = boot.json::<Boot>();
     assert_eq!((boot.now_ms, boot.vessel.as_str()), (NOW, "memory"));
+}
+
+#[tokio::test]
+async fn a_rebuilt_surface_shows_on_reload() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rebuilt-surface");
+    let _ = std::fs::remove_dir_all(&root);
+    let dist = root.join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    let kernel = LinuxKernel::new(root.join("volumes"), root.join("keys"), "127.0.0.1:0")
+        .unwrap()
+        .with_surface(&dist);
+    let app = app(Arc::new(kernel), Surface::Folder).unwrap();
+    let not_built = call(&app, Method::GET, "/", "").await;
+    assert_eq!(not_built.status, StatusCode::SERVICE_UNAVAILABLE);
+    for page in ["first", "second"] {
+        std::fs::write(dist.join("index.html"), page).unwrap();
+        assert_eq!(call(&app, Method::GET, "/", "").await.body, page);
+    }
 }
 
 #[tokio::test]

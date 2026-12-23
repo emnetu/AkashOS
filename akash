@@ -88,7 +88,7 @@ image() {
 
 build() {
   before=$(image)
-  echo "Building AkashOS from source. The first time takes several minutes."
+  echo "Building AkashOS from source. The first time downloads up to 1 GB and takes several minutes."
   if docker build --provenance=false --tag akashos .; then
     return
   fi

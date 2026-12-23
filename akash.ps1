@@ -75,7 +75,7 @@ function Get-Image {
 }
 
 function Build-Image {
-    Write-Host 'Building AkashOS from source. The first time takes several minutes.'
+    Write-Host 'Building AkashOS from source. The first time downloads up to 1 GB and takes several minutes.'
     & docker build --provenance=false --tag akashos $PSScriptRoot
     if ($LASTEXITCODE -eq 0) { return }
     if (-not $before) {
