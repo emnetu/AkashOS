@@ -8,7 +8,7 @@ use super::{Entry, Index, USUAL, why};
 use crate::{
     Query,
     describe::Field,
-    meaning::{Direction, NOWHERE, closeness},
+    meaning::{Direction, NOWHERE, toward},
     vocabulary::{MOST_TERMS, Reading},
     words::{asks_for_latest, is_filler, is_time, words},
 };
@@ -160,9 +160,9 @@ impl Index {
         self.follow_links(&mut ranked);
         let is_guess = ranked.iter().all(|hit| hit.score < LIKELY);
         ranked.retain(|hit| hit.passes);
-        ranked.sort_by(|a, b| best_first(&(a.score, a.entry), &(b.score, b.entry)));
-        let best = ranked.first().map_or(0.0, |hit| hit.score);
+        let best = ranked.iter().map(|hit| hit.score).fold(0.0, f32::max);
         ranked.retain(|hit| hit.score >= f32::max(LEAST, 0.4 * best));
+        ranked.sort_by(|a, b| best_first(&(a.score, a.entry), &(b.score, b.entry)));
         if is_guess {
             ranked.truncate(GUESSES);
         }
@@ -219,46 +219,48 @@ impl Entry {
     fn cover(&self, reading: &Reading) -> Coverage {
         let mut sure = [0.0f32; MOST_TERMS];
         let mut pairs = 0u16;
-        let (mut title, mut named) = (0, 0);
-        let mut before = (Field::Title, 0u16);
-        for (word, field) in &self.said {
+        let mut named = 0;
+        // Where the last word was that the request could mean, and which it could be.
+        let mut before = (0, Field::Title, 0u16);
+        for (at, (word, field)) in self.said.iter().enumerate() {
+            let alike = reading.of(*word);
+            if alike.is_empty() {
+                continue;
+            }
             let mut here = 0u16;
-            for (term, likely) in reading.of(*word) {
+            for (term, likely) in alike {
                 let weight = field.weight(reading.terms[*term].is_name);
                 sure[*term] = sure[*term].max(likely * weight);
                 here |= 1 << term;
             }
-            if *field == Field::Title {
-                title += 1;
-                named += i32::from(here != 0);
+            named += i32::from(*field == Field::Title);
+            if (before.0 + 1, before.1) == (at, *field) {
+                pairs |= here & (before.2 << 1) | before.2 & (here << 1);
             }
-            if before.0 == *field {
-                pairs |= here & (before.1 << 1) | before.1 & (here << 1);
-            }
-            before = (*field, here);
+            before = (at, *field, here);
         }
+        let title = self.said.iter().take_while(|(_, f)| *f == Field::Title);
         Coverage {
             sure,
             pairs,
-            title: named as f32 / title.max(1) as f32,
+            title: named as f32 / title.count().max(1) as f32,
         }
     }
 }
 
 /// What some words of a request mean together, the telling ones most.
 fn direction_of(terms: u16, reading: &Reading, weights: &[f32]) -> Option<Direction> {
-    let mut sum = NOWHERE;
+    let mut sum = NOWHERE.map(f32::from);
     for (t, term) in reading.terms.iter().enumerate() {
         if let Some(direction) = &term.direction
             && terms & 1 << t != 0
         {
             for (sum, part) in sum.iter_mut().zip(direction) {
-                *sum += part * weights[t];
+                *sum += f32::from(*part) * weights[t];
             }
         }
     }
-    let length = closeness(&sum, &sum).sqrt();
-    (length > 1e-3).then(|| sum.map(|part| part / length))
+    Some(toward(&sum)).filter(|direction| *direction != NOWHERE)
 }
 
 /// How far a passage answers words it does not say, given how close they are in meaning.

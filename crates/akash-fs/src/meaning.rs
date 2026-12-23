@@ -9,10 +9,12 @@ use crate::{FsError, Result};
 
 const WIDTH: usize = 256;
 
-/// Of length one, or all zeros for what says nothing.
-pub(crate) type Direction = [f32; WIDTH];
+/// Of length [`ONE`], or all zeros for what says nothing. Whole numbers, because
+/// comparing thousands of these mostly means waiting for memory.
+pub(crate) type Direction = [i16; WIDTH];
 
-pub(crate) const NOWHERE: Direction = [0.0; WIDTH];
+pub(crate) const NOWHERE: Direction = [0; WIDTH];
+const ONE: f32 = 16_384.0;
 
 pub(crate) struct Meaning {
     model: &'static StaticModel,
@@ -46,7 +48,7 @@ impl Meaning {
 
     pub fn of(&self, text: &str) -> Direction {
         let direction = self.model.encode_single(text);
-        direction.try_into().unwrap_or(NOWHERE)
+        direction.as_array().map_or(NOWHERE, toward)
     }
 
     /// What one word means. Nothing for noise, which the model can only read in crumbs.
@@ -63,19 +65,29 @@ impl Meaning {
 
     /// One direction per text, computed on all cores.
     pub fn of_all(&self, texts: &[String]) -> Vec<Direction> {
-        self.model.encode_flat(texts).as_chunks().0.to_vec()
+        let directions = self.model.encode_flat(texts);
+        directions.as_chunks().0.iter().map(toward).collect()
     }
 }
 
-/// From -1 to 1. In lanes, so that the processor compares eight numbers at a time.
+/// The direction in which something points, however long it is.
+pub(crate) fn toward(point: &[f32; WIDTH]) -> Direction {
+    let length = point.iter().map(|part| part * part).sum::<f32>().sqrt();
+    if length < 1e-3 {
+        return NOWHERE;
+    }
+    point.map(|part| (part / length * ONE).round() as i16)
+}
+
+/// From -1 to 1. In lanes, so that the processor multiplies eight numbers at a time.
 pub(crate) fn closeness(a: &Direction, b: &Direction) -> f32 {
-    let mut sums = [0.0f32; 8];
-    for (a, b) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
-        for lane in 0..8 {
-            sums[lane] += a[lane] * b[lane];
+    let mut sums = [0i32; 16];
+    for (a, b) in a.as_chunks::<16>().0.iter().zip(b.as_chunks::<16>().0) {
+        for lane in 0..16 {
+            sums[lane] += i32::from(a[lane]) * i32::from(b[lane]);
         }
     }
-    sums.iter().sum()
+    sums.iter().sum::<i32>() as f32 / (ONE * ONE)
 }
 
 #[cfg(test)]

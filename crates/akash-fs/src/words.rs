@@ -1,6 +1,6 @@
 //! Text as words that can be compared: no case, no accents, no possessives.
 
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range, sync::LazyLock};
 
 use rust_stemmers::{Algorithm, Stemmer};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
@@ -86,7 +86,8 @@ pub(crate) fn stem(plain: &str) -> String {
 
 /// Words that shape a request without saying what it is about.
 pub(crate) fn is_filler(plain: &str) -> bool {
-    const FILLER: &str = "a about again all already also always am an and another any anybody anyone anything
+    static FILLER: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+        "a about again all already also always am an and another any anybody anyone anything
         are arent around as ask asked asking at back be because been being between both bring but
         by came can cant come could couldnt create created current currently did didnt display do
         does doesnt doing dont each either else enough even ever every everybody everyone everything
@@ -102,8 +103,11 @@ pub(crate) fn is_filler(plain: &str) -> bool {
         thought through to told too trying up upon us use used very view wanna want wanted wants
         was wasnt way we well went were werent weve what whats whatever when whenever where whereas
         whether which while who whom whose why will with within without wont would wouldnt write
-        writes writing written wrote yes yet you youre your yours youve";
-    FILLER.split_ascii_whitespace().any(|word| word == plain) || asks_for_latest(plain)
+        writes writing written wrote yes yet you youre your yours youve"
+            .split_ascii_whitespace()
+            .collect()
+    });
+    FILLER.contains(plain) || asks_for_latest(plain)
 }
 
 /// Times are for [`crate::Query::since_ms`] and `until_ms`. As words they only count

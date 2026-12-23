@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use akash_proto::{Hit, Item, ItemBody, ItemId, Person, Relation};
 
 use super::{Entry, Index, USUAL};
+use crate::meaning::closeness;
 
 impl Index {
     pub fn related(&self, id: &ItemId, limit: usize, now_ms: i64) -> Vec<Hit> {
@@ -28,7 +29,7 @@ impl Index {
                 continue;
             }
             let company = in_company(&this.item, &entry.item);
-            let near = (this.like(entry) + entry.like(this)) / 2.0;
+            let near = this.likeness(entry);
             let like = 0.6 * ((near - 0.16) / 0.49).clamp(0.0, 1.0);
             let (score, why) = match company {
                 Some((score, why)) => (score + (0.7 - score) * like, why),
@@ -56,11 +57,23 @@ impl Index {
 }
 
 impl Entry {
-    /// How well another item covers what this one says. The average over its passages,
-    /// because one word in both titles does not make two items alike.
-    fn like(&self, other: &Entry) -> f32 {
-        let nearest = self.directions.iter().map(|passage| other.nearest(passage));
-        nearest.sum::<f32>() / self.directions.len().max(1) as f32
+    /// How well two items cover what the other says. The average over their passages,
+    /// because one word in both titles does not make them alike.
+    fn likeness(&self, other: &Entry) -> f32 {
+        let mut theirs = vec![0.0f32; other.directions.len()];
+        let mut ours = 0.0;
+        for passage in &self.directions {
+            let mut nearest = 0.0f32;
+            for (direction, their) in other.directions.iter().zip(&mut theirs) {
+                let near = closeness(passage, direction);
+                nearest = nearest.max(near);
+                *their = their.max(near);
+            }
+            ours += nearest;
+        }
+        let ours = ours / self.directions.len().max(1) as f32;
+        let theirs = theirs.iter().sum::<f32>() / theirs.len().max(1) as f32;
+        (ours + theirs) / 2.0
     }
 }
 
