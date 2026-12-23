@@ -5,10 +5,12 @@
 //! asks what time it is.
 
 mod clock;
+mod computer;
 mod question;
 mod stopped;
 
 pub use clock::{Clock, Day};
+pub use computer::computer;
 pub use question::{Question, Subject, read};
 pub use stopped::{Project, Spot, Trace, What, pick, spot, stopped};
 
