@@ -11,7 +11,9 @@ use std::{
 };
 
 use crate::{
-    Error, Result, is_look,
+    Error, Result,
+    drive::budget,
+    is_look,
     seal::Name,
     store::{Row, Store, View},
     tree::Node,
@@ -26,9 +28,9 @@ const PIECES_AT_ONCE: usize = 1_000;
 /// How much is kept of one project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// The room for all of it. A large project can take more: one and a half times what its
-    /// largest checkpoint of the last seven days needs, besides those that always stay. So
-    /// there is a way back even when everything changed.
+    /// The room for all of it, and less when the drive is short. A large project can take
+    /// more: one and a half times what its largest checkpoint of the last seven days needs,
+    /// besides those that always stay. So there is a way back even when everything changed.
     pub bytes: u64,
     /// The number of checkpoints of the whole project, besides those that always stay.
     pub wholes: u64,
@@ -50,7 +52,8 @@ impl Default for Limits {
 #[derive(Clone, Copy)]
 pub(crate) struct Next {
     limits: Limits,
-    used: u64,
+    /// So much can stay however short the drive is.
+    floor: u64,
     count: u64,
     /// For what may only stay because it is recent.
     at_ms: i64,
@@ -68,11 +71,12 @@ pub(crate) fn room_for(sealed: u32) -> u64 {
 
 pub(crate) fn is_too_much(store: &Store, limits: Limits, now_ms: i64) -> Result<bool> {
     let next = *store.next.lock().unwrap_or_else(PoisonError::into_inner);
-    let (used, count) = match next {
-        Some(next) if next.limits == limits && now_ms < next.at_ms => (next.used, next.count),
-        _ => (limits.bytes, limits.wholes.min(limits.files)),
+    let (floor, count) = match next {
+        Some(next) if next.limits == limits && now_ms < next.at_ms => (next.floor, next.count),
+        _ => (0, limits.wholes.min(limits.files)),
     };
-    Ok(store.used() > used || store.count()? > count)
+    let most = budget(limits.bytes, store.room()).max(floor);
+    Ok(store.used() > most || store.count()? > count)
 }
 
 /// Lets checkpoints go if there is too much. The caller holds [`Store::saving`].
@@ -128,7 +132,10 @@ fn let_go(store: &Store, limits: Limits, now_ms: i64) -> Result<bool> {
         Some((_, row)) => Needs::new(&view, &sizes).add(row, u64::MAX)?.unwrap_or(0),
         None => 0,
     };
-    let most = limits.bytes.saturating_sub(always).max(largest * 3 / 2);
+    let floor = largest * 3 / 2;
+    let most = budget(limits.bytes, store.room())
+        .saturating_sub(always)
+        .max(floor);
 
     // Less than there may be, or every save from now on would have to make room.
     let less = |most: u64| most - most / 8;
@@ -174,7 +181,7 @@ fn let_go(store: &Store, limits: Limits, now_ms: i64) -> Result<bool> {
     clear(store, &unused, since(&rows))?;
     *store.next.lock().unwrap_or_else(PoisonError::into_inner) = Some(Next {
         limits,
-        used: always + most,
+        floor: always + floor,
         count: (rows.len() - goes.len()) as u64 + limits.wholes.min(limits.files) / 8,
         at_ms: now_ms + DAY_MS,
     });
@@ -266,5 +273,87 @@ impl<'a> Needs<'a> {
         let needed = |name: &Name| self.pieces.contains(name) || self.listings.contains(name);
         let sizes = self.sizes.iter().filter(|(name, _)| !needed(name));
         sizes.map(|(name, size)| (*name, *size)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use akash_kernel::MemoryKernel;
+
+    use super::*;
+
+    const NOW: i64 = 1_760_000_000_000;
+
+    struct Kept(MemoryKernel, Store);
+
+    impl Kept {
+        fn new() -> Self {
+            let kernel = MemoryKernel::new(NOW).unwrap();
+            let store = Store::open(&kernel, &"a".repeat(64), true).unwrap();
+            Self(kernel, store.unwrap())
+        }
+
+        /// One file that takes 128 KiB.
+        fn keep(&self, byte: u8) -> u64 {
+            let kept = self.1.write(|change| {
+                let file = change.file(&[byte; 100_000], false)?;
+                let row = Row {
+                    at_ms: NOW,
+                    note: String::new(),
+                    files: vec![("file".into(), Some(file))],
+                    became: None,
+                    by_hand: false,
+                    whole: None,
+                };
+                change.checkpoint(&self.0, &row)
+            });
+            kept.unwrap()
+        }
+    }
+
+    #[test]
+    fn a_file_saved_after_the_look_keeps_what_it_needs() {
+        let kept = Kept::new();
+        let store = &kept.1;
+        let first = kept.keep(1);
+        store.write(|change| change.remove(first)).unwrap();
+        let view = store.view().unwrap();
+        let unused = Vec::from_iter(view.sizes().unwrap());
+        let since = since(&view.rows().unwrap());
+        drop(view);
+        assert_eq!(unused.len(), 1);
+
+        let second = kept.keep(1);
+        clear(store, &unused, since).unwrap();
+        let view = store.view().unwrap();
+        let row = view.row(second).unwrap();
+        for piece in row.pieces() {
+            assert_eq!(view.piece(piece).unwrap(), [1; 100_000]);
+        }
+    }
+
+    #[test]
+    fn not_every_one_has_to_make_room() {
+        let kept = Kept::new();
+        let store = &kept.1;
+        let limits = Limits {
+            bytes: 1 << 20,
+            ..Limits::default()
+        };
+        let is_too_much = || is_too_much(store, limits, NOW).unwrap();
+        for n in 0..8 {
+            kept.keep(n);
+        }
+        assert!(!is_too_much());
+        kept.keep(8);
+        assert!(is_too_much());
+        make_room(store, limits, NOW).unwrap();
+        assert_eq!(store.count().unwrap(), 7);
+        let sizes = store.view().unwrap().sizes().unwrap();
+        assert_eq!(store.used(), sizes.values().sum::<u64>());
+        kept.keep(9);
+        assert!(!is_too_much());
+        kept.keep(10);
+        assert!(is_too_much());
     }
 }
