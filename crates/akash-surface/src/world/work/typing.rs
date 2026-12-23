@@ -11,9 +11,10 @@ use wasm_bindgen::JsCast;
 use web_sys::{ClipboardEvent, CompositionEvent, InputEvent, KeyboardEvent, StaticRange};
 
 use super::{
+    super::keys,
     lines::Sheet,
     state::State,
-    text::{How, Span, Spot, alike, units},
+    text::{How, Span, Spot, Text, alike, units},
 };
 
 impl Sheet {
@@ -45,11 +46,15 @@ impl Sheet {
                 let next = format!("\n{}", self.indent(span.start()));
                 self.write(span.start(), span.end(), &next, How::Whole);
             }
-            "historyUndo" => self.undo(),
-            "historyRedo" => self.redo(),
+            // From the browser's menu. It takes back what was last on the whole page, and
+            // that can be here while someone is in another field.
+            "historyUndo" if self.has_focus() => self.undo(),
+            "historyRedo" if self.has_focus() => self.redo(),
             kind if kind.starts_with("delete") => {
                 let gone = if span.is_caret() {
-                    self.beside(span.head, kind.ends_with("Forward"))
+                    self.file
+                        .text
+                        .with_value(|text| beside(text, span.head, kind))
                         .or_else(|| self.meant(event))
                 } else {
                     Some(span)
@@ -77,23 +82,6 @@ impl Sheet {
     fn redo(self: &Rc<Self>) {
         self.file.redo();
         self.follow();
-    }
-
-    /// Lines are joined here, because the browser has its own idea of where one ends.
-    fn beside(&self, caret: Spot, forward: bool) -> Option<Span> {
-        self.file.text.with_value(|text| {
-            let long = units(text.line(caret.line));
-            let (anchor, head) = if forward {
-                let next = Spot::new(caret.line + 1, 0);
-                (caret.at == long && next.line < text.lines().len()).then_some((caret, next))?
-            } else {
-                let line = (caret.at == 0)
-                    .then(|| caret.line.checked_sub(1))
-                    .flatten()?;
-                (Spot::new(line, units(text.line(line))), caret)
-            };
-            Some(Span { anchor, head })
-        })
     }
 
     /// The piece of text that the browser means.
@@ -196,19 +184,44 @@ impl Sheet {
     // Keys that the browser doesn't turn into a change by itself. True if one was taken.
 
     pub(super) fn takes(self: &Rc<Self>, event: &KeyboardEvent) -> bool {
-        let ctrl = event.ctrl_key() || event.meta_key();
-        match (event.key().as_str(), ctrl, event.shift_key()) {
-            _ if self.composing.get() || event.alt_key() => return false,
-            ("z" | "Z", true, false) => self.undo(),
-            ("z" | "Z", true, true) | ("y" | "Y", true, false) => self.redo(),
-            ("Backspace" | "Delete", ..) if self.is_all() => {
-                let all = self.everything();
-                self.write(all.start(), all.end(), "", How::Whole);
-            }
-            _ => return false,
+        // `Shift Delete` cuts, and `Alt Backspace` is an older name of undo.
+        let deletes = match event.key().as_str() {
+            "Backspace" => !event.alt_key(),
+            "Delete" => !(event.alt_key() || event.shift_key()),
+            _ => false,
+        };
+        if keys::pressed("Ctrl Z", event) {
+            self.undo();
+        } else if keys::pressed("Ctrl Shift Z", event) {
+            self.redo();
+        } else if deletes && self.is_all() {
+            let all = self.everything();
+            self.write(all.start(), all.end(), "", How::Whole);
+        } else {
+            return false;
         }
         true
     }
+}
+
+/// Two lines where they meet, or the rest of one. The browser has its own idea of where a
+/// line ends, and for the rest of one it names the same column in the next.
+fn beside(text: &Text, caret: Spot, kind: &str) -> Option<Span> {
+    let is_rest = kind.contains("Line");
+    let end = Spot::new(caret.line, units(text.line(caret.line)));
+    let (anchor, head) = if kind.ends_with("Forward") {
+        let next = Spot::new(caret.line + 1, 0);
+        match caret == end {
+            true => (next.line < text.lines().len()).then_some((caret, next))?,
+            false => is_rest.then_some((caret, end))?,
+        }
+    } else if caret.at == 0 {
+        let line = caret.line.checked_sub(1)?;
+        (Spot::new(line, units(text.line(line))), caret)
+    } else {
+        is_rest.then_some((Spot::new(caret.line, 0), caret))?
+    };
+    Some(Span { anchor, head })
 }
 
 /// The piece of `was` that has to go, and what stands there `now`.
@@ -222,6 +235,24 @@ fn differs<'a>(was: &str, now: &'a str) -> (usize, usize, &'a str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_meet_at_their_ends_and_the_rest_of_one_ends_with_it() {
+        let text = Text::new("one two\nthree");
+        let gone = |line, at, kind| {
+            let gone = beside(&text, Spot::new(line, at), kind)?;
+            Some(text.between(gone.anchor, gone.head))
+        };
+        assert_eq!(gone(0, 3, "deleteHardLineForward").unwrap(), " two");
+        assert_eq!(gone(0, 3, "deleteSoftLineBackward").unwrap(), "one");
+        assert_eq!(gone(0, 7, "deleteHardLineForward").unwrap(), "\n");
+        assert_eq!(gone(1, 0, "deleteSoftLineBackward").unwrap(), "\n");
+        assert_eq!(gone(1, 0, "deleteContentBackward").unwrap(), "\n");
+        assert_eq!(gone(0, 7, "deleteWordForward").unwrap(), "\n");
+        assert_eq!(gone(0, 3, "deleteWordForward"), None);
+        assert_eq!(gone(0, 0, "deleteHardLineBackward"), None);
+        assert_eq!(gone(1, 5, "deleteHardLineForward"), None);
+    }
 
     #[test]
     fn a_composed_letter_is_found_in_its_line() {
