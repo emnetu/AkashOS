@@ -183,11 +183,43 @@ pub(crate) enum Found {
     Nothing,
 }
 
+/// Why a path in the project can't be used.
+pub(crate) enum Obstacle {
+    Link,
+    /// It is there in another spelling.
+    Spelling(String),
+    /// Something on the way to it is a file.
+    InTheWay(String),
+    Unreadable,
+}
+
+impl Obstacle {
+    fn no(self, path: &str) -> No {
+        match self {
+            Self::Link => No::link(path),
+            Self::Spelling(there) => No::other_case(path, &there),
+            Self::InTheWay(file) => No::in_the_way(path, &file),
+            Self::Unreadable => No::unreadable(path),
+        }
+    }
+
+    fn sentence(self) -> String {
+        match self {
+            Self::Link => "It is a link now, or can't be changed safely.".into(),
+            Self::Spelling(there) => {
+                format!("The project has {there}, which differs only in upper and lower case.")
+            }
+            Self::InTheWay(file) => format!("{file} is a file, so nothing can be inside it."),
+            Self::Unreadable => "It can't be read right now.".into(),
+        }
+    }
+}
+
 /// Finds exactly this name in the project, part by part. Asking the filesystem for the whole
 /// path instead would also accept other spellings on Windows and macOS.
 ///
 /// Also says whether it is in a folder that only holds what tools built.
-pub(crate) fn look(project: &dyn Project, path: &str) -> Tried<(Found, bool)> {
+pub(crate) fn look(project: &dyn Project, path: &str) -> Result<(Found, bool), Obstacle> {
     let mut folder = String::new();
     let mut built = names::made_by_tools(path);
     let parts: Vec<&str> = path.split('/').collect();
@@ -196,8 +228,8 @@ pub(crate) fn look(project: &dyn Project, path: &str) -> Tried<(Found, bool)> {
         let entries = match project.scan(&folder) {
             // It was there a moment ago.
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok((Found::Nothing, built)),
-            Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(No::link(path).into()),
-            entries => entries.map_err(|_| No::unreadable(path))?,
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(Obstacle::Link),
+            entries => entries.map_err(|_| Obstacle::Unreadable)?,
         };
         built |= !folder.is_empty() && entries.iter().any(|e| e.name == "CACHEDIR.TAG");
         let here = join(&folder, name);
@@ -208,12 +240,12 @@ pub(crate) fn look(project: &dyn Project, path: &str) -> Tried<(Found, bool)> {
                 if !last {
                     there = join(&there, &parts[i + 1..].join("/"));
                 }
-                return Err(No::other_case(path, &there).into());
+                return Err(Obstacle::Spelling(there));
             }
             return Ok((Found::Nothing, built));
         };
         if entry.blocked {
-            return Err(No::link(path).into());
+            return Err(Obstacle::Link);
         }
         if last {
             let found = if entry.directory {
@@ -224,11 +256,34 @@ pub(crate) fn look(project: &dyn Project, path: &str) -> Tried<(Found, bool)> {
             return Ok((found, built));
         }
         if !entry.directory {
-            return Err(No::in_the_way(path, &here).into());
+            return Err(Obstacle::InTheWay(here));
         }
         folder = here;
     }
     Ok((Found::Folder, built))
+}
+
+/// What the project has under exactly this name now, and whether it can be executed.
+/// The error is one sentence for the person.
+pub(crate) fn now_in(
+    project: &dyn Project,
+    path: &str,
+) -> Result<Option<(Vec<u8>, bool)>, String> {
+    match look(project, path) {
+        Ok((Found::File, _)) => {}
+        Ok((Found::Nothing, _)) => return Ok(None),
+        Ok((Found::Folder, _)) => return Err("There is a folder with this name now.".into()),
+        Err(obstacle) => return Err(obstacle.sentence()),
+    }
+    match project.read_tracked(path, FILE_BYTES) {
+        Ok((data, executable)) => Ok(Some((data, executable.unwrap_or(false)))),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == ErrorKind::FileTooLarge => {
+            Err("It is too large to compare now.".into())
+        }
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => Err(Obstacle::Link.sentence()),
+        Err(_) => Err(Obstacle::Unreadable.sentence()),
+    }
 }
 
 /// A file as the agent sees it.
@@ -299,6 +354,10 @@ impl<'a> Copy<'a> {
         })
     }
 
+    fn look(&self, path: &str) -> Tried<(Found, bool)> {
+        Ok(look(self.project, path).map_err(|obstacle| obstacle.no(path))?)
+    }
+
     fn holds_added(&self, folder: &str) -> bool {
         self.changes
             .iter()
@@ -310,7 +369,7 @@ impl<'a> Copy<'a> {
         if path.is_empty() || self.holds_added(path) {
             return Ok(());
         }
-        match look(self.project, path)?.0 {
+        match self.look(path)?.0 {
             Found::Folder => Ok(()),
             Found::File => Err(No::new(
                 path,
@@ -377,7 +436,7 @@ impl<'a> Copy<'a> {
         if self.holds_added(path) {
             return Err(No::folder(path).into());
         }
-        match look(self.project, path)?.0 {
+        match self.look(path)?.0 {
             Found::Folder => Err(No::folder(path).into()),
             Found::Nothing => Ok(None),
             Found::File => in_project(self.project, path),
@@ -522,7 +581,7 @@ impl<'a> Copy<'a> {
 
     /// A change to what tools create would be lost with the next install or build.
     fn may_change(&self, path: &str) -> Tried<()> {
-        if self.changes.contains_key(path) || !look(self.project, path)?.1 {
+        if self.changes.contains_key(path) || !self.look(path)?.1 {
             return Ok(());
         }
         Err(No::new(

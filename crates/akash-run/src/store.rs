@@ -96,15 +96,24 @@ impl Change {
 /// What the agent has seen of a file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Mark {
+    /// When it last received text from this file.
     pub at_ms: i64,
-    /// It received text from this file, not only wrote it.
-    pub received: bool,
+    /// Got lines of it by searching.
+    pub found: bool,
+    /// Got lines of it by reading.
+    pub read: bool,
     /// The version it knows from the first line to the last.
     pub knows: Option<String>,
     /// How many lines of which version it has read without a gap.
     pub so_far: Option<(String, u32)>,
     /// The project's version when it last read from it. Searching doesn't count.
     pub in_project: Option<String>,
+}
+
+impl Mark {
+    pub fn received(&self) -> bool {
+        self.found || self.read
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,13 +140,12 @@ pub(crate) struct Record {
     pub read: u32,
     pub changed: u32,
     pub left_out: u32,
+    /// Questions so far. The next one gets this number as its id.
     pub asked: u32,
     pub calls: u32,
     /// Bytes of project text the agent has received.
     pub handed_out: u64,
     pub applied: Option<Applied>,
-    /// Where in the row of updates this run changed last.
-    pub at: u64,
 }
 
 /// What was written into the project, and where the earlier versions are.
@@ -310,7 +318,20 @@ impl Write {
     /// `true` when the agent receives text from this file for the first time.
     pub fn mark(&self, run: &RunId, path: &str, mark: &Mark) -> Result<bool> {
         let before: Option<Mark> = self.put(READS, run, path, mark)?;
-        Ok(mark.received && !before.is_some_and(|before| before.received))
+        Ok(mark.received() && !before.is_some_and(|before| before.received()))
+    }
+
+    /// A new conversation doesn't know what the one before had read.
+    pub fn forget_known(&self, run: &RunId, marks: BTreeMap<String, Mark>) -> Result<()> {
+        for (path, mark) in marks {
+            let mark = Mark {
+                knows: None,
+                so_far: None,
+                ..mark
+            };
+            self.put(READS, run, &path, &mark)?;
+        }
+        Ok(())
     }
 
     /// `true` when it wasn't listed yet.

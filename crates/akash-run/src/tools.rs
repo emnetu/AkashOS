@@ -5,13 +5,14 @@
 
 use std::{ops::ControlFlow, sync::atomic::AtomicBool};
 
+use akash_kernel::Project;
 use akash_proto::{LeftOut, RunChoice, RunPlace, RunStepKind, Said};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, path_of},
+    copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, now_in, path_of},
     store::{Mark, Side},
     walk::{Seen, walk},
 };
@@ -277,8 +278,6 @@ pub(crate) struct Effect {
     pub said: Option<Said>,
     /// What the agent gets back.
     pub tell: String,
-    /// `tell` contains text from the project.
-    pub hands_out: bool,
     pub marks: Vec<(String, Mark)>,
     pub changed: Option<Changed>,
     pub left_out: Option<LeftOut>,
@@ -293,7 +292,6 @@ impl Effect {
             path: None,
             said: None,
             tell: tell.into(),
-            hands_out: false,
             marks: Vec::new(),
             changed: None,
             left_out: None,
@@ -567,7 +565,6 @@ fn search(copy: &Copy, input: Search, now_ms: i64, stop: &AtomicBool) -> Tried<E
     };
     let mut effect = Effect::new(RunStepKind::Looked, step, tell).at(folder);
     effect.said = Some(said(&input.text, LINE_CHARS));
-    effect.hands_out = !hunt.lines.is_empty();
     for path in hunt
         .files
         .into_iter()
@@ -575,7 +572,7 @@ fn search(copy: &Copy, input: Search, now_ms: i64, stop: &AtomicBool) -> Tried<E
     {
         let mut mark = copy.store.mark(copy.run, &path)?;
         mark.at_ms = now_ms;
-        mark.received = true;
+        mark.found = true;
         effect.marks.push((path, mark));
     }
     Ok(effect)
@@ -697,10 +694,11 @@ fn read(copy: &Copy, input: ReadFile, now_ms: i64) -> Tried<Effect> {
         mark.in_project = Some(digest.clone());
     }
     mark.so_far = Some((digest, so_far as u32));
-    mark.at_ms = now_ms;
-    mark.received |= copy.is_from_project(&path);
+    if copy.is_from_project(&path) {
+        mark.at_ms = now_ms;
+        mark.read = true;
+    }
     let mut effect = Effect::new(RunStepKind::Read, step, tell).at(&path);
-    effect.hands_out = true;
     effect.marks = vec![(path, mark)];
     Ok(effect)
 }
@@ -729,10 +727,10 @@ fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
         )
         .into());
     }
-    let (mut place, mut in_project) = (None, false);
+    let mut place = None;
     if !input.path.is_empty() {
         let path = path_of(&input.path)?;
-        let (current, text) = copy.text(&path)?;
+        let (_, text) = copy.text(&path)?;
         let lines: Vec<&str> = text.plain.lines().collect();
         if input.line == 0 || input.line > lines.len() {
             return Err(No::new(
@@ -752,8 +750,10 @@ fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
                 .collect(),
             path,
         });
-        in_project = current.in_project;
     }
+    let in_project = place
+        .as_ref()
+        .is_some_and(|place| still_shows(copy.project, place) == Some(true));
     let mut effect = Effect::new(RunStepKind::Asked, "Asked you something.", "");
     if let Some(place) = &place {
         effect = effect.at(&place.path);
@@ -778,6 +778,20 @@ fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
         in_project,
     };
     Ok(effect)
+}
+
+/// Whether the lines a question shows are in the project itself. `None` when that can't be
+/// told right now.
+pub(crate) fn still_shows(project: &dyn Project, place: &RunPlace) -> Option<bool> {
+    let Some((data, _)) = now_in(project, &place.path).ok()? else {
+        return Some(false);
+    };
+    let Some(text) = Text::of(&data) else {
+        return Some(false);
+    };
+    let lines: Vec<String> = text.plain.lines().map(|line| around(line, 0)).collect();
+    let mut blocks = lines.windows(place.lines.len().max(1));
+    Some(blocks.any(|block| block == place.lines))
 }
 
 #[cfg(test)]
