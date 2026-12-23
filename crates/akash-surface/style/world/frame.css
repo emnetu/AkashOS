@@ -537,7 +537,7 @@
 }
 
 /* The frame already shows who has the caret, so contents that fill it need no second one. */
-.w :is(.w-code, .w-page, .w-log, .w-letter-text):focus-visible {
+.w :is(.w-body > *, .w-letter-text):focus-visible {
   outline: none;
 }
 
