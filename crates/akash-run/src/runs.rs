@@ -64,7 +64,7 @@ impl Runs {
     }
 
     fn recover(&self) -> Result<()> {
-        let _alone = self.0.alone();
+        let alone = self.0.alone();
         for record in self.0.records(|record| record.state == RunState::Working) {
             let mut draft = self.0.draft(&record.run_id)?;
             let looking = match record.question.map(|question| question.state) {
@@ -81,6 +81,13 @@ impl Runs {
             draft.state(RunState::Stopped, format!("{why} {what}"));
             draft.record.cut_off = true;
             self.0.close(draft);
+        }
+        drop(alone);
+        let halfway = |record: &Record| record.applied.as_ref().is_some_and(|a| !a.complete);
+        for record in self.0.records(halfway) {
+            if let Err(error) = self.settle(&record) {
+                tracing::error!(%error, "could not tell how far a run went into its project");
+            }
         }
         Ok(())
     }
@@ -131,6 +138,8 @@ impl Runs {
             asking: None,
             told: None,
             report: None,
+            listed: None,
+            handed: None,
             last: RunStep {
                 seq: 0,
                 at_ms: now_ms,
@@ -172,7 +181,7 @@ impl Runs {
         }
         let mut old = self.0.records(|record| match record.state {
             RunState::Applied => true,
-            RunState::Stopped | RunState::Failed => record.changed == 0,
+            RunState::Stopped | RunState::Failed => record.changed == 0 || record.closed(),
             RunState::Working | RunState::NeedsYou | RunState::Ready => false,
         });
         if old.len() < too_many {
@@ -248,7 +257,10 @@ impl Runs {
                 effect.store(write, record)?;
             }
             match next {
-                Some(_) => write.forget_known(run),
+                Some(_) => {
+                    record.listed = None;
+                    write.forget_known(run)
+                }
                 None => Ok(()),
             }
         })?;
@@ -295,15 +307,16 @@ impl Runs {
         let _applying = self.applying();
         let _alone = office.alone();
         let mut draft = office.draft(run)?;
+        let closed = draft.record.closed();
         let why_not = match draft.record.state {
-            RunState::Stopped | RunState::Failed => None,
+            RunState::Stopped | RunState::Failed if !closed || words.is_some() => None,
             RunState::NeedsYou => Some("It waits for an answer to its question."),
             RunState::Working => Some("It is at work already."),
             RunState::Applied if draft.record.applied.is_some() => {
                 Some("Its result is in the project. Undo that first.")
             }
             RunState::Ready | RunState::Applied if words.is_some() => None,
-            RunState::Ready | RunState::Applied => {
+            RunState::Ready | RunState::Applied | RunState::Stopped | RunState::Failed => {
                 Some("It is finished. Say what should be different.")
             }
         };
@@ -314,13 +327,14 @@ impl Runs {
         let brief = self.again(&draft, words.clone())?;
         let step = match (draft.record.state, words) {
             (_, None) => "You let it go on.".into(),
-            (RunState::Stopped | RunState::Failed, Some(words)) => {
+            (RunState::Stopped | RunState::Failed, Some(words)) if !closed => {
                 format!("You let it go on and said: {words}")
             }
             (_, Some(words)) => format!("You sent it back: {words}"),
         };
         draft.step(RunStepKind::Resumed, step);
-        draft.record.report = None;
+        (draft.record.report, draft.record.handed) = (None, None);
+        draft.record.listed = None;
         draft.state(RunState::Working, "It goes on from where it was.");
         let shown = office.save(draft, |write, _| write.forget_known(run))?;
         office.employ(run, project, agent, brief);

@@ -12,7 +12,12 @@ use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition, 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use crate::{Error, Result, copy::Changed, question::Asking};
+use crate::{
+    Error, Result,
+    copy::Changed,
+    handover::{Handed, Listed},
+    question::Asking,
+};
 
 const RUNS: TableDefinition<&str, &[u8]> = TableDefinition::new("runs");
 const STEPS: TableDefinition<(&str, u32), &[u8]> = TableDefinition::new("steps");
@@ -69,6 +74,11 @@ impl Side {
 
 pub(crate) fn digest(data: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(data))
+}
+
+/// The same for equal values.
+pub(crate) fn digest_of(value: &impl Serialize) -> String {
+    digest(&serde_json::to_vec(value).unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +153,10 @@ pub(crate) struct Record {
     #[serde(default)]
     pub told: Option<(String, String)>,
     pub report: Option<Said>,
+    #[serde(default)]
+    pub listed: Option<Listed>,
+    #[serde(default)]
+    pub handed: Option<Handed>,
     pub last: RunStep,
     pub steps: u32,
     pub read: u32,
@@ -156,6 +170,13 @@ pub(crate) struct Record {
     pub applied: Option<Applied>,
 }
 
+impl Record {
+    /// The person wanted nothing of its result.
+    pub fn closed(&self) -> bool {
+        self.state == RunState::Stopped && self.report.is_some()
+    }
+}
+
 /// What was written into the project, and where the earlier versions are.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Applied {
@@ -167,7 +188,6 @@ pub(crate) struct Applied {
     pub complete: bool,
     /// How the run stood before, for when it is undone.
     pub was: RunState,
-    pub because: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +195,8 @@ pub(crate) struct AppliedFile {
     pub path: String,
     pub before: Side,
     pub after: Side,
+    /// The places of this file that went in, counted from 0 within the file.
+    pub blocks: Vec<usize>,
 }
 
 pub(crate) struct Store {

@@ -11,12 +11,18 @@
 #![allow(dead_code)]
 
 mod agent;
+mod apply;
+mod blocks;
 mod copy;
 mod desk;
+mod handover;
+#[cfg(test)]
+mod lab;
 mod names;
 mod office;
 mod practice;
 mod question;
+mod review;
 mod runs;
 mod standing;
 mod store;
