@@ -55,11 +55,12 @@ fn private(path: &str) -> String {
     format!("{path} looks private, and no agent gets it.")
 }
 
-fn nothing(why: String) -> Error {
+pub(crate) fn nothing(why: String) -> Error {
     Error::Conflict(format!("{why} Nothing was started."))
 }
 
-fn refused(path: &str, trouble: Trouble) -> Error {
+/// For the person, about something they named.
+pub(crate) fn refused(path: &str, trouble: Trouble) -> Error {
     let no: Box<No> = match trouble {
         Trouble::No(no) => no,
         Trouble::Broken(error) => return error,

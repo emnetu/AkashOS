@@ -1,12 +1,19 @@
 //! What is kept, and how it stays kept: one `redb` database on one kernel volume.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{
+        Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use akash_kernel::{OnVolume, Volume};
 use akash_proto::{Item, ItemBody, ItemId};
 use redb::{
-    Builder, CompactionMode, Database, ReadTransaction, ReadableDatabase, ReadableTable,
-    TableDefinition, TableHandle, WriteTransaction,
+    BackendError, Builder, CompactionMode, Database, ReadTransaction, ReadableDatabase,
+    ReadableTable, StorageBackend, TableDefinition, TableHandle, WriteTransaction,
 };
 
 use crate::{FsError, LOGINS, MAX_ITEM_BYTES, Result, history, logins::Logins};
@@ -23,8 +30,74 @@ const COVER: TableDefinition<u64, &[u8]> = TableDefinition::new("cover");
 const CACHE_BYTES: usize = 16 << 20;
 
 pub(crate) struct Store {
-    db: Database,
+    opened: RwLock<Opened>,
     volume: Arc<dyn Volume>,
+}
+
+/// The database, from one time it is opened to the next.
+struct Opened {
+    db: Database,
+    failed: Arc<AtomicBool>,
+}
+
+impl Opened {
+    fn new(volume: &Arc<dyn Volume>) -> Result<Self> {
+        let failed = Arc::new(AtomicBool::new(false));
+        let volume = UntilFailure {
+            volume: OnVolume::new(volume.clone())?,
+            failed: failed.clone(),
+        };
+        let db = Builder::new()
+            .set_cache_size(CACHE_BYTES)
+            .create_with_backend(volume)
+            .map_err(broken)?;
+        Ok(Self { db, failed })
+    }
+
+    fn has_failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+}
+
+/// Lets nothing through after a step that failed. `redb` gives up then anyway, and nothing
+/// it still had to write may reach the volume once the database has been opened again.
+#[derive(Debug)]
+struct UntilFailure {
+    volume: OnVolume,
+    failed: Arc<AtomicBool>,
+}
+
+type Done<T> = std::result::Result<T, BackendError>;
+
+impl UntilFailure {
+    fn step<T>(&self, step: impl FnOnce(&OnVolume) -> Done<T>) -> Done<T> {
+        if self.failed.load(Ordering::Acquire) {
+            return Err(io::Error::other("an earlier step failed").into());
+        }
+        step(&self.volume).inspect_err(|_| self.failed.store(true, Ordering::Release))
+    }
+}
+
+impl StorageBackend for UntilFailure {
+    fn len(&self) -> Done<u64> {
+        self.step(StorageBackend::len)
+    }
+
+    fn read(&self, offset: u64, out: &mut [u8]) -> Done<()> {
+        self.step(|volume| volume.read(offset, out))
+    }
+
+    fn set_len(&self, len: u64) -> Done<()> {
+        self.step(|volume| volume.set_len(len))
+    }
+
+    fn sync_data(&self) -> Done<()> {
+        self.step(StorageBackend::sync_data)
+    }
+
+    fn write(&self, offset: u64, data: &[u8]) -> Done<()> {
+        self.step(|volume| volume.write(offset, data))
+    }
 }
 
 /// Opens both volumes. Earlier versions kept the logins with everything else, so they
@@ -32,15 +105,12 @@ pub(crate) struct Store {
 pub(crate) fn open(
     volume: impl Fn(&str) -> akash_kernel::Result<Box<dyn Volume>>,
 ) -> Result<(Store, Logins)> {
-    let open_store = || Store::open(volume("akash")?);
-    let mut store = open_store()?;
+    let mut store = Store::open(volume("akash")?)?;
     let logins = Logins::open(volume("logins")?)?;
     store.move_logins(&logins)?;
     if let Err(error) = store.clear_old_logins() {
         // It takes room for a moment. A full disk must not keep AkashOS from starting.
         tracing::warn!(%error, "could not clear old logins, the next start tries again");
-        drop(store);
-        store = open_store()?;
     }
     Ok((store, logins))
 }
@@ -48,11 +118,8 @@ pub(crate) fn open(
 impl Store {
     pub fn open(volume: Box<dyn Volume>) -> Result<Self> {
         let volume: Arc<dyn Volume> = volume.into();
-        let db = Builder::new()
-            .set_cache_size(CACHE_BYTES)
-            .create_with_backend(OnVolume::new(volume.clone())?)
-            .map_err(broken)?;
-        let store = Self { db, volume };
+        let opened = RwLock::new(Opened::new(&volume)?);
+        let store = Self { opened, volume };
         store.write(|change| {
             let new = change.0.list_tables().map_err(broken)?.next().is_none();
             change.0.open_table(ITEMS).map_err(broken)?;
@@ -83,14 +150,14 @@ impl Store {
     }
 
     /// Overwrites what earlier versions left of changed and removed logins in the free
-    /// parts of the volume. After an error the store has to be opened again.
+    /// parts of the volume.
     fn clear_old_logins(&mut self) -> Result<()> {
         /// Nearly fills a page, the smallest part there is, so that each entry takes one.
         const FILL: [u8; 3_000] = [0; 3_000];
         /// Enough to also close the gaps that writing the others leaves.
         const SPARE: usize = 64;
         let is_clear = {
-            let read = self.db.begin_read().map_err(broken)?;
+            let read = self.read()?;
             let mut tables = read.list_tables().map_err(broken)?;
             tables.any(|table| table.name() == NO_LOGINS.name())
         };
@@ -112,15 +179,44 @@ impl Store {
             Ok(())
         })?;
         // Moves the last pages into the gaps before them.
-        self.db.compact(CompactionMode::Balanced).map_err(broken)?;
+        self.compact()?;
         self.write(uncover)?;
-        self.db.compact(CompactionMode::Balanced).map_err(broken)?;
+        self.compact()?;
         self.write(|change| change.0.open_table(NO_LOGINS).map(drop).map_err(broken))
     }
 
-    /// Runs `work` as one change: afterwards all of it is on disk, or none of it.
+    fn compact(&mut self) -> Result<()> {
+        let opened = self
+            .opened
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        let done = opened.db.compact(CompactionMode::Balanced);
+        done.map(drop).map_err(broken)
+    }
+
+    /// The database as it is open now. After a step on the volume has failed, as on a full
+    /// disk, it does nothing any more, even once there is room again. So it is opened anew
+    /// then, once the changes in progress are done with the old one.
+    fn opened(&self) -> Result<RwLockReadGuard<'_, Opened>> {
+        let opened = self.opened.read().unwrap_or_else(PoisonError::into_inner);
+        if !opened.has_failed() {
+            return Ok(opened);
+        }
+        drop(opened);
+        let mut opened = self.opened.write().unwrap_or_else(PoisonError::into_inner);
+        // Someone else may have been faster.
+        if opened.has_failed() {
+            *opened = Opened::new(&self.volume)?;
+            tracing::warn!("opened the store again after a step on its volume failed");
+        }
+        Ok(RwLockWriteGuard::downgrade(opened))
+    }
+
+    /// Runs `work` as one change: afterwards all of it is on disk, or none of it. `work` has
+    /// to do with the change alone and not come back to the store.
     pub fn write<T>(&self, work: impl FnOnce(&Change) -> Result<T>) -> Result<T> {
-        let change = Change(self.db.begin_write().map_err(broken)?);
+        let opened = self.opened()?;
+        let change = Change(opened.db.begin_write().map_err(broken)?);
         let done = work(&change)?;
         change.0.commit().map_err(broken)?;
         Ok(done)
@@ -128,12 +224,12 @@ impl Store {
 
     /// Everything as it is now, whatever changes meanwhile.
     pub fn read(&self) -> Result<ReadTransaction> {
-        self.db.begin_read().map_err(broken)
+        self.opened()?.db.begin_read().map_err(broken)
     }
 
     /// Calls `each` with every stored item, still encoded.
     pub fn for_each_item(&self, mut each: impl FnMut(&str, &[u8])) -> Result<()> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let items = read.open_table(ITEMS).map_err(broken)?;
         for entry in items.iter().map_err(broken)? {
             let (id, bytes) = entry.map_err(broken)?;
@@ -144,7 +240,7 @@ impl Store {
 
     /// Every sample item planted so far, and whether the person has made it theirs.
     pub fn samples(&self) -> Result<HashMap<ItemId, bool>> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let samples = read.open_table(SAMPLES).map_err(broken)?;
         let entries = samples.iter().map_err(broken)?;
         entries
@@ -156,14 +252,14 @@ impl Store {
     }
 
     pub fn record(&self, space: &str, key: &str) -> Result<Option<Vec<u8>>> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let records = read.open_table(RECORDS).map_err(broken)?;
         let found = records.get((space, key)).map_err(broken)?;
         Ok(found.map(|value| value.value().to_vec()))
     }
 
     pub fn records(&self, space: &str) -> Result<Vec<(String, Vec<u8>)>> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let records = read.open_table(RECORDS).map_err(broken)?;
         let mut found = Vec::new();
         for entry in records.range((space, "")..).map_err(broken)? {
@@ -521,5 +617,88 @@ mod tests {
             assert_eq!(on_the_disk(&kernel, "logins"), kept.login_numbers());
         }
         assert!(put_off > 0);
+    }
+
+    /// A store on a volume that asks `before` ahead of every step.
+    fn watched(
+        kernel: &MemoryKernel,
+        before: impl Fn(Step) -> akash_kernel::Result<()> + Send + Sync + 'static,
+    ) -> Store {
+        let volume = kernel.volume("store").unwrap();
+        let before = Arc::new(before);
+        Store::open(Box::new(Watched { volume, before })).unwrap()
+    }
+
+    fn save(store: &Store, value: &[u8]) -> Result<()> {
+        store.write(|change| change.set_record("test", "latest", value))
+    }
+
+    fn latest(store: &Store) -> Vec<u8> {
+        store.record("test", "latest").unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_full_disk_stops_only_what_needs_room_and_only_until_there_is_some() {
+        let kernel = MemoryKernel::new(0).unwrap();
+        let room = Arc::new(AtomicU64::new(u64::MAX));
+        let store = watched(&kernel, {
+            let room = room.clone();
+            move |step| match step {
+                Step::SetLen(end) | Step::Write(end) if end > room.load(Ordering::Relaxed) => {
+                    Err(io::Error::from(io::ErrorKind::StorageFull).into())
+                }
+                _ => Ok(()),
+            }
+        });
+        let long = vec![7; 8 << 20];
+        save(&store, b"first").unwrap();
+
+        room.store(store.volume.len().unwrap(), Ordering::Relaxed);
+        for text in [b"second", b"third."] {
+            let before = latest(&store);
+            assert!(save(&store, &long).is_err());
+            assert_eq!(latest(&store), before);
+            save(&store, text).unwrap();
+            assert_eq!(latest(&store), text);
+        }
+
+        assert!(save(&store, &long).is_err());
+        room.store(u64::MAX, Ordering::Relaxed);
+        save(&store, &long).unwrap();
+        assert_eq!(latest(&store), long);
+    }
+
+    #[test]
+    fn whichever_step_fails_the_next_change_is_kept() {
+        const NEVER: u64 = u64::MAX;
+        let value = |n: u8| vec![n; 300 << 10];
+        let mut failures = 0;
+        for fails in 0.. {
+            let kernel = MemoryKernel::new(0).unwrap();
+            let left = Arc::new(AtomicU64::new(NEVER));
+            let store = watched(&kernel, {
+                let left = left.clone();
+                move |_| match left.fetch_sub(1, Ordering::Relaxed) {
+                    0 => Err(io::Error::from(io::ErrorKind::StorageFull).into()),
+                    _ => Ok(()),
+                }
+            });
+            save(&store, &value(1)).unwrap();
+            left.store(fails, Ordering::Relaxed);
+            let saved = save(&store, &value(2));
+            if left.swap(NEVER, Ordering::Relaxed) <= fails {
+                saved.unwrap();
+                break;
+            }
+            failures += 1;
+            let now = latest(&store);
+            assert!(now == value(2) || saved.is_err() && now == value(1));
+            save(&store, &value(3)).unwrap();
+            assert_eq!(latest(&store), value(3));
+            drop(store);
+            let store = Store::open(kernel.volume("store").unwrap()).unwrap();
+            assert_eq!(latest(&store), value(3));
+        }
+        assert!(failures > 5, "only {failures} steps");
     }
 }

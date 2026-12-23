@@ -319,7 +319,12 @@ impl Crew {
             sample.resume(self, &id);
         } else {
             self.request(id.clone(), async move {
-                live::post("/api/run/resume", &RunResume { run_id: id, words }, None).await
+                let request = RunResume {
+                    run_id: id,
+                    words,
+                    may_change: None,
+                };
+                live::post("/api/run/resume", &request, None).await
             });
         }
     }

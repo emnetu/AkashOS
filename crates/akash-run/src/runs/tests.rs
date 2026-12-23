@@ -55,6 +55,7 @@ async fn sixteen_agents_work_at_once_and_no_more() {
     let again = RunResume {
         run_id: working[3].run_id.clone(),
         words: None,
+        may_change: None,
     };
     assert!(matches!(runs.resume(again), Err(Error::Full(_))));
     let standing = runs.standing(&shop()).unwrap();
@@ -234,6 +235,7 @@ async fn after_a_restart_nobody_works_and_an_answer_sets_the_agent_to_work_again
         runs.resume(RunResume {
             run_id: working.run_id.clone(),
             words: words.map(str::to_owned),
+            may_change: None,
         })
     };
     assert_eq!(on(None).unwrap().state, RunState::Working);
@@ -346,6 +348,7 @@ async fn a_finished_run_goes_back_with_the_persons_words() {
         runs.resume(RunResume {
             run_id: run.run_id.clone(),
             words: words.map(str::to_owned),
+            may_change: None,
         })
     };
     assert!(conflict(back(None)).contains("what should be different"));
@@ -411,6 +414,7 @@ async fn the_demonstration_works_without_a_script_and_is_always_called_practice(
     let back = runs.resume(RunResume {
         run_id: run.run_id.clone(),
         words: Some("Another colour, please.".into()),
+        may_change: None,
     });
     back.unwrap();
     let again = until_it(&runs, &run, RunState::Ready).await;

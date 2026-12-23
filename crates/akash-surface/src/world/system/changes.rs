@@ -11,7 +11,7 @@ use leptos::{
     task::{spawn_local, tick},
 };
 use wasm_bindgen::JsCast;
-use web_sys::{FocusOptions, HtmlElement, KeyboardEvent, MouseEvent};
+use web_sys::{Element, FocusOptions, HtmlElement, KeyboardEvent, MouseEvent};
 
 use super::{
     Body,
@@ -69,6 +69,7 @@ impl Page {
             "PageDown" => self.list.turn(LEAP),
             "Home" if whole_list => self.list.turn(isize::MIN),
             "End" if whole_list => self.list.turn(isize::MAX),
+            "Enter" if is_at_button(event) => return,
             // Held down, it would undo and bring back over and over.
             "Enter" if !event.repeat() => self.take_way_back(),
             "Enter" => {}
@@ -122,6 +123,12 @@ impl Page {
             }
         }
     }
+}
+
+/// A button does what it says itself.
+fn is_at_button(event: &KeyboardEvent) -> bool {
+    let at = event.target().and_then(|at| at.dyn_into::<Element>().ok());
+    at.is_some_and(|at| at.tag_name() == "BUTTON")
 }
 
 pub fn draw(world: World, _thing: Thing) -> AnyView {
@@ -266,7 +273,7 @@ fn line(page: Page, change: &PastChange, clock: &Clock) -> impl IntoView + use<>
             on:mousedown=move |event| page.hold(&event)
             on:click=move |_| at.set(Some(seq))
         >
-            <time role="gridcell">{clock.time(change.at_ms)}</time>
+            <time role="gridcell">{clock.exact(change.at_ms)}</time>
             <div role="gridcell">
                 <span>{past::told(change)}</span>
                 {state.map(|state| view! { " " <small>{state}</small> })}

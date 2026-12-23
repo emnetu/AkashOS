@@ -137,10 +137,12 @@ mod tests {
                 }],
                 unsaid: vec![1],
                 not_done: vec![],
+                found: vec![],
             }),
             blocks: vec![block; 3],
             files: vec![],
             outdated: vec![],
+            wanted: vec![],
         }
     }
 

@@ -4,18 +4,28 @@
 //! changed and how to reach a file. [`state`] knows what is open and how to go back,
 //! [`find`] searches from the asking field, and [`lines`] draws the text.
 
+mod clash;
 mod code;
 pub(crate) mod diff;
+mod draft;
 mod find;
+mod head;
 mod hits;
+mod kept;
 mod lines;
+mod merge;
 mod page;
+mod patch;
 mod query;
+mod save;
 mod service;
 mod spot;
 mod start;
 mod state;
+mod syntax;
 mod text;
+mod told;
+mod typing;
 
 use akash_proto::{Deed, Offer, ProjectId};
 use akash_space::Size;
@@ -29,6 +39,7 @@ use super::{
     stream::{StreamEvent, StreamRequest},
 };
 use find::{FILE, FIND};
+use query::Query;
 use state::{Area, THING, TITLE};
 use text::Target;
 
@@ -186,6 +197,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl P", "Find a file"),
     ("Ctrl Shift F", "Find in files"),
     ("Ctrl G", "Go to a line"),
+    ("Ctrl S", "Save the file you are in"),
     ("F6  Shift F6", "Go through the open files"),
     ("Alt Up  Alt Down", "Go through files in a comparison"),
 ];
@@ -200,6 +212,8 @@ pub fn press(world: World, key: &Pressed) -> bool {
         area.ask(FIND);
     } else if key.ctrl("g") {
         area.ask_line();
+    } else if key.ctrl("s") {
+        area.save();
     } else if event.key() == "F6" && !(event.ctrl_key() || event.alt_key() || event.meta_key()) {
         area.turn(if event.shift_key() { -1 } else { 1 });
     } else {
@@ -223,6 +237,20 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
         ("Find a file", "Half its name is enough", FILE),
         ("Find in files", "Every line with the words", FIND),
     ];
+    let sought = match query::read(&words.text) {
+        Query::Several => Some(words.text.clone()),
+        Query::Words(one) if one.names => Some(one.text),
+        _ => None,
+    };
+    let sought = sought.map(|text| Offer {
+        label: format!("Find “{}” in files", shortened(&text)),
+        effect: "Every line with exactly these words".into(),
+        way_back: true,
+        deed: Deed::Find {
+            project: Some(project.clone()),
+            words: format!("{FIND}{text}"),
+        },
+    });
     ways.into_iter()
         .filter(|(label, ..)| words.is_empty() || words.fit(label))
         .map(|(label, effect, kind)| Offer {
@@ -236,7 +264,16 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
         })
         .chain(diff::offer(words, &project))
         .chain(page::offer(words))
+        .chain(sought)
         .collect()
+}
+
+/// As much of a sentence as fits into a line.
+fn shortened(text: &str) -> String {
+    match text.char_indices().nth(40) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()),
+        None => text.to_owned(),
+    }
 }
 
 /// Files and lines that match the words.
