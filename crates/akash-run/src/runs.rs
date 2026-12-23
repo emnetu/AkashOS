@@ -5,16 +5,17 @@ use std::{
     time::Duration,
 };
 
+use akash_checkpoints::Checkpoints;
 use akash_kernel::SharedKernel;
 use akash_proto::{
-    QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunChange, RunDetail, RunId, RunQuestion,
-    RunRead, RunReply, RunResume, RunStart, RunState, RunStep, RunStepKind, RunUpdates, RunWith,
+    CheckpointId, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunChange, RunDetail, RunId,
+    RunQuestion, RunRead, RunReply, RunResume, RunStart, RunState, RunStep, RunStepKind,
+    RunUpdates, RunWith,
 };
 use tokio::{sync::watch, task::spawn_blocking, time::sleep};
 
 use crate::{
-    Agents, Before, Brief, Checkpoints, Error, Place, Result,
-    checkpoint::Beside,
+    Agents, Before, Brief, Error, Place, Result,
     copy::{Copy, Trouble},
     office::{Draft, Office, active},
     question::{Look, choice_of, look_again, make},
@@ -43,23 +44,16 @@ impl Drop for Runs {
 
 impl Runs {
     /// Opens what is stored. Whoever was at work when AkashOS ended has stopped, and
-    /// nobody starts by itself. Without `checkpoints` the ways back are kept beside the
-    /// runs. Needs a Tokio runtime around it.
+    /// nobody starts by itself. Needs a Tokio runtime around it.
     pub fn open(
         kernel: SharedKernel,
         places: Vec<Place>,
         agents: Arc<dyn Agents>,
-        checkpoints: Option<Arc<dyn Checkpoints>>,
+        checkpoints: Arc<Checkpoints>,
     ) -> Result<Self> {
         let volume = kernel.volume("runs");
         let store = Store::open(volume.map_err(|error| Error::Store(error.to_string()))?)?;
         let store = Arc::new(store);
-        let checkpoints = checkpoints.unwrap_or_else(|| {
-            Arc::new(Beside {
-                kernel: kernel.clone(),
-                store: store.clone(),
-            })
-        });
         let office = Office::new(kernel, store, places, agents, checkpoints)?;
         let runs = Self(Arc::new(office));
         runs.recover()?;
@@ -73,7 +67,14 @@ impl Runs {
         let _alone = self.0.alone();
         for record in self.0.records(|record| record.state == RunState::Working) {
             let mut draft = self.0.draft(&record.run_id)?;
-            draft.withdraw("AkashOS was restarted while the agent looked again.", None);
+            let looking = match record.question.map(|question| question.state) {
+                Some(QuestionState::LookingAgain { path, .. }) => Some(path),
+                _ => None,
+            };
+            draft.withdraw(
+                "AkashOS was restarted while the agent looked again.",
+                looking,
+            );
             let why = "AkashOS was restarted while it worked.";
             draft.step(RunStepKind::Stopped, why);
             let what = "Let it go on, or look at what it has so far.";
@@ -188,7 +189,14 @@ impl Runs {
     fn forget(&self, old: &Record) {
         self.0.drop_run(&old.run_id);
         if let Some(applied) = &old.applied {
-            self.0.checkpoints.forget(&applied.checkpoint);
+            self.forget_checkpoint(&applied.checkpoint);
+        }
+    }
+
+    /// What can't be deleted now only takes room.
+    pub(crate) fn forget_checkpoint(&self, checkpoint: &CheckpointId) {
+        if self.0.checkpoints.forget(checkpoint).is_err() {
+            tracing::warn!("the way back of a run could not be deleted");
         }
     }
 
@@ -289,11 +297,15 @@ impl Runs {
         let mut draft = office.draft(run)?;
         let why_not = match draft.record.state {
             RunState::Stopped | RunState::Failed => None,
-            RunState::Ready if words.is_some() => None,
-            RunState::Ready => Some("It is finished. Say what should be different."),
             RunState::NeedsYou => Some("It waits for an answer to its question."),
             RunState::Working => Some("It is at work already."),
-            RunState::Applied => Some("Its result is in the project. Undo that first."),
+            RunState::Applied if draft.record.applied.is_some() => {
+                Some("Its result is in the project. Undo that first.")
+            }
+            RunState::Ready | RunState::Applied if words.is_some() => None,
+            RunState::Ready | RunState::Applied => {
+                Some("It is finished. Say what should be different.")
+            }
         };
         if let Some(why_not) = why_not {
             return Err(Error::Conflict(why_not.into()));
@@ -302,8 +314,10 @@ impl Runs {
         let brief = self.again(&draft, words.clone())?;
         let step = match (draft.record.state, words) {
             (_, None) => "You let it go on.".into(),
-            (RunState::Ready, Some(words)) => format!("You sent it back: {words}"),
-            (_, Some(words)) => format!("You let it go on and said: {words}"),
+            (RunState::Stopped | RunState::Failed, Some(words)) => {
+                format!("You let it go on and said: {words}")
+            }
+            (_, Some(words)) => format!("You sent it back: {words}"),
         };
         draft.step(RunStepKind::Resumed, step);
         draft.record.report = None;

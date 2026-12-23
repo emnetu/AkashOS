@@ -1,17 +1,14 @@
 //! What a run keeps, and how it stays kept: one `redb` database on a volume of its own.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
-use akash_kernel::{KernelError, Volume};
+use akash_kernel::{OnVolume, Volume};
 use akash_proto::{
-    LeftOut, LeftOutWhy, PracticeStep, RunAgent, RunChangeKind, RunId, RunQuestion, RunState,
-    RunStep, Said,
+    CheckpointId, LeftOut, LeftOutWhy, PracticeStep, RunAgent, RunChangeKind, RunId, RunQuestion,
+    RunState, RunStep, Said,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use redb::{
-    BackendError, Builder, Database, ReadableDatabase, ReadableTable, StorageBackend,
-    TableDefinition, WriteTransaction,
-};
+use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
@@ -24,8 +21,6 @@ const READS: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("reads"
 const LEFT_OUT: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("left_out");
 /// Whole versions of files. `true` is the one the agent started from, `false` its own.
 const TEXTS: TableDefinition<(&str, &str, bool), &[u8]> = TableDefinition::new("texts");
-/// What was in the project before something was applied, under the name of the checkpoint.
-const KEPT: TableDefinition<(&str, &str), Option<&[u8]>> = TableDefinition::new("kept");
 const NUMBERS: TableDefinition<&str, u64> = TableDefinition::new("numbers");
 
 const CACHE_BYTES: usize = 16 << 20;
@@ -93,6 +88,13 @@ impl Change {
     }
 }
 
+/// A file the agent changed. `None` is a file that isn't there.
+pub(crate) struct Versions {
+    pub change: Change,
+    pub start: Option<Vec<u8>>,
+    pub agent: Option<Vec<u8>>,
+}
+
 /// What the agent has seen of a file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Mark {
@@ -157,11 +159,11 @@ pub(crate) struct Record {
 /// What was written into the project, and where the earlier versions are.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Applied {
-    pub checkpoint: String,
+    pub checkpoint: CheckpointId,
     pub files: Vec<AppliedFile>,
     /// Folders that weren't there before, the outer ones first.
     pub folders: Vec<String>,
-    /// `false` from just before the first file is written until after the last one.
+    /// `false` while files are written, in either direction.
     pub complete: bool,
     /// How the run stood before, for when it is undone.
     pub was: RunState,
@@ -181,10 +183,10 @@ pub(crate) struct Store {
 
 impl Store {
     pub fn open(volume: Box<dyn Volume>) -> Result<Self> {
-        clear_unfinished_setup(&*volume).map_err(broken)?;
+        let volume = OnVolume::new(Arc::from(volume)).map_err(broken)?;
         let db = Builder::new()
             .set_cache_size(CACHE_BYTES)
-            .create_with_backend(OnVolume(volume))
+            .create_with_backend(volume)
             .map_err(broken)?;
         let store = Self { db };
         store.write(|write| {
@@ -194,7 +196,6 @@ impl Store {
             write.0.open_table(READS).map_err(broken)?;
             write.0.open_table(LEFT_OUT).map_err(broken)?;
             write.0.open_table(TEXTS).map_err(broken)?;
-            write.0.open_table(KEPT).map_err(broken)?;
             write.0.open_table(NUMBERS).map_err(broken)?;
             Ok(())
         })?;
@@ -271,12 +272,23 @@ impl Store {
         Ok(found.value().to_vec())
     }
 
-    /// `None` when nothing was kept for this path, `Some(None)` when the file wasn't there.
-    pub fn kept(&self, checkpoint: &str, path: &str) -> Result<Option<Option<Vec<u8>>>> {
+    /// `None` when the agent didn't change this file.
+    pub fn versions(&self, run: &RunId, path: &str) -> Result<Option<Versions>> {
         let read = self.db.begin_read().map_err(broken)?;
-        let kept = read.open_table(KEPT).map_err(broken)?;
-        let found = kept.get((checkpoint, path)).map_err(broken)?;
-        Ok(found.map(|kept| kept.value().map(<[u8]>::to_vec)))
+        let changes = read.open_table(CHANGES).map_err(broken)?;
+        let Some(change) = changes.get((run.0.as_str(), path)).map_err(broken)? else {
+            return Ok(None);
+        };
+        let texts = read.open_table(TEXTS).map_err(broken)?;
+        let text = |start: bool| -> Result<Option<Vec<u8>>> {
+            let found = texts.get((run.0.as_str(), path, start)).map_err(broken)?;
+            Ok(found.map(|text| text.value().to_vec()))
+        };
+        Ok(Some(Versions {
+            change: parse(change.value())?,
+            start: text(true)?,
+            agent: text(false)?,
+        }))
     }
 
     fn below<T: DeserializeOwned>(
@@ -380,18 +392,6 @@ impl Write {
         Ok(())
     }
 
-    pub fn keep(&self, checkpoint: &str, path: &str, version: Option<&[u8]>) -> Result<()> {
-        let mut kept = self.0.open_table(KEPT).map_err(broken)?;
-        kept.insert((checkpoint, path), version).map_err(broken)?;
-        Ok(())
-    }
-
-    pub fn forget(&self, checkpoint: &str) -> Result<()> {
-        let mut kept = self.0.open_table(KEPT).map_err(broken)?;
-        kept.retain_in((checkpoint, "")..=(checkpoint, LAST), |_, _| false)
-            .map_err(broken)
-    }
-
     pub fn remove(&self, run: &RunId) -> Result<()> {
         let id = run.0.as_str();
         let mut runs = self.0.open_table(RUNS).map_err(broken)?;
@@ -442,62 +442,4 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 
 fn broken(error: impl std::fmt::Display) -> Error {
     Error::Store(error.to_string())
-}
-
-/// When `redb` sets up a new volume it writes its signature last. If the power fails
-/// before that, nothing was ever stored, yet `redb` would refuse the volume for good.
-/// The same as in `akash-fs`, where it is private.
-fn clear_unfinished_setup(volume: &dyn Volume) -> std::result::Result<(), KernelError> {
-    const SIGNATURE: u64 = 9;
-    const HEADER: u64 = 4096;
-    let len = volume.len()?;
-    let blank = |from: u64, to: u64| -> std::result::Result<bool, KernelError> {
-        let mut chunk = vec![0; 64 << 10];
-        let mut at = from;
-        while at < to {
-            let part = &mut chunk[..(to - at).min(64 << 10) as usize];
-            volume.read_at(at, part)?;
-            if part.iter().any(|byte| *byte != 0) {
-                return Ok(false);
-            }
-            at += part.len() as u64;
-        }
-        Ok(true)
-    };
-    if len > 0 && blank(0, SIGNATURE.min(len))? && blank(HEADER, len)? {
-        volume.set_len(0)?;
-    }
-    Ok(())
-}
-
-#[derive(Debug)]
-struct OnVolume(Box<dyn Volume>);
-
-impl StorageBackend for OnVolume {
-    fn len(&self) -> std::result::Result<u64, BackendError> {
-        self.0.len().map_err(carried)
-    }
-
-    fn read(&self, offset: u64, out: &mut [u8]) -> std::result::Result<(), BackendError> {
-        self.0.read_at(offset, out).map_err(carried)
-    }
-
-    fn set_len(&self, len: u64) -> std::result::Result<(), BackendError> {
-        self.0.set_len(len).map_err(carried)
-    }
-
-    fn sync_data(&self) -> std::result::Result<(), BackendError> {
-        self.0.sync().map_err(carried)
-    }
-
-    fn write(&self, offset: u64, data: &[u8]) -> std::result::Result<(), BackendError> {
-        self.0.write_at(offset, data).map_err(carried)
-    }
-}
-
-fn carried(error: KernelError) -> BackendError {
-    match error {
-        KernelError::Storage(io) => io.into(),
-        other => BackendError::Other(Box::new(other)),
-    }
 }

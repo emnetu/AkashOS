@@ -8,6 +8,7 @@ use std::{
     },
 };
 
+use akash_checkpoints::Checkpoints;
 use akash_kernel::{Project, SharedKernel};
 use akash_proto::{
     ProjectId, QuestionId, QuestionState, Run, RunAgent, RunId, RunReply, RunState, RunStep,
@@ -20,7 +21,7 @@ use tokio::{
 };
 
 use crate::{
-    Agent, Agents, Brief, Checkpoints, Desk, Error, Result,
+    Agent, Agents, Brief, Desk, Error, Result,
     practice::Practice,
     question::{Asked, choice_of, same, sentence, told, written},
     store::{Record, Store, Write},
@@ -47,7 +48,7 @@ pub(crate) struct Office {
     pub store: Arc<Store>,
     pub places: Vec<Place>,
     pub agents: Arc<dyn Agents>,
-    pub checkpoints: Arc<dyn Checkpoints>,
+    pub checkpoints: Arc<Checkpoints>,
     pub runtime: Handle,
     /// One result at a time goes into a project.
     pub applying: Mutex<()>,
@@ -265,7 +266,7 @@ impl Office {
         store: Arc<Store>,
         places: Vec<Place>,
         agents: Arc<dyn Agents>,
-        checkpoints: Arc<dyn Checkpoints>,
+        checkpoints: Arc<Checkpoints>,
     ) -> Result<Self> {
         let cursor = store.number(CURSOR)?.max(1);
         let reserved = cursor + BLOCK;

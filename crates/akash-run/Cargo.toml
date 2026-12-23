@@ -6,7 +6,8 @@ edition.workspace = true
 repository.workspace = true
 
 [dependencies]
-akash-kernel.workspace = true
+akash-checkpoints.workspace = true
+akash-kernel = { workspace = true, features = ["redb"] }
 akash-live.workspace = true
 akash-proto.workspace = true
 async-trait = "0.1"

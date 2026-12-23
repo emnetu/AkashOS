@@ -2,12 +2,17 @@
 
 use std::sync::Arc;
 
+use akash_checkpoints::Checkpoints;
 use akash_kernel::SharedKernel;
 use akash_live::Workspace;
 use akash_proto::{Pace, ProviderId, Standing};
 use akash_run::{Agent, Agents, Place, Runs};
 
-pub fn open(kernel: &SharedKernel, live: &Workspace) -> akash_run::Result<Runs> {
+pub fn open(
+    kernel: &SharedKernel,
+    live: &Workspace,
+    checkpoints: &Arc<Checkpoints>,
+) -> akash_run::Result<Runs> {
     let places = live.catalog().projects.into_iter().filter_map(|granted| {
         let mut projects = kernel.projects().iter();
         let project = projects.find(|project| project.identity() == granted.place.0)?;
@@ -16,7 +21,13 @@ pub fn open(kernel: &SharedKernel, live: &Workspace) -> akash_run::Result<Runs> 
             project: project.clone(),
         })
     });
-    Runs::open(kernel.clone(), places.collect(), Arc::new(NoModels), None)
+    let agents = Arc::new(NoModels);
+    Runs::open(
+        kernel.clone(),
+        places.collect(),
+        agents,
+        checkpoints.clone(),
+    )
 }
 
 /// Until the providers can hand their models tools.

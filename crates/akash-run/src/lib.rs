@@ -11,7 +11,6 @@
 #![allow(dead_code)]
 
 mod agent;
-mod checkpoint;
 mod copy;
 mod desk;
 mod names;
@@ -28,7 +27,6 @@ use akash_kernel::Kernel;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 pub use agent::{Agent, Agents, Answer, Before, Brief, INSTRUCTIONS};
-pub use checkpoint::Checkpoints;
 pub use desk::Desk;
 pub use office::Place;
 pub use runs::Runs;
