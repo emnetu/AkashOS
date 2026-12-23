@@ -9,7 +9,12 @@ use akash_proto::{
 
 use crate::{
     compose::capital,
-    intent::{Asks, Clause, Count, Day, Intent, Need, Part, Points, Scope, Shape, When, words},
+    intent::{
+        Asks, Clause, Count, Day, Intent, Need, Part, Points, Scope, Shape, When,
+        deeds::{About, Deed},
+        lexicon::{Sense, lexicon},
+        words::{self, Word},
+    },
 };
 use world::World;
 
@@ -28,6 +33,14 @@ pub(crate) struct Group {
     pub items: Vec<usize>,
     /// What was asked about these.
     pub clause: Clause,
+}
+
+/// A word that could name something.
+struct Told<'w> {
+    word: &'w Word,
+    forms: Vec<String>,
+    /// Who it is, by name or by what they do.
+    who: Option<usize>,
 }
 
 /// Why the answer is not quite what was asked for.
@@ -152,13 +165,16 @@ impl Answer {
         let mut intent = Intent::read(request, world, day);
         let finder = Finder::new(world, day, intent.past);
         let named = world.called_exactly(request);
+        let named = if named.is_empty() {
+            finder.opened(request).into_iter().collect()
+        } else {
+            named.to_vec()
+        };
         let found = if named.is_empty() {
-            recent
-                .and_then(|recent| recent.carry_on(&finder, &mut intent, false))
-                .unwrap_or_else(|| finder.answer(&mut intent))
+            finder.answer(&mut intent, recent)
         } else {
             Found {
-                groups: by_kind(world, named.to_vec(), &Clause::default()),
+                groups: by_kind(world, named, &Clause::default()),
                 scope: Scope::Item,
                 gap: None,
                 about: None,
@@ -438,55 +454,215 @@ impl Found {
 }
 
 impl Finder<'_> {
-    pub fn answer(&self, intent: &mut Intent) -> Found {
-        let Some(verb) = intent.command else {
-            return self.find(intent);
+    pub fn answer(&self, intent: &mut Intent, recent: Option<&Recent>) -> Found {
+        let Some(deed) = intent.deed.clone() else {
+            let carried = recent.and_then(|recent| recent.carry_on(self, intent, false));
+            return carried.unwrap_or_else(|| self.find(intent));
         };
-        let cannot = Some(Gap::Cannot(verb));
-        let mut asked = intent.clone();
-        let found = self.find(intent);
-        // "Call Dad" is the name of a task. "Book a flight" is not the name of a flight.
-        let said: HashSet<String> = asked.clauses.iter().flat_map(Clause::stems).collect();
-        let parts = || asked.clauses.iter().flat_map(|c| &c.parts);
-        let deed: Vec<String> = parts()
-            .filter(|p| p.verb)
-            .map(|p| words::stem(&p.said))
-            .collect();
-        let mut shown = found.groups.iter().flat_map(|g| &g.items);
-        if shown.any(|&i| self.world.named(i, &said) > 0.99 && self.world.title_says(i, &deed)) {
-            return found;
-        }
-        if found.gap.is_none() && !found.groups.is_empty() {
-            return Found {
-                gap: cannot,
-                ..found
-            };
-        }
-        // "Book me a flight to Paris": there is a flight, if not that one.
-        for clause in &mut asked.clauses {
-            let titled = |p: &Part| !p.verb && self.world.titles(&p.echoes);
-            clause.parts.retain(|p| p.need != Need::Topic || titled(p));
-            clause.count = Count::One;
-        }
-        asked.clauses.retain(Clause::anchored);
-        asked.command = None;
-        let mut rest = if asked.clauses.is_empty() {
-            Found::default()
-        } else {
-            self.find(&mut asked)
-        };
-        // A task about a table is no table to book.
-        let offered = [
-            ItemKind::Event,
-            ItemKind::Email,
-            ItemKind::File,
-            ItemKind::Note,
-        ];
-        rest.groups.retain(|g| offered.contains(&g.kind));
         Found {
-            gap: cannot,
-            ..rest
+            groups: by_kind(self.world, self.meant(&deed, recent), &Clause::default()),
+            gap: Some(Gap::Cannot(deed.what)),
+            ..Found::default()
         }
+    }
+
+    /// The thing that something was to be done to, if it is here. It has to be named: the
+    /// lights are not the photos of light, and a flight to Paris is not the one to Tokyo.
+    fn meant(&self, deed: &Deed, recent: Option<&Recent>) -> Vec<usize> {
+        const FEW: usize = 3;
+        let world = self.world;
+        let (kinds, waits) = match deed.about {
+            About::Nothing => return vec![],
+            About::New => (&[][..], false),
+            About::These(kinds) => (kinds, false),
+            About::Somebody(kinds) => (kinds, true),
+        };
+        let kind = |i: usize| self.item(i).kind();
+        let over = |i: &usize| match &self.item(*i).body {
+            ItemBody::Todo(t) => t.done,
+            ItemBody::Event(e) => e.end_ms <= self.day.now,
+            _ => false,
+        };
+        let few = |mut items: Vec<usize>| {
+            if items.iter().any(|i| !over(i)) {
+                items.retain(|i| !over(i));
+            }
+            let first = kinds.iter().find(|k| items.iter().any(|&i| kind(i) == **k));
+            items.retain(|&i| first.is_none_or(|k| kind(i) == *k));
+            (1..=FEW).contains(&items.len()).then_some(items)
+        };
+        // "Call Dad" is the name of a task, and so is a whole line typed again. One word is not
+        // enough for that: "mark it as read" is not about a note called "Reading".
+        let titled = (0..world.items.len()).filter(|&i| {
+            let shown = !matches!(kind(i), ItemKind::Metric | ItemKind::Media);
+            shown && world.title_words(i) > 1 && world.title_said(i, &deed.said) > 0.99
+        });
+        if let Some(items) = few(titled.collect()) {
+            return items;
+        }
+        for words in &deed.objects {
+            // "Fix the table" is the task that starts with it: "Fix the short leg on the big
+            // table".
+            let object = self.telling(words);
+            let task = |i: &usize| {
+                let starts = kind(*i) == ItemKind::Todo && world.starts_with(*i, &deed.verb);
+                starts && self.names(&object, *i, true)
+            };
+            if let Some(items) = few((0..world.items.len()).filter(task).collect()) {
+                return items;
+            }
+            let named = |i: &usize| kinds.contains(&kind(*i)) && self.names(&object, *i, false);
+            let mut asked = Intent::of(words, world, self.day);
+            let found = self.find(&mut asked);
+            let sure = found.gap.is_none() && !found.guess;
+            let near = found.groups.iter().flat_map(|g| g.items.iter().copied());
+            let near: Vec<usize> = near.filter(|_| sure).collect();
+            // "The flight confirmation": one thing is all of that, whatever it is called.
+            let all = |i: usize| {
+                let mut topics = asked.clauses.iter().flat_map(Clause::topics);
+                topics.all(|p| self.explains(p, i) >= 0.5)
+            };
+            if let ([one], true) = (near.as_slice(), object.len() > 1)
+                && kinds.contains(&kind(*one))
+                && all(*one)
+            {
+                return near;
+            }
+            if let Some(items) = few(near.into_iter().filter(|i| named(i)).collect()) {
+                return items;
+            }
+            let said: Vec<String> = words.iter().map(|w| w.stem.clone()).collect();
+            let fits = (0..world.items.len()).filter(named);
+            let fits: Vec<(usize, f32)> = fits.map(|i| (i, world.title_said(i, &said))).collect();
+            let best = fits.iter().map(|(_, said)| *said).fold(0.0, f32::max);
+            let best = fits
+                .iter()
+                .filter(|(_, said)| *said >= best)
+                .map(|(i, _)| *i);
+            if let Some(items) = few(best.collect()) {
+                return items;
+            }
+        }
+        let wall = recent.filter(|_| deed.this).and_then(|r| r.lead(world));
+        if let Some(lead) = wall.filter(|&i| kinds.contains(&kind(i))) {
+            return vec![lead];
+        }
+        // "Tell Theo yes" is an answer to what he asked.
+        let asks = (0..world.items.len()).filter_map(|i| match &self.item(i).body {
+            ItemBody::Email(m) if m.needs_reply && world.by(i) == deed.to => Some((m.sent_ms, i)),
+            _ => None,
+        });
+        let asks = asks.max().filter(|_| waits && deed.to.is_some());
+        asks.map(|(_, i)| i).into_iter().collect()
+    }
+
+    /// "Open the launch" is about the one thing that is a launch, and not about everything that
+    /// has to do with it.
+    fn opened(&self, request: &str) -> Option<usize> {
+        const DOORS: &[&str] = &["open the", "go to the", "take me to the", "jump to the"];
+        let words = words::read(request);
+        let text = |n: usize| -> Option<String> {
+            let words: Vec<&str> = words.get(..n)?.iter().map(|w| w.text.as_str()).collect();
+            Some(words.join(" "))
+        };
+        let door = DOORS.iter().find_map(|door| {
+            let n = door.split(' ').count();
+            (text(n)? == *door).then_some(n)
+        })?;
+        let object = &words[door..];
+        let plain = |w: &Word| !world::little(&w.text);
+        if object.is_empty() || object.len() > 3 || !object.iter().all(plain) {
+            return None;
+        }
+        let told = self.telling(object);
+        let is_one = |i: &usize| {
+            let mut words = object.iter().map(|w| [(w.stem.clone(), 1.0)]);
+            words.any(|word| self.world.heads(*i, &word)) && self.names(&told, *i, false)
+        };
+        let mut found = (0..self.world.items.len()).filter(is_one);
+        found.next().filter(|_| found.next().is_none())
+    }
+
+    /// The words that could name something, and every way they are written here.
+    fn telling<'w>(&self, words: &'w [Word]) -> Vec<Told<'w>> {
+        let small = |w: &&Word| {
+            let senses = lexicon().exact(&w.text).unwrap_or_default();
+            !world::little(&w.text) && senses != [Sense::Quiet]
+        };
+        let told = |word: &'w Word| Told {
+            word,
+            forms: self
+                .world
+                .forms(&word.stem)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            who: self.world.person(word).or_else(|| self.world.role_of(word)),
+        };
+        words.iter().filter(small).map(told).collect()
+    }
+
+    /// Whether these words name an item: each of them is in its title, on a label, the kind of
+    /// thing it is, or somebody who has to do with it. Nobody's name is enough by itself, unless
+    /// something else is already `sure`.
+    fn names(&self, told: &[Told<'_>], i: usize, sure: bool) -> bool {
+        let kind = self.item(i).kind();
+        let (mut labelled, mut sort, mut theirs) = (sure, false, false);
+        for Told { word, forms, who } in told {
+            let senses = lexicon().exact(&word.text).unwrap_or_default();
+            let same = |s: &Sense| match s {
+                Sense::Kind(k) => *k == kind,
+                Sense::Format => kind == ItemKind::File,
+                _ => false,
+            };
+            let label = forms.iter().any(|form| self.world.labels(i, form));
+            if let Some(who) = who {
+                let known = &self.world.people[*who].names;
+                theirs |= label
+                    || self.world.involves(i, *who)
+                    || known.iter().any(|name| self.world.labels(i, name));
+                if !theirs {
+                    return false;
+                }
+            } else if label {
+                labelled = true;
+            } else if senses.iter().any(same) {
+                sort = true;
+            } else if !senses.contains(&Sense::Vague) {
+                return false;
+            }
+        }
+        !told.is_empty() && (labelled || sort && theirs)
+    }
+
+    /// "Who do I have to call", "what do I need to buy for Dad": the tasks that begin with that.
+    fn to_do(&self, intent: &Intent) -> Option<Vec<usize>> {
+        let [clause] = intent.clauses.as_slice() else {
+            return None;
+        };
+        let ought = clause.leans.contains(&(ItemKind::Todo, 2.0));
+        let (deeds, rest): (Vec<&Part>, Vec<&Part>) =
+            (clause.parts.iter().filter(|p| !p.not && p.gain > 0.2)).partition(|p| p.doing);
+        let [deed] = deeds.as_slice() else {
+            return None;
+        };
+        let begins = |i: usize| {
+            let mut echoes = deed.echoes.iter().filter(|(_, sure)| *sure > 0.5);
+            echoes.any(|(word, _)| self.world.starts_with(i, word))
+        };
+        // "What do I need to pack" is on the list called "Packing for Tokyo".
+        let listed = |i: usize| {
+            let kind = self.item(i).kind();
+            matches!(kind, ItemKind::Note | ItemKind::File) && begins(i)
+        };
+        if intent.opening == "what" && (0..self.world.items.len()).any(listed) {
+            return None;
+        }
+        let open = |i: usize| matches!(&self.item(i).body, ItemBody::Todo(t) if !t.done);
+        let fits =
+            |i: &usize| open(*i) && begins(*i) && rest.iter().all(|p| self.explains(p, *i) >= 0.4);
+        let found: Vec<usize> = (0..self.world.items.len()).filter(fits).collect();
+        (ought && !found.is_empty()).then_some(found)
     }
 
     fn find(&self, intent: &mut Intent) -> Found {
@@ -536,6 +712,12 @@ impl Finder<'_> {
         self.share(&mut intent.clauses);
         self.join(&mut intent.clauses, &intent.asks);
         lean_back(&mut intent.clauses);
+        if let Some(tasks) = self.to_do(intent) {
+            return Found {
+                groups: by_kind(self.world, tasks, &intent.clauses[0]),
+                ..Found::default()
+            };
+        }
         let whole = self
             .in_question(intent)
             .or_else(|| self.both(intent))

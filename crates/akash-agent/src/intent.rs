@@ -5,6 +5,7 @@
 //! which items are right. That is `gather`, which looks for the items that explain the
 //! most of what was said.
 
+pub(crate) mod deeds;
 pub(crate) mod lexicon;
 mod when;
 pub(crate) mod words;
@@ -13,6 +14,7 @@ use std::ops::Range;
 
 use akash_proto::ItemKind;
 
+use deeds::Deed;
 pub(crate) use lexicon::{Asks, Order, Points, Shape, State};
 use lexicon::{Sense, lexicon};
 pub(crate) use when::{Day, When};
@@ -50,8 +52,6 @@ pub(crate) struct Part {
     pub spare: bool,
     /// Said after "from" or "by".
     pub from: bool,
-    /// What was to be done: "book me a flight".
-    pub verb: bool,
     /// Something being done rather than a thing: "the tasks that fall on Friday".
     pub doing: bool,
 }
@@ -74,7 +74,6 @@ impl Part {
             must: false,
             spare: false,
             from: false,
-            verb: false,
             doing: false,
         }
     }
@@ -170,8 +169,8 @@ pub(crate) struct Intent {
     pub past: bool,
     /// "Did I", "have we": about something the person was going to do.
     pub own: bool,
-    /// Asks for something to be done rather than shown, and what that would be.
-    pub command: Option<&'static str>,
+    /// Asks for something to be done that AkashOS doesn't do.
+    pub deed: Option<Deed>,
     /// "After that", "before that".
     pub then: Option<bool>,
     /// "How are we doing?"
@@ -292,8 +291,27 @@ impl Intent {
     }
 
     pub fn read(request: &str, world: &World, day: Day) -> Self {
-        let words = repair(words::request(request), world);
+        let typed = words::request(request);
+        let deed = deeds::read(request, &spelled(&typed, world), world);
+        let words = repair(typed, world);
         let mut intent = Reading::new(&words, world, day).finish();
+        intent.deed = deed;
+        // "That thing we talked about": what it was is exactly what nobody said.
+        const SPOKEN: &[&str] = &["talk", "discuss", "mention", "say", "tell", "speak", "mean"];
+        if words
+            .iter()
+            .any(|w| matches!(w.text.as_str(), "thing" | "things" | "stuff"))
+        {
+            for clause in &mut intent.clauses {
+                let spoken = |p: &Part| SPOKEN.contains(&stem(&p.said).as_str());
+                let bare = clause.kinds().next().is_none() && clause.who().is_none();
+                if bare && clause.topics().all(spoken) {
+                    for part in clause.parts.iter_mut().filter(|p| p.need == Need::Topic) {
+                        part.cost = 0.0;
+                    }
+                }
+            }
+        }
         // "Care cards printed?" asks whether they are.
         const OPEN: &[&str] = &["what", "which", "who", "when", "where", "how", "why"];
         if request.trim_end().ends_with('?')
@@ -309,6 +327,14 @@ impl Intent {
             }
         }
         intent
+    }
+}
+
+impl Intent {
+    /// Reads a few words out of a request by themselves.
+    pub fn of(words: &[Word], world: &World, day: Day) -> Self {
+        let words = repair(words.to_vec(), world);
+        Reading::new(&words, world, day).finish()
     }
 }
 
@@ -400,6 +426,34 @@ fn repair(typed: Vec<Word>, world: &World) -> Vec<Word> {
         }
     }
     words
+}
+
+/// The same words without slips. "Cancle the dentist" is an instruction too.
+fn spelled(typed: &[Word], world: &World) -> Vec<Word> {
+    let right = |text: &str| {
+        lexicon().knows(text)
+            || lexicon().english(text)
+            || world.knows(&stem(text))
+            || text.bytes().any(|b| b.is_ascii_digit() || b == b'@')
+    };
+    let spell = |(at, word): (usize, &Word)| {
+        if right(&word.text) {
+            return word.clone();
+        }
+        let verb = deeds::verb_meant(&word.text).filter(|_| at == 0);
+        let meant = verb
+            .map(str::to_owned)
+            .or_else(|| world.correct(&word.text));
+        meant.map_or_else(
+            || word.clone(),
+            |text| Word {
+                stem: stem(&text),
+                text,
+                ..word.clone()
+            },
+        )
+    };
+    typed.iter().enumerate().map(spell).collect()
 }
 
 /// "Two thousand" is 2000 and "twenty four" is 24, if that is how they are written here.
@@ -501,6 +555,11 @@ fn plainly(typed: Vec<Word>) -> Vec<Word> {
         let guests = CROWD.contains(&typed[i].text.as_str())
             && (many && typed[i].text == "people" || (i + 1..typed.len()).take(3).any(coming));
         let up = typed[i].text == "picked" && next == "up" && i + 2 == typed.len();
+        // "Answers I still owe"
+        let owed = matches!(typed[i].text.as_str(), "answers" | "answer")
+            && typed[i + 1..]
+                .iter()
+                .any(|w| matches!(w.text.as_str(), "owe" | "owed" | "owing"));
         let (n, plain) = if crowd {
             (2, "rating")
         } else if owners {
@@ -508,6 +567,8 @@ fn plainly(typed: Vec<Word>) -> Vec<Word> {
         } else if up {
             // "Has traffic picked up?" That is not about a parcel.
             (2, "risen")
+        } else if owed {
+            (1, "unanswered")
         } else if guests {
             (1, "guests")
         } else if hearing {
@@ -727,12 +788,6 @@ impl<'a> Reading<'a> {
         if let Some(token) = self.tokens.get(first) {
             let i = token.at.start;
             let (word, next) = (self.text(i), self.text(i + 1));
-            // "Remind me what we settled on" only wants to know.
-            let recalls = word == "remind"
-                && matches!(
-                    self.text(i + 2),
-                    "of" | "what" | "who" | "when" | "where" | "why" | "how" | "which"
-                );
             let intent = &mut self.intent;
             intent.opening = word.into();
             intent.yes_no = ASKING.contains(&word) && next != "you";
@@ -763,9 +818,6 @@ impl<'a> Reading<'a> {
                     | "except"
                     | "not"
             ) || matches!(word, "what" | "how") && next == "about";
-            let person = self.tokens.get(first + 1);
-            let person = person.is_some_and(|t| matches!(t.mark, Mark::Person(_)));
-            intent.command = lexicon::cannot(word, next, person).filter(|_| !recalls);
             let after = self.words.get(i + 2).map_or("", |w| w.stem.as_str());
             let does = SAYING.contains(&after) || matches!(after, "call" | "com" | "come" | "pay");
             let unknown = matches!(
@@ -1186,7 +1238,6 @@ impl<'a> Reading<'a> {
             must: false,
             spare: false,
             from: false,
-            verb: false,
             doing: false,
         });
         self.clause.parts.last_mut().unwrap()
@@ -2052,10 +2103,8 @@ impl<'a> Reading<'a> {
         } else {
             let from = self.clause.parts.len();
             self.maybe_topic(at, 1.0, 0.8);
-            let verb = first && self.intent.command.is_some();
             for part in &mut self.clause.parts[from..] {
                 part.spare = leans;
-                part.verb = verb;
             }
         }
     }
@@ -2479,9 +2528,44 @@ fn acts(words: &[Word], i: usize) -> bool {
 /// "By plane", "by post": how, and not by whom.
 fn by_way_of(word: &str) -> bool {
     const WAYS: &[&str] = &[
-        "plane", "airplane", "air", "train", "rail", "car", "taxi", "bus", "boat", "ferry", "ship",
-        "sea", "foot", "bike", "road", "truck", "van", "post", "mail", "email", "phone", "courier",
-        "hand", "heart", "accident", "mistake", "far", "chance",
+        "plane",
+        "airplane",
+        "air",
+        "train",
+        "rail",
+        "car",
+        "taxi",
+        "bus",
+        "boat",
+        "ferry",
+        "ship",
+        "sea",
+        "foot",
+        "bike",
+        "road",
+        "truck",
+        "van",
+        "post",
+        "mail",
+        "email",
+        "phone",
+        "courier",
+        "hand",
+        "heart",
+        "accident",
+        "mistake",
+        "far",
+        "chance",
+        "urgency",
+        "importance",
+        "priority",
+        "date",
+        "size",
+        "name",
+        "age",
+        "deadline",
+        "sender",
+        "kind",
     ];
     WAYS.contains(&word)
 }

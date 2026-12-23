@@ -417,22 +417,6 @@ impl Finder<'_> {
         if unmatched.iter().any(|p| p.must) {
             return Err(missing());
         }
-        // "Order me a pizza" is not about orders, nor "play some music" about a mention of it.
-        if intent.command.is_some() {
-            let about = |p: &&Part| {
-                p.echoes
-                    .iter()
-                    .any(|(w, sure)| *sure > 0.45 && self.world.titled(w))
-            };
-            let not: Vec<String> = topics
-                .iter()
-                .filter(|p| !about(p))
-                .map(|p| p.said.clone())
-                .collect();
-            if !not.is_empty() {
-                return Err(Gap::Unmatched(not));
-            }
-        }
         let near = self.near(&clause);
         let weight = |parts: &[&Part]| parts.iter().map(|p| p.cost).sum::<f32>();
         let all: Vec<&Part> = topics.iter().collect();
