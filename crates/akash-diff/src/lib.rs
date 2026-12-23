@@ -1,12 +1,13 @@
 //! Pure text comparison shared by local Git, saved versions and run reviews.
 
-use akash_proto::{DiffHunk, DiffLine, DiffLineKind, LineEnding, TextSpan};
+use akash_proto::{DiffHunk, DiffLine, LineEnding, TextSpan};
 use imara_diff::{Algorithm, Diff, InternedInput, Token};
 use unicode_segmentation::UnicodeSegmentation;
 
 const CONTEXT: u32 = 3;
 const MAX_LINES: usize = 65_536;
 const MAX_OUTPUT: usize = 16_384;
+const FILE_LINES: usize = 20_000;
 
 #[derive(Debug)]
 pub enum Error {
@@ -47,13 +48,23 @@ pub fn line_diff(before: &str, after: &str) -> Result<Diff> {
 
 /// Three lines of context per side. Text is untrusted, not markup.
 pub fn diff_text(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
+    compare(before, after, false)
+}
+
+/// One file opened on its own, not a project preview or a run block.
+pub fn diff_file(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
+    compare(before, after, true)
+}
+
+fn compare(before: &str, after: &str, file: bool) -> Result<Vec<DiffHunk>> {
     let diff = line_diff(before, after)?;
     let old = before.split_inclusive('\n').collect::<Vec<_>>();
     let new = after.split_inclusive('\n').collect::<Vec<_>>();
     let mut changes = diff.hunks().peekable();
     let mut output: Vec<DiffHunk> = Vec::new();
     let mut last = 0;
-    let mut remaining = MAX_OUTPUT;
+    let mut remaining = if file { FILE_LINES * 2 } else { MAX_OUTPUT };
+    let mut spans = FILE_LINES * 4;
     while let Some(edit) = changes.next() {
         let gap = edit.before.start - last;
         let separate = output.is_empty() || gap > CONTEXT * 2;
@@ -95,7 +106,8 @@ pub fn diff_text(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
         let (removed, added) = lines[start..].split_at_mut(edit.before.len());
         for (a, b) in removed.iter_mut().zip(added) {
             words(a, b)?;
-            remaining = remaining
+            let budget = if file { &mut spans } else { &mut remaining };
+            *budget = budget
                 .checked_sub(a.changed.len() + b.changed.len())
                 .ok_or(Error::Limit)?;
         }
@@ -108,7 +120,8 @@ pub fn diff_text(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
     Ok(output)
 }
 
-fn line(raw: &str, old: Option<u32>, new: Option<u32>) -> DiffLine {
+/// A raw line including its terminator, at zero-based positions in the two texts.
+pub fn line(raw: &str, old: Option<u32>, new: Option<u32>) -> DiffLine {
     let (text, ending) = if let Some(text) = raw.strip_suffix("\r\n") {
         (text, LineEnding::CrLf)
     } else if let Some(text) = raw.strip_suffix('\n') {
@@ -116,18 +129,7 @@ fn line(raw: &str, old: Option<u32>, new: Option<u32>) -> DiffLine {
     } else {
         (raw, LineEnding::None)
     };
-    DiffLine {
-        kind: match (old, new) {
-            (Some(_), Some(_)) => DiffLineKind::Context,
-            (Some(_), None) => DiffLineKind::Removal,
-            _ => DiffLineKind::Addition,
-        },
-        old_line: old.map(|n| n + 1),
-        new_line: new.map(|n| n + 1),
-        text: text.to_owned(),
-        ending,
-        changed: Vec::new(),
-    }
+    DiffLine::new(text, ending, old.map(|n| n + 1), new.map(|n| n + 1))
 }
 
 fn words(old: &mut DiffLine, new: &mut DiffLine) -> Result<()> {
@@ -186,6 +188,24 @@ pub fn word_similarity(old: &str, new: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use akash_proto::DiffLineKind;
+
+    #[test]
+    fn only_an_opened_file_can_replace_twenty_thousand_lines() {
+        let before = "keep one\n".repeat(20_000);
+        let after = "keep two\n".repeat(20_000);
+        assert!(matches!(diff_text(&before, &after), Err(Error::Limit)));
+        let diff = diff_file(&before, &after).unwrap();
+        let lines = &diff[0].lines;
+        assert_eq!(lines.len(), 40_000);
+        assert_eq!(lines[19_999].old_line, Some(20_000));
+        assert_eq!(lines[39_999].new_line, Some(20_000));
+        assert_eq!(lines[39_999].changed, [TextSpan { start: 5, end: 8 }]);
+        assert!(matches!(
+            diff_file(&before, &(after + "extra\n")),
+            Err(Error::Limit)
+        ));
+    }
 
     #[test]
     fn nearby_edits_share_context_and_unicode_word_offsets() {
