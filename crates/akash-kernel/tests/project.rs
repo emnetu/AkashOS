@@ -87,6 +87,9 @@ fn only_project_files_can_be_read_or_replaced() {
     let listed = grant.list("src").unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, "run.rs");
+    let all = grant.browse("src").unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all[1].blocked);
     assert_eq!(grant.read("src/run.rs", 5).unwrap(), b"hello");
     assert_eq!(
         grant.read("src/run.rs", 4).unwrap_err().kind(),
@@ -102,6 +105,32 @@ fn only_project_files_can_be_read_or_replaced() {
     );
     assert_eq!(fs::read(dir.join("src/run.rs")).unwrap(), b"new");
     assert_eq!(fs::read_dir(dir.join("src")).unwrap().count(), 2);
+}
+
+#[test]
+fn dotfiles_are_visible_and_only_the_editor_can_opt_into_private_bytes() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let grant = project(tmp.path());
+    let dir = tmp.path().join("work");
+    for name in [".github", ".git", ".ssh"] {
+        fs::create_dir(dir.join(name)).unwrap();
+    }
+    for name in [".env.example", ".eslintrc.json", ".ssh/config", ".git/HEAD"] {
+        fs::write(dir.join(name), "example").unwrap();
+    }
+    let names = grant.browse("").unwrap();
+    assert_eq!(names.len(), 5);
+    assert!(names.iter().any(|e| e.name == ".git" && e.blocked));
+    assert!(names.iter().any(|e| e.name == ".env.example" && e.private));
+    assert!(grant.browse(".ssh").unwrap()[0].private);
+    assert_eq!(grant.list("").unwrap().len(), 2);
+    assert!(grant.browse(".git").is_err());
+    assert!(grant.read_private(".git/HEAD", 10).is_err());
+    assert_eq!(grant.read(".eslintrc.json", 10).unwrap(), b"example");
+    for name in [".env.example", ".ssh/config"] {
+        assert!(grant.read(name, 10).is_err());
+        assert_eq!(grant.read_private(name, 10).unwrap(), b"example");
+    }
 }
 
 #[test]
@@ -127,6 +156,7 @@ fn directory_and_file_links_are_not_grants() {
     assert!(grant.list("alias").is_err());
     for path in ["alias/other", "file"] {
         assert!(grant.read(path, 100).is_err());
+        assert!(grant.read_private(path, 100).is_err());
         assert!(grant.replace(path, b"outside", b"changed").is_err());
     }
     assert_eq!(fs::read(private.join("other")).unwrap(), b"outside");
