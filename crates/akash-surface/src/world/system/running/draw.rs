@@ -3,6 +3,7 @@
 
 use akash_proto::MachineOwner;
 use leptos::prelude::*;
+use web_sys::MouseEvent;
 
 use super::{CALM, Page, Way, lines::Line};
 use crate::{
@@ -107,22 +108,43 @@ impl Page {
     fn one(self, owner: MachineOwner, is_at: Memo<bool>) -> impl IntoView {
         let owner = StoredValue::new(owner);
         let load = Memo::new(move |_| owner.with_value(|owner| self.machine.load(owner)));
-        let share = move || words::share(load.with(|load| load.as_ref()?.share));
-        let size = move || words::size(load.with(|load| load.as_ref()?.memory));
+        // Only a terminal that was closed has a line without a load, and it uses nothing.
+        let share = move || Some(words::share(load.get()?.share));
+        let size = move || Some(words::size(load.get()?.memory));
         let name = move || {
             owner.with_value(|owner| words::listed(owner, self.machine.who(self.world, owner)))
+        };
+        let shell = self.world.shell;
+        let clock = Clock {
+            now_ms: shell.now_ms.get_untracked(),
+            offset_min: shell.offset_min,
+        };
+        let news = Memo::new(move |_| owner.with_value(|owner| self.machine.news(owner)));
+        let has_more = Memo::new(move |_| is_at.get() || news.with(Option::is_some));
+        let more = move || {
+            let told = move || news.get().map(|news| quiet(words::news(news, &clock)));
+            view! {
+                <div role="gridcell" class="w-system-rest">
+                    <div role="status">{told}</div>
+                    {move || is_at.get().then(|| self.beside(owner, load, news))}
+                </div>
+            }
         };
         view! {
             <span role="gridcell">{share}</span>
             <span role="gridcell">{name}</span>
             <span role="gridcell">{size}</span>
-            {move || is_at.get().then(|| self.beside(owner, load))}
+            {move || has_more.get().then(more)}
         }
     }
 
     /// What someone reads and can do at the line they are at.
-    fn beside(self, owner: StoredValue<MachineOwner>, load: Memo<Option<Load>>) -> impl IntoView {
-        let news = Memo::new(move |_| owner.with_value(|owner| self.machine.news(owner)));
+    fn beside(
+        self,
+        owner: StoredValue<MachineOwner>,
+        load: Memo<Option<Load>>,
+        news: Memo<Option<News>>,
+    ) -> impl IntoView {
         // A share that moves around one percent must not make the button come and go.
         let calm = Memo::new(move |before: Option<&usize>| {
             let load = owner.with_value(|owner| self.machine.load(owner));
@@ -145,16 +167,9 @@ impl Page {
             let main = owner.with_value(|owner| self.main(owner));
             main.map(|(label, _)| label)
         });
-        let shell = self.world.shell;
-        let clock = Clock {
-            now_ms: shell.now_ms.get_untracked(),
-            offset_min: shell.offset_min,
-        };
-        let told = move || news.get().map(|news| quiet(words::news(news, &clock)));
         let is_unknown = move || {
             let load = load.get();
-            let is_closed = matches!(news.get(), Some(News::Closed { .. }));
-            !is_closed && load.is_none_or(|load| load.share.is_none() && load.memory.is_none())
+            load.is_some_and(|load| load.share.is_none() && load.memory.is_none())
         };
         let is_ours = owner.with_value(|owner| *owner == MachineOwner::AkashOs);
         let go = move |label| {
@@ -171,7 +186,12 @@ impl Page {
                 Way::Stop => "Stop it, like Ctrl C",
                 Way::Close => "Close this terminal",
             };
-            let act = move |_| owner.with_value(|owner| self.act(owner, way));
+            // The second half of a double click was meant for what stood there before.
+            let act = move |event: MouseEvent| {
+                if event.detail() < 2 {
+                    owner.with_value(|owner| self.act(owner, way));
+                }
+            };
             view! {
                 <button class="secondary" on:click=act>
                     {label}
@@ -188,23 +208,13 @@ impl Page {
                 }
             })
         };
+        let ours = "Everything here runs through it, so it can't be stopped from here.";
+        let ends = "Everything that runs in it ends.";
         view! {
-            <div role="gridcell" class="w-system-rest">
-                <div role="status">{told}</div>
-                {move || is_unknown().then(|| quiet(words::NOT_MEASURED.into()))}
-                {is_ours
-                    .then(|| {
-                        quiet(
-                            "Everything here runs through it, so it can't be stopped from here."
-                                .into(),
-                        )
-                    })}
-                {buttons}
-                {move || {
-                    (way.get() == Some(Way::Close))
-                        .then(|| quiet("Everything that runs in it ends.".into()))
-                }}
-            </div>
+            {move || is_unknown().then(|| quiet(words::NOT_MEASURED.into()))}
+            {is_ours.then(|| quiet(ours.into()))}
+            {buttons}
+            {move || (way.get() == Some(Way::Close)).then(|| quiet(ends.into()))}
         }
     }
 }
