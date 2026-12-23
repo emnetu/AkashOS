@@ -6,7 +6,7 @@ mod stream;
 
 use akash_proto::{
     Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemId, Notice,
-    NoticeReason, Placement, ProviderId, ProviderStatus, Settings, Stage,
+    NoticeReason, Placement, PlacementContent, ProviderId, ProviderStatus, Settings, Stage,
 };
 use gloo_net::http::Request;
 use leptos::prelude::*;
@@ -54,8 +54,10 @@ pub fn boot(shell: Shell) {
         match result {
             Ok(mut boot) => {
                 let initial = boot.canvas.len();
-                boot.canvas
-                    .retain(|p| akash_cards::check_view(&p.view).is_ok());
+                boot.canvas.retain(|p| match &p.content {
+                    PlacementContent::View { view } => akash_cards::check_view(view).is_ok(),
+                    PlacementContent::Live { .. } => true,
+                });
                 let rejected = initial != boot.canvas.len();
                 shell.apply_boot(boot);
                 if rejected {
