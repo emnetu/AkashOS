@@ -8,10 +8,12 @@ use std::{collections::BTreeMap, io::ErrorKind};
 
 use akash_diff::line_diff;
 use akash_kernel::{Project, check_project_path};
-use akash_proto::{LeftOutWhy, MayChange, RunId, Unseen};
+use akash_proto::{LeftOutWhy, MayChange, RunAbout, RunId, Unseen};
 
 use crate::{
-    Error, may, names,
+    Error, given,
+    ignored::{Ignored, Unknown, is_left_out},
+    may, names,
     store::{Change, Mark, Side, Store, digest_of_text},
     unseen::added,
 };
@@ -59,6 +61,26 @@ impl No {
             "This looks like it holds a secret. No agent gets it, so work without it.",
         )
         .leaving_out(LeftOutWhy::Private)
+    }
+
+    fn ignored(path: &str) -> Self {
+        Self::new(
+            path,
+            "Asked for something your ignore rules leave out, and didn't get it.",
+            "The project's ignore rules leave this out. People keep their own settings and \
+             passwords in such files, so no agent gets them. Work without it. If the task \
+             needs it, say so under not_done: the person can start a task at this file.",
+        )
+        .leaving_out(LeftOutWhy::Ignored)
+    }
+
+    pub fn unknown(path: &str) -> Self {
+        Self::new(
+            path,
+            "Asked for something, but the project's ignore rules can't be read.",
+            "The project's ignore rules can't be read, so nobody can tell whether you may have \
+             this. Go on without it, and say so when you finish.",
+        )
     }
 
     fn link(path: &str) -> Self {
@@ -344,6 +366,8 @@ pub(crate) struct Copy<'a> {
     pub store: &'a Store,
     pub run: &'a RunId,
     pub may: &'a MayChange,
+    /// What the person named, and so gave to the agent even if Git ignores it.
+    pub named: Vec<String>,
     pub changes: BTreeMap<String, Change>,
 }
 
@@ -353,18 +377,30 @@ impl<'a> Copy<'a> {
         store: &'a Store,
         run: &'a RunId,
         may: &'a MayChange,
+        about: Option<&RunAbout>,
     ) -> crate::Result<Self> {
         Ok(Self {
             project,
             store,
             run,
             may,
+            named: given::named(about, may),
             changes: store.changes(run)?,
         })
     }
 
     fn look(&self, path: &str) -> Tried<(Found, bool)> {
         Ok(look(self.project, path).map_err(|obstacle| obstacle.no(path))?)
+    }
+
+    /// What the project's ignore rules leave out isn't in the copy.
+    fn unless_ignored(&self, path: &str, directory: bool) -> Tried<()> {
+        let slash = if directory { "/" } else { "" };
+        match is_left_out(self.project, &self.named, path, directory) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(No::ignored(&format!("{path}{slash}")).into()),
+            Err(Unknown) => Err(No::unknown(path).into()),
+        }
     }
 
     fn holds_added(&self, folder: &str) -> bool {
@@ -379,7 +415,7 @@ impl<'a> Copy<'a> {
             return Ok(());
         }
         match self.look(path)?.0 {
-            Found::Folder => Ok(()),
+            Found::Folder => self.unless_ignored(path, true),
             Found::File => Err(No::new(
                 path,
                 "Asked for a file as if it were a folder.",
@@ -395,20 +431,23 @@ impl<'a> Copy<'a> {
         }
     }
 
-    /// The names in one folder as the agent sees them. The project's own private and
-    /// unsafe entries are only counted.
+    /// The names in one folder as the agent sees them. The project's own private, unsafe
+    /// and ignored entries are only counted.
     pub fn list(&self, folder: &str) -> Tried<(BTreeMap<String, bool>, usize)> {
         self.folder(folder)?;
+        let unknown = |Unknown| No::unknown(folder);
+        let mut ignored = Ignored::new(self.project, &self.named).map_err(unknown)?;
+        let mut reader = self.project.reader();
+        let (around, entries) = ignored.go_to(&mut reader, folder).map_err(unknown)?;
         let mut names = BTreeMap::new();
         let mut left_out = 0;
-        let entries = match self.project.reader().scan(folder) {
-            // Only the agent's own files are in it.
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            entries => entries.map_err(|_| No::unreadable(folder))?,
-        };
         for entry in entries {
             let path = join(folder, &entry.name);
-            if entry.blocked || entry.private || names::private(&path) {
+            if entry.blocked
+                || entry.private
+                || names::private(&path)
+                || ignored.leaves_out(around, &path, entry.directory)
+            {
                 left_out += 1;
             } else if self
                 .changes
@@ -448,7 +487,10 @@ impl<'a> Copy<'a> {
         match self.look(path)?.0 {
             Found::Folder => Err(No::folder(path).into()),
             Found::Nothing => Ok(None),
-            Found::File => in_project(self.project, path),
+            Found::File => {
+                self.unless_ignored(path, false)?;
+                in_project(self.project, path)
+            }
         }
     }
 
@@ -590,6 +632,8 @@ impl<'a> Copy<'a> {
     /// the next install or build.
     fn may_change(&self, path: &str) -> Tried<()> {
         if let Some(no) = may::no(self.may, path) {
+            // What it couldn't even read is nothing to ask the person for.
+            self.current(path)?;
             return Err(no.into());
         }
         if self.changes.contains_key(path) || !self.look(path)?.1 {

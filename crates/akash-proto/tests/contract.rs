@@ -245,6 +245,7 @@ fn items_and_events_survive_the_wire() {
 
     let done = AgentEvent::Done {
         timing: Timing::default(),
+        memory: None,
     };
     assert_eq!(
         from_value::<AgentEvent>(to_value(&done).unwrap()).unwrap(),

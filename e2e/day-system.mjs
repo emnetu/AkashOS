@@ -179,8 +179,8 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
     "a sentence confirming dark appearance");
   const change = await dark();
   await photo("dark");
-  const shortcut = { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i };
-  await use(page, action(page, /^undo(?:\s+alt\s*\+?\s*z)?$/i), "Undo appearance", shortcut);
+  const shortcut = { key: "Control+z", hint: /\bundo\b.*ctrl\s*\+?\s*z\b/i };
+  await use(page, action(page, /^undo(?:\s+ctrl\s*\+?\s*z)?$/i), "Undo appearance", shortcut);
   await show(page.getByText(/as before:.*(?:light|computer)|appearance (?:restored|undone)/i),
     "the original appearance restored");
   await appearanceBack(change, original.appearance);
@@ -210,7 +210,7 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
   }
   const seq = await deleted(item);
   await photo("deleted");
-  await use(page, action(page, /^(?:undo|bring it back|put it back|restore)(?:\s+alt\s*\+?\s*z)?$/i),
+  await use(page, action(page, /^(?:undo|bring it back|put it back|restore)(?:\s+ctrl\s*\+?\s*z)?$/i),
     "Bring the note back", shortcut);
   await show(page.getByText(/\b(?:restored|brought back|back again|is back|as before|undone)\b/i), "the note restored");
   await openNote(page, item);

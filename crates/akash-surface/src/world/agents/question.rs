@@ -1,4 +1,4 @@
-use akash_proto::{Deed, QuestionState, Run, RunAnswer, RunQuestion, RunReply};
+use akash_proto::{Deed, QuestionState, Run, RunAgent, RunAnswer, RunQuestion, RunReply};
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, KeyboardEvent};
@@ -297,7 +297,7 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
     });
     let (asks, stop_whom, scope) = if n == 1 {
         (
-            if who == "Practice agent" {
+            if run.by == RunAgent::Practice && crew.sample.is_none() {
                 "The practice agent asks".into()
             } else {
                 format!("{who} asks")
@@ -317,6 +317,7 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
         <section class="w-agents-pair" aria-label="A question" data-keys="own" on:keydown=key>
             <div class="w-agents-roll w-agents-stack">
                 <p><strong>{asks}</strong></p>
+                {if n == 1 { super::model(&run.by) } else { None }}
                 {(!shared).then(|| view! { <p>"At " {began} " you said: " <bdi>{run.task}</bdi></p> })}
                 {if n == 1 {
                     view! { <p class="w-agents-said"><q dir="auto">{q.doing.0}</q></p> }.into_any()

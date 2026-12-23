@@ -295,10 +295,6 @@
   .table td.strong { color: var(--ink); font-weight: var(--weight-action); }
   .table td.missing { color: var(--quiet); font-weight: var(--weight-body); }
 
-  .link { color: var(--body); }
-  .link:is(:hover, :focus-visible) { color: var(--action); }
   :is(.primary, .secondary) { font: var(--weight-action) var(--size-control)/1 var(--plain); }
-  .primary, .primary:hover:not(:disabled) { color: var(--on-action); }
-  .secondary, .secondary:hover:not(:disabled) { color: var(--ink); }
   :is(.flag, .needs) { color: var(--needs); font-weight: var(--weight-action); }
 }

@@ -2,7 +2,10 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Beside, DrillTarget, Item, ItemId, Live, LiveCatalog, Offer, PlaceId, ViewSpec};
+use crate::{
+    AskMemory, Beside, DrillTarget, Item, ItemId, Live, LiveCatalog, MemoryAnswer, Offer, PlaceId,
+    ViewSpec,
+};
 
 /// `POST /api/enter`. Delivered by the launcher in the window's URL fragment.
 #[derive(Serialize, Deserialize)]
@@ -181,6 +184,9 @@ pub struct AskRequest {
     pub compose_locally: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<Beside>,
+    /// Only supplied by the direct window, never inferred from request text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<AskMemory>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -206,6 +212,8 @@ pub enum AgentEvent {
     },
     Done {
         timing: Timing,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory: Option<MemoryAnswer>,
     },
 }
 
@@ -231,6 +239,8 @@ pub struct Notice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeReason {
+    /// A local answer, clarification or receipt. Never part of a pinned view.
+    Memory,
     /// The agent's description failed validation.
     InvalidView,
     NothingFound,

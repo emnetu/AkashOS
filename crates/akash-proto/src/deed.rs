@@ -9,8 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Appearance, CheckpointId, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId, ProviderId,
-    RestoreScope, SessionId,
+    Appearance, CheckpointId, Forget, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId,
+    ProviderId, RestoreScope, SessionId,
 };
 
 /// Something the person can press, with what it will do said beforehand.
@@ -79,6 +79,12 @@ pub enum Deed {
     /// Keeps a version of a whole project as it is now.
     KeepVersion {
         project: ProjectId,
+    },
+    EnableMemory,
+    /// Only after showing the effect and getting a yes.
+    ForgetMemories {
+        target: Forget,
+        seen: String,
     },
 
     /// Everything, from far away.
