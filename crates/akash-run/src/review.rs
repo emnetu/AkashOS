@@ -15,8 +15,9 @@ use crate::{
     blocks::{Compared, LINES},
     copy::now_in,
     handover::{Handed, Places},
+    later::runs_later,
     may::allows,
-    names::{holds_a_key, runs_later},
+    names::holds_a_key,
     store::{Record, Store, digest, digest_of, digest_of_text},
 };
 
