@@ -37,38 +37,64 @@
   to { opacity: 1; }
 }
 
+/* Kept sheets share a row. Its deepest edge, even after a move or a
+   line wrap, sets the start of the next sketch. */
 .canvas {
+  --invitation: 4.8rem;
+  --height: calc(100dvh - var(--invitation));
+  --strip: clamp(84px, 12vh, 90px);
+  --tab: 40px;
+  --room: 0px;
+  --side: clamp(1rem, 4vw, 4rem);
   position: absolute;
-  bottom: 4.8rem;
+  bottom: var(--invitation);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   overflow-y: auto;
   overflow-x: hidden;
   overflow-anchor: none;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
-  --side: clamp(1rem, 4vw, 4rem);
+}
+
+.canvas:has(> [data-kept]) {
+  --room: calc(var(--s5) + var(--strip));
+}
+
+.canvas:has(> [data-kept]):not(:has(> .hanging:not([data-kept])))::before {
+  content: "";
+  grid-area: 1 / 1;
+  min-height: calc(var(--height) + var(--rest, 0px));
+  pointer-events: none;
 }
 
 .hanging {
+  grid-area: 2 / 1;
   position: relative;
   z-index: 30;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: max-content;
+  align-content: center;
   place-items: center;
-  min-height: 100%;
-  margin-top: var(--below, 0px);
+  min-height: calc(var(--height) - var(--room));
+  scroll-margin-top: var(--room);
   padding: var(--s7) var(--side) var(--s5);
   outline: none;
 }
 
 .hanging[data-kept] {
   --size: min(var(--width), 100% - 2 * var(--side));
-  position: absolute;
+  grid-area: 1 / 1;
+  place-self: start;
   z-index: 10;
   width: var(--size);
   left: clamp(var(--side), var(--x), 100% - var(--size) - var(--side));
-  top: var(--y);
+  margin-top: var(--y);
   min-height: 0;
-  margin-top: 0;
+  scroll-margin-top: var(--s7);
   padding: 0 0 var(--s5);
 }
 
@@ -80,6 +106,128 @@
   overflow: clip;
   /* Chrome resolves a clamp() here to zero, cutting off the shadow. */
   overflow-clip-margin: 4vw;
+}
+
+.hanging[data-kept] .pin {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.hanging[data-kept] .pin::before {
+  content: "";
+  position: absolute;
+  inset: -0.65rem -0.25rem;
+}
+
+.hanging[data-kept][data-raised] {
+  z-index: 11;
+}
+
+.hanging[data-moving] {
+  z-index: 12;
+}
+
+.hanging[data-moving] .pin {
+  cursor: grabbing;
+}
+
+.hanging[data-moving] .pin span {
+  opacity: 0;
+}
+
+/* Only the name and the pin show on the turned-back edge of a sheet. */
+.hanging:has(> .return-pin) .view > :not(.paper) {
+  visibility: hidden;
+}
+
+.edge-pins {
+  position: fixed;
+  z-index: 31;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  padding: 0 var(--side) 16px;
+  display: flex;
+  gap: var(--s3);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  pointer-events: none;
+}
+
+.return-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s3);
+  padding-inline: var(--s4);
+}
+
+.return-pin > i,
+.hanging > .return-pin::after {
+  flex: 0 0 0.65rem;
+}
+
+.hanging > .return-pin::after {
+  content: "";
+}
+
+.return-pin > i {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--brass);
+}
+
+.return-pin > i::after {
+  content: "";
+  position: absolute;
+  inset: -150%;
+  background: url("/textures/brass.png") center / contain no-repeat;
+}
+
+.return-pin span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-underline-offset: 0.25em;
+}
+
+.return-pin:hover span:last-child {
+  text-decoration: underline var(--ink-3);
+}
+
+.return-pin:focus-visible {
+  outline-offset: -4px;
+}
+
+.hanging > .return-pin {
+  position: absolute;
+  bottom: var(--s5);
+  width: 100%;
+  height: var(--strip);
+  font: 470 var(--t-name)/1.2 var(--voice);
+}
+
+.canvas:has(.edge-pins button) .hanging > .return-pin {
+  height: calc(var(--strip) - var(--tab));
+}
+
+.edge-pins .return-pin {
+  isolation: isolate;
+  position: relative;
+  flex: none;
+  max-width: min(28ch, 68vw);
+  height: var(--tab);
+  pointer-events: auto;
+  color: var(--ink-2);
+  font: 430 var(--t-small)/1.4 var(--plain);
+}
+
+.edge-pins .paper {
+  top: -1rem;
+  opacity: 1;
 }
 
 .retrace {
@@ -109,7 +257,7 @@
 .canvas:has(.notice-place) {
   overflow: hidden;
 }
-.canvas:has(.notice-place) .hanging {
+.canvas:has(.notice-place) :is(.hanging, .edge-pins) {
   visibility: hidden;
 }
 
