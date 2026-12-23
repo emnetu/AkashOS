@@ -24,7 +24,7 @@ use crate::{
 pub use entry::{Reopen, window_open};
 pub use http::{Refused, leave};
 pub use picture::{Picture, picture};
-pub use stream::Answer;
+pub use stream::{Answer, Step};
 
 const NO_SERVICE: &str = "A preview has no service to ask.";
 
@@ -136,15 +136,27 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
     shell.connection.active.set_value(Some(controller));
     let has_model = shell.settings.with_untracked(|s| s.provider.is_some());
     spawn_local(async move {
-        let stage = |stage| {
-            if !signal.aborted() {
-                shell.phase.set(Phase::Thinking(stage));
+        let mut there = false;
+        let step = |step| {
+            if signal.aborted() {
+                return;
+            }
+            match step {
+                Step::Stage(stage) => shell.phase.set(Phase::Thinking(stage)),
+                Step::View(view) if akash_cards::check_view(&view).is_ok() => {
+                    there = true;
+                    finish(shell, request.clone(), from, Answer::View(view, None));
+                }
+                // This window has no place for what is said afterwards.
+                Step::View(_) | Step::Said { .. } | Step::Stopped(_) => {}
             }
         };
-        let answer = answer(&request, &signal, has_model, stage).await;
+        let answer = answer(&request, &signal, has_model, step).await;
         if !signal.aborted() {
             shell.connection.active.set_value(None);
-            finish(shell, request, from, answer);
+            if !there {
+                finish(shell, request, from, answer);
+            }
         }
     });
 }
@@ -163,19 +175,19 @@ fn finish(shell: Shell, request: AskRequest, from: Option<Rect>, answer: Answer)
     }
 }
 
-/// Asks, and tells each stage. What comes back can be shown: a view whose pieces fit their
+/// Asks, and tells each step. What comes back can be shown: a view whose pieces fit their
 /// contents, or a few words about why there is none. `has_model` says whether the same
 /// question could still be answered without one.
 pub async fn answer(
     request: &AskRequest,
     signal: &AbortSignal,
     has_model: bool,
-    stage: impl FnMut(Stage),
+    step: impl FnMut(Step),
 ) -> Answer {
     let answer = if preview() {
-        fixture::ask(request, signal, stage).await
+        fixture::ask(request, signal, step).await
     } else {
-        http::ask(request, signal, stage).await
+        http::ask(request, signal, step).await
     };
     let can_retry = has_model && !request.compose_locally;
     match answer {

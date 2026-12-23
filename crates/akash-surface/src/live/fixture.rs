@@ -9,7 +9,7 @@ use leptos::prelude::window;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortSignal, UrlSearchParams};
 
-use super::stream::{Answer, Stream};
+use super::stream::{Answer, Step, Stream};
 use crate::lab::NOW;
 
 const REPLIES: &str = "What needs a reply?";
@@ -40,7 +40,7 @@ pub(super) async fn boot() -> Result<Boot, String> {
 pub(super) async fn ask(
     request: &AskRequest,
     signal: &AbortSignal,
-    mut stage: impl FnMut(Stage),
+    mut step: impl FnMut(Step),
 ) -> Result<Answer, String> {
     let mut stream = Stream::default();
     for (next, ms) in [
@@ -49,7 +49,7 @@ pub(super) async fn ask(
         (Stage::Composing, 190),
         (Stage::Checking, 45),
     ] {
-        stream.event(AgentEvent::Thinking { stage: next }, &mut stage)?;
+        stream.event(AgentEvent::Thinking { stage: next }, &mut step)?;
         let tick = js_sys::Promise::new(&mut |resolve, reject| {
             if let Err(error) =
                 window().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms)
@@ -65,7 +65,7 @@ pub(super) async fn ask(
         }
     }
     let event = with(|world| world.answer(&request.ask)).ok_or("The preview is unavailable.")?;
-    stream.event(event, &mut stage)?;
+    stream.event(event, &mut step)?;
     stream.event(
         AgentEvent::Done {
             memory: None,
@@ -74,9 +74,10 @@ pub(super) async fn ask(
                 compose_ms: 190.0,
                 check_ms: 45.0,
                 total_ms: 435.0,
+                ..Timing::default()
             },
         },
-        stage,
+        step,
     )?;
     stream.finish()
 }
@@ -352,6 +353,7 @@ impl World {
             });
         }
         AgentEvent::View {
+            coming: None,
             view: ViewSpec {
                 version: VIEW_VERSION,
                 id: format!("fixture-{}", self.serial),
@@ -431,7 +433,7 @@ mod tests {
                 },
             },
         ]) {
-            let AgentEvent::View { view } = world.answer(&ask) else {
+            let AgentEvent::View { view, .. } = world.answer(&ask) else {
                 panic!("missing preview")
             };
             assert_eq!(view.provenance, Provenance::Local);

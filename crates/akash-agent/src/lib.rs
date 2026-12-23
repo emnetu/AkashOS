@@ -6,8 +6,9 @@ use akash_cards::{MAX_REQUEST, typed_text};
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_proto::{
-    AgentEvent, Ask, AskRequest, Deed, DrillTarget, Glance, GlanceRequest, MemoryAnswer, MemoryCue,
-    Notice, NoticeReason, Offer, Provenance, ProviderId, Recall, Stage, Timing, ViewSpec,
+    AgentEvent, Ask, AskRequest, Coming, Deed, DrillTarget, Glance, GlanceRequest, MemoryAnswer,
+    Notice, NoticeReason, Offer, Provenance, ProviderId, Recall, Room, Sentence, Stage, Timing,
+    ViewSpec,
 };
 use tokio::sync::mpsc;
 
@@ -22,7 +23,7 @@ mod resolve;
 mod tests;
 
 pub use about::about;
-use gather::{Answer, Recent, world::World};
+use gather::{Answer, Recent, Selection, world::World};
 use intent::Day;
 pub use offer::{Files, Here, Reader};
 pub use providers::Workers;
@@ -135,7 +136,7 @@ impl Agent {
         Ok(glance)
     }
 
-    /// Sends `Thinking` at once, then a `View` or a `Notice`, then `Done`.
+    /// Sends what was found at once, then what a model says about it, then `Done`.
     /// Dropping the receiver cancels the work. `provider: None` stays local.
     pub async fn ask(
         &self,
@@ -160,30 +161,50 @@ impl Agent {
         if thinking(&out, Stage::Listening).await.is_err() {
             return;
         }
-        let result = tokio::select! {
-            biased;
-            _ = out.closed() => return,
-            result = self.answer(request, provider, &recall.memories, &out, &mut timing) => result,
+        // Nobody waits for a model to see what was found.
+        let found = self.found(&request, provider, &mut timing);
+        timing.view_ms = self.elapsed(start);
+        let (view, telling) = match found {
+            Ok(found) => found,
+            Err(notice) => {
+                timing.total_ms = timing.view_ms;
+                if out.send(AgentEvent::Notice { notice }).await.is_ok() {
+                    let memory = None;
+                    let _ = out.send(AgentEvent::Done { timing, memory }).await;
+                }
+                return;
+            }
         };
-        let memory = match &result {
-            Ok(ViewSpec {
-                provenance: Provenance::Model { provider, .. },
-                ..
-            }) if !recall.memories.is_empty() => Some(MemoryAnswer::Matched {
-                ids: recall.memories.into_iter().map(|m| m.id).collect(),
-                confidence: recall.confidence,
-                sent_to: Some(*provider),
-            }),
-            _ => None,
-        };
-        let event = match result {
-            Ok(view) => AgentEvent::View { view },
-            Err(notice) => AgentEvent::Notice { notice },
-        };
-        timing.total_ms = self.elapsed(start);
-        if out.send(event).await.is_ok() {
-            let _ = out.send(AgentEvent::Done { timing, memory }).await;
+        let coming = telling.as_ref().map(|telling| telling.coming);
+        if out.send(AgentEvent::View { view, coming }).await.is_err() {
+            return;
         }
+        let mut memory = None;
+        if let Some(telling) = telling {
+            let sent_to = Some(telling.coming.provider);
+            let since = |start| self.elapsed(start);
+            let mut speaker = Speaker::new(&out, telling.coming.room, || since(start));
+            let ended = tokio::select! {
+                biased;
+                _ = out.closed() => return,
+                ended = self.tell(telling, &recall.memories, &mut speaker, &mut timing) => ended,
+            };
+            timing.words_ms = speaker.first_ms;
+            if speaker.first_ms.is_some() && !recall.memories.is_empty() {
+                memory = Some(MemoryAnswer::Matched {
+                    ids: recall.memories.into_iter().map(|m| m.id).collect(),
+                    confidence: recall.confidence,
+                    sent_to,
+                });
+            }
+            if let Err(notice) = ended
+                && out.send(AgentEvent::Notice { notice }).await.is_err()
+            {
+                return;
+            }
+        }
+        timing.total_ms = self.elapsed(start);
+        let _ = out.send(AgentEvent::Done { timing, memory }).await;
     }
 
     fn recent(&self) -> Option<Recent> {
@@ -203,14 +224,14 @@ impl Agent {
         self.kernel.uptime_us().saturating_sub(start) as f64 / 1000.0
     }
 
-    async fn answer(
+    /// Finds what was asked for and lays it out, without a model. If one is to say more
+    /// about it, this is what it gets.
+    fn found(
         &self,
-        request: AskRequest,
+        request: &AskRequest,
         provider: Option<ProviderId>,
-        memories: &[MemoryCue],
-        out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
-    ) -> std::result::Result<ViewSpec, Notice> {
+    ) -> std::result::Result<(ViewSpec, Option<Telling>), Notice> {
         if let Ask::Request { request }
         | Ask::Drill {
             target: DrillTarget::Ask { request },
@@ -223,7 +244,6 @@ impl Agent {
                 false,
             ));
         }
-        thinking(out, Stage::Gathering).await?;
         let start = self.kernel.uptime_us();
         let day = Day {
             now: self.kernel.now_ms(),
@@ -248,39 +268,112 @@ impl Agent {
                 false,
             ));
         };
-        thinking(out, Stage::Composing).await?;
         let start = self.kernel.uptime_us();
         let mut entropy = [0; 16];
         self.kernel
             .fill_random(&mut entropy)
             .map_err(|_| notice(NoticeReason::Internal, "Could not create a view id.", false))?;
         let id = format!("v-{:032x}", u128::from_be_bytes(entropy));
-        let recent = Recent::of(&answer);
-        // With nothing to choose from, a model has nothing to add to "No, you're free."
-        let local = request.compose_locally || answer.stays_local();
-        let view = if let Some(provider) = provider.filter(|_| !local) {
-            self.model_view(provider, answer.for_model(), memories, id, out, timing)
-                .await
-        } else {
-            let plan = answer.plan().ok_or_else(|| answer.notice())?;
-            timing.compose_ms = self.elapsed(start);
-            thinking(out, Stage::Checking).await?;
-            let start = self.kernel.uptime_us();
-            let view = answer.resolve(plan, id, Provenance::Local).map_err(|_| {
-                notice(
-                    NoticeReason::InvalidView,
-                    "The items could not be shown safely.",
-                    false,
-                )
-            });
-            timing.check_ms = self.elapsed(start);
-            view
-        }?;
-        if let Some(recent) = recent {
+        let plan = answer.plan().ok_or_else(|| answer.notice())?;
+        timing.compose_ms = self.elapsed(start);
+        let start = self.kernel.uptime_us();
+        let view = answer.resolve(plan, id, Provenance::Local).map_err(|_| {
+            notice(
+                NoticeReason::InvalidView,
+                "The items could not be shown safely.",
+                false,
+            )
+        })?;
+        timing.check_ms = self.elapsed(start);
+        if let Some(recent) = Recent::of(&answer) {
             let mut last = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
             *last = Some(recent.showing(&view));
         }
-        Ok(view)
+        // With nothing to choose from, a model has nothing to add to "No, you're free."
+        let local = request.compose_locally || answer.stays_local();
+        let telling = provider.filter(|_| !local).map(|provider| Telling {
+            coming: Coming {
+                provider,
+                room: room(&answer.request),
+            },
+            selection: answer.for_model(),
+            view: view.clone(),
+        });
+        Ok((view, telling))
+    }
+}
+
+/// What a model needs to say something about a view that somebody is looking at already.
+struct Telling {
+    coming: Coming,
+    selection: Selection,
+    view: ViewSpec,
+}
+
+/// Whether looking at it answers the question, or it takes thinking about.
+fn room(request: &str) -> Room {
+    const THINK: [&str; 16] = [
+        "why",
+        "how",
+        "should",
+        "explain",
+        "compare",
+        "summarise",
+        "summarize",
+        "summary",
+        "write",
+        "draft",
+        "plan",
+        "advise",
+        "help",
+        "suggest",
+        "mean",
+        "prepare",
+    ];
+    let request = request.to_lowercase();
+    let mut words = request.split(|c: char| !c.is_alphanumeric());
+    let count = |next: Option<&str>| matches!(next, Some("many" | "much" | "long" | "far" | "old"));
+    // "How many" is a number, and that stands there.
+    while let Some(word) = words.next() {
+        if word == "how" && count(words.clone().next()) {
+            continue;
+        }
+        if THINK.contains(&word) {
+            return Room::Long;
+        }
+    }
+    Room::Short
+}
+
+/// Hands on what a model says, never more than there is room for.
+struct Speaker<'a, C> {
+    out: &'a mpsc::Sender<AgentEvent>,
+    left: usize,
+    clock: C,
+    /// When the first sentence was on its way.
+    first_ms: Option<f64>,
+}
+
+impl<'a, C: Fn() -> f64> Speaker<'a, C> {
+    fn new(out: &'a mpsc::Sender<AgentEvent>, room: Room, clock: C) -> Self {
+        Self {
+            out,
+            left: room.letters(),
+            clock,
+            first_ms: None,
+        }
+    }
+
+    /// `false` when nothing more fits, or nobody listens any more.
+    async fn say(&mut self, model: &str, sentence: Sentence) -> bool {
+        let Some(left) = self.left.checked_sub(sentence.text.chars().count()) else {
+            return false;
+        };
+        self.left = left;
+        self.first_ms.get_or_insert_with(&self.clock);
+        let model = model.to_owned();
+        let said = AgentEvent::Said { model, sentence };
+        self.out.send(said).await.is_ok()
     }
 }
 

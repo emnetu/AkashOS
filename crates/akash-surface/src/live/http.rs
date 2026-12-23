@@ -1,6 +1,6 @@
 use akash_proto::{
-    ApiError, AskRequest, Boot, Connect, ProviderId, ProviderStatus, Stage, StreamEvent,
-    StreamRequest, WINDOW_HEADER, WindowTicket,
+    ApiError, AskRequest, Boot, Connect, ProviderId, ProviderStatus, StreamEvent, StreamRequest,
+    WINDOW_HEADER, WindowTicket,
 };
 use futures_util::StreamExt;
 use gloo_net::http::{Request, Response};
@@ -11,7 +11,7 @@ use web_sys::{AbortSignal, Blob, RequestInit, RequestMode, RequestRedirect};
 
 use super::{
     entry,
-    stream::{Answer, Stream},
+    stream::{Answer, Step, Stream},
 };
 
 const OFFLINE: &str = "Could not reach AkashOS. Check the connection and try again.";
@@ -198,7 +198,7 @@ pub async fn json<T: DeserializeOwned>(
 pub async fn ask(
     request: &AskRequest,
     signal: &AbortSignal,
-    mut stage: impl FnMut(Stage),
+    mut step: impl FnMut(Step),
 ) -> Result<Answer, String> {
     let response = send(
         Request::post("/api/ask")
@@ -210,8 +210,11 @@ pub async fn ask(
     let mut chunks = wasm_streams::ReadableStream::from_raw(body).into_stream();
     let mut stream = Stream::default();
     while let Some(chunk) = chunks.next().await {
-        let bytes = js_sys::Uint8Array::new(&chunk.map_err(|_| OFFLINE)?);
-        stream.push(&bytes.to_vec(), &mut stage)?;
+        let Ok(chunk) = chunk else {
+            return stream.broken(OFFLINE.into());
+        };
+        let bytes = js_sys::Uint8Array::new(&chunk);
+        stream.push(&bytes.to_vec(), &mut step)?;
     }
     stream.finish()
 }
