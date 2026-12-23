@@ -301,7 +301,15 @@ fn prepared(task: &str, place: Option<&Place>, known: bool, practice: bool) -> O
         )
     };
     let task = task.to_owned();
-    offer(label, effect, Deed::PrepareRun { project, task })
+    offer(
+        label,
+        effect,
+        Deed::PrepareRun {
+            project,
+            task,
+            practice,
+        },
+    )
 }
 
 fn go_to(place: &Place) -> Offer {
