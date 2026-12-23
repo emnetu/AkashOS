@@ -1,19 +1,29 @@
 //! The checkpoints of one project: one `redb` database on a volume of its own, which no
 //! terminal and no agent can reach.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 
 use akash_kernel::{Kernel, OnVolume};
-use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
+use redb::{
+    Builder, Database, Durability, ReadableDatabase, ReadableTable, TableDefinition,
+    WriteTransaction,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
     seal::{Keys, Name},
+    tree::{Listing, Node, Whole},
 };
 
 const ABOUT: TableDefinition<&str, &[u8]> = TableDefinition::new("about");
 const PIECES: TableDefinition<&[u8; 32], &[u8]> = TableDefinition::new("pieces");
+/// How much room each piece takes. Going through the pieces themselves would read all of
+/// them.
+const SIZES: TableDefinition<&[u8; 32], u32> = TableDefinition::new("sizes");
 /// A checkpoint exists once it is in here, so it is always written last.
 const CHECKPOINTS: TableDefinition<u64, &[u8]> = TableDefinition::new("checkpoints");
 /// What a file became, and the newest checkpoint of what it was before.
@@ -23,7 +33,7 @@ const KEY: &str = "key";
 const NEXT: &str = "next";
 
 /// With its seal and its name, a full piece just fits into 1 MiB, one page of the database.
-const PIECE: usize = (1 << 20) - 128;
+pub(crate) const PIECE: usize = (1 << 20) - 128;
 const CACHE_BYTES: usize = 8 << 20;
 
 /// A file as it was.
@@ -44,18 +54,17 @@ pub(crate) struct Row {
     pub files: Vec<(String, Option<File>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub became: Option<Name>,
-}
-
-impl Row {
-    fn pieces(&self) -> impl Iterator<Item = Name> {
-        let files = self.files.iter().filter_map(|(_, file)| file.as_ref());
-        files.flat_map(|file| file.pieces.iter().copied())
-    }
+    /// All of the project, instead of some of its files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole: Option<Whole>,
 }
 
 pub(crate) struct Store {
     db: Database,
-    keys: Keys,
+    pub keys: Keys,
+    /// Held while a whole project is saved. Its pieces belong to no checkpoint until the
+    /// end, so nobody may tidy up meanwhile.
+    pub saving: Mutex<()>,
 }
 
 impl Store {
@@ -70,6 +79,7 @@ impl Store {
             .create_with_backend(OnVolume::new(Arc::from(volume))?)?;
         let write = db.begin_write()?;
         write.open_table(PIECES)?;
+        write.open_table(SIZES)?;
         write.open_table(CHECKPOINTS)?;
         write.open_table(BECAME)?;
         let keys = {
@@ -85,7 +95,11 @@ impl Store {
             }
         };
         write.commit()?;
-        Ok(Some(Self { db, keys }))
+        Ok(Some(Self {
+            db,
+            keys,
+            saving: Mutex::default(),
+        }))
     }
 
     /// Runs `work` as one change: afterwards all of it is on disk, or none of it.
@@ -99,18 +113,58 @@ impl Store {
         Ok(done)
     }
 
+    /// Stores pieces ahead of the checkpoint that will need them. It makes them last.
+    pub fn add(&self, pieces: &[(Name, Vec<u8>)]) -> Result<()> {
+        let mut write = self.db.begin_write()?;
+        write.set_durability(Durability::None)?;
+        let change = Change {
+            write,
+            keys: &self.keys,
+        };
+        change.pieces(pieces)?;
+        change.write.commit()?;
+        Ok(())
+    }
+
+    /// The names of all pieces that are stored.
+    pub fn names(&self) -> Result<HashSet<Name>> {
+        let sizes = self.db.begin_read()?.open_table(SIZES)?;
+        let names = sizes.iter()?;
+        names.map(|entry| Ok(Name(*entry?.0.value()))).collect()
+    }
+
     pub fn row(&self, number: u64) -> Result<Row> {
         let rows = self.db.begin_read()?.open_table(CHECKPOINTS)?;
         let sealed = rows.get(number)?.ok_or(Error::Gone)?;
         unseal_row(&self.keys, number, sealed.value())
     }
 
-    pub fn contents(&self, file: &File) -> Result<Vec<u8>> {
+    /// The newest first.
+    pub fn rows(&self) -> Result<Vec<(u64, Row)>> {
+        let rows = self.db.begin_read()?.open_table(CHECKPOINTS)?;
+        let rows = rows.iter()?.rev();
+        rows.map(|entry| {
+            let (number, sealed) = entry?;
+            let number = number.value();
+            Ok((number, unseal_row(&self.keys, number, sealed.value())?))
+        })
+        .collect()
+    }
+
+    pub fn piece(&self, name: &Name) -> Result<Vec<u8>> {
         let pieces = self.db.begin_read()?.open_table(PIECES)?;
-        let mut contents = Vec::with_capacity(file.bytes as usize);
-        for name in &file.pieces {
-            let sealed = pieces.get(&name.0)?.ok_or(Error::Damaged)?;
-            contents.extend(self.keys.unseal(name, sealed.value())?);
+        let sealed = pieces.get(&name.0)?.ok_or(Error::Damaged)?;
+        self.keys.unseal(name, sealed.value())
+    }
+
+    pub fn listing(&self, name: &Name) -> Result<Listing> {
+        serde_json::from_slice(&self.piece(name)?).map_err(|_| Error::Damaged)
+    }
+
+    pub fn contents(&self, bytes: u64, pieces: &[Name]) -> Result<Vec<u8>> {
+        let mut contents = Vec::with_capacity(bytes as usize);
+        for name in pieces {
+            contents.extend(self.piece(name)?);
         }
         Ok(contents)
     }
@@ -132,12 +186,11 @@ pub(crate) struct Change<'a> {
 impl Change<'_> {
     /// Stores what isn't there yet.
     pub fn file(&self, contents: &[u8], executable: bool) -> Result<File> {
-        let mut stored = self.write.open_table(PIECES)?;
         let mut pieces = Vec::with_capacity(contents.len().div_ceil(PIECE));
         for piece in contents.chunks(PIECE) {
             let name = self.keys.name(&[piece]);
-            if stored.get(&name.0)?.is_none() {
-                stored.insert(&name.0, self.keys.seal(&name, piece).as_slice())?;
+            if self.write.open_table(SIZES)?.get(&name.0)?.is_none() {
+                self.pieces(&[(name, self.keys.seal(&name, piece))])?;
             }
             pieces.push(name);
         }
@@ -146,6 +199,16 @@ impl Change<'_> {
             executable,
             pieces,
         })
+    }
+
+    pub fn pieces(&self, pieces: &[(Name, Vec<u8>)]) -> Result<()> {
+        let mut stored = self.write.open_table(PIECES)?;
+        let mut sizes = self.write.open_table(SIZES)?;
+        for (name, sealed) in pieces {
+            stored.insert(&name.0, sealed.as_slice())?;
+            sizes.insert(&name.0, sealed.len() as u32)?;
+        }
+        Ok(())
     }
 
     /// Returns its number, which is never used again.
@@ -172,7 +235,7 @@ impl Change<'_> {
         self.keys.name(&became_as(path, next))
     }
 
-    /// Also removes the pieces that no other checkpoint needs.
+    /// What only this checkpoint needed stays until [`Self::tidy`].
     pub fn remove(&self, number: u64) -> Result<()> {
         let mut rows = self.write.open_table(CHECKPOINTS)?;
         let Some(sealed) = rows.remove(number)?.map(|sealed| sealed.value().to_vec()) else {
@@ -188,16 +251,59 @@ impl Change<'_> {
                 became.remove(&name.0)?;
             }
         }
-        let mut unused: HashSet<Name> = row.pieces().collect();
-        for entry in rows.iter()? {
+        Ok(())
+    }
+
+    /// Removes the pieces that no checkpoint needs. Not while [`Store::saving`] is held by
+    /// anyone else.
+    pub fn tidy(&self) -> Result<()> {
+        let mut needed = HashSet::new();
+        let mut listings = HashSet::new();
+        for entry in self.write.open_table(CHECKPOINTS)?.iter()? {
             let (number, sealed) = entry?;
-            for name in unseal_row(self.keys, number.value(), sealed.value())?.pieces() {
-                unused.remove(&name);
+            let row = unseal_row(self.keys, number.value(), sealed.value())?;
+            for file in row.files.iter().filter_map(|(_, file)| file.as_ref()) {
+                needed.extend(&file.pieces);
+            }
+            if let Some(whole) = row.whole {
+                self.need(whole.root, &mut listings, &mut needed)?;
             }
         }
+        let mut sizes = self.write.open_table(SIZES)?;
         let mut stored = self.write.open_table(PIECES)?;
-        for name in unused {
-            stored.remove(&name.0)?;
+        let unused = |name: &[u8; 32]| {
+            let name = Name(*name);
+            !needed.contains(&name) && !listings.contains(&name)
+        };
+        for entry in sizes.extract_if(.., |name, _| unused(name))? {
+            stored.remove(entry?.0.value())?;
+        }
+        Ok(())
+    }
+
+    /// Everything below this listing. What was looked at before is skipped.
+    fn need(
+        &self,
+        root: Name,
+        listings: &mut HashSet<Name>,
+        needed: &mut HashSet<Name>,
+    ) -> Result<()> {
+        let stored = self.write.open_table(PIECES)?;
+        let mut left = vec![root];
+        while let Some(name) = left.pop() {
+            if !listings.insert(name) {
+                continue;
+            }
+            let sealed = stored.get(&name.0)?.ok_or(Error::Damaged)?;
+            let bytes = self.keys.unseal(&name, sealed.value())?;
+            let listing: Listing = serde_json::from_slice(&bytes).map_err(|_| Error::Damaged)?;
+            for (_, node) in listing.0 {
+                match node {
+                    Node::File(file) => needed.extend(file.pieces),
+                    Node::Folder { listing, .. } => left.push(listing),
+                    Node::Link(_) | Node::NotSaved(_) => {}
+                }
+            }
         }
         Ok(())
     }

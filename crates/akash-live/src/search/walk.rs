@@ -44,7 +44,11 @@ impl Walk {
                 Ok(bytes) => {
                     ignore.add_patterns_buffer(&bytes, "info/exclude", None, Default::default())?;
                 }
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::Unsupported
+                    ) => {}
                 Err(e) if e.kind() == ErrorKind::PermissionDenied => walk.partial = true,
                 Err(e) => return Err(e.into()),
             }

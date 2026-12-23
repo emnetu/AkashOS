@@ -20,7 +20,7 @@ Grant a dedicated local checkout, not a home directory or a parent of other
 projects. A terminal can read and change **everything in its grant**, including
 `.git`, hidden files and any sign-ins you placed there. The editor's file
 filters do not apply to commands. Keep credentials, private state, runtime
-sockets, hard links to outside files and nested mounts out of that folder.
+sockets, hard links to ordinary outside files and nested mounts out of that folder.
 
 Use the same launcher and ticket exchange as the rest of AkashOS. Every live
 request needs the `X-Akash-Window` proof and a matching `Origin`, including
@@ -123,10 +123,10 @@ explicit `allow_private: true` as `read`.
 Saves preserve LF/CRLF, the final-newline convention and execute bits.
 On 409 `{message, current: {text, revision}, proposed}` keep the editor
 buffer and compare it to `current`; never retry automatically. Undo also
-checks the current revision. `Workspace::with_checkpoints` accepts a
-`SaveCheckpoints` implementation; a failed checkpoint blocks the save.
-By default the last 64 versions are kept in service memory only, lost
-when the service closes.
+checks the current revision. Before a save or undo the previous bytes are
+kept in a sealed project checkpoint. A failed checkpoint blocks the save.
+Undo survives a restart: read again for the new grant's revision. Use
+`Workspace::checkpoints()` to share the same store with other operations.
 
 Saves recheck the current bytes and permissions after flushing
 the draft, then atomically replace the original. An external editor is not
@@ -179,7 +179,9 @@ complete search, not that another page is available.
 ## Local repository
 
 For two texts outside a repository, use
-`akash_live::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash_diff::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash-diff` builds for WebAssembly without the service or kernel.
+`akash_live::diff_text` keeps the same result with the workspace error type.
 Each hunk has three lines of context per side. `old_line` and `new_line`
 are one-based; `changed` marks half-open Unicode scalar ranges within a
 line's `text`. `ending` records `lf`, `cr_lf` or `none` separately. Limits:
@@ -226,15 +228,26 @@ and the historical `path` and `line` when requested. Each page scans at most
 `next` to continue, even after an empty page. `shallow` means earlier
 history is missing locally, not that the boundary author wrote every line.
 
-Only a local `.git` directory in the grant is used. Rust reads Git data via
-the kernel, never runs Git, never discovers parents or follows a gitdir
-pointer, and does not load config, hooks, alternates, remotes or accounts.
+Rust reads Git data via the kernel, never runs Git, never discovers parents
+or follows a host path in a gitdir pointer, and does not load config, hooks,
+alternates, remotes or accounts. A local `.git` directory needs no setup.
+For a linked worktree or separately granted submodule the launcher can add
+`"git_dir":"/git"` to its `AKASH_PROJECTS` entry. This is a separate,
+read-only grant of the common Git directory, never an editor or worker
+mount. The launcher must verify the checkout, get consent and mount that
+folder read-only. Only `worktrees/<name>` from the end of a `.git` file can
+select the linked HEAD and index inside the grant. Without it repository
+calls explain the missing grant (422); ordinary editing and search still work.
+
 This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
-local ignore files. Working bytes are compared literally: no filters or
+local ignore files. For `git clone --local` the kernel permits shared
+object files only after verifying the loose object ID or the pack and
+v2 pack-index checksums against their names. Hard-linked working files,
+refs and Git indexes are still refused. Working bytes are compared literally: no filters or
 line-ending conversion. The compact status reports both paths of a rename
 as delete/add; `diff` pairs them. Only editor-visible
-untracked files are listed. No linked worktrees, split or sparse indexes,
-submodule inspection, network requests, issues or pull requests.
+untracked files are listed. No split or sparse indexes, recursive submodule
+inspection, network requests, issues or pull requests.
 
 One scan at a time. Limits: 16,384 entries each for the tree, index and
 worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,

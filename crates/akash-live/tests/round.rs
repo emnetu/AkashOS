@@ -29,23 +29,19 @@ struct Window {
 }
 
 impl Window {
-    async fn open(root: &Path, projects: &[&Path]) -> (Service, Self, Value) {
+    async fn open(root: &Path, grants: Value) -> (Service, Self, Value) {
         let exe = env::var_os("AKASHD_EXE").expect("set AKASHD_EXE to a bundled akashd");
         let port = env::var("AKASH_ROUND_PORT").map_or(17812, |v| v.parse::<u16>().unwrap());
         let address = format!("127.0.0.1:{port}");
         drop(TcpListener::bind(&address).expect("choose an unused loopback port"));
         let origin = format!("http://{address}");
         let keys = root.join("keys");
-        let grants = projects
-            .iter()
-            .map(|path| json!({"path":path}))
-            .collect::<Vec<_>>();
         let mut service = Service(
             Command::new(&exe)
                 .env("AKASH_ADDR", &address)
                 .env("AKASH_DATA", root.join("data"))
                 .env("AKASH_KEYS", &keys)
-                .env("AKASH_PROJECTS", json!(grants).to_string())
+                .env("AKASH_PROJECTS", grants.to_string())
                 .env_remove("AKASH_PROJECT")
                 .env_remove("AKASH_SCRATCH")
                 .env_remove("AKASH_SURFACE")
@@ -238,6 +234,46 @@ impl Window {
     }
 }
 
+fn linked_checkout(root: &Path) {
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .env_clear()
+                .env("HOME", root)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args([
+                    "--no-pager",
+                    "-c",
+                    "core.autocrlf=false",
+                    "-c",
+                    "user.name=River",
+                    "-c",
+                    "user.email=river@example.invalid"
+                ])
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q", "-b", "main", "primary"]);
+    fs::write(root.join("primary").join("label"), "initial").unwrap();
+    git(&["-C", "primary", "add", "label"]);
+    git(&["-C", "primary", "commit", "-qm", "Base"]);
+    git(&[
+        "-C",
+        "primary",
+        "worktree",
+        "add",
+        "-qb",
+        "alternate",
+        "../linked",
+    ]);
+    fs::write(root.join("linked").join("label"), "staged").unwrap();
+    git(&["-C", "linked", "add", "label"]);
+}
+
 fn fixture(root: &Path) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -263,6 +299,7 @@ fn fixture(root: &Path) {
             .unwrap()
             .success()
     );
+    linked_checkout(root);
     let large = root.join("large");
     fs::create_dir(&large).unwrap();
     for folder in 0..200 {
@@ -312,8 +349,13 @@ async fn developer_round() {
     let root = tmp.path();
     fixture(root);
     let copy = root.join("copy");
-    let (_service, window, projects) =
-        Window::open(root, &[&copy, &root.join("large"), &root.join("hostile")]).await;
+    let grants = json!([
+        {"path":copy},
+        {"path":root.join("large")},
+        {"path":root.join("hostile")},
+        {"path":root.join("linked"), "git_dir":root.join("primary").join(".git")},
+    ]);
+    let (_service, window, projects) = Window::open(root, grants).await;
     let id = |name: &str| {
         projects
             .as_array()
@@ -358,6 +400,16 @@ async fn developer_round() {
     let history = window.post("history", json!({"project_id":project})).await;
     assert!(history["commits"].as_array().unwrap().len() > 10);
     assert_eq!(history["commits"][0]["id"], status["commits"][0]["id"]);
+    let linked = window
+        .post("repository", json!({"project_id":id("linked")}))
+        .await;
+    assert_eq!(linked["branch"], "alternate");
+    assert_eq!(linked["commits"][0]["subject"], "Base");
+    assert_eq!(linked["partial"], false);
+    assert_eq!(
+        linked["changes"],
+        json!([{"path":"label", "staged":"modified", "unstaged":null}])
+    );
     let comparison = window
         .post(
             "diff",
