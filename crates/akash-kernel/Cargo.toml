@@ -14,6 +14,7 @@ name = "akash-pty"
 required-features = ["pty-worker"]
 
 [dependencies]
+akash-proto.workspace = true
 async-trait = "0.1"
 cap-fs-ext = "4"
 cap-std = "4"
@@ -23,11 +24,11 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
 thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.32", default-features = false, features = ["fs", "user", "process", "term"] }
-rustix = { version = "1", features = ["fs", "net", "process", "pty", "termios"] }
-tokio = { workspace = true, features = ["io-util"] }
+rustix = { version = "1", features = ["fs", "net", "param", "process", "pty", "termios"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
