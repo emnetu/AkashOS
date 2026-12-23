@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DiffHunk, ProjectId, ProviderId, QuestionId, RunId};
+use crate::{DiffHunk, DiffLine, ProjectId, ProviderId, QuestionId, RunId};
 
 /// An agent's own words. Untrusted: show them as a quotation ("The agent says"),
 /// never as a label, a button or a fact.
@@ -154,6 +154,9 @@ pub struct RunQuestion {
     /// The id it had when it was first asked. The agent may look again and ask the same
     /// thing with other choices; this stays, and so can a half-written answer.
     pub first: QuestionId,
+    /// Equal for questions that one answer fits: the project, the place with its lines, the
+    /// sentence and the choices are the same. Send the answer to each of these runs.
+    pub cause: String,
     pub asked_ms: i64,
     pub doing: Said,
     /// The sentence to be completed, on both sides of its gap.
@@ -332,15 +335,89 @@ pub enum LeftOutWhy {
     NotText,
 }
 
-/// The whole result of a run against the project as it is now.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The whole result of a run against the project as it is now. Project text: untrusted.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunReview {
     pub run_id: RunId,
     /// Stands for exactly what this review shows. Applying needs it.
     pub revision: String,
+    /// What the agent says about exactly this change. `None` when it was stopped or failed
+    /// before it could say anything, or is still at work.
+    pub handed: Option<RunHandover>,
+    /// Every changed place, file by file and from top to bottom. Whatever names a block
+    /// means its position here, counted from 0.
+    pub blocks: Vec<RunBlock>,
     pub files: Vec<ReviewFile>,
     /// Files the agent read that have changed since. Its work may rest on the older text.
     pub outdated: Vec<String>,
+}
+
+/// The agent names the lines behind each of its sentences. AkashOS checks that they are
+/// there and counts what no sentence names, but can't tell whether a sentence is true.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunHandover {
+    pub sentences: Vec<RunSentence>,
+    /// Blocks that no sentence names. Nobody asked for them, as far as anyone can tell.
+    pub unsaid: Vec<u32>,
+    /// What it was asked to do and didn't.
+    pub not_done: Vec<RunNotDone>,
+}
+
+/// Something that is true once its blocks are in the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunSentence {
+    pub says: Said,
+    /// What was true before.
+    pub was: Option<Said>,
+    /// What the person should know about it.
+    pub note: Option<Said>,
+    /// Why the agent did it although nobody asked. `None` when it says it was asked to.
+    pub unasked: Option<Said>,
+    pub blocks: Vec<u32>,
+    /// Sentences it can't go in without, by their position. One that shares a block is
+    /// always among them.
+    pub needs: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunNotDone {
+    pub says: Said,
+    pub why: Said,
+}
+
+/// Neighbouring lines that changed together. A new file, a deleted one and one that
+/// can't be compared as text are one block each.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunBlock {
+    pub path: String,
+    /// From the start to the agent's version, with up to three unchanged lines around it.
+    /// Empty when there is no text to show.
+    pub lines: Vec<DiffLine>,
+    /// Changed lines that aren't in `lines`. `/api/run/file` has all of them.
+    pub more: u32,
+    pub added: u32,
+    pub removed: u32,
+    pub standing: BlockStanding,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum BlockStanding {
+    /// Nobody changed these lines since the agent started on them. Other changes in the
+    /// same file stay.
+    Fits,
+    /// The project has something else in this place meanwhile. That stays unless the person
+    /// decides otherwise.
+    ChangedMeanwhile {
+        /// From the start to the version in the project now.
+        yours: Vec<DiffLine>,
+        /// Changed lines that aren't in `yours`.
+        more: u32,
+    },
+    /// The project already has exactly this.
+    AlreadyThere,
+    /// Can't be applied. `why` is one sentence.
+    Blocked { why: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,21 +427,9 @@ pub struct ReviewFile {
     /// Lines, from the start to the agent's version.
     pub added: u32,
     pub removed: u32,
-    pub standing: FileStanding,
+    /// The project has another version now than the one the agent started from.
+    pub changed_meanwhile: bool,
     pub runs_later: Option<RunsLater>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "is", rename_all = "snake_case")]
-pub enum FileStanding {
-    /// Unchanged in the project since the agent started on it.
-    Fits,
-    /// Changed in the project meanwhile. That version stays unless the person decides otherwise.
-    ChangedMeanwhile,
-    /// The project already has exactly this.
-    AlreadyThere,
-    /// Can't be applied. `why` is one sentence.
-    Blocked { why: String },
 }
 
 /// A file that takes effect without being opened, outside the limits of the run.
@@ -425,19 +490,19 @@ pub enum Version {
     },
 }
 
-/// `POST /api/run/apply`: answers with [`RunResult`]. Nothing is applied when the
-/// project no longer matches `revision`, or when there would be no way back.
+/// `POST /api/run/apply`: answers with [`RunResult`]. Everything named here goes into the
+/// project, or nothing. It is refused when the review would show something else by now,
+/// and when there would be no way back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunApply {
     pub run_id: RunId,
     pub revision: String,
-    /// Files the person doesn't want.
+    /// What the person wants, as positions in the review's `blocks`.
+    pub blocks: Vec<u32>,
+    /// Those of `blocks` that take the place of what was changed in the project meanwhile.
     #[serde(default)]
-    pub leave: Vec<String>,
-    /// Files changed meanwhile where the person wants the agent's version after all.
-    #[serde(default)]
-    pub replace: Vec<String>,
+    pub replace: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -455,13 +520,14 @@ pub struct FileResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum FileOutcome {
+    /// What the person chose is in it.
     Applied,
     /// Undo brought the earlier version back.
     Restored,
     /// The project's own version stayed.
     KeptYours,
     AlreadyThere,
-    /// The person left it out.
+    /// The person wanted nothing of it.
     LeftOut,
     Blocked {
         why: String,

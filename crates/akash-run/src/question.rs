@@ -186,6 +186,7 @@ pub(crate) fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
     let question = RunQuestion {
         question_id: QuestionId(String::new()),
         first: QuestionId(String::new()),
+        cause: String::new(),
         asked_ms: 0,
         doing: said(&input.doing, TEXT),
         before: Said(clean(before.trim_start(), TEXT)),
@@ -229,6 +230,20 @@ fn gap(sentence: &str) -> Option<(&str, &str)> {
 /// The sentence with its gap.
 pub(crate) fn sentence(question: &RunQuestion) -> String {
     format!("{}…{}", question.before.0, question.after.0)
+}
+
+/// Equal for questions of any run that the same answer fits. Whatever differs in what the
+/// person sees of the answers, even the line, makes it another one.
+pub(crate) fn cause(project: &str, question: &RunQuestion) -> String {
+    let place = question.place.as_ref();
+    let asks = (
+        project,
+        place.map(|place| (&place.path, place.line, &place.lines)),
+        (&question.before, &question.after),
+        &question.choices,
+        question.suggestion.is_some(),
+    );
+    digest(&serde_json::to_vec(&asks).unwrap_or_default())
 }
 
 /// Whether both ask for the same thing, so that the person can go on where they were.
@@ -577,6 +592,7 @@ mod tests {
         let mut question = RunQuestion {
             question_id: QuestionId("1".into()),
             first: QuestionId("1".into()),
+            cause: String::new(),
             asked_ms: 0,
             doing: Said(String::new()),
             before: Said(String::new()),
