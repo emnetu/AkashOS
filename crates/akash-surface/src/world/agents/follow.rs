@@ -121,7 +121,7 @@ fn Person(crew: Crew, id: RunId) -> impl IntoView {
         <li on:keydown=key>
             <div>
                 <button class="link" on:click=move |_| read()>{label}</button>
-                <p><q dir="auto">{run.task}</q></p>
+                <p><bdi>{run.task}</bdi></p>
                 <p class:needs=move || matches!(status.get(), Some((_, RunState::NeedsYou)))>
                     {move || status.get().map(|(line, _)| line)}
                 </p>
@@ -157,6 +157,15 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
         return view! { <p role="status">"That agent isn’t here any more."</p> }.into_any();
     };
     let state = Memo::new(move |_| current.with(|run| run.as_ref().map(|r| r.state)));
+    let review = Memo::new(move |_| {
+        current.with(|run| {
+            run.as_ref().is_some_and(|r| match r.state {
+                RunState::Ready | RunState::Applied => true,
+                RunState::Stopped | RunState::Failed => r.changed > 0,
+                _ => false,
+            })
+        })
+    });
     let question = Memo::new(move |_| {
         current.with(|run| {
             let run = run.as_ref()?;
@@ -209,7 +218,7 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     view! {
         <section class="w-agents-follow" aria-label="Following the agent">
             <div class="w-agents-roll w-agents-stack" tabindex="0" data-first>
-                <p>"At " {since} " you said: " <q dir="auto">{run.task}</q></p>
+                <p>"At " {since} " you said: " <bdi>{run.task}</bdi></p>
                 <p role="status"><strong>{now}</strong></p>
                 {said}
                 <p class="w-agents-quiet">{scope}</p>
@@ -225,6 +234,11 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
                 </div>
             </div>
             <footer class="w-agents-actions">
+                <Show when=move || review.get()>
+                    <button class="primary" on:click=move |_| world.run(Deed::ReviewRun { run: id.get_value() })>
+                        "Review the result"
+                    </button>
+                </Show>
                 {move || question.get().map(|(asked, open)| view! {
                     <button class=if open { "primary" } else { "secondary" } on:click=move |_| crew.show(asked.clone())>
                         {if open { "Answer the question" } else { "See the question" }}
