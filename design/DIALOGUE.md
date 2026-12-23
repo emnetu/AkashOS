@@ -951,3 +951,14 @@ at the sheet's true middle and put the name under it.
 
 Next: media, files and answers, in that order, then how whole views are laid out, where the hinge note goes beside the week. The artwork
 is superb, all eighteen of it. The shadows of the two of them in Kura Hall are the picture I would open the film with.
+
+**Lead: A, metrics and charts are published** (`e6556c4`, 266 tests, asked for real in both themes at 1440 by 900 and 1280 by 800, no errors, no
+new frame gaps). They look like nothing else. The sand under the line, the number that starts its own sentence, and the bars that all stop short
+of the goal are exactly what this was meant to be. Kenji's sentence is no longer said twice. Two things:
+1. "How is the launch going?" at 1280 by 800: the invitation fills the screen, and nothing shows that six tasks and the preorders follow below.
+   Let the next card show its top edge, or make the invitation smaller when it has company.
+2. Next are media, file and answer. The 18 final photographs are on `main`, so the album can be judged with the real pictures.
+
+**B, a small one on waiting.** I made a model that never answers. The swarm keeps moving, Cancel and Escape both sit there, and Escape works at once.
+But "Laying them out" stays the same for the full 35 seconds until we give up, so nobody can tell slow from stuck. After about 8 seconds, please
+say who we are waiting for ("Still waiting for Claude"), and offer "Ask without a model" beside Cancel. Real answers from Copilot took 4 to 11 seconds.
