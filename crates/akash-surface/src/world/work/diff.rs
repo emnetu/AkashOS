@@ -1,9 +1,75 @@
 //! The same two columns and changed words for a file and an agent's review.
 
-use akash_proto::{DiffHunk, DiffLine, DiffLineKind, LineEnding, TextSpan};
+mod changes;
+mod project;
+mod sheet;
+
+use akash_proto::{Deed, DiffHunk, DiffLine, DiffLineKind, LineEnding, Offer, ProjectId, TextSpan};
 use leptos::prelude::*;
 
-use super::{super::areas::grouped, text};
+use super::{super::areas::grouped, Thing, Words, state::Work, text};
+
+#[derive(Clone, Copy)]
+pub struct Reading {
+    work: Work,
+    wanted: RwSignal<Option<String>>,
+}
+
+impl Reading {
+    pub(super) fn new(work: Work) -> Self {
+        Self {
+            work,
+            wanted: RwSignal::new(None),
+        }
+    }
+
+    pub(super) fn start(self, path: Option<String>) {
+        self.wanted.set(path);
+    }
+
+    pub(super) fn draw(self, thing: Thing) -> AnyView {
+        project::draw(self.work, thing, self.wanted)
+    }
+}
+
+pub(super) fn open(work: Work) {
+    let world = work.area.world;
+    match work.project() {
+        Some(project) => world.run(Deed::Compare {
+            project,
+            path: None,
+        }),
+        None => world.trouble("That project isn't open in this window."),
+    }
+}
+
+pub(super) fn offer(words: &Words, project: &ProjectId) -> Option<Offer> {
+    const QUESTION: &str = "What did I change?";
+    const IN: &str = "compare changes in ";
+    let path = words
+        .text
+        .split_at_checked(IN.len())
+        .filter(|(prefix, _)| prefix.eq_ignore_ascii_case(IN))
+        .map(|(_, name)| name.trim().to_owned());
+    let label = if let Some(path) = &path {
+        format!("Compare changes in {path}")
+    } else if words.fit(QUESTION) {
+        QUESTION.to_owned()
+    } else if words.fit("Compare changes") || words.fit("Show diff") {
+        "Compare changes".to_owned()
+    } else {
+        return None;
+    };
+    Some(Offer {
+        label,
+        effect: "Compare saved files with the last commit".into(),
+        way_back: true,
+        deed: Deed::Compare {
+            project: project.clone(),
+            path,
+        },
+    })
+}
 
 /// A file, with a break wherever the comparison left out unchanged lines.
 pub(crate) fn lines(hunks: Vec<DiffHunk>) -> AnyView {
@@ -228,6 +294,19 @@ fn parts<'a>(mut text: &'a str, spans: &[TextSpan]) -> Vec<(&'a str, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asking_compares_the_project_or_a_case_sensitive_path() {
+        let project = ProjectId("open".into());
+        let ask = |words| offer(&Words::new(words), &project).map(|o| o.deed);
+        assert!(matches!(
+            ask("what did I change"),
+            Some(Deed::Compare { path: None, .. })
+        ));
+        assert!(matches!(ask("Compare changes in Src/Map.rs"),
+            Some(Deed::Compare { path: Some(path), .. }) if path == "Src/Map.rs"));
+        assert!(ask("what did I change the name to").is_none());
+    }
 
     fn change(old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
         DiffLine {
