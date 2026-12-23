@@ -1,7 +1,9 @@
 use akash_figures::{Direction, MomentKind, NoChange, Now, Reading, Tally, Window};
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::support::{DAY, HOUR, NOW, awkward, chance, daily, day, last, monthly, sales, sample};
+use crate::support::{
+    DAY, FIRSTS, HOUR, NOW, awkward, chance, daily, day, last, monthly, sales, sample,
+};
 
 const NAN: f64 = f64::NAN;
 
@@ -386,6 +388,12 @@ fn a_value_says_how_much_time_it_covers_when_days_are_missing() {
     months.step_ms = 30 * DAY;
     months.points.remove(4);
     assert_eq!(covers(&months, 90).as_deref(), Some("60 days"));
+
+    // February and April, without March.
+    let mut months = monthly();
+    months.points.remove(2);
+    let spring = read(&months, last(90).ending(50));
+    assert_eq!(spring.over.unwrap().to_string(), "59 days");
 }
 
 #[test]
@@ -417,6 +425,16 @@ fn hours_weeks_and_months_are_counted_as_what_they_are() {
     let yesterday = read(&hourly, last(1).ending(1));
     assert_eq!((yesterday.value, yesterday.recorded), (24.0, 24));
 
+    // Every two hours up to now. The first was due at 23:20 and came five past midnight.
+    let mut late = sales([1.0; 9]);
+    late.step_ms = 2 * HOUR;
+    for (point, back) in late.points.iter_mut().zip((0..9).rev()) {
+        point.at_ms = NOW.ms - back * 2 * HOUR;
+    }
+    late.points[0].at_ms += 45 * 60_000;
+    assert_eq!(read(&late, last(1)).value, 9.0);
+    assert_eq!(Reading::of(&late, last(1).ending(1)), None);
+
     let mut weekly = sales([1.0, 2.0, 3.0, 4.0]);
     weekly.step_ms = 7 * DAY;
     for (i, point) in weekly.points.iter_mut().enumerate() {
@@ -428,6 +446,67 @@ fn hours_weeks_and_months_are_counted_as_what_they_are() {
     // Three months are a day longer than this.
     let quarter = read(&monthly(), last(90));
     assert_eq!((quarter.value, quarter.asked), (210.0, 3));
+}
+
+#[test]
+fn every_day_is_in_the_month_or_year_the_calendar_says() {
+    let mut firsts = vec![-1626]; // 1 January 2020
+    for month in 0usize..53 {
+        let days = match month % 12 {
+            1 if (month / 12).is_multiple_of(4) => 29,
+            1 => 28,
+            3 | 5 | 8 | 10 => 30,
+            _ => 31,
+        };
+        firsts.push(firsts[month] + days);
+    }
+    assert_eq!(firsts[48..], FIRSTS);
+
+    let steps = [
+        (1, 30 * DAY),
+        (1, 31 * DAY),
+        (1, 365 * DAY / 12),
+        (3, 91 * DAY),
+        (12, 365 * DAY),
+    ];
+    // Recorded on the first, on the last day of the month before and on the fifth.
+    for (every, step_ms, after) in steps
+        .into_iter()
+        .flat_map(|(every, step_ms)| [0, -1, 4].map(|after| (every, step_ms, after)))
+    {
+        let starts = firsts.iter().step_by(every).map(|first| first + after);
+        let starts: Vec<i64> = starts.collect();
+        let mut metric = sales((0..).map(f64::from).take(starts.len()));
+        metric.step_ms = step_ms;
+        for (point, start) in metric.points.iter_mut().zip(&starts) {
+            point.at_ms = day(*start);
+        }
+        metric.points.remove(1);
+        for from_today in starts[0]..=0 {
+            let i = starts.iter().rposition(|start| *start <= from_today);
+            let value = i.filter(|i| *i != 1).map(|i| i as f64);
+            let window = last(1).ending(-from_today as u16);
+            let read = Reading::of(&metric, window).map(|reading| reading.value);
+            assert_eq!(read, value, "{from_today}, {every} of {step_ms}, {after}");
+        }
+        let three_years = read(&metric, last(3 * 365 + 1));
+        assert_eq!(three_years.recorded, 36 / every);
+        assert_eq!(three_years.asked, 36 / every);
+    }
+}
+
+#[test]
+fn a_month_is_over_when_the_next_one_begins() {
+    let two_months = |from_today| {
+        let ms = day(from_today);
+        read(&monthly(), Window::last(60, Now { ms, ..NOW }))
+    };
+    let june = two_months(16);
+    assert_eq!((june.value, june.unfinished), (130.0, true));
+    // Nothing is recorded for July yet.
+    let july = two_months(17);
+    assert_eq!((july.value, july.unfinished), (40.0, false));
+    assert_eq!((july.recorded, july.asked), (1, 2));
 }
 
 #[test]

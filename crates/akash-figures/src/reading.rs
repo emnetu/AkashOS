@@ -5,8 +5,8 @@ use akash_proto::{Metric, Rollup, Unit};
 use crate::{
     moment::{self, Moment},
     number::Written,
-    series::{Series, View, roll},
-    window::Window,
+    series::{Cell, Series, View, roll},
+    window::{DAY, Window},
 };
 
 /// What a metric says over a window. The service writes its sentence from this and
@@ -74,14 +74,20 @@ impl Reading {
             to_ms: view.cells[view.cells.len() - 1].at_ms,
             recorded,
             asked,
-            over: partly.then(|| covering(recorded, metric)),
+            over: partly.then(|| covering(&series, view.cells.iter())),
         })
     }
 }
 
-/// How long so many recordings are together.
-fn covering(recordings: usize, metric: &Metric) -> Written {
-    Written::length((recordings as i64).saturating_mul(metric.step_ms))
+/// How long the intervals of some recordings are together.
+fn covering<'a>(series: &Series, cells: impl ExactSizeIterator<Item = &'a Cell>) -> Written {
+    let step = series.metric.step_ms;
+    Written::length(if step < DAY {
+        // Hours are not recorded to the second.
+        step * cells.len() as i64
+    } else {
+        cells.map(|c| series.ms(c.slot + 1) - c.at_ms).sum()
+    })
 }
 
 /// One day worth pointing at.
@@ -188,30 +194,32 @@ impl Change {
             return Err(NoChange::TooEarly);
         }
         let asked = view.asked();
-        let (now, before, days) = if metric.rollup == Rollup::Last {
+        let (now, before, days, over) = if metric.rollup == Rollup::Last {
             let newest = view.cells[view.cells.len() - 1];
             let then = newest.slot - view.length;
             if oldest > then {
                 return Err(NoChange::TooShort);
             }
             let before = series.between(view.first - view.length, then).last();
-            (newest.value, before.ok_or(NoChange::Gaps)?.value, asked)
+            let before = before.ok_or(NoChange::Gaps)?;
+            (newest.value, before.value, asked, None)
         } else {
             if oldest > view.first - view.length {
                 return Err(NoChange::TooShort);
             }
-            let pairs: Vec<(f64, f64)> = series
+            let pairs: Vec<(&Cell, &Cell)> = series
                 .between(view.first, last)
                 .iter()
-                .filter_map(|c| Some((c.value, series.at(c.slot - view.length)?.value)))
+                .filter_map(|c| Some((c, series.at(c.slot - view.length)?)))
                 .collect();
             if (pairs.len() as i64) * 4 < (last - view.first + 1) * 3 {
                 return Err(NoChange::Gaps);
             }
             (
-                roll(metric.rollup, pairs.iter().map(|p| p.0)),
-                roll(metric.rollup, pairs.iter().map(|p| p.1)),
+                roll(metric.rollup, pairs.iter().map(|(now, _)| now.value)),
+                roll(metric.rollup, pairs.iter().map(|(_, before)| before.value)),
                 pairs.len(),
+                (pairs.len() < asked).then(|| covering(series, pairs.iter().map(|(now, _)| *now))),
             )
         };
         let text = size(now, before, &metric.unit);
@@ -224,7 +232,7 @@ impl Change {
             now,
             before,
             days,
-            over: (days < asked).then(|| covering(days, metric)),
+            over,
             direction,
             better: (direction != Direction::Level)
                 .then_some((direction == Direction::Up) == metric.higher_is_better),

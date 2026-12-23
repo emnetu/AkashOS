@@ -1,9 +1,12 @@
-//! A metric laid out on its own regular intervals. Everything else asks this which
-//! recordings belong to a window, so there is one answer to that.
+//! A metric laid out on its own intervals, such as days or months. Everything else asks
+//! this which recordings belong to a window, so there is one answer to that.
 
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::window::{DAY, HOUR, Now, Window, narrow};
+use crate::{
+    calendar::Months,
+    window::{DAY, HOUR, Now, Window, narrow},
+};
 
 /// A recorded value and the interval it counts for. Interval 0 is the newest.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,11 +28,14 @@ pub(crate) struct Series<'a> {
     pub running: i64,
     /// When interval 0 starts.
     newest_ms: i64,
+    /// How long an interval is on average.
+    step: i64,
+    months: Option<Months>,
 }
 
 impl<'a> Series<'a> {
     pub fn new(metric: &'a Metric, now: Now) -> Option<Self> {
-        let step = metric.step_ms;
+        let step = narrow(metric.step_ms.into());
         let mut points: Vec<_> = metric
             .points
             .iter()
@@ -48,6 +54,8 @@ impl<'a> Series<'a> {
             }
         };
         let newest_ms = starts(newest);
+        let months = Months::of(step, points.iter().map(|p| day(p.at_ms, now)));
+        let step = months.map_or(step, Months::average);
         let mut cells: Vec<Cell> = Vec::with_capacity(points.len());
         for point in points {
             let at_ms = starts(point.at_ms);
@@ -62,40 +70,42 @@ impl<'a> Series<'a> {
             }
         }
         let today = now.day(now.ms).max(now.day(newest_ms));
-        let running_ms = if step >= DAY {
-            now.midnight(today)
-        } else {
-            narrow(now.ms.into()).max(newest_ms)
-        };
-        Some(Self {
+        let mut series = Self {
             metric,
             cells,
             now,
             today,
-            running: (running_ms - newest_ms).div_euclid(step),
+            running: 0,
             newest_ms,
-        })
+            step,
+            months,
+        };
+        series.running = series.during(if step >= DAY {
+            now.midnight(today)
+        } else {
+            narrow(now.ms.into()).max(newest_ms)
+        });
+        Some(series)
     }
 
-    /// When an interval starts: at its recording if it has one, since months differ in
-    /// length.
+    /// When an interval starts: at its recording if it has one. If not, months start where
+    /// the calendar says, and anything else a number of steps from the newest.
     pub fn ms(&self, slot: i64) -> i64 {
-        self.at(slot).map_or_else(|| self.even(slot), |c| c.at_ms)
-    }
-
-    /// When an interval starts if all have the same length.
-    fn even(&self, slot: i64) -> i64 {
-        narrow(i128::from(self.newest_ms) + i128::from(slot) * i128::from(self.metric.step_ms))
+        if let Some(cell) = self.at(slot) {
+            return cell.at_ms;
+        }
+        match self.months {
+            Some(months) => self.now.midnight(months.start(slot)),
+            None => narrow(i128::from(self.newest_ms) + i128::from(slot) * i128::from(self.step)),
+        }
     }
 
     /// The interval a time is in.
     fn during(&self, ms: i64) -> i64 {
-        (ms - self.newest_ms).div_euclid(self.metric.step_ms)
-    }
-
-    /// The first interval that starts at a time or after it.
-    fn from(&self, ms: i64) -> i64 {
-        -(self.newest_ms - ms).div_euclid(self.metric.step_ms)
+        // None starts as much as a step away from where equal ones would.
+        let even = (ms - self.newest_ms).div_euclid(self.step);
+        let mut near = (even - 1..=even + 1).rev();
+        near.find(|slot| self.ms(*slot) <= ms).unwrap_or(even)
     }
 
     pub fn at(&self, slot: i64) -> Option<&Cell> {
@@ -134,29 +144,28 @@ impl<'a> Series<'a> {
 
     /// How long a window has to be to go back to the first recording.
     pub fn days(&self) -> u16 {
-        let first = self.cells[0].slot;
-        let days = if self.metric.step_ms >= DAY {
-            let count = i128::from(self.running - first + 1);
-            steps(narrow(count * i128::from(self.metric.step_ms)), DAY)
+        let first = self.cells[0];
+        let days = if self.step >= DAY {
+            let count = i128::from(self.running - first.slot + 1);
+            steps(narrow(count * i128::from(self.step)), DAY)
         } else {
-            self.today - self.now.day(self.even(first)) + 1
+            self.today - self.now.day(first.at_ms) + 1
         };
         days.clamp(1, u16::MAX.into()) as u16
     }
 
     /// The part of the series a window covers. `None` when nothing was recorded in it.
     pub fn view(&self, window: Window) -> Option<View<'_>> {
-        let step = self.metric.step_ms;
         let days = i64::from(window.days.max(1)) * DAY;
         let ended = self.today - i64::from(window.ended_days_ago);
         let last_day = self.now.midnight(ended);
-        let length = steps(days, step).max(1);
-        let (first, end) = if step >= DAY {
+        let length = steps(days, self.step).max(1);
+        let (first, end) = if self.step >= DAY {
             let end = self.during(last_day);
             (end - length + 1, end)
         } else {
             let until = last_day + DAY;
-            (self.from(until - days), self.from(until) - 1)
+            (self.during(until - days - 1) + 1, self.during(until - 1))
         };
         let last = end.min(self.running);
         let cells = self.between(first, last);
