@@ -3,7 +3,7 @@
 use akash_proto::{
     ChangeRules, ProjectRef, Run, RunAnswer, RunApply, RunCursor, RunDetail, RunFile, RunPath,
     RunPlan, RunPreview, RunRef, RunResult, RunResume, RunReview, RunRules, RunStart, RunUpdates,
-    StreamEvent,
+    StreamEvent, ViewSpec,
 };
 use akash_run::Error;
 use axum::{
@@ -18,7 +18,7 @@ use tokio::time::sleep;
 
 use super::{Routes, SMALL, Shared, wait};
 use crate::{
-    Services,
+    Services, answers,
     reply::{Body, Fault, Reply},
 };
 
@@ -39,6 +39,7 @@ pub(super) fn routes(api: Routes) -> Routes {
         .route("/api/run/seen", post(seen).layer(SMALL))
         .route("/api/run/resume", post(resume).layer(SMALL))
         .route("/api/run/review", post(review).layer(SMALL))
+        .route("/api/run/reply", post(reply).layer(SMALL))
         .route("/api/run/file", post(file).layer(SMALL))
         .route("/api/run/apply", post(apply).layer(LARGE))
         .route("/api/run/undo", post(undo).layer(SMALL))
@@ -103,6 +104,11 @@ async fn resume(State(s): Shared, Body(request): Body<RunResume>) -> Reply<Json<
 
 async fn review(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<RunReview>> {
     wait(s, move |s| Ok(Json(s.runs.review(&run.run_id)?))).await
+}
+
+/// What it answered to a question, ready to be shown.
+async fn reply(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<ViewSpec>> {
+    wait(s, move |s| Ok(Json(answers::reply(s, &run.run_id)?))).await
 }
 
 async fn file(State(s): Shared, Body(request): Body<RunPath>) -> Reply<Json<RunFile>> {
