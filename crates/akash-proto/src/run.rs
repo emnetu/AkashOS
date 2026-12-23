@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DiffHunk, DiffLine, Made, ProjectId, ProviderId, QuestionId, RunId, RunMessage};
+use crate::{
+    DiffHunk, DiffLine, Made, ProjectId, ProviderId, QuestionId, RunId, RunMessage, RunStuck,
+};
 
 /// An agent's own words. Untrusted: show them as a quotation ("The agent says"),
 /// never as a label, a button or a fact.
@@ -89,9 +91,13 @@ pub enum PracticeStep {
     Say {
         text: String,
     },
+    Think {
+        text: String,
+    },
     Wait {
         ms: u32,
     },
+    /// Names of others aren't known beforehand. `"#1"` stands for the first one it started.
     Use {
         tool: String,
         input: serde_json::Value,
@@ -164,6 +170,8 @@ pub struct Run {
     pub state: RunState,
     /// A restart of AkashOS stopped it, not the person. It can go on where it was.
     pub cut_off: bool,
+    /// Only while it is at work.
+    pub stuck: Option<RunStuck>,
     pub since_ms: i64,
     /// Why it is in this state, in one sentence.
     pub because: String,
@@ -172,7 +180,8 @@ pub struct Run {
     pub question: Option<RunQuestion>,
     /// Questions before that one that found their own answer: the last five, the oldest first.
     pub earlier: Vec<RunQuestion>,
-    /// What the person told it: the last ten, the oldest first.
+    /// What the person and the agents next to it told it, the oldest first: all that it hasn't
+    /// read yet, and the last ten before those.
     pub messages: Vec<RunMessage>,
     /// The sentence it is in the middle of.
     pub saying: Option<Said>,
@@ -223,6 +232,8 @@ pub struct RunStep {
 #[serde(rename_all = "snake_case")]
 pub enum RunStepKind {
     Started,
+    /// What it thought, as far as its program shows that.
+    Thought,
     Said,
     Looked,
     Read,
@@ -233,11 +244,11 @@ pub enum RunStepKind {
     Asked,
     Answered,
     Withdrawn,
-    /// It started another agent, stopped one, or took over what one changed.
+    /// It started another agent, stopped one, waits for some, or took over what one changed.
     Delegated,
     /// An agent below it has ended. `said` is what that one reported.
     Reported,
-    /// The person wrote to it.
+    /// Somebody wrote to it: the person, or the agent in `run`.
     Told,
     Finished,
     Stopped,

@@ -57,6 +57,7 @@ fn told(report: &str) -> RunDetail {
         left_out: 0,
         can_undo: false,
         cut_off: false,
+        stuck: None,
         earlier: vec![],
     };
     RunDetail {

@@ -1,8 +1,8 @@
 use std::{collections::BTreeSet, fs, sync::Arc, time::Duration};
 
 use akash_proto::{
-    AskedBy, Deed, Pace, ProviderId, QuestionState, Run, RunAgent, RunReply, RunResume, RunState,
-    RunStepKind, RunWith,
+    AskedBy, Deed, Pace, PracticeStep, ProviderId, QuestionState, Run, RunAgent, RunReply,
+    RunResume, RunState, RunStepKind, RunWith, Said,
 };
 use serde_json::json;
 use tokio::{sync::Notify, time::sleep};
@@ -68,6 +68,19 @@ async fn words_that_an_agent_takes_back_are_nowhere() {
     let stopped = runs.stop(&run.run_id).unwrap();
     use RunStepKind::*;
     assert_eq!(kinds(&runs, &stopped), [Started, Looked, Stopped]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_agent_thought_is_a_step_in_its_own_words() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let text = "Sunday is closed, so only Saturday is left.".to_owned();
+    let think = PracticeStep::Think { text: text.clone() };
+    let run = start(&runs, vec![think, finish()]);
+    let done = until_it(&runs, &run, RunState::Ready).await;
+    let mut steps = runs.get(&done.run_id).unwrap().steps.into_iter();
+    let thought = steps.find(|step| step.kind == RunStepKind::Thought);
+    assert_eq!(thought.unwrap().said, Some(Said(text)));
 }
 
 #[tokio::test(flavor = "multi_thread")]

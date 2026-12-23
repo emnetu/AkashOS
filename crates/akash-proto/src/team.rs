@@ -5,6 +5,9 @@
 //! person, who decides about one result for all of them. [`Run::under`] says who started
 //! whom. A tree stays or goes as a whole, so whoever has a run has everyone above it too.
 //!
+//! An agent can write to the one that started it and to those it started. Questions about
+//! what the person wants go to the person, from every level.
+//!
 //! Nobody is at work below an agent that isn't. Stopping one stops everyone below it, and
 //! when it goes on, so do they.
 
@@ -30,6 +33,15 @@ pub struct NamedRun {
     pub task: String,
 }
 
+/// It is at work and gets nowhere. AkashOS sees that by itself and never asks the agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunStuck {
+    pub since_ms: i64,
+    /// One sentence: "It has done the same step 14 times, with the same result each time." Or
+    /// it has given no sign of life for ten minutes.
+    pub why: String,
+}
+
 /// `POST /api/run/say`: the person's words to one, some or all agents. Answers with
 /// [`RunSaid`]. Each agent gets them itself, with its next step. None has to pass them on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,11 +56,28 @@ pub struct RunSay {
 #[serde(tag = "are", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RunAudience {
     /// Exactly these. One that has ended goes on with these words, as with `/api/run/resume`.
-    Runs { runs: Vec<RunId> },
-    /// This one and everyone below it, as far as they are at work or wait for an answer.
-    Tree { run: RunId },
-    /// Everyone in a project who is at work or waits for an answer.
-    Project { project_id: ProjectId },
+    Runs {
+        runs: Vec<RunId>,
+    },
+    /// This one and everyone below it. Here and in the next two, a tree gets it while the agent
+    /// at its top is at work or waits for an answer. Whoever has ended below isn't woken up. It
+    /// hears it when it goes on.
+    Tree {
+        run: RunId,
+    },
+    Project {
+        project_id: ProjectId,
+    },
+    /// In all projects.
+    Everyone,
+}
+
+/// `POST /api/run/unsay`: takes the person's words back from everyone who hasn't read them.
+/// Answers with [`RunSaid`]: `runs` don't get them any more, `missed` had read them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunUnsay {
+    pub message_id: MessageId,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -71,12 +100,15 @@ pub struct RunMissed {
 #[serde(transparent)]
 pub struct MessageId(pub String);
 
-/// What the person told an agent, while it was at work or to set it to work again.
+/// What somebody told an agent, while it was at work or to set it to work again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunMessage {
     /// The same for everyone who got these words.
     pub message_id: MessageId,
+    /// The agent directly above or below that wrote it. `None` for the person.
+    pub from: Option<RunId>,
     pub at_ms: i64,
+    /// With `from` an agent's words, and untrusted: show them as a quotation.
     pub text: String,
     pub state: MessageState,
 }
@@ -220,8 +252,7 @@ pub struct RunSince {
 pub struct RunNews {
     /// How it stands at this moment. The next question can start here.
     pub now_ms: i64,
-    /// Whatever needs the person first, then the latest first. A project where nothing
-    /// happened and nobody is at work is left out.
+    /// All of them. Where the person is needed comes first, where nothing happened last.
     pub projects: Vec<ProjectNews>,
 }
 
@@ -230,11 +261,11 @@ pub struct ProjectNews {
     /// `None` when the project isn't granted any more.
     pub project_id: Option<ProjectId>,
     pub project: String,
-    /// "1 agent waits for your answer, 2 have finished, 9 are at work."
+    /// "1 agent asks you something, 1 is stuck, 4 are at work, 2 are done."
     pub line: String,
-    /// In the same order. Each agent is there once, as it stands now: one that asked, got its
-    /// answer and finished has finished. What needed the person earlier and still does is
-    /// there as well.
+    /// What holds up others first, then what else needs the person, then the latest first. Each
+    /// agent is there once, as it stands now: one that asked, got its answer and finished has
+    /// finished. What needed the person earlier and still does is there as well.
     pub events: Vec<RunEvent>,
     pub at_work: u32,
     /// Pictures and pages since then.
@@ -259,8 +290,8 @@ pub struct RunEvent {
 pub enum RunEventKind {
     /// It waits for an answer.
     Asked,
-    /// Only for those the person started. The others report to the one above them.
+    /// With a `need`, its result waits for the person. One below has reported to the one above.
     Finished,
-    /// It failed, was cut off by a restart, or has done nothing for ten minutes.
+    /// It failed, was cut off by a restart, or is at work and gets nowhere: [`RunStuck`].
     Stuck,
 }

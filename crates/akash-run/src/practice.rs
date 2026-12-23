@@ -95,6 +95,7 @@ impl Agent for Practice {
             idle = false;
             match step {
                 PracticeStep::Say { text } => say(&desk, text).await,
+                PracticeStep::Think { text } => desk.thought(text).await,
                 PracticeStep::Wait { ms } => sleep(Duration::from_millis((*ms).into())).await,
                 PracticeStep::Use { tool, input } => {
                     if call(&desk, tool, input).await.over {
