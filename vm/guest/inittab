@@ -1,0 +1,3 @@
+::once:/bin/sh /etc/boot
+::ctrlaltdel:/bin/busybox poweroff
+::shutdown:/bin/sh /etc/stop

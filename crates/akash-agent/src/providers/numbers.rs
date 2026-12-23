@@ -70,6 +70,14 @@ impl Facts {
                 _ => 10.0,
             };
             self.number((value * precision).round() / precision, unit);
+            if let Some(before) = window(m, days, ago.saturating_add(days)) {
+                self.number((value - before).abs(), unit);
+                if before != 0.0 {
+                    let change = (100.0 * (value - before) / before).abs();
+                    self.number(change.round(), "%");
+                    self.number((change * 10.0).round() / 10.0, "%");
+                }
+            }
         }
     }
 

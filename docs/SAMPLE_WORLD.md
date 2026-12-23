@@ -29,7 +29,7 @@ Exactly **four** matter now (`importance: high`), and exactly **three** of those
 | --- | --- | --- |
 | `email-venue-headcount` | Kenji | Needs the final headcount by tomorrow evening or the second room is released. Unread, needs reply, D0 |
 | `email-brass-delay` | Theo | Brass hinges are four days late. Asks: ship the 40 finished lamps by air, or wait? Unread, needs reply, D0 |
-| `email-press-embargo` | Saoirse | Wants three images and a quote for a feature, by Friday. Needs reply, D-1 |
+| `email-press-embargo` | Saoirse | Wants three images and a quote for a feature, within three days. Needs reply, D-1 |
 | `email-investor-note` | Priya | Loved the preorder numbers, offers an introduction to a Kyoto retailer. No reply needed, D-1 |
 
 The rest are normal or low: newsletters, receipts, shipping notices, Dad's garden
@@ -44,7 +44,7 @@ photos, a thread with Ines about picks, travel confirmations.
 | `metric-conversion` | Visit to preorder | percent, mean | Dips D-6 and D-5 when checkout broke, then recovers |
 | `metric-subscribers` | Newsletter readers | count, last | Steady growth |
 | `metric-sleep` | Sleep | hours, mean, goal 7.5 | Slipping over the last ten days |
-| `metric-focus` | Focus time | hours, mean, goal 4 | Strong mid-week, thin on Mondays |
+| `metric-focus` | Focus time | hours, mean, goal 4 | A weekly rhythm: three strong days and one thin one, which falls on D0. No weekday is named, because the data always ends today |
 | `metric-rating` | Owner rating | rating of 5, mean | Holds near 4.8 |
 
 ### Media (18 images)

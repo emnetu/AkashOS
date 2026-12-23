@@ -140,7 +140,12 @@ impl Agent {
             )
         })?;
         timing.gather_ms = self.elapsed(start);
-        let Some(selection) = selection.filter(|s| !s.hits.is_empty()) else {
+        // One item that can't be drawn must not keep the person from the others.
+        let drawable = selection.map(|mut s| {
+            s.hits.retain(|hit| akash_cards::valid_item(&hit.item));
+            s
+        });
+        let Some(selection) = drawable.filter(|s| !s.hits.is_empty()) else {
             return Err(notice(
                 NoticeReason::NothingFound,
                 "Try another name, subject or date.",

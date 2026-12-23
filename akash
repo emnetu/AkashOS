@@ -146,27 +146,37 @@ END
   done
 }
 
-# A window without tabs or an address bar. Chrome and its relatives can do that.
+# A window without tabs or an address bar. Chrome and its relatives can do that. It gets
+# a profile of its own, so browser extensions can't read along. The other settings keep
+# it that way: Edge would sign in by itself and bring them back, and all of them would
+# download things that this window never uses.
+as_window() {
+  "$@" --app="$url" --start-maximized --user-data-dir="$profile" \
+    --no-first-run --no-default-browser-check \
+    --disable-extensions --disable-sync --disable-background-networking \
+    --disable-component-update --disable-features=msImplicitSignin,OptimizationHints
+}
+
 open_window() {
   case $(uname) in
     Darwin)
+      profile="$HOME/Library/Application Support/AkashOS/Window"
       for app in "Google Chrome" "Microsoft Edge" "Brave Browser" Chromium; do
         [ -d "/Applications/$app.app" ] || [ -d "$HOME/Applications/$app.app" ] || continue
-        # Its own profile, so browser extensions can't read along.
-        open -na "$app" --args --app="$url" --start-maximized \
-          --user-data-dir="$HOME/Library/Application Support/AkashOS/Window" \
-          --no-first-run --no-default-browser-check
+        as_window open -na "$app" --args
         return
       done
       open "$url"
       ;;
     *)
       [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return
-      # No own profile here: browsers installed as a snap may not write to one.
       for app in google-chrome google-chrome-stable chromium chromium-browser \
         microsoft-edge microsoft-edge-stable brave-browser; do
-        command -v "$app" >/dev/null 2>&1 || continue
-        nohup "$app" --app="$url" --start-maximized >/dev/null 2>&1 &
+        at=$(command -v "$app" 2>/dev/null) || continue
+        profile="${XDG_DATA_HOME:-$HOME/.local/share}/akashos/window"
+        # A browser installed as a snap may only write to a folder of its own.
+        case $at in /snap/*) profile="$HOME/snap/$app/common/akashos" ;; esac
+        as_window nohup "$app" >/dev/null 2>&1 &
         return
       done
       command -v xdg-open >/dev/null 2>&1 && xdg-open "$url" >/dev/null 2>&1

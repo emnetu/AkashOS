@@ -8,11 +8,15 @@ repository.workspace = true
 [dependencies]
 akash-kernel.workspace = true
 akash-proto.workspace = true
+model2vec-rs.workspace = true
 redb.workspace = true
+rust-stemmers.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+strsim.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+unicode-normalization.workspace = true
 
 [build-dependencies]
 image-webp.workspace = true

@@ -1,0 +1,5 @@
+Types: deb
+URIs: https://snapshot.debian.org/archive/debian/20261201T000000Z/
+Suites: trixie
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg

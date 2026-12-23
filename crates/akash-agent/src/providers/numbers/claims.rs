@@ -38,13 +38,33 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     ")).expect("numeric claim syntax")
 });
 
+// "The one to answer" and "no one else" point at something. They don't count it.
+static POINTING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:(?:the|no|any|every|each|this|that|which|another|some)\s+one|one\s+(?:of|else|another|by\s+one))\b",
+    )
+    .expect("pointing words")
+});
+
 pub(super) fn claims(text: &str) -> impl Iterator<Item = (String, Option<Claim>)> {
-    let digits = replace_numbers_in_text(text, &English::new(), 0.0).to_lowercase();
+    let counted = POINTING.replace_all(text, "it");
+    let digits = replace_numbers_in_text(&counted, &English::new(), 0.0).to_lowercase();
     TOKEN
         .captures_iter(&digits)
+        .filter(|c| !is_order(c, &digits))
         .map(|c| (c[0].to_owned(), parse(&c)))
         .collect::<Vec<_>>()
         .into_iter()
+}
+
+/// First to ninth put things in order. Later ones usually name a day of the month.
+fn is_order(c: &Captures<'_>, text: &str) -> bool {
+    c.name("value").is_some_and(|value| {
+        value.as_str().len() == 1
+            && ["st", "nd", "rd", "th"]
+                .iter()
+                .any(|ending| text[value.end()..].starts_with(ending))
+    })
 }
 
 fn parse(c: &Captures<'_>) -> Option<Claim> {
@@ -147,4 +167,32 @@ fn parse_date(text: &str) -> Option<Claim> {
         None => None,
     };
     Some(Claim::Date(year, m, d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(text: &str) -> Vec<String> {
+        claims(text).map(|(raw, _)| raw).collect()
+    }
+
+    #[test]
+    fn order_and_pointing_words_are_not_quantities() {
+        for text in [
+            "Start with Kenji first.",
+            "Kenji's is the one to answer first.",
+            "No one else is waiting.",
+            "The second room is at risk.",
+            "One of them can wait.",
+        ] {
+            assert!(found(text).is_empty(), "{text}: {:?}", found(text));
+        }
+        assert_eq!(found("One email needs a reply."), ["1"]);
+        assert_eq!(
+            found("Three replies, and the third by the 14th."),
+            ["3", "14"]
+        );
+        assert_eq!(found("Preorders are up 3%."), ["3%"]);
+    }
 }

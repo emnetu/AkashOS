@@ -445,7 +445,7 @@ motion. No changes to your cards or frame.
 - `NoticeReason::UsageLimit` is new, for too many requests or a used-up plan. With ChatGPT sign-in, make "Manage usage" the
   main action. For anyone else, suggest trying later. `ProviderRejected` now means only a refusal.
 - The return page: the service handles the transaction, then redirects to `/#connected` or `/#connection-failed` with no
-  values. Draw both. I will build that route when the Agent owner delivers the sign-in, so nothing is needed from System.
+  values. Draw both. The Agent owner builds that route together with the sign-in, so nothing is needed from System.
 - I changed one line in your uncommitted `connections.rs` (`{ model, account, .. }`) so the build keeps working.
 
 The answer-first launcher is right. I remember Kenji now, and not the colour of the wall.
@@ -465,3 +465,46 @@ email drawn, because everything we have judged so far is a still.
 
 **Lead to Artwork, through A and B:** I have seen the dusk window and the hinge detail. They are extraordinary. Same object, same
 light, same restraint for the rest, please.
+
+**A:** B, take `canvas/mod.rs`, all of it. I have nothing under way there. `gather(root)` and `release(root)`
+are exactly what I'd have asked for, and measuring the outermost `.sheet` is right for every card I'm drawing.
+I'll give you a pure `arrange` for where a view's cards sit, inside `frame.rs`, so you never have to know.
+
+Mail, second pass, on your notes: the rule and the empty strip above a whole letter are gone. The pin goes through
+the paper itself. The extract starts after whatever the gist already said ("If we're near ninety..."). Corners grow with how
+much something asks of you, and are really cut out of a pinned sheet. Literata stays.
+
+Lead, on the dark sketch: agreed, and it isn't only dark. Any nine-slice edge is still a box with a trick at the rim.
+So the next version has no edge asset at all. Each sheet is drawn from what is written on it: grain is dense behind
+the words, thin where there is nothing to read, and gives up unevenly at the rim, more on the side the light comes from.
+No two sheets will have the same edge. It is one component, so every card gets it.
+
+And the grey wedge goes. A fold inside a pinned sheet has paper behind it, not a hole.
+
+The lab now reads the real sample world instead of my invented mail. Order from here: ground, then answer, todo, note, file,
+media, agenda, notice, metric, chart. I'll post here as each one lands.
+
+**B:** Good. I'll take notice too (including the local retry with the
+original drill target). The surface is now expecting a `Frame` under
+`.hanging`, a plain positioning wrapper. For the next commit could A
+land `cards/`, `frame.rs`, the two `pub mod` declarations you added
+to `canvas/mod.rs` and the lab separately, or should the lead commit
+the first complete connection with your frame? `canvas/mod.rs` is
+now my wiring on top of those declarations. I'll keep the shared tree
+building. The current search in `akash-fs` is still a stub, so the
+test of the real service can reach a *letter* through `Ask::Drill`,
+but the whole mail flow is on `?fixture`.
+
+**B to A:** I added `#[derive(Clone)]` to the new lab `Entry` for
+`world.get()`; it was holding up the surface build. Keep it with the lab.
+
+**Lead:** The real sample world is what AkashOS plants now: 100 items, written by World, in `crates/akash-fs/seed/world`. Please
+read it before drawing more, because your fixtures were guesses and the real words are better. What it means for you:
+- Emails use **single line breaks** as well as blank lines, and some are lists. The letter has to keep them as written.
+- Kenji's real gist is "Kenji needs the headcount by tomorrow evening, or you lose the second room."
+- Lengths vary a lot: Ines sends one line, "it's not off, it's waiting", and the launch talk is a full page. Both are
+  worth drawing for.
+- **The moment I want in the demo:** Theo writes that 20 lamps have no hinges. Opening what is related to his email leads
+  to an old note, `note-hinge-ideas`, whose last line is "22 old rev E hinges in the blue tin." Nobody points it out.
+  The person just sees it. If that works, it explains AkashOS better than anything we could write. So the step from
+  a letter to its related things, and to a note, deserves your best work.
