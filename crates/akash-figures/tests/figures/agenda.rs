@@ -1,7 +1,7 @@
-use akash_figures::{Agenda, Entry, Frame, Now, Row, Timetable, When, Written};
+use akash_figures::{Agenda, Block, Entry, Frame, Now, Row, Timetable, When, Written};
 use akash_proto::Event;
 
-use crate::support::{DAY, HOUR, NOW, chance, day};
+use crate::support::{DAY, HOUR, NOW, chance, day, frames};
 
 const MINUTE: i64 = 60_000;
 
@@ -118,6 +118,39 @@ fn whole_days_come_first_and_fill_no_hours() {
 }
 
 #[test]
+fn a_whole_day_hides_neither_now_nor_the_free_time() {
+    let events = [
+        event(at(0, 0, 0), at(1, 0, 0)),
+        event(at(0, 10, 0), at(0, 11, 0)),
+        event(at(0, 17, 0), at(0, 18, 0)),
+    ];
+    assert_eq!(
+        list(&events, NOW.ms),
+        "day 0, #0 on, #1 past, free 260, now, free 100, #2"
+    );
+}
+
+#[test]
+fn only_events_that_share_time_clash() {
+    let events = [
+        event(at(1, 0, 0), at(2, 0, 0)),
+        event(at(1, 9, 0), at(1, 10, 0)),
+        event(at(1, 10, 0), at(1, 11, 0)),
+        event(at(1, 10, 30), at(1, 11, 30)),
+        event(at(1, 11, 30), at(1, 12, 0)),
+    ];
+    let rows = Agenda::of(&events.iter().collect::<Vec<_>>(), NOW).rows;
+    let listed = rows.iter().filter_map(|row| match row {
+        Row::Event(entry) if entry.clashes => Some(entry.event),
+        _ => None,
+    });
+    assert_eq!(listed.collect::<Vec<_>>(), [2, 3]);
+    let columns = table(&events, [1]).columns;
+    let drawn = columns[0].blocks.iter().filter(|b| b.clashes);
+    assert_eq!(drawn.map(|b| b.event).collect::<Vec<_>>(), [2, 3]);
+}
+
+#[test]
 fn an_event_past_midnight_is_listed_once_and_drawn_on_both_days() {
     let events = [
         event(at(1, 22, 0), at(2, 2, 0)),
@@ -132,10 +165,24 @@ fn an_event_past_midnight_is_listed_once_and_drawn_on_both_days() {
     assert_eq!((night.y, night.height), (0.0, 40.0));
     assert!(evening.goes_on && !evening.began_before);
     assert!(night.began_before && !night.goes_on);
+}
 
-    let until_midnight = event(at(1, 22, 0), at(2, 0, 0));
-    assert_eq!(Entry::of(&until_midnight, NOW).days, 1);
-    assert!(table(&[until_midnight], [2]).columns[0].blocks.is_empty());
+#[test]
+fn midnight_belongs_to_the_day_that_begins() {
+    let events = [
+        event(at(1, 22, 0), at(2, 0, 0)),
+        event(at(2, 0, 0), at(2, 1, 0)),
+        event(at(2, 0, 0), at(2, 0, 0)),
+    ];
+    assert_eq!(Entry::of(&events[0], NOW).days, 1);
+    let columns = table(&events, 1..4).columns;
+    let drawn: Vec<Vec<usize>> = columns
+        .iter()
+        .map(|c| c.blocks.iter().map(|b| b.event).collect())
+        .collect();
+    assert_eq!(drawn, [vec![0], vec![1, 2], vec![]]);
+    let mut blocks = columns.iter().flat_map(|c| &c.blocks);
+    assert!(blocks.all(|b| !b.began_before && !b.goes_on));
 }
 
 #[test]
@@ -184,6 +231,23 @@ fn a_block_uses_the_room_its_neighbours_leave() {
 }
 
 #[test]
+fn one_after_the_other_is_not_side_by_side() {
+    // Half an hour each, and exactly as tall as the least a block can be. Rounding must
+    // not make two of them overlap.
+    for hours in 8..=15 {
+        let half = |i: i64| at(1, 9, 30 * i);
+        let events: Vec<Event> = (0..2 * hours)
+            .map(|i| event(half(i), half(i + 1)))
+            .collect();
+        let events: Vec<&Event> = events.iter().collect();
+        let frame = Frame::new(300.0, 44.0 * hours as f64);
+        let columns = Timetable::of(&events, NOW, [1], frame, 22.0).columns;
+        let mut blocks = columns[0].blocks.iter();
+        assert!(blocks.all(|b| b.width == 300.0), "{hours} hours");
+    }
+}
+
+#[test]
 fn blocks_never_cover_each_other_however_short_they_are() {
     for seed in 0..60 {
         let mut chance = chance(seed);
@@ -205,6 +269,12 @@ fn blocks_never_cover_each_other_however_short_they_are() {
                     assert!(beside || apart, "{a:?} {b:?}");
                 }
             }
+            for free in &column.free {
+                let bottom = free.y + free.height - 1e-6;
+                let clear = |b: &Block| b.y + b.height <= free.y || b.y >= bottom;
+                assert!(free.height > 0.0 && free.from_ms < free.to_ms, "{free:?}");
+                assert!(column.blocks.iter().all(clear), "{free:?}");
+            }
         }
     }
 }
@@ -222,7 +292,9 @@ fn the_hours_drawn_are_a_working_day_and_whatever_goes_beyond_it() {
     let evening = [event(at(2, 18, 30), at(2, 20, 15))];
     assert_eq!(hours(&evening, 7), [10, 12, 14, 16, 18, 20]);
     let night = [event(at(2, 22, 0), at(3, 3, 0))];
+    assert_eq!(hours(&night, 7), [0, 4, 8, 12, 16, 20, 24]);
     assert_eq!(hours(&night, 5), [0, 6, 12, 18, 24]);
+    assert_eq!(hours(&night, 2), [0, 12]);
 }
 
 #[test]
@@ -243,13 +315,7 @@ fn a_frame_without_room_still_gives_numbers() {
         event(at(0, 23, 0), at(0, 23, 30)),
     ];
     let events: Vec<&Event> = events.iter().collect();
-    let frames = [
-        Frame::new(0.0, 0.0),
-        Frame::new(-5.0, f64::NAN),
-        Frame::new(f64::INFINITY, 10.0),
-        Frame::new(50.0, 50.0).inset(40.0, 40.0, 40.0, 40.0),
-    ];
-    for frame in frames {
+    for frame in frames() {
         for least in [0.0, 20.0, -20.0, f64::NAN, f64::INFINITY] {
             for column in Timetable::of(&events, NOW, 0..2, frame, least).columns {
                 for block in column.blocks {
@@ -283,8 +349,21 @@ fn a_single_event_knows_how_far_along_it_is() {
         )
     };
     assert_eq!((entry(14).when, entry(14).passed), (When::Ahead, 0.0));
+    assert_eq!((entry(15).when, entry(15).passed), (When::Now, 0.0));
     assert_eq!((entry(16).when, entry(16).passed), (When::Now, 0.5));
     assert_eq!((entry(17).when, entry(17).passed), (When::Past, 1.0));
+    // One that starts this minute is on, not next.
+    assert_eq!(
+        Agenda::of(
+            &[&talk],
+            Now {
+                ms: at(0, 15, 0),
+                ..NOW
+            }
+        )
+        .next,
+        None
+    );
 }
 
 #[test]
@@ -304,6 +383,7 @@ fn lengths_are_written_as_a_person_says_them() {
 fn times_that_cannot_be_right_still_give_a_list() {
     assert_eq!(list(&[], NOW.ms), "");
     assert_eq!(table(&[], []).columns, []);
+    assert_eq!(table(&[], [i64::MIN, i64::MAX]).columns.len(), 2);
     // It ends before it starts, or has no length.
     let odd = [
         event(at(1, 9, 0), at(0, 9, 0)),
