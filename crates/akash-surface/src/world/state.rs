@@ -428,10 +428,13 @@ impl World {
         let mut takes = was;
         change(&mut takes);
         if takes != was {
+            let level = self.level().filter(|_| self.is_in(place));
             place.takes.set(takes);
             self.arrange(place);
             if self.trail.is(Why::Needs) && self.is_in(place) {
                 self.show(self.needs(place));
+            } else if let Some(level) = level.filter(|level| level.thing.is_none()) {
+                self.go_back_to(level);
             }
         }
     }
@@ -753,8 +756,21 @@ impl World {
             return layout::thing(self.rect(thing), thing.slot.get_untracked().scale, sky);
         }
         match at.place.and_then(|key| self.place(key)) {
-            Some(place) => layout::place(place.spot.get_untracked(), sky),
+            Some(place) => {
+                let frame = layout::frame(place.spot.get_untracked());
+                let whole = Rect::around([frame, self.head(place)]).unwrap_or(frame);
+                layout::around(whole, sky)
+            }
             None => self.far.view(*self, None),
+        }
+    }
+
+    /// Whoever sees all of a place still does after something in it has grown. Not while
+    /// they are in one of its things: that stays where they are looking.
+    fn go_back_to(&self, level: At) {
+        let to = self.camera_for(level);
+        if self.at.get_untracked() == level && !self.view.is_at(to) {
+            self.view.fly(to);
         }
     }
 
@@ -980,11 +996,14 @@ impl World {
         }
     }
 
-    /// What a place says about itself.
+    /// What a place says about itself. If it got longer while someone was working below,
+    /// it reaches up out of the place.
     fn head(&self, place: Place) -> Rect {
         let Point { x, y } = layout::corner(place.spot.get_untracked());
         let table = place.table.get_untracked();
-        Rect::new(x, y, table.width, table.head - GAP)
+        let room = table.head - GAP;
+        let height = place.takes.get_untracked().head.ceil().max(room);
+        Rect::new(x, y + room - height, table.width, height)
     }
 
     /// What a place needs from someone.

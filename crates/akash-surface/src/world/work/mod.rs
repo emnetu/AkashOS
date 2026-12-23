@@ -108,7 +108,21 @@ pub fn tells(world: World, place: Place) -> bool {
     place.project.with(Option::is_some) && Area::of(world).work(place).start.tells()
 }
 
-/// The way to any file from further away. In a project its code says so itself.
+/// The ways to every file, in the line with the project's name. Below an open file they
+/// stand with the code, and the ones here stay away.
+pub fn ways(world: World, place: Place) -> Option<AnyView> {
+    place.project.with(Option::is_some).then(|| {
+        let work = Area::of(world).work(place);
+        view! {
+            <div class="w-ways" hidden=move || !work.is_empty()>
+                <code::Ways work />
+            </div>
+        }
+        .into_any()
+    })
+}
+
+/// The way to any file from further away. In a project its heading says so itself.
 pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
     let is_open = |place: &Place| place.project.with(Option::is_some);
     let any = match place {

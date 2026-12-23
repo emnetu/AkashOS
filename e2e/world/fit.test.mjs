@@ -4,6 +4,7 @@
 //   node --test e2e/world/fit.test.mjs
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { memory } from "./memory.mjs";
 import { browser, open, ready, still, where } from "./window.mjs";
 
 let chrome;
@@ -17,38 +18,6 @@ const small = { width: 1280, height: 720 };
 const project = ".w-head .w-name, .w-head .w-line, .w-need, [data-testid=place] [data-testid=thing]";
 const heading = ".w-head .w-name, .w-head .w-line";
 const opened = "[data-testid=thing][data-loose]";
-
-/// A service that knows one project, and remembers only for this test what is changed.
-function memory({ text = 15 } = {}) {
-  const kept = { view: null, answers: [], text, project: null };
-  const change = (path, request) => {
-    if (path === "/api/world/view") kept.view = request.postDataJSON();
-    else if (path.startsWith("/api/canvas/")) kept.answers = [request.postDataJSON()];
-    else return path === "/api/setting" ? { status: 503 } : null;
-    return { status: 204 };
-  };
-  kept.before = async page => {
-    await page.route("**/api/**", async route => {
-      const [request, { pathname }] = [route.request(), new URL(route.request().url())];
-      const changed = request.method() === "GET" ? null : change(pathname, request);
-      if (changed) return route.fulfill(changed);
-      if (pathname === "/api/canvas") return route.fulfill({ json: kept.answers });
-      const response = await route.fetch().catch(() => null);
-      if (!response) return route.abort();
-      if (!response.headers()["content-type"]?.includes("json")) return route.fulfill({ response });
-      let body = await response.text();
-      if (body.includes('"text_size"')) body = body.replace(/"text_size":\d+/g, `"text_size":${kept.text}`);
-      if (pathname === "/api/world") {
-        const project = JSON.parse(body).places.find(place => place.project);
-        assert.ok(project, "These tests need a service with a project");
-        kept.project = project.id;
-        body = JSON.stringify({ places: [project], view: kept.view });
-      }
-      return route.fulfill({ response, body });
-    });
-  };
-  return kept;
-}
 
 async function look(kept, size) {
   const page = await open(chrome, { ...size, hash: "#next", before: kept.before });

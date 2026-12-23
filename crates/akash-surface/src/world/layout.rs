@@ -127,7 +127,11 @@ pub fn settle(spots: &[Option<Point>], sky: Size) -> Vec<Point> {
 }
 
 pub fn place(spot: Point, sky: Size) -> Camera {
-    let rect = frame(spot);
+    around(frame(spot), sky)
+}
+
+/// The same for a place that reaches out of its frame.
+pub fn around(rect: Rect, sky: Size) -> Camera {
     let whole = Camera::framing(rect, sky, MARGIN, PLACE_MOST);
     if whole.zoom >= PLACE_LEAST {
         return whole;

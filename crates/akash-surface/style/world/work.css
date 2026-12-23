@@ -37,7 +37,7 @@
   list-style: none;
 }
 
-/* How to get to a file: beside what changed, or below the code */
+/* How to get to a file: in the line with the project's name, or below the code */
 
 .w-work-ways {
   display: flex;
@@ -47,7 +47,6 @@
   margin-left: auto;
   font-size: var(--size-control);
 }
-
 
 .w-work-ways button {
   min-height: var(--height-quiet);
