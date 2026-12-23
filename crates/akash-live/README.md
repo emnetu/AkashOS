@@ -291,6 +291,10 @@ inspection, network requests, issues or pull requests.
 One scan at a time. Limits: 16,384 entries each for the tree, index and
 worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
 32 MiB decoded objects (2 MiB each), and 64 MiB of working files (8 MiB each).
+Packed delta chains share a further 32 MiB work allowance per inspection.
+Each resolution counts its base and instructions at their inflated sizes,
+plus 32 KiB per delta, including repeated work. Reaching that limit makes
+status and comparisons partial (`scan_limit`), not clean.
 Over-limit metadata returns 413, malformed or unsupported data 422. Only
 the test fixtures and commands explicitly run in the terminal use Git itself.
 

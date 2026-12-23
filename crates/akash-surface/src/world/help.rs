@@ -4,11 +4,11 @@ use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
-    areas,
+    areas, keys,
     state::{New, Thing, World},
 };
 
-/// What the frame itself does with a key.
+/// What the frame itself does with a key. Two spaces stand between two keys.
 const KEYS: &[(&str, &str)] = &[
     ("Enter", "Go in, and on where you were"),
     ("Esc", "Go back"),
@@ -19,9 +19,9 @@ const KEYS: &[(&str, &str)] = &[
     ("Space", "Hold it and drag to move everything"),
     ("Ctrl K", "Ask, or say what to do. Just typing works too"),
     ("F8", "Go through what needs you"),
-    ("Alt Z", "Undo what was just done"),
+    ("Ctrl Z", "Undo what was just done"),
     ("Shift Esc", "Leave a terminal"),
-    ("F1  ?", "Show and close this page"),
+    ("?", "Show and close this page"),
 ];
 const PAGE: &str = "help";
 
@@ -53,11 +53,11 @@ impl Body {
     }
 
     pub fn draw(self, _world: World, _thing: Thing) -> AnyView {
-        let line = |&(key, does): &(&'static str, &'static str)| {
+        let line = |&(names, does): &(&'static str, &'static str)| {
+            let names = names.split("  ").flat_map(keys::all);
+            let names = names.map(|name| view! { <kbd>{name}</kbd> " " });
             view! {
-                <dt>
-                    <kbd>{key}</kbd>
-                </dt>
+                <dt>{names.collect_view()}</dt>
                 <dd>{does}</dd>
             }
         };

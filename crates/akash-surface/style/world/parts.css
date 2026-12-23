@@ -130,6 +130,11 @@
   ::highlight(akash-keyword) { color:var(--code-keyword); }
   .terminal { font:var(--size-shell)/var(--leading-shell) var(--code); color:var(--body); }
   .source,.terminal { font-variant-ligatures:none; }
+  bdi[data-codepoint] { display:inline-block; font-size:0; }
+  bdi[data-codepoint]::before {
+    content:attr(data-codepoint); font:var(--size-line-number)/1 var(--code); color:var(--ink);
+    padding:0 var(--space-1); border-radius:var(--radius-mark); box-shadow:var(--stroke-inside);
+  }
   .terminal em { font-style:normal; color:var(--ink); font-weight:bold; }
   .terminal input:enabled { box-shadow:inset 0 -1px var(--pressable-edge); }
   .terminal input:focus { box-shadow:inset 0 -2px var(--pressable); }
