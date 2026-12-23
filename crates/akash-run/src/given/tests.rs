@@ -1,6 +1,6 @@
 use std::fs;
 
-use akash_proto::{ProviderId, Run, RunAbout, RunResume, RunStart, RunState, RunWith};
+use akash_proto::{MayChange, ProviderId, Run, RunAbout, RunResume, RunStart, RunState, RunWith};
 
 use crate::{Error, Runs, lab::*};
 
@@ -18,6 +18,7 @@ fn start_at(runs: &Runs, about: RunAbout) -> crate::Result<Run> {
         project_id: shop(),
         task: "Correct the opening hours.".into(),
         about: Some(about),
+        may_change: MayChange::Everything,
         with: RunWith::Model {
             provider: ProviderId::Claude,
         },
@@ -40,6 +41,7 @@ async fn an_agent_hears_which_lines_a_task_is_about() {
     let again = RunResume {
         run_id: run.run_id.clone(),
         words: Some("Sunday too.".into()),
+        may_change: None,
     };
     assert_eq!(runs.resume(again).unwrap().about, Some(about));
     until_it(&runs, &run, RunState::Ready).await;
