@@ -19,6 +19,7 @@ use cap_std::{
 use crate::project::{DENIED, ProjectDir, descend, move_new, plain_file, sync_parent};
 
 mod batch;
+mod unchanged;
 pub use batch::RecoveryBatch;
 
 const DRAFT: &str = ".akash-";
@@ -63,7 +64,7 @@ pub enum RecoveryKind {
 }
 
 /// Tells whether a file or a link is still the one that was read, without reading it again.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Fingerprint {
     place: (u64, u64),
     len: u64,

@@ -11,7 +11,7 @@ mod library;
 mod search;
 mod validate;
 
-pub use evidence::{Known, MAX_PARTS, MAX_RECORDS, MAX_SENTENCE, fitting};
+pub use evidence::set_quotations_apart;
 pub use library::library;
 pub use search::{search, word_score};
 pub use validate::{
