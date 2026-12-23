@@ -27,6 +27,11 @@
   <textarea id="text" rows="12" cols="80" spellcheck="false"></textarea>
   <p><button id="save">Save file</button> <span id="watch"></span></p>
 </fieldset>
+<fieldset>
+  <legend>Local repository</legend>
+  <button id="inspect">Read branch, changes and recent commits</button>
+  <pre id="repository"></pre>
+</fieldset>
 <script type="module">
 const el = id => document.getElementById(id);
 const status = message => { el("status").textContent = message; };
@@ -173,6 +178,12 @@ handle("save", async () => {
     if (latest !== input) el("text").value = latest;
     status("Saved.");
   }
+});
+handle("inspect", async () => {
+  const project_id = el("project").value;
+  el("repository").textContent = "";
+  const repo = await (await send("/api/live/repository", {project_id})).json();
+  el("repository").textContent = JSON.stringify({project_id, ...repo}, null, 2);
 });
 refresh().catch(error => status(error.message));
 </script>

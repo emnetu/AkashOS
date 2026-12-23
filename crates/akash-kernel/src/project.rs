@@ -32,7 +32,11 @@ pub trait Project: Send + Sync + 'static {
     /// Keep writable project files separate from trusted application files.
     fn require_separate(&self, private: &Path) -> Result<()>;
     fn list(&self, directory: &str) -> io::Result<Vec<Entry>>;
-    fn read(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
+    fn read(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
+        self.read_tracked(path, limit).map(|(bytes, _)| bytes)
+    }
+    /// Bytes and, on filesystems that have one, the owner's execute bit.
+    fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)>;
     /// Replace an existing ordinary file only if its contents still match.
     fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()>;
     /// Read-only repository metadata. No discovery, config, hooks or alternates.
@@ -202,9 +206,17 @@ impl Project for ProjectDir {
         entries(&self.directory(directory)?)
     }
 
-    fn read(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
+    fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)> {
         let (dir, name) = self.parent(path)?;
-        contents(ordinary(&dir, name)?, limit)
+        let file = ordinary(&dir, name)?;
+        #[cfg(unix)]
+        let executable = {
+            use cap_std::fs::PermissionsExt;
+            Some(file.metadata()?.permissions().mode() & 0o100 != 0)
+        };
+        #[cfg(not(unix))]
+        let executable = None;
+        Ok((contents(file, limit)?, executable))
     }
 
     fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
@@ -247,8 +259,10 @@ impl Project for ProjectDir {
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
         validate(path)?;
         let (parent, name) = split(path);
-        let allowed = matches!(path, "HEAD" | "index" | "packed-refs" | "info/exclude")
-            || path.starts_with("refs/heads/")
+        let allowed = matches!(
+            path,
+            "HEAD" | "index" | "packed-refs" | "info/exclude" | "shallow"
+        ) || path.starts_with("refs/heads/")
             || parent == "objects/pack" && pack_name(name)
             || parent
                 .strip_prefix("objects/")
@@ -355,6 +369,9 @@ fn entries(dir: &Dir) -> io::Result<Vec<Entry>> {
 }
 
 fn contents(file: File, limit: usize) -> io::Result<Vec<u8>> {
+    if file.metadata()?.len() > limit as u64 {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
     let mut bytes = Vec::new();
     file.take(limit.saturating_add(1) as u64)
         .read_to_end(&mut bytes)?;

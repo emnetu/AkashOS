@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use akash_live::Error;
 use akash_proto::{
-    ProjectEntry, ProjectFile, ProjectPath, SaveFile, TerminalClose, TerminalCursor, TerminalInput,
-    TerminalOpen, TerminalResize, TerminalSession, WatchFile,
+    ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository, SaveFile, TerminalClose,
+    TerminalCursor, TerminalInput, TerminalOpen, TerminalResize, TerminalSession, WatchFile,
 };
 use axum::{
     Json, Router,
@@ -34,13 +34,16 @@ pub fn router() -> Router<Arc<Services>> {
         .route("/read", post(read))
         .route("/save", post(save))
         .route("/watch", post(watch))
+        .route("/repository", post(repository))
 }
 
 impl From<Error> for Fault {
     fn from(error: Error) -> Self {
         let status = match error {
             Error::Ended => StatusCode::GONE,
-            Error::Input | Error::Size | Error::Binary => StatusCode::UNPROCESSABLE_ENTITY,
+            Error::Input | Error::Size | Error::Binary | Error::Repository => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
             Error::Terminal => StatusCode::SERVICE_UNAVAILABLE,
             Error::Id | Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
@@ -92,6 +95,10 @@ async fn watch(State(s): Shared, Body(request): Body<WatchFile>) -> Reply<Respon
         Some(file) => Json(file).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
+}
+
+async fn repository(State(s): Shared, Body(request): Body<ProjectRef>) -> Reply<Json<Repository>> {
+    Ok(Json(s.live.repository(request).await?))
 }
 
 async fn stream(State(s): Shared, Body(request): Body<TerminalCursor>) -> Reply<Response> {

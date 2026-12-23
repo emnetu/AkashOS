@@ -207,6 +207,33 @@ async fn the_editor_rejects_paths_outside_the_grant_binary_files_and_large_files
 }
 
 #[tokio::test]
+async fn repository_inspection_is_local_to_one_id_even_for_a_new_branch() {
+    let (tmp, kernel) = projects();
+    let git = tmp.path().join("river").join(".git");
+    fs::create_dir(&git).unwrap();
+    fs::write(git.join("HEAD"), "ref: refs/heads/trunk\n").unwrap();
+    fs::write(tmp.path().join("river").join("new.rs"), "hello").unwrap();
+    let app = service_on(kernel);
+    let projects = boot(&app).await.live.projects;
+    let inspect = |i: usize| {
+        post(
+            &app,
+            "/api/live/repository",
+            json!({"project_id": projects[i].project_id}),
+        )
+    };
+    let snapshot = inspect(0).await.json::<akash_proto::Repository>();
+    assert_eq!(snapshot.branch.as_deref(), Some("trunk"));
+    assert_eq!(snapshot.changes[0].path, "new.rs");
+    assert_eq!(inspect(1).await.status, StatusCode::NOT_FOUND);
+    let extra = json!({"project_id": projects[0].project_id, "path":"../lake"});
+    assert_eq!(
+        post(&app, "/api/live/repository", extra).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
+#[tokio::test]
 async fn a_restored_reference_and_every_call_on_an_ended_session_are_inert() {
     let app = service();
     let pin = json!({"id":"shell","x":1.0,"y":2.0,"width":640.0,"height":360.0,"z":1,

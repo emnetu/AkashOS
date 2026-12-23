@@ -2,6 +2,7 @@
 //! service. Neither opening a page nor restoring a placement creates a session.
 
 mod files;
+mod repository;
 mod terminal;
 
 pub use terminal::Listener;
@@ -39,6 +40,8 @@ pub enum Error {
     Limit,
     #[error("The project could not be read or saved.")]
     Storage,
+    #[error("The local repository is damaged or uses an unsupported format.")]
+    Repository,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -49,6 +52,7 @@ pub struct Workspace {
     terminals: terminal::Sessions,
     workers: Arc<Semaphore>,
     watches: Semaphore,
+    inspecting: Arc<Semaphore>,
 }
 
 impl Workspace {
@@ -73,6 +77,7 @@ impl Workspace {
             terminals: terminal::Sessions::new(),
             workers: Arc::new(Semaphore::new(3)),
             watches: Semaphore::new(8),
+            inspecting: Arc::new(Semaphore::new(1)),
         })
     }
 

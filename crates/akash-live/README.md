@@ -79,6 +79,29 @@ streams, or hidden paths except `.gitignore` and `.gitattributes`. Linux
 also requires `openat2` without symlinks or mount crossings. Limit: 4,096
 directory entries, three concurrent blocking jobs and eight file watches.
 
+## Local repository
+
+`POST /api/live/repository` with `{project_id}` returns `branch` (null for a
+detached HEAD), `changes` (path, staged and unstaged states), `commits` (up
+to ten first-parent IDs and subjects, newest first) and `partial`. Display
+everything as text. If `partial` is true, some tracked files could not be
+compared; do not label the checkout clean. No repository returns 404.
+
+Only a local `.git` directory in the grant is used. Rust reads Git data via
+the kernel, never runs Git, never discovers parents or follows a gitdir
+pointer, and does not load config, hooks, alternates, remotes or accounts.
+This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
+local ignore files. Working bytes are compared literally: no filters or
+line-ending conversion. Renames appear as delete/add. Only editor-visible
+untracked files are listed. No linked worktrees, split or sparse indexes,
+submodule inspection, network requests, issues or pull requests.
+
+One scan at a time. Limits: 16,384 entries each for the tree, index and
+worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
+32 MiB decoded objects (2 MiB each), and 64 MiB of working files (8 MiB each).
+Over-limit metadata returns 413, malformed or unsupported data 422. Only
+the integration test uses a Git executable, to make disposable checkouts.
+
 ## Linux worker
 
 One isolated worker **per terminal-enabled project**, up to eight sessions
