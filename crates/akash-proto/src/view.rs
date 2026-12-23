@@ -112,7 +112,7 @@ pub struct ViewSpec {
     pub cards: Vec<Card>,
     /// What the title rests on. An answer has either this or cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evidence: Option<Evidence>,
+    pub evidence: Option<Box<Evidence>>,
     #[serde(default)]
     pub followups: Vec<String>,
     /// Set by the service. An agent cannot claim it.

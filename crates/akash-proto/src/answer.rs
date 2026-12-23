@@ -46,6 +46,61 @@ pub struct Record {
     pub opens: Option<Deed>,
 }
 
+impl Record {
+    pub fn new(id: impl Into<String>, kind: RecordKind, name: impl Into<String>) -> Self {
+        Self {
+            id: RecordId(id.into()),
+            kind,
+            name: name.into(),
+            fields: BTreeMap::new(),
+            of: None,
+            opens: None,
+        }
+    }
+
+    pub fn with(mut self, name: FieldName, value: Value) -> Self {
+        self.fields.insert(name, Field::Known(value));
+        self
+    }
+
+    pub fn without(mut self, name: FieldName, why: impl Into<String>) -> Self {
+        let why = why.into();
+        self.fields.insert(name, Field::Missing { why });
+        self
+    }
+
+    pub fn of(mut self, whole: &RecordId) -> Self {
+        self.of = Some(whole.clone());
+        self
+    }
+
+    pub fn opens(mut self, deed: Deed) -> Self {
+        self.opens = Some(deed);
+        self
+    }
+
+    pub fn known(&self, name: FieldName) -> Option<&Value> {
+        match self.fields.get(&name)? {
+            Field::Known(value) => Some(value),
+            Field::Missing { .. } => None,
+        }
+    }
+
+    pub fn time(&self, name: FieldName) -> Option<i64> {
+        match self.known(name)? {
+            Value::Time { at_ms, .. } => Some(*at_ms),
+            _ => None,
+        }
+    }
+
+    pub fn number(&self, name: FieldName) -> Option<f64> {
+        match self.known(name)? {
+            Value::Number { value, .. } => Some(*value),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordKind {
@@ -112,6 +167,23 @@ pub enum Value {
     },
     Person(Person),
     State(Mark),
+}
+
+impl Value {
+    pub fn count(of: usize) -> Self {
+        Self::Number {
+            value: of as f64,
+            unit: Unit::Count,
+            between: None,
+        }
+    }
+
+    pub fn at(at_ms: i64) -> Self {
+        Self::Time {
+            at_ms,
+            whole_day: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
