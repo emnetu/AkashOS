@@ -11,8 +11,10 @@ use std::{
 
 use crate::{
     Kernel, KernelError, KernelInfo, Project, Result, Volume, check_volume_name,
-    project::ProjectDir, system_random,
+    project::ProjectDir, system_random, window,
 };
+
+const DEFAULT_KEYS: &str = "data/keys";
 
 /// AkashOS on a Linux userland. Also runs on a developer's machine, where the
 /// same `std` calls apply.
@@ -52,6 +54,14 @@ impl LinuxKernel {
         Self::from_settings(|name| std::env::var_os(name))
     }
 
+    /// The launcher needs only the key directory. It must not open the store or projects.
+    pub fn window_ticket() -> Result<String> {
+        let keys = std::env::var_os("AKASH_KEYS")
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| DEFAULT_KEYS.into());
+        window::read(Path::new(&keys))
+    }
+
     fn from_settings(read: impl Fn(&str) -> Option<OsString>) -> Result<Self> {
         let set = |name| read(name).filter(|value| !value.is_empty());
         let path = |name, default: &str| set(name).unwrap_or_else(|| default.into());
@@ -77,7 +87,7 @@ impl LinuxKernel {
             .transpose()?;
         let mut kernel = Self::new(
             path("AKASH_DATA", "data/volumes"),
-            path("AKASH_KEYS", "data/keys"),
+            path("AKASH_KEYS", DEFAULT_KEYS),
             address,
         )?;
         kernel.scratch = set("AKASH_SCRATCH").map(PathBuf::from);
@@ -171,6 +181,10 @@ impl Kernel for LinuxKernel {
         placed?;
         sync_dir(&self.keys);
         read_key(&path)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound).into())
+    }
+
+    fn set_window_ticket(&self, ticket: Option<&str>) -> Result<()> {
+        window::publish(&self.keys, ticket)
     }
 
     fn private_scratch(&self) -> Result<PathBuf> {

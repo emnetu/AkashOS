@@ -16,6 +16,7 @@ use crate::{Kernel, KernelError, KernelInfo, Result, Volume, check_volume_name, 
 pub struct MemoryKernel {
     now_ms: AtomicI64,
     key: [u8; 32],
+    ticket: Mutex<Option<String>>,
     disks: Mutex<HashMap<String, Arc<Disk>>>,
     started: Instant,
 }
@@ -27,6 +28,7 @@ impl MemoryKernel {
         Ok(Self {
             now_ms: AtomicI64::new(now_ms),
             key,
+            ticket: Mutex::default(),
             disks: Mutex::default(),
             started: Instant::now(),
         })
@@ -34,6 +36,10 @@ impl MemoryKernel {
 
     pub fn set_now_ms(&self, now_ms: i64) {
         self.now_ms.store(now_ms, Ordering::Relaxed);
+    }
+
+    pub fn window_ticket(&self) -> Option<String> {
+        locked(&self.ticket).clone()
     }
 
     /// This machine as it would come back if the power failed right now. Everything
@@ -48,6 +54,7 @@ impl MemoryKernel {
         Self {
             now_ms: AtomicI64::new(self.now_ms()),
             key: self.key,
+            ticket: Mutex::default(),
             disks: Mutex::new(disks),
             started: Instant::now(),
         }
@@ -86,6 +93,11 @@ impl Kernel for MemoryKernel {
 
     fn sealing_key(&self) -> Result<[u8; 32]> {
         Ok(self.key)
+    }
+
+    fn set_window_ticket(&self, ticket: Option<&str>) -> Result<()> {
+        *locked(&self.ticket) = ticket.map(str::to_owned);
+        Ok(())
     }
 
     /// The one thing that cannot be pretended: a real socket on a free local port.
