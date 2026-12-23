@@ -242,6 +242,10 @@ impl Answer {
                 held: false,
             });
         }
+        // One day against another two days earlier says nothing about either.
+        if change.days == 1 && n > 1 && metric.step_ms == DAY {
+            return None;
+        }
         let missing = usize::from(n) - change.days.min(n.into());
         let left_out = missing > 0 && metric.step_ms == DAY;
         let beats = format!("{}s", self.beat(item));

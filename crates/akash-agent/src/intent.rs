@@ -216,6 +216,15 @@ impl Clause {
         })
     }
 
+    /// Names its days as whatever has already happened would.
+    pub fn look_back(&mut self) {
+        for part in &mut self.parts {
+            if let Need::When(when) = &mut part.need {
+                when.look_back();
+            }
+        }
+    }
+
     pub fn who(&self) -> Option<usize> {
         self.parts.iter().find_map(|p| match p.need {
             Need::Who(who, _) if !p.not => Some(who),
@@ -716,7 +725,8 @@ impl<'a> Reading<'a> {
             tokens.push(Token { at: i..end, mark });
             i = end;
         }
-        let past = |w: &Word| matches!(w.text.as_str(), "did" | "was" | "were" | "had");
+        let past =
+            |w: &Word| matches!(w.text.as_str(), "did" | "was" | "were" | "had" | "happened");
         Self {
             words,
             world,

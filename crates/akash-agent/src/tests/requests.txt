@@ -1043,3 +1043,7 @@ emails from Barack Obama => nothing | Nothing from Barack Obama
 a poem about autumn => nothing | poem about autumn
 that thing we talked about => nothing | Not sure
 the thing from the other day => nothing | Not sure
+mail on the 14th => email:day=-8 | 14 December
+what happened on the 5th => nothing | 5 December
+preorders since the 1st => metric:#preorders | since 1 December; 22 days before
+sleep since the start of the month => metric:#sleep | since the start of the month; 21 finished nights

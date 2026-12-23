@@ -205,6 +205,25 @@ impl Answer {
         if found.groups.is_empty() && found.gap.is_none() {
             found.gap = Some(Gap::Nothing);
         }
+        // Mail and numbers from "the 14th" are from the last one, and plans are for the next.
+        let back = |kind: ItemKind| !matches!(kind, ItemKind::Event | ItemKind::Todo);
+        let over = |i: usize| match &world.items[i].body {
+            ItemBody::Event(e) => day.distance(e.start_ms) < 0,
+            ItemBody::Todo(t) => t.due_ms.is_some_and(|due| day.distance(due) < 0),
+            _ => true,
+        };
+        for group in &mut found.groups {
+            if over(group.items[0]) {
+                group.clause.look_back();
+            }
+        }
+        let shown = !found.groups.is_empty() && found.groups.iter().all(|g| over(g.items[0]));
+        for clause in &mut intent.clauses {
+            let asked = clause.kinds().next().is_some_and(back);
+            if shown || asked || intent.past && found.groups.is_empty() {
+                clause.look_back();
+            }
+        }
         let hits = found
             .groups
             .iter()
