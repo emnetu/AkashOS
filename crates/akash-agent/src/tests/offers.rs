@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     Agent,
-    offer::{Here, explained, offers},
+    offer::{Here, Past, explained, offers},
 };
 
 /// Names, and where the ones lie that have the same.
@@ -63,9 +63,15 @@ fn reader() -> Option<ProviderId> {
     Some(ProviderId::Copilot)
 }
 
+/// Something can be undone, and nothing was undone just now.
+fn past(undoable: &dyn Fn() -> Option<PastChange>) -> Past<'_> {
+    let undone = &|| None;
+    Past { undoable, undone }
+}
+
 /// What is offered for these words, when nothing else is known but `here`.
 fn offered(text: &str, here: &Here) -> Vec<Offer> {
-    offers(text, here, &deleted, &files)
+    offers(text, here, past(&deleted), &files)
 }
 
 /// What is so when someone asks, as `offers.txt` says it.
@@ -156,6 +162,10 @@ fn brief(offer: &Offer) -> String {
         }
         Deed::ShowItem { id } => format!("item {}", id.0),
         Deed::Ask { .. } => "ask".into(),
+        Deed::Delete { id } => {
+            assert!(offer.way_back && offer.effect.contains("put it back"));
+            format!("delete {}", id.0)
+        }
         Deed::AskProject { project, .. } => format!("ask {}", project.0),
         Deed::ShowVersions { project, at } => {
             assert_eq!(*at, None, "the page knows which there are");
@@ -165,7 +175,7 @@ fn brief(offer: &Offer) -> String {
         Deed::Find { project, words } => {
             format!("find {} {words}", project.as_ref().unwrap().0)
         }
-        Deed::PrepareRun { project, task } => {
+        Deed::PrepareRun { project, task, .. } => {
             let place = project
                 .as_ref()
                 .map_or(String::new(), |p| format!(" {}", p.0));
@@ -250,7 +260,7 @@ fn what_is_said_is_offered_and_what_only_sounds_like_it_is_not() {
     let mut wrong = vec![];
     for case in cases() {
         let newest = || deleted().filter(|_| !case.new);
-        let offered = offers(&case.asked, &case.here, &newest, &files);
+        let offered = offers(&case.asked, &case.here, past(&newest), &files);
         let offered: Vec<String> = offered.iter().map(brief).collect();
         let offered = if offered.is_empty() {
             "nothing".into()
@@ -319,6 +329,110 @@ fn a_question_about_the_project_goes_to_whoever_can_read_it() {
     );
 }
 
+/// Right after an undo, "put it back" wants what was undone. One more undo would be the opposite.
+#[test]
+fn what_was_just_undone_comes_back() {
+    let undone = |removed: bool| PastChange {
+        since: Some(Since::Undone {
+            at_ms: 0,
+            by: Some(8),
+        }),
+        can_undo: false,
+        removed,
+        ..deleted().unwrap()
+    };
+    for (asked, removed, wanted) in [
+        ("put it back", true, "Delete it again 8"),
+        ("bring that back", false, "Bring it back 8"),
+        ("undo the undo", false, "Bring it back 8"),
+        // These still mean one more step.
+        ("undo", true, "Undo the last change 7"),
+        ("undo that", true, "Undo the last change 7"),
+        ("take that back", true, "Undo the last change 7"),
+        ("revert", true, "Undo the last change 7"),
+    ] {
+        let past = Past {
+            undoable: &deleted,
+            undone: &|| Some(undone(removed)),
+        };
+        let found = offers(asked, &here(""), past, &files);
+        let Deed::Undo { change: Some(seq) } = found[0].deed else {
+            panic!("{asked}: {found:?}");
+        };
+        assert_eq!(format!("{} {seq}", found[0].label), wanted, "{asked}");
+    }
+}
+
+/// Deleting comes back, but nobody should lose one thing when they meant another.
+#[test]
+fn only_what_every_word_fits_is_deleted() {
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let mut wrong = vec![];
+    for (asked, wanted) in [
+        ("delete packing for tokyo", "delete note-packing"),
+        ("delete my note “Packing for Tokyo”", "delete note-packing"),
+        (
+            "can you delete the note about packing please",
+            "delete note-packing",
+        ),
+        (
+            "delete Kenji's mail about the headcount",
+            "delete email-venue-headcount",
+        ),
+        ("throw away the launch budget", "delete file-launch-budget"),
+        ("delete the photos from Kamakura", "ask"),
+        (
+            "remove the task about the passport photo",
+            "delete todo-passport-photo",
+        ),
+        ("Remove the dentist appointment", "delete event-dentist"),
+        // It fits more than a few, so they are shown.
+        ("get rid of the lamp photo", "ask"),
+        ("delete the tokyo task", "ask"),
+        (
+            "delete all my emails",
+            "can't delete several things at once yet",
+        ),
+        (
+            "delete the emails from Theo",
+            "can't delete several things at once yet",
+        ),
+        (
+            "delete everything",
+            "can't delete several things at once yet",
+        ),
+        // Nothing here is called that, and it isn't said that this can't be done.
+        ("delete the zebra note", ""),
+        // It isn't about deleting something of theirs.
+        ("what did I delete", ""),
+        ("did Theo delete the photos", ""),
+        ("how do I delete a note", ""),
+        ("don't delete the note about packing", ""),
+        ("notes about deleting", ""),
+        // Half a word could still become anything.
+        ("delete pac", ""),
+    ] {
+        let request = GlanceRequest {
+            query: asked.into(),
+            utc_offset_min: TODAY.offset,
+            ..GlanceRequest::default()
+        };
+        let glance = agent.glance(&request, here(""), &files, &reader).unwrap();
+        let offered: Vec<String> = glance.offers.iter().map(brief).collect();
+        let offered = offered.join("; ");
+        if offered != wanted {
+            wrong.push(format!("{asked} => {wanted}, not {offered}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 /// Whether something is for an agent depends on what else the words could mean. So these go the
 /// whole way of a glance, and only what is neither refused nor one of their things counts.
 #[test]
@@ -340,12 +454,10 @@ fn a_task_for_a_project_goes_to_an_agent_and_other_instructions_do_not() {
         let glance = agent.glance(&request, case.here, &files, &reader).unwrap();
         // A question about the project is tested with the others.
         let theirs = |offer: &&Offer| {
-            use Deed::{Ask, AskProject, NotPossible, ShowItem};
+            use Deed::{Ask, AskProject, Delete, NotPossible, ShowItem};
             let deed = &offer.deed;
-            matches!(
-                deed,
-                NotPossible { .. } | ShowItem { .. } | Ask { .. } | AskProject { .. }
-            )
+            matches!(deed, Ask { .. } | AskProject { .. })
+                || matches!(deed, NotPossible { .. } | ShowItem { .. } | Delete { .. })
         };
         let offered = glance
             .offers
@@ -366,6 +478,23 @@ fn a_task_for_a_project_goes_to_an_agent_and_other_instructions_do_not() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+#[test]
+fn asking_for_practice_survives_the_offer() {
+    for (asked, practice) in [
+        ("Start a practice agent to Check it", true),
+        ("Start an agent to Check it", false),
+        ("Have an agent check the practice notes", false),
+    ] {
+        assert!(
+            matches!(
+                offered(asked, &here("harbor"))[0].deed,
+                Deed::PrepareRun { practice: actual, .. } if actual == practice
+            ),
+            "{asked}"
+        );
+    }
 }
 
 #[test]
@@ -521,7 +650,7 @@ fn the_label_of_an_offer_is_understood_as_that_offer() {
     let mut wrong = std::collections::BTreeSet::new();
     let mut all = std::collections::BTreeSet::new();
     for case in cases() {
-        for offer in offers(&case.asked, &case.here, &deleted, &files) {
+        for offer in offers(&case.asked, &case.here, past(&deleted), &files) {
             // These only say how things are, or how many there are.
             let says = [
                 "AkashOS can't",
@@ -537,7 +666,7 @@ fn the_label_of_an_offer_is_understood_as_that_offer() {
                 continue;
             }
             all.insert(offer.label.clone());
-            let again = offers(&offer.label, &case.here, &deleted, &files);
+            let again = offers(&offer.label, &case.here, past(&deleted), &files);
             if !again.iter().any(|other| other.deed == offer.deed) {
                 let again: Vec<String> = again.iter().map(brief).collect();
                 wrong.insert(format!("{} => {}", offer.label, again.join("; ")));
@@ -616,7 +745,7 @@ fn many_files() {
         "open packages/theme-9/src",
     ] {
         let began = std::time::Instant::now();
-        let found = offers(asked, &here("harbor"), &deleted, &files);
+        let found = offers(asked, &here("harbor"), past(&deleted), &files);
         println!(
             "{:?} {asked}: {:?}",
             began.elapsed(),

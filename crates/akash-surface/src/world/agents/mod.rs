@@ -432,7 +432,7 @@ pub enum Body {
     All,
     Following(RunId),
     Review(RunId),
-    Prepare { project: Option<Key>, task: String },
+    Prepare(start::Form),
 }
 
 impl Body {
@@ -442,7 +442,7 @@ impl Body {
             Self::Review(_) => Size { w: 928.0, h: 0.0 },
             Self::All => Size { w: 966.0, h: 622.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
-            Self::Prepare { .. } => Size { w: 534.0, h: 438.0 },
+            Self::Prepare(_) => Size { w: 534.0, h: 568.0 },
         }
     }
 
@@ -453,9 +453,7 @@ impl Body {
             Self::All => view! { <follow::All crew thing /> }.into_any(),
             Self::Following(id) => view! { <Following crew thing id /> }.into_any(),
             Self::Review(id) => view! { <review::Review crew thing id /> }.into_any(),
-            Self::Prepare { project, task } => {
-                view! { <start::Prepare crew thing project task /> }.into_any()
-            }
+            Self::Prepare(form) => view! { <start::Prepare crew thing form /> }.into_any(),
         }
     }
 }
@@ -474,7 +472,11 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
     let crew = Crew::of(world);
     match deed {
-        Deed::PrepareRun { project, task } => start::prepare(crew, project, task),
+        Deed::PrepareRun {
+            project,
+            task,
+            practice,
+        } => start::prepare(crew, project, task, practice),
         Deed::AnswerRun {
             run,
             question,

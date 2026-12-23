@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
 use akash_proto::{
-    Deed, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, RunState, RunStepKind,
+    Deed, MayChange, ProviderId, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, RunState,
+    RunStepKind,
 };
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
@@ -74,13 +75,27 @@ pub(super) fn furnish(crew: Crew) {
     });
 }
 
-pub(super) fn reach(project: &str, practice: bool) -> String {
-    let copy = format!("May read and change text in a copy of {project}. No commands or network.");
-    if practice {
-        format!("{copy} Practice only. No model takes part.")
-    } else {
-        format!("{copy} What it reads goes to the model’s provider.")
-    }
+fn reach(run: &Run) -> String {
+    let change = match &run.may_change {
+        MayChange::Everything => "May change text in the copy.".into(),
+        MayChange::Only { paths } => format!("May change only {}.", paths.join(", ")),
+        MayChange::Except { paths } => {
+            format!("May change everything except {}.", paths.join(", "))
+        }
+        MayChange::Nothing => "May change nothing.".into(),
+    };
+    let who = match run.by {
+        RunAgent::Practice => "Practice only. No model takes part.",
+        RunAgent::Model {
+            provider: ProviderId::Copilot,
+            ..
+        } => "What it reads in the copy goes to GitHub Copilot.",
+        RunAgent::Model { .. } => "What it reads goes to the model’s provider.",
+    };
+    format!(
+        "May read text in a copy of {}. {change} No commands. {who}",
+        run.project
+    )
 }
 
 fn scope(agent: &RunAgent) -> &'static str {
@@ -417,7 +432,7 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     let read = RwSignal::new(false);
     let count = Memo::new(move |_| current.with(|run| run.as_ref().map(|r| r.steps)));
     let since = crew.clock().stamp(run.started_ms);
-    let scope = reach(&run.project, run.by == RunAgent::Practice);
+    let scope = Memo::new(move |_| current.with(|run| run.as_ref().map(reach)));
     let back = move |e: KeyboardEvent| {
         if super::held_enter(&e) {
             e.prevent_default();

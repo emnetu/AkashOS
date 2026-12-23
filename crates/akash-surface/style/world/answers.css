@@ -126,6 +126,7 @@
   &[data-split] {
     grid-auto-flow: row;
     grid-template-columns: minmax(0, 0.54fr) minmax(0, 0.46fr);
+    column-gap: var(--space-10);
   }
 }
 

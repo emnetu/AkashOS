@@ -431,12 +431,14 @@ impl Finder<'_> {
                 let mut words = p.echoes.iter();
                 words.any(|(w, sure)| *sure > 0.7 && self.world.labelled(w))
             };
-            let half = lost < 0.67 && known.clone().next().is_some() && known.clone().all(called);
+            // But not of a question about how something works, that nobody here has to do with.
+            let most = if intent.general { 0.51 } else { 0.67 };
+            let half = lost < most && known.clone().next().is_some() && known.clone().all(called);
             if !meant && !half && clause.who().is_none() {
                 return Err(missing());
             }
             // Someone's mail is still worth showing when its subject is worded differently.
-            if !meant && lost > 0.66 {
+            if !meant && lost > 0.66 && clause.who().is_some() {
                 let mut rest = clause.clone();
                 rest.parts.retain(|p| p.need != Need::Topic || !p.weighs());
                 let (items, _) = self.pick(&rest, intent)?;

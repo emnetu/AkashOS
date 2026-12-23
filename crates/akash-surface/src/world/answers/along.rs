@@ -178,15 +178,16 @@ impl Along {
             };
             let _ = self.left.try_set_value(None);
             let (whole, screen) = (world.rect(thing), world.view.screen());
+            let margin = self.clear();
             let Some(part) = place_of(&at, whole) else {
                 return;
             };
             let from = if inside {
                 was
             } else {
-                was.showing(whole, screen, self.clear(), was.zoom)
+                was.showing(whole, screen, margin, was.zoom)
             };
-            let to = from.showing(part, screen, self.clear(), was.zoom);
+            let to = from.showing(part, screen, margin, was.zoom);
             if inside {
                 self.slide.go(to);
             } else if !world.view.is_at(to) {

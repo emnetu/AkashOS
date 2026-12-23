@@ -16,6 +16,16 @@
 //! caret and be drawn anew, and `data-drag` what moves the world. `thing.title` and
 //! `thing.line` can change at any time.
 //!
+//! **Room for a thing.** A project fills the window: its things stand in columns below the
+//! heading, and the first of them, the work, gets the most. What is opened stands beside
+//! the work if it is at most [`ASIDE`](super::layout::ASIDE) wide. The work gives way to
+//! it, keeps its left edge and the line someone is in, and takes the room back afterwards.
+//! Anything wider goes into a free column, or else below, at the same left edge.
+//! [`World::beside`] and [`World::beside_after`] add a column to the project itself. What
+//! comes by itself never takes room from the work: it waits as a small sheet until someone
+//! goes to it. So a thing can turn out lower than its `size`, and a column narrower or wider.
+//! Let the contents scroll, and never count on a width.
+//!
 //! **A key.** What has the focus gets a key first. A thing takes one in what it draws, with
 //! `on:keydown` and `prevent_default()`, and then the world leaves it alone: digits, arrows,
 //! `Space`, even `Esc`. `data-keys="own"` around something keeps all of them, and only `F8`,
@@ -55,7 +65,7 @@
 //! [`live::post`](crate::live::post). Class names begin with `w-work`, `w-agents` or
 //! `w-system`, and all values come from `style/world/look.css`.
 
-use akash_proto::{Deed, MachineQuestion, Need, Offer};
+use akash_proto::{Deed, MachineQuestion, Need, Offer, RunAbout};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -195,6 +205,24 @@ pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
 /// Whether what someone is at shows code.
 pub fn is_at_code(world: World) -> bool {
     system::is_at_code(world)
+}
+
+/// A selection left in a different file or behind another thing isn't part of a task.
+pub fn selected(world: World, place: Place) -> Result<Option<RunAbout>, &'static str> {
+    let here = world
+        .at
+        .get_untracked()
+        .thing
+        .and_then(|key| world.thing(key));
+    if here.is_some_and(|thing| {
+        thing.body.with_value(
+            |body| matches!(body, Body::Work(work::Body::Code(key)) if *key == place.key),
+        )
+    }) {
+        work::selected(world, place)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Whether an area took a key that works anywhere.

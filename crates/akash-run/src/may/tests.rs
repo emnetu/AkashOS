@@ -222,7 +222,10 @@ async fn an_answer_waits_until_the_person_has_opened_it() {
     );
     let standing = runs.standing(&shop()).unwrap();
     assert_eq!(standing.line, "1 agent has looked into your question.");
-    assert_eq!(standing.needs[0].asks, "Kite has answered: “Done.”");
+    assert_eq!(
+        standing.needs[0].asks,
+        "“Correct the opening hours”: Kite has answered “Done.”"
+    );
 
     assert!(runs.seen(&run.run_id).unwrap().seen);
     assert!(runs.standing(&shop()).is_none());

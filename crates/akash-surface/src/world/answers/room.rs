@@ -29,7 +29,7 @@ fn room(card: &Card) -> f64 {
         "digest" if items == 2 => 900.0,
         "digest" => WIDE,
         "inbox" | "list" if items >= 15 => WIDE,
-        "lightbox" => 868.0,
+        "lightbox" => WIDE,
         "letter" => 868.0,
         "timeline" => 608.0,
         "week" if items > 3 => 1056.0,
