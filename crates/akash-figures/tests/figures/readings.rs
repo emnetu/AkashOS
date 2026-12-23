@@ -16,6 +16,12 @@ fn change(metric: &Metric, window: Window) -> String {
     }
 }
 
+/// How much was compared, when that is not all of the window.
+fn over(metric: &Metric, window: Window) -> Option<String> {
+    let change = read(metric, window).change.unwrap();
+    change.over.map(|over| over.to_string())
+}
+
 fn usd() -> Unit {
     Unit::Currency { code: "USD".into() }
 }
@@ -45,6 +51,26 @@ fn the_sample_world_reads_as_its_story_says() {
     let readers = read(&sample("Newsletter readers"), last(30));
     assert_eq!(readers.text.to_string(), "3,503");
     assert_eq!(readers.change.unwrap().to_string(), "up 30%");
+}
+
+#[test]
+fn a_change_says_when_it_covers_less_than_the_total_beside_it() {
+    // 211 this week and 205 the week before, but today is not over.
+    let preorders = sample("Moth preorders");
+    let week = read(&preorders, last(7));
+    let fair = week.change.unwrap();
+    assert_eq!((week.value, fair.now, fair.before), (211.0, 166.0, 178.0));
+    assert_eq!(fair.to_string(), "down 7%");
+    assert_eq!(fair.over.unwrap().to_string(), "6 days");
+    assert_eq!(over(&preorders, last(7).ending(7)), None);
+
+    // A level is held against the one a window ago, with nothing left out.
+    let readers = sample("Newsletter readers");
+    assert_eq!(over(&readers, last(30)), None);
+    assert_eq!(read(&readers, last(30)).change.unwrap().days, 30);
+
+    // The month that is going on is left out of these three.
+    assert_eq!(over(&monthly(), last(90)).unwrap(), "61 days");
 }
 
 #[test]
@@ -90,9 +116,10 @@ fn a_missing_day_is_left_out_of_both_sides_of_a_comparison() {
     let mut values = [10.0; 14];
     values[2] = NAN;
     values[9] = 1000.0;
-    let reading = read(&daily(Unit::Count, Rollup::Mean, values), last(7));
-    let fair = reading.change.unwrap();
+    let metric = daily(Unit::Count, Rollup::Mean, values);
+    let fair = read(&metric, last(7)).change.unwrap();
     assert_eq!((fair.now, fair.before, fair.days), (10.0, 10.0, 5));
+    assert_eq!(over(&metric, last(7)).unwrap(), "5 days");
 
     values[3] = NAN;
     let gappy = daily(Unit::Count, Rollup::Mean, values);

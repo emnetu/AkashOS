@@ -172,6 +172,11 @@ impl View<'_> {
         self.first.max(self.series.cells[0].slot)
     }
 
+    /// How many intervals the window covers so far.
+    pub fn asked(&self) -> usize {
+        (self.last - self.first + 1) as usize
+    }
+
     /// Each value, and whether it is a total that can still grow.
     pub fn values(&self) -> impl Iterator<Item = (f64, bool)> {
         let cells = self.cells.iter();
