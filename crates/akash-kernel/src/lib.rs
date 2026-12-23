@@ -8,10 +8,14 @@
 mod linux;
 mod memory;
 mod project;
+#[cfg(target_os = "linux")]
+mod pty;
 
 pub use linux::{LinuxKernel, PrivateScratch};
 pub use memory::MemoryKernel;
-pub use project::{Entry, Project};
+#[cfg(all(target_os = "linux", feature = "pty-worker"))]
+pub use project::seed_workspace;
+pub use project::{Entry, Project, Terminal};
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 
@@ -25,7 +29,7 @@ pub enum KernelError {
     ScratchUnavailable,
     #[error("AKASH_SCRATCH must be a private, user-owned directory on tmpfs")]
     UnsafeScratch,
-    #[error("AKASH_PROJECT needs a dedicated local directory and a loopback listener")]
+    #[error("Each project needs a dedicated local directory and a loopback listener")]
     UnsafeProject,
     #[error("invalid volume name: {0}")]
     VolumeName(String),
@@ -90,8 +94,8 @@ pub trait Kernel: Send + Sync + 'static {
     }
     /// Only the person starting AkashOS can grant a project. Never a path
     /// supplied by the surface, an item or an agent.
-    fn project(&self) -> Option<Arc<dyn Project>> {
-        None
+    fn projects(&self) -> &[Arc<dyn Project>] {
+        &[]
     }
     /// The socket the surface connects to.
     fn surface_listener(&self) -> Result<TcpListener>;

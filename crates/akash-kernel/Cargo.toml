@@ -5,17 +5,29 @@ version.workspace = true
 edition.workspace = true
 repository.workspace = true
 
+[features]
+# A separate Linux image. Never linked into akashd.
+pty-worker = ["nix/signal"]
+
+[[bin]]
+name = "akash-pty"
+required-features = ["pty-worker"]
+
 [dependencies]
+async-trait = "0.1"
 cap-fs-ext = "4"
 cap-std = "4"
 cap-tempfile = "4"
 getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tempfile = "3"
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "0.32", default-features = false, features = ["fs", "user"] }
-rustix = { version = "1", features = ["fs"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "user", "process"] }
+rustix = { version = "1", features = ["fs", "net", "process", "pty", "termios"] }
+tokio = { workspace = true, features = ["io-util"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 junction = "2"

@@ -16,7 +16,19 @@ pub struct Entry {
     pub directory: bool,
 }
 
+/// The master side of a terminal. Dropping it ends the workspace lease.
+#[async_trait::async_trait]
+pub trait Terminal: Send + Sync + 'static {
+    async fn read(&self, buffer: &mut [u8]) -> io::Result<usize>;
+    async fn write(&self, bytes: &[u8]) -> io::Result<()>;
+    fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
+}
+
+#[async_trait::async_trait]
 pub trait Project: Send + Sync + 'static {
+    fn name(&self) -> &str;
+    /// No host shell fallback. A project without an isolated worker is code-only.
+    async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>>;
     /// Keep writable project files separate from trusted application files.
     fn require_separate(&self, private: &Path) -> Result<()>;
     fn list(&self, directory: &str) -> io::Result<Vec<Entry>>;
@@ -30,6 +42,8 @@ pub trait Project: Send + Sync + 'static {
 
 pub(crate) struct ProjectDir {
     path: PathBuf,
+    name: String,
+    bridge: Option<PathBuf>,
     root: Dir,
     writing: Mutex<()>,
 }
@@ -38,7 +52,7 @@ const MAX_ENTRIES: usize = 4096;
 const DENIED: ErrorKind = ErrorKind::PermissionDenied;
 
 impl ProjectDir {
-    pub(crate) fn open(path: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path, bridge: Option<PathBuf>) -> Result<Self> {
         if !path.is_absolute() || !path.symlink_metadata()?.is_dir() {
             return Err(KernelError::UnsafeProject);
         }
@@ -61,9 +75,29 @@ impl ProjectDir {
         ) {
             return Err(KernelError::UnsafeProject);
         }
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or(KernelError::UnsafeProject)?
+            .to_owned();
+        #[cfg(target_os = "linux")]
+        let bridge = bridge
+            .map(|dir| crate::pty::check_bridge(&dir))
+            .transpose()?;
+        #[cfg(not(target_os = "linux"))]
+        if bridge.is_some() {
+            return Err(KernelError::UnsafeProject);
+        }
         let root = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
+        if let Some(dir) = &bridge
+            && overlaps(&path, dir)
+        {
+            return Err(KernelError::UnsafeProject);
+        }
         Ok(Self {
             path,
+            name,
+            bridge,
             root,
             writing: Mutex::new(()),
         })
@@ -90,10 +124,75 @@ impl ProjectDir {
     }
 }
 
+fn overlaps(first: &Path, second: &Path) -> bool {
+    first.starts_with(second) || second.starts_with(first)
+}
+
+/// A terminal gets a disposable copy, not a bind mount of a checkout which
+/// might contain credentials, hooks, sockets or aliases to other files.
+#[cfg(all(target_os = "linux", feature = "pty-worker"))]
+pub fn seed_workspace(files: &[String]) -> Result<()> {
+    use nix::sys::statvfs::{FsFlags, statvfs};
+
+    let path = Path::new("/project");
+    let source = ProjectDir::open(path, None)?;
+    let flags = statvfs(path).map_err(io::Error::from)?.flags();
+    let work = crate::linux::verify_scratch(Path::new("/jail/work"))?;
+    crate::linux::verify_scratch(Path::new("/jail/tmp"))?;
+    let target = Dir::open_ambient_dir(work, cap_std::ambient_authority())?;
+    if !flags.contains(FsFlags::ST_RDONLY) || target.entries()?.next().is_some() {
+        return Err(KernelError::UnsafeProject);
+    }
+    copy_selection(&source, &target, files)
+}
+
+#[cfg(any(test, all(target_os = "linux", feature = "pty-worker")))]
+fn copy_selection(source: &dyn Project, target: &Dir, files: &[String]) -> Result<()> {
+    let mut remaining = 16 * 1024 * 1024;
+    if files.len() > 1024 {
+        return Err(KernelError::UnsafeProject);
+    }
+    for path in files {
+        let data = source.read(path, remaining.min(256 * 1024))?;
+        if data.contains(&0) || std::str::from_utf8(&data).is_err() {
+            return Err(KernelError::UnsafeProject);
+        }
+        remaining -= data.len();
+        let (parent, _) = split(path);
+        if !parent.is_empty() {
+            target.create_dir_all(parent)?;
+        }
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        target.open_with(path, &options)?.write_all(&data)?;
+    }
+    Ok(())
+}
+
+#[async_trait::async_trait]
 impl Project for ProjectDir {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>> {
+        #[cfg(target_os = "linux")]
+        if let Some(dir) = &self.bridge {
+            let root = self.root.dir_metadata()?;
+            return crate::pty::connect(dir, root.dev(), root.ino(), cols, rows).await;
+        }
+        let _ = (cols, rows);
+        Err(ErrorKind::Unsupported.into())
+    }
+
     fn require_separate(&self, private: &Path) -> Result<()> {
         let private = private.canonicalize()?;
-        if self.path.starts_with(&private) || private.starts_with(&self.path) {
+        if overlaps(&self.path, &private)
+            || self
+                .bridge
+                .as_ref()
+                .is_some_and(|dir| overlaps(dir, &private))
+        {
             return Err(KernelError::UnsafeProject);
         }
         Ok(())
@@ -327,4 +426,30 @@ fn descend(dir: &Dir, path: &str) -> io::Result<Dir> {
         }
     }
     Ok(current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_starts_with_only_the_selected_plain_files() {
+        let src = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let project = ProjectDir::open(src.path(), None).unwrap();
+        let work = Dir::open_ambient_dir(dest.path(), cap_std::ambient_authority()).unwrap();
+        project.root.create_dir("src").unwrap();
+        project.root.write("src/main.rs", "first").unwrap();
+        project.root.write("src/other.rs", "second").unwrap();
+        project.root.write(".env", "").unwrap();
+        project.root.write("binary", [0xff]).unwrap();
+        copy_selection(&project, &work, &["src/main.rs".into()]).unwrap();
+        assert_eq!(work.read("src/main.rs").unwrap(), b"first");
+        assert!(!work.exists("src/other.rs"));
+        for refused in [".env", "../file", "binary", "src/main.rs"] {
+            assert!(copy_selection(&project, &work, &[refused.into()]).is_err());
+        }
+        work.write("src/main.rs", "scratch").unwrap();
+        assert_eq!(project.root.read("src/main.rs").unwrap(), b"first");
+    }
 }

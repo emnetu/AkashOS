@@ -11,8 +11,8 @@ fn project(root: &Path) -> Arc<dyn Project> {
     kernel(root, "127.0.0.1:0")
         .with_project(root.join("work"))
         .unwrap()
-        .project()
-        .unwrap()
+        .projects()[0]
+        .clone()
 }
 
 #[test]
@@ -20,7 +20,7 @@ fn the_grant_is_explicit_local_and_separate_from_private_state() {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = tmp.path();
     let start = || kernel(root, "[::1]:7777");
-    assert!(start().project().is_none());
+    assert!(start().projects().is_empty());
     fs::create_dir(root.join("keys").join("child")).unwrap();
     for bad in [
         root.to_owned(),
@@ -32,6 +32,14 @@ fn the_grant_is_explicit_local_and_separate_from_private_state() {
     }
     let grant = project(root);
     assert!(grant.require_separate(&root.join("work")).is_err());
+    fs::create_dir(root.join("other")).unwrap();
+    let grants = start()
+        .with_project(root.join("work"))
+        .unwrap()
+        .with_project(root.join("other"))
+        .unwrap();
+    assert_eq!(grants.projects().len(), 2);
+    assert!(grants.with_project(root.join("other")).is_err());
     assert!(
         kernel(root, "0.0.0.0:7777")
             .with_project(root.join("work"))

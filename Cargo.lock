@@ -116,6 +116,7 @@ dependencies = [
 name = "akash-kernel"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "cap-fs-ext",
  "cap-std",
  "cap-tempfile",
@@ -123,8 +124,11 @@ dependencies = [
  "junction",
  "nix",
  "rustix",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
