@@ -34,7 +34,12 @@ pub fn Code(work: Work) -> impl IntoView {
         }
     });
     view! {
-        <div node_ref=node class="w-work" data-empty=move || is_empty.get().then_some("")>
+        <div
+            node_ref=node
+            class="w-work"
+            data-empty=move || is_empty.get().then_some("")
+            on:keydown=move |event| work.area.needed.leads(work, &event)
+        >
             <Show when=move || is_empty.get()>
                 <Brief work room=CHANGES part=FIRST />
             </Show>

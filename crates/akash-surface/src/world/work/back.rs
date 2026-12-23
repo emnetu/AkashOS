@@ -83,13 +83,17 @@ pub fn Returned(work: Work, file: File) -> impl IntoView {
         };
         Some(view! { " You stopped on " {named} {rest} })
     };
+    let has_stopped = move || file.draft.marked.with(Option::is_some);
+    // The list beside the code says since when they were away.
+    let is_said = move || work.area.needed.had.get();
     move || {
-        let is_back = away.with(Option::is_some);
+        let is_back = away.with(Option::is_some) && (has_stopped() || !is_said());
+        let away = move || (!is_said()).then(|| away.get());
         is_back.then(|| view! { <p class="w-work-returned">{away} {stopped}</p> })
     }
 }
 
-fn clock(world: World) -> Clock {
+pub fn clock(world: World) -> Clock {
     // The one of the window goes on every half a minute, and stands still while the computer
     // sleeps.
     world.shell.now_ms.track();
@@ -100,7 +104,7 @@ fn clock(world: World) -> Clock {
 }
 
 /// "You were away from 18:48 to 22:28."
-fn away(gone: Break, clock: &Clock) -> String {
+pub fn away(gone: Break, clock: &Clock) -> String {
     let left = gone.left_ms;
     let Some(came) = gone.came_ms else {
         return format!("You've been away since {}.", since(left, clock));
@@ -126,24 +130,29 @@ fn stopped(found: &Found, left_ms: i64, clock: &Clock) -> String {
 }
 
 /// Why the list is in this order. It is the one of `F8`.
-fn order(needs: &[Need]) -> Option<&'static str> {
-    if needs.len() < 2 {
-        None
-    } else if needs.iter().any(|need| need.by_ms.is_some()) {
-        Some("Deadlines come first, then what most agents wait for, then the oldest.")
-    } else if needs.iter().any(|need| !need.holds_up.is_empty()) {
-        Some("What most agents wait for comes first, then the oldest.")
-    } else {
-        Some("The oldest first.")
-    }
+pub fn order<'a>(mut needs: impl Iterator<Item = &'a Need> + Clone) -> Option<&'static str> {
+    let has_deadline = needs.clone().any(|need| need.by_ms.is_some());
+    let first = needs.next()?.holds_up.len();
+    let second = needs.next()?.holds_up.len();
+    let has_more = first != second || needs.any(|need| need.holds_up.len() != first);
+    Some(match (has_deadline, has_more) {
+        (true, true) => "Deadlines come first, then what most agents wait for, then the oldest.",
+        (true, false) => "Deadlines come first, then the oldest.",
+        (false, true) => "What most agents wait for comes first, then the oldest.",
+        (false, false) => "The oldest first.",
+    })
 }
 
-/// "Waiting since 07:48. Until 09:20."
-fn waits(need: &Need, clock: &Clock) -> String {
+/// "Waiting since 07:48. Until 09:20." or "3 agents wait for this, the first since 07:48."
+pub fn waits(need: &Need, clock: &Clock) -> String {
     let since = since(need.since_ms, clock);
+    let waits = match need.holds_up.len() {
+        0 | 1 => format!("Waiting since {since}."),
+        many => format!("{many} agents wait for this, the first since {since}."),
+    };
     match need.by_ms {
-        Some(by) => format!("Waiting since {since}. Until {}.", clock.listed(by)),
-        None => format!("Waiting since {since}."),
+        Some(by) => format!("{waits} Until {}.", clock.listed(by)),
+        None => waits,
     }
 }
 
@@ -309,6 +318,7 @@ mod tests {
             },
             offers: Vec::new(),
         };
+        let order = |needs: &[Need]| super::order(needs.iter());
         let (question, result) = (need(1, None), need(0, None));
         let urgent = need(0, Some(at(9, 20)));
         assert_eq!(order(std::slice::from_ref(&question)), None);
@@ -321,12 +331,28 @@ mod tests {
             Some("What most agents wait for comes first, then the oldest.")
         );
         assert_eq!(
+            order(&[question.clone(), question.clone()]),
+            Some("The oldest first.")
+        );
+        assert_eq!(
+            order(&[question.clone(), question.clone(), need(0, None)]),
+            Some("What most agents wait for comes first, then the oldest.")
+        );
+        assert_eq!(
             order(&[urgent.clone(), question.clone()]),
             Some("Deadlines come first, then what most agents wait for, then the oldest.")
+        );
+        assert_eq!(
+            order(&[urgent.clone(), need(0, None)]),
+            Some("Deadlines come first, then the oldest.")
         );
 
         let clock = clock(at(9, 2));
         assert_eq!(waits(&question, &clock), "Waiting since 07:48.");
         assert_eq!(waits(&urgent, &clock), "Waiting since 07:48. Until 09:20.");
+        assert_eq!(
+            waits(&need(3, None), &clock),
+            "3 agents wait for this, the first since 07:48."
+        );
     }
 }

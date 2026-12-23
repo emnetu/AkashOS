@@ -5,6 +5,7 @@ use leptos::{either::Either, prelude::*};
 use web_sys::MouseEvent;
 
 use super::{
+    super::keys::Keys,
     draft::Standing,
     state::{File, State, Work},
 };
@@ -51,7 +52,10 @@ pub fn Head(work: Work, file: File, current: Memo<bool>) -> impl IntoView {
                         on:mousedown=stay
                         on:click=move |_| work.area.world.escape()
                     >
-                        "Back " <kbd>"Esc"</kbd>
+                        "Back "
+                        <Show when=move || !work.area.needed.is_next(work)>
+                            <Keys of="Esc" />
+                        </Show>
                     </button>
                 </Show>
                 <button

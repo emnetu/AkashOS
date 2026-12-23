@@ -18,6 +18,7 @@ mod last;
 mod lines;
 mod merge;
 mod moving;
+mod needed;
 mod page;
 mod patch;
 mod query;
@@ -55,6 +56,8 @@ use unsaved::Unsaved;
 pub enum Body {
     /// The files of the project with this key.
     Code(Key),
+    /// What needs someone who comes back to the code of that project.
+    Needed(Key),
     Page(page::Page),
 }
 
@@ -65,7 +68,7 @@ const SIZE: Size = Size { w: 700.0, h: 440.0 };
 impl Body {
     pub fn size(&self) -> Size {
         match self {
-            Self::Code(_) => SIZE,
+            Self::Code(_) | Self::Needed(_) => SIZE,
             Self::Page(_) => page::SIZE,
         }
     }
@@ -75,6 +78,13 @@ impl Body {
             Self::Code(place) => {
                 let work = world.place(place).map(|place| Area::of(world).work(place));
                 work.map(|work| view! { <code::Code work /> }).into_any()
+            }
+            Self::Needed(place) => {
+                let area = Area::of(world);
+                let place = world.place(place);
+                place
+                    .map(|place| view! { <needed::List area place thing /> })
+                    .into_any()
             }
             Self::Page(page) => page::draw(page, thing),
         }
@@ -99,6 +109,12 @@ pub fn things_in(_world: World, place: Place) -> Vec<New> {
 /// isn't among it.
 pub fn unsaved(world: World) -> Vec<Unsaved> {
     Area::of(world).unsaved()
+}
+
+/// Since when someone is away, or was the last time, for whoever says what happened
+/// meanwhile. It holds after a restart too.
+pub fn away(world: World) -> Option<away::Break> {
+    Area::of(world).away.gone.get()
 }
 
 /// The lines someone has selected in the code of this place, saved or not, for an agent that

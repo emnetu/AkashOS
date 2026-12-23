@@ -21,6 +21,7 @@ use super::{
     draft::{Draft, Standing},
     find::{FILE, Find},
     kept::{Kept, Mark},
+    needed::Needed,
     page::Page,
     service,
     spot::{Refusal, quantity},
@@ -53,6 +54,7 @@ pub struct Area {
     pub keeping: StoredValue<bool>,
     pub turns: Turns,
     pub away: Away,
+    pub needed: Needed,
 }
 
 /// The files of one project.
@@ -159,11 +161,13 @@ impl Area {
             keeping: StoredValue::new(false),
             turns: Turns::new(),
             away: Away::new(),
+            needed: Needed::new(),
         };
         area.find.follow(area);
         area.keep_all();
         area.away.begin(area);
         back::meet(area);
+        area.needed.begin(area);
         area
     }
 
