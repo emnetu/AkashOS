@@ -39,6 +39,7 @@ pub struct Part {
 impl Part {
     fn of(does: &'static str, list: &RestoreList) -> Option<Self> {
         let named = |path: &String, files: u64| match files {
+            0 => format!("{path} (empty)"),
             1 => path.clone(),
             files => format!("{path} ({} files)", counted(files)),
         };
