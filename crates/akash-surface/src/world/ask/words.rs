@@ -41,6 +41,11 @@ impl Words {
         Self::new(rest.unwrap_or(&text))
     }
 
+    /// Whether these are the words of this name, however they are written.
+    pub fn are(&self, name: &str) -> bool {
+        !self.is_empty() && self.parts == parts(name)
+    }
+
     /// Whether the name begins with exactly what was typed.
     pub fn begin(&self, name: &str) -> bool {
         name.to_lowercase().starts_with(&self.text.to_lowercase())
