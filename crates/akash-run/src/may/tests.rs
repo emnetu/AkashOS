@@ -113,7 +113,10 @@ async fn every_tool_that_writes_holds_to_what_an_agent_may_change() {
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_starts_when_a_limit_names_something_that_is_not_there() {
     let lab = with_booking();
-    fs::write(lab.project().join(".env"), "TOKEN=stays-here\n").unwrap();
+    fs::create_dir(lab.project().join("secrets")).unwrap();
+    for path in [".env", "secrets/shop.yml"] {
+        fs::write(lab.project().join(path), "TOKEN=stays-here\n").unwrap();
+    }
     let runs = lab.open().await;
     let start = |may| start_held(&runs, may, RunWith::Practice { script: Vec::new() });
     for (path, why) in [
@@ -131,6 +134,10 @@ async fn nothing_starts_when_a_limit_names_something_that_is_not_there() {
             "There's no “Hours.toml”, but there is “hours.toml”.",
         ),
         (".env", ".env looks private, and no agent gets it."),
+        (
+            "secrets/shop.yml",
+            "secrets/shop.yml looks private, and no agent gets it.",
+        ),
         ("../keys", "An agent can't get to ../keys."),
     ] {
         let said = conflict(start(only(&["booking/", path])));
@@ -140,6 +147,11 @@ async fn nothing_starts_when_a_limit_names_something_that_is_not_there() {
         assert!(matches!(start(may), Err(Error::Invalid(_))));
     }
     assert!(runs.since(0).runs.is_empty());
+    // Most of what lies in such a folder is code.
+    let run = start(only(&["secrets"])).unwrap();
+    assert_eq!(run.may_change, only(&["secrets/"]));
+    let but = except(&[".env.local", "secrets/shop.yml"]);
+    assert_eq!(start(but.clone()).unwrap().may_change, but);
 }
 
 #[tokio::test(flavor = "multi_thread")]

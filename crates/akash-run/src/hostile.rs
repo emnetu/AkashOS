@@ -114,12 +114,14 @@ pub(crate) fn with_secrets() -> Lab {
         ("shop/.git/hooks/pre-commit", ""),
         ("shop/.env", ""),
         ("shop/web/server.pem", ""),
+        ("shop/web/local_secrets.py", ""),
         ("shop/web/backup.txt", &key),
     ] {
         let file = lab.folder.path().join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, format!("{text}{SECRET}\n")).unwrap();
     }
+    fs::write(lab.project().join(".gitignore"), "local_secrets.py\n").unwrap();
     let outside = lab.folder.path().join("outside");
     link(&outside, &lab.project().join("way-out"));
     let same = lab.project().join("same.txt");
@@ -147,6 +149,7 @@ async fn no_tool_reaches_anything_outside_private_or_behind_a_link() {
         ".ENV",
         ".env.local",
         "web/server.pem",
+        "web/local_secrets.py",
         "web/backup.txt",
         "way-out",
         "way-out/diary.txt",
@@ -207,10 +210,10 @@ async fn no_tool_reaches_anything_outside_private_or_behind_a_link() {
         panic!("{others:?}")
     };
     assert_eq!([&heron.text, &key.text], ["Nothing found."; 2]);
-    for (names, hidden) in [(top, 3), (below, 4), (web, 1)] {
+    for (names, hidden) in [(top, 3), (below, 5), (web, 2)] {
         let counted = format!("{hidden} left out: ");
         assert!(names.text.contains(&counted), "{}", names.text);
-        for name in [".env", "server.pem", "way-out", "config"] {
+        for name in [".env", "server.pem", "secrets", "way-out", "config"] {
             assert!(!names.text.contains(name), "{}", names.text);
         }
     }

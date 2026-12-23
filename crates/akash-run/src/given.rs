@@ -51,7 +51,7 @@ pub(crate) fn about(copy: &Copy, mut about: RunAbout) -> Result<(RunAbout, bool)
     Ok((about, same))
 }
 
-fn private(path: &str) -> String {
+pub(crate) fn private(path: &str) -> String {
     format!("{path} looks private, and no agent gets it.")
 }
 

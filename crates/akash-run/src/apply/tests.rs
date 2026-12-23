@@ -75,6 +75,39 @@ fn checkpoints(lab: &Lab, runs: &Runs) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_works_on_code_about_secrets_but_not_on_what_git_leaves_out() {
+    let lab = Lab::new();
+    let files = ["api_key.rs", "auth/token.ts", "secrets/manager.go"];
+    for file in files {
+        let file = lab.project().join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "wrong\n").unwrap();
+    }
+    fs::write(lab.project().join(".gitignore"), "local_secrets.py\n").unwrap();
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let change = |file: &&str| [read(file), edit(file, "wrong", "right")];
+    let mut script: Vec<_> = files.iter().flat_map(change).collect();
+    // It can make one, because then it knows what is in it.
+    script.push(write("auth/local_secrets.py", "demo\n"));
+    let run = finished(&runs, script).await;
+    let accept = accept(&runs, &run, &[0, 1, 2, 3], &[]);
+    let applied = outcomes(runs.apply(&accept).unwrap());
+    assert!(applied.iter().all(|(_, is)| *is == FileOutcome::Applied));
+    for file in files {
+        assert_eq!(all(&lab)[file], "right\n");
+    }
+
+    // In the project it may have something else in it by now.
+    let undone = outcomes(runs.undo(&run.run_id).unwrap());
+    let why = "It looks private now, so AkashOS leaves it alone.".into();
+    assert_eq!(undone[1].1, FileOutcome::Blocked { why });
+    let mut expected = before;
+    expected.insert("auth/local_secrets.py".into(), "demo\n".into());
+    assert_eq!(all(&lab), expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_the_person_chose_goes_in_and_comes_out_again() {
     let lab = Lab::new();
     fs::write(lab.project().join("old.md"), "Old.\n").unwrap();

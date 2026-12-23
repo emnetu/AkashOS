@@ -84,6 +84,12 @@ pub(super) fn compare(
             if matches!(kind, Comparison::Staged) {
                 after.files = index;
             } else {
+                if let Some(path) = path
+                    && !allow_private
+                    && project.is_private(path)
+                {
+                    return Err(Error::Private);
+                }
                 after.worktree(project, &before, index, &skipped, path)?;
             }
             before
@@ -164,16 +170,11 @@ impl Snapshot {
         requested: Option<&str>,
     ) -> Result<()> {
         let limit = (*remaining).min(8 << 20);
-        let read = if private_project_path(path) {
-            if requested != Some(path) {
-                self.problems.insert(path.into(), DiffIssue::Private);
-                return Ok(());
-            }
-            reader.read_private(path, limit)
-        } else {
-            reader.read_tracked(path, limit)
-        };
-        let (bytes, executable) = match read {
+        if requested != Some(path) && reader.is_private(path) {
+            self.problems.insert(path.into(), DiffIssue::Private);
+            return Ok(());
+        }
+        let (bytes, executable) = match reader.read_private(path, limit) {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
             Err(e) => {
