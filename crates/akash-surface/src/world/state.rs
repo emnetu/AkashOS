@@ -99,6 +99,8 @@ pub struct Place {
     /// The things that share what is seen at once, in the order of their columns. What came
     /// while somebody was working here waits below everything.
     sharing: StoredValue<Vec<Key>>,
+    /// One column can borrow the whole table without changing the order above.
+    wide: RwSignal<Option<Key>>,
     /// When it was last drawn, came into sight, or had someone come to it, until they do
     /// something there.
     came: StoredValue<f64>,
@@ -390,6 +392,7 @@ impl World {
             takes: RwSignal::new(Takes::GUESS),
             table: RwSignal::new(self.room.get_untracked().table(Takes::GUESS, 0)),
             sharing: StoredValue::new(Vec::new()),
+            wide: RwSignal::new(None),
             came: StoredValue::new(f64::NEG_INFINITY),
             laid: StoredValue::new(f64::NEG_INFINITY),
             in_sight: RwSignal::new(false),
@@ -677,22 +680,53 @@ impl World {
         }
     }
 
+    pub fn is_wide(&self, thing: Thing) -> bool {
+        thing
+            .place
+            .and_then(|key| self.place(key))
+            .is_some_and(|place| place.wide.get() == Some(thing.key))
+    }
+
+    /// Give a column the width of its project, or restore the shared columns.
+    pub fn set_wide(&self, thing: Thing, wide: bool) {
+        let Some(place) = thing.place.and_then(|key| self.place(key)) else {
+            return;
+        };
+        let column = wide.then_some(thing.key);
+        if thing.loose || place.wide.get_untracked() == column {
+            return;
+        }
+        place.wide.set(column);
+        self.lay(place, Some(thing));
+        // The view can stay still while the other columns become small sheets or return.
+        place.things.notify();
+    }
+
     fn fill_table(&self, place: Place) {
+        let table = place.table.get_untracked();
+        let wide = place.wide.get_untracked();
         let sharing = place.sharing.get_value();
         let turn = |thing: &Thing| sharing.iter().position(|key| *key == thing.key);
         let mut things = place.things.get_untracked();
-        things.sort_by_key(|thing| turn(thing).unwrap_or(sharing.len()));
-        let share = things.iter().filter(|thing| turn(thing).is_some()).count();
-        let sizes: Vec<Size> = things
+        things.sort_by_key(|thing| {
+            (
+                Some(thing.key) != wide,
+                turn(thing).unwrap_or(sharing.len()),
+            )
+        });
+        let mut sizes: Vec<Size> = things
             .iter()
             .map(|thing| thing.body.with_value(Body::size))
             .collect();
+        let share = if things.first().is_some_and(|thing| Some(thing.key) == wide) {
+            sizes[0].w = table.width;
+            1
+        } else {
+            things.iter().filter(|thing| turn(thing).is_some()).count()
+        };
         let open = self.aside(place).first().copied();
         let open = open.map(|thing| self.size_beside(place, thing));
-        let slots = place
-            .table
-            .get_untracked()
-            .arrange_with(&sizes, share, open);
+        let slots = table.arrange_with(&sizes, share, open);
         for (thing, slot) in things.into_iter().zip(slots) {
             if thing.slot.get_untracked() != slot {
                 thing.slot.set(slot);
@@ -869,6 +903,9 @@ impl World {
 
     /// Moves the view only if it doesn't show all of a thing yet, as large as it is read.
     pub fn look_into(&self, thing: Thing) {
+        if !thing.loose && !untrack(|| self.is_wide(thing)) {
+            self.set_wide(thing, false);
+        }
         let (goal, scale) = (self.goal(), thing.slot.get_untracked().scale);
         let eye = goal.eye(self.sky());
         if goal.zoom * scale < 0.999 || !eye.holds(&self.rect(thing)) {
@@ -933,6 +970,10 @@ impl World {
         let thing = self.at.get_untracked().thing;
         match thing.and_then(|key| self.thing(key)) {
             Some(thing) if thing.loose && !thing.kept.get_untracked() => self.close(thing),
+            Some(thing) if untrack(|| self.is_wide(thing)) => {
+                self.set_wide(thing, false);
+                self.look_into(thing);
+            }
             // Someone went into this on their way through what needs them, so they first
             // come out of it again.
             Some(_) if self.trail.is(Why::Needs) => self.leave(),
@@ -1429,6 +1470,9 @@ impl World {
             self.loose
                 .update(|loose| loose.retain(|open| *open != thing));
         } else if let Some(place) = place {
+            if place.wide.get_untracked() == Some(thing.key) {
+                place.wide.set(None);
+            }
             place
                 .things
                 .update(|things| things.retain(|open| *open != thing));
