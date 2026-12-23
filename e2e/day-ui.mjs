@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
+import { enterWindow, origin } from "./contract.mjs";
 import { NotBuilt } from "./day-project.mjs";
+
+export async function enterNext(page) {
+  // The ticket and #next both use the fragment. The hash change starts its own reload.
+  const [boot] = await Promise.all([
+    page.waitForResponse(r => r.url().startsWith(`${origin}/api/boot`)),
+    enterWindow(page),
+  ]);
+  assert(boot.ok(), `Window boot returned HTTP ${boot.status()}`);
+  await page.goto(`${origin}/#next`);
+}
 
 export function named(root, roles, name) {
   return roles.map(role => root.getByRole(role, { name })).reduce((a, b) => a.or(b)).filter({ visible: true });
@@ -7,6 +18,16 @@ export function named(root, roles, name) {
 
 export function action(root, name) {
   return named(root, ["button", "link", "option", "menuitem"], name);
+}
+
+// A control in the zoomed world can have a layout box far outside the camera.
+export function onScreen(locator) {
+  return locator.evaluateAll(elements => {
+    if (elements.length !== 1) return false;
+    const el = elements[0];
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
 }
 
 export async function show(locator, description, timeout = 5_000) {

@@ -4,7 +4,7 @@ import test from "node:test";
 import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
 import { servicePractice } from "../day-practice.mjs";
 import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
-import { serviceExplanation, serviceHistory } from "../day-system.mjs";
+import { serviceExplanation, serviceHistory, terminalRefusal } from "../day-system.mjs";
 import { checkStep, dayHtml } from "../day.mjs";
 import { checkDiff, edits, serviceConflict } from "../day-work.mjs";
 import { use } from "../day-ui.mjs";
@@ -111,6 +111,23 @@ test("no hidden save shortcut substitutes for a missing control", async () => {
   await assert.rejects(use(page, { isVisible: () => false }, "Save", { key: "Control+s", hint: /Ctrl S/ }),
     /No visible Save/);
   assert.equal(pressed, undefined);
+});
+
+test("Windows requires the specific worker refusal and no terminal session", async t => {
+  let message = "The isolated terminal is unavailable for this project.";
+  const terminals = [];
+  await service(t, (path, body) => {
+    if (path === "/api/boot") return Response.json({ live: { terminals } });
+    assert.equal(path, "/api/live/terminal/open");
+    assert.deepEqual(Object.keys(body).sort(), ["project_id", "size"]);
+    return Response.json({ message }, { status: 503 });
+  }, async () => {
+    await terminalRefusal(boot);
+    terminals.push({});
+    await assert.rejects(terminalRefusal(boot), /started despite/);
+    message = "The workspace is busy. Try again in a moment.";
+    await assert.rejects(terminalRefusal(boot), /did not explain/);
+  });
 });
 
 const repo = { original: "use crate::Clock;\n/// One column.\npub struct Day;\n" };
