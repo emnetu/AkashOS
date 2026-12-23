@@ -100,11 +100,7 @@ impl Agent {
             },
             _ => {
                 let read = Answer::glance(&world, query, day, recent.as_ref(), request.seq);
-                let offers = if offers.is_empty() {
-                    read.offers
-                } else {
-                    offers
-                };
+                let offers = [offers, read.offers].concat();
                 Glance { offers, ..read }
             }
         };
