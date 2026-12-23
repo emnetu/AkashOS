@@ -21,6 +21,13 @@
   flex: none;
 }
 
+/* Split the hidden shortcut's space across the label so focus never moves the button. */
+:is(.w-agents-project-line, .w-agents-follow) button:not([aria-keyshortcuts]):has(> kbd:not(.w-agents-enter)) {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 0.5fr) auto minmax(0, 0.5fr);
+  column-gap: var(--w-1);
+}
+
 .w-agents-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
