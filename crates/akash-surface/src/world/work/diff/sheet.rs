@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use akash_proto::{DiffHunk, DiffKind, FileDiff, OpenFile, ProjectFile};
+use akash_proto::{DiffHunk, DiffKind, DiffLineKind, FileDiff, OpenFile, ProjectFile};
 use leptos::{html, prelude::*, task::spawn_local};
 
 use super::{
@@ -26,7 +26,7 @@ struct Draft {
 }
 
 // Each action gets its own line, so a long line of code can't push it off screen.
-// Find the starts in one pass, even after a gap has been filled in.
+// Follow the first change, not its leading context, even after a gap is filled in.
 fn buttons(rows: &[Row], hunks: &[DiffHunk]) -> Vec<usize> {
     let mut numbered = rows.iter().enumerate().filter_map(|(at, row)| match row {
         Row::Line { line, .. } => Some((at, line.old_line, line.new_line)),
@@ -36,7 +36,10 @@ fn buttons(rows: &[Row], hunks: &[DiffHunk]) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter_map(|(i, hunk)| {
-            let first = hunk.lines.first()?;
+            let first = hunk
+                .lines
+                .iter()
+                .find(|line| line.kind != DiffLineKind::Context)?;
             let (at, ..) =
                 numbered.find(|&(_, old, new)| old == first.old_line && new == first.new_line)?;
             Some(at + i)
@@ -151,7 +154,8 @@ fn lines(
         {move || sheet.trouble.get().map(|why| view! { <p class="notice" role="alert">{why}</p> })}
         <div class="source w-work-lines" node_ref=node tabindex="0" data-field="changes"
             aria-label="Changed lines" aria-busy=move || sheet.busy.get().to_string()
-            style="tab-size:4;overflow-anchor:none" on:scroll=scroll>
+            style="tab-size:4;overflow-anchor:none;--focus-offset:calc(-1 * var(--focus-width))"
+            on:scroll=scroll>
             <div style="min-width:100%;width:max-content"
                 style:height=move || format!("{}lh", count())
                 style:padding-top=move || format!("{}lh", first.get())>
@@ -321,17 +325,28 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_has_one_action_per_change_even_after_expanding_context() {
-        let before = "old\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\ngone\n";
-        let after = "new\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
+    fn draft_actions_stand_just_above_their_changes_even_after_expanding_context() {
+        let before = "pier\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\ngone\n";
+        let after = "pier\nnew\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
         let hunks = akash_diff::diff_file(before, after).unwrap();
         let mut lines = rows(hunks.clone());
-        assert_eq!(buttons(&lines, &hunks), [0, 7]);
+        let check = |lines: &[Row]| {
+            let actions = buttons(lines, &hunks);
+            let following = actions
+                .iter()
+                .enumerate()
+                .map(|(i, at)| match &lines[at - i] {
+                    Row::Line { line, .. } => line.text.as_str(),
+                    Row::Between { .. } => panic!("action above a gap"),
+                });
+            assert_eq!(following.collect::<Vec<_>>(), ["new", "gone"]);
+        };
+        check(&lines);
         let gap = lines
             .iter()
             .position(|r| matches!(r, Row::Between { .. }))
             .unwrap();
         reveal(&mut lines, gap, after).unwrap();
-        assert_eq!(buttons(&lines, &hunks), [0, 10]);
+        check(&lines);
     }
 }
