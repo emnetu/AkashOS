@@ -4,11 +4,12 @@
 
 use akash_space::{Camera, Point, Rect, Size, Table, columns};
 
-/// The ground one place has to itself. Far larger than the place, so whatever is opened
-/// there finds room without anything else moving.
+/// The ground one place has to itself. Larger than the place, so what is opened there finds
+/// room beside it, and flat, so that the short forms are wide enough for a sentence. Both
+/// sides are multiples of 600, see `STEP`.
 pub const CELL: Size = Size {
     w: 3000.0,
-    h: 1800.0,
+    h: 1200.0,
 };
 /// What is seen of a place when you go to it.
 pub const FRAME: Size = Size {
@@ -141,7 +142,7 @@ mod tests {
         let camera = everything(spots.clone(), SKY);
         assert!(spots.iter().all(|spot| camera.eye(SKY).holds(&cell(*spot))));
         let wide = CELL.w * camera.zoom;
-        assert!(wide > 165.0 && (wide - wide.round()).abs() < 1e-6, "{wide}");
+        assert!(wide > 200.0 && (wide - wide.round()).abs() < 1e-6, "{wide}");
     }
 
     #[test]
@@ -161,7 +162,7 @@ mod tests {
     fn a_place_is_read_at_full_size_and_never_shrinks_far_below_it() {
         let spot = Point {
             x: 1500.0,
-            y: 900.0,
+            y: 600.0,
         };
         assert_eq!(place(spot, SKY).zoom, 1.0);
         let laptop = Size {
