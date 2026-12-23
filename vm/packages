@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+# Resolve against an empty status file, not the builder's installed packages.
+mkdir root kernel archives archives/partial
+touch status
+apt-get -qy --no-install-recommends --download-only \
+    -o Dir::State::status="$PWD/status" -o Dir::Cache::archives="$PWD/archives" \
+    install base-files busybox-static util-linux udev acpid dbus-daemon \
+    seatd cage cog bubblewrap xdg-dbus-proxy libglib2.0-bin \
+    libegl-mesa0 libgl1-mesa-dri libgles2 fonts-dejavu-core fontconfig
+for deb in archives/*.deb; do dpkg-deb -x "$deb" root; done
+
+apt-get download linux-image-6.12.117+deb13-amd64
+dpkg-deb -x linux-image-*.deb kernel
+ln -s usr/lib kernel/lib

@@ -1,0 +1,69 @@
+#!/bin/sh
+set -eu
+# The package tree, kernel and scratch image are independent inputs.
+root=$1
+kernel=$2
+product=$3
+out=$4
+here=$(dirname "$(realpath "$0")")
+init=$(mktemp -d)
+export LC_ALL=C
+mkdir -p "$out" "$init"/bin "$init"/dev "$init"/drivers "$init"/system "$root/state"
+chmod 755 "$init"
+install -m 755 "$root/usr/bin/busybox" "$init/bin/busybox"
+install -m 755 "$here/guest/init" "$init/init"
+
+version=$(basename "$kernel"/usr/lib/modules/*)
+install -m 644 "$kernel/boot/vmlinuz-$version" "$out/kernel"
+depmod -b "$kernel" "$version"
+# Keep dependency order but leave the other hardware drivers out of the image.
+modprobe -d "$kernel" -S "$version" --show-depends -a \
+    virtio_blk virtio_gpu virtio_net virtio_rng virtio_input evdev button ext4 squashfs \
+    >"$init/modules"
+awk '$1 == "insmod" && !seen[$2]++ && !/crc32c-intel/ {print $2}' "$init/modules" |
+    while read -r module; do
+        n=$((${n:-0} + 1))
+        xz -dc "$module" >"$init/drivers/$(printf '%03d' "$n").ko"
+    done
+rm "$init/modules"
+
+chroot "$root" /usr/bin/glib-compile-schemas /usr/share/glib-2.0/schemas
+chroot "$root" /usr/bin/gio-querymodules /usr/lib/x86_64-linux-gnu/gio/modules
+ldconfig -r "$root"
+ln -sf busybox "$root/usr/bin/sh"
+ln -sf /run/machine-id "$root/etc/machine-id"
+ln -sf /proc/mounts "$root/etc/mtab"
+install -m 644 "$here"/guest/boot "$here"/guest/stop "$here"/guest/inittab "$root/etc/"
+install -m 644 "$here/guest/power" "$root/etc/acpi/events/power"
+cat >"$root/etc/passwd" <<'EOF'
+root:x:0:0::/root:/bin/sh
+kiosk:x:1000:1000::/run/kiosk:/bin/false
+akash:x:65532:65532::/state:/bin/false
+EOF
+cat >"$root/etc/group" <<'EOF'
+root:x:0:
+tty:x:5:
+disk:x:6:
+video:x:44:
+input:x:104:
+render:x:105:
+kiosk:x:1000:
+akash:x:65532:
+EOF
+echo '127.0.0.1 localhost' >"$root/etc/hosts"
+echo 'nameserver 10.0.2.3' >"$root/etc/resolv.conf"
+install -Dm 644 "$product/etc/ssl/certs/ca-certificates.crt" "$root/etc/ssl/certs/ca-certificates.crt"
+install -m 755 "$product/akashd" "$root/usr/bin/akashd"
+
+(cd "$init"; find . -exec touch -h -d @0 {} +; find . -print0 | sort -z |
+    cpio --null -o --format=newc --reproducible --quiet) >"$out/initrd"
+mksquashfs "$root" "$out/system.squashfs" -comp zstd -Xcompression-level 6 \
+    -processors 4 -noappend -no-progress -all-root -no-xattrs -all-time 0 -mkfs-time 0 \
+    -e var/cache usr/share/man usr/share/locale usr/share/lintian
+
+# Only the template is built here. The running machine always uses a private copy.
+truncate -s 2G "$init/empty.ext4"
+uuid=acac0000-0000-4000-8000-000000000001
+E2FSPROGS_FAKE_TIME=1 mke2fs -qt ext4 -m 0 -L AKASH -U "$uuid" -E "hash_seed=$uuid" "$init/empty.ext4"
+qemu-img convert -m 1 -f raw -O qcow2 "$init/empty.ext4" "$out/empty.qcow2"
+(cd "$out"; sha256sum kernel initrd system.squashfs empty.qcow2 >SHA256SUMS)
