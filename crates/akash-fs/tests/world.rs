@@ -592,6 +592,8 @@ fn the_story_is_visible_in_the_daily_values() {
         let next = month.start() + 30..=month.end() + 30;
         assert!(orders.mean(next) > 1.3 * orders.mean(month), "climbing");
     }
+    // Asked how this week is going, nobody should hear that a growing business shrank.
+    assert!(orders.mean(-6..=0) > orders.mean(-13..=-7));
     let busiest_before = (-89..=-13).map(|d| visits.on(d)).fold(0.0, f64::max);
     assert!((-11..=0).all(|day| visits.on(day) > 1.3 * busiest_before));
 
@@ -661,20 +663,20 @@ fn quoted_numbers_match_the_series() {
     assert_eq!(sent, -6);
     world.assert_says(
         "email-checkout-broken",
-        &format!("{} orders today, there should be about 30", orders.on(sent)),
+        &format!("{} orders today, there should be about 25", orders.on(sent)),
     );
-    assert!((28.0..=33.0).contains(&orders.on(-7)) && (28.0..=33.0).contains(&orders.on(-4)));
-    let missing = 60.0 - orders.on(-6) - orders.on(-5);
-    world.assert_says("todo-white-page", "the 41 people");
-    assert!(41.0 <= missing);
+    assert!((orders.mean(-9..=-7) - 25.0).abs() < 1.0);
+    let missing = 2.0 * orders.on(-7) - orders.on(-6) - orders.on(-5);
+    world.assert_says("todo-white-page", "the 34 people");
+    assert!(34.0 <= missing);
 
     world.assert_says("metric-preorders", &format!("{} orders", orders.on(-12)));
     world.assert_says(
         "metric-visits",
         &format!("{} visits", commas(visits.on(-12))),
     );
-    world.assert_says("email-slow-objects-letter", "nearly 4,000 people");
-    assert!((3_600.0..4_000.0).contains(&(visits.on(-12) - visits.on(-13))));
+    world.assert_says("email-slow-objects-letter", "more than 2,000 people");
+    assert!((2_000.0..2_500.0).contains(&(visits.on(-12) - visits.on(-13))));
     world.assert_says("metric-conversion", "About 3 in 100");
     assert!((world.series("metric-conversion").mean(-4..=0) - 3.0).abs() < 0.3);
     let sleep = world.series("metric-sleep");
@@ -776,8 +778,8 @@ fn the_writing_stays_true_and_short_enough_to_show() {
         for word in lower.split(|c: char| !c.is_alphabetic()) {
             assert!(!DATED.contains(&word), "{} says {word}", item.id);
         }
-        for clue in ["http", "www.", "@", ".com"] {
-            assert!(!lower.contains(clue), "{} has {clue}", item.id);
+        for slip in ["http", "www.", "@", ".com", "  ", " \n", "\n ", "\n\n\n"] {
+            assert!(!lower.contains(slip), "{} has {slip:?}", item.id);
         }
         let line = match &item.body {
             ItemBody::Email(email) => &email.gist,

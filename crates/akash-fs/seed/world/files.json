@@ -11,7 +11,7 @@
       "format": "Spreadsheet",
       "extension": "csv",
       "size_bytes": 151866,
-      "summary": "Every order with country and delivery note. 1,069 rows as of midnight."
+      "summary": "Every order with country and delivery note. 1,081 rows as of midnight."
     }
   },
   {
@@ -149,7 +149,7 @@
       "format": "Document",
       "extension": "odt",
       "size_bytes": 4180240,
-      "summary": "How Small Hours sounds. Short sentences, warm greys, no exclamation marks, and never the word smart.",
+      "summary": "How Small Hours looks and sounds. Warm greys, short sentences, and never the word smart.",
       "pages": 6,
       "author": { "name": "You" }
     }
