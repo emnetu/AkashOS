@@ -21,7 +21,7 @@ use super::{
     },
     find::{FILE, Find},
     service,
-    spot::Refusal,
+    spot::{Refusal, quantity},
     start::Start,
     text::{Span, Spot, Target, Text, moved, split},
 };
@@ -29,6 +29,8 @@ use crate::live;
 
 /// The thing in a place that shows its files.
 pub const THING: &str = "code";
+/// Its name while no file is open.
+pub const TITLE: &str = "Code";
 /// What the first thing to press is called while no file is open.
 pub const FIRST: &str = "find";
 /// The service watches this many files for one window.
@@ -276,13 +278,13 @@ impl Work {
         };
         Effect::new(move |_| work.fit());
         Effect::new(move |_| {
-            let line = match work.files.with(Vec::len) {
-                0 => "No files open".to_owned(),
-                1 => "1 file open".to_owned(),
-                count => format!("{count} files open"),
-            };
             work.place.things.track();
+            let (title, line) = match work.current.get() {
+                Some(file) => (file.path.get_value(), file.long().unwrap_or_default()),
+                None => (TITLE.to_owned(), "No file open".to_owned()),
+            };
             if let Some(thing) = work.thing() {
+                thing.title.set(title);
                 thing.line.set(line);
             }
         });
@@ -616,6 +618,17 @@ impl File {
     /// What the focus finds it by, even when it was drawn anew.
     pub fn field(&self) -> String {
         format!("file-{}", self.key)
+    }
+
+    /// "41 lines", once the text is there.
+    pub fn long(&self) -> Option<String> {
+        self.turn.track();
+        (self.state.get() == State::Ready).then(|| {
+            self.text.with_value(|text| match text.is_empty() {
+                true => "Empty file".to_owned(),
+                false => quantity(text.count(), "line"),
+            })
+        })
     }
 
     /// Selects what is meant, and brings it to the middle.
