@@ -4,6 +4,8 @@
 //! here now. While all three are known, nothing that was typed gets lost, and nothing that
 //! someone else saved is overwritten without a word.
 
+use std::ops::Range;
+
 use leptos::prelude::*;
 
 use super::{
@@ -11,6 +13,7 @@ use super::{
     state::File,
     text::{How, Line, Moved, Span, Spot, Text, behind, same},
 };
+use crate::canvas::cards::format::capital;
 
 /// How long a sentence stays at least.
 const READING_MS: f64 = 4_000.0;
@@ -117,6 +120,14 @@ impl File {
     }
 
     pub fn undo(&self) {
+        let was_choice = |note: &Option<Note>| {
+            let undo = note.as_ref().and_then(|note| note.undo.as_ref());
+            undo == Some(&Undo::Choice)
+        };
+        if self.draft.note.with_untracked(was_choice) {
+            self.undo_choice();
+            return;
+        }
         if let Some((moved, span)) = self.text.try_update_value(Text::undo).flatten() {
             self.changed(moved, span);
         }
@@ -224,6 +235,7 @@ impl File {
             disk.base = rebase(&disk.base, &theirs, &found.clashes);
             disk.saved = theirs;
         });
+        self.draft.before.set_value(None);
         self.compare();
         if !found.bring.is_empty() {
             self.span
@@ -231,6 +243,72 @@ impl File {
             self.turn.update(|turn| *turn += 1);
         }
         said(&found.bring)
+    }
+
+    // Choosing between two versions.
+
+    /// Takes the saved lines at one place. Whatever else was typed stays.
+    pub fn use_saved(&self, place: &Clash) {
+        self.choose(|disk, text| {
+            let lines = disk.saved[place.theirs.clone()].to_vec();
+            text.bring(place.mine.clone(), &lines);
+            disk.base.splice(place.base.clone(), lines);
+        });
+        let which = spoken(&place.theirs);
+        self.draft.say(
+            format!("Saved {which} brought into your draft. Other lines are untouched."),
+            Some(Undo::Choice),
+        );
+    }
+
+    pub fn keep_mine(&self, place: &Clash) {
+        self.choose(|disk, _| {
+            let lines = disk.saved[place.theirs.clone()].to_vec();
+            disk.base.splice(place.base.clone(), lines);
+        });
+        self.draft.say(
+            "Kept your draft. Saving will replace what the other one wrote.",
+            Some(Undo::Choice),
+        );
+    }
+
+    pub fn use_all_saved(&self) {
+        self.choose(|disk, text| {
+            text.exchange(disk.saved.clone());
+            disk.base = disk.saved.clone();
+        });
+        self.draft.say(
+            "Using the saved file. Undo brings back your draft.",
+            Some(Undo::Choice),
+        );
+    }
+
+    pub fn undo_choice(&self) {
+        let before = self.draft.before.try_update_value(Option::take).flatten();
+        let Some(before) = before else { return };
+        self.choose(|disk, text| {
+            text.exchange(before.mine);
+            disk.base = before.base;
+        });
+        self.span.set(before.span);
+        self.draft.before.set_value(None);
+        self.draft.note.set(None);
+    }
+
+    fn choose(&self, choice: impl FnOnce(&mut Disk, &mut Text)) {
+        let span = self.span.get_untracked();
+        let mine = self.text.with_value(|text| text.lines().to_vec());
+        let base = self.draft.disk.with_value(|disk| disk.base.clone());
+        self.draft
+            .before
+            .set_value(Some(Before { mine, base, span }));
+        self.text.update_value(|text| {
+            self.draft.disk.update_value(|disk| choice(disk, text));
+        });
+        self.span
+            .set(self.text.with_value(|text| text.clamp_span(span)));
+        self.compare();
+        self.turn.update(|turn| *turn += 1);
     }
 
     /// Finds out whether what stands here is saved.
@@ -277,17 +355,18 @@ fn said(bring: &[Hunk]) -> Option<String> {
         let count = bring.len();
         return (count > 0).then(|| format!("{count} places were saved from elsewhere."));
     };
-    let first = hunk.old.start + 1;
-    Some(match (hunk.new.len(), hunk.old.len()) {
-        (0, 1) => format!("Line {first} was removed elsewhere."),
-        (0, many) => format!(
-            "Lines {first} to {} were removed elsewhere.",
-            first + many - 1
-        ),
-        (1, _) => format!("Line {first} was saved from elsewhere."),
-        (many, _) => format!(
-            "Lines {first} to {} were saved from elsewhere.",
-            first + many - 1
-        ),
-    })
+    let (range, what) = match hunk.new.is_empty() {
+        true => (&hunk.old, "removed elsewhere"),
+        false => (&hunk.new, "saved from elsewhere"),
+    };
+    let was = if range.len() == 1 { "was" } else { "were" };
+    Some(format!("{} {was} {what}.", capital(&spoken(range))))
+}
+
+/// "line 8" or "lines 8 to 10", counted from one.
+pub fn spoken(range: &Range<usize>) -> String {
+    match range.len() {
+        0 | 1 => format!("line {}", range.start + 1),
+        _ => format!("lines {} to {}", range.start + 1, range.end),
+    }
 }
