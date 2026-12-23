@@ -44,6 +44,11 @@ impl Recent {
         })
     }
 
+    /// The first thing that is shown.
+    pub(super) fn lead(&self, world: &World) -> Option<usize> {
+        world.find(self.shown.first()?)
+    }
+
     /// What it was about.
     pub(super) fn topics(&self) -> impl Iterator<Item = &Part> {
         self.clause.topics()

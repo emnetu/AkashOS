@@ -814,13 +814,6 @@ impl World {
         title.is_some_and(|title| stems.iter().any(|stem| title.contains(stem)))
     }
 
-    /// Whether something has one of these words in its title.
-    pub fn titles(&self, echoes: &[(String, f32)]) -> bool {
-        let sure = |word: &String| echoes.iter().any(|(e, sure)| *sure > 0.7 && e == word);
-        let mut titles = self.entries.iter().filter_map(|e| e.names.first());
-        titles.any(|title| title.iter().any(sure))
-    }
-
     /// Whether something is called or tagged this.
     pub fn labelled(&self, stem: &str) -> bool {
         self.known.get(stem).is_some_and(|(_, best)| *best >= TAG)
@@ -864,6 +857,9 @@ impl World {
             }
         };
         near(word, 1.0);
+        if let Some(other) = lexicon().same(word) {
+            near(other, 0.95);
+        }
         // The word itself comes first. Others like it step in when it is not there.
         let likeness = if self.knows(word) { 0.56 } else { 0.75 };
         for other in lexicon().alike(word) {
@@ -927,6 +923,37 @@ impl World {
         self.entries[item].by.first().copied()
     }
 
+    /// Whether its title begins with this word.
+    pub fn starts_with(&self, item: usize, stem: &str) -> bool {
+        self.entries[item].names[0]
+            .first()
+            .is_some_and(|w| w == stem)
+    }
+
+    /// How many words its title has, without the small ones.
+    pub fn title_words(&self, item: usize) -> usize {
+        let title = &self.entries[item].names[0];
+        title.iter().filter(|w| !little(w)).count()
+    }
+
+    /// The share of an item's title that was said.
+    pub fn title_said(&self, item: usize, said: &[String]) -> f32 {
+        let title = &self.entries[item].names[0];
+        let words: Vec<_> = title.iter().filter(|w| !little(w)).collect();
+        let covered = words.iter().filter(|w| said.contains(w)).count();
+        covered as f32 / words.len().max(1) as f32
+    }
+
+    /// Whether this word is in an item's title or on one of its labels, or says who it is from.
+    /// Where it is does not name it.
+    pub fn labels(&self, item: usize, stem: &str) -> bool {
+        let entry = &self.entries[item];
+        let place = || entry.place.iter().any(|w| w == stem);
+        let titled = || entry.names[0].iter().any(|w| w == stem);
+        let known = entry.words.get(stem).is_some_and(|weight| *weight >= TAG);
+        known && (!place() || titled())
+    }
+
     /// The share of an item's best-fitting name that these words cover.
     pub fn named(&self, item: usize, said: &HashSet<String>) -> f32 {
         let share = |name: &Vec<String>| {
@@ -947,6 +974,25 @@ impl World {
             .iter()
             .flat_map(|e| e.names.iter().chain([&e.place]))
             .any(|name| name.windows(stems.len()).any(|w| w == stems))
+    }
+
+    /// Whether these stems stand side by side in the name of a thing. "Book flights for both of
+    /// us" is something to do, and not a kind of flights.
+    pub fn compound(&self, stems: &[&str]) -> bool {
+        let things = self.entries.iter().zip(&self.items);
+        let things = things.filter(|(_, item)| item.kind() != ItemKind::Todo);
+        let mut names = things.flat_map(|(entry, _)| &entry.names);
+        names.any(|name| name.windows(stems.len()).any(|w| w == stems))
+    }
+
+    /// The words here that are this one, or grew out of the same: "confirmed" and
+    /// "confirmation".
+    pub fn forms(&self, stem: &str) -> Vec<&str> {
+        let start: String = stem.chars().take(4).collect();
+        let known = self.begin.get(&start).into_iter().flatten();
+        let same =
+            known.filter(|word| kin(stem, word) > 0.0 && word.len().abs_diff(stem.len()) < 6);
+        same.map(String::as_str).collect()
     }
 
     /// The word someone meant when they mistyped one.

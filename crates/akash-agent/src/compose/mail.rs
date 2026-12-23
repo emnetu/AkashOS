@@ -159,7 +159,13 @@ impl Answer {
         }
         let latest = mail.iter().max_by_key(|m| m.sent_ms).copied();
         let latest = latest.unwrap_or(lead);
-        let point = format!("{all}, the latest {}", self.moment(latest.sent_ms));
+        // "On 14 December, the latest on 14 December" says it twice.
+        let day = clause.when().filter(|w| w.back.0 == w.back.1);
+        let last = match day {
+            Some(_) => format!("at {}", self.day.time(latest.sent_ms)),
+            None => self.moment(latest.sent_ms),
+        };
+        let point = format!("{all}, the latest {last}");
         let gist = self.gist(latest);
         Said::new(point, gist.clone()).headed(all, gist)
     }
