@@ -24,6 +24,17 @@
   gap: var(--space-4);
 }
 
+.w-hinted {
+  display: none;
+  flex: 1;
+  color: var(--quiet);
+  font-size: var(--size-control);
+}
+
+.w-all > :is(h1, .w-hinted) {
+  align-self: baseline;
+}
+
 .w-far[data-form="none"] .w-all {
   display: block;
   max-width: 36em;
@@ -42,6 +53,11 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+/* Somebody is asking for another one. */
+.w-card[data-missed] {
+  opacity: 0.19;
 }
 
 .w-tile {
@@ -470,10 +486,6 @@
 
 /* Large text, or a window that is small for it. The sentence of one that works gets the whole
    width, and that of a quiet one stands beside the title once it is chosen. */
-
-.w-hinted {
-  display: none;
-}
 
 @container window (width < 81em) or (height < 50em) or (height < 780px) {
   .w-far,
