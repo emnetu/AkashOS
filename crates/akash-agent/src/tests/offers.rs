@@ -15,17 +15,16 @@ use crate::{
     offer::{Here, explained, offers},
 };
 
-const PLACES: [&str; 5] = [
-    "Harbor",
-    "Kite",
-    "akash-notes",
-    "akash-surface",
-    "Paper Boats",
+/// Names, and where the ones lie that have the same.
+const PLACES: [(&str, Option<&str>); 7] = [
+    ("Harbor", None),
+    ("Kite", None),
+    ("akash-notes", None),
+    ("akash-surface", None),
+    ("Paper Boats", None),
+    ("Pier", Some("old")),
+    ("Pier", Some("work")),
 ];
-
-fn id(name: &str) -> String {
-    name.to_lowercase().replace(' ', "-")
-}
 
 fn deleted() -> Option<PastChange> {
     Some(PastChange {
@@ -48,10 +47,15 @@ fn offered(text: &str, here: &Here) -> Vec<Offer> {
 
 /// What is so when someone asks, as `offers.txt` says it.
 pub(crate) fn here(so: &str) -> Here {
-    let place = |name: &&str| Place {
-        id: PlaceId(format!("place-{}", id(name))),
+    let id = |name: &str, hint: Option<&str>| {
+        let hint = hint.map_or(String::new(), |hint| format!(" in {hint}"));
+        name.to_lowercase() + &hint
+    };
+    let place = |(name, hint): &(&str, Option<&str>)| Place {
+        id: PlaceId(id(name, *hint)),
         name: (*name).into(),
-        project: (*name != "Kite").then(|| ProjectId(format!("project-{}", id(name)))),
+        hint: hint.map(str::to_owned),
+        project: (*name != "Kite").then(|| ProjectId(id(name, *hint))),
         spot: None,
         standing: Standing {
             line: "Everything is committed on main.".into(),
@@ -79,7 +83,7 @@ pub(crate) fn here(so: &str) -> Here {
             _ if so == "in code" => here.in_code = true,
             _ if so == "new" => {}
             _ => {
-                let place = here.places.iter().find(|p| p.name.to_lowercase() == so);
+                let place = here.places.iter().find(|p| p.id.0 == so);
                 here.at = Some(place.unwrap_or_else(|| panic!("no place {so}")).id.clone());
             }
         }
@@ -89,7 +93,6 @@ pub(crate) fn here(so: &str) -> Here {
 
 /// An offer in a few words, as `offers.txt` writes it.
 fn brief(offer: &Offer) -> String {
-    let named = |id: &str| id.split_once('-').unwrap().1.replace("paper-", "paper ");
     let word = |value: serde_json::Value| value.as_str().unwrap().replace('_', " ");
     match &offer.deed {
         Deed::Set { to, .. } => match to {
@@ -116,14 +119,14 @@ fn brief(offer: &Offer) -> String {
         }
         Deed::ShowHistory => "history".into(),
         Deed::ShowWorld => "world".into(),
-        Deed::Go { place } => format!("go {}", named(&place.0)),
-        Deed::Compare { project, .. } => format!("compare {}", named(&project.0)),
-        Deed::OpenTerminal { project } => format!("terminal {}", named(&project.0)),
+        Deed::Go { place } => format!("go {}", place.0),
+        Deed::Compare { project, .. } => format!("compare {}", project.0),
+        Deed::OpenTerminal { project } => format!("terminal {}", project.0),
         Deed::OpenServer { port } => format!("server {port}"),
         Deed::PrepareRun { project, task } => {
             let place = project
                 .as_ref()
-                .map_or(String::new(), |p| format!(" {}", named(&p.0)));
+                .map_or(String::new(), |p| format!(" {}", p.0));
             let task = if task.is_empty() {
                 String::new()
             } else {

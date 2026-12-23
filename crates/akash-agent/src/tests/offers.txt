@@ -4,7 +4,7 @@
 # `dark`, `auto` (light otherwise), `runs on` (lines wrap otherwise), `text 22`, `code 24`,
 # `in code`, the place they are in, or `new` when nothing was changed yet. `...` at the end
 # means that somebody is still typing.
-# The places are Harbor, Kite, akash-surface, akash-notes and Paper Boats. Kite's folder isn't open.
+# The places are Harbor, Kite, akash-notes, akash-surface, Paper Boats, and two called Pier. Kite's folder isn't open.
 
 ## light and dark
 make it dark => dark
@@ -422,6 +422,22 @@ all projects => world
 overview of all projects => world
 go to the overview => world
 step back => world
+
+## two with the same name, and one whose folder isn't open
+go to pier => go pier in old; go pier in work
+pier => go pier in old; go pier in work
+go to pier in work => go pier in work
+open pier in old please => go pier in old
+[pier in work] go to pier => go pier in old; go pier in work
+open a terminal in pier => terminal pier in old; terminal pier in work
+open a terminal in pier in work => terminal pier in work
+[pier in work] open a terminal in pier => terminal pier in work
+start an agent in pier to fix the login => agent pier in old: fix the login; agent pier in work: fix the login
+start an agent in pier in work to fix the login => agent pier in work: fix the login
+what changed in pier => compare pier in old; compare pier in work; history
+open a terminal in kite => go kite
+start an agent in kite to fix the login => go kite
+start an agent to fix the login in kite => go kite
 
 ## agents
 start an agent => agent

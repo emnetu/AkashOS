@@ -38,7 +38,7 @@ pub(crate) type Newest<'a> = &'a dyn Fn() -> Option<PastChange>;
 
 /// What a request asks to be done. Empty when it doesn't.
 pub(crate) fn offers(text: &str, here: &Here, newest: Newest<'_>) -> Vec<Offer> {
-    let names: Vec<String> = here.places.iter().map(|p| p.name.clone()).collect();
+    let names = here.names();
     let mut found = agent(text, here).unwrap_or_else(|| {
         let words = said::words(text);
         if explains_itself(&words) {
@@ -92,7 +92,7 @@ pub(crate) fn offers(text: &str, here: &Here, newest: Newest<'_>) -> Vec<Offer> 
 /// How a request is read, word by word.
 #[cfg(test)]
 pub(crate) fn explained(text: &str, here: &Here) -> String {
-    let names: Vec<String> = here.places.iter().map(|p| p.name.clone()).collect();
+    let names = here.names();
     let (plain, asks) = said::plain(said::words(text), &names);
     let said = said::read(&plain, &names);
     let said = said
@@ -207,21 +207,35 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
     // "Fix the tests in akash-surface"
     let named = place.or_else(|| {
         let words = said::words(task);
-        let names: Vec<String> = here.places.iter().map(|p| p.name.clone()).collect();
-        let said = said::read(&words, &names);
+        let said = said::read(&words, &here.names());
         let mut around = said.windows(2);
         around.find_map(|w| {
             w[1].place
                 .filter(|_| matches!(w[0].text.as_str(), "in" | "of"))
         })
     });
-    let place = named.map(|i| &here.places[i]).or_else(|| here.place());
-    let project = place.and_then(|p| p.project.clone());
-    // A task that names the place need not have it said again.
-    let said_so = named.is_some()
-        && place.is_some_and(|p| task.to_lowercase().contains(&p.name.to_lowercase()));
-    let within = place.filter(|_| project.is_some() && !said_so);
-    let within = within.map_or(String::new(), |p| format!(" in {}", p.name));
+    if named.is_none() {
+        return Some(vec![prepared(task, here.place(), false)]);
+    }
+    // Nobody can work in a folder that isn't open.
+    let places = here
+        .meant(named)
+        .into_iter()
+        .map(|place| match place.project {
+            Some(_) => {
+                let known = task.to_lowercase().contains(&called(place).to_lowercase());
+                prepared(task, Some(place), known)
+            }
+            None => go_to(place),
+        });
+    Some(places.collect())
+}
+
+/// `known` when the task itself says where, so that it need not be said again.
+fn prepared(task: &str, place: Option<&Place>, known: bool) -> Offer {
+    let project = place.and_then(|place| place.project.clone());
+    let within = place.filter(|_| project.is_some() && !known);
+    let within = within.map_or(String::new(), |place| format!(" in {}", called(place)));
     let (label, effect) = if task.is_empty() {
         (
             format!("Prepare an agent{within}"),
@@ -235,11 +249,17 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
         )
     };
     let task = task.to_owned();
-    Some(vec![offer(
-        label,
-        effect,
-        Deed::PrepareRun { project, task },
-    )])
+    offer(label, effect, Deed::PrepareRun { project, task })
+}
+
+fn go_to(place: &Place) -> Offer {
+    let line = place.standing.line.clone();
+    let place_id = place.id.clone();
+    offer(
+        format!("Go to {}", called(place)),
+        line,
+        Deed::Go { place: place_id },
+    )
 }
 
 /// What follows these words, if the text starts with them.
@@ -254,12 +274,12 @@ fn after_words<'a>(text: &'a str, words: &str) -> Option<&'a str> {
 /// "In Harbor to fix the login": the place, and what comes after it.
 fn in_place<'a>(text: &'a str, here: &Here) -> Option<(usize, &'a str)> {
     let rest = after_words(text, "in").unwrap_or(text);
-    let places = here.places.iter().enumerate();
-    let found = places.filter_map(|(i, place)| {
-        let rest = after_words(rest, &place.name)?;
+    let names = here.names();
+    let found = names.iter().enumerate().filter_map(|(i, name)| {
+        let rest = after_words(rest, name)?;
         // "Harbor is broken" is a task about it.
         let ends = rest.is_empty() || after_words(rest, "to").is_some();
-        ends.then_some((i, rest, place.name.len()))
+        ends.then_some((i, rest, name.len()))
     });
     let (i, rest, _) = found.max_by_key(|(.., n)| *n)?;
     Some((i, rest))
@@ -315,10 +335,50 @@ fn already(about: SettingName, label: impl Into<String>) -> Offer {
     offer(label, "Show the choices.", Deed::ShowSettings { about })
 }
 
+/// "Harbor", or "Harbor in work" while there is another one.
+fn called(place: &Place) -> String {
+    match &place.hint {
+        Some(hint) => format!("{} in {hint}", place.name),
+        None => place.name.clone(),
+    }
+}
+
 impl Here {
     fn place(&self) -> Option<&Place> {
         let at = self.at.as_ref()?;
         self.places.iter().find(|place| place.id == *at)
+    }
+
+    /// The names of all places, each by its position, and then the ones that say where a
+    /// place lies.
+    fn names(&self) -> Vec<String> {
+        let names = self.places.iter().map(|place| place.name.clone());
+        let longer = self.places.iter().filter(|place| place.hint.is_some());
+        names.chain(longer.map(called)).collect()
+    }
+
+    /// The places a name can mean: several, if they are called the same.
+    fn named(&self, at: usize) -> Vec<&Place> {
+        let Some(place) = self.places.get(at) else {
+            let mut hinted = self.places.iter().filter(|place| place.hint.is_some());
+            return hinted.nth(at - self.places.len()).into_iter().collect();
+        };
+        let all = self.places.iter().filter(|other| other.name == place.name);
+        all.collect()
+    }
+
+    /// The place that was named, or else the one they are in. Of several with that name it is
+    /// the one they are in.
+    fn meant(&self, named: Option<usize>) -> Vec<&Place> {
+        let here = self.place();
+        let Some(named) = named else {
+            return here.into_iter().collect();
+        };
+        let named = self.named(named);
+        match here.filter(|here| named.iter().any(|place| place.id == here.id)) {
+            Some(here) => vec![here],
+            None => named,
+        }
     }
 }
 
@@ -404,38 +464,31 @@ impl Heard<'_> {
         })
     }
 
-    /// The place that was named, or else the one they are in.
-    fn place(&self) -> Option<&Place> {
-        let named = self.said.iter().find_map(|w| w.place);
-        named
-            .map(|i| &self.here.places[i])
-            .or_else(|| self.here.place())
+    fn places(&self) -> Vec<&Place> {
+        self.here.meant(self.said.iter().find_map(|w| w.place))
     }
 
-    fn project(&self) -> Option<(&Place, ProjectId)> {
-        let place = self.place()?;
-        Some((place, place.project.clone()?))
+    fn projects(&self) -> Vec<(&Place, ProjectId)> {
+        let open = |place: &'_ &Place| place.project.is_some();
+        let open = self.places().into_iter().filter(open);
+        open.filter_map(|place| Some((place, place.project.clone()?)))
+            .collect()
     }
 
     fn go(&self) -> Option<Vec<Offer>> {
         if self.asks && !self.said[0].roles.meets(WHERE) {
             return None;
         }
-        let to = |i: usize| {
-            let place = &self.here.places[i];
-            let line = place.standing.line.clone();
-            let deed = Deed::Go {
-                place: place.id.clone(),
-            };
-            offer(format!("Go to {}", place.name), line, deed)
-        };
+
         let around = SMALL | I | SHOW | GO | PROJECT | WHERE | IS;
         if self.only(around | PLACE) && self.count(PLACE) == 1 {
-            let place = self.said.iter().find_map(|w| w.place)?;
-            return Some(vec![to(place)]);
+            let named = self.said.iter().find_map(|w| w.place)?;
+            return Some(self.here.named(named).into_iter().map(go_to).collect());
         }
         // "Go to boats" is about Paper Boats.
-        let names: Vec<String> = self.here.places.iter().map(|p| p.name.clone()).collect();
+        // "Back to work" is about no folder called work.
+        let mut names = self.here.names();
+        names.truncate(self.here.places.len());
         let rest: Vec<&str> = (self.said.iter())
             .filter(|w| !w.roles.meets(around) || said::names(&w.text, &names))
             .map(|w| w.text.as_str())
@@ -444,7 +497,11 @@ impl Heard<'_> {
             return None;
         }
         let named = said::partly(&rest, &names);
-        (!named.is_empty()).then(|| named.into_iter().map(to).collect())
+        let places = named
+            .into_iter()
+            .flat_map(|i| self.here.named(i))
+            .map(go_to);
+        Some(places.collect()).filter(|all: &Vec<Offer>| !all.is_empty())
     }
 
     fn afar(&self) -> Option<Vec<Offer>> {
@@ -491,11 +548,11 @@ impl Heard<'_> {
     fn changes(&self) -> Option<Vec<Offer>> {
         let around = SMALL | I | IS | WHAT | WHEN | LATEST | SHOW | CHANGE | PLACE | PROJECT | DONE;
         // Elsewhere, files are documents of theirs.
-        let project = self.project();
-        let around = if project.is_some() {
-            around | FILES
-        } else {
+        let projects = self.projects();
+        let around = if projects.is_empty() {
             around
+        } else {
+            around | FILES
         };
         let ways = CHANGES | CHANGED | DIFF | OTHER;
         // "What can I change" asks for something else.
@@ -522,8 +579,8 @@ impl Heard<'_> {
             "The newest first, with the way back.",
             Deed::ShowHistory,
         );
-        let compared = project.map(|(place, project)| {
-            let label = format!("Show what changed in {}", place.name);
+        let compared = projects.into_iter().map(|(place, project)| {
+            let label = format!("Show what changed in {}", called(place));
             let line = place.standing.line.clone();
             offer(
                 label,
@@ -534,16 +591,18 @@ impl Heard<'_> {
                 },
             )
         });
+        let compared: Vec<Offer> = compared.collect();
         let dated = self
             .said
             .iter()
             .any(|w| w.roles.meets(WHEN) && w.text != "now");
-        Some(match compared {
-            Some(compared) if self.has(DIFF) => vec![compared],
-            Some(compared) if dated => vec![history, compared],
-            Some(compared) => vec![compared, history],
-            None if self.has(DIFF) => return None,
-            None => vec![history],
+        if self.has(DIFF) {
+            return Some(compared).filter(|all| !all.is_empty());
+        }
+        Some(if dated {
+            [vec![history], compared].concat()
+        } else {
+            [compared, vec![history]].concat()
         })
     }
 
@@ -963,8 +1022,8 @@ impl Heard<'_> {
             return None;
         };
         let mut all = vec![not_possible(what, WhyNot::Yet)];
-        all.extend(self.project().map(|(place, project)| {
-            let label = format!("Open a terminal in {}", place.name);
+        all.extend(self.projects().into_iter().map(|(place, project)| {
+            let label = format!("Open a terminal in {}", called(place));
             offer(
                 label,
                 "You can do it there.",
@@ -980,13 +1039,15 @@ impl Heard<'_> {
             return None;
         }
         // Without a project there is one in each of them.
-        let places: Vec<&Place> = match self.place() {
-            Some(place) => vec![place],
-            None => self.here.places.iter().collect(),
-        };
+        let mut places = self.places();
+        if places.is_empty() {
+            places = self.here.places.iter().collect();
+        }
         let all = places.into_iter().filter_map(|place| {
-            let project = place.project.clone()?;
-            let label = format!("Open a terminal in {}", place.name);
+            let Some(project) = place.project.clone() else {
+                return self.has(PLACE).then(|| go_to(place));
+            };
+            let label = format!("Open a terminal in {}", called(place));
             Some(offer(label, "", Deed::OpenTerminal { project }))
         });
         Some(all.collect())
