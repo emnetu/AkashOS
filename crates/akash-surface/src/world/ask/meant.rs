@@ -5,11 +5,14 @@
 //! by its own names are there at once. What the service understood comes a moment later and
 //! takes their place where both mean the same.
 
-use akash_proto::{Deed, GlanceRequest, MachineQuestion, Offer, StreamEvent};
+use akash_proto::{Deed, GlanceRequest, MachineQuestion, Offer, StreamEvent, WhyNot};
 use leptos::{prelude::*, task::spawn_local};
 use web_sys::AbortController;
 
-use super::words::Words;
+use super::{
+    found::{Found, Row},
+    words::Words,
+};
 use crate::{
     live,
     world::{areas, state::World},
@@ -88,8 +91,21 @@ impl Meant {
         self.understood.with(|(text, _)| *text != current)
     }
 
-    pub fn offers(self) -> Vec<Offer> {
+    /// What was understood, without the files that the list below has as well. While that is
+    /// still looking, it may have them in a moment.
+    pub fn offers(self, below: Option<&Found>) -> Vec<Offer> {
         let mut offers = self.understood.with(|(_, offers)| offers.clone());
+        offers.retain(|offer| match (&offer.deed, below) {
+            (Deed::OpenFile { path, .. }, Some(below)) => {
+                let is_it = |row: &Row| {
+                    row.folder.len() + row.title.len() == path.len()
+                        && path.starts_with(&row.folder)
+                        && path.ends_with(&row.title)
+                };
+                !below.looking && !below.rows.iter().any(is_it)
+            }
+            _ => true,
+        });
         for offer in &mut offers {
             // The answer is short enough to stand right there.
             if is_why_slow(&offer.deed)
@@ -126,15 +142,21 @@ pub fn is_why_slow(deed: &Deed) -> bool {
 
 /// Without what this window has no way to do yet. If nothing else is left, the first of
 /// them says so.
-fn possible(offers: Vec<Offer>) -> Vec<Offer> {
+fn possible(mut offers: Vec<Offer>) -> Vec<Offer> {
     let first = offers.first().cloned();
-    let mut offers = offers;
-    offers.retain(|offer| areas::can(&offer.deed));
-    if offers.is_empty() {
-        offers.extend(first.map(|offer| Offer {
-            effect: "This window can't do that yet".into(),
-            ..offer
-        }));
+    offers.retain(|offer| areas::missing(&offer.deed).is_none());
+    if offers.is_empty()
+        && let Some(first) = first
+        && let Some(what) = areas::missing(&first.deed)
+    {
+        offers.push(Offer {
+            effect: format!("This window can't {what} yet"),
+            deed: Deed::NotPossible {
+                what: format!("{what} in this window"),
+                why: WhyNot::Yet,
+            },
+            ..first
+        });
     }
     offers
 }
@@ -269,7 +291,9 @@ mod tests {
             ["Help"]
         );
         let alone = possible(vec![history()]);
-        assert_eq!(alone[0].effect, "This window can't do that yet");
+        let effect = "This window can't show everything that changed yet";
+        assert_eq!(alone[0].effect, effect);
+        assert!(matches!(alone[0].deed, Deed::NotPossible { .. }));
         assert!(possible(Vec::new()).is_empty());
     }
 }

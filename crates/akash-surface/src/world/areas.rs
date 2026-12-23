@@ -114,19 +114,21 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         .and_then(|deed| work::run(world, deed))
 }
 
-/// Whether anybody here carries out such a deed yet. Take out what you add to your `run`.
-pub fn can(deed: &Deed) -> bool {
-    !matches!(
-        deed,
-        Deed::ShowHistory
-            | Deed::OpenTerminal { .. }
-            | Deed::ShowTerminal { .. }
-            | Deed::OpenServer { .. }
-            | Deed::Connect { .. }
-            | Deed::Disconnect { .. }
-            | Deed::ShowItem { .. }
-            | Deed::ActOnItem { .. }
-    ) && !matches!(deed, Deed::ShowMachine { about } if *about != MachineQuestion::WhySlow)
+/// What nobody here carries out yet. It finishes "This window can't …". The service may offer
+/// it already, so take out what you add to your `run`.
+pub fn missing(deed: &Deed) -> Option<&'static str> {
+    Some(match deed {
+        Deed::ShowHistory => "show everything that changed",
+        Deed::OpenTerminal { .. } | Deed::ShowTerminal { .. } => "show a terminal",
+        Deed::OpenServer { .. } => "show a page",
+        Deed::Connect { .. } | Deed::Disconnect { .. } => "change who is connected",
+        Deed::ShowItem { .. } => "open notes, mail or documents",
+        Deed::ActOnItem { .. } => "change notes, mail or tasks",
+        Deed::ShowMachine { about } if *about != MachineQuestion::WhySlow => {
+            "show what the computer is doing"
+        }
+        _ => return None,
+    })
 }
 
 /// Whether what someone is at shows code.

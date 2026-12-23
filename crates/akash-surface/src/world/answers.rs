@@ -24,7 +24,7 @@ impl Body {
 
 /// Asking what was typed. There is no answer yet, and `Enter` says so.
 pub fn offer(world: World, words: &Words) -> Option<Offer> {
-    let asks = words.text.contains(' ') && world.asking.meant.offers().is_empty();
+    let asks = words.text.contains(' ') && world.asking.meant.offers(None).is_empty();
     asks.then(|| Offer {
         label: "Ask".into(),
         effect: "This window can't answer questions yet".into(),

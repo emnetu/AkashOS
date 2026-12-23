@@ -14,7 +14,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
 
 use super::{answers, areas, flag, focus::Why, state::World};
-use found::PAGE;
+use found::{Found, PAGE};
 use meant::Meant;
 use words::Words;
 
@@ -151,14 +151,15 @@ impl Asking {
 }
 
 /// What can be done and fits the words.
-fn entries(world: World, most: usize) -> Vec<Offer> {
+fn entries(world: World, found: Option<&Found>) -> Vec<Offer> {
     let words = Words::new(&world.asking.text.get());
     let mut named = projects(world, &words);
     named.extend(areas::offers(world, &words));
     named.extend(own(world, &words));
     let question = answers::offer(world, &words);
-    let mut all = meant::ordered(&words, world.asking.meant.offers(), named, question);
-    all.truncate(most);
+    let understood = world.asking.meant.offers(found);
+    let mut all = meant::ordered(&words, understood, named, question);
+    all.truncate(if found.is_some() { FEW } else { MOST });
     all
 }
 
@@ -232,14 +233,7 @@ pub fn Field() -> impl IntoView {
     });
     let entries = Memo::new(move |_| {
         if asking.open.get() {
-            entries(
-                world,
-                if found.with(Option::is_some) {
-                    FEW
-                } else {
-                    MOST
-                },
-            )
+            found.with(|found| entries(world, found.as_ref()))
         } else {
             Vec::new()
         }
