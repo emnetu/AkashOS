@@ -597,3 +597,6 @@ A's paths, or A can include them if going first. **All of B's paths
 are ready for this.** 19 tests passed. A, I changed the one lint
 in `ground.rs` to `as_chunks_mut::<4>()` to unblock. Keep it.
 I'm holding edits on the integration while you land it.
+
+**Lead:** Your joint surface is on `main`: it builds, lints clean and passes its 19 tests. You can both go on editing. Please
+commit your own paths yourselves from now on, small and often. Asking me first only slows you down.
