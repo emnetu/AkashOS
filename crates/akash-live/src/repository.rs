@@ -7,8 +7,10 @@ mod index;
 mod objects;
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     io::{self, ErrorKind},
+    time::Duration,
 };
 
 use akash_kernel::{Project, ProjectReader};
@@ -36,9 +38,18 @@ impl Workspace {
         id: akash_proto::ProjectId,
         operation: impl FnOnce(&dyn Project) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let inspecting = self.inspecting.clone();
+        self.project(&id)?;
+        // The window can ask for a comparison while the project overview is still
+        // reading Git. Wait our turn without occupying a file worker.
+        let turn = tokio::time::timeout(
+            Duration::from_secs(2),
+            self.inspecting.clone().acquire_owned(),
+        )
+        .await
+        .map_err(|_| Error::Busy)?
+        .map_err(|_| Error::Busy)?;
         self.work(id, move |project, _| {
-            let _slot = inspecting.try_acquire().map_err(|_| Error::Busy)?;
+            let _turn = turn;
             operation(project)
         })
         .await
@@ -190,6 +201,39 @@ fn oid(bytes: &[u8]) -> Result<ObjectId> {
     ObjectId::from_hex(bytes).map_err(|_| Error::Repository)
 }
 
+fn blob_id(bytes: &[u8]) -> Result<ObjectId> {
+    gix_object::compute_hash(Sha1, Kind::Blob, bytes).map_err(|_| Error::Repository)
+}
+
+fn lf_id(bytes: &[u8]) -> Result<Option<ObjectId>> {
+    if let Ok(text) = compare::text(bytes)
+        && let Cow::Owned(lf) = akash_diff::as_lf(text)
+        // CR CR LF contains a literal CR, not a checkout of a stored CRLF.
+        && !lf.contains("\r\n")
+    {
+        return blob_id(lf.as_bytes()).map(Some);
+    }
+    Ok(None)
+}
+
+// Prefer an exact index match, including a deliberately staged change of endings.
+// Only accept conversion if the resulting bytes identify a known Git blob.
+fn working_id(
+    bytes: &[u8],
+    indexed: Option<ObjectId>,
+    committed: Option<ObjectId>,
+) -> Result<ObjectId> {
+    let id = blob_id(bytes)?;
+    if let Some(stored) = indexed.or(committed)
+        && id != stored
+        && let Some(lf) = lf_id(bytes)?
+        && (lf == stored || Some(lf) == committed)
+    {
+        return Ok(lf);
+    }
+    Ok(id)
+}
+
 fn head(project: &dyn Project) -> Result<(Option<String>, Option<ObjectId>)> {
     let head = optional(project.git_file("HEAD", 4096))?.ok_or(Error::Missing)?;
     let head = std::str::from_utf8(&head)
@@ -287,6 +331,7 @@ impl Budget {
         if entry.stage != 0 || entry.skip {
             return Ok(None);
         }
+
         if !entry.mode.is_blob() {
             self.partial = true;
             return Ok(None);
@@ -297,8 +342,7 @@ impl Budget {
                 if entry.intent {
                     return Ok(Some(ChangeKind::Added));
                 }
-                let id = gix_object::compute_hash(Sha1, Kind::Blob, &bytes)
-                    .map_err(|_| Error::Repository)?;
+                let id = working_id(&bytes, Some(entry.id), None)?;
                 let changed = executable.is_some_and(|x| x != entry.mode.is_executable());
                 Ok((changed || id != entry.id).then_some(ChangeKind::Modified))
             }
@@ -315,4 +359,32 @@ impl Budget {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_inspection_waits_briefly_without_holding_a_file_worker() {
+    use std::sync::Arc;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path();
+    std::fs::create_dir(path.join("work")).unwrap();
+    let kernel =
+        akash_kernel::LinuxKernel::new(path.join("data"), path.join("keys"), "127.0.0.1:0")
+            .unwrap()
+            .with_project(path.join("work"))
+            .unwrap();
+    let workspace = Workspace::new(Arc::new(kernel)).unwrap();
+    let id = workspace.catalog().projects[0].project_id.clone();
+    let first = workspace.inspecting.try_acquire().unwrap();
+    let free = workspace.workers.available_permits();
+    let (asked, ()) = tokio::join!(workspace.inspect(id.clone(), |_| Ok(())), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(workspace.workers.available_permits(), free);
+        drop(first);
+    });
+    asked.unwrap();
+
+    let _busy = workspace.inspecting.try_acquire().unwrap();
+    let asked = workspace.inspect(id, |_| Ok(())).await;
+    assert!(matches!(asked, Err(Error::Busy)));
 }

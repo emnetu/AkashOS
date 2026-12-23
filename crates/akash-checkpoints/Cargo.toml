@@ -3,6 +3,7 @@ name = "akash-checkpoints"
 description = "Earlier versions of a project's files, and the way back to them."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [dependencies]
@@ -15,6 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 zeroize = "1"
 

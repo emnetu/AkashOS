@@ -8,6 +8,7 @@ mod repository;
 mod search;
 mod terminal;
 
+pub use checkpoints::CheckpointListener;
 pub use files::{FileListener, SaveOutcome};
 pub use terminal::Listener;
 
@@ -67,10 +68,10 @@ pub enum Error {
     NoUndo,
     #[error(transparent)]
     Checkpoint(#[from] akash_checkpoints::Error),
-    #[error(
-        "Close this project's terminals first. What runs in them could write to the same files."
-    )]
-    OpenTerminal,
+    #[error("This project couldn't be saved first, so there would be no way back. {0}")]
+    NoWayBack(Box<Error>),
+    #[error("{}", still_open(project, *open))]
+    OpenTerminal { project: String, open: usize },
     #[error("Choose up to 32 different files and their current revisions.")]
     InvalidWatch,
     #[error("This is a binary file, not editable text.")]
@@ -113,14 +114,20 @@ pub fn diff_text(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
     akash_diff::diff_text(before, after).map_err(Error::from)
 }
 
+fn still_open(project: &str, open: usize) -> String {
+    let (terminals, them) = match open {
+        1 => (format!("The terminal in {project} is"), "it"),
+        _ => (format!("{open} terminals in {project} are"), "them"),
+    };
+    format!("{terminals} still open and could change the same files. End {them}, then go back.")
+}
+
 pub struct Workspace {
     kernel: SharedKernel,
     projects: Vec<(GrantedProject, Arc<dyn Project>)>,
     terminals: terminal::Sessions,
     workers: Arc<Semaphore>,
-    checkpoints: Arc<Checkpoints>,
-    /// Turns for what goes through a whole project.
-    saving: Arc<Semaphore>,
+    keeper: checkpoints::Keeper,
     watches: Arc<Semaphore>,
     inspecting: Arc<Semaphore>,
     searches: search::Searches,
@@ -145,12 +152,11 @@ impl Workspace {
             ));
         }
         Ok(Self {
-            checkpoints: Arc::new(Checkpoints::new(kernel.clone())),
+            keeper: checkpoints::Keeper::new(kernel.clone()),
             kernel,
             projects,
             terminals: terminal::Sessions::new(),
             workers: Arc::new(Semaphore::new(3)),
-            saving: Arc::new(Semaphore::new(2)),
             watches: Arc::new(Semaphore::new(8)),
             inspecting: Arc::new(Semaphore::new(1)),
             searches: search::Searches::new(),
@@ -160,7 +166,7 @@ impl Workspace {
 
     /// Share one holder of each project's checkpoint volume with runs and reviews.
     pub fn checkpoints(&self) -> Arc<Checkpoints> {
-        self.checkpoints.clone()
+        self.keeper.checkpoints.clone()
     }
 
     pub fn catalog(&self) -> LiveCatalog {

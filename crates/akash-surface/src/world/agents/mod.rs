@@ -12,8 +12,8 @@ mod together;
 use std::collections::{HashMap, HashSet};
 
 use akash_proto::{
-    Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunCursor,
-    RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunUpdates,
+    AskedBy, Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer,
+    RunCursor, RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunUpdates,
 };
 use akash_space::Size;
 use leptos::prelude::*;
@@ -33,6 +33,10 @@ use question::{Draft, Question};
 use together::Group;
 
 const ATTENTION: &str = "agents/question";
+
+fn held_enter(event: &KeyboardEvent) -> bool {
+    event.repeat() && event.key() == "Enter"
+}
 
 /// The first id survives a second look. Only the current id can be sent.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -304,6 +308,14 @@ impl Crew {
         let Some(lead) = self.find(&group.lead.run) else {
             return;
         };
+        if lead.state != RunState::Stopped
+            && !lead
+                .question
+                .as_ref()
+                .is_some_and(|q| q.state == QuestionState::Open)
+        {
+            return;
+        }
         for member in group.members() {
             if let Some(run) = self.find(&member.run)
                 && Asked::of(&run).as_ref() == Some(member)
@@ -319,7 +331,12 @@ impl Crew {
             sample.resume(self, &id);
         } else {
             self.request(id.clone(), async move {
-                live::post("/api/run/resume", &RunResume { run_id: id, words }, None).await
+                let request = RunResume {
+                    run_id: id,
+                    words,
+                    may_change: None,
+                };
+                live::post("/api/run/resume", &request, None).await
             });
         }
     }
@@ -425,11 +442,17 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             run,
             question,
             choice,
-        } => crew.answer(RunAnswer {
-            run_id: run,
-            question_id: question,
-            answer: RunReply::Choice { choice },
-        }),
+            also,
+        } => {
+            let all = std::iter::once(AskedBy { run, question }).chain(also);
+            all.for_each(|asked| {
+                crew.answer(RunAnswer {
+                    run_id: asked.run,
+                    question_id: asked.question,
+                    answer: RunReply::Choice { choice },
+                })
+            });
+        }
         Deed::ReviewRun { run } => review::open(crew, &run),
         Deed::StopRun { run } => crew.stop(run),
         other => return Some(other),

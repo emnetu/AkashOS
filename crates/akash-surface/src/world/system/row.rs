@@ -4,6 +4,7 @@ use akash_proto::{Setting, SettingName, Settings};
 use leptos::prelude::*;
 
 use super::{
+    connect,
     sentences::{self, choices, is_number, step},
     settings::Page,
 };
@@ -185,6 +186,7 @@ fn beside(page: Page, name: SettingName, now: Memo<Setting>) -> impl IntoView {
     view! {
         {unsaved}
         {silent}
+        {(name == SettingName::Provider).then(|| connect::ways(page.world))}
         {came_as}
     }
 }

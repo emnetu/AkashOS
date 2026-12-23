@@ -3,6 +3,7 @@ name = "akash-surface"
 description = "What the person sees: canvas, cards, launcher and swarm. Compiles to WebAssembly."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [dependencies]
@@ -12,6 +13,7 @@ akash-proto.workspace = true
 akash-space.workspace = true
 console_error_panic_hook = "0.1"
 futures-util = "0.3"
+imara-diff = { version = "0.2", default-features = false }
 gloo-net = { version = "0.8", default-features = false, features = ["http", "json"] }
 js-sys = "0.3"
 leptos = { version = "0.8", features = ["csr"] }
@@ -21,13 +23,14 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 wasm-streams = "0.5"
 web-sys = { version = "0.3", features = [
-    "AbortController", "AbortSignal", "AddEventListenerOptions", "CanvasRenderingContext2d", "ClipboardEvent",
+    "AbortController", "AbortSignal", "AbstractRange", "AddEventListenerOptions", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent", "CompositionEvent",
     "CssStyleDeclaration", "DataTransfer", "Document", "DocumentFragment", "DomRect", "DomRectList", "DomTokenList", "Element",
     "EventTarget", "FocusEvent", "FocusOptions", "History", "HtmlCanvasElement", "HtmlCollection", "HtmlDialogElement", "HtmlElement",
-    "HtmlImageElement", "HtmlInputElement", "HtmlTextAreaElement", "ImageData", "KeyboardEvent", "Location",
+    "HtmlImageElement", "HtmlInputElement", "HtmlTextAreaElement", "ImageData", "InputEvent",
+    "IntersectionObserver", "IntersectionObserverEntry", "KeyboardEvent", "Location",
     "MediaQueryList", "MediaQueryListEvent", "MouseEvent", "Navigator", "Node", "NodeList",
     "Performance", "PointerEvent", "Range", "Request", "RequestInit", "RequestMode", "RequestRedirect", "ResizeObserver",
-    "ResizeObserverEntry", "ScrollBehavior", "ScrollIntoViewOptions", "Selection", "Storage", "SvgElement", "TreeWalker", "Url", "UrlSearchParams",
+    "ResizeObserverEntry", "ScrollBehavior", "ScrollIntoViewOptions", "Selection", "StaticRange", "Storage", "SvgElement", "TreeWalker", "Url", "UrlSearchParams",
     "WebGl2RenderingContext", "WebGlProgram", "WebGlShader", "WebGlUniformLocation", "WheelEvent",
     "Window",
 ] }

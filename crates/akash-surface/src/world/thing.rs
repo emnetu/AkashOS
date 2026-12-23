@@ -19,7 +19,11 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
     let measured = size.h == 0.0;
     let full = NodeRef::<html::Div>::new();
     if measured {
-        measure::size(full, move |size| world.stand(thing, size.h));
+        measure::size(full, move |size| {
+            if thing.filled.get_untracked() {
+                world.stand(thing, size.h);
+            }
+        });
     } else if thing.loose {
         world.stand(thing, size.h);
     }
@@ -52,20 +56,22 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
         event.stop_propagation();
         world.close(thing);
     };
-    let bar = if thing.loose {
-        Either::Left(view! {
-            <button
-                class="w-close"
-                data-testid="close"
-                aria-label=move || format!("Close {}", thing.title.get())
-                on:click=close
-            >
-                <kbd>"Esc"</kbd>
-            </button>
-        })
-    } else {
-        // It keeps its room, so what is below it stays as tall as it was.
-        Either::Right(view! { <kbd class="w-hint w-out">"Esc"</kbd> })
+    let bar = move || {
+        if thing.loose && !thing.kept.get() {
+            Either::Left(view! {
+                <button
+                    class="w-close"
+                    data-testid="close"
+                    aria-label=move || format!("Close {}", thing.title.get())
+                    on:click=close
+                >
+                    <kbd>"Esc"</kbd>
+                </button>
+            })
+        } else {
+            // It keeps its room, so what is below it stays as tall as it was.
+            Either::Right(view! { <kbd class="w-hint w-out">"Esc"</kbd> })
+        }
     };
     view! {
         <article

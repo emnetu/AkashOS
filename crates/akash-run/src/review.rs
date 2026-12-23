@@ -15,8 +15,9 @@ use crate::{
     blocks::{Compared, LINES},
     copy::now_in,
     handover::{Handed, Places},
+    may::allows,
     names::{holds_a_key, runs_later},
-    store::{Record, Store, digest, digest_of},
+    store::{Record, Store, digest, digest_of, digest_of_text},
 };
 
 /// The contents of a file and whether it can be executed. `None` when it isn't there.
@@ -29,23 +30,37 @@ pub(crate) struct Looked {
     pub now: Vec<std::result::Result<Now, String>>,
     handed: Option<Handed>,
     outdated: Vec<String>,
+    wanted: Vec<String>,
 }
 
 impl Looked {
     pub fn at(store: &Store, record: &Record, project: &dyn Project) -> Result<Self> {
-        let places = Places::of(store, &record.run_id)?;
+        let mut places = Places::of(store, &record.run_id)?;
+        let files = places.files.iter_mut();
+        let now = files.map(|file| {
+            let now = shown_now(project, &file.path)?;
+            file.versions
+                .end_like(now.as_ref().map(|(data, _)| &data[..]));
+            Ok(now)
+        });
+        let now = now.collect();
         let files = places.files.iter();
-        let changed: BTreeSet<&str> = files.clone().map(|file| file.path.as_str()).collect();
+        let changed: BTreeSet<&str> = files.map(|file| file.path.as_str()).collect();
         let marks = store.marks(&record.run_id)?.into_iter();
         let read = marks.filter_map(|(path, mark)| Some((path, mark.in_project?)));
         let others = read.filter(|(path, _)| !changed.contains(path.as_str()));
         let outdated = others.filter(|(path, read)| {
             let now = now_in(project, path).ok().flatten();
-            now.is_none_or(|(data, _)| digest(&data) != *read)
+            now.is_none_or(|(data, _)| digest_of_text(&data) != *read)
         });
         Ok(Self {
-            now: files.map(|file| shown_now(project, &file.path)).collect(),
+            now,
             outdated: outdated.map(|(path, _)| path).collect(),
+            wanted: {
+                let wanted = record.wanted.iter();
+                let still = wanted.filter(|path| !allows(&record.may_change, path));
+                still.cloned().collect()
+            },
             handed: record
                 .handed
                 .clone()
@@ -115,10 +130,12 @@ impl Looked {
                 unsaid: handed.unsaid(blocks.len()),
                 sentences: handed.sentences,
                 not_done: handed.not_done,
+                found: handed.found,
             }),
             blocks,
             files,
             outdated: self.outdated,
+            wanted: self.wanted,
         }
     }
 }
@@ -127,7 +144,7 @@ impl Looked {
 fn shown_now(project: &dyn Project, path: &str) -> std::result::Result<Now, String> {
     let now = now_in(project, path)?;
     if now.as_ref().is_some_and(|(data, _)| has_key(data)) {
-        return Err("It has a private key in it now, so AkashOS leaves it alone.".into());
+        return Err("It has a secret key in it now, so AkashOS leaves it alone.".into());
     }
     Ok(now)
 }
@@ -144,7 +161,7 @@ pub(crate) fn not_now(record: &Record) -> Option<&'static str> {
         }
         RunState::NeedsYou => Some("It waits for an answer from you. Give it, or stop the agent."),
         _ if record.state == RunState::Applied || record.applied.is_some() => {
-            Some("It is in the project already.")
+            Some("It is in your project already.")
         }
         _ => None,
     }
@@ -183,9 +200,13 @@ impl Runs {
         let record = self.0.record(run_id)?;
         let project = &*self.place_of(&record)?.project;
         let versions = self.0.store.versions(run_id, path)?;
-        let versions = versions.ok_or(Error::Missing("This run didn't change that file."))?;
+        let mut versions = versions.ok_or(Error::Missing("This run didn't change that file."))?;
+        let now = now_in(project, path);
+        if let Ok(Some((data, _))) = &now {
+            versions.end_like(Some(data));
+        }
         let (start, agent) = (versions.start.as_deref(), versions.agent.as_deref());
-        let (now, meanwhile) = match now_in(project, path) {
+        let (now, meanwhile) = match now {
             Ok(now) => {
                 let now = now.as_ref().map(|(data, _)| &data[..]);
                 let can_show = !now.is_some_and(has_key);

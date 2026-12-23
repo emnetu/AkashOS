@@ -1,15 +1,15 @@
 //! What changed, in words: the days of the list, why a change can't be taken back any more,
 //! and what can be pressed at it. Nothing in here knows the window or the service.
 
-use akash_proto::{Actor, HISTORY_DAYS, History, HistoryTarget, PastChange, Since};
+use akash_proto::{Actor, HISTORY_DAYS, HistoryTarget, PastChange, Since};
 
 use crate::canvas::cards::format::Clock;
 
-/// "at 9:04", "yesterday at 9:04", "on Monday", "on 20 December".
+/// "at 09:04", "yesterday at 09:04", "on Monday", "on 20 December".
 pub fn when(clock: &Clock, ms: i64) -> String {
     match clock.days_away(ms) {
-        0 => format!("at {}", clock.time(ms)),
-        -1 => format!("yesterday at {}", clock.time(ms)),
+        0 => format!("at {}", clock.exact(ms)),
+        -1 => format!("yesterday at {}", clock.exact(ms)),
         _ => format!("on {}", day(clock, ms)),
     }
 }
@@ -114,8 +114,8 @@ pub fn way_back(change: &PastChange) -> Option<(&'static str, u64)> {
 }
 
 /// Below the last line: how far back the list goes.
-pub fn end(history: &History, clock: &Clock) -> String {
-    match history.complete_after_ms {
+pub fn end(complete_after_ms: Option<i64>, clock: &Clock) -> String {
+    match complete_after_ms {
         Some(ms) => {
             let since = when(clock, ms);
             let since = since.strip_prefix("on ").unwrap_or(&since);
@@ -174,7 +174,7 @@ mod tests {
     fn a_moment_is_said_the_way_a_person_would() {
         for (ago, said) in [
             (HOUR, "at 13:00"),
-            (14 * HOUR, "at 0:00"),
+            (14 * HOUR, "at 00:00"),
             (14 * HOUR + 60_000, "yesterday at 23:59"),
             (2 * DAY, "on Monday"),
             (6 * DAY, "on Thursday"),
@@ -308,14 +308,12 @@ mod tests {
 
     #[test]
     fn the_end_of_the_list_admits_what_had_to_go() {
-        let mut history = History::default();
         assert_eq!(
-            end(&history, &CLOCK),
+            end(None, &CLOCK),
             "That's everything from the last 30 days."
         );
-        history.complete_after_ms = Some(CLOCK.now_ms - 9 * DAY);
         assert_eq!(
-            end(&history, &CLOCK),
+            end(Some(CLOCK.now_ms - 9 * DAY), &CLOCK),
             "That's everything since 14 December. Older changes had to go, to make room."
         );
     }

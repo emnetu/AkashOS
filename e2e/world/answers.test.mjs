@@ -1,0 +1,250 @@
+// A question, its answer, and the way back. Needs a service with the sample world, with or
+// without a project. What is kept there is let go.
+//
+//   node --test e2e/world/answers.test.mjs
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { browser, clean, open, ready, still, where } from "./window.mjs";
+
+let chrome;
+before(async () => {
+  chrome = await browser();
+});
+after(() => chrome?.close());
+
+const answer = ".w-answer-body";
+const kept = `${answer} [data-testid=pin][aria-pressed=true]`;
+
+/// The real desk, once the ticket has been exchanged.
+async function desk(options) {
+  const page = await open(chrome, {
+    hash: "#next",
+    before: async page => {
+      await page.waitForFunction(() => document.body.innerText.length > 40);
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(async () => {
+        const headers = { "x-akash-window": sessionStorage.getItem("akash.window") };
+        for (const { id } of await (await fetch("/api/canvas", { headers })).json()) {
+          await fetch(`/api/canvas/${encodeURIComponent(id)}`, { method: "DELETE", headers });
+        }
+      });
+    },
+    ...options,
+  });
+  await ready(page);
+  await still(page);
+  return page;
+}
+
+/// Nothing went wrong. A project may still be busy with the window before this one, and is
+/// asked again.
+function fine(page) {
+  const wrong = page.wrong.filter(words => !/status of 429/.test(words));
+  clean({ wrong });
+}
+
+/// What the service says, asked from inside the window.
+function told(page, address) {
+  return page.evaluate(async address => {
+    const headers = { "x-akash-window": sessionStorage.getItem("akash.window") };
+    return (await fetch(address, { headers })).json();
+  }, address);
+}
+
+/// Waits until the service has noted that someone is up close, so a reload leads back here.
+async function noted(page) {
+  for (let tries = 0; tries < 40; tries++) {
+    if ((await told(page, "/api/world")).view?.zoom > 0.5) return;
+    await page.waitForTimeout(100);
+  }
+  assert.fail("The service never heard where someone is");
+}
+
+/// Presses the pin, and waits until the service has heard of it.
+async function pin(page) {
+  const saved = page.waitForResponse(response => /\/api\/canvas\//.test(response.url()));
+  await page.locator(`${answer} [data-testid=pin]`).click();
+  assert.ok((await saved).ok());
+}
+
+async function ask(page, words) {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type(words);
+  await page.keyboard.press("Enter");
+  await page.locator(`${answer} h1`).last().waitFor();
+  await still(page);
+}
+
+/// How large text is drawn from where someone stands. From far away there are only names, and
+/// going to a place shows it whole.
+function size(page) {
+  return page.evaluate(() => {
+    const head = document.querySelector(".w-head");
+    return head ? head.getBoundingClientRect().width / head.offsetWidth : 0.86;
+  });
+}
+
+/// Where everything in sight stands on the screen.
+function stands(page) {
+  return page.evaluate(() => {
+    const all = document.querySelectorAll(".w-head, [data-testid=place-card], [data-testid=thing]");
+    const seen = [...all].filter(one => one.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    return seen.map(one => {
+      const { x, y, width } = one.getBoundingClientRect();
+      return `${one.dataset.testid ?? one.className} ${[x, y, width].map(Math.round).join(" ")}`;
+    });
+  });
+}
+
+/// Whether the answer covers anything, and how large its text is drawn.
+function look(page) {
+  return page.evaluate(() => {
+    const shown = document.querySelector(".w-answer-body").closest("[data-testid=thing]");
+    const a = shown.getBoundingClientRect();
+    const others = document.querySelectorAll(".w-head, .w-need, [data-testid=thing]");
+    const covered = [...others].filter(other => {
+      const b = other.getBoundingClientRect();
+      if (other.contains(shown) || shown.contains(other)) return false;
+      return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+    });
+    const heading = shown.querySelector("h1");
+    const top = heading.getBoundingClientRect().top;
+    const sky = document.querySelector(".w-sky").getBoundingClientRect();
+    return {
+      covered: covered.map(other => other.className),
+      scale: a.width / shown.offsetWidth,
+      headed: top >= sky.top && top < sky.bottom,
+    };
+  });
+}
+
+for (const [width, height] of [[1440, 900], [1280, 800]]) {
+  test(`A question is answered beside where someone is, and Esc leads back, at ${width}x${height}`, async () => {
+    const page = await desk({ width, height });
+    const from = await stands(page);
+    const large = await size(page);
+    await ask(page, "show my mail");
+    const seen = await look(page);
+    assert.deepEqual(seen.covered, []);
+    assert.ok(seen.scale > large - 0.01, `Nothing gets smaller for it: ${large} before, ${seen.scale} now`);
+    assert.ok(seen.headed, "The sentence that answers the question is in sight");
+    const rows = page.locator(`${answer} tbody tr`);
+    assert.ok((await rows.count()) >= 5);
+    assert.match(await page.locator(answer).innerText(), /Read (at|yesterday)/);
+    // The caret stands in a word when the next question comes to mind.
+    await page.locator(`${answer} input`).fill("the");
+    await page.keyboard.press("ArrowLeft");
+    await still(page);
+    const line = await where(page);
+    await ask(page, "tasks");
+    assert.equal(await page.locator(answer).count(), 2);
+    await page.keyboard.press("Escape");
+    await still(page);
+    assert.deepEqual(await where(page), line);
+    await page.keyboard.press("Escape");
+    await still(page);
+    assert.deepEqual(await stands(page), from);
+    assert.equal(await page.locator(answer).count(), 0);
+    fine(page);
+    await page.context().close();
+  });
+}
+
+test("An answer that takes its time is waited for beside where someone is", async () => {
+  const page = await desk();
+  const large = await size(page);
+  await page.route("**/api/ask", async route => {
+    await new Promise(done => setTimeout(done, 1200));
+    await route.continue();
+  });
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("show my mail");
+  await page.keyboard.press("Enter");
+  const cancel = page.locator(answer).getByRole("button", { name: "Cancel" });
+  await cancel.waitFor();
+  assert.match(await page.locator(answer).innerText(), /Show my mail/);
+  await page.locator(`${answer} h1`).waitFor({ timeout: 5000 });
+  await still(page);
+  assert.equal(await cancel.count(), 0);
+  const seen = await look(page);
+  assert.deepEqual(seen.covered, []);
+  assert.ok(seen.scale > large - 0.01 && seen.headed, JSON.stringify({ large, ...seen }));
+  fine(page);
+  await page.context().close();
+});
+
+test("Whoever goes on typing asks the next question", async () => {
+  const page = await desk();
+  await ask(page, "show my mail");
+  await page.keyboard.type("tasks");
+  assert.equal(await page.evaluate(() => document.activeElement.value), "tasks");
+  await page.context().close();
+});
+
+/// The lines above the field for some words, and which of them Enter takes.
+async function lines(page, words) {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type(words);
+  // What is looked for in a project takes a moment, and says so.
+  await page.waitForTimeout(100);
+  await page.waitForFunction(() => !/^Looking in/.test(document.querySelector(".w-found:not([hidden]) span")?.textContent ?? ""));
+  const all = page.getByTestId("entry");
+  return {
+    all: await all.locator("strong").allInnerTexts(),
+    taken: await all.and(page.locator('[aria-selected="true"]')).locator("strong").allInnerTexts(),
+  };
+}
+
+test("What can be done comes before the question, and the question before what was found", async () => {
+  const page = await desk();
+  for (const words of ["make it darker", "can you make it darker?"]) {
+    const { all, taken } = await lines(page, words);
+    assert.deepEqual(taken, ["Make it dark"], words);
+    assert.ok(all.includes("Ask"), `“${words}” can be asked too`);
+  }
+  for (const words of ["zebra", "zebra?", "show my mail"]) {
+    assert.deepEqual((await lines(page, words)).taken, ["Ask"], words);
+  }
+  const searched = (await told(page, "/api/world")).places.some(place => place.project);
+  const asks = (await lines(page, "find zebra")).all.includes("Ask");
+  assert.equal(asks, !searched, "Whoever says find isn't asking, unless there is nothing to search");
+  fine(page);
+  await page.context().close();
+});
+
+test("What is kept is still there after a reload, until it isn't kept any more", async () => {
+  const page = await desk();
+  await ask(page, "what needs a reply?");
+  const said = await page.locator(`${answer} h1`).innerText();
+  await pin(page);
+  await page.locator(kept).waitFor();
+  await noted(page);
+  await page.reload();
+  await ready(page);
+  await page.locator(kept).waitFor();
+  assert.equal(await page.locator(`${answer} h1`).innerText(), said);
+  await pin(page);
+  await page.locator(kept).waitFor({ state: "detached" });
+  await page.reload();
+  await ready(page);
+  await still(page);
+  assert.equal(await page.locator(answer).count(), 0);
+  fine(page);
+  await page.context().close();
+});
+
+test("A question without an answer says so and suggests others", async () => {
+  const page = await desk();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("zebra?");
+  await page.keyboard.press("Enter");
+  await page.locator('[data-testid="notice"]').waitFor();
+  await still(page);
+  assert.ok((await page.locator('[data-testid="notice"]').innerText()).length > 20);
+  await page.keyboard.press("Escape");
+  await still(page);
+  assert.equal(await page.locator('[data-testid="notice"]').count(), 0);
+  fine(page);
+  await page.context().close();
+});

@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 use akash_kernel::Kernel;
-use akash_proto::{PracticeStep, RunReview};
+use akash_proto::{PracticeStep, RunPath, RunReview};
 use serde_json::json;
 
 use super::*;
@@ -94,7 +94,7 @@ async fn what_the_person_chose_goes_in_and_comes_out_again() {
     let applied = runs.apply(&accept(&runs, &run, &[0, 1, 2], &[])).unwrap();
     let shown = &applied.run;
     assert_eq!((shown.state, shown.can_undo), (RunState::Applied, true));
-    let because = "You put a part of it into the project. 3 files changed.";
+    let because = "You put a part of it into your project. 3 files changed.";
     assert_eq!(shown.because, because);
     assert!(
         outcomes(applied)
@@ -111,12 +111,12 @@ async fn what_the_person_chose_goes_in_and_comes_out_again() {
     ]);
     assert_eq!(all(&lab), expected);
     let twice = conflict(runs.apply(&accept(&runs, &run, &[3], &[])));
-    assert_eq!(twice, "It is in the project already.");
+    assert_eq!(twice, "It is in your project already.");
 
     let undone = runs.undo(&run.run_id).unwrap();
     let shown = &undone.run;
     assert_eq!((shown.state, shown.can_undo), (RunState::Ready, false));
-    let because = "You undid it. Nothing of it is in the project any more.";
+    let because = "You undid it. Nothing of it is in your project any more.";
     assert_eq!(shown.because, because);
     assert!(
         outcomes(undone)
@@ -125,6 +125,7 @@ async fn what_the_person_chose_goes_in_and_comes_out_again() {
     );
     assert_eq!(all(&lab), before);
     assert_eq!(checkpoints(&lab, &runs), 0);
+    assert!(runs.standing(&shop()).is_none());
     let twice = conflict(runs.undo(&run.run_id));
     assert_eq!(twice, "There is nothing to undo.");
     let shown = now(&runs, &run.run_id);
@@ -153,7 +154,7 @@ async fn what_the_person_changed_meanwhile_stays() {
     let why = conflict(runs.apply(&accept(&runs, &run, &[0, 1], &[])));
     assert_eq!(
         why,
-        "Nothing was applied, because of page.md. The project has something else in the same \
+        "Nothing was applied, because of page.md. Your project has something else in the same \
          place now. Decide which of the two stays."
     );
     assert_eq!((is(), checkpoints(&lab, &runs)), (mine.clone(), 0));
@@ -185,6 +186,73 @@ async fn what_the_person_changed_meanwhile_stays() {
     let kept = ("page.md".to_owned(), FileOutcome::KeptYours);
     assert_eq!(outcomes(undone), [kept]);
     assert_eq!((is(), checkpoints(&lab, &runs)), (further, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn line_ends_that_a_checkout_changed_are_nobodys_change() {
+    let lab = Lab::new();
+    let file = lab.project().join("page.md");
+    let is = || fs::read_to_string(&file).unwrap();
+    let check_out = |ends: &str| {
+        for name in ["page.md", "hours.toml"] {
+            let file = lab.project().join(name);
+            let text = fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+            fs::write(&file, text.replace('\n', ends)).unwrap();
+        }
+    };
+    let changed = |place: usize| with(&page(), place, &format!("agent {place}."));
+    fs::write(&file, page()).unwrap();
+    let runs = lab.open().await;
+    let mut script = two_places();
+    script.push(read("hours.toml"));
+    let run = finished(&runs, script).await;
+
+    check_out("\r\n");
+    let review = look_at(&runs, &run);
+    assert!(review.outdated.is_empty());
+    assert!(!review.files[0].changed_meanwhile);
+    let shown = RunPath {
+        run_id: run.run_id.clone(),
+        path: "page.md".into(),
+    };
+    let shown = runs.file(&shown).ok().unwrap();
+    assert!(shown.meanwhile.unwrap().is_empty());
+    runs.apply(&accept(&runs, &run, &[0], &[])).unwrap();
+    assert_eq!(is(), changed(2).replace('\n', "\r\n"));
+
+    check_out("\n");
+    assert_eq!(is(), changed(2));
+    runs.undo(&run.run_id).unwrap();
+    assert_eq!(is(), page());
+
+    // And they were changed again between applying and undoing, next to a line of the person.
+    runs.apply(&accept(&runs, &run, &[1], &[])).unwrap();
+    fs::write(&file, with(&is(), 8, "mine 8.")).unwrap();
+    check_out("\r\n");
+    runs.undo(&run.run_id).unwrap();
+    assert_eq!(is(), with(&page(), 8, "mine 8.").replace('\n', "\r\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_written_anew_ends_as_it_did() {
+    let lab = Lab::new();
+    for (name, text) in [("with.md", "one\ntwo\n"), ("without.md", "one\ntwo")] {
+        fs::write(lab.project().join(name), text).unwrap();
+    }
+    let runs = lab.open().await;
+    let script = vec![
+        read("with.md"),
+        write("with.md", "one\n2"),
+        read("without.md"),
+        write("without.md", "one\n2\n"),
+    ];
+    let run = finished(&runs, script).await;
+    runs.apply(&accept(&runs, &run, &[0, 1], &[])).unwrap();
+    let is = all(&lab);
+    assert_eq!(
+        (&*is["with.md"], &*is["without.md"]),
+        ("one\n2\n", "one\n2")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -225,7 +293,7 @@ async fn only_what_the_person_has_read_is_applied() {
     let before = all(&lab);
     let why = conflict(runs.apply(&read));
     assert!(
-        why.starts_with("The result or the project has changed"),
+        why.starts_with("The result or your project has changed"),
         "{why}"
     );
 
@@ -270,6 +338,7 @@ async fn one_file_that_can_not_be_changed_keeps_all_the_others_out() {
     let shown = now(&runs, &run.run_id);
     assert_eq!((shown.state, &*shown.because), (RunState::Ready, refused));
     assert!(!shown.can_undo);
+    assert_eq!(runs.standing(&shop()).unwrap().needs.len(), 1);
 
     read_only(&b, false);
     runs.apply(&accept(&runs, &run, &every, &[])).unwrap();
@@ -337,7 +406,7 @@ async fn choosing_nothing_closes_a_result_and_keeps_its_copy() {
     fs::write(lab.project().join("page.md"), with(&page(), 2, "mine 2.")).unwrap();
     let before = all(&lab);
     let closed = runs.apply(&nothing).unwrap();
-    let because = "You put nothing of it into the project. Its copy is still here.";
+    let because = "You put nothing of it into your project. Its copy is still here.";
     assert_eq!(closed.run.because, because);
     assert_eq!(
         (closed.run.state, closed.run.can_undo),
@@ -350,7 +419,11 @@ async fn choosing_nothing_closes_a_result_and_keeps_its_copy() {
     let resume = |words: Option<&str>| {
         let words = words.map(Into::into);
         let run_id = run.run_id.clone();
-        runs.resume(akash_proto::RunResume { run_id, words })
+        runs.resume(akash_proto::RunResume {
+            run_id,
+            words,
+            may_change: None,
+        })
     };
     let why = conflict(resume(None));
     assert_eq!(why, "It is finished. Say what should be different.");

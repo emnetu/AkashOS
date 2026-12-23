@@ -11,7 +11,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlElement, KeyboardEvent};
 
-use super::{Controls, Crew, Desk, Reading, decision::Part, question};
+use super::{Crew, Desk, Reading, decision::Part, question};
 use crate::{live, world::work::diff};
 
 fn answered(crew: Crew, run: &Run) -> Option<AnyView> {
@@ -76,7 +76,7 @@ pub(super) fn show(
     desk: Desk,
     run: &Run,
     read: &Arc<Reading>,
-    controls: Controls,
+    writing: NodeRef<html::Input>,
 ) -> (AnyView, AnyView) {
     let crew = desk.crew;
     let selected = RwSignal::new(0_usize);
@@ -110,20 +110,12 @@ pub(super) fn show(
         }
         let at = selected.get_untracked();
         match event.key().as_str() {
-            " " if controls.accept && !event.shift_key() => {
-                if !event.repeat() {
-                    controls.all.update(|all| *all = !*all);
-                }
-            }
-            "Enter" if controls.accept && !event.shift_key() => {
-                if !event.repeat() {
-                    controls.decide.run(controls.all.get_untracked());
-                }
-            }
             "ArrowDown" if count > 0 => go((at + 1).min(count - 1)),
             "ArrowUp" => go(at.saturating_sub(1)),
-            "ArrowRight" => {
-                if let Some(lines) = lines.get_untracked() {
+            "Enter" | "ArrowRight" if count > 0 && !event.shift_key() => {
+                if !event.repeat()
+                    && let Some(lines) = lines.get_untracked()
+                {
                     let _ = lines.focus();
                 }
             }
@@ -131,7 +123,7 @@ pub(super) fn show(
                 go(usize::from(digit.as_bytes()[0] - b'1'))
             }
             letter if letter != " " && letter.chars().count() == 1 => {
-                if let Some(input) = controls.writing.get_untracked() {
+                if let Some(input) = writing.get_untracked() {
                     let _ = input.focus();
                 }
                 return;
@@ -266,7 +258,7 @@ fn place(id: &RunId, block: &RunBlock) -> AnyView {
             view! {
                 <p class="needs">"The same place changed in the project."</p>
                 <strong>"In the project now"</strong>
-                {comparison(yours)}
+                {comparison(&block.path, yours)}
             }
             .into_any()
         }
@@ -278,7 +270,7 @@ fn place(id: &RunId, block: &RunBlock) -> AnyView {
             </p>
             {standing}
             <p>"In the agent’s copy"</p>
-            {comparison(&block.lines)}
+            {comparison(&block.path, &block.lines)}
             {(more > 0).then(|| view! {
                 <Whole id=id.clone() path=block.path.clone() more />
             })}
@@ -287,11 +279,11 @@ fn place(id: &RunId, block: &RunBlock) -> AnyView {
     .into_any()
 }
 
-fn comparison(lines: &[DiffLine]) -> AnyView {
+fn comparison(path: &str, lines: &[DiffLine]) -> AnyView {
     if lines.is_empty() {
         return view! { <p>"No text to show here."</p> }.into_any();
     }
-    diff::excerpt(lines.to_vec())
+    diff::excerpt_for(path, lines.to_vec())
 }
 
 #[component]
@@ -328,7 +320,7 @@ fn Whole(id: RunId, path: String, more: u32) -> impl IntoView {
                     <strong>{who}</strong>
                     {match hunks {
                         None => "It can’t be shown as text.".into_any(),
-                        Some(hunks) => diff::lines(hunks.clone()),
+                        Some(hunks) => diff::lines_for(&file.path, hunks.clone()),
                     }}
                 }).collect_view().into_any()),
             Err(message) => Some(view! { <p role="alert">{message.clone()}</p> }.into_any()),

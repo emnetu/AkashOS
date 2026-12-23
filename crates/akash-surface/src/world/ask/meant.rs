@@ -1,0 +1,404 @@
+//! What the service understood of the words in the field, and what stands above what.
+//!
+//! `Enter` takes the first line, and this is the only place that decides which one it is:
+//!
+//! 1. Something that can be done, when every word belongs to it.
+//! 2. The question itself. One or two words are rarely a question, so there it comes after 3.
+//! 3. A file that is called that, or any file when somebody asked for files.
+//! 4. The words inside files. That is only offered, below everything else, and not at all when
+//!    the words were understood as something to do.
+//!
+//! Lines that an area offers by its own names are there at once. What the service understood
+//! comes a moment later and takes their place where both mean the same.
+
+use akash_proto::{Deed, GlanceRequest, MachineQuestion, Offer, StreamEvent, WhyNot};
+use leptos::{prelude::*, task::spawn_local};
+use web_sys::AbortController;
+
+use super::{
+    found::{Found, Row},
+    words::Words,
+};
+use crate::{
+    live,
+    world::{areas, state::World},
+};
+
+#[derive(Clone, Copy)]
+pub struct Meant {
+    /// What was understood last, and of which words.
+    understood: RwSignal<(String, Vec<Offer>)>,
+    asked: StoredValue<Option<AbortController>, LocalStorage>,
+    turn: StoredValue<u32>,
+    /// Why the computer is slow, as the service last said it.
+    slow: RwSignal<Option<String>>,
+}
+
+impl Meant {
+    pub fn new() -> Self {
+        Self {
+            understood: RwSignal::new(Default::default()),
+            asked: StoredValue::new_local(None),
+            turn: StoredValue::new(0),
+            slow: RwSignal::new(None),
+        }
+    }
+
+    /// Asks the service about every change of the words.
+    pub fn follow(self, world: World) {
+        Effect::new(move |_| {
+            let text = world.asking.text.get();
+            let asks = world.asking.open.get() && !text.trim().is_empty() && !world.sample;
+            self.stop();
+            if asks {
+                self.ask(world, text);
+            } else {
+                self.understood.set((text, Vec::new()));
+            }
+        });
+    }
+
+    fn stop(self) {
+        if let Some(asked) = self.asked.try_update_value(Option::take).flatten() {
+            asked.abort();
+        }
+    }
+
+    fn ask(self, world: World, text: String) {
+        let Ok(controller) = AbortController::new() else {
+            self.understood.set((text, Vec::new()));
+            return;
+        };
+        let signal = controller.signal();
+        self.asked.set_value(Some(controller));
+        self.turn.update_value(|turn| *turn = turn.wrapping_add(1));
+        let request = GlanceRequest {
+            seq: self.turn.get_value(),
+            query: text.clone(),
+            utc_offset_min: world.shell.offset_min,
+            at: world.here().map(|place| place.id.get_value()),
+            in_code: areas::is_at_code(world),
+        };
+        spawn_local(async move {
+            let answer = live::glance(request, &signal).await;
+            if signal.aborted() {
+                return;
+            }
+            // Without the service the lines of the areas are still there.
+            let offers = answer.map(|glance| glance.offers).unwrap_or_default();
+            self.understood.set((text, possible(offers)));
+        });
+    }
+
+    /// Whether the service hasn't answered yet for the words as they are now. What it
+    /// understood of the words before stays in sight until then, but `Enter` waits.
+    pub fn is_pending(self, world: World) -> bool {
+        let current = world.asking.text.get();
+        self.understood.with(|(text, _)| *text != current)
+    }
+
+    /// What was understood, without the files that the list below has as well. While that is
+    /// still looking, it may have them in a moment.
+    pub fn offers(self, below: Option<&Found>) -> Vec<Offer> {
+        let mut offers = self.understood.with(|(_, offers)| offers.clone());
+        offers.retain(|offer| match (&offer.deed, below) {
+            (Deed::OpenFile { path, .. }, Some(below)) => {
+                !below.looking && !below.rows.iter().any(|row| shown(row) == *path)
+            }
+            _ => true,
+        });
+        for offer in &mut offers {
+            // The answer is short enough to stand right there.
+            if is_why_slow(&offer.deed)
+                && let Some(why) = self.slow.get()
+            {
+                offer.effect = why;
+            }
+        }
+        offers
+    }
+
+    pub fn hears(self, event: &StreamEvent) {
+        if let StreamEvent::Machine { reading } = event {
+            let why = Some(&reading.why_slow);
+            if self.slow.with_untracked(|slow| slow.as_ref() != why) {
+                self.slow.set(why.cloned());
+            }
+        }
+    }
+
+    /// Answers "Why is it slow?" with the sentence of the last reading.
+    pub fn say_why_slow(self, world: World) {
+        match self.slow.get_untracked() {
+            Some(why) => world.say(why, None),
+            None => world.trouble("AkashOS doesn't know that yet. Ask again in a moment."),
+        }
+    }
+}
+
+pub fn is_why_slow(deed: &Deed) -> bool {
+    let about = MachineQuestion::WhySlow;
+    *deed == Deed::ShowMachine { about }
+}
+
+/// Without what this window has no way to do yet. If nothing else is left, the first of
+/// them says so.
+fn possible(mut offers: Vec<Offer>) -> Vec<Offer> {
+    let first = offers.first().cloned();
+    offers.retain(|offer| areas::missing(&offer.deed).is_none());
+    if offers.is_empty()
+        && let Some(first) = first
+        && let Some(what) = areas::missing(&first.deed)
+    {
+        offers.push(Offer {
+            effect: format!("This window can't {what} yet"),
+            deed: Deed::NotPossible {
+                what: format!("{what} in this window"),
+                why: WhyNot::Yet,
+            },
+            ..first
+        });
+    }
+    offers
+}
+
+/// What stands above the files that were found, and what stands below them.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Lines {
+    pub above: Vec<Offer>,
+    pub below: Vec<Offer>,
+}
+
+/// Puts everything that fits the words into the order in which `Enter` would take it.
+pub fn ordered(
+    words: &Words,
+    understood: Vec<Offer>,
+    others: Vec<Offer>,
+    question: Option<Offer>,
+    found: Option<&Found>,
+) -> Lines {
+    // Whoever typed the beginning of a line means that line.
+    let (begun, mut rest): (Vec<_>, Vec<_>) = others
+        .into_iter()
+        .partition(|offer| !words.is_empty() && words.begin(&offer.label));
+    let inside = rest.extract_if(.., |offer| looks_in_files(&offer.deed));
+    let inside: Vec<Offer> = inside.filter(|_| understood.is_empty()).collect();
+    let asks = is_sentence(&words.text) || found.is_some_and(|found| !is_called(words, found));
+    let (asked, asked_later) = match asks {
+        true => (question, None),
+        false => (None, question),
+    };
+    let mut above = understood;
+    for more in [begun, asked.into_iter().collect(), rest] {
+        let new = |offer: &Offer| !above.iter().any(|other| is_same(&other.deed, &offer.deed));
+        let new: Vec<Offer> = more.into_iter().filter(new).collect();
+        above.extend(new);
+    }
+    let below = asked_later.into_iter().chain(inside).collect();
+    Lines { above, below }
+}
+
+/// Whether this is said to somebody, and not the name of a file or a line to look for: it ends
+/// with a question mark, or it is three words or more and nothing in it looks like code.
+fn is_sentence(text: &str) -> bool {
+    let looks = ["file", "find", "text", "word", "line", "open", "go"];
+    let plain = |c: char| c.is_alphanumeric() || c.is_whitespace() || ",.'’-!%&“”\"".contains(c);
+    let mut words = text.split_whitespace();
+    let first = words.next().map(str::to_lowercase).unwrap_or_default();
+    let more = words.count() > 1 && text.chars().all(plain);
+    text.ends_with('?') || more && !looks.contains(&first.as_str())
+}
+
+/// The path as a row shows it.
+fn shown(row: &Row) -> String {
+    format!("{}{}", row.folder, row.title)
+}
+
+/// Whether what was found is called that. A search also takes names that only have the letters
+/// somewhere, so "tasks" finds "tests/checkout.rs", and nobody meant that.
+fn is_called(words: &Words, found: &Found) -> bool {
+    let word = words.after(&["open", "go to"]).text.to_lowercase();
+    let is_word = word.chars().all(char::is_alphanumeric);
+    let is_it = |row: &Row| shown(row).to_lowercase().contains(&word);
+    !is_word || found.asks.is_some() || found.rows.first().is_none_or(is_it)
+}
+
+/// Whether it only looks for the words themselves.
+fn looks_in_files(deed: &Deed) -> bool {
+    let sought = |words: &String| {
+        words
+            .strip_prefix("find ")
+            .is_some_and(|rest| !rest.is_empty())
+    };
+    matches!(deed, Deed::Find { words, .. } if sought(words))
+}
+
+/// Whether two lines would do the same, however they are worded. A setting has one line.
+fn is_same(a: &Deed, b: &Deed) -> bool {
+    let setting = |deed: &Deed| match deed {
+        Deed::Set { to, .. } => Some(to.name()),
+        Deed::ShowSettings { about } => *about,
+        _ => None,
+    };
+    match (a, b) {
+        (Deed::Compare { project: a, .. }, Deed::Compare { project: b, .. }) => a == b,
+        (Deed::PrepareRun { .. }, Deed::PrepareRun { .. }) => true,
+        _ => a == b || setting(a).is_some() && setting(a) == setting(b),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use akash_proto::{PlaceId, ProjectId, Setting, SettingName};
+
+    use super::*;
+
+    fn offer(label: &str, deed: Deed) -> Offer {
+        Offer {
+            label: label.into(),
+            effect: String::new(),
+            way_back: true,
+            deed,
+        }
+    }
+
+    fn labels(offers: &[Offer]) -> Vec<&str> {
+        offers.iter().map(|offer| offer.label.as_str()).collect()
+    }
+
+    #[test]
+    fn a_sentence_is_asked_and_a_name_is_looked_for() {
+        for (typed, is) in [
+            ("kite?", true),
+            ("show my mail", true),
+            ("what's on today, and who comes", true),
+            ("how big is board.rs", true),
+            ("board.rs", false),
+            ("my mail", false),
+            ("find the last kite", false),
+            ("Open the last kite", false),
+            ("go to line 8", false),
+            ("error: no such file", false),
+            ("at draw (web/board.js:4:12)", false),
+            ("let a = b", false),
+            ("", false),
+        ] {
+            assert_eq!(is_sentence(typed), is, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn deeds_come_first_then_the_question_and_then_the_words_in_files() {
+        let find = |words: &str| Deed::Find {
+            project: Some(ProjectId("crossing".into())),
+            words: words.into(),
+        };
+        let question = Some(offer("Ask", Deed::Help));
+        let place = PlaceId("slow".into());
+        let text = "why is it slow";
+        let about = MachineQuestion::WhySlow;
+        let lines = ordered(
+            &Words::new(text),
+            vec![offer("Why it is slow", Deed::ShowMachine { about })],
+            vec![
+                offer("Find it in files", find("find why is it slow")),
+                offer("Slow Harbor", Deed::Go { place }),
+                offer("Why is it slow here?", Deed::ShowNeeds),
+            ],
+            question.clone(),
+            None,
+        );
+        let above = [
+            "Why it is slow",
+            "Why is it slow here?",
+            "Ask",
+            "Slow Harbor",
+        ];
+        assert_eq!(labels(&lines.above), above);
+        assert!(lines.below.is_empty(), "Nobody asked for files");
+        // "HourTick" could be a file, so what was found stands before the question.
+        let inside = vec![offer("Find it in files", find("find HourTick"))];
+        let lines = ordered(&Words::new("HourTick"), vec![], inside, question, None);
+        assert!(lines.above.is_empty());
+        assert_eq!(labels(&lines.below), ["Ask", "Find it in files"]);
+    }
+
+    #[test]
+    fn a_file_comes_before_the_question_only_if_it_is_called_that() {
+        let found = |folder: &str, title: &str| Found {
+            asks: None,
+            name: String::new(),
+            line: String::new(),
+            rows: vec![Row {
+                folder: folder.into(),
+                title: title.into(),
+                about: vec![],
+            }]
+            .into(),
+            looking: false,
+        };
+        for (typed, folder, title, first) in [
+            ("timeta", "src/", "timetable.rs", true),
+            ("open Timeta", "src/", "timetable.rs", true),
+            ("src/tim", "src/", "timetable.rs", true),
+            ("src/board.rs:8", "src/", "board.rs:8", true),
+            ("tasks", "tests/", "checkout.rs", false),
+            ("open tasks", "tests/", "checkout.rs", false),
+        ] {
+            let question = Some(offer("Ask", Deed::Help));
+            let found = found(folder, title);
+            let lines = ordered(&Words::new(typed), vec![], vec![], question, Some(&found));
+            assert_eq!(lines.above.is_empty(), first, "{typed}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_offered_twice() {
+        let to = |size| Deed::Set {
+            to: Setting::TextSize(size),
+            was: Setting::TextSize(15),
+        };
+        let about = Some(SettingName::TextSize);
+        let project = ProjectId("crossing".into());
+        let path = Some("src/board.rs".into());
+        let compare = |path| Deed::Compare {
+            project: project.clone(),
+            path,
+        };
+        let lines = ordered(
+            &Words::new("bigger text"),
+            vec![
+                offer("Larger", to(17)),
+                offer("Largest", to(24)),
+                offer("Compare", compare(None)),
+            ],
+            vec![
+                offer("Text size 16", to(16)),
+                offer("Text size", Deed::ShowSettings { about }),
+                offer("Settings", Deed::ShowSettings { about: None }),
+                offer("What did I change?", compare(path)),
+            ],
+            None,
+            None,
+        );
+        let wanted = ["Larger", "Largest", "Compare", "Settings"];
+        assert_eq!(labels(&lines.above), wanted);
+    }
+
+    #[test]
+    fn what_this_window_cannot_do_says_so_unless_something_else_is_left() {
+        let terminal = || {
+            let project = ProjectId("crossing".into());
+            offer("Open a terminal", Deed::OpenTerminal { project })
+        };
+        assert_eq!(
+            labels(&possible(vec![offer("Help", Deed::Help), terminal()])),
+            ["Help"]
+        );
+        let alone = possible(vec![terminal()]);
+        let effect = "This window can't open a terminal yet";
+        assert_eq!(alone[0].effect, effect);
+        assert!(matches!(alone[0].deed, Deed::NotPossible { .. }));
+        assert!(possible(Vec::new()).is_empty());
+    }
+}

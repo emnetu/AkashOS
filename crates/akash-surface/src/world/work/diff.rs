@@ -7,7 +7,7 @@ mod sheet;
 use akash_proto::{Deed, DiffHunk, DiffLine, DiffLineKind, LineEnding, Offer, ProjectId, TextSpan};
 use leptos::prelude::*;
 
-use super::{super::areas::grouped, Area, Thing, Words, World, state::Work, text};
+use super::{super::areas::grouped, Area, Thing, Words, World, state::Work, syntax, text};
 
 pub(super) const FIELD: &str = "comparison";
 
@@ -79,27 +79,52 @@ pub(super) fn offer(words: &Words, project: &ProjectId) -> Option<Offer> {
     })
 }
 
+/// The rows in a comparison or a review share one observer for this path.
+#[derive(Clone, Copy)]
+pub(crate) struct Source(StoredValue<syntax::Painter, LocalStorage>);
+
+impl Source {
+    pub(crate) fn new(path: &str) -> Self {
+        Self(StoredValue::new_local(syntax::paint(path)))
+    }
+}
+
+pub(crate) fn paint(row: web_sys::Element, source: Source) {
+    source.0.with_value(|painter| painter.row(&row));
+    let row = StoredValue::new_local(row);
+    on_cleanup(move || {
+        source.0.try_with_value(|painter| {
+            row.try_with_value(|row| painter.forget(row));
+        });
+    });
+}
+
 /// A file, with a break wherever the comparison left out unchanged lines.
-pub(crate) fn lines(hunks: Vec<DiffHunk>) -> AnyView {
-    read(rows(hunks))
+pub(crate) fn lines_for(path: &str, hunks: Vec<DiffHunk>) -> AnyView {
+    read(path, rows(hunks))
 }
 
 /// A single block from a review. Its numbers are already absolute.
-pub(crate) fn excerpt(lines: Vec<DiffLine>) -> AnyView {
-    read(
-        lines
-            .into_iter()
-            .map(|line| Row::Line {
-                to: line.new_line.unwrap_or(1),
-                line,
-            })
-            .collect(),
-    )
+pub(crate) fn excerpt_for(path: &str, lines: Vec<DiffLine>) -> AnyView {
+    let hunk = DiffHunk {
+        old_start: lines.iter().find_map(|l| l.old_line).unwrap_or(1),
+        new_start: lines.iter().find_map(|l| l.new_line).unwrap_or(1),
+        lines,
+    };
+    lines_for(path, vec![hunk])
 }
 
 enum Row {
-    Line { line: DiffLine, to: u32 },
-    Between { old: u32, new: u32, count: u32 },
+    Line {
+        line: DiffLine,
+        to: u32,
+        changed_ending: bool,
+    },
+    Between {
+        old: u32,
+        new: u32,
+        count: u32,
+    },
 }
 
 /// A removal leads to its replacement, or to the place it left in the file.
@@ -119,11 +144,18 @@ fn rows(hunks: Vec<DiffHunk>) -> Vec<Row> {
         let (mut old, mut new) = (hunk.old_start, hunk.new_start);
         let mut removed = rows.len();
         for line in hunk.lines {
+            let mut changed_ending = false;
             if line.kind == DiffLineKind::Addition
-                && let Some(Row::Line { to, line: before }) = rows.get_mut(removed)
+                && let Some(Row::Line {
+                    to,
+                    line: before,
+                    changed_ending: was,
+                }) = rows.get_mut(removed)
                 && before.kind == DiffLineKind::Removal
             {
                 *to = new;
+                changed_ending = before.ending != line.ending && before.text == line.text;
+                *was = changed_ending;
                 removed += 1;
             }
             let to = new;
@@ -132,7 +164,11 @@ fn rows(hunks: Vec<DiffHunk>) -> Vec<Row> {
             if line.kind == DiffLineKind::Context {
                 removed = rows.len() + 1;
             }
-            rows.push(Row::Line { line, to });
+            rows.push(Row::Line {
+                line,
+                to,
+                changed_ending,
+            });
         }
         next = Some((old, new));
     }
@@ -176,6 +212,7 @@ fn reveal(rows: &mut Vec<Row>, at: usize, saved: &str) -> Result<(), &'static st
     let between = lines.get(start..start + count as usize).ok_or(STALE)?;
     let context = (0..count).zip(between).map(|(i, line)| Row::Line {
         to: new + i,
+        changed_ending: false,
         line: DiffLine::new(
             &line.text,
             ending(line.ending),
@@ -193,12 +230,13 @@ fn word_note(rows: &[Row]) -> Option<impl IntoView + use<>> {
         .then(|| view! { <small>"Some changes are too large to mark individual words."</small> })
 }
 
-fn read(rows: Vec<Row>) -> AnyView {
+fn read(path: &str, rows: Vec<Row>) -> AnyView {
     const PAGE: usize = 100;
     let count = rows.len();
     if count == 0 {
         return view! { <p class="notice">"No lines changed."</p> }.into_any();
     }
+    let source = Source::new(path);
     let rows = StoredValue::new(rows);
     let page = RwSignal::new(0_usize);
     let last = (count - 1) / PAGE;
@@ -210,7 +248,11 @@ fn read(rows: Vec<Row>) -> AnyView {
             let lines = page
                 .iter()
                 .map(|item| match item {
-                    Row::Line { line, .. } => row(line),
+                    Row::Line {
+                        line,
+                        changed_ending,
+                        ..
+                    } => painted(source, line, *changed_ending),
                     Row::Between { count, .. } => {
                         let words = super::spot::quantity(*count as usize, "unchanged line");
                         view! { <div class="evidence" style="padding-left:2ch">{words}</div> }
@@ -248,7 +290,7 @@ fn read(rows: Vec<Row>) -> AnyView {
     view! { <div class="w-work-diff" style="min-width:0">{controls}{body}</div> }.into_any()
 }
 
-fn row(line: &DiffLine) -> AnyView {
+fn painted(source: Source, line: &DiffLine, changed_ending: bool) -> AnyView {
     let (class, sign) = match line.kind {
         DiffLineKind::Context => ("hunk", " "),
         DiffLineKind::Removal => ("hunk cut", "-"),
@@ -265,23 +307,28 @@ fn row(line: &DiffLine) -> AnyView {
             }
         })
         .collect_view();
-    let end = match line.ending {
-        LineEnding::None => Some("No newline at end of file"),
-        LineEnding::CrLf => Some("CRLF"),
-        LineEnding::Lf => None,
-    };
+    let end = label(line.ending, changed_ending);
     view! {
         <span class=class style="grid-template-columns:5ch 5ch 4ch 1fr;text-align:left">
             <span title="Before" style="user-select:none">{line.old_line}</span>
             <span title="After" style="user-select:none">{line.new_line}</span>
             <b style="user-select:none">{sign}</b>
             <code style="color:var(--body);padding-right:2ch">
-                {words}
+                <span use:paint=source>{words}</span>
                 {end.map(|end| view! { <small style="margin-left:2ch">{end}</small> })}
             </code>
         </span>
     }
     .into_any()
+}
+
+fn label(ending: LineEnding, changed: bool) -> Option<&'static str> {
+    match (ending, changed) {
+        (LineEnding::None, _) => Some("No newline at end of file"),
+        (LineEnding::CrLf, true) => Some("CRLF"),
+        (LineEnding::Lf, true) => Some("LF"),
+        _ => None,
+    }
 }
 
 /// Offsets count characters, not bytes or the browser's UTF-16 units. Walk forward
@@ -325,6 +372,36 @@ mod tests {
 
     fn change(old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
         DiffLine::new(text, LineEnding::Lf, old, new)
+    }
+
+    #[test]
+    fn only_a_changed_terminator_or_missing_final_newline_gets_a_label() {
+        use LineEnding::{CrLf, Lf};
+        let rows = rows(vec![DiffHunk {
+            old_start: 1,
+            new_start: 1,
+            lines: vec![
+                DiffLine::new("kept", CrLf, Some(1), Some(1)),
+                DiffLine::new("old", Lf, Some(2), None),
+                DiffLine::new("same", CrLf, Some(3), None),
+                DiffLine::new("new", CrLf, None, Some(2)),
+                DiffLine::new("same", Lf, None, Some(3)),
+                DiffLine::new("added", CrLf, None, Some(4)),
+                DiffLine::new("last", LineEnding::None, None, Some(5)),
+            ],
+        }]);
+        let labels: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Line {
+                    line,
+                    changed_ending,
+                    ..
+                } => label(line.ending, *changed_ending),
+                Row::Between { .. } => None,
+            })
+            .collect();
+        assert_eq!(labels, ["CRLF", "LF", "No newline at end of file"]);
     }
 
     #[test]

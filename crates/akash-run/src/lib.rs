@@ -10,18 +10,24 @@
 mod agent;
 mod apply;
 mod blocks;
+mod called;
 mod copy;
 mod desk;
+mod given;
 mod handover;
 #[cfg(test)]
 mod hostile;
 #[cfg(test)]
 mod lab;
+mod may;
 mod names;
 mod office;
+mod outlook;
 mod practice;
 mod question;
+mod reopening;
 mod review;
+mod rules;
 mod runs;
 mod standing;
 mod store;
@@ -55,6 +61,16 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// The same, said after the person wanted to start an agent.
+    fn unstarted(self) -> Self {
+        match self {
+            Self::Conflict(why) => Self::Conflict(format!("{why} Nothing was started.")),
+            error => error,
+        }
+    }
+}
 
 pub(crate) fn random_id(kernel: &dyn Kernel) -> Result<String> {
     let mut id = [0; 16];

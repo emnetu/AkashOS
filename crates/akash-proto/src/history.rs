@@ -91,7 +91,8 @@ pub struct PastChange {
     pub removed: bool,
     /// The change that this one took back.
     pub undoes: Option<u64>,
-    /// Set for everything in the bin: the moment it leaves, unless the history is full before.
+    /// Set while what was deleted or unpinned is still gone: until when it is kept, unless the
+    /// history is full before.
     pub bin_until_ms: Option<i64>,
 }
 
@@ -119,7 +120,7 @@ pub enum Since {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HistoryQuery {
-    /// Only what was deleted or unpinned and is still gone.
+    /// Only items that were deleted and are still gone.
     pub bin: bool,
     /// Leaves out undos, because the changes they took back say so themselves. In the bin
     /// they stay: what was deleted, brought back and deleted again is in there by an undo.

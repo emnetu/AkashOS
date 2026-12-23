@@ -12,21 +12,26 @@ use std::{
     time::Duration,
 };
 
-use akash_kernel::{TERMINAL_INPUT_TIMEOUT, Terminal};
+use akash_kernel::{Project, TERMINAL_INPUT_TIMEOUT, Terminal};
 use akash_proto::{
     MachineOwner, ProjectId, SessionId, TerminalClose, TerminalCursor, TerminalEvent,
     TerminalInput, TerminalOpen, TerminalOutput, TerminalResize, TerminalSession, TerminalSize,
 };
 use tokio::{
-    sync::{OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore, mpsc, oneshot, watch},
-    time::{MissedTickBehavior, interval, timeout},
+    sync::{
+        OwnedRwLockReadGuard, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore, mpsc,
+        oneshot, watch,
+    },
+    time::{Instant, MissedTickBehavior, interval, timeout},
 };
 
-use crate::{Error, Result, Workspace, random_id};
+use crate::{Error, Result, Workspace, checkpoints::Keeper, random_id};
 use screen::{Display, Frame};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const FRAME_TIME: Duration = Duration::from_millis(16);
+/// How often a project is saved while a terminal of it is used.
+const SAVE_EVERY: Duration = Duration::from_secs(10 * 60);
 
 pub(super) struct Sessions {
     active: Arc<Mutex<Vec<Session>>>,
@@ -43,6 +48,12 @@ struct Session {
     // Closing a session or dropping the service releases the lease, even
     // when the PTY is waiting indefinitely for the next byte.
     lifetime: oneshot::Sender<()>,
+}
+
+/// Room for one more terminal. While this exists, its project doesn't go back.
+struct Place {
+    _slot: OwnedSemaphorePermit,
+    _project: OwnedRwLockReadGuard<()>,
 }
 
 struct Action {
@@ -64,24 +75,51 @@ fn check_size(size: TerminalSize) -> Result<()> {
 
 impl Workspace {
     pub async fn open(&self, request: TerminalOpen) -> Result<TerminalSession> {
-        let grant = self.project(&request.project_id)?;
+        let project = self.project(&request.project_id)?;
+        // Nobody should wait for a save first and only then hear this.
+        if !project.has_terminal() {
+            return Err(Error::Terminal);
+        }
         let size = request.size;
-        let session = TerminalSession {
-            project_id: request.project_id,
-            session_id: SessionId(random_id(self.kernel.as_ref())?),
-            size,
-        };
+        let session = SessionId(random_id(self.kernel.as_ref())?);
         let owner = MachineOwner::Terminal {
-            session_id: session.session_id.clone(),
+            session_id: session.clone(),
         };
         let connect = async {
-            let mut pty = grant.terminal(size.cols, size.rows).await?;
+            let mut pty = project.terminal(size.cols, size.rows).await?;
             if !pty.report_usage(&self.kernel.workloads(), owner) {
                 tracing::warn!("workspace usage is unavailable for a terminal");
             }
             Ok(pty)
         };
-        self.terminals.start(session, connect).await
+        self.open_with(request, session, connect).await
+    }
+
+    /// What happens in a terminal is only undone by going back to a checkpoint. So there is
+    /// one before the first terminal of a project opens, and more while it is used.
+    async fn open_with(
+        &self,
+        request: TerminalOpen,
+        session_id: SessionId,
+        connect: impl Future<Output = io::Result<Box<dyn Terminal>>>,
+    ) -> Result<TerminalSession> {
+        let project = self.project(&request.project_id)?.clone();
+        let place = self.terminals.place(&request.project_id, request.size)?;
+        if !request.without_checkpoint && self.terminals.open_in(&request.project_id) == 0 {
+            let saved = self
+                .keeper
+                .save(project.clone(), "Before a terminal opened");
+            saved.await.map_err(|why| Error::NoWayBack(why.into()))?;
+        }
+        let info = TerminalSession {
+            project_id: request.project_id,
+            session_id,
+            size: request.size,
+        };
+        let tail = self.terminals.start(info.clone(), place, connect).await?;
+        let at_once = request.without_checkpoint;
+        tokio::spawn(keep_saving(self.keeper.clone(), project, tail, at_once));
+        Ok(info)
     }
 
     pub async fn input(&self, request: TerminalInput) -> Result<()> {
@@ -152,10 +190,20 @@ impl Sessions {
         projects.entry(id.clone()).or_default().clone()
     }
 
-    /// Keeps terminals out of a project for as long as the answer lives. `None` while one
-    /// is open.
-    pub(super) fn pause(&self, id: &ProjectId) -> Option<OwnedRwLockWriteGuard<()>> {
-        self.project(id).try_write_owned().ok()
+    /// Keeps terminals out of a project for as long as the answer lives. Otherwise it is how
+    /// many are open.
+    pub(super) fn pause(
+        &self,
+        id: &ProjectId,
+    ) -> std::result::Result<OwnedRwLockWriteGuard<()>, usize> {
+        let project = self.project(id).try_write_owned();
+        // One that is just opening isn't among the open ones yet.
+        project.map_err(|_| self.open_in(id).max(1))
+    }
+
+    fn open_in(&self, id: &ProjectId) -> usize {
+        let of_project = |s: &&Session| s.tail.borrow().info.project_id == *id;
+        self.active().iter().filter(of_project).count()
     }
 
     fn active(&self) -> MutexGuard<'_, Vec<Session>> {
@@ -169,19 +217,22 @@ impl Sessions {
             .collect()
     }
 
+    fn place(&self, project: &ProjectId, size: TerminalSize) -> Result<Place> {
+        check_size(size)?;
+        let slot = self.slots.clone().try_acquire_owned();
+        let project = self.project(project).try_read_owned();
+        Ok(Place {
+            _slot: slot.map_err(|_| Error::Busy)?,
+            _project: project.map_err(|_| Error::Busy)?,
+        })
+    }
+
     async fn start(
         &self,
         info: TerminalSession,
+        place: Place,
         connect: impl Future<Output = io::Result<Box<dyn Terminal>>>,
-    ) -> Result<TerminalSession> {
-        check_size(info.size)?;
-        let slot = self
-            .slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Error::Busy)?;
-        let project = self.project(&info.project_id);
-        let project = project.try_read_owned().map_err(|_| Error::Busy)?;
+    ) -> Result<watch::Receiver<Tail>> {
         let pty = timeout(IO_TIMEOUT, connect)
             .await
             .map_err(|_| Error::Terminal)?
@@ -189,10 +240,11 @@ impl Sessions {
         let id = info.session_id.clone();
         let mut display = Display::new(info.size);
         let (output, tail) = watch::channel(Tail {
-            info: info.clone(),
+            info,
             frame: Arc::new(display.capture(None)),
             ended: false,
         });
+        let opened = tail.clone();
         let (actions, incoming) = mpsc::channel(8);
         let (lifetime, stop) = oneshot::channel();
         {
@@ -221,11 +273,11 @@ impl Sessions {
                     .unwrap_or_else(PoisonError::into_inner)
                     .retain(|s| s.id != id);
             }
-            drop((slot, project));
+            drop(place);
             publish(&output, &mut display);
             output.send_modify(|tail| tail.ended = true);
         });
-        Ok(info)
+        Ok(opened)
     }
 
     async fn change(&self, id: SessionId, change: Change) -> Result<()> {
@@ -249,6 +301,38 @@ impl Sessions {
                 })?;
         }
         result.await.map_err(|_| Error::Ended)?
+    }
+}
+
+/// Saves a project while one of its terminals is used, and once more when that one is closed.
+/// It starts at once if nobody waited for a save. A failed one is told by the [`Keeper`] and
+/// tried again.
+async fn keep_saving(
+    keeper: Keeper,
+    project: Arc<dyn Project>,
+    mut tail: watch::Receiver<Tail>,
+    at_once: bool,
+) {
+    let (mut saved, mut pause) = match at_once {
+        true => (0, Duration::ZERO),
+        false => (tail.borrow().frame.seq, SAVE_EVERY),
+    };
+    loop {
+        let ended = timeout(pause, tail.wait_for(Tail::ended)).await.is_ok();
+        let seen = tail.borrow().frame.seq;
+        if ended {
+            let _ = keeper.save(project, "After a terminal closed").await;
+            return;
+        }
+        if seen != saved {
+            let begun = Instant::now();
+            let save = keeper.save(project.clone(), "While a terminal was open");
+            if save.await.is_ok() {
+                saved = seen;
+            }
+            // Where every file has to be read each time, this is at most a twentieth of it.
+            pause = SAVE_EVERY.max(begun.elapsed() * 20);
+        }
     }
 }
 

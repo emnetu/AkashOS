@@ -6,7 +6,7 @@
   padding: var(--w-1) var(--w-3) var(--w-3);
 }
 
-.w-system-group h4 {
+:is(.w-system-group, .w-system-lines) h4 {
   margin: 0;
   padding: var(--w-3) var(--w-2) var(--w-1);
   color: var(--w-ink-2);
@@ -84,4 +84,82 @@
   border: 0;
   background: none;
   white-space: nowrap;
+}
+
+/* What changed: a field that narrows the list down, and the list, which scrolls by itself. */
+.w-system-changes {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.w-system-changes > .field {
+  flex: none;
+  width: auto;
+  margin: var(--w-2) var(--w-3) var(--w-1);
+}
+
+.w-system-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--w-2);
+  margin: var(--w-1) var(--w-3);
+}
+
+.w .w-system-filters button {
+  gap: var(--w-1);
+  min-height: var(--height-quiet);
+  padding: 0 var(--w-2);
+}
+
+.w .w-system-filters [aria-pressed="true"] {
+  background: var(--action-wash);
+  box-shadow: inset 0 0 0 1px var(--pressable);
+}
+
+.w-system-lines {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--w-1) var(--w-3) var(--w-3);
+}
+
+.w-system-change {
+  display: grid;
+  grid-template-columns: 2.9em 1fr;
+  gap: 0 var(--w-2);
+  padding: var(--w-1) var(--w-2);
+  border: 1px solid transparent;
+  border-radius: var(--w-corner-box);
+  line-height: var(--w-tight);
+  cursor: pointer;
+}
+
+.w-system-change[aria-selected="true"] {
+  padding-block: var(--w-2);
+  border-color: var(--w-edge);
+}
+
+.w-system-change time {
+  color: var(--w-ink-2);
+  text-align: right;
+}
+
+/* What became of a change moves to a line of its own before it breaks in two. */
+.w-system-change small {
+  display: inline-block;
+}
+
+.w-system-change .primary {
+  display: flex;
+  width: fit-content;
+  margin-top: var(--w-2);
+}
+
+.w-system-note {
+  margin: 0;
+  padding: var(--w-2);
+  color: var(--w-ink-2);
 }

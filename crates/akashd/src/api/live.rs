@@ -49,10 +49,11 @@ impl From<Error> for Fault {
             Error::Terminal | Error::UnconfirmedInput => StatusCode::SERVICE_UNAVAILABLE,
             Error::Id | Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
             Error::Checkpoint(ref error) => checkpoints::status(error),
+            Error::NoWayBack(_) => StatusCode::FAILED_DEPENDENCY,
             Error::Denied | Error::Private | Error::FolderBlocked => StatusCode::FORBIDDEN,
             Error::Missing | Error::NoUndo => StatusCode::NOT_FOUND,
             Error::Conflict
-            | Error::OpenTerminal
+            | Error::OpenTerminal { .. }
             | Error::Superseded
             | Error::NameTaken
             | Error::NotEmpty

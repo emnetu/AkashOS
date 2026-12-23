@@ -84,6 +84,43 @@ pub enum NotSavedWhy {
     Changing,
 }
 
+/// A project that is being saved or put back right now, at most one for each project. When
+/// it is done or failed, it is gone from the stream, and whoever asked for it has the answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointWork {
+    pub project_id: ProjectId,
+    pub doing: CheckpointDoing,
+    /// How many files are saved so far, or have come back, changed back or gone away.
+    pub files: u64,
+    /// How many there are in all. Missing while they are being counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u64>,
+    /// How much of the work is done. It also moves within a large file, when `files` doesn't.
+    pub percent: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointDoing {
+    /// Other projects have their turn first.
+    Waiting,
+    /// What is there now. Lists and going back begin with it too.
+    Saving,
+    GoingBack {
+        to: CheckpointId,
+    },
+}
+
+/// A project that couldn't be saved as a whole the last time, so what changed since the
+/// newest checkpoint has no way back. It is gone from the stream when a save works again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointTrouble {
+    pub project_id: ProjectId,
+    pub at_ms: i64,
+    /// A sentence that says why.
+    pub message: String,
+}
+
 /// How much of a project goes back to a checkpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

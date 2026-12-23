@@ -7,6 +7,8 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::*;
 
+mod saving;
+
 const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 
 // A byte transport for testing the service on non-Linux hosts, not a shell.
@@ -79,7 +81,7 @@ async fn start(workspace: &Workspace, name: &str) -> Peer {
     start_as(workspace, info(name)).await
 }
 
-async fn start_as(workspace: &Workspace, info: TerminalSession) -> Peer {
+fn transport(id: SessionId) -> (Box<dyn Terminal>, Peer) {
     let (output, chunks) = mpsc::channel(1);
     let (writes, input) = mpsc::channel(1);
     let (resize, sizes) = mpsc::channel(1);
@@ -88,17 +90,23 @@ async fn start_as(workspace: &Workspace, info: TerminalSession) -> Peer {
         input: writes,
         sizes: resize,
     };
-    let session = workspace
-        .terminals
-        .start(info, async { Ok(Box::new(transport) as Box<dyn Terminal>) })
-        .await
-        .unwrap();
-    Peer {
-        id: session.session_id,
+    let peer = Peer {
+        id,
         output,
         input,
         sizes,
-    }
+    };
+    (Box::new(transport), peer)
+}
+
+async fn start_as(workspace: &Workspace, info: TerminalSession) -> Peer {
+    let (pty, peer) = transport(info.session_id.clone());
+    let place = workspace.terminals.place(&info.project_id, info.size);
+    let started = workspace
+        .terminals
+        .start(info, place.unwrap(), async { Ok(pty) });
+    started.await.unwrap();
+    peer
 }
 
 fn listen(workspace: &Workspace, id: &SessionId, after: u64) -> Listener {
@@ -398,31 +406,35 @@ async fn a_project_only_goes_back_while_it_has_no_terminal() {
         })
     };
 
-    let peer = start_as(&workspace, session("one")).await;
-    assert!(matches!(restore().await, Err(Error::OpenTerminal)));
-    let session_id = peer.id;
-    workspace.close(TerminalClose { session_id }).await.unwrap();
+    let mut peers = Vec::new();
+    for name in ["one", "two"] {
+        peers.push(start_as(&workspace, session(name)).await);
+    }
+    while let Some(peer) = peers.pop() {
+        let Err(Error::OpenTerminal { project, open }) = restore().await else {
+            panic!("went back");
+        };
+        assert_eq!((&*project, open), ("river", peers.len() + 1));
+        let session_id = peer.id;
+        workspace.close(TerminalClose { session_id }).await.unwrap();
+    }
     assert_eq!(restore().await.unwrap().files, 0);
 
     let _going_back = workspace.terminals.pause(&project_id).unwrap();
-    let connect = async { panic!("created a PTY") };
-    let refused = workspace.terminals.start(session("two"), connect).await;
+    let refused = workspace.terminals.place(&project_id, SIZE);
     assert!(matches!(refused, Err(Error::Busy)));
 }
 
 #[tokio::test]
 async fn an_invalid_open_never_contacts_the_worker() {
     let workspace = workspace();
-    let mut session = info("one");
-    session.size.rows = 0;
-    let result = workspace
-        .terminals
-        .start(session, async { panic!("created a PTY") })
-        .await;
+    let nowhere = TerminalSize { rows: 0, ..SIZE };
+    let result = workspace.terminals.place(&ProjectId("a".into()), nowhere);
     assert!(matches!(result, Err(Error::Size)));
     let request = TerminalOpen {
         project_id: ProjectId("unknown".into()),
         size: SIZE,
+        without_checkpoint: false,
     };
     assert!(matches!(workspace.open(request).await, Err(Error::Ended)));
     assert!(workspace.catalog().terminals.is_empty());

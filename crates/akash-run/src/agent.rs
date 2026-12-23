@@ -2,9 +2,9 @@
 
 use std::{fmt::Write, sync::Arc};
 
-use akash_proto::{ProviderId, RunAgent, RunStep};
+use akash_proto::{MayChange, ProviderId, RunAbout, RunAgent, RunStep};
 
-use crate::Desk;
+use crate::{Desk, given, may, rules};
 
 /// Does the work of one run.
 #[async_trait::async_trait]
@@ -28,7 +28,13 @@ pub trait Agents: Send + Sync + 'static {
 #[derive(Debug, Clone)]
 pub struct Brief {
     pub project: String,
+    /// What the person wants of every agent in this project. Their words, like the task.
+    pub rules: Vec<String>,
     pub task: String,
+    pub about: Option<RunAbout>,
+    /// The person sees other lines there than the copy has.
+    pub unsaved: bool,
+    pub may_change: MayChange,
     /// Only when it goes on with a run that had stopped.
     pub before: Option<Before>,
 }
@@ -89,10 +95,17 @@ const RETOLD_CHARS: usize = 400;
 impl Brief {
     /// The first message to a model.
     pub fn opening(&self) -> String {
-        let mut text = format!(
-            "The project is called {}.\n\nThe task, in the person's words:\n{}",
-            self.project, self.task
-        );
+        let mut text = format!("The project is called {}.", self.project);
+        if !self.rules.is_empty() {
+            let _ = write!(text, "\n\n{}", rules::heard(&self.rules));
+        }
+        let _ = write!(text, "\n\nThe task, in the person's words:\n{}", self.task);
+        if let Some(about) = &self.about {
+            let _ = write!(text, "\n\n{}", given::heard(about, self.unsaved));
+        }
+        if let Some(limits) = may::heard(&self.may_change) {
+            let _ = write!(text, "\n\n{limits}");
+        }
         let Some(before) = &self.before else {
             return text;
         };

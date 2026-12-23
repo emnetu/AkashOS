@@ -21,7 +21,8 @@ use tokio::{
 };
 
 use crate::{
-    Agent, Agents, Brief, Desk, Error, Result,
+    Agent, Agents, Brief, Desk, Error, Result, called,
+    outlook::Looks,
     practice::Practice,
     question::{Asked, cause, choice_of, same, sentence, told, written},
     store::{Record, Store, Write},
@@ -49,6 +50,7 @@ pub(crate) struct Office {
     pub places: Vec<Place>,
     pub agents: Arc<dyn Agents>,
     pub checkpoints: Arc<Checkpoints>,
+    pub looks: Looks,
     pub runtime: Handle,
     /// One result at a time goes into a project.
     pub applying: Mutex<()>,
@@ -282,10 +284,16 @@ impl Office {
             };
             (live.record.run_id.clone(), live)
         };
-        let runs = store.runs()?.into_iter().map(live).collect();
+        let mut runs = store.runs()?;
+        // They are from before agents had names.
+        while let Some(at) = runs.iter().position(|run| run.name.is_empty()) {
+            runs[at].name = called::name(&runs);
+        }
+        let runs = runs.into_iter().map(live).collect();
         Ok(Self {
             kernel,
             store,
+            looks: Looks::new(&places),
             places,
             agents,
             checkpoints,
@@ -312,6 +320,12 @@ impl Office {
 
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
+    }
+
+    pub fn asked_for(&self, project: &ProjectId) -> Result<&Place> {
+        let mut places = self.places.iter();
+        let place = places.find(|place| place.id == *project);
+        place.ok_or(Error::Missing("This project isn't there any more."))
     }
 
     pub fn place(&self, identity: &str) -> Option<&Place> {
@@ -360,9 +374,13 @@ impl Office {
         let saying = said(&live.saying, SAID);
         Run {
             run_id: record.run_id.clone(),
+            name: record.name.clone(),
             project_id: place.map(|place| place.id.clone()),
             project: record.project_name.clone(),
             task: record.task.clone(),
+            about: record.about.clone(),
+            may_change: record.may_change.clone(),
+            seen: record.seen,
             by: record.by.clone(),
             state: record.state,
             since_ms: record.since_ms,
@@ -537,7 +555,7 @@ impl Office {
         let working = shown.runs.values().filter(|live| live.worker.is_some());
         if working.count() >= AT_ONCE {
             return Err(Error::Full(
-                "16 agents are at work already. Stop one, or wait until one is finished.",
+                "16 agents are at work, the most there can be. Stop one, or wait.",
             ));
         }
         Ok(())

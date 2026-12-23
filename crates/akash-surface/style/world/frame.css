@@ -53,7 +53,7 @@
 }
 
 .w-rail {
-  grid-template-columns: minmax(min-content, 1fr) max-content minmax(max-content, 1fr);
+  grid-template-columns: minmax(0, 1fr) max-content minmax(max-content, 1fr);
   padding-top: 0.8dvh;
 }
 
@@ -77,20 +77,35 @@
 }
 
 .w-where :is(button, .line) {
-  gap: var(--space-2-half);
+  gap: var(--space-3);
 }
 
 .w-where > .line {
   color: var(--quiet);
 }
 
-.w-where > .w-here {
+.w-where > button {
+  flex: none;
+}
+
+/* A long name ends in dots before it takes room from what needs someone. */
+.w-here,
+.w-here > button {
   min-width: 0;
-  color: var(--ink);
+}
+
+.w-here > button {
+  gap: 0;
   font-weight: var(--weight-action);
 }
 
+.w-here span {
+  overflow-x: clip;
+  text-overflow: ellipsis;
+}
+
 .w-here > svg {
+  flex: none;
   width: 13px;
   height: 13px;
   color: var(--faint);
@@ -125,12 +140,19 @@
   display: none;
 }
 
+/* Alone at the end there is nothing to divide it from. */
+.w-now:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
 .w-sample {
   color: var(--faint);
   font-size: var(--size-meta);
 }
 
 .w-foot-end > :is(button, a) > svg {
+  align-self: center;
   width: 17px;
   height: 17px;
 }
@@ -432,6 +454,8 @@
   color: var(--w-ink-2);
 }
 
+/* A page gets its own keys. Offer Esc only when the focus is on our side. */
+.w-thing[data-id="page"]:not(:focus, :has(:focus:not(iframe))) .w-out,
 .w-thing:not([data-chosen]) .w-out {
   visibility: hidden;
 }

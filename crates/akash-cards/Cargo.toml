@@ -3,7 +3,11 @@ name = "akash-cards"
 description = "The card library and the rules every generated view must pass."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 [dependencies]
 akash-proto.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

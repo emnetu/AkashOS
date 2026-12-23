@@ -3,4 +3,5 @@ name = "akash-space"
 description = "The geometry of the canvas: where things are, where you look, how you travel. No styling."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true

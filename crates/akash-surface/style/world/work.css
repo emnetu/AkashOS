@@ -37,7 +37,7 @@
   list-style: none;
 }
 
-/* How to get to a file: beside the project's name, or below the code */
+/* How to get to a file: beside what changed, or below the code */
 
 .w-work-ways {
   display: flex;
@@ -48,11 +48,6 @@
   font-size: var(--size-control);
 }
 
-.w-work[data-empty] > .w-work-ways {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + var(--space-5));
-}
 
 .w-work-ways button {
   min-height: var(--height-quiet);
@@ -68,6 +63,10 @@
   min-height: 0;
   overflow: auto;
   color: var(--body);
+}
+
+.w-work[data-empty] > .w-work-brief {
+  width: min(100%, 44em);
 }
 
 .w-work-brief h3 {
@@ -93,12 +92,22 @@
 
 .w-work-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  column-gap: var(--space-2);
   width: 100%;
 }
 
-.w-work-head .link {
+.w-work-head > * {
+  margin-bottom: var(--space-1);
+}
+
+.w-work-head h3 {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.w-work-head > .link {
   flex: none;
   font-size: var(--size-control);
   font-weight: var(--weight-action);
@@ -118,6 +127,10 @@
   gap: var(--space-3);
   min-height: var(--height-control);
   max-width: 100%;
+}
+
+.w-work-change > svg {
+  width: var(--icon-small);
 }
 
 .w-work-change code {
@@ -178,18 +191,47 @@
   gap: var(--space-6);
 }
 
-.w-work-file > header :is(h3, button:first-child) {
+.w-work-file > header > .w-work-path {
+  display: flex;
+  justify-content: start;
+  gap: 0;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.w-work-path code {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.w-work-path code:last-child {
+  flex: none;
+  max-width: 100%;
 }
 
 .w-work-file h3 {
   color: var(--ink);
 }
 
-.w-work-file small {
+.w-work-file > header small {
+  flex: none;
   white-space: nowrap;
+}
+
+.w-work-said.needs {
+  color: var(--needs);
+}
+
+/* What happened to the file */
+.w-work-told p {
+  padding: var(--space-2) var(--space-4);
+  border-top: var(--hairline) solid var(--rule);
+  font-size: var(--size-control);
+}
+
+.w-work-told .link {
+  flex: none;
+  margin-left: auto;
 }
 
 .w-work-file > .notice {
@@ -211,6 +253,15 @@
   position: absolute;
   top: calc(var(--height-row) + var(--space-3));
   left: var(--space-4);
+}
+
+/* It stands where the first line will, and a click goes through it. */
+.w-work-blank {
+  position: absolute;
+  top: calc(var(--height-row) + var(--hairline));
+  left: 3ch;
+  color: var(--quiet);
+  pointer-events: none;
 }
 
 /* Most answers are there at once, and then this never shows. */
@@ -302,6 +353,53 @@
 
 .w-work-lines:not([data-wrap]) .w-work-line {
   white-space: pre;
+}
+
+/* Two versions of the same lines. They stand below the text, so nothing moves under the
+   hands of whoever still types. */
+
+.w-work-choice {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--hairline) solid var(--rule);
+  font-size: var(--size-control);
+}
+
+.w-work-choice .line {
+  flex-wrap: wrap;
+}
+
+.w-work-choice .link {
+  min-height: var(--height-quiet);
+}
+
+.w-work-versions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.w-work-versions h4 {
+  margin: 0;
+  color: var(--quiet);
+  font: inherit;
+}
+
+.w-work-version {
+  max-height: 12em;
+  overflow: auto;
+  color: var(--body);
+  counter-reset: w-line var(--from);
+  scrollbar-width: thin;
+  user-select: text;
+}
+
+.w-work-version mark {
+  color: var(--ink);
+  background: var(--action-wash);
+  border-radius: var(--radius-mark);
 }
 
 .w-work-probe {

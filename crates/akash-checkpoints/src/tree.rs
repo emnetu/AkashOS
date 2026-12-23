@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
+    marks::{Mark, Marks},
+    progress::{Amount, Meter},
     seal::Name,
     store::{PIECE, Store, View},
 };
@@ -61,13 +63,7 @@ impl From<Written> for Raw {
 impl Raw {
     /// `None` for a name on Windows that isn't valid Unicode.
     pub fn new(name: &OsStr) -> Option<Self> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            Some(Self(name.as_bytes().to_vec()))
-        }
-        #[cfg(not(unix))]
-        name.to_str().map(|name| Self(name.into()))
+        raw(name).map(|name| Self(name.into()))
     }
 
     /// `None` for one that comes from another system and can't be a name on this one.
@@ -103,6 +99,14 @@ impl Raw {
     }
 }
 
+/// See [`Raw::new`].
+fn raw(name: &OsStr) -> Option<&[u8]> {
+    #[cfg(unix)]
+    return Some(std::os::unix::ffi::OsStrExt::as_bytes(name));
+    #[cfg(not(unix))]
+    name.to_str().map(str::as_bytes)
+}
+
 /// What is at one place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -136,7 +140,7 @@ pub(crate) struct Folder {
     pub listing: Name,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct Kept {
     pub bytes: u64,
     pub mode: u32,
@@ -179,6 +183,13 @@ pub(crate) struct Inside {
 }
 
 impl Inside {
+    pub fn amount(&self) -> Amount {
+        Amount {
+            files: self.files,
+            bytes: self.bytes,
+        }
+    }
+
     fn add(&mut self, other: Self) {
         self.files += other.files;
         self.bytes += other.bytes;
@@ -218,8 +229,13 @@ impl From<NotSavedWhy> for Found {
 /// Goes through a project once and stores what isn't there yet.
 pub(crate) struct Walk<'a> {
     store: &'a Store,
-    /// The one before this. What it covers stays covered.
-    before: Option<Name>,
+    /// Which files don't have to be read.
+    marks: &'a mut Marks,
+    /// The same for whoever comes after this.
+    new_marks: HashSet<Mark>,
+    /// When this began.
+    at_ms: i64,
+    meter: &'a Meter,
     known: HashSet<Name>,
     batch: Pieces,
     batch_bytes: usize,
@@ -229,10 +245,18 @@ pub(crate) struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    pub fn new(store: &'a Store, before: Option<Name>) -> Result<Self> {
+    pub fn new(
+        store: &'a Store,
+        marks: &'a mut Marks,
+        at_ms: i64,
+        meter: &'a Meter,
+    ) -> Result<Self> {
         Ok(Self {
             store,
-            before,
+            marks,
+            new_marks: HashSet::new(),
+            at_ms,
+            meter,
             known: store.names()?,
             batch: Vec::new(),
             batch_bytes: 0,
@@ -243,23 +267,37 @@ impl<'a> Walk<'a> {
     }
 
     /// Also returns the pieces that aren't stored yet. They belong into the same change as
-    /// the checkpoint. `None` when the project can't be read.
-    pub fn save(mut self, root: &RecoveryFolder) -> Result<Option<(Whole, Pieces)>> {
-        let saved = self.folder(root, false)?;
+    /// the checkpoint. `None` when the project can't be read. `old` is the root of the newest
+    /// one: what it covers stays covered.
+    pub fn save(
+        mut self,
+        root: &RecoveryFolder,
+        old: Option<Name>,
+    ) -> Result<Option<(Whole, Pieces)>> {
+        let saved = self.folder(root, false, old)?;
+        self.marks.replace(self.new_marks);
         Ok(saved.map(|(root, inside)| (Whole { root, inside }, self.batch)))
     }
 
     /// `git` is whether this is inside of Git's own folder. `None` when it can't be listed.
-    fn folder(&mut self, folder: &RecoveryFolder, git: bool) -> Result<Option<(Name, Inside)>> {
+    fn folder(
+        &mut self,
+        folder: &RecoveryFolder,
+        git: bool,
+        old: Option<Name>,
+    ) -> Result<Option<(Name, Inside)>> {
         let Some(mut entries) = self.entries(folder)? else {
             return Ok(None);
         };
+        let old = old.map(|old| self.listing(&old)).transpose()?;
+        let old = old.unwrap_or_default();
         self.entries += entries.len();
         let mut found = BTreeMap::new();
         for _ in 0..ATTEMPTS {
             let mut before = mem::take(&mut found);
             for (name, kind) in &entries {
-                let here = self.entry(folder, name, *kind, git, before.remove(name))?;
+                let old = raw(name).and_then(|name| old.get(name));
+                let here = self.entry(folder, name, *kind, git, old, before.remove(name))?;
                 found.extend(here.map(|here| (name.clone(), here)));
             }
             // What vanished can be in something that is new: Git writes a new pack before it
@@ -323,12 +361,16 @@ impl<'a> Walk<'a> {
         name: &OsStr,
         kind: RecoveryKind,
         git: bool,
+        old: Option<&Node>,
         before: Option<Found>,
     ) -> Result<Option<Found>> {
         let failed = |e: io::Error| match e.kind() {
             ErrorKind::NotFound => None,
             _ => Some(NotSavedWhy::Unreadable.into()),
         };
+        if let Some(why) = left_out(name, kind, git) {
+            return Ok(Some(why.into()));
+        }
         Ok(match kind {
             RecoveryKind::Folder => {
                 if before
@@ -337,13 +379,10 @@ impl<'a> Walk<'a> {
                 {
                     return Ok(before);
                 }
-                if name == "node_modules" && !git {
-                    return Ok(Some(NotSavedWhy::Packages.into()));
-                }
                 match (folder.folder(name), Raw::new(name)) {
                     (Ok(inner), Some(raw)) if self.path.len() < DEEPEST => {
                         self.path.push(raw);
-                        let inner = self.inner(&inner, git || name == ".git");
+                        let inner = self.inner(&inner, git || name == ".git", old);
                         self.path.pop();
                         Some(inner?)
                     }
@@ -351,10 +390,7 @@ impl<'a> Walk<'a> {
                     _ => Some(NotSavedWhy::Unreadable.into()),
                 }
             }
-            RecoveryKind::File if git && name.as_encoded_bytes().ends_with(b".lock") => {
-                Some(NotSavedWhy::Busy.into())
-            }
-            RecoveryKind::File => self.file(folder, name, git, before)?,
+            RecoveryKind::File => self.file(folder, name, git, old, before)?,
             RecoveryKind::Link => match folder.link(name) {
                 Ok((to, _)) => {
                     let to = Raw::new(&to).map(Node::Link);
@@ -366,15 +402,19 @@ impl<'a> Walk<'a> {
         })
     }
 
-    fn inner(&mut self, folder: &RecoveryFolder, git: bool) -> Result<Found> {
+    fn inner(&mut self, folder: &RecoveryFolder, git: bool, old: Option<&Node>) -> Result<Found> {
+        let old = match old {
+            Some(Node::Folder(old)) => Some(old.listing),
+            _ => None,
+        };
         // A tag that appears later must not make a folder disappear from the next checkpoint.
-        if !git && is_cache(folder) && !self.covered_before()? {
+        if !git && old.is_none() && is_cache(folder) {
             return Ok(NotSavedWhy::Cache.into());
         }
         let Ok(mode) = folder.mode() else {
             return Ok(NotSavedWhy::Unreadable.into());
         };
-        Ok(match self.folder(folder, git)? {
+        Ok(match self.folder(folder, git, old)? {
             Some((listing, inside)) => Found {
                 node: Node::Folder(Folder { mode, listing }),
                 print: None,
@@ -389,9 +429,27 @@ impl<'a> Walk<'a> {
         folder: &RecoveryFolder,
         name: &OsStr,
         git: bool,
+        old: Option<&Node>,
         before: Option<Found>,
     ) -> Result<Option<Found>> {
-        let most = if git { u64::MAX } else { MOST_FILE_BYTES };
+        let most = most_bytes(git);
+        let is_new = before.is_none();
+        if is_new
+            && let Some(Node::File(old)) = old
+            && let Ok(print) = folder.look(name)
+            && let mark = self.marks.mark(&print, old)
+            && self.marks.has(&mark)
+        {
+            self.new_marks.insert(mark);
+            self.meter.add(Amount {
+                files: 1,
+                bytes: old.bytes,
+            });
+            return Ok(Some(Found {
+                print: Some(print),
+                ..Node::File(old.clone()).into()
+            }));
+        }
         let mut read = None;
         for _ in 0..ATTEMPTS {
             let mut file = match folder.open(name) {
@@ -406,19 +464,29 @@ impl<'a> Walk<'a> {
             if file.size() > most {
                 return Ok(Some(NotSavedWhy::TooLarge.into()));
             }
+            let shows_changes = file.shows_changes(self.at_ms);
             let Some(mut saved) = self.contents(&mut file)? else {
                 return Ok(Some(NotSavedWhy::Unreadable.into()));
             };
             let print = file.settled().ok().flatten();
-            let settled = print.is_some() && saved.bytes == file.size();
-            saved.unsettled = !settled;
+            let print = print.filter(|_| saved.bytes == file.size());
+            saved.unsettled = print.is_none();
+            if let Some(print) = &print
+                && shows_changes
+            {
+                self.new_marks.insert(self.marks.mark(print, &saved));
+            }
+            let settled = print.is_some();
             read = Some(Found {
-                print: print.filter(|_| settled),
+                print,
                 ..Node::File(saved).into()
             });
             if settled {
                 break;
             }
+        }
+        if is_new {
+            self.meter.add(Amount { files: 1, bytes: 0 });
         }
         Ok(read)
     }
@@ -443,6 +511,10 @@ impl<'a> Walk<'a> {
             }
             saved.bytes += read as u64;
             saved.pieces.push(self.piece(&buffer[..read])?);
+            self.meter.add(Amount {
+                files: 0,
+                bytes: read as u64,
+            });
         }
         self.buffer = buffer;
         Ok(Some(saved))
@@ -462,18 +534,16 @@ impl<'a> Walk<'a> {
         Ok(name)
     }
 
-    fn covered_before(&self) -> Result<bool> {
-        let Some(mut listing) = self.before else {
-            return Ok(false);
-        };
-        let view = self.store.view()?;
-        for name in &self.path {
-            match view.listing(&listing)?.get(&name.0) {
-                Some(Node::Folder(inner)) => listing = inner.listing,
-                _ => return Ok(false),
+    /// Nothing when it is damaged. Whatever is found from then on is stored again, because
+    /// nobody knows what else is damaged below it.
+    fn listing(&mut self, name: &Name) -> Result<Listing> {
+        match self.store.view()?.listing(name) {
+            Err(Error::Damaged) => {
+                self.known.clear();
+                Ok(Listing::default())
             }
+            listing => listing,
         }
-        Ok(true)
     }
 
     fn not_saved(&self, name: &Raw, why: NotSavedWhy) -> Inside {
@@ -484,6 +554,60 @@ impl<'a> Walk<'a> {
             ..Inside::default()
         }
     }
+}
+
+/// About how much a first [`Walk`] has to read.
+pub(crate) fn count(root: &RecoveryFolder) -> Result<Amount> {
+    fn within(
+        folder: &RecoveryFolder,
+        git: bool,
+        depth: usize,
+        left: &mut usize,
+    ) -> Result<Amount> {
+        let entries = match folder.sizes(*left) {
+            Err(e) if e.kind() == ErrorKind::FileTooLarge => return Err(Error::TooMany),
+            entries => entries.unwrap_or_default(),
+        };
+        *left -= entries.len();
+        let mut sum = Amount::default();
+        for (name, kind, bytes) in entries {
+            if left_out(&name, kind, git).is_some() {
+                continue;
+            }
+            match kind {
+                RecoveryKind::File if bytes <= most_bytes(git) => {
+                    sum += Amount { files: 1, bytes };
+                }
+                RecoveryKind::Folder if depth < DEEPEST => {
+                    let git = git || name == ".git";
+                    if let Ok(inner) = folder.folder(&name)
+                        && (git || !is_cache(&inner))
+                    {
+                        sum += within(&inner, git, depth + 1, left)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(sum)
+    }
+    within(root, false, 0, &mut MOST_ENTRIES.clone())
+}
+
+/// Why something isn't saved, as far as its name and its kind tell.
+fn left_out(name: &OsStr, kind: RecoveryKind, git: bool) -> Option<NotSavedWhy> {
+    match kind {
+        RecoveryKind::Folder if name == "node_modules" && !git => Some(NotSavedWhy::Packages),
+        RecoveryKind::File if git && name.as_encoded_bytes().ends_with(b".lock") => {
+            Some(NotSavedWhy::Busy)
+        }
+        RecoveryKind::Other => Some(NotSavedWhy::Special),
+        _ => None,
+    }
+}
+
+fn most_bytes(git: bool) -> u64 {
+    if git { u64::MAX } else { MOST_FILE_BYTES }
 }
 
 pub(crate) fn shown<'a>(path: impl IntoIterator<Item = &'a Raw>) -> String {

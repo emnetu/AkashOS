@@ -8,13 +8,15 @@
 use std::{cell::Cell, collections::VecDeque, rc::Rc};
 
 use akash_proto::{
-    ChangeSetting, Deed, HistoryTarget, HistoryVersion, PastChange, Setting, SettingName, WhyNot,
+    ChangeSetting, Deed, HistoryTarget, HistoryVersion, ItemId, PastChange, Setting, SettingName,
+    WhyNot,
 };
 use leptos::{prelude::*, task::spawn_local};
 
 use super::{
+    bin::Bin,
     sentences,
-    undo::{self, Which},
+    undo::{self, Ahead, Which},
 };
 use crate::{live, world::state::World};
 
@@ -29,6 +31,8 @@ pub struct Saving {
     last_number: StoredValue<Option<SettingName>>,
     /// Goes up with every change that was saved or taken back.
     changes: RwSignal<u32>,
+    /// What undoing would do, once someone began to ask for it.
+    ahead: RwSignal<Option<Ahead>>,
 }
 
 /// Someone at one sentence, from the first value they tried to the last.
@@ -40,6 +44,9 @@ struct Visit {
 enum Wish {
     Set { to: Setting, visit: Rc<Visit> },
     Undo(Which),
+    Delete(ItemId),
+    LookInBin,
+    LookAhead,
 }
 
 impl Saving {
@@ -56,6 +63,7 @@ impl Saving {
                 unsaved: RwSignal::new(Vec::new()),
                 last_number: StoredValue::new(None),
                 changes: RwSignal::new(0),
+                ahead: RwSignal::new(None),
             };
             provide_context(saving);
             saving
@@ -132,6 +140,28 @@ impl Saving {
         self.soon(Wish::Undo(which));
     }
 
+    pub fn delete(self, id: ItemId) {
+        self.leave();
+        self.soon(Wish::Delete(id));
+    }
+
+    pub fn look_in_bin(self) {
+        self.soon(Wish::LookInBin);
+    }
+
+    pub fn look_ahead(self) {
+        self.ahead.set(None);
+        self.soon(Wish::LookAhead);
+    }
+
+    pub fn ahead(self) -> Option<Ahead> {
+        self.ahead.get()
+    }
+
+    pub fn bin(self) -> Bin {
+        Bin::of(self.world)
+    }
+
     /// Whether something else was asked for since.
     pub fn is_waiting(self) -> bool {
         self.waiting.with_value(|waiting| !waiting.is_empty())
@@ -164,6 +194,19 @@ impl Saving {
                     Wish::Undo(which) => {
                         let said = undo::take_back(self, which).await;
                         self.world.said.set(Some(said));
+                    }
+                    Wish::Delete(id) => {
+                        let said = self.bin().take(id).await;
+                        self.world.said.set(Some(said));
+                    }
+                    Wish::LookInBin => {
+                        // Without it, whatever is deleted from now on is known all the same.
+                        let _ = self.bin().look().await;
+                        continue;
+                    }
+                    Wish::LookAhead => {
+                        self.ahead.set(Ahead::look().await.ok());
+                        continue;
                     }
                 }
                 self.changes.update(|changes| *changes += 1);
@@ -239,11 +282,12 @@ impl Saving {
         }
     }
 
-    /// What the service has now, for the one setting that it put back. Any other may
-    /// already be something else here.
-    pub fn take_over(self, target: &HistoryTarget, now: Option<HistoryVersion>) {
+    /// What the service has since `change` took something back. Of the settings that is
+    /// only the one it put back: any other may already be something else here.
+    pub fn take_over(self, change: &PastChange, now: Option<HistoryVersion>) {
+        self.bin().follow(change, now.as_ref());
         let (HistoryTarget::Setting { setting }, Some(HistoryVersion::Settings { settings: now })) =
-            (target, now)
+            (&change.target, now)
         else {
             return;
         };

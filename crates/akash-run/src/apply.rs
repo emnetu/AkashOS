@@ -11,16 +11,17 @@ use std::{
 
 use akash_kernel::Project;
 use akash_proto::{
-    FileOutcome, FileResult, Run, RunAgent, RunApply, RunId, RunResult, RunState, RunStepKind,
+    FileOutcome, FileResult, Run, RunApply, RunId, RunResult, RunState, RunStepKind,
 };
 
 use crate::{
     Error, Result, Runs,
-    blocks::{Compared, Data, Edits, Stands},
+    blocks::{Compared, Data, Edits, Stands, ended_like},
     copy::{FILE_BYTES, Found, look, now_in},
     handover::Places,
     office::Draft,
     review::{Looked, not_now},
+    standing::name,
     store::{Applied, AppliedFile, Record, Side},
     tools::clean,
 };
@@ -28,7 +29,7 @@ use crate::{
 /// How much of a task the name of a checkpoint shows.
 const NOTE: usize = 80;
 
-const STALE: &str = "The result or the project has changed since you looked at it. Nothing was \
+const STALE: &str = "The result or your project has changed since you looked at it. Nothing was \
                      applied. Look at it again.";
 
 /// What an agent has, or is about to have, in one file of the project.
@@ -93,6 +94,9 @@ impl Part {
         {
             return Out::Put { now, then };
         }
+        let other = [after, before].map(|version| ended_like(version, now.as_deref()));
+        let after = other[0].as_deref().or(after);
+        let before = other[1].as_deref().or(before);
         let back = Edits::between(after, before);
         let compared = Compared::new(after, before, now.as_deref(), back);
         // With only half of it taken out, the file might not work.
@@ -208,7 +212,7 @@ impl Chosen {
             } else {
                 let before = now.clone().map_err(|why| refused(&file.path, &why))?;
                 if blocks.iter().any(unclear) {
-                    let why = "The project has something else in the same place now. Decide \
+                    let why = "Your project has something else in the same place now. Decide \
                                which of the two stays.";
                     return Err(refused(&file.path, why));
                 }
@@ -275,7 +279,7 @@ impl Runs {
         }
         let run = if asked.blocks.is_empty() {
             self.done(run, |draft| {
-                let because = "You put nothing of it into the project.";
+                let because = "You put nothing of it into your project.";
                 draft.step(RunStepKind::Stopped, because);
                 let because = format!("{because} Its copy is still here.");
                 draft.state(RunState::Stopped, because);
@@ -297,12 +301,9 @@ impl Runs {
     fn begin(&self, record: &Record, project: &dyn Project, parts: &[Part]) -> Result<Applied> {
         let checkpoints = &self.0.checkpoints;
         let paths: Vec<String> = parts.iter().map(|part| part.file.path.clone()).collect();
-        let who = match record.by {
-            RunAgent::Practice => "Before a practice run went in",
-            RunAgent::Model { .. } => "Before an agent's work went in",
-        };
         let task = record.task.split_whitespace().collect::<Vec<_>>().join(" ");
-        let note = format!("{who}: {}", clean(&task, NOTE));
+        let who = name(record);
+        let note = format!("Before the work of {who} went in: {}", clean(&task, NOTE));
         let checkpoint = checkpoints.keep(project, &paths, &note).map_err(|error| {
             let why = "Nothing was applied, because there would be no way back.";
             Error::Conflict(format!("{why} {error}"))
@@ -390,8 +391,8 @@ impl Runs {
             return self.take_back(run, project, applied, chosen, at, &error);
         }
         let how = match chosen.all {
-            true => "You put it into the project.",
-            false => "You put a part of it into the project.",
+            true => "You put it into your project.",
+            false => "You put a part of it into your project.",
         };
         let because = format!("{how} {} changed.", files_of(chosen.parts.len()));
         let run = self.end(run, applied, 0, RunStepKind::Applied, because)?;
@@ -427,7 +428,7 @@ impl Runs {
         let path = &chosen.parts[failed].file.path;
         let refused = refused(path, why(error));
         if applied.files.is_empty() {
-            self.end(run, applied, 0, RunStepKind::Undone, refused.to_string())?;
+            self.end(run, applied, 0, RunStepKind::Failed, refused.to_string())?;
             return Err(refused);
         }
         for file in &mut chosen.files {
@@ -488,7 +489,7 @@ impl Runs {
         }
         remove_folders(project, &applied.folders);
         let because = match (applied.files.len(), kept) {
-            (0, 0) => "You undid it. Nothing of it is in the project any more.".into(),
+            (0, 0) => "You undid it. Nothing of it is in your project any more.".into(),
             (0, n) => format!("You undid it. Your own version stayed in {}.", files_of(n)),
             (n, _) => format!("You undid it, but {} could not be changed.", files_of(n)),
         };
@@ -497,7 +498,7 @@ impl Runs {
     }
 
     fn parts(&self, record: &Record, applied: &Applied) -> Result<Vec<Part>> {
-        let places = Places::of(&self.0.store, &record.run_id)?;
+        let mut places = Places::of(&self.0.store, &record.run_id)?;
         let parts = applied.files.iter().map(|file| {
             let kept = self.0.checkpoints.version(&applied.checkpoint, &file.path);
             let before = kept.map(|kept| kept.map(|kept| (kept.data, kept.executable)));
@@ -506,11 +507,12 @@ impl Runs {
                 before: before.map_err(|lost| lost.to_string()),
                 after: None,
             };
-            let mut changed = places.files.iter();
+            let mut changed = places.files.iter_mut();
             let changed = changed.find(|changed| changed.path == file.path);
             part.after = changed
                 .zip(part.before().ok())
                 .and_then(|(changed, before)| {
+                    changed.versions.end_like(before);
                     let compared = changed.compared(before);
                     let known = file.blocks.iter().all(|at| *at < compared.stands.len());
                     let after = known.then(|| compared.with(&file.blocks)).flatten()?;
@@ -545,7 +547,7 @@ impl Runs {
         let undoing = record.state == RunState::Applied;
         let what = match undoing {
             true => "you undid it",
-            false => "it went into the project",
+            false => "it went into your project",
         };
         let how_far = match (applied.files.len(), kept) {
             (0, 0) => "Nothing of it is there.".into(),
@@ -553,9 +555,10 @@ impl Runs {
             (n, _) if n == all => "All of it is there.".into(),
             (n, _) => format!("It is in {n} of {all} files."),
         };
-        let kind = match undoing || applied.files.is_empty() {
-            true => RunStepKind::Undone,
-            false => RunStepKind::Applied,
+        let kind = match (undoing, applied.files.is_empty()) {
+            (true, _) => RunStepKind::Undone,
+            (false, true) => RunStepKind::Failed,
+            (false, false) => RunStepKind::Applied,
         };
         let because = format!("AkashOS was restarted while {what}. {how_far}");
         self.end(&record.run_id, applied, kept, kind, because)?;

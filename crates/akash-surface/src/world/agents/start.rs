@@ -139,6 +139,8 @@ pub(super) fn Prepare(
         let request = RunStart {
             project_id,
             task,
+            about: None,
+            may_change: Default::default(),
             with: RunWith::Practice { script: Vec::new() },
         };
         pending.set(true);
@@ -217,13 +219,12 @@ pub(super) fn Prepare(
                 <p>"It follows a script instead of doing your task. It asks one question and can add practice files. Nothing in your project changes until you review it and put it in."</p>
             </div>
             <footer class="w-agents-actions">
-                <button class="primary" disabled=move || pending.get() || missing()
+                <button class="primary" disabled=move || pending.get() || missing() on:keydown=key
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { press(); }>
-                    <kbd aria-hidden="true">"Enter"</kbd>
+                    <kbd class="w-agents-enter" aria-hidden="true">"Enter"</kbd>
                     {move || if pending.get() { "Starting…" } else { "Start practice agent" }}
                 </button>
                 <button class="secondary w-agents-back" on:click=move |_| world.close(thing)>
-                    <kbd aria-hidden="true">"Esc"</kbd>
                     {move || if pending.get() { "Back to your line" } else { "Cancel" }}
                 </button>
             </footer>

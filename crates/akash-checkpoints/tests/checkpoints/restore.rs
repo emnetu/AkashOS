@@ -799,29 +799,32 @@ fn a_file_and_a_folder_change_places() {
     assert_same(&folder.everything(), &now);
 }
 
-/// Damages what is stored of all files of these lengths.
-fn damage(machine: &Machine, folder: &Folder, lengths: [usize; 2]) {
+/// Damages what is stored with these lengths, and returns how much that was.
+pub fn damage(machine: &Machine, folder: &Folder, hit: impl Fn(usize) -> bool) -> usize {
     const PIECES: TableDefinition<&[u8; 32], &[u8]> = TableDefinition::new("pieces");
     let name = format!("checkpoints-{}", folder.project.identity());
     let volume = OnVolume::new(Arc::from(machine.volume(&name).unwrap())).unwrap();
     let store = Builder::new().create_with_backend(volume).unwrap();
     let write = store.begin_write().unwrap();
-    {
+    let damaged = {
         let mut pieces = write.open_table(PIECES).unwrap();
         let stored = pieces.iter().unwrap().map(|piece| {
             let (name, sealed) = piece.unwrap();
             (*name.value(), sealed.value().to_vec())
         });
         // Sealed, they are 16 bytes longer.
-        let hit = |len: usize| lengths.iter().any(|it| it + 16 == len);
-        let hit: Vec<_> = stored.filter(|(_, sealed)| hit(sealed.len())).collect();
-        assert_eq!(hit.len(), lengths.len());
-        for (name, mut sealed) in hit {
+        let hit: Vec<_> = stored
+            .filter(|(_, sealed)| hit(sealed.len() - 16))
+            .collect();
+        for (name, sealed) in &hit {
+            let mut sealed = sealed.clone();
             sealed[7] ^= 1;
-            pieces.insert(&name, &*sealed).unwrap();
+            pieces.insert(name, &*sealed).unwrap();
         }
-    }
+        hit.len()
+    };
     write.commit().unwrap();
+    damaged
 }
 
 #[test]
@@ -839,7 +842,8 @@ fn a_damaged_store_costs_no_file_that_is_still_there() {
     let mut now = folder.everything();
     drop(checkpoints);
     // What `a` was, and what `b` is, so that nobody could bring that back.
-    damage(&machine, &folder, [1_000, 2_500]);
+    let hit = damage(&machine, &folder, |len| [1_000, 2_500].contains(&len));
+    assert_eq!(hit, 2);
 
     let checkpoints = Checkpoints::new(machine);
     let seen = folder.look(&checkpoints, &first.id, &Files).seen;

@@ -14,7 +14,7 @@ use crate::{
     copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, path_of},
     handover::{Finish, Finished, Listed, finish},
     question::{AskPerson, Asked, ask},
-    store::{Mark, Record, Side, Write},
+    store::{Mark, Record, Side, Write, digest_of_text},
     walk::{Seen, walk},
 };
 
@@ -28,6 +28,8 @@ pub(crate) const LINE_CHARS: usize = 300;
 const SEARCHED_BYTES: usize = 256 << 20;
 
 pub(crate) const SAID: usize = 8000;
+/// Files that a run remembers it would have changed.
+const WANTED: usize = 50;
 
 /// A tool as a provider is told about it.
 #[derive(Debug, Clone)]
@@ -231,6 +233,8 @@ pub(crate) struct Effect {
     pub marks: Vec<(String, Mark)>,
     pub changed: Option<Changed>,
     pub left_out: Option<LeftOut>,
+    /// It may not change the file in `path`.
+    pub wanted: bool,
     pub then: Then,
 }
 
@@ -245,6 +249,7 @@ impl Effect {
             marks: Vec::new(),
             changed: None,
             left_out: None,
+            wanted: false,
             then: Then::GoOn,
         }
     }
@@ -271,6 +276,12 @@ impl Effect {
         {
             record.left_out += 1;
         }
+        if let Some(path) = self.path.as_ref().filter(|_| self.wanted)
+            && record.wanted.len() < WANTED
+            && !record.wanted.contains(path)
+        {
+            record.wanted.push(path.clone());
+        }
         Ok(())
     }
 }
@@ -283,6 +294,7 @@ impl From<No> for Effect {
             Some(LeftOut { path, why })
         });
         effect.path = no.path;
+        effect.wanted = no.wanted;
         effect.said = no.said.map(|text| said(&text, LINE_CHARS));
         effect.then = Then::Refused;
         effect
@@ -351,7 +363,17 @@ pub(crate) fn write(copy: &Copy, path: &str, text: &str) -> Tried<Effect> {
         (_, true) => format!("Added this file with {}.", lines_of(lines)),
         (_, false) => format!("Rewrote this file. It has {} now.", lines_of(lines)),
     };
-    Ok(change(changed, mark, true, step, "Written."))
+    let ends = changed.now.as_deref().unwrap_or_default().ends_with(b"\n");
+    let tell = match (ends, text.ends_with('\n')) {
+        (true, false) => {
+            "Written. The last line still has its line break. Only edit_file can take it away."
+        }
+        (false, true) => {
+            "Written. The last line still has no line break. Only edit_file can add one."
+        }
+        _ => "Written.",
+    };
+    Ok(change(changed, mark, true, step, tell))
 }
 
 pub(crate) fn edit(copy: &Copy, path: &str, old: &str, new: &str) -> Tried<Effect> {
@@ -359,7 +381,7 @@ pub(crate) fn edit(copy: &Copy, path: &str, old: &str, new: &str) -> Tried<Effec
     let before = copy.current(path)?;
     let known = before
         .as_ref()
-        .is_some_and(|b| mark.knows.as_deref() == b.side.digest());
+        .is_some_and(|b| mark.knows == Some(digest_of_text(&b.data)));
     let behind = mark.knows.is_some() && !known && before.is_some_and(|b| b.in_project);
     let changed = copy.edit(path, old, new)?;
     let (old, new) = (old.lines().count(), new.lines().count());
@@ -389,7 +411,7 @@ pub(crate) fn lines_of(count: usize) -> String {
 fn change(changed: Changed, mut mark: Mark, known: bool, step: String, tell: &str) -> Effect {
     let path = changed.path.clone();
     if known {
-        mark.knows = changed.side.digest().map(str::to_owned);
+        mark.knows = changed.now.as_deref().map(digest_of_text);
     }
     let mut effect = Effect::new(RunStepKind::Changed, step, tell).at(&path);
     effect.marks = vec![(path, mark)];
@@ -632,7 +654,7 @@ fn read(copy: &Copy, input: ReadFile, now_ms: i64) -> Tried<Effect> {
     }
 
     let mut mark = copy.store.mark(copy.run, &path)?;
-    let digest = current.side.digest().unwrap_or_default().to_owned();
+    let digest = digest_of_text(&current.data);
     let so_far = match &mark.so_far {
         Some((of, lines)) if *of == digest => *lines as usize,
         _ => 0,

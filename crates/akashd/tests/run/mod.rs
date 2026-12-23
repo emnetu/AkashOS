@@ -2,7 +2,8 @@ use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 use akash_proto::{
     BlockStanding, Deed, FileOutcome, Need, NeedFrom, ProjectId, Run, RunAgent, RunDetail,
-    RunResult, RunReview, RunState, RunStepKind, Standing, StreamEvent, World,
+    RunPreview, RunResult, RunReview, RunRules, RunState, RunStepKind, Standing, StreamEvent,
+    World,
 };
 use axum::body::BodyDataStream;
 use futures_util::StreamExt;
@@ -235,6 +236,7 @@ async fn three_agents_work_on_one_project_and_the_window_follows_them_all() {
         run,
         question,
         choice,
+        ..
     } = &question.offers[0].deed
     else {
         panic!("{:?}", question.offers)
@@ -295,6 +297,36 @@ async fn a_window_hears_when_agents_change_how_a_place_stands() {
     while standing(&app, &project).await.needs.is_empty() {
         next().await;
     }
+}
+
+#[tokio::test]
+async fn a_question_starts_from_a_plan_and_its_answer_waits_until_it_is_read() {
+    let (tmp, kernel) = projects();
+    let app = granted(kernel, tmp.path()).await;
+    let project = &boot(&app).await.live.projects[0].project_id;
+    let nothing = json!({"is": "nothing"});
+    let rules = json!({"project_id": project, "was": [], "rules": ["Say you."]});
+    let changed = post(&app, "/api/run/rules/change", rules).await;
+    let rules = post(&app, "/api/run/rules", json!({"project_id": project})).await;
+    assert_eq!(rules.json::<RunRules>(), changed.json());
+    let plan = json!({"project_id": project, "may_change": nothing});
+    let preview: RunPreview = post(&app, "/api/run/preview", plan).await.json();
+    assert_eq!(preview.hurdles, []);
+    assert_eq!(preview.rules, ["Say you."]);
+    assert!(Window::open(&app).await.runs.is_empty());
+
+    let question = json!({
+        "project_id": project, "task": "When can I park here?", "may_change": nothing,
+        "with": {"agent": "practice"},
+    });
+    let run: Run = post(&app, "/api/run/start", question).await.json();
+    let mut window = Window::open(&app).await;
+    let run = window.until(&run, |run| run.state == RunState::Ready).await;
+    assert_eq!(standing(&app, project).await.needs.len(), 1);
+    let run = json!({"run_id": run.run_id});
+    let run: Run = post(&app, "/api/run/seen", run).await.json();
+    assert!(run.seen);
+    assert_eq!(standing(&app, project).await.needs, []);
 }
 
 #[tokio::test]

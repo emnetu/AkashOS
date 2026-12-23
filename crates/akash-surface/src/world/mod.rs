@@ -5,10 +5,10 @@
 //! | --- | --- |
 //! | `state.rs` | [`World`](state::World): what is where, and what the areas may call |
 //! | `camera.rs`, `layout.rs`, `look.rs` | the view, where things stand, what is drawn for a view |
-//! | `input.rs`, `focus.rs` | hands and keys, and coming back |
+//! | `input.rs`, `focus.rs`, `seen.rs` | hands and keys, and coming back, also in another window |
 //! | `far/` | everything at once: one sheet with every project on it |
 //! | `place.rs`, `thing.rs` | a project and a thing, from near |
-//! | `ask/`, `answers.rs` | the asking field, and what comes of it |
+//! | `ask/`, `answers/` | the asking field, and what comes of it |
 //! | `deeds.rs`, `flag.rs` | doing something with a way back, and what needs the person |
 //! | `help.rs` | the page about keys |
 //! | `icon.rs` | the signs |
@@ -34,6 +34,7 @@ mod measure;
 mod place;
 mod rail;
 mod sample;
+mod seen;
 mod slices;
 mod source;
 mod state;
@@ -43,11 +44,10 @@ mod thing;
 mod work;
 
 use akash_proto::Settings;
-use akash_space::Camera;
 use leptos::{html, prelude::*};
 
 use crate::{light, live, shell::Shell};
-use state::{At, World};
+use state::World;
 
 /// `sample` stands made-up projects in the world instead of the person's own.
 #[component]
@@ -157,36 +157,5 @@ fn Window() -> impl IntoView {
             </div>
             <rail::Bottom />
         </main>
-    }
-}
-
-impl World {
-    /// Begins where someone left off.
-    fn arrive(&self, camera: Camera) {
-        let middle = akash_space::Point {
-            x: camera.x,
-            y: camera.y,
-        };
-        let here = self.places.with_untracked(|places| {
-            places
-                .iter()
-                .find(|place| {
-                    layout::cell(place.spot.get_untracked())
-                        .holds(&akash_space::Rect::new(middle.x, middle.y, 0.0, 0.0))
-                })
-                .copied()
-        });
-        match here.filter(|_| camera.zoom > layout::NEAR) {
-            Some(place) => {
-                self.draw_place(place);
-                self.at.set(At {
-                    place: Some(place.key),
-                    thing: None,
-                });
-                self.view.jump(camera);
-            }
-            // The window may have another size now, so everything is framed anew.
-            None => self.view.jump(self.camera_for(At::default())),
-        }
     }
 }

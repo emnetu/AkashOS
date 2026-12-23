@@ -149,6 +149,7 @@ fn brief(offer: &Offer) -> String {
             let line = line.map_or(String::new(), |line| format!(":{line}"));
             format!("open {} {path}{line}", project.0)
         }
+        Deed::ShowItem { id } => format!("item {}", id.0),
         Deed::Find { project, words } => {
             format!("find {} {words}", project.as_ref().unwrap().0)
         }
@@ -334,8 +335,23 @@ fn a_glance_offers_what_can_be_done_and_keeps_what_was_named() {
     let (offers, hits, _) = glance("light");
     assert_eq!(offers, "settings appearance");
     assert!(!hits.is_empty());
-    let (offers, hits, _) = glance("which emails need a reply?");
-    assert_eq!((offers.as_str(), hits.len()), ("", 3));
+    // One thing they have. "Open" can also say how things are.
+    for (query, wanted) in [
+        ("Open the note “Packing for Tokyo”", "item note-packing"),
+        ("open packing for tokyo please", "item note-packing"),
+        (
+            "open Kenji's email about the loading door",
+            "item email-kura-loading",
+        ),
+        ("open questions about the launch", ""),
+        ("open tasks", ""),
+        ("show me the note about packing", ""),
+        ("which emails need a reply?", ""),
+    ] {
+        let (offers, hits, _) = glance(query);
+        assert_eq!(offers, wanted, "{query}");
+        assert!(!hits.is_empty(), "{query}");
+    }
 }
 
 /// `AKASH_SAY="make it dark / undo" cargo test -p akash-agent read_aloud -- --ignored --nocapture`

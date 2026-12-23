@@ -77,6 +77,25 @@ impl List {
         })
     }
 
+    /// Someone comes to see these. What was listed for something else is gone at once.
+    pub fn begin(self, wanted: Wanted) {
+        let is_same = |found: &Found| found.of == wanted;
+        self.found
+            .update(|found| *found = found.take().filter(is_same));
+        self.trouble.set(None);
+        self.at.set(None);
+        self.wanted.set(wanted);
+    }
+
+    /// The change someone is at.
+    pub fn current(self) -> Option<PastChange> {
+        let at = self.at.get_untracked();
+        self.found.with_untracked(|found| {
+            let changes = &found.as_ref()?.changes;
+            row_of(changes, at).map(|row| changes[row].clone())
+        })
+    }
+
     /// Asks again for everything that is listed.
     pub fn ask(self) {
         self.want(Need::Anew);
@@ -144,6 +163,7 @@ impl List {
         let known = self.found.get_untracked().filter(|found| found.of == of);
         let known = known.unwrap_or_default();
         let count = known.changes.len();
+        let at = self.current().filter(|_| of.bin && count > 0);
         let (mut found, count) = match need {
             Need::More => (known, count + PAGE),
             _ => (Found::default(), count.max(PAGE)),
@@ -153,9 +173,16 @@ impl List {
             let limit = (count - found.changes.len()).min(MOST);
             found.add(live::get(&address(&found.of, found.next, limit)).await?);
             if found.next.is_none() || found.changes.len() >= count {
-                return Ok(found);
+                break;
             }
         }
+        // What was just put back stays in the bin while someone is at it. The next one would
+        // take its place otherwise, and pressing Enter again would put that back as well.
+        if let Some(at) = at.filter(|at| found.line_of(at).is_none()) {
+            let path = format!("/api/history?before={}&limit=1", at.seq + 1);
+            found.keep(at.seq, live::get(&path).await?);
+        }
+        Ok(found)
     }
 
     fn take(self, found: Found) {
@@ -176,6 +203,25 @@ impl Found {
         let changes = history.entries.into_iter();
         self.changes
             .extend(changes.map(|HistoryEntry::Change(change)| change));
+    }
+
+    /// Lists the change with this number too, if it's still known.
+    fn keep(&mut self, seq: u64, history: History) {
+        let changes = history.entries.into_iter();
+        for HistoryEntry::Change(change) in changes {
+            if change.seq == seq {
+                let row = self.changes.partition_point(|other| other.seq > seq);
+                self.changes.insert(row, change);
+            }
+        }
+    }
+
+    /// Where the change is. In the bin, that's where its thing is: deleted once more, it goes
+    /// by a newer change.
+    fn line_of(&self, change: &PastChange) -> Option<usize> {
+        self.changes.iter().position(|other| {
+            other.seq == change.seq || self.of.bin && other.target == change.target
+        })
     }
 }
 
@@ -203,7 +249,11 @@ fn row_of(changes: &[PastChange], at: Option<u64>) -> Option<usize> {
 fn stay(at: Option<u64>, before: Option<&Found>, now: &Found) -> Option<u64> {
     let before = before.filter(|before| before.of == now.of);
     let row = row_of(&now.changes, at)
-        .or_else(|| row_of(&before?.changes, at))
+        .or_else(|| {
+            let before = &before?.changes;
+            let row = row_of(before, at)?;
+            now.line_of(&before[row]).or(Some(row))
+        })
         .unwrap_or_default();
     let change = now.changes.get(row).or(now.changes.last());
     change.map(|change| change.seq)
@@ -215,15 +265,15 @@ mod tests {
 
     use super::*;
 
-    fn found(words: &str, numbers: &[u64]) -> Found {
-        let change = |seq: &u64| PastChange {
-            seq: *seq,
+    fn change(seq: u64, id: &str) -> PastChange {
+        PastChange {
+            seq,
             at_ms: 0,
             by: Actor::Person,
             sentence: "Changed Lease draft".into(),
             name: None,
             target: HistoryTarget::Item {
-                id: "lease".into(),
+                id: id.into(),
                 kind: ItemKind::Note,
             },
             can_undo: true,
@@ -231,13 +281,17 @@ mod tests {
             since: None,
             undoes: None,
             bin_until_ms: None,
-        };
+        }
+    }
+
+    fn found(words: &str, numbers: &[u64]) -> Found {
+        let changes = numbers.iter().map(|seq| change(*seq, "lease"));
         Found {
             of: Wanted {
                 bin: false,
                 words: words.into(),
             },
-            changes: numbers.iter().map(change).collect(),
+            changes: changes.collect(),
             ..Found::default()
         }
     }
@@ -257,5 +311,38 @@ mod tests {
             assert_eq!(stay(at, Some(&before), &now), expected, "{at:?} {now:?}");
         }
         assert_eq!(stay(None, None, &before), Some(9));
+    }
+
+    #[test]
+    fn in_the_bin_someone_stays_at_what_they_put_back() {
+        let bin = |things: &[(u64, &str)]| Found {
+            of: Wanted {
+                bin: true,
+                ..Wanted::default()
+            },
+            changes: things.iter().map(|(seq, id)| change(*seq, id)).collect(),
+            ..Found::default()
+        };
+        let answer = |seq: u64, id: &str| History {
+            entries: vec![HistoryEntry::Change(change(seq, id))],
+            ..History::default()
+        };
+        let numbers = |found: &Found| -> Vec<_> { found.changes.iter().map(|c| c.seq).collect() };
+
+        let before = bin(&[(9, "rent"), (7, "lease"), (5, "boiler")]);
+        let mut now = bin(&[(9, "rent"), (5, "boiler")]);
+        assert_eq!(now.line_of(&before.changes[1]), None);
+        now.keep(7, answer(7, "lease"));
+        assert_eq!(numbers(&now), [9, 7, 5]);
+        assert_eq!(stay(Some(7), Some(&before), &now), Some(7));
+
+        // Deleted once more, it goes by a newer change.
+        let again = bin(&[(12, "lease"), (9, "rent"), (5, "boiler")]);
+        assert_eq!(stay(Some(7), Some(&now), &again), Some(12));
+
+        // For a change that is forgotten, the service gives the next older one.
+        let mut now = bin(&[(9, "rent")]);
+        now.keep(7, answer(5, "boiler"));
+        assert_eq!(numbers(&now), [9]);
     }
 }

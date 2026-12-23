@@ -1,0 +1,234 @@
+//! What is said above and below the pieces of an answer.
+
+use std::collections::HashSet;
+
+use akash_proto::{Item, ItemBody, ItemKind, Provenance, ViewSpec};
+
+use super::{proof, question::name, rows};
+use crate::canvas::{
+    cards::{
+        TOLD,
+        format::{Clock, capital, count, first, typeset},
+    },
+    frame::{WHOLE, added, is_named},
+};
+/// What it is called in the world: the question, or the one thing it shows.
+pub fn title(view: &ViewSpec) -> String {
+    if is_opened(view) {
+        typeset(&view.title)
+    } else {
+        capital(&typeset(&view.request))
+    }
+}
+
+/// What it says from far away.
+pub fn line(view: &ViewSpec) -> String {
+    if view.evidence.is_some() {
+        return typeset(&view.title);
+    }
+    let said = view.summary.as_deref().map(|said| first(said).0);
+    typeset(said.unwrap_or(&view.title))
+}
+
+/// Somebody opened one item. Then there was no question worth repeating.
+pub fn is_opened(view: &ViewSpec) -> bool {
+    let mut items = view.cards.iter().flat_map(|card| &card.items);
+    let opened = view.request.strip_prefix("Open ");
+    opened.is_some_and(|it| it == view.title || items.any(|item| item.title == it))
+}
+
+/// Whether it is one card, drawn in one of these ways.
+pub fn only(view: &ViewSpec, variants: &[&str]) -> bool {
+    matches!(view.cards.as_slice(), [card] if variants.contains(&card.variant.as_str()))
+}
+
+/// What stands above the pieces. Nothing is said twice, so it depends on what they say
+/// themselves.
+pub struct Top {
+    pub heading: Option<String>,
+    pub rest: Option<String>,
+    /// The name of the view, where a figure takes the place of the heading.
+    pub name: Option<String>,
+    /// How many things there are, if the sentence says only one thing.
+    pub count: Option<String>,
+}
+
+impl Top {
+    pub fn of(view: &ViewSpec) -> Self {
+        let mut top = Self {
+            heading: None,
+            rest: None,
+            name: None,
+            count: None,
+        };
+        if view.evidence.is_some() {
+            // The title is the sentence that answers, and the rest qualifies it.
+            top.heading = Some(typeset(&view.title));
+            top.rest = view.summary.as_deref().map(typeset);
+        } else if only(view, &TOLD) {
+            top.name = (!is_named(view)).then(|| typeset(&view.title));
+        } else if only(view, &WHOLE) {
+            let item = view.cards.iter().find_map(|card| card.items.first());
+            top.heading = Some(typeset(item.map_or(&view.title, |item| &item.title)));
+            top.rest = added(view).as_deref().map(typeset);
+        } else if let Some(said) = view.summary.as_deref() {
+            let (heading, rest) = first(said);
+            top.heading = Some(typeset(heading));
+            top.rest = rest.map(typeset);
+            top.count = rest.is_none().then(|| counted(view)).flatten();
+        } else {
+            top.heading = Some(typeset(&view.title));
+            top.count = counted(view);
+        }
+        top
+    }
+}
+
+/// "Three messages, two tasks". An answer in words has nothing to count.
+fn counted(view: &ViewSpec) -> Option<String> {
+    let mut seen = HashSet::new();
+    let mut kinds: Vec<(ItemKind, usize)> = Vec::new();
+    for item in view.cards.iter().flat_map(|card| &card.items) {
+        if !seen.insert(&item.id) {
+            continue;
+        }
+        match kinds.iter_mut().find(|(kind, _)| *kind == item.kind()) {
+            Some((_, count)) => *count += 1,
+            None => kinds.push((item.kind(), 1)),
+        }
+    }
+    let words = |kind: Option<ItemKind>, items: usize| {
+        format!("{} {}", count(items as i64), rows::noun(kind, items))
+    };
+    let said = match kinds.as_slice() {
+        [] => return None,
+        [(kind, items)] => words(Some(*kind), *items),
+        [(kind, items), (other, more)] => {
+            format!(
+                "{}, {}",
+                words(Some(*kind), *items),
+                words(Some(*other), *more)
+            )
+        }
+        _ => words(None, seen.len()),
+    };
+    Some(capital(&said))
+}
+
+/// What is known about one thing, beside its name. The first can be who it is from.
+pub fn facts(item: &Item, clock: Clock) -> Vec<(bool, String)> {
+    let plain = |text: String| (false, text);
+    let day = |ms: i64| format!("{}, {}", clock.day(ms), clock.time(ms));
+    let mut facts = Vec::new();
+    match &item.body {
+        ItemBody::Email(mail) => {
+            facts.push((true, mail.from.name.clone()));
+            facts.extend(mail.from.address.clone().map(plain));
+            facts.push(plain(day(mail.sent_ms)));
+        }
+        ItemBody::Todo(task) => {
+            facts.extend(task.project.as_deref().map(typeset).map(plain));
+            facts.push(plain(match task.due_ms {
+                _ if task.done => "Done".into(),
+                Some(due) => clock.due(due).0,
+                None => "No date".into(),
+            }));
+        }
+        ItemBody::Media(media) => {
+            facts.extend(media.album.as_deref().map(typeset).map(plain));
+            facts.extend(media.place.as_deref().map(typeset).map(plain));
+            facts.push(plain(clock.day(item.created_ms)));
+        }
+        ItemBody::File(file) => {
+            facts.push(plain(file.format.clone()));
+            facts.push(plain(rows::size(file.size_bytes)));
+            facts.push(plain(format!(
+                "Edited {}",
+                lower(&clock.day(item.updated_ms))
+            )));
+        }
+        ItemBody::Event(event) => {
+            facts.push(plain(format!(
+                "{} to {}",
+                day(event.start_ms),
+                clock.time(event.end_ms)
+            )));
+            facts.extend(event.place.as_deref().map(typeset).map(plain));
+        }
+        ItemBody::Note(_) => {
+            facts.push(plain(format!(
+                "Edited {}",
+                lower(&clock.day(item.updated_ms))
+            )));
+            facts.extend(item.tags.iter().map(|tag| plain(typeset(tag))));
+        }
+        ItemBody::Metric(_) => {}
+    }
+    facts
+}
+
+/// "Today" and "Yesterday" in the middle of a line. The names of days stay as they are.
+pub fn lower(day: &str) -> String {
+    match day {
+        "Today" | "Yesterday" | "Tomorrow" => day.to_lowercase(),
+        day => day.into(),
+    }
+}
+
+/// Who put it together.
+pub fn maker(view: &ViewSpec) -> String {
+    match &view.provenance {
+        Provenance::Local => "On this computer, without a model".to_owned(),
+        Provenance::Model { provider, model } if model.is_empty() => {
+            format!("Composed by {}", name(*provider))
+        }
+        Provenance::Model { provider, model } => {
+            format!("Composed by {} ({model})", name(*provider))
+        }
+    }
+}
+
+/// When what is shown was read, and what it was read from.
+pub fn read(view: &ViewSpec, clock: Clock) -> String {
+    let from = view.evidence.as_deref();
+    if let Some(origin) = from.and_then(|from| proof::origin(from, clock)) {
+        return origin;
+    }
+    let at = view.created_ms;
+    let did = if view.cards.iter().all(|card| card.items.is_empty()) {
+        "Answered"
+    } else {
+        "Read"
+    };
+    if clock.days_away(at) == 0 {
+        format!("{did} at {}", clock.exact(at))
+    } else {
+        format!("{did} {} at {}", lower(&clock.day(at)), clock.exact(at))
+    }
+}
+
+/// Invented data says so wherever it is shown.
+pub fn invented(view: &ViewSpec) -> Option<String> {
+    let items: Vec<_> = view.cards.iter().flat_map(|card| &card.items).collect();
+    let invented = items.iter().filter(|item| item.sample).count();
+    let kind = items.first().map(|item| item.kind());
+    let same = items.iter().all(|item| Some(item.kind()) == kind);
+    match invented {
+        0 => None,
+        some if some < items.len() => Some("Some of it is sample data".into()),
+        _ if !same => Some("Sample data".into()),
+        _ => Some(match kind? {
+            ItemKind::Email => "Sample mail".into(),
+            kind => format!("Sample {}", rows::noun(Some(kind), 2)),
+        }),
+    }
+}
+
+/// Short sentences stand large. A long one is set like text, so that it can be read.
+pub fn size(heading: &str) -> &'static str {
+    match heading.chars().count() {
+        0..=64 => "title",
+        65..=130 => "large",
+        _ => "sentence",
+    }
+}

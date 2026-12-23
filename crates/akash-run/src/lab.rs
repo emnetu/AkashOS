@@ -11,8 +11,8 @@ use std::{
 use akash_checkpoints::Checkpoints;
 use akash_kernel::LinuxKernel;
 use akash_proto::{
-    PracticeStep, ProjectId, ProviderId, Run, RunAgent, RunAnswer, RunId, RunReply, RunStart,
-    RunState, RunStepKind, RunWith,
+    MayChange, PracticeStep, ProjectId, ProviderId, Run, RunAgent, RunAnswer, RunId, RunReply,
+    RunStart, RunState, RunStepKind, RunWith,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -175,6 +175,8 @@ pub(crate) fn start(runs: &Runs, script: Vec<PracticeStep>) -> Run {
 
 pub(crate) fn start_with(runs: &Runs, with: RunWith) -> crate::Result<Run> {
     runs.start(RunStart {
+        about: None,
+        may_change: MayChange::Everything,
         project_id: shop(),
         task: "Correct the opening hours.".into(),
         with,

@@ -42,7 +42,7 @@ back into this interface automatically.
 
 | Endpoint under `/api/live/terminal/` | Request | Response |
 |---|---|---|
-| `open` | `project_id`, `size: {cols, rows}` | `TerminalSession` |
+| `open` | `project_id`, `size: {cols, rows}`, optional `without_checkpoint: true` | `TerminalSession` |
 | `input` | `session_id`, `input` (1-8192 UTF-8 bytes, no added newline) | 204 |
 | `resize` | `session_id`, `size` (1-512 cells per axis) | 204 |
 | `close` | `session_id` | 204 |
@@ -54,6 +54,14 @@ a stalled paste after three seconds. HTTP 408 reports `written`, `total`
 the count is **unknown**, not zero. Discard queued input, not the shell.
 `open` takes no initial command. The service drains each PTY even with no
 listeners.
+
+A command can change or delete anything in its project, so the whole project is
+saved before its first terminal opens, every ten minutes while one shows
+something new, and once after each one closed. The first save of a large project
+takes a while. `open` answers when it is done, and `{"checkpoints":true}` on the
+stream says how far it is. If the project can't be saved, `open` answers 424.
+`without_checkpoint: true` opens the terminal at once and saves meanwhile. Until
+that is done there is no way back, so ask the person first.
 
 Use **one `POST /api/stream` per window**, with
 `{"terminals":[{"session_id":"...","after":0},...]}`. The response is
@@ -108,7 +116,7 @@ and local repository all use the same files. There is no export or copy step.
 |---|---|---|
 | `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked, link, reason, size, changed}` |
 | `read` | `allow_private` (default false) | `{text, revision}` |
-| `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
+| `save` | `text`, `revision` from `read`, optional `keep_final_newline` | Updated `{text, revision}` |
 | `undo` | Current `revision` | Restored `{text, revision}` |
 | `create` | Optional `text` or `directory: true` | New file, or 204 for a folder |
 | `rename` | `to`, plus `revision` or `directory: true` | File with a new revision, or 204 |
@@ -129,7 +137,9 @@ files and empty folders. An outside writer can still interrupt deletion
 partway through; inspect what remains before retrying. The checkpoint
 stays available for project recovery. `undo` below is for saves.
 
-Saves preserve LF/CRLF, the final-newline convention and execute bits.
+Saves preserve the file's LF/CRLF style and execute bits. The editor saves
+the final newline exactly as typed. Set `keep_final_newline: true` to retain
+the original final-newline convention on a generated rewrite instead.
 On 409 `{message, current: {text, revision}, proposed}` keep the editor
 buffer and compare it to `current`; never retry automatically. Undo also
 checks the current revision. Before a save or undo the previous bytes are
@@ -187,6 +197,10 @@ complete search, not that another page is available.
 
 ## Local repository
 
+Repository status, comparisons, history and branch lists take turns. A request
+waits up to two seconds for the current scan without taking a file worker.
+If its turn does not come or no worker is free, it returns 429.
+
 For two texts outside a repository, use
 `akash_diff::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
 `akash-diff` builds for WebAssembly without the service or kernel.
@@ -209,6 +223,9 @@ Each of `files` has `path`, `old_path` for moves, `kind`, executable flags,
 `hunks` in the format above and an optional `issue`. The comparison pairs
 identical moves by object ID. For at most eight unmatched additions and
 eight deletions it also compares word sequences in short text files.
+For working files, `kind: "line_endings"` with no hunks means only LF/CRLF
+differs. This is a complete comparison, not an `issue`. A missing final
+newline is a real edit. Context lines retain the working file's endings.
 `partial` comes with `reasons`: do not present omitted lines as unchanged.
 The whole-project preview caps hunks at 64 files and about 1 MiB in total;
 request a path separately for `file_required`. At most 4,096 changed paths.
@@ -257,8 +274,16 @@ This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
 local ignore files. For `git clone --local` the kernel permits shared
 object files only after verifying the loose object ID or the pack and
 v2 pack-index checksums against their names. Hard-linked working files,
-refs and Git indexes are still refused. Working bytes are compared literally: no filters or
-line-ending conversion. The compact status reports both paths of a rename
+refs and Git indexes are still refused.
+
+Status, folder marks and working comparisons first compare exact bytes.
+For UTF-8 text without NUL, a CRLF checkout matching an LF blob after
+conversion also counts as clean. Without Git settings this cannot be
+distinguished from manually converting LF to CRLF with `core.autocrlf=false`.
+An exact match to a staged blob takes precedence. Working line history and
+diffs match lines across LF/CRLF changes. Comparisons between stored Git
+objects, binary data and editor revision checks remain byte-exact. No Git
+filters run. The compact status reports both paths of a rename
 as delete/add; `diff` pairs them. Only editor-visible
 untracked files are listed. No split or sparse indexes, recursive submodule
 inspection, network requests, issues or pull requests.

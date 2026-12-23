@@ -46,6 +46,15 @@ pub(super) async fn subscribe(
     if let Some(cursor) = request.runs {
         sources.push(run::follow(s.clone(), cursor));
     }
+    if request.checkpoints {
+        sources.push(
+            stream::unfold(s.live.follow_checkpoints(), |mut listener| async move {
+                let (works, trouble) = listener.next_event().await?;
+                Some((StreamEvent::Checkpoints { works, trouble }, listener))
+            })
+            .boxed(),
+        );
+    }
     if request.machine {
         let readings = super::wait(s, |services| {
             services.kernel.subscribe_machine().map_err(|error| {

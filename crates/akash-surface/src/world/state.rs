@@ -9,6 +9,7 @@ use akash_space::{Camera, Direction, Point, Rect, Size, Slot, Table, Wanted, cle
 use leptos::prelude::*;
 
 use super::{
+    answers::Answers,
     areas::{self, Body},
     ask::Asking,
     camera::View,
@@ -47,6 +48,7 @@ pub struct World {
     pub flag: Flag,
     pub stream: Stream,
     pub slices: Slices,
+    pub answers: Answers,
     pub places: RwSignal<Vec<Place>>,
     /// What was opened beside the work: answers, settings, files. The oldest first.
     pub loose: RwSignal<Vec<Thing>>,
@@ -166,6 +168,8 @@ pub struct Thing {
     /// Opened beside something, and closed again. Things of a place stay.
     pub loose: bool,
     pub about: Option<Key>,
+    /// An answer that somebody keeps. `Esc` leads out of it and leaves it.
+    pub kept: RwSignal<bool>,
     /// It is close enough to show its contents.
     pub near: RwSignal<bool>,
     /// Its contents have been made. They are kept, whether or not they show.
@@ -204,6 +208,7 @@ impl World {
             flag: Flag::new(),
             stream: Stream::new(),
             slices: Slices::new(),
+            answers: Answers::new(),
             places: RwSignal::new(Vec::new()),
             loose: RwSignal::new(Vec::new()),
             at: RwSignal::new(At::default()),
@@ -347,6 +352,7 @@ impl World {
             }),
             loose,
             about,
+            kept: RwSignal::new(false),
             near: RwSignal::new(loose),
             filled: RwSignal::new(loose),
             placed: RwSignal::new(!loose),
@@ -514,7 +520,10 @@ impl World {
             .place
             .or_else(|| focus::on_card(*self));
         self.travel_out(last);
-        self.at.set(At::default());
+        self.at.set(At {
+            place: last,
+            thing: None,
+        });
         focus::to_card(*self, last);
     }
 
@@ -652,7 +661,7 @@ impl World {
         }
         let thing = self.at.get_untracked().thing;
         match thing.and_then(|key| self.thing(key)) {
-            Some(thing) if thing.loose => self.close(thing),
+            Some(thing) if thing.loose && !thing.kept.get_untracked() => self.close(thing),
             // Someone went into this on their way through what needs them, so they first
             // come out of it again.
             Some(_) if self.trail.is(Why::Needs) => self.leave(),
@@ -724,7 +733,11 @@ impl World {
     /// The one in the middle of the window.
     pub fn nearest_place(&self) -> Option<Place> {
         let Camera { x, y, .. } = self.view.goal();
-        let far = |place: &Place| place.spot.get_untracked().distance(Point { x, y });
+        self.nearest_to(Point { x, y })
+    }
+
+    pub fn nearest_to(&self, spot: Point) -> Option<Place> {
+        let far = |place: &Place| place.spot.get_untracked().distance(spot);
         self.places.with_untracked(|places| {
             places
                 .iter()
@@ -747,30 +760,10 @@ impl World {
 
     /// Moves the view just enough to have this in sight.
     pub fn show(&self, rect: Rect) {
-        let view = self.view;
-        let goal = view.goal();
-        let shown = goal.showing(rect, view.screen(), GAP, layout::READABLE.min(goal.zoom));
-        if shown != goal {
-            view.fly(shown);
-        }
-    }
-
-    /// The window onto the world has another size. A view that showed exactly one level
-    /// still does, unless only the line at the bottom has grown.
-    pub fn fit(&self, sky: Size) {
-        let (view, at) = (self.view, self.at.get_untracked());
-        let inside = self.inside.get_untracked();
-        let framed = !inside || view.is_at(self.camera_for(at));
-        let (window, flying) = (view.resized(sky), view.is_flying());
-        if !framed || !(window || flying) {
-            return;
-        }
-        // From far away one card may be chosen, and still everything is in view.
-        let to = self.camera_for(if inside { at } else { At::default() });
-        if flying {
-            view.fly(to);
-        } else {
-            view.jump(to);
+        let (goal, sky) = (self.view.goal(), self.view.screen());
+        if !goal.eye(sky).holds(&rect) {
+            self.view
+                .fly(goal.showing(rect, sky, GAP, layout::READABLE.min(goal.zoom)));
         }
     }
 
@@ -811,7 +804,11 @@ impl World {
                 thing: Some(thing.key),
             });
             let from = self.vantage(thing.place);
-            let least = layout::READABLE.min(from.zoom);
+            let least = if thing.body.with_value(Body::keeps_size) {
+                from.zoom
+            } else {
+                layout::READABLE.min(from.zoom)
+            };
             let rect = self.rect(thing);
             let to = from.showing(rect, self.view.screen(), GAP, least);
             self.travel(self.with_heading(to, thing.place, [rect]));
@@ -833,6 +830,42 @@ impl World {
         });
         self.loose.update(|loose| loose.push(thing));
         focus::into(*self, thing);
+        thing
+    }
+
+    /// Stands something that was kept where it stood, or at the desk if that isn't free any
+    /// more. Nobody goes there, and it is made once somebody comes near.
+    pub fn stand_again(&self, new: New, corner: Option<Point>, height: f64) -> Thing {
+        let desk = self.desk();
+        if let Some(desk) = desk {
+            self.draw_place(desk);
+        }
+        let mut size = new.body.size();
+        size.h = height;
+        let places = self.places.get_untracked();
+        let loose = self.loose.get_untracked();
+        let taken: Vec<Rect> = places
+            .iter()
+            .map(|place| self.head(*place))
+            .chain(loose.into_iter().map(|thing| self.rect(thing)))
+            .collect();
+        let desk = desk.map(|desk| desk.key);
+        let rect = corner
+            .map(|Point { x, y }| Rect::new(x, y, size.w, size.h))
+            .filter(|rect| !taken.iter().any(|other| other.touches(rect)))
+            .unwrap_or_else(|| self.clear(&self.taken(None), size, None, desk));
+        let spot = Rect::new(rect.x, rect.y, 1.0, 1.0);
+        let place = places
+            .iter()
+            .find(|place| layout::cell(place.spot.get_untracked()).touches(&spot))
+            .map(|place| place.key);
+        let thing = self.new_thing(new, place.or(desk), None, true);
+        thing.slot.set(Slot { rect, scale: 1.0 });
+        thing.kept.set(true);
+        thing.near.set(false);
+        thing.filled.set(false);
+        thing.placed.set(true);
+        self.loose.update(|loose| loose.push(thing));
         thing
     }
 
@@ -868,8 +901,7 @@ impl World {
                 .map(|about| self.rect(about))
                 .or_else(|| Some(self.heading(self.place(thing.place?)?)));
             let from = self.vantage(thing.place);
-            // Someone who chooses a size has to see it as large as it will be.
-            let least = if thing.body.with_value(Body::shows_sizes) {
+            let least = if thing.body.with_value(Body::keeps_size) {
                 from.zoom
             } else {
                 layout::READABLE + 0.08
@@ -941,7 +973,7 @@ impl World {
     }
 
     /// The part of a heading that is above the work itself.
-    fn heading(&self, place: Place) -> Rect {
+    pub fn heading(&self, place: Place) -> Rect {
         Rect {
             w: place.table.with_untracked(Table::lead),
             ..self.head(place)

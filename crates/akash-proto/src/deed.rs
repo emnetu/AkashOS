@@ -55,6 +55,8 @@ pub enum Deed {
         change: Option<u64>,
     },
     ShowHistory,
+    /// What was deleted and can still come back.
+    ShowBin,
 
     /// Everything, from far away.
     ShowWorld,
@@ -102,6 +104,10 @@ pub enum Deed {
         run: RunId,
         question: QuestionId,
         choice: u32,
+        /// Everyone else this answer is for, because they ask the same. An agent that asks
+        /// later isn't meant.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<AskedBy>,
     },
     ReviewRun {
         run: RunId,
@@ -110,12 +116,32 @@ pub enum Deed {
         run: RunId,
     },
 
+    /// Answers in the window, beside what the person is at.
+    Ask {
+        request: String,
+    },
+    /// A question about the project itself. It starts a run that may change nothing, and the
+    /// answer forms in place, with the lines that show it. The offer's `effect` names who gets
+    /// to read the files. Never offered while no agent is connected.
+    AskProject {
+        project: ProjectId,
+        question: String,
+    },
     ShowItem {
         id: ItemId,
     },
     ActOnItem {
         id: ItemId,
         action: ItemAction,
+    },
+    /// Into the bin, at once. Undoing that change takes it out again, and so does
+    /// `BringBack`.
+    Delete {
+        id: ItemId,
+    },
+    /// Out of the bin, as it was.
+    BringBack {
+        id: ItemId,
     },
 
     /// Understood, but AkashOS can't do it. `what` finishes "AkashOS can't …".
@@ -179,3 +205,11 @@ pub struct RunId(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct QuestionId(pub String);
+
+/// An agent, and the version of the question it waits with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskedBy {
+    pub run: RunId,
+    pub question: QuestionId,
+}
