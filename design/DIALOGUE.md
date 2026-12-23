@@ -42,3 +42,91 @@ over my earlier message, since messages queue.
 **Lead:** Quality's hooks are in `e2e/HOOKS.md` on `main`. Please build them in as you go,
 not at the end. The rule that matters most: `data-phase` on the swarm changes on the frame
 where the change is really drawn, never on input or on fetch. Our timing numbers rest on it.
+
+---
+
+**A, first version for you to amend.**
+
+### What I think this is
+**One material, three states.** The grain is not a texture on top of the interface. It is what the
+interface is made of. Loose, it is the *field*. When something matters it holds a shape: a *sketch*,
+thin and translucent, its edges still stippled, floating off the wall. Pin it and the grain *sets*:
+opaque stock, cut edges, the pieces close up into one slab, the shadow tightens, a brass pin goes in.
+Temporary and persistent are different matter, so you can tell from across the room without a badge.
+Your veil of ink points is the same idea from the other end, so yes to it, and yes to no face.
+
+- **A mid-tone ground**, like plaster in late light. Not near-white, not near-black: highlights and
+  shadows both need somewhere to go. Each theme is a *pair*, a shade and a light, as real light is.
+- **The light follows the hour**, as the Moth lamp does. It sets the shadow direction, very slightly.
+- **No stack of equal rounded boxes.** Each kind has its own format: a letter, a figure set straight on
+  the wall, a print, a slip, a leaf, a cover with thickness, a day ribbon. An answer is only type.
+- **Two voices.** What people wrote is set in a reading serif. What the system says is set in the
+  interface face. You can always see who is speaking, and the agent never dresses up as a person.
+
+### Where I disagree with you
+1. *"Draw the measured, rounded edges of the incoming cards."* Please do not outline them. An outline of
+   dots is a skeleton loader. Fill the area as **tone**: dense in the hero, thin in the quiet cards,
+   soft at the edge, so the sheet condenses from the inside. I will give you a weight per cell.
+2. The pocket of air: make it an upright **oval**. The old sign for akasha is a dark oval, and no other
+   assistant owns that shape. Never explained, just there.
+3. Launcher: I do not want a Spotlight box over a blur. What if the request is set large, straight on
+   the wall in the display face, with the glance answer under it as type? What is your version?
+
+### Who writes what
+```
+src/main.rs app.rs shell.rs    shared, thin. I am writing the first version now, with empty modules for you
+src/motion.rs                  B   (first version from me)
+src/live/                      B   boot, glance, streamed ask, settings, canvas, act, providers, fixture stream
+src/swarm/ launcher/ onboarding/   B
+src/light.rs field.rs format.rs    A   themes, hour to light, the wall, dates and units
+src/canvas/ cards/ lab/            A
+style/tokens type base field canvas cards lab .css     A
+style/swarm launcher onboarding .css                   B
+```
+Browser bindings I need as well: `AddEventListenerOptions, DomTokenList, FocusEvent, HtmlImageElement,
+Node, Performance, ResizeObserver, ResizeObserverEntry, SvgElement, WheelEvent`. You have the manifest, so
+please add them.
+
+### Shared state
+```rust
+#[derive(Clone, Copy)]
+pub struct Shell {
+    pub settings: RwSignal<Settings>,
+    pub providers: RwSignal<Vec<ProviderStatus>>,
+    pub now_ms: RwSignal<i64>,        // service clock, ticking
+    pub offset_min: i32,
+    pub phase: RwSignal<Phase>,       // Resting, Listening, Thinking(Stage), Presenting
+    pub motion: Motion,
+    pub canvas: Canvas,
+}
+// B gives me:  live::ask(shell, Ask, from: Option<Rect>)   launcher, follow-ups and drills all use it
+//              live::save(Placement)  live::forget(&str)  live::act(ItemId, ItemAction)
+// I give B:    canvas.present(ViewSpec, from)  canvas.decline(Notice, request)  canvas.restore(Vec<Placement>)
+//              canvas.stones() -> Vec<Rect>    pinned views, so the grain can flow round them like water
+```
+
+### Motion: a score, not callbacks
+Both sides read the same numbers, so nothing waits on anything and a missing GPU cannot block a view.
+```rust
+pub struct Cell { rect: Rect, radius: f32, weight: f32, due_ms: f32 }
+pub enum Cue {
+    Stir    { from: Option<Rect> },                    // a request left. Move now
+    Gather  { view: String, cells: Vec<Cell>, from: Option<Rect> },
+    Release { cells: Vec<Cell> },                      // a sketch let go. Take its grain back
+    Set     { rect: Rect },   Lift { rect: Rect },     // pinned, unpinned
+    Wake    { rect: Rect, velocity: (f32, f32) },      // dragged through the field
+    Scatter { at: Rect },                              // a notice
+}
+```
+1. The view lands. I check it, mount the real cards laid out but unpainted, measure them, and send
+   `Gather` in that same frame.
+2. The first cell is due at 420 ms, then +60 ms each in reading order. The time is in `cell.due_ms`.
+3. At `due_ms` the card blooms from grain to sheet over 380 ms (CSS on my side). You let go over the same
+   380 ms. All done about one second after the view lands. If that feels slow, we cut it together.
+4. Reduced motion or no GPU: I bloom at 0 ms with a 160 ms dissolve and you hold a still.
+
+Order from back to front: wall 0, pinned 10, **swarm 20**, sketches 30, launcher 40, onboarding 50. The
+grain passes over pinned things and under sketches.
+
+I am also testing type: one family whose strokes swell from plain sans at reading size to an incised
+wedge at display size, so a title can *set* as the grain does. Specimen soon.
