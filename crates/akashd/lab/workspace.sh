@@ -78,7 +78,7 @@ ask by_computer 10.0.2.15:7803
 for port in 2375 2376; do try "docker_$port" curl -s -m 6 "http://$gateway:$port/version"; done
 
 # Docker Desktop hands a container's calls on to the computer's own 127.0.0.1. The lab's
-# emulator does the same at this address, so what such a caller gets can be seen here.
+# QEMU does the same at this address, so what such a caller gets can be seen here.
 desktop=10.0.2.2:7803
 for path in / /api/health /api/boot /api/item/note-three-am /api/settings /api/providers; do
   try "desktop $path" curl -s -o /dev/null -m 20 -w '%{http_code}' -H 'Host: 127.0.0.1:7803' "http://$desktop$path"
