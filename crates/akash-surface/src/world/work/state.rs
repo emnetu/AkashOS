@@ -510,7 +510,7 @@ impl Work {
             let rect = self.rect(true);
             let rect = Rect::new(rect.x + corner.x, rect.y + corner.y, rect.w, rect.h);
             let view = world.view;
-            if view.goal().eye(view.screen()).holds(rect) {
+            if view.goal().eye(view.screen()).holds(&rect) {
                 self.tall.set(true);
             } else if view.is_at(world.camera_for(at)) {
                 self.tall.set(true);
@@ -599,7 +599,8 @@ impl File {
 
     /// Selects what is meant, and brings it to the middle.
     pub fn aim(&self, target: Target) {
-        self.span.set(self.text.with_value(|text| target.span(text)));
+        self.span
+            .set(self.text.with_value(|text| target.span(text)));
         self.top.set_value(None);
         self.go.update(|go| *go += 1);
     }

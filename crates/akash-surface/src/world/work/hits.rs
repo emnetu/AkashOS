@@ -241,7 +241,10 @@ fn lined(hit: &Hit) -> (Row, Goal) {
             length: hit.length,
         }),
     };
-    (row(&hit.path, &at, cut(&hit.snippet, hit.from, hit.to)), goal)
+    (
+        row(&hit.path, &at, cut(&hit.snippet, hit.from, hit.to)),
+        goal,
+    )
 }
 
 /// The part of a line around the characters that are meant, which are marked.
@@ -312,8 +315,7 @@ fn again(hit: &Hit, words: &Words) -> Option<Hit> {
     };
     let from = (0..=line.len().checked_sub(wanted.len())?).find(|&at| {
         line[at..at + wanted.len()] == wanted[..]
-            && !(words.whole
-                && (belongs(at.checked_sub(1)) || belongs(Some(at + wanted.len()))))
+            && !(words.whole && (belongs(at.checked_sub(1)) || belongs(Some(at + wanted.len()))))
     })?;
     let column = i64::from(hit.column) + from as i64 - hit.from as i64;
     Some(Hit {

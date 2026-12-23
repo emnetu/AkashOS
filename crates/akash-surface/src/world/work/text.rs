@@ -584,12 +584,26 @@ mod tests {
             head: Spot::new(0, 1),
         };
         let moved = text.replace(before.start(), before.end(), "X", How::Typed, before);
-        assert_eq!(moved, Moved { line: 0, old: 3, new: 1 });
+        assert_eq!(
+            moved,
+            Moved {
+                line: 0,
+                old: 3,
+                new: 1
+            }
+        );
         write(&mut text, 0, 2, "Y");
         assert_eq!(text.whole(), "oXYree");
         let (moved, span) = text.undo().unwrap();
         assert_eq!((text.whole().as_str(), span), ("one\ntwo\nthree", before));
-        assert_eq!(moved, Moved { line: 0, old: 1, new: 3 });
+        assert_eq!(
+            moved,
+            Moved {
+                line: 0,
+                old: 1,
+                new: 3
+            }
+        );
         for at in [5, 4, 3] {
             let (from, to) = (Spot::new(2, at - 1), Spot::new(2, at));
             text.replace(from, to, "", How::Erased, Span::caret(to));
@@ -621,7 +635,10 @@ mod tests {
         assert_eq!(moved.map(Spot::new(5, 1)), Spot::new(6, 1));
         assert_eq!(moved.map(Spot::new(0, 1)), Spot::new(0, 1));
         let (_, span) = text.undo().unwrap();
-        assert_eq!((text.whole().as_str(), span), ("a1\nB\nBB\nc\nd\ne\n", caret(5, 1)));
+        assert_eq!(
+            (text.whole().as_str(), span),
+            ("a1\nB\nBB\nc\nd\ne\n", caret(5, 1))
+        );
         text.undo().unwrap();
         assert_eq!(text.whole(), "a\nB\nBB\nc\nd\ne\n");
     }

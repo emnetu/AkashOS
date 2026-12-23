@@ -473,17 +473,14 @@ impl Sheet {
     fn has_focus(&self) -> bool {
         document()
             .active_element()
-            .is_some_and(|active| active == **self.scroller)
+            .is_some_and(|active| active == *self.scroller)
     }
 
     fn spot(&self, node: &Node, offset: u32) -> Option<Spot> {
         let blocks = self.blocks.borrow();
         let last = |block: &Block| block.first + block.count - 1;
         let end = |line| {
-            let at = self
-                .file
-                .text
-                .with_value(|text| units(text.line(line)));
+            let at = self.file.text.with_value(|text| units(text.line(line)));
             Spot::new(line, at)
         };
         let offset = offset as usize;
@@ -609,7 +606,9 @@ fn letter_at(row: &Element, at: usize) -> DomRect {
         let text = row.first_child()?;
         let long = units(&text.node_value()?);
         let range = document().create_range().ok()?;
-        range.set_start(&text, at.min(long.saturating_sub(1)) as u32).ok()?;
+        range
+            .set_start(&text, at.min(long.saturating_sub(1)) as u32)
+            .ok()?;
         range.set_end(&text, (at + 1).min(long) as u32).ok()?;
         Some(range.get_bounding_client_rect()).filter(|rect| rect.height() > 0.0)
     };

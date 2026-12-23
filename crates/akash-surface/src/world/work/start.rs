@@ -240,12 +240,13 @@ fn Changed(work: Work, change: Change) -> impl IntoView {
     if kind == Some(ChangeKind::Deleted) {
         return view! { <p class="w-work-change"><code>{path}</code>{note}</p> }.into_any();
     }
+    let field = format!("row-{path}");
     let open = {
         let path = path.clone();
         move |_| work.open(&path, None)
     };
     view! {
-        <button class="w-work-change" data-field=format!("row-{path}") on:click=open>
+        <button class="w-work-change" data-field=field on:click=open>
             <code class="link">{path}</code>
             {note}
         </button>

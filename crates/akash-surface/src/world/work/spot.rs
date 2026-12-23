@@ -326,7 +326,11 @@ mod tests {
 
     #[test]
     fn the_end_of_a_path_is_enough_if_only_one_file_has_it() {
-        let gone = [("board.rs", "-"), ("nowhere.rs", "-"), ("src/board.rs", "x")];
+        let gone = [
+            ("board.rs", "-"),
+            ("nowhere.rs", "-"),
+            ("src/board.rs", "x"),
+        ];
         let some = known(
             &gone,
             &[
