@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
 use akash_space::{
-    Camera, Direction, Distance, Flight, Point, Reach, Rect, Size, Wanted, clear_spot, toward,
+    Camera, Direction, Distance, Flight, Point, Reach, Rect, Size, Table, Wanted, clear_spot,
+    columns, toward,
 };
 
 const SCREEN: Size = Size {
@@ -246,4 +247,91 @@ fn a_new_answer_prefers_the_clear_patch_being_looked_at() {
         &[],
     );
     assert_eq!(empty.center(), eye.center());
+}
+
+#[test]
+fn a_view_moves_no_further_than_showing_something_takes() {
+    let here = Camera {
+        x: 700.0,
+        y: 450.0,
+        zoom: 1.0,
+    };
+    let in_sight = Rect::new(100.0, 100.0, 600.0, 400.0);
+    assert_eq!(here.showing(in_sight, SCREEN, 24.0, 0.4), here);
+
+    let half_out = Rect::new(1200.0, 100.0, 500.0, 300.0);
+    let moved = here.showing(half_out, SCREEN, 24.0, 0.4);
+    assert_eq!((moved.y, moved.zoom), (here.y, here.zoom));
+    assert!(close(moved.eye(SCREEN).right(), half_out.right() + 24.0));
+
+    let wide = Rect::new(0.0, 0.0, 2600.0, 300.0);
+    let stepped_back = here.showing(wide, SCREEN, 24.0, 0.4);
+    assert!(stepped_back.eye(SCREEN).holds(&wide) && stepped_back.zoom < 1.0);
+
+    let endless = Rect::new(300.0, 200.0, 500.0, 90_000.0);
+    let top = here.showing(endless, SCREEN, 24.0, 1.0);
+    assert_eq!(top.zoom, 1.0);
+    assert!(close(top.eye(SCREEN).y, endless.y - 24.0));
+}
+
+#[test]
+fn something_new_is_seen_whole_with_what_it_is_about() {
+    let work = Rect::new(0.0, 0.0, 700.0, 600.0);
+    let here = Camera {
+        x: 350.0,
+        y: 300.0,
+        zoom: 1.0,
+    };
+    let answer = Rect::new(724.0, 0.0, 500.0, 600.0);
+    let both = here.making_room(answer, Some(work), SCREEN, 24.0, 0.9);
+    assert_eq!(both.zoom, 1.0);
+    assert!(both.eye(SCREEN).holds(&work) && both.eye(SCREEN).holds(&answer));
+
+    let too_wide = Rect::new(724.0, 0.0, 1300.0, 600.0);
+    let new_first = here.making_room(too_wide, Some(work), SCREEN, 24.0, 0.9);
+    assert!(new_first.eye(SCREEN).holds(&too_wide));
+    assert!(new_first.eye(SCREEN).touches(&work));
+}
+
+#[test]
+fn things_in_a_place_share_it_without_covering_each_other() {
+    let table = Table {
+        width: 1296.0,
+        head: 112.0,
+        front: 560.0,
+        sheet: 144.0,
+        gap: Size { w: 48.0, h: 24.0 },
+    };
+    for count in 0..=14 {
+        let sizes: Vec<Size> = (0..count)
+            .map(|index| Size {
+                w: 500.0 + f64::from(index % 4) * 200.0,
+                h: 640.0,
+            })
+            .collect();
+        let slots = table.arrange(&sizes);
+        assert_eq!(slots.len(), sizes.len());
+        let all = table.extent(&slots);
+        let whole = Rect::new(0.0, 0.0, all.w, all.h);
+        for (index, slot) in slots.iter().enumerate() {
+            assert!(whole.holds(&slot.rect), "{count}: {slot:?} in {all:?}");
+            for other in &slots[index + 1..] {
+                assert!(!slot.rect.touches(&other.rect), "{slot:?} {other:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn everything_is_as_large_as_it_can_be_at_once() {
+    let cell = Size {
+        w: 3000.0,
+        h: 1800.0,
+    };
+    let sky = Size {
+        w: 1440.0,
+        h: 760.0,
+    };
+    let laid = [1, 2, 4, 9, 50].map(|count| columns(count, cell, sky));
+    assert_eq!(laid, [1, 2, 2, 3, 8]);
 }

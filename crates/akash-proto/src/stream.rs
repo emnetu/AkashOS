@@ -12,6 +12,9 @@ pub struct StreamRequest {
     pub terminals: Vec<TerminalCursor>,
     #[serde(default)]
     pub files: Vec<WatchFile>,
+    /// How every place stands.
+    #[serde(default)]
+    pub world: bool,
 }
 
 /// One JSON object per line. Sources advance and end independently.
@@ -27,4 +30,7 @@ pub enum StreamEvent {
         #[serde(flatten)]
         event: FileEvent,
     },
+    /// A place stands differently now. Read `GET /api/world` again. The first one comes at
+    /// once, so nothing that happened before the stream began is missed.
+    World,
 }

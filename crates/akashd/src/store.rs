@@ -1,7 +1,7 @@
-//! The person's settings and what they pinned, kept as private records.
+//! The person's settings and what they pinned.
 
 use akash_fs::Result;
-use akash_proto::{Placement, PlacementContent, ProviderId, Settings};
+use akash_proto::{Actor, Placement, PlacementContent, ProviderId, Settings};
 use axum::http::StatusCode;
 use serde::de::DeserializeOwned;
 
@@ -10,22 +10,13 @@ use crate::{
     reply::{Fault, Reply},
 };
 
-const SETTINGS: &str = "settings";
-const PERSON: &str = "person";
-const CANVAS: &str = "canvas";
-
 impl Services {
     pub fn settings(&self) -> Result<Settings> {
-        Ok(self
-            .fs
-            .record(SETTINGS, PERSON)?
-            .and_then(|bytes| readable(SETTINGS, &bytes))
-            .unwrap_or_default())
+        self.fs.settings()
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
-        self.fs
-            .set_record(SETTINGS, PERSON, &serde_json::to_vec(settings)?)
+        self.fs.by(Actor::Person).save_settings(settings)
     }
 
     /// Requests stop going to a provider the person disconnected.
@@ -42,30 +33,28 @@ impl Services {
     /// What is pinned, back to front, showing its items as they are now. A view that
     /// can't be shown today is left out but stays stored: reading never unpins.
     pub fn canvas(&self) -> Result<Vec<Placement>> {
-        let mut canvas: Vec<Placement> = self
-            .fs
-            .records(CANVAS)?
-            .iter()
-            .filter_map(|(_, bytes)| readable(CANVAS, bytes))
-            .collect();
-        canvas.retain_mut(|placement: &mut Placement| {
-            let PlacementContent::View { view } = &mut placement.content else {
-                return true;
-            };
-            match self.agent.refresh(view.clone()) {
-                Ok(Some(refreshed)) => {
-                    *view = refreshed;
-                    true
-                }
-                Ok(None) => false,
-                Err(_) => {
-                    tracing::warn!("a pinned view could not be refreshed, showing it as saved");
-                    true
-                }
-            }
-        });
+        let mut canvas = self.fs.pins()?;
+        canvas.retain_mut(|placement| self.refresh(placement));
         canvas.sort_by(|a, b| (a.z, &a.id).cmp(&(b.z, &b.id)));
         Ok(canvas)
+    }
+
+    /// Gives a pinned view its items as they are now. `false` if it can't be shown today.
+    pub fn refresh(&self, placement: &mut Placement) -> bool {
+        let PlacementContent::View { view } = &mut placement.content else {
+            return true;
+        };
+        match self.agent.refresh(view.clone()) {
+            Ok(Some(refreshed)) => {
+                *view = refreshed;
+                true
+            }
+            Ok(None) => false,
+            Err(_) => {
+                tracing::warn!("a pinned view could not be refreshed, showing it as saved");
+                true
+            }
+        }
     }
 
     pub fn pin(&self, placement: &Placement) -> Reply<()> {
@@ -83,12 +72,11 @@ impl Services {
                 "This view can't be pinned.",
             ));
         }
-        let bytes = serde_json::to_vec(placement).map_err(akash_fs::FsError::from)?;
-        Ok(self.fs.set_record(CANVAS, &placement.id, &bytes)?)
+        Ok(self.fs.by(Actor::Person).pin(placement)?)
     }
 
     pub fn unpin(&self, id: &str) -> Result<()> {
-        self.fs.remove_record(CANVAS, id).map(drop)
+        self.fs.by(Actor::Person).unpin(id)
     }
 }
 
