@@ -25,6 +25,7 @@ use super::{
     answers,
     areas::{self, Pressed, Words},
     focus,
+    keys::{self, Keys},
     state::{At, Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -204,7 +205,7 @@ impl Crew {
     }
 
     fn shift_f9(self, event: &KeyboardEvent) -> bool {
-        if event.key() != "F9" || !event.shift_key() || !question::plain(event) {
+        if !keys::pressed("Shift F9", event) || !question::trusted(event) {
             return false;
         }
         if !event.repeat() {
@@ -617,19 +618,22 @@ pub const KEYS: &[(&str, &str)] = &[
 
 pub fn press(world: World, key: &Pressed) -> bool {
     let event = key.event;
-    if key.ctrl_shift("Enter") {
-        if !event.repeat() && event.is_trusted() {
+    if !question::trusted(event) {
+        return false;
+    }
+    if key.is("Ctrl Shift Enter") {
+        if !event.repeat() {
             start::begin(world, world.here());
         }
         return true;
     }
-    if event.key() != "F9" || !question::plain(event) {
+    if key.is("Shift F9") {
+        return Crew::of(world).shift_f9(event);
+    }
+    if !key.is("F9") {
         return false;
     }
     let crew = Crew::of(world);
-    if event.shift_key() {
-        return crew.shift_f9(event);
-    }
     match key.thing.map(|thing| thing.body.get_value()) {
         Some(areas::Body::Agents(Body::Following(id))) => event.repeat() || crew.toggle(id),
         Some(areas::Body::Answer(body)) => body
@@ -684,9 +688,9 @@ pub fn Rail() -> impl IntoView {
     });
     view! {
         <Show when=move || !label.with(String::is_empty)>
-            <button class="link" aria-keyshortcuts="Shift+F9"
+            <button class="link" aria-keyshortcuts=keys::spoken("Shift F9")
                 on:mousedown=|event| event.prevent_default() on:click=move |_| crew.agents()>
-                {label} <kbd aria-hidden="true">"Shift F9"</kbd>
+                {label} <Keys of="Shift F9" attr:aria-hidden="true" />
             </button>
         </Show>
     }

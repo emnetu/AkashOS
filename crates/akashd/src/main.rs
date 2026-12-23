@@ -1,22 +1,33 @@
-use std::{io::Write, panic, sync::Arc};
+use std::{io::Write, panic, sync::Arc, time::Duration};
 
-use akash_kernel::LinuxKernel;
+use akash_kernel::{Kernel, LinuxKernel};
 use akashd::Surface;
+use tokio::time::timeout;
 
 static BUNDLED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/surface.rs"));
 
 fn main() -> anyhow::Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    if let Some(command) = args.next() {
-        if command != "window-ticket" || args.next().is_some() {
-            anyhow::bail!("Usage: akashd [window-ticket]");
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.iter().map(|word| word.to_str()).collect::<Vec<_>>()[..] {
+        [] => run(),
+        [Some("window-ticket")] => {
+            let ticket = LinuxKernel::window_ticket()
+                .map_err(|_| anyhow::anyhow!("Run AkashOS before opening its window."))?;
+            writeln!(std::io::stdout().lock(), "{ticket}")?;
+            Ok(())
         }
-        let ticket = LinuxKernel::window_ticket()
-            .map_err(|_| anyhow::anyhow!("Run AkashOS before opening its window."))?;
-        writeln!(std::io::stdout().lock(), "{ticket}")?;
-        return Ok(());
+        [Some("terminal-check")] => check_terminals(),
+        _ => anyhow::bail!("Usage: akashd [window-ticket | terminal-check]"),
     }
-    run()
+}
+
+/// Opens a terminal in every folder the way the window does, and closes it again.
+#[tokio::main(flavor = "current_thread")]
+async fn check_terminals() -> anyhow::Result<()> {
+    for project in LinuxKernel::from_env()?.projects() {
+        timeout(Duration::from_secs(10), project.terminal(80, 24)).await??;
+    }
+    Ok(())
 }
 
 #[tokio::main]

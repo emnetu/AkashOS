@@ -218,6 +218,7 @@ async fn after_a_restart_nobody_works_and_an_answer_sets_the_agent_to_work_again
     assert_eq!(now(&runs, &asking.run_id), asking);
     let stopped = now(&runs, &working.run_id);
     assert_eq!(stopped.state, RunState::Stopped);
+    assert!(stopped.cut_off);
     assert!(stopped.because.starts_with("AkashOS was restarted"));
     let standing = runs.standing(&shop()).unwrap();
     assert_eq!(
@@ -300,6 +301,22 @@ async fn a_question_follows_its_lines_and_is_taken_back_when_they_are_gone() {
     };
     assert_eq!(path.as_deref(), Some("hours.toml"));
     assert!(why.contains("could go on without an answer"), "{why}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn somebody_looks_after_open_questions_all_the_time() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let run = start(&runs, vec![ask_for_saturday(), finish()]);
+    until_it(&runs, &run, RunState::NeedsYou).await;
+    fs::write(lab.project().join("hours.toml"), "").unwrap();
+    // The clock jumps ahead whenever nobody has anything to do.
+    let mut changed = runs.changed();
+    while now(&runs, &run.run_id).state == RunState::NeedsYou {
+        changed.changed().await.unwrap();
+    }
+    let done = until_it(&runs, &run, RunState::Ready).await;
+    assert!(kinds(&runs, &done).contains(&RunStepKind::Withdrawn));
 }
 
 #[tokio::test(flavor = "multi_thread")]

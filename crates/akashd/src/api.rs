@@ -9,12 +9,13 @@ mod subscribe;
 
 use std::sync::Arc;
 
-use akash_agent::Here;
+use akash_agent::{Here, Workers};
 use akash_proto::{
     Actor, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody,
     ItemDetail, ItemId, PlaceId, Placement, ProjectId, ProviderId, ProviderStatus, Settings, Spot,
     Viewpoint, WindowProof, WindowTicket, World,
 };
+use akash_run::Agents;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, RawQuery, State},
@@ -69,7 +70,8 @@ fn routes() -> Routes {
         .route("/api/providers/{id}", delete(disconnect))
         .route("/api/providers/{id}/connect", post(connect).layer(SMALL))
         .route(CALLBACK, get(callback))
-        // Images can't send the window header. Close this route before serving personal pictures.
+        // An `<img>` can't send the window header, so the window has to fetch a picture and
+        // show it from memory.
         .route("/media/{*blob}", get(media));
     #[cfg(feature = "test-hooks")]
     let api = api.route("/api/test/item", put(plant).layer(WHOLE_ITEMS));
@@ -224,7 +226,11 @@ async fn glance(
             ..Here::default()
         };
         let files = |project: &ProjectId| services.live.names(project);
-        Ok(Json(services.agent.glance(&request, here, &files)?))
+        let workers = Workers::new(services.agent.clone());
+        // Only Copilot can work on a project so far, and says itself whether it can now.
+        let reader = || Some(ProviderId::Copilot).filter(|id| workers.find(*id).is_ok());
+        let glance = services.agent.glance(&request, here, &files, &reader);
+        Ok(Json(glance?))
     })
     .await
 }

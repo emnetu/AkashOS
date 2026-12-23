@@ -27,10 +27,19 @@ pub fn open(world: World, id: &str, title: &str, line: &str, body: Body) {
     refocus(world, world.open(new, None));
 }
 
+pub fn is_open(world: World, id: &str) -> bool {
+    find(world, id).is_some()
+}
+
+/// Whether someone is at the page.
+pub fn is_at(world: World, id: &str) -> bool {
+    let at = world.at.get_untracked().thing;
+    find(world, id).is_some_and(|thing| at == Some(thing.key))
+}
+
 /// Closes the page if someone is at it, and says whether they were.
 pub fn close(world: World, id: &str) -> bool {
-    let at = world.at.get_untracked().thing;
-    let page = find(world, id).filter(|thing| at == Some(thing.key));
+    let page = find(world, id).filter(|_| is_at(world, id));
     if let Some(page) = page {
         world.close(page);
     }

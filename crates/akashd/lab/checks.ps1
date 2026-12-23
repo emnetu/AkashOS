@@ -1,4 +1,4 @@
-# What prove.ps1 and workspace.ps1 have in common. They say which $container and $port.
+# What the other scripts here have in common. They say which $container and $port.
 $lab = 'D:\akash-build\lab'
 $ssh = "$env:SystemRoot\System32\OpenSSH\ssh.exe"
 $url = "http://127.0.0.1:$port"

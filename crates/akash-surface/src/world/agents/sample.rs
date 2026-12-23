@@ -461,6 +461,7 @@ pub(super) fn kite() -> Run {
         may_change: Default::default(),
         by: RunAgent::Practice,
         state: RunState::NeedsYou,
+        cut_off: false,
         since_ms: asked_ms,
         because: "Waiting for your answer.".into(),
         started_ms: (15 * 60 + 5) * MINUTE,

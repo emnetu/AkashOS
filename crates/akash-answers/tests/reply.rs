@@ -49,6 +49,7 @@ fn told(report: &str) -> RunDetail {
         changed: 0,
         left_out: 0,
         can_undo: false,
+        cut_off: false,
     };
     RunDetail {
         run,

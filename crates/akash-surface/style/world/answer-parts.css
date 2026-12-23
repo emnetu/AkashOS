@@ -313,10 +313,9 @@
     .table td:first-child { order:0; flex:1; font-size:inherit; white-space:normal; }
     .table td.number:not(.sorted)::before { content:attr(data-name) "\00a0"; color:var(--quiet); }
     .web { grid-template-columns:minmax(0,27%) minmax(0,17%) minmax(0,1fr); column-gap:var(--space-2); }
-    .daily { --row:var(--narrow); margin-right:0; }
+    .daily { --row:var(--narrow); }
     .daily .value { --over:var(--narrow); }
-    .rung span { left:auto; right:0; padding:0 0 2px; transform:translateY(-100%); }
-    .daily .roomy, .by-day .near, .rung br { display:none; }
+    .daily .roomy, .by-day .near { display:none; }
     .several .numbers { grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--space-4); }
     .several li { row-gap:var(--space-2); }
     .several li > .plot { grid-column:1/-1; order:1; }

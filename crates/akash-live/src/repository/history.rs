@@ -72,11 +72,7 @@ pub(super) fn page(project: &dyn Project, request: ProjectHistory) -> Result<His
         let bytes = blob(&mut objects, first.as_ref().and_then(|at| at.file))?;
         let committed = compare::text(&bytes)?;
         if request.start.is_none() {
-            let working = if request.allow_private {
-                project.read_private(path, 2 << 20)?
-            } else {
-                project.read(path, 2 << 20)?
-            };
+            let working = project.read_private(path, 2 << 20)?;
             let (changed, old) = map_line(
                 &akash_diff::as_lf(committed),
                 &akash_diff::as_lf(compare::text(&working)?),
