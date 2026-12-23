@@ -89,6 +89,22 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
             crew.label(&run)
         };
         let id = StoredValue::new(run.run_id);
+        let shortcut = move || {
+            let world = crew.world;
+            let at = world.at.get();
+            (at.place == Some(place.key)
+                && world.inside.get()
+                && !world.asking.is_open()
+                && at
+                    .thing
+                    .and_then(|key| world.thing(key))
+                    .is_none_or(|thing| {
+                        thing
+                            .body
+                            .with_value(|body| matches!(body, areas::Body::Work(_)))
+                    }))
+            .then_some("F9")
+        };
         let status = Memo::new(move |_| {
             crew.runs.with(|runs| {
                 let run = runs.iter().find(|r| id.with_value(|id| *id == r.run_id))?;
@@ -120,7 +136,8 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
                     on:click=move |_| crew.follow(&id.get_value())>"Follow " {name}</button>
                 <span>{now}</span>
                 <small>{scope(&run.by)}</small>
-                <button class="link" aria-keyshortcuts="F9" on:mousedown=|e| e.prevent_default()
+                <button class="link" aria-keyshortcuts=shortcut on:mousedown=|e| e.prevent_default()
+                    on:keydown=|e| if super::held_enter(&e) { e.prevent_default(); }
                     disabled=move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)))
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { crew.toggle(id.get_value()); }>
                     <kbd aria-hidden="true">"F9"</kbd>
@@ -193,6 +210,10 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
         })
     });
     let key = move |e: KeyboardEvent| {
+        if super::held_enter(&e) {
+            e.prevent_default();
+            return;
+        }
         if !question::plain(&e) || !matches!(e.key().as_str(), "ArrowDown" | "ArrowUp") {
             return;
         }
@@ -245,13 +266,13 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
             <footer class="w-agents-actions">
                 {move || questions.get().map(|(asked, label)| view! {
                     <button class="primary" data-first on:click=move |_| crew.show(asked.clone())>
-                        <kbd aria-hidden="true">"F8"</kbd> {label}
+                        {label}
                     </button>
                 })}
                 <small><kbd>"↑ ↓"</kbd> " Choose " <kbd>"→"</kbd> " Follow"</small>
                 <small>{move || common.get()}</small>
                 <button class="secondary w-agents-back" on:click=move |_| crew.world.close(thing)>
-                    <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
+                    "Back to your line"
                 </button>
             </footer>
         </section>
@@ -272,6 +293,7 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
     });
     let read = move || crew.follow(&id.get_value());
     let toggle = move || crew.toggle(id.get_value());
+    let focused = RwSignal::new(false);
     let key = move |e: KeyboardEvent| {
         if !question::plain(&e) || e.shift_key() {
             return;
@@ -290,7 +312,7 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
     let task = format!("Follow {label}: {}", run.task);
     let since = crew.clock().stamp(run.started_ms);
     view! {
-        <li on:keydown=key>
+        <li on:keydown=key on:focusin=move |_| focused.set(true) on:focusout=move |_| focused.set(false)>
             <div>
                 <button class="link" aria-label=task on:click=move |_| read()>{label}</button>
                 " " <small>{since}</small>
@@ -307,7 +329,7 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
                     _ => return None,
                 };
                 Some(view! {
-                    <button class="secondary" aria-keyshortcuts="F9"
+                    <button class="secondary" aria-keyshortcuts=move || focused.get().then_some("F9")
                         disabled=move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)))
                         on:click=move |e| if e.is_trusted() { toggle(); }>
                         <kbd aria-hidden="true">"F9"</kbd> {label}
@@ -368,7 +390,9 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     let since = crew.clock().stamp(run.started_ms);
     let scope = reach(&run.project, run.by == RunAgent::Practice);
     let back = move |e: KeyboardEvent| {
-        if e.key() == "ArrowLeft" && question::plain(&e) {
+        if super::held_enter(&e) {
+            e.prevent_default();
+        } else if e.key() == "ArrowLeft" && question::plain(&e) {
             e.prevent_default();
             if !e.repeat() {
                 world.escape();
@@ -419,7 +443,8 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
                     </button>
                 })}
                 <Show when=move || matches!(state.get(), Some(RunState::Working | RunState::NeedsYou | RunState::Stopped | RunState::Failed))>
-                    <button class="secondary" aria-keyshortcuts="F9" on:click=stop disabled=pending>
+                    <button class="secondary" aria-keyshortcuts=move || (world.at.get().thing == Some(thing.key)).then_some("F9")
+                        on:click=stop disabled=pending>
                         <kbd aria-hidden="true">"F9"</kbd>
                         {let name = name.clone(); move || match state.get() {
                             Some(RunState::Stopped | RunState::Failed) => format!("Let {name} go on"),

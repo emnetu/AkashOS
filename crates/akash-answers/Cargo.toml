@@ -1,0 +1,11 @@
+[package]
+name = "akash-answers"
+description = "Answers that AkashOS gives from its own records, without a model."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+akash-cards.workspace = true
+akash-diff.workspace = true
+akash-proto.workspace = true

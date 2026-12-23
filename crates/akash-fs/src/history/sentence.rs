@@ -40,7 +40,7 @@ pub(super) fn tell(
         (None, Some(Pin { .. })) => ("Pinned", if back { " again" } else { "" }),
         (None, _) => (if back { "Brought back" } else { "Added" }, ""),
         (Some(Pin { .. }), None) => ("Unpinned", ""),
-        (_, None) => (if back { "Removed" } else { "Deleted" }, ""),
+        (_, None) => ("Deleted", ""),
         (Some(Pin { placement: old }), Some(Pin { placement: new })) => (moved(old, new), again),
         (Some(Item { item: old }), Some(Item { item: new })) => match marked(old, new) {
             Some(mark) => ("Marked", mark),
