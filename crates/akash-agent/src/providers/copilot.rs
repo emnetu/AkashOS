@@ -424,9 +424,13 @@ where
         id: uuid::Builder::from_random_bytes(random(kernel)?)
             .into_uuid()
             .to_string(),
-        account: account.id.clone(),
         config,
         run,
+    };
+    let account = account.id.clone();
+    let talk = |session: Arc<Session>| async move {
+        select(&session, account).await?;
+        talk(session).await
     };
     // A task of its own: a request that nobody waits for any more still has a
     // conversation to delete.
@@ -442,7 +446,6 @@ where
 // The CLI keeps a conversation on the disk until it is told to delete it.
 struct Turn {
     id: String,
-    account: String,
     config: CreateSessionOptions,
     run: Option<Desk>,
 }
@@ -489,10 +492,6 @@ impl Turn {
             .map_err(|_| Problem::Timeout)?
             .map_err(failure)?;
         let session = Arc::new(session);
-        let talk = async {
-            select(&session, self.account).await?;
-            talk(session.clone()).await
-        };
         tokio::select! {
             biased;
             _ = dropped => {
@@ -500,7 +499,7 @@ impl Turn {
                 let _ = timeout(END_TIMEOUT, session.abort()).await;
                 Err(Problem::Timeout.into())
             }
-            answer = talk => answer,
+            answer = talk(session.clone()) => answer,
         }
     }
 }

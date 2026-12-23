@@ -48,43 +48,46 @@ pub(in crate::providers) async fn work(
     brief: &Brief,
     desk: Desk,
 ) -> Result<(), Halt> {
-    let (news, heard) = mpsc::unbounded_channel();
-    let ours: Arc<HashSet<&str>> = Arc::new(tools().iter().map(|tool| tool.name).collect());
-    let config = equipped(&desk, &news, &ours)?;
-    let opening = brief.opening();
-    let run = Some(desk.clone());
-    converse(kernel, account, config, run, |session| async move {
-        let mut talk = Talk {
-            session: &session,
-            desk,
-            ours,
-            news: heard,
-            open: 0,
-        };
-        let done = talk.hold(opening).await;
-        // No call that is still waiting gets through.
-        drop(talk);
-        // The model could still be at work, and what it writes is deleted next.
-        let _ = timeout(END_TIMEOUT, session.abort()).await;
-        done
-    })
-    .await
+    let (config, news) = equipped(&desk)?;
+    let (run, opening) = (Some(desk.clone()), brief.opening());
+    let talk = |session| talk(session, desk, news, opening);
+    converse(kernel, account, config, run, talk).await
 }
 
-/// The settings of a conversation that can use the tools of one run.
-fn equipped(
-    desk: &Desk,
-    news: &mpsc::UnboundedSender<News>,
-    ours: &Arc<HashSet<&'static str>>,
-) -> Result<CreateSessionOptions, Problem> {
+async fn talk(
+    session: Arc<Session>,
+    desk: Desk,
+    news: mpsc::UnboundedReceiver<News>,
+    opening: String,
+) -> Result<(), Halt> {
+    let mut talk = Talk {
+        session: &session,
+        desk,
+        ours: ours(),
+        news,
+        open: 0,
+    };
+    let done = talk.hold(opening).await;
+    // No call that is still waiting gets through.
+    drop(talk);
+    // The model could still be at work, and what it writes is deleted next.
+    let _ = timeout(END_TIMEOUT, session.abort()).await;
+    done
+}
+
+fn ours() -> HashSet<&'static str> {
+    tools().iter().map(|tool| tool.name).collect()
+}
+
+/// The settings of a conversation that can use the tools of one run, and what its handlers
+/// will have to say.
+fn equipped(desk: &Desk) -> Result<(CreateSessionOptions, mpsc::UnboundedReceiver<News>), Problem> {
+    let (news, heard) = mpsc::unbounded_channel();
     let hands = Arc::new(Hands {
         desk: desk.clone(),
         news: news.clone(),
     });
-    let gate = Gate {
-        ours: ours.clone(),
-        news: news.clone(),
-    };
+    let gate = Gate { ours: ours(), news };
     let mut allowed = ToolSet::new();
     let mut definitions = Vec::new();
     for tool in tools() {
@@ -96,7 +99,7 @@ fn equipped(
             .with_handler(hands.clone());
         definitions.push(definition);
     }
-    Ok(config(INSTRUCTIONS)
+    let config = config(INSTRUCTIONS)
         .with_inference(|i| i.with_reasoning_effort("medium"))
         .with_events(|e| e.with_streaming(true))
         .with_tools(|t| {
@@ -106,13 +109,14 @@ fn equipped(
                 .with_large_output(LargeToolOutputConfig::new().with_enabled(false))
         })
         .with_agents(|a| a.with_included_builtin_agents(Vec::<String>::new()))
-        .with_permissions(|p| p.with_on_request(Arc::new(gate))))
+        .with_permissions(|p| p.with_on_request(Arc::new(gate)));
+    Ok((config, heard))
 }
 
 struct Talk<'a> {
     session: &'a Session,
     desk: Desk,
-    ours: Arc<HashSet<&'static str>>,
+    ours: HashSet<&'static str>,
     news: mpsc::UnboundedReceiver<News>,
     /// Calls that wait for their answer, a question to the person among them.
     open: usize,
@@ -294,7 +298,7 @@ impl ToolHandler for Hands {
 
 /// Lets the CLI use our tools, which only reach the copy of their run, and nothing else.
 struct Gate {
-    ours: Arc<HashSet<&'static str>>,
+    ours: HashSet<&'static str>,
     news: mpsc::UnboundedSender<News>,
 }
 
