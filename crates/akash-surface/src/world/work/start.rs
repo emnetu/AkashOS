@@ -15,6 +15,8 @@ use crate::{
 
 /// As many commits as tell what was done last.
 const COMMITS: usize = 3;
+/// What happens within this time leads to one more look, not to many.
+const GATHER_MS: i32 = 400;
 
 /// The project as the service last told it. It stays while other things show, so the view
 /// is there at once when someone comes back to it.
@@ -77,7 +79,13 @@ impl Turns {
         spawn_local(async move {
             let next = |waiting: &mut VecDeque<_>| waiting.pop_front();
             while let Some((project, start)) = turns.waiting.try_update_value(next).flatten() {
-                start.read(project).await;
+                start.read(project.clone()).await;
+                let is_next = |waiting: &VecDeque<(ProjectId, Start)>| {
+                    waiting.front().is_some_and(|(next, _)| *next == project)
+                };
+                if turns.waiting.try_with_value(is_next) == Some(true) {
+                    service::wait(GATHER_MS).await;
+                }
             }
             turns.goes_on.try_set_value(false);
         });
@@ -91,44 +99,39 @@ impl Start {
         }
     }
 
+    /// Whether there is anything to compare a file with. Nobody may have looked yet.
+    pub fn has_commits(&self) -> bool {
+        self.now
+            .with(|now| !matches!(now.known, Known::Folder | Known::Trouble(_)))
+    }
+
     async fn read(self, project_id: ProjectId) {
-        let start = self;
-        let set = move |change: &dyn Fn(&mut Now)| {
-            let mut now = start.now.get_untracked();
-            change(&mut now);
-            if start.now.with_untracked(|was| *was != now) {
-                start.now.set(now);
-            }
-        };
         let project = ProjectRef {
             project_id: project_id.clone(),
         };
-        let answer = loop {
+        let repository = loop {
             let path = "/api/live/repository";
-            let answer = service::ask::<Repository>(path, &project, None).await;
-            // A look at a very large project makes everybody else wait.
-            if !matches!(&answer, Err(refused) if refused.status == Some(429)) {
-                break answer;
+            match service::ask::<Repository>(path, &project, None).await {
+                Ok(repository) => break repository,
+                // A look at a very large project makes everybody else wait.
+                Err(refused) if refused.status == Some(429) => {}
+                Err(refused) if refused.status == Some(404) => {
+                    return self.set(|now| {
+                        now.known = Known::Folder;
+                        now.commits.clear();
+                    });
+                }
+                // What was known is still better than nothing.
+                Err(refused) => {
+                    return self.set(|now| {
+                        if !matches!(now.known, Known::Repository(_)) {
+                            now.known = Known::Trouble(refused.message);
+                        }
+                    });
+                }
             }
         };
-        let repository = match answer {
-            Ok(repository) => repository,
-            Err(refused) if refused.status == Some(404) => {
-                return set(&|now| {
-                    now.known = Known::Folder;
-                    now.commits.clear();
-                });
-            }
-            // What was known is still better than nothing.
-            Err(refused) => {
-                return set(&|now| {
-                    if !matches!(now.known, Known::Repository(_)) {
-                        now.known = Known::Trouble(refused.message.clone());
-                    }
-                });
-            }
-        };
-        set(&|now| {
+        self.set(|now| {
             let commits = repository.commits.iter().take(COMMITS);
             now.commits = commits
                 .map(|commit| Commit {
@@ -141,12 +144,10 @@ impl Start {
                         .and_then(|known| known.authored_ms),
                 })
                 .collect();
-            now.known = Known::Repository(repository.clone());
+            now.known = Known::Repository(repository);
         });
-        let has_times = start
-            .now
-            .with_untracked(|now| now.commits.iter().all(|one| one.authored_ms.is_some()));
-        if has_times {
+        let is_dated = |now: &Now| now.commits.iter().all(|one| one.authored_ms.is_some());
+        if self.now.try_with_untracked(is_dated) != Some(false) {
             return;
         }
         let question = ProjectHistory {
@@ -158,12 +159,22 @@ impl Start {
         };
         let page = service::ask::<HistoryPage>("/api/live/history", &question, None).await;
         if let Ok(page) = page {
-            set(&|now| {
+            self.set(|now| {
                 for commit in &mut now.commits {
                     let known = page.commits.iter().find(|known| known.id == commit.id);
                     commit.authored_ms = known.map(|known| known.authored_ms);
                 }
             });
+        }
+    }
+
+    fn set(&self, change: impl FnOnce(&mut Now)) {
+        let Some(mut now) = self.now.try_get_untracked() else {
+            return;
+        };
+        change(&mut now);
+        if self.now.with_untracked(|was| *was != now) {
+            self.now.set(now);
         }
     }
 }

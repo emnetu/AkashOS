@@ -4,7 +4,7 @@
 //! top. Closing takes a file off the pile but not out of the memory, so it comes back as it
 //! was. Every step goes onto the trail of the world, and `Esc` puts back what stood there.
 
-use akash_proto::{FileState, OpenFile, ProjectFile, ProjectId, WatchFile};
+use akash_proto::{Deed, FileState, OpenFile, ProjectFile, ProjectId, WatchFile};
 use akash_space::{Camera, Rect, Size, Slot};
 use leptos::{
     prelude::*,
@@ -20,11 +20,12 @@ use super::{
         stream::{StreamEvent, StreamRequest},
     },
     diff,
+    draft::Draft,
     find::{FILE, Find},
     service,
     spot::{Refusal, quantity},
     start::{Start, Turns},
-    text::{Span, Spot, Target, Text, moved, split},
+    text::{Span, Target, Text, split},
 };
 use crate::live;
 
@@ -87,7 +88,10 @@ pub struct File {
     pub gone: RwSignal<bool>,
     /// The person chose to open it although its name looks private.
     pub private: StoredValue<bool>,
-    revision: StoredValue<String>,
+    /// What was typed here, compared with the file on disk.
+    pub draft: Draft,
+    /// The state of the file on disk that `draft` knows.
+    pub revision: StoredValue<String>,
     /// Where to go once the text is there.
     wanted: StoredValue<Option<Target>>,
     asked: StoredValue<u32>,
@@ -213,6 +217,24 @@ impl Area {
         }
     }
 
+    /// Saves the file someone is in, and no other.
+    pub fn save(&self) {
+        let world = self.world;
+        let work = world.here().filter(|_| world.inside.get_untracked());
+        let work = work.map(|place| self.work(place));
+        let file = work.and_then(|work| Some((work, work.current.get_untracked()?)));
+        let Some((work, _)) = file else {
+            world.say("No open file to save.", None);
+            return;
+        };
+        let at = world.at.get_untracked().thing;
+        if work.thing().is_some_and(|thing| at == Some(thing.key)) {
+            work.save();
+        } else {
+            world.say("Focus the file to save it. No changes written.", None);
+        }
+    }
+
     pub fn turn(&self, by: isize) {
         match self.searched() {
             Some(work) if work.files.with_untracked(|files| !files.is_empty()) => work.turn(by),
@@ -259,6 +281,9 @@ impl Area {
             return;
         };
         match &event.state {
+            // While a file is being saved, this is most likely that save. Its answer asks
+            // the service to look again.
+            FileState::Changed { .. } if file.draft.saving.get_untracked() => {}
             FileState::Changed { revision } if file.revision.get_value() != *revision => {
                 work.read(file);
             }
@@ -427,6 +452,17 @@ impl Work {
         self.files.set(left);
         self.area.world.stream.listen_again();
         self.go_in();
+        if let Some(project) = self.project().filter(|_| file.draft.is_open()) {
+            let path = file.path.get_value();
+            let told = format!("Draft kept in {path}. Nothing was saved.");
+            let line = None;
+            let again = Deed::OpenFile {
+                project,
+                path,
+                line,
+            };
+            self.area.world.say(told, Some(again));
+        }
     }
 
     fn step(&self) {
@@ -481,6 +517,30 @@ impl Work {
             None => FIRST.to_owned(),
         };
         focus::to_field(world, thing, field);
+    }
+
+    /// Goes to the choice between two versions of a file.
+    pub fn to_choice(self, file: File) {
+        if let Some(thing) = self.thing() {
+            focus::to_field(self.area.world, thing, file.choice());
+        }
+    }
+
+    /// After a choice, whoever used the keyboard goes to the next one, or back into the text.
+    pub fn go_on(self, file: File) {
+        let world = self.area.world;
+        let Some(thing) = self.thing() else { return };
+        let at = document().active_element();
+        let at = at.and_then(|element| element.get_attribute("data-field"));
+        if at == Some(file.field()) {
+            return;
+        }
+        spawn_local(async move {
+            tick().await;
+            let is_done = file.draft.clashes.with_untracked(Vec::is_empty);
+            let field = if is_done { file.field() } else { file.choice() };
+            focus::to_field(world, thing, field);
+        });
     }
 
     /// What had the focus is about to be drawn anew, and the new one takes it.
@@ -599,8 +659,7 @@ impl Work {
         if file.state.get_untracked() != State::Ready {
             file.state.set(State::Loading);
         }
-        let turn = file.asked.get_value().wrapping_add(1);
-        file.asked.set_value(turn);
+        let turn = file.next_turn();
         let work = *self;
         spawn_local(async move {
             let question = OpenFile {
@@ -639,6 +698,7 @@ impl File {
             go: RwSignal::new(0),
             gone: RwSignal::new(false),
             private: StoredValue::new(false),
+            draft: Draft::new(),
             revision: StoredValue::new(String::new()),
             wanted: StoredValue::new(None),
             asked: StoredValue::new(0),
@@ -650,9 +710,22 @@ impl File {
         format!("file-{}", self.key)
     }
 
+    /// The first answer to two versions of it.
+    pub fn choice(&self) -> String {
+        format!("choice-{}", self.key)
+    }
+
+    /// Whatever was asked about it before counts no longer.
+    pub fn next_turn(&self) -> u32 {
+        let turn = self.asked.get_value().wrapping_add(1);
+        self.asked.set_value(turn);
+        turn
+    }
+
     /// "41 lines", once the text is there.
     pub fn long(&self) -> Option<String> {
         self.turn.track();
+        self.draft.edits.track();
         (self.state.get() == State::Ready).then(|| {
             self.text.with_value(|text| match text.is_empty() {
                 true => "Empty file".to_owned(),
@@ -675,32 +748,20 @@ impl File {
         if was_there && self.revision.get_value() == read.revision {
             return;
         }
-        let mut span = self.span.get_untracked();
-        if was_there {
-            // The line someone looks at stays where it is, although lines came or went
-            // above it.
-            let (lines, _) = split(&read.text);
-            let moved = self.text.with_value(|text| moved(text.lines(), &lines));
-            self.text.update_value(|text| text.exchange(lines));
-            span = Span {
-                anchor: moved.map(span.anchor),
-                head: moved.map(span.head),
-            };
-            self.top.update_value(|top| {
-                if let Some(top) = top {
-                    top.line = moved.map(Spot::new(top.line, 0)).line;
-                }
-            });
-        } else {
-            self.text.set_value(Text::new(&read.text));
-        }
         self.revision.set_value(read.revision);
+        if was_there {
+            self.hear(split(&read.text).0);
+            return;
+        }
+        self.begin(Text::new(&read.text));
         let wanted = self.wanted.get_value();
         self.wanted.set_value(None);
-        self.span.set(self.text.with_value(|text| match wanted {
-            Some(target) => target.span(text),
-            None => text.clamp_span(span),
-        }));
+        self.span.update(|span| {
+            *span = self.text.with_value(|text| match wanted {
+                Some(target) => target.span(text),
+                None => text.clamp_span(*span),
+            });
+        });
         if wanted.is_some() {
             self.top.set_value(None);
         }
