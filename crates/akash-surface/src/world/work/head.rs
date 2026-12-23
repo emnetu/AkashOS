@@ -125,10 +125,13 @@ fn Acts(work: Work, file: File) -> impl IntoView {
             </button>
         })
     };
+    // What isn't saved yet has something to be compared with even without a commit.
+    let can_compare =
+        move || work.start.has_commits() || file.draft.standing.get() != Standing::Saved;
     view! {
         <Show when=move || file.state.get() == State::Ready>
             {undo}
-            <Show when=move || work.start.has_commits()>
+            <Show when=can_compare>
                 <button class="link" on:mousedown=stay on:click=compare>"Compare"</button>
             </Show>
             {save}

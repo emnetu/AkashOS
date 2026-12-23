@@ -188,8 +188,15 @@ fn asked(
             return None;
         }
         let there = files(&project).unwrap_or_default();
-        let known = |word: &&&String| files::is_name(word) || files::holds(&there, word);
-        let word = telling.iter().find(known).or(telling.first())?;
+        // "In this project" says where to look, and "page" is in every other file.
+        let rank = |word: &&&String| match () {
+            _ if files::is_name(word) => 0,
+            _ if said::read(&[word.to_string()], &[])[0].roles.meets(PROJECT) => 4,
+            _ if is_software(word) => 3,
+            _ if files::holds(&there, word) => 1,
+            _ => 2,
+        };
+        let word = telling.iter().min_by_key(rank)?;
         let search = offer(
             format!("Find “{word}” in {}", called(place)),
             "Every line with this word.",

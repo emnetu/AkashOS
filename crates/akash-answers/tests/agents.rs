@@ -46,6 +46,7 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
         because: "It is so.".into(),
         started_ms: steps[0].at_ms,
         question: None,
+        earlier: Vec::new(),
         saying: None,
         report: None,
         seen: false,

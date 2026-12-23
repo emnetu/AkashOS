@@ -991,6 +991,7 @@ async fn two_places_with_the_same_name_say_where_they_lie() {
 #[tokio::test(start_paused = true)]
 async fn a_window_that_follows_the_world_hears_when_a_place_changes() {
     use futures_util::StreamExt;
+    use tokio::time::{Duration, timeout};
 
     let (tmp, kernel) = projects();
     let app = granted(kernel, tmp.path()).await;
@@ -1015,6 +1016,17 @@ async fn a_window_that_follows_the_world_hears_when_a_place_changes() {
     while river().await != "One file changed on main." {
         assert_eq!(next().await, json!({"source": "world"}));
     }
+
+    // The same sentence, but about another file.
+    let soon = Duration::from_secs(30);
+    while timeout(soon, next()).await.is_ok() {}
+    fs::rename(
+        tmp.path().join("river/boat.txt"),
+        tmp.path().join("river/oar.txt"),
+    )
+    .unwrap();
+    assert!(timeout(soon, next()).await.is_ok());
+    assert_eq!(river().await, "One file changed on main.");
 }
 
 /// What is offered comes from the service's own records: its settings, places and history.
@@ -1061,11 +1073,14 @@ async fn words_in_the_asking_field_become_offers() {
 
     let question = "what does dark mode do in this project?";
     let asked = ask(json!({"seq":5,"query":question,"at":river.id})).await;
-    // It isn't taken for a setting, and nobody is there yet who could read the project.
-    let deeds: Vec<_> = asked.offers.iter().map(|offer| &offer.deed).collect();
-    assert!(
-        matches!(deeds[..], [Deed::Find { .. }, Deed::Connect { .. }]),
-        "{deeds:?}"
+    // No setting. Nobody who could read the project is connected, so there is a search instead.
+    let project = river.project.clone();
+    let words = "find dark".into();
+    let provider = ProviderId::Copilot;
+    let deeds: Vec<Deed> = asked.offers.into_iter().map(|offer| offer.deed).collect();
+    assert_eq!(
+        deeds,
+        [Deed::Find { project, words }, Deed::Connect { provider }]
     );
 
     // Nobody waits for a disk while writing, so a file is known a moment later.
