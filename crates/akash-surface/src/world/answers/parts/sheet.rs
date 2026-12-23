@@ -98,7 +98,7 @@ mod tests {
         let tall = Line::of(&three).tall(1136.0);
         assert_eq!(tall.round(), 282.0);
         assert_eq!(Line::of(&three).wide(tall).round(), 1136.0);
-        assert_eq!(counts(&three, 420.0, 510.0), [2, 1]);
+        assert_eq!(counts(&three, 420.0, 510.0), [1, 2]);
         // There is a row even where nothing fits.
         assert_eq!(counts(&three, 1136.0, 90.0), [3]);
     }

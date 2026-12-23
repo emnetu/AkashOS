@@ -175,3 +175,119 @@ fn taken(items: &[&Item], clock: Clock) -> Option<String> {
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use akash_proto::{CardKind, Emphasis, Layout, Provenance};
+
+    use super::*;
+
+    const DAY: i64 = 86_400_000;
+    /// 16 December 2025, midnight.
+    const TODAY: i64 = 20_438 * DAY;
+
+    fn clock() -> Clock {
+        Clock {
+            now_ms: TODAY,
+            offset_min: 0,
+        }
+    }
+
+    fn photo(album: Option<&str>, days_ago: i64) -> Item {
+        Item {
+            id: "photo".into(),
+            title: "The hall".into(),
+            created_ms: TODAY - days_ago * DAY,
+            updated_ms: TODAY,
+            tags: Vec::new(),
+            links: Vec::new(),
+            sample: true,
+            body: ItemBody::Media(Media {
+                blob: "hall.webp".into(),
+                mime: "image/webp".into(),
+                width: 1600,
+                height: 900,
+                caption: String::new(),
+                palette: Vec::new(),
+                album: album.map(Into::into),
+                place: Some("Tokyo".into()),
+                duration_ms: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn albums_have_a_line_each_only_where_most_pictures_share_one() {
+        let of = |albums: &[Option<&str>]| -> Vec<Item> {
+            albums.iter().map(|album| photo(*album, 30)).collect()
+        };
+        let (hall, sea) = (Some("Hall"), Some("Sea"));
+        let many = of(&[hall, sea, hall, sea]);
+        let albums = grouped(&many).expect("two albums");
+        let counts: Vec<_> = albums
+            .iter()
+            .map(|(name, all)| (*name, all.len()))
+            .collect();
+        assert_eq!(counts, [("Hall", 2), ("Sea", 2)]);
+        assert!(grouped(&of(&[hall, hall])).is_none(), "one album");
+        assert!(
+            grouped(&of(&[hall, sea, hall])).is_none(),
+            "a name for one picture"
+        );
+        assert!(
+            grouped(&of(&[hall, hall, sea, sea, None])).is_none(),
+            "one has no album"
+        );
+    }
+
+    #[test]
+    fn an_album_says_when_its_pictures_were_taken_and_not_when_they_were_changed() {
+        for (ago, said) in [
+            ([30, 30], "Two photos \u{b7} 16 November \u{b7} Tokyo"),
+            ([30, 29], "Two photos \u{b7} 16 to 17 November \u{b7} Tokyo"),
+            ([1, 1], "Two photos \u{b7} Yesterday \u{b7} Tokyo"),
+        ] {
+            let photos = ago.map(|ago| photo(Some("Hall"), ago));
+            let album = album(("Hall", photos.iter().collect()), clock());
+            assert_eq!(album.about, said);
+        }
+    }
+
+    #[test]
+    fn the_names_of_albums_are_not_said_twice() {
+        let albums = ["Hall and garden", "Sea"];
+        let items = albums
+            .iter()
+            .flat_map(|name| [photo(Some(name), 30), photo(Some(name), 30)]);
+        let card = Card {
+            id: "c0".into(),
+            kind: CardKind::Media,
+            variant: "grid".into(),
+            emphasis: Emphasis::Hero,
+            title: None,
+            note: None,
+            items: items.collect(),
+            window_days: None,
+            window_ended_days_ago: None,
+            drill: None,
+        };
+        let view = ViewSpec {
+            version: 1,
+            id: "v".into(),
+            title: "Photos".into(),
+            summary: None,
+            layout: Layout::Gallery,
+            provenance: Provenance::Local,
+            cards: vec![card],
+            request: String::new(),
+            followups: Vec::new(),
+            created_ms: TODAY,
+            evidence: None,
+        };
+        assert!(are_names(&view, "“Hall and garden” and “Sea”."));
+        assert!(!are_names(
+            &view,
+            "“Hall and garden” and “Sea”, both from November."
+        ));
+    }
+}
