@@ -316,6 +316,53 @@
   white-space: pre;
 }
 
+/* Two versions of the same lines. They stand below the text, so nothing moves under the
+   hands of whoever still types. */
+
+.w-work-choice {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--hairline) solid var(--rule);
+  font-size: var(--size-control);
+}
+
+.w-work-choice .line {
+  flex-wrap: wrap;
+}
+
+.w-work-choice .link {
+  min-height: var(--height-quiet);
+}
+
+.w-work-versions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.w-work-versions h4 {
+  margin: 0;
+  color: var(--quiet);
+  font: inherit;
+}
+
+.w-work-version {
+  max-height: 12em;
+  overflow: auto;
+  color: var(--body);
+  counter-reset: w-line var(--from);
+  scrollbar-width: thin;
+  user-select: text;
+}
+
+.w-work-version mark {
+  color: var(--ink);
+  background: var(--action-wash);
+  border-radius: var(--radius-mark);
+}
+
 .w-work-probe {
   position: absolute;
   width: max-content;

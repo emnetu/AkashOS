@@ -55,10 +55,7 @@ fn Versions(work: Work, file: File, clash: Clash) -> impl IntoView {
     };
     view! {
         <section class="w-work-choice" aria-label=said.clone()>
-            <p class="line">
-                {said}
-                <small class="tail">{more}</small>
-            </p>
+            <p class="line needs">{said} <small>{more}</small></p>
             <div class="w-work-versions">
                 <Version name="Saved" range=clash.with_value(|clash| clash.theirs.clone()) lines=saved />
                 <Version name="Draft" range=clash.with_value(|clash| clash.mine.clone()) lines=mine />
