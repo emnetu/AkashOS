@@ -26,8 +26,8 @@ pub fn reply(services: &Services, run: &RunId) -> Reply<ViewSpec> {
         .iter()
         .find(|open| project == Some(&open.project_id))
         .map(|open| &open.place);
-    let view = akash_answers::reply(&told, &review, project)
-        .ok_or_else(|| match told.run.state {
+    let view =
+        akash_answers::reply(&told, &review, project).ok_or_else(|| match told.run.state {
             RunState::Ready => not_now("It ended without an answer."),
             _ => not_now("There is no answer yet."),
         })?;
