@@ -1,12 +1,98 @@
 import assert from "node:assert/strict";
 import { api, bootPath, ProtocolError, send } from "./contract.mjs";
-import { NotBuilt, route } from "./day-project.mjs";
-import { action, answer, ask, show, use } from "./day-ui.mjs";
+import { file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
+import { action, answer, ask, enterNext, onScreen, show, use } from "./day-ui.mjs";
 
 const notePath = "/api/item/note-packing";
 const history = async () => (await route("/api/history")).entries;
 const bin = async () => (await route("/api/history?bin=true")).entries;
 const settings = async () => (await route(bootPath())).settings;
+
+// The test project itself contains these questions and some of the expected replies.
+function responseText(page, text) {
+  return page.getByText(text).filter({ visible: true }).and(page.locator(
+    ":not(textarea, [role=textbox], [role=textbox] *, [role=listbox] *, code, code *, pre, pre *)"));
+}
+
+// The Windows day grants a folder, never a terminal worker. No command is sent.
+export async function terminalRefusal(boot) {
+  const response = await send("/api/live/terminal/open", "POST", {
+    project_id: grant(boot).project_id, size: { cols: 80, rows: 24 },
+  });
+  assert.equal(response.status, 503, "Expected the project without a terminal worker to refuse a shell (503).");
+  const { message } = await response.json();
+  assert.equal(message, "The isolated terminal is unavailable for this project.",
+    "The service failure did not explain the missing terminal.");
+  assert.equal((await route(bootPath())).live.terminals.length, 0, "A terminal started despite the refusal.");
+  return `${message} HTTP 503, no session.`;
+}
+
+export async function terminal({ page, confirm, photo }) {
+  const unavailable = responseText(page, /\b(?:terminal|shell)s?\b/i).filter({
+    hasText: /\bunavailable|(?:not|isn['’]t|aren['’]t) (?:available|supported)|(?:can['’]t|cannot) (?:open|start|run)|(?:only|needs?|requires?) .*\b(?:linux|docker)\b|no (?:terminal|shell)s? on windows/i,
+  });
+  if (!await unavailable.count()) {
+    const open = action(page, /^(?:(?:open|start|show) (?:a )?)?terminal\b/i);
+    if (await open.isVisible() && await open.isEnabled()) await open.click();
+    else await ask(page, "Open a terminal");
+  }
+  await confirm();
+  await answer(page, unavailable, "why this project cannot open a terminal");
+  assert(await onScreen(unavailable.first()), "The terminal explanation is outside the window.");
+  const line = (await unavailable.first().innerText()).trim();
+  await photo("unavailable");
+  return `Windows: ${line} No Linux shell or reload tested.`;
+}
+
+async function savedWork(boot) {
+  const project = grant(boot);
+  const { places, view } = await route("/api/world");
+  const place = places.find(p => p.id === project.place);
+  assert(place?.project === project.project_id && place.name === projectName && place.spot && view,
+    "No saved place and viewpoint for the granted project.");
+  const { text } = await route("/api/live/read", { project_id: project.project_id, path: file });
+  const { runs } = await route("/api/run/updates", { after: 0 });
+  assert(runs.every(run => run.project_id === project.project_id && run.by.agent === "practice"),
+    "A practice run no longer belongs to the project.");
+  return {
+    place: place.id, spot: place.spot, view, text, settings: boot.settings,
+    history: (await history()).map(entry => [entry.seq, entry.undoes]),
+    note: (await route(notePath)).item,
+    runs: runs.map(run => [run.run_id, run.state, run.question?.question_id, run.question?.state, run.last.kind]),
+  };
+}
+
+export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids }) {
+  const location = page.getByRole("navigation", { name: "Where you are" }).getByText(projectName, { exact: true });
+  await show(location, "the open project before restart");
+  await photo("before");
+  const before = await probe(() => route(bootPath()));
+  const saved = await probe(() => savedWork(before));
+  // Discard the old document and stream. A service restart invalidates both window proofs.
+  await page.goto("about:blank");
+  const after = await probe(restart);
+  await confirm(async () => {
+    assert(servicePids.length === 2 && servicePids[0] !== servicePids[1], "The service did not restart.");
+    assert.notEqual(grant(before).project_id, grant(after).project_id, "The old grant survived a restart.");
+    const restored = await savedWork(after);
+    for (const key of Object.keys(saved)) {
+      assert.deepEqual(restored[key], saved[key], `Restart changed the saved ${key}.`);
+    }
+    return `PID ${servicePids.join(" to ")}, new grant. Same place, view, saved file, settings, note and history. ` +
+      `Practice runs and questions retained: ${restored.runs.length}.`;
+  });
+  await enterNext(page);
+  await show(location, "the previous project without selecting it again");
+  const { places } = await probe(() => route("/api/world"));
+  const line = places.find(p => p.id === saved.place)?.standing.line;
+  assert(line, "The restarted service did not report the project's standing.");
+  const opened = page.getByRole("region", { name: projectName, exact: true });
+  const standing = opened.getByText(line);
+  await show(standing, "the restored project's current standing");
+  assert(await onScreen(standing), "The restored standing is outside the window.");
+  await photo("returned");
+  return `Reopened at ${projectName} without choosing it again: ${line}`;
+}
 
 async function dark() {
   assert((await settings()).appearance === "dark", "The service did not save dark appearance.");
@@ -131,10 +217,10 @@ export async function serviceExplanation() {
 
 export async function whySlow({ page, photo, confirm }) {
   await ask(page, "Why is my computer slow?");
-  await answer(page, page.getByText(/processor|memory|storage|slowdown|readings|disk space|CPU|computer load|container|measure/i),
-    "an explanation of the computer's load or what AkashOS cannot measure");
   const explanation = await confirm();
-  await show(page.getByText(explanation), "the explanation from the current machine reading");
+  const shown = responseText(page, explanation);
+  await answer(page, shown, "the explanation from the current machine reading");
+  assert(await onScreen(shown.first()), "The machine explanation is outside the window.");
   await photo("explanation");
   return explanation;
 }

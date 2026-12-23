@@ -1165,11 +1165,15 @@ async fn signed_in_copilot_answers_from_the_seeded_store() {
     let mut longest = 0;
     for n in 1..=request.len() {
         let glance = agent
-            .glance(&akash_proto::GlanceRequest {
-                seq: n as u32,
-                query: request[..n].into(),
-                utc_offset_min: 0,
-            })
+            .glance(
+                &akash_proto::GlanceRequest {
+                    seq: n as u32,
+                    query: request[..n].into(),
+                    ..Default::default()
+                },
+                crate::Here::default(),
+                &|_| None,
+            )
             .unwrap();
         longest = longest.max(glance.took_us);
     }

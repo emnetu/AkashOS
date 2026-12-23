@@ -121,37 +121,53 @@ pub(super) fn others(crew: Crew, group: &Group) -> AnyView {
         return ().into_any();
     }
     let clock = crew.clock();
-    let rows = group.members().cloned().map(|asked| {
-        let now = Memo::new(move |_| {
-            crew.runs.with(|all| {
-                let run = all.iter().find(|r| r.run_id == asked.run)?;
-                let q = asked.find(all)?;
-                let when = match &q.state {
-                    QuestionState::Open => format!("since {}", clock.stamp(q.asked_ms)),
-                    QuestionState::LookingAgain { .. } => "looking again".into(),
-                    QuestionState::Withdrawn { why, .. } => why.clone(),
-                    QuestionState::Answered { used: Some(place), .. } => {
-                        format!("in its copy: {}, line {}", place.path, place.line)
-                    }
-                    QuestionState::Answered { read_ms: Some(at), .. } => format!("read at {}", clock.stamp(*at)),
-                    QuestionState::Answered { .. } => "not read yet".into(),
-                };
-                Some((crew.name(run), run.task.clone(), q.doing.0.clone(), q.waiting.0.clone(), when))
-            })
-        });
-        view! {
-            <li>{move || match now.get() {
-                Some((name, task, doing, waiting, when)) => view! {
-                    <strong>{name}</strong> " " <q dir="auto">{doing}</q> " " <small>{when}</small>
-                    {crew.sample.is_none().then(|| view! {
-                        <p>"You said: " <q dir="auto">{task}</q></p>
-                        <q dir="auto">{waiting}</q>
-                    })}
-                }.into_any(),
-                None => "That question isn’t here any more.".into_any(),
-            }}</li>
-        }
-    }).collect_view();
+    let rows = group
+        .members()
+        .cloned()
+        .map(|asked| {
+            let now = Memo::new(move |_| {
+                crew.runs.with(|all| {
+                    let run = all.iter().find(|r| r.run_id == asked.run)?;
+                    let q = asked.find(all)?;
+                    let when = match &q.state {
+                        QuestionState::Open => format!("since {}", clock.stamp(q.asked_ms)),
+                        QuestionState::LookingAgain { .. } => "looking again".into(),
+                        QuestionState::Withdrawn { why, .. } => why.clone(),
+                        QuestionState::Answered {
+                            used: Some(place), ..
+                        } => {
+                            format!("in its copy: {}, line {}", place.path, place.line)
+                        }
+                        QuestionState::Answered {
+                            read_ms: Some(at), ..
+                        } => format!("read at {}", clock.stamp(*at)),
+                        QuestionState::Answered { .. } => "not read yet".into(),
+                    };
+                    Some((
+                        crew.name(run),
+                        run.task.clone(),
+                        clock.stamp(run.started_ms),
+                        q.doing.0.clone(),
+                        q.waiting.0.clone(),
+                        when,
+                    ))
+                })
+            });
+            view! {
+                <li>{move || match now.get() {
+                    Some((name, task, began, doing, waiting, when)) => view! {
+                        <strong>{name}</strong> " " <small>{when}</small>
+                        <q dir="auto">{doing}</q>
+                        {crew.sample.is_none().then(|| view! {
+                            <p>"At " {began} " you said: " <bdi>{task}</bdi></p>
+                            <q dir="auto">{waiting}</q>
+                        })}
+                    }.into_any(),
+                    None => "That question isn’t here any more.".into_any(),
+                }}</li>
+            }
+        })
+        .collect_view();
     view! {
         <div class="w-agents-block">
             <strong>"Who needs to know, and since when"</strong>

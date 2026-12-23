@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, named, show, type, use } from "./day-ui.mjs";
+import { action, answer, ask, named, onScreen, show, type, use } from "./day-ui.mjs";
+import { pauseLine } from "./day-work.mjs";
 
 const task = "Add a note to the project.";
 const note = "practice-run.md";
@@ -51,9 +52,16 @@ async function answered(project_id, { run_id, question, choice }) {
 }
 
 async function review({ run_id, option }) {
-  const result = await route("/api/run/review", { run_id }).catch(error => {
+  const result = await route("/api/run/review", { run_id }).catch(async error => {
     if (!(error instanceof NotBuilt)) throw error;
-    throw new NotBuilt(`Practice read the answer and is ready. ${error.message}`);
+    // A summary can name the additions before this build can show their lines.
+    const { run, changed } = await route("/api/run/get", { run_id });
+    assert(run.run_id === run_id && run.state === "ready" &&
+      changed.some(change => change.path === note) &&
+      changed.every(change => change.kind === "added" && paths.includes(change.path)),
+    "The practice summary does not describe the expected additions.");
+    const additions = changed.map(change => change.path).join(", ");
+    throw new NotBuilt(`Practice read the answer. Added in its copy only: ${additions}. ${error.message}`);
   });
   assert(result.run_id === run_id && result.revision && !result.why_not && !result.outdated.length &&
     result.files.length === paths.length && result.blocks.length === paths.length,
@@ -70,8 +78,8 @@ async function review({ run_id, option }) {
       assert(handover?.unsaid.includes(index) || handover?.sentences.some(s => s.unasked && s.blocks.includes(index)),
         "Review did not identify the unrequested file.");
     }
-    const { start, agent, now } = await route("/api/run/file", { run_id, path });
-    assert(start.is === "missing" && now.is === "missing" && agent.is === "text" && agent.text.trim(),
+    const { path: reviewed, start, agent, now } = await route("/api/run/file", { run_id, path });
+    assert(reviewed === path && start.is === "missing" && now.is === "missing" && agent.is === "text" && agent.text.trim(),
       `Practice did not propose a new text file at ${path}.`);
     const lines = agent.text.replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n");
     if (path === note) {
@@ -115,26 +123,82 @@ export async function servicePractice(boot) {
   return undone(project_id, run_id);
 }
 
+export async function openReview(page) {
+  const reply = page.getByRole("region", { name: "What became of your answer" });
+  const receipt = action(reply, /^Review the result$/);
+  const flag = action(page, /^\d+ needs? you\b.*F8/i);
+  const place = page.getByRole("region", { name: projectName, exact: true });
+  const heading = action(place, /^Review it$/);
+  await show(receipt.or(flag).or(heading), "a way to review the practice result");
+  for (const [button, label] of [[receipt, "Review the result"], [flag, "F8 flag"], [heading, "Review it"]]) {
+    if (await onScreen(button)) {
+      await button.click();
+      return label;
+    }
+  }
+  assert.fail("No review action is in sight after answering practice.");
+}
+
 async function readChanges(page, changes, photo) {
   const panel = page.getByRole("region", { name: "Review the result", exact: true });
+  const fromAgent = action(page.getByRole("region", { name: "Following the agent" }), /^Review the result$/);
+  await show(panel.or(fromAgent), "the review or a way to open it from the agent");
+  if (!await panel.isVisible()) await fromAgent.click();
   const sentences = panel.getByRole("region", { name: "The sentences", exact: true });
   const lines = panel.getByRole("region", { name: "The lines", exact: true });
   const warning = /you didn['’]t ask for this/i;
   await show(sentences.getByText(warning), "a warning about the change I didn't request");
   for (const change of changes) {
-    if (!await lines.getByText(change.path).first().isVisible()) {
-      const row = named(sentences, ["button", "option", "radio"], /\S/).filter({
-        hasText: change.path === unmentioned ? warning : change.path,
-      });
+    const extra = change.path === unmentioned;
+    const row = named(sentences, ["button", "option", "radio"], /\S/).filter({
+      hasText: extra ? warning : change.path,
+    });
+    if (extra || !await lines.getByText(change.path).first().isVisible()) {
       await use(page, row, `review ${change.path}`);
     }
     await show(lines.getByText(change.path), `the proposed file ${change.path}`);
+    if (extra && await lines.getByText(note).first().isVisible()) {
+      await show(row.filter({ hasText: unmentioned }), "the unrequested filename on the warning when both files are shown");
+    }
     for (const line of change.lines.filter(Boolean)) await show(lines.getByText(line), `the text of ${change.path}`);
-    await photo(change.path === note ? "review" : "unrequested");
+    await photo(extra ? "unrequested" : "review");
   }
+  const apply = panel.getByRole("button", {
+    name: new RegExp(`^(?:Apply: )?Put it all into ${RegExp.escape(projectName)}$`, "i"),
+  });
+  await show(apply, `Put it all into ${projectName}`);
+  return apply;
 }
 
-export async function practice({ page, boot, photo, confirm, probe }) {
+export async function resumeEditing(context) {
+  const { page, boot, photo, confirm, probe } = context;
+  const line = await pauseLine(context);
+  const need = action(page, /^\d+ needs? you\b/i);
+  assert(!await need.isVisible(), "Practice was already waiting before the edit; no interruption was observed.");
+  await show(need, "the practice question flag while editing", 15_000);
+  const { project_id } = grant(boot);
+  const offer = await probe(() => question(project_id));
+  await line.same();
+  await photo("paused");
+  await need.click();
+  const panel = page.getByRole("region", { name: "A question", exact: true });
+  await show(panel.getByText(offer.question.before.trim()), "the waiting practice question");
+  await photo("interruption");
+  await use(page, action(panel, /^Back to your line$/i), "Back to your line");
+  await panel.waitFor({ state: "hidden" });
+  // Do not click, focus or scroll the editor to help it recover.
+  await line.same();
+  await confirm(async () => {
+    const waiting = await question(project_id);
+    assert(waiting.run_id === offer.run_id && waiting.question.question_id === offer.question.question_id,
+      "Returning to the line changed the pending question.");
+    return `${await line.unsaved()} The same question is open and neither practice file is in the project.`;
+  });
+  await photo("returned");
+  return `Back at ${line.location} with the same draft, caret and scroll.`;
+}
+
+export async function practice({ page, boot, photo, confirm, probe }, whileWorking) {
   const { project_id } = grant(boot);
   const start = action(page, /^(?:start|try|run) (?:a )?practice (?:agent|run)\b/i);
   if (!await start.isVisible()) {
@@ -144,6 +208,7 @@ export async function practice({ page, boot, photo, confirm, probe }) {
   const instructions = named(page, ["textbox"], /task|what should (?:it|the agent) do/i);
   if (await instructions.isVisible()) await type(instructions, task);
   await start.click();
+  await whileWorking();
   const offer = await probe(() => question(project_id));
   const questionPanel = page.getByRole("region", { name: "A question", exact: true });
   const need = action(page, /^\d+ needs? you\b/i);
@@ -162,20 +227,20 @@ export async function practice({ page, boot, photo, confirm, probe }) {
   await show(reply.getByText(offer.option.answer), "the answer I gave");
   await show(reply.getByRole("status").filter({ hasText: note }), "where the answer was used");
   await photo("answer");
-  const place = page.getByRole("region", { name: projectName, exact: true });
-  const open = action(place, /^Review it$/).or(action(page, /^Review the result$/));
-  await show(open, "a way to review the practice result");
-  await open.first().click();
+  const opened = await openReview(page);
   const { changes } = await probe(() => review(offer)).catch(async error => {
     if (!(error instanceof NotBuilt)) throw error;
     const unavailable = page.getByText(/there is no work to judge/i);
     await show(unavailable.or(page.getByRole("region", { name: "Following the agent" })), "the review response");
-    throw new NotBuilt('Answered the practice question. "Review it" opened the agent, not the changes.');
+    throw new NotBuilt(`Answered the practice question. "${opened}" opened the agent, not the changes.`);
   });
-  await readChanges(page, changes, photo);
-  await use(page, action(page, /^(?:Apply: )?Put it all into /i), "Put it all into the project");
+  const apply = await readChanges(page, changes, photo);
+  await probe(() => absent(project_id));
+  await apply.press("Enter");
   await probe(() => applied(project_id, offer.run_id, changes));
-  await show(page.getByText(/\b(?:applied|put in|in the project|added to (?:the |your )?project)\b/i), "the applied change");
+  const result = page.getByText(/\b(?:applied|put in|you put it all into|added to (?:the |your )?project)\b/i)
+    .filter({ visible: true });
+  await show(result, "the applied change");
   await photo("applied");
   await use(page, action(page, /^(?:Undo: )?Take it out again\b/i), "Undo practice change",
     { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i });

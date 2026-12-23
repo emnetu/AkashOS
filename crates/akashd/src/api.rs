@@ -8,10 +8,11 @@ mod subscribe;
 
 use std::sync::Arc;
 
+use akash_agent::Here;
 use akash_proto::{
     Actor, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody,
-    ItemDetail, ItemId, PlaceId, Placement, ProviderId, ProviderStatus, Settings, Spot, Viewpoint,
-    WindowProof, WindowTicket, World,
+    ItemDetail, ItemId, PlaceId, Placement, ProjectId, ProviderId, ProviderStatus, Settings, Spot,
+    Viewpoint, WindowProof, WindowTicket, World,
 };
 use axum::{
     Json, Router,
@@ -142,10 +143,7 @@ async fn save_settings(
     Body(settings): Body<Settings>,
 ) -> Reply<Json<Settings>> {
     if !settings.usable() {
-        return Err(Fault::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Text that small or that large couldn't be read.",
-        ));
+        return Err(unusable());
     }
     wait(services, move |services| {
         let _alone = services.alone();
@@ -153,6 +151,11 @@ async fn save_settings(
         Ok(Json(settings))
     })
     .await
+}
+
+fn unusable() -> Fault {
+    let words = "Text that small or that large couldn't be read.";
+    Fault::new(StatusCode::UNPROCESSABLE_ENTITY, words)
 }
 
 async fn canvas(State(services): Shared) -> Reply<Json<Vec<Placement>>> {
@@ -214,7 +217,13 @@ async fn glance(
     Body(request): Body<GlanceRequest>,
 ) -> Reply<Json<Glance>> {
     wait(services, move |services| {
-        Ok(Json(services.agent.glance(&request)?))
+        let here = Here {
+            settings: services.settings()?,
+            places: services.world()?.places,
+            ..Here::default()
+        };
+        let files = |project: &ProjectId| services.live.names(project);
+        Ok(Json(services.agent.glance(&request, here, &files)?))
     })
     .await
 }

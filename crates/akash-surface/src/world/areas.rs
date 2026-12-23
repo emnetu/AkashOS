@@ -55,8 +55,11 @@ use super::{
     system, work,
 };
 pub use super::{
-    agents::{needs, open_need},
-    ask::{found::Found, words::Words},
+    agents::{ProjectLine, needs, open_need},
+    ask::{
+        found::{Found, Row, grouped},
+        words::Words,
+    },
     input::Pressed,
 };
 
@@ -84,6 +87,11 @@ impl Body {
         }
     }
 
+    /// Whether someone judges here how large something looks, as in the settings.
+    pub fn shows_sizes(&self) -> bool {
+        matches!(self, Body::System(_))
+    }
+
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
             Body::System(body) => body.draw(world, thing),
@@ -102,6 +110,27 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     let mut things = work::things_in(world, place);
     things.extend(agents::things_in(world, place));
     things
+}
+
+/// What is going on in a project, for the sheet while few projects share it: what has
+/// changed, the latest commits, what runs. `room` is how many rows a list may have there.
+/// Without it a project has its name, its sentence and its question.
+pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
+    match world.sample {
+        true => Some(sample::brief(world, place, room)),
+        false => work::brief(world, place, room),
+    }
+}
+
+/// What the sheet shows while there is no project: how to begin. Without it, one sentence
+/// says where projects come from.
+pub fn first_start(_world: World) -> Option<AnyView> {
+    None
+}
+
+/// The way to any file, at the right end of a heading: of one project, or of all of them.
+pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
+    work::find_file(world, place)
 }
 
 /// Carries out a deed that belongs to an area. Gives it back if none of them knows it.
@@ -165,10 +194,7 @@ pub fn Rail() -> impl IntoView {
 /// The two ends of the line at the bottom: what one often reaches for.
 #[component]
 pub fn FootLeft() -> impl IntoView {
-    view! {
-        <work::Foot />
-        <system::Foot />
-    }
+    view! { <system::Foot /> }
 }
 
 #[component]

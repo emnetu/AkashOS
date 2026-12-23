@@ -1,14 +1,11 @@
-//! A place from far away, and the same place from near.
-//!
-//! From far away it is a name, a sentence and, if it needs someone, the answer. All of
-//! them lie on one sheet that is laid out in screen pixels, so their text has its proper
-//! size however far away it is.
+//! A place from near: what it says about itself, its things and what it needs from someone.
+//! From far away it is a card on the sheet, see `far`.
 
 use leptos::{either::Either, html, prelude::*};
 
 use super::{
     flag, layout,
-    layout::{CELL, FRAME, GAP, NEAR},
+    layout::{FRAME, GAP},
     measure,
     state::{Place, World},
     thing::ThingFrame,
@@ -24,111 +21,6 @@ pub fn Name(place: Place) -> impl IntoView {
     view! {
         <span>{move || place.name.get()}</span>
         {hint}
-    }
-}
-
-/// Every place in its short form.
-#[component]
-pub fn Cards() -> impl IntoView {
-    let world = World::expect();
-    let view = world.view;
-    // The sheet is laid out for the zoom at which the view will rest.
-    let zoom = Memo::new(move |was: Option<&f64>| {
-        let ahead = view.ahead.get().zoom;
-        let drawn = view.drawn.get().zoom;
-        let resting = if view.moving.get_untracked() {
-            ahead
-        } else {
-            drawn
-        };
-        if resting <= NEAR {
-            resting
-        } else {
-            was.copied().unwrap_or(ahead.min(NEAR))
-        }
-    });
-    let size = move || match CELL.w * zoom.get() {
-        wide if wide < 230.0 => "s",
-        wide if wide < 420.0 => "m",
-        _ => "l",
-    };
-    let style = move || {
-        let zoom = zoom.get();
-        format!(
-            "--z:{zoom:.6};--cw:{:.2}px;--ch:{:.2}px;transform:scale({:.6})",
-            CELL.w * zoom,
-            CELL.h * zoom,
-            1.0 / zoom,
-        )
-    };
-    view! {
-        <div
-            class="w-far"
-            role="list"
-            aria-label="Projects"
-            data-size=size
-            style=style
-            inert=move || world.inside.get()
-        >
-            <For each=move || world.places.get() key=|place| place.key let:place>
-                <Card place />
-            </For>
-        </div>
-    }
-}
-
-#[component]
-fn Card(place: Place) -> impl IntoView {
-    let world = World::expect();
-    let spot = move || {
-        let spot = place.spot.get();
-        format!("--x:{};--y:{}", spot.x, spot.y)
-    };
-    let chosen = move || world.at.get().place == Some(place.key);
-    let pace = move || place.standing.with(|standing| flag::pace(standing.pace));
-    let line = move || {
-        if place.desk {
-            let kept = place.things.with(Vec::len);
-            match kept {
-                0 => "Answers you keep stand here.".to_owned(),
-                1 => "One answer you kept".to_owned(),
-                n => format!("{n} answers you kept"),
-            }
-        } else {
-            place.standing.with(|standing| standing.line.clone())
-        }
-    };
-    let number = move || {
-        let at = world.places.with(|places| {
-            places
-                .iter()
-                .filter(|place| !place.desk)
-                .position(|other| *other == place)
-        });
-        at.filter(|at| *at < 9)
-            .map(|at| view! { <kbd aria-hidden="true">{at + 1}</kbd> })
-    };
-    view! {
-        <article
-            class="w-card"
-            role="listitem"
-            id=format!("card-{}", place.key)
-            data-testid="place-card"
-            data-id=place.id.get_value().0
-            data-pace=pace
-            data-chosen=chosen
-            data-needs=move || place.standing.with(|standing| !standing.needs.is_empty())
-            style=spot
-        >
-            <button class="w-card-go" on:click=move |_| world.go(place)>
-                <strong class="w-name">
-                    <Name place />
-                    {number}
-                </strong>
-                <span class="w-line">{line}</span>
-            </button>
-            <flag::ShortNeeds place />
-        </article>
     }
 }
 
@@ -185,7 +77,9 @@ pub fn Ground(place: Place) -> impl IntoView {
                     }
                 }}
                 <Show when=empty>
-                    <p class="w-empty">"Nothing is open here yet."</p>
+                    <p class="w-empty">
+                        "Its folder isn't open in this window, so there are no files to show."
+                    </p>
                 </Show>
             </div>
             <div class="w-needs" node_ref=needs>

@@ -7,14 +7,14 @@
 //! The conversation with a model isn't here: whoever has the sign-in implements [`Agent`]
 //! and gets nothing but a [`Brief`] and a [`Desk`]. See the README for what is guaranteed.
 
-// Until results can be applied, in the next commits.
-#![allow(dead_code)]
-
 mod agent;
+mod apply;
 mod blocks;
 mod copy;
 mod desk;
 mod handover;
+#[cfg(test)]
+mod hostile;
 #[cfg(test)]
 mod lab;
 mod names;
@@ -31,7 +31,7 @@ mod walk;
 use akash_kernel::Kernel;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
-pub use agent::{Agent, Agents, Answer, Before, Brief, INSTRUCTIONS};
+pub use agent::{Agent, Agents, Answer, Before, Brief, INSTRUCTIONS, REMINDER};
 pub use desk::Desk;
 pub use office::Place;
 pub use runs::Runs;

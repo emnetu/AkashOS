@@ -10,7 +10,7 @@ use leptos::{leptos_dom::helpers::TimeoutHandle, prelude::*};
 use wasm_bindgen::JsValue;
 use web_sys::HtmlElement;
 
-use super::layout::NEAR;
+use super::layout::{FAR, NEAR};
 
 /// After the last turn of a wheel, this long until text is drawn sharp again.
 const REST: Duration = Duration::from_millis(105);
@@ -18,8 +18,8 @@ const REST: Duration = Duration::from_millis(105);
 const CROSSING: f64 = 0.54;
 /// A frame that took longer than this makes a flight later, not jumpier.
 const LONGEST_FRAME_MS: f64 = 34.0;
-/// A hand can come close enough to read a small sheet, and step back past everything.
-const LIMITS: std::ops::RangeInclusive<f64> = 0.02..=8.0;
+/// A hand can come close enough to read a small letter, and step back to everything.
+const LIMITS: std::ops::RangeInclusive<f64> = FAR..=8.0;
 
 #[derive(Clone, Copy)]
 pub struct View {
@@ -34,10 +34,11 @@ pub struct View {
     /// The size of the window onto the world.
     pub sky: RwSignal<Size>,
     calm: Signal<bool>,
-    crossing: StoredValue<Option<Crossing>, LocalStorage>,
+    crossing: StoredValue<Option<Told>, LocalStorage>,
+    between: StoredValue<Option<Told>, LocalStorage>,
 }
 
-type Crossing = Rc<dyn Fn(bool)>;
+type Told = Rc<dyn Fn(bool)>;
 
 struct Hand {
     camera: Camera,
@@ -46,6 +47,10 @@ struct Hand {
     /// A frame has been asked for and hasn't come yet.
     ticking: bool,
     rest: Option<TimeoutHandle>,
+    /// The last turn of the hand went closer.
+    closer: bool,
+    /// A finger is still on it, so it hasn't let go however still it is.
+    held: bool,
     /// The size of the browser's window.
     window: (f64, f64),
     /// What was in sight, and around it, when the layer was last drawn.
@@ -63,12 +68,23 @@ struct Flying {
     crossed: bool,
 }
 
+impl Flying {
+    /// Goes on from somewhere else to somewhere else, in the time that is left.
+    fn turn(&mut self, from: Camera, to: Camera, screen: Size) {
+        self.path = Flight::new(from, to, screen);
+        self.to = to;
+        self.lasts_ms = (self.lasts_ms - self.past_ms).max(1.0);
+        self.past_ms = 0.0;
+        self.under_way = true;
+    }
+}
+
 impl View {
     pub fn new(calm: Signal<bool>) -> Self {
         let start = Camera {
             x: 0.0,
             y: 0.0,
-            zoom: 0.1,
+            zoom: FAR,
         };
         Self {
             hand: StoredValue::new_local(Hand {
@@ -77,6 +93,8 @@ impl View {
                 flight: None,
                 ticking: false,
                 rest: None,
+                closer: false,
+                held: false,
                 window: (0.0, 0.0),
                 drawn: Rect::default(),
             }),
@@ -90,6 +108,7 @@ impl View {
             }),
             calm,
             crossing: StoredValue::new_local(None),
+            between: StoredValue::new_local(None),
         }
     }
 
@@ -172,9 +191,38 @@ impl View {
         self.rest_soon();
     }
 
+    /// A finger has taken hold of the view, or has let go of it.
+    pub fn hold(&self, held: bool) {
+        let was = self
+            .hand
+            .try_update_value(|hand| std::mem::replace(&mut hand.held, held));
+        if was == Some(true) && !held {
+            self.rest_soon();
+        }
+    }
+
     pub fn zoom_about(&self, pointer: Point, factor: f64) {
         let screen = self.screen();
+        self.hand.update_value(|hand| hand.closer = factor > 1.0);
         self.nudge(|camera| camera.zoomed_about(pointer, factor, &LIMITS, screen));
+    }
+
+    /// What is seen lies somewhere else in the world now, and the view goes along with it.
+    pub fn shift(&self, by: Point) {
+        let screen = self.screen();
+        let along = |camera: Camera| Camera {
+            x: camera.x + by.x,
+            y: camera.y + by.y,
+            ..camera
+        };
+        self.hand.update_value(|hand| {
+            hand.camera = along(hand.camera);
+            if let Some(flight) = &mut hand.flight {
+                flight.turn(hand.camera, along(flight.to), screen);
+            }
+        });
+        self.draw();
+        self.look();
     }
 
     /// The window onto the world has another size. What is at the top left stays there.
@@ -196,11 +244,7 @@ impl View {
         let changed = self.hand.try_update_value(|hand| {
             hand.camera = keep(hand.camera);
             if let Some(flight) = &mut hand.flight {
-                flight.to = keep(flight.to);
-                flight.path = Flight::new(hand.camera, flight.to, to);
-                flight.lasts_ms = (flight.lasts_ms - flight.past_ms).max(1.0);
-                flight.past_ms = 0.0;
-                flight.under_way = true;
+                flight.turn(hand.camera, keep(flight.to), to);
             }
             std::mem::replace(&mut hand.window, window) != window
         });
@@ -223,6 +267,13 @@ impl View {
     /// before anything else knows. A flight doesn't: whoever starts it knows where it goes.
     pub fn when_crossing(&self, crossing: impl Fn(bool) + 'static) {
         self.crossing.set_value(Some(Rc::new(crossing)));
+    }
+
+    /// Calls `between` when a hand has let go so far away that only the sheet shows. There is
+    /// nothing to look at between everything and one place, so somebody has to say where the
+    /// view goes. It tells whether the hand was going closer.
+    pub fn when_left_between(&self, between: impl Fn(bool) + 'static) {
+        self.between.set_value(Some(Rc::new(between)));
     }
 
     fn settled(&self, to: Camera) -> Camera {
@@ -336,7 +387,17 @@ impl View {
                     hand.rest = None;
                 });
                 view.draw();
-                view.rest();
+                if camera.zoom <= NEAR && view.hand.with_value(|hand| hand.held) {
+                    return;
+                }
+                let closer = view
+                    .hand
+                    .try_update_value(|hand| std::mem::take(&mut hand.closer))
+                    .unwrap_or_default();
+                match view.between.get_value().filter(|_| camera.zoom <= NEAR) {
+                    Some(between) => between(closer),
+                    None => view.rest(),
+                }
             },
             REST,
         );

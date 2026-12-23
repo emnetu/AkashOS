@@ -76,6 +76,12 @@ something nobody asked for. Say what you didn't do as well.
 Write to the person in the language of their task, in short plain sentences, without \
 formatting.";
 
+/// For a model that stops without having finished. Once is enough: after that, its run is
+/// shown to the person as it is.
+pub const REMINDER: &str = "\
+You stopped without using finish, so the person hasn't got your work yet. Go on if something \
+is left to do. If you need an answer from the person, use ask_person. Otherwise use finish.";
+
 /// The newest steps are the ones that help it to go on.
 const RETOLD: usize = 60;
 const RETOLD_CHARS: usize = 400;

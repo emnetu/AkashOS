@@ -48,6 +48,38 @@ impl Span {
     }
 }
 
+/// A place in a file as tools print it: lines and columns from 1, columns in characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    pub line: u32,
+    /// Without one, the whole line is meant.
+    pub column: Option<u32>,
+    /// How many characters are meant, from the column on.
+    pub length: u32,
+}
+
+impl Target {
+    /// The caret stands before what is meant, so that the start is what one sees.
+    pub fn span(&self, text: &Text) -> Span {
+        let line = (self.line.max(1) as usize).min(text.lines.len()) - 1;
+        let own = text.line(line);
+        let spot = |character: u32| Spot::new(line, unit(own, character as usize));
+        match self.column {
+            Some(column) => {
+                let from = column.saturating_sub(1);
+                Span {
+                    anchor: spot(from.saturating_add(self.length)),
+                    head: spot(from),
+                }
+            }
+            None => Span {
+                anchor: Spot::new(line, units(own)),
+                head: Spot::new(line, 0),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ending {
     /// Only the last line has none.
@@ -99,6 +131,19 @@ impl Moved {
             let last = (self.line + self.new).saturating_sub(1);
             Spot::new(spot.line.min(last.max(self.line)), spot.at)
         }
+    }
+}
+
+/// The lines that differ between two versions, as one piece from the first to the last.
+pub fn moved(old: &[Line], new: &[Line]) -> Moved {
+    let same = |(a, b): &(&Line, &Line)| a == b;
+    let head = old.iter().zip(new).take_while(same).count();
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev());
+    let tail = tail.take_while(same).count();
+    Moved {
+        line: head,
+        old: old.len() - head - tail,
+        new: new.len() - head - tail,
     }
 }
 
@@ -539,12 +584,26 @@ mod tests {
             head: Spot::new(0, 1),
         };
         let moved = text.replace(before.start(), before.end(), "X", How::Typed, before);
-        assert_eq!(moved, Moved { line: 0, old: 3, new: 1 });
+        assert_eq!(
+            moved,
+            Moved {
+                line: 0,
+                old: 3,
+                new: 1
+            }
+        );
         write(&mut text, 0, 2, "Y");
         assert_eq!(text.whole(), "oXYree");
         let (moved, span) = text.undo().unwrap();
         assert_eq!((text.whole().as_str(), span), ("one\ntwo\nthree", before));
-        assert_eq!(moved, Moved { line: 0, old: 1, new: 3 });
+        assert_eq!(
+            moved,
+            Moved {
+                line: 0,
+                old: 1,
+                new: 3
+            }
+        );
         for at in [5, 4, 3] {
             let (from, to) = (Spot::new(2, at - 1), Spot::new(2, at));
             text.replace(from, to, "", How::Erased, Span::caret(to));
@@ -576,7 +635,10 @@ mod tests {
         assert_eq!(moved.map(Spot::new(5, 1)), Spot::new(6, 1));
         assert_eq!(moved.map(Spot::new(0, 1)), Spot::new(0, 1));
         let (_, span) = text.undo().unwrap();
-        assert_eq!((text.whole().as_str(), span), ("a1\nB\nBB\nc\nd\ne\n", caret(5, 1)));
+        assert_eq!(
+            (text.whole().as_str(), span),
+            ("a1\nB\nBB\nc\nd\ne\n", caret(5, 1))
+        );
         text.undo().unwrap();
         assert_eq!(text.whole(), "a\nB\nBB\nc\nd\ne\n");
     }

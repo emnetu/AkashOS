@@ -71,8 +71,16 @@ fn long(word: &str) -> String {
 }
 
 fn undo_last(by: &By) {
-    let last = by.fs.newest_undoable().unwrap().unwrap();
-    let outcome = by.undo(last.seq).unwrap();
+    undo(by, by.fs.newest_undoable().unwrap().unwrap().seq);
+}
+
+/// For an undo that has only just happened.
+fn undo_that_undo(by: &By) {
+    undo(by, changes(by.fs)[0].seq);
+}
+
+fn undo(by: &By, seq: u64) {
+    let outcome = by.undo(seq).unwrap();
     assert!(matches!(outcome, Some(UndoOutcome::Done { .. })));
 }
 
@@ -102,6 +110,15 @@ fn all<K: Key + 'static, V: Value + 'static>(
     entries.collect()
 }
 
+/// The room in use, which has to be the sum of what the entries take.
+fn in_use(fs: &AkashFs) -> u64 {
+    let store = fs.store.read().unwrap();
+    let rows = store.table(ROWS).unwrap();
+    let sizes = rows.iter().unwrap().map(|row| row.unwrap().1.value().1);
+    assert_eq!(store.totals().unwrap().1, sizes.sum::<u64>());
+    store.totals().unwrap().1
+}
+
 fn everything(store: &Store) -> Vec<String> {
     [
         all(store, ITEMS),
@@ -124,7 +141,11 @@ fn a_change_and_its_entry_survive_a_power_cut_together() {
         appearance: Appearance::Dark,
         ..by.fs.settings().unwrap()
     };
-    let steps: [&dyn Fn(&By); 15] = [
+    let go_on = |by: &By, to: Setting| {
+        let seq = changes(by.fs)[0].seq;
+        by.set(to, Some(seq)).unwrap().map(|change| change.seq) == Some(seq)
+    };
+    let steps: [&dyn Fn(&By); 18] = [
         &|by| by.put(note("a", "First")).unwrap(),
         &|by| {
             let both = vec![note("a", "Second"), note("b", "First")];
@@ -132,7 +153,7 @@ fn a_change_and_its_entry_survive_a_power_cut_together() {
         },
         &|by| assert!(by.remove(&"a".into()).unwrap().is_some()),
         &undo_last,
-        &undo_last,
+        &undo_that_undo,
         &|by| by.put(note("sample", "Theirs")).unwrap(),
         &undo_last,
         &|by| by.pin(&pin("p", 0.0, &long("lamp"))).unwrap(),
@@ -142,6 +163,9 @@ fn a_change_and_its_entry_survive_a_power_cut_together() {
         &undo_last,
         &|by| by.save_settings(&theirs(by)).unwrap(),
         &undo_last,
+        &|by| assert!(by.set(Setting::TextSize(18), None).unwrap().is_some()),
+        &|by| assert!(go_on(by, Setting::TextSize(19))),
+        &|by| assert!(!go_on(by, Setting::TextSize(15))),
         // The last one makes all the others leave.
         &|by| {
             let save = |recording: &mut Recording| recording.put_item(&note("c", "First"));
@@ -217,7 +241,7 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
         (luck >> 33) as usize % below
     };
 
-    let (_, fs) = new();
+    let (kernel, fs) = new();
     let by = fs.by(Actor::Person);
     let ids = ["a", "b"];
     let texts = ["short".into(), long("lamp"), long("hinge")];
@@ -227,14 +251,26 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
     let (mut done, mut refused) = (0, 0);
     for _ in 0..600 {
         let number = past.len() as u64 + 1;
+        kernel.set_now_ms(number as i64);
         if random(3) == 0 && !past.is_empty() {
             let undone = past.len() - 1 - random(past.len().min(6));
             let (thing, before, after) = past[undone].clone();
             let outcome = by.undo(undone as u64 + 1).unwrap().unwrap();
             if now[thing] == after {
-                let UndoOutcome::Done { change, now: shows } = outcome else {
+                let UndoOutcome::Done {
+                    change,
+                    undone: past_one,
+                    now: shows,
+                } = outcome
+                else {
                     panic!("change {} can be undone", undone + 1);
                 };
+                assert_eq!(past_one.seq, undone as u64 + 1);
+                let since = Since::Undone {
+                    at_ms: number as i64,
+                    by: Some(number),
+                };
+                assert_eq!(past_one.since, Some(since));
                 assert_eq!(
                     (change.seq, change.undoes),
                     (number, Some(undone as u64 + 1))
@@ -271,8 +307,27 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
     assert!(done > 50 && refused > 50, "{done} done, {refused} refused");
 
     for change in changes(&fs) {
-        let (thing, _, after) = &past[change.seq as usize - 1];
+        let (thing, before, after) = &past[change.seq as usize - 1];
         assert_eq!(change.can_undo, now[*thing] == *after, "{change:?}");
+        assert_eq!(change.removed, after.pin.is_none(), "{change:?}");
+        // If it can't be undone, it says what led away from it, for the last time.
+        let newer: Vec<_> = (past.iter().zip(1..).skip(change.seq as usize))
+            .filter(|((t, ..), _)| t == thing)
+            .collect();
+        let back = newer.iter().rposition(|((.., then), _)| then == after);
+        let led_away = newer.get(back.map_or(0, |back| back + 1));
+        let since = led_away.map(|&((.., then), at_ms)| {
+            if then == before {
+                let by = (now[*thing] == *then).then_some(at_ms as u64);
+                Since::Undone { at_ms, by }
+            } else {
+                Since::Changed {
+                    at_ms: Some(at_ms),
+                    removed: then.pin.is_none(),
+                }
+            }
+        });
+        assert_eq!(change.since, since, "{change:?}");
         // The bin shows what is gone once, by the change that did it last.
         let is_last = past[change.seq as usize..].iter().all(|(t, ..)| t != thing);
         let is_in_bin = is_last && after.pin.is_none();
@@ -290,18 +345,12 @@ fn the_oldest_changes_leave_when_there_is_no_more_room() {
         let save = |recording: &mut Recording| recording.put_item(&note("a", text));
         record(&fs.store, &Actor::Person, at_ms, ROOM, save).unwrap();
     };
-    let in_use = || {
-        let store = fs.store.read().unwrap();
-        let rows = store.table(ROWS).unwrap();
-        let sizes = rows.iter().unwrap().map(|row| row.unwrap().1.value().1);
-        assert_eq!(store.totals().unwrap().1, sizes.sum::<u64>());
-        store.totals().unwrap().1
-    };
+
     let texts = ["lamp", "hinge", "paper"].map(long);
     for n in 1..=20 {
         save(n, &texts[n as usize % 3]);
     }
-    assert!((ROOM / 2..=ROOM).contains(&in_use()));
+    assert!((ROOM / 2..=ROOM).contains(&in_use(&fs)));
     let left = numbers(&fs);
     let oldest = *left.last().unwrap();
     assert!(oldest > 10);
@@ -318,12 +367,41 @@ fn the_oldest_changes_leave_when_there_is_no_more_room() {
     save(30, &"paper".repeat(5_000));
     save(31, "Short");
     assert_eq!(numbers(&fs), [23]);
-    assert!(in_use() > ROOM);
+    assert!(in_use(&fs) > ROOM);
     undo_last(&fs.by(Actor::Person));
 
     // After 30 days nothing would be left of them anyway.
     kernel.set_now_ms(30 + 30 * DAY);
     assert_eq!(fs.history(&query).unwrap().complete_after_ms, None);
+}
+
+#[test]
+fn a_change_that_goes_on_takes_the_room_of_one() {
+    let (_, fs) = new();
+    let by = fs.by(Actor::Person);
+    let theme = |name: &str| Setting::Theme(name.into());
+    by.put(note("a", "First")).unwrap();
+    let before = (in_use(&fs), all(&fs.store, STATES));
+    let tried = by.set(theme(&long("moss")), None).unwrap().unwrap();
+    let once = in_use(&fs);
+    assert!(once > before.0);
+    for name in ["fern", "lake"] {
+        by.set(theme(&long(name)), Some(tried.seq)).unwrap();
+        assert_eq!(in_use(&fs), once);
+        assert_eq!(numbers(&fs), [2, 1]);
+    }
+    let start = theme(&Settings::default().theme);
+    assert_eq!(by.set(start, Some(tried.seq)).unwrap(), None);
+    assert_eq!((in_use(&fs), all(&fs.store, STATES)), before);
+    assert_eq!(fs.settings().unwrap(), Settings::default());
+
+    // The oldest changes leave for it as for any other.
+    let set = |recording: &mut Recording| recording.set(theme(&long("moss")), None);
+    assert_eq!(record(&fs.store, &by.actor, 0, once, set).unwrap(), Some(3));
+    let set = |recording: &mut Recording| recording.set(theme(&long("fern")), Some(3));
+    assert_eq!(record(&fs.store, &by.actor, 0, 0, set).unwrap(), Some(3));
+    assert_eq!(numbers(&fs), [3]);
+    in_use(&fs);
 }
 
 #[test]

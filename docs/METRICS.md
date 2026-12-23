@@ -2,8 +2,9 @@
 
 Run from the checkout root in PowerShell with Node 26. No browser download.
 `score`, `learn`, `daily` and `lookup` use only the service; they need no compiled surface.
-`npm test --prefix e2e` runs the isolated tests in `e2e\test`. The separate
-`e2e\world` browser suite needs its own live service and store.
+`npm test --prefix e2e` runs the isolated tests in `e2e\test`. The day runner's
+browser checks (`node --test e2e\world\day.test.mjs`) need Chrome. The rest of
+`e2e\world` needs its own live service and store.
 
 ```powershell
 $env:CARGO_TARGET_DIR = 'D:\akash-build\target-quality'
@@ -76,7 +77,8 @@ Live projects cannot use an external `AKASH_SURFACE` directory.
 node e2e\run.mjs day 'D:\akash-build\target-main\release\akashd.exe'
 ```
 
-One process and one Chrome window, on `#next`, not `#next/fixture`. The runner
+One Chrome window on `#next`, not `#next/fixture`, with a service restart at
+the last step. The runner
 copies the executable, shallow-clones local `main` without hard links, removes
 the remote and calls the clean branch `day`. Only the copy is granted. The
 clone, executable, keys and store are removed after the run. Keep `day.html`,
@@ -84,34 +86,67 @@ the PNGs and `report.json` together. The revision identifies the project copy;
 the SHA-256 identifies the executable, not a claim about its source revision.
 
 Steps 1–4 check the place against repository status, compare file and word
-searches with Git (including every page and any partial-scan warning), then
-edit a real line. The runner plays the other writer while a second edit is
+searches with Git, then edit a real line. Keep the `file ` and `find `
+prefixes supplied by the named controls. Wait for the expected line count
+and any partial-scan warning before reading the matches on every page.
+The runner plays the other writer while a second edit is
 unsaved. The window must warn without dropping the draft, the competing
 version must survive on disk, and the comparison must show the original
 and replacement lines. Without an editor, a separate service check requires
 a stale save to return both versions and HTTP 409.
 
+On Windows, step 5 checks **the explanation**, not a working shell. The
+window has to say why the terminal is unavailable. The unbridged project
+must refuse a terminal with the specific HTTP 503 message and leave no
+session. No command is sent. System checks typing, a full-screen program
+and reattachment on reload in Docker; this day does not claim those results.
+
+Step 6 adds `day-preview.html` to the disposable copy. A loopback server on
+an ephemeral port serves just that file, with a one-second refresh and no
+cache. Use **Local address or port** and **Open page**, or ask `open page`
+with the port. The real page and the named editor must be in sight side by side
+both before and after editing and saving the heading. The project service
+must read back the new source. A link, a screenshot or a saved file alone
+does not count.
+
 Step 7 starts **practice only**, not a provider. The reply must be read and
-used. Review must flag the extra, unrequested note. Both files must be absent
-before apply, match the reviewed text on disk afterwards, and disappear on
-undo. Merely reaching review is not a pass, even for the service. A picture
+used. Open the review from its receipt, the visible flag or the project,
+never from a control outside the camera. The warning must lead to the
+unrequested note's lines. Press Enter on
+**Put it all into AkashOS-day**. Both files must be absent before apply,
+match the reviewed text on disk afterwards, and disappear on undo. A summary
+listing the files is not a review or a pass, even for the service. A picture
 of a missing interaction is taken before a service-only check can change
 the screen.
+
+Step 8 takes place **during** step 7, while the practice agent works. Leave
+an unsaved edit midway through a scrolled line, open the real question flag,
+then press **Back to your line**. Check focus, the whole draft, selection and
+both scroll offsets without touching the editor again. The saved file must
+not change, the same question must remain open and neither addition may have
+reached the project. Step 7's elapsed time includes this interruption.
 
 Step 9 asks for dark appearance, takes it back, then deletes and recovers
 a sample note. History must link each undo to the right change. The note
 must really be gone, appear in the bin, and come back intact. The service
 probe changes appearance directly; it does **not** prove the request was
 understood. Step 10 asks why the computer is slow and looks for the actual
-explanation from a dated reading, including when no cause is known.
+explanation from a dated reading, including when no cause is known. Neither
+an editor showing the test code nor a search hit is a system explanation.
+
+Step 11 leaves the document, restarts the same binary on the same store
+and re-enters with new tickets. Check the new listener PID, a fresh grant
+for the same place, its spot and viewpoint, the saved file, settings,
+history, note and practice runs with their questions. The window must
+return to the project and show its current standing without picking the
+project again. This does not assert that unsaved text survived a restart.
 
 Only visible results reached by clicks and keys **and** confirmed by the
 service count as **works**. A successful probe without a working window is
 **service only**. A missing feature is **not built yet**; a broken response,
 interaction or unadvertised shortcut as the only way forward **fails**.
 Neither the sample studio nor the workspace lab counts as a project.
-Steps 5, 6, 8 and 11 are not exercised yet; the terminal needs Linux. A dash means
-not run, not a zero-time success.
+A dash means not run, not a zero-time success.
 
 Times include the check and pictures; step 1 includes service and browser
 startup. Service times measure just the probes. Exit 0 requires every step to

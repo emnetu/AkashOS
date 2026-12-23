@@ -20,14 +20,16 @@ use std::{
     sync::{Arc, Mutex, PoisonError, RwLock, TryLockError},
 };
 
-use akash_kernel::{KernelError, Project, ProjectReader, RecoveryFolder, SharedKernel};
+use akash_kernel::{
+    KernelError, Project, ProjectReader, ProjectRecovery, RecoveryFolder, SharedKernel,
+};
 use akash_proto::{
     Checkpoint, CheckpointId, Covers, Interrupted, RestorePreview, RestoreScope, Restored,
 };
 use plan::Plan;
 use restore::Sides;
 use store::{Going, Row, Store};
-use tree::{Node, Walk, Whole};
+use tree::{DEEPEST, Node, Walk, Whole};
 
 /// A larger file isn't kept.
 const MOST_FILE_BYTES: usize = 100 << 20;
@@ -196,7 +198,9 @@ impl Checkpoints {
     ) -> Result<Restored> {
         let (to, seen) = (number(project, to)?, number(project, seen)?);
         let history = history(scope)?;
+        let recovery = self.recovery(project)?;
         self.on_whole(project, |store, folder| {
+            let _going_back = store.go_back();
             let (undo, now) = self.save_in(store, folder, BEFORE_RESTORE)?;
             let view = store.view()?;
             let root = |number| Ok::<_, Error>(whole(view.row(number)?)?.root);
@@ -222,6 +226,12 @@ impl Checkpoints {
                 view: &view,
                 history,
             };
+            // Those that couldn't be cleared.
+            let old_drafts = view.drafts()?;
+            let mut drafts = old_drafts.clone();
+            if !drafts.iter().any(|it| it == recovery.drafts()) {
+                drafts.push(recovery.drafts().into());
+            }
             let done = if roots.now == roots.then {
                 Restored {
                     undo: id(project, undo),
@@ -230,15 +240,45 @@ impl Checkpoints {
                     skipped_count: 0,
                 }
             } else {
-                store.write(|change| change.going(Some(&going)))?;
+                store.write(|change| {
+                    change.drafts(&drafts)?;
+                    change.going(Some(&going))
+                })?;
                 restore::restore(&plan, folder, id(project, undo), &roots)?
             };
+
             // Without the history, what was half done to it still is.
             let left =
                 before.filter(|before| before.history && !history && roots.now != roots.then);
-            store.write(|change| change.going(left.as_ref()))?;
+            // A draft whose removal failed counts as skipped.
+            let drafts = match done.skipped_count {
+                0 => old_drafts,
+                _ => drafts,
+            };
+            store.write(|change| {
+                change.drafts(&drafts)?;
+                change.going(left.as_ref())
+            })?;
             Ok(done)
         })
+    }
+
+    /// Leaves the project as an interrupted [`Self::restore`] left it, so [`Self::list`]
+    /// stops saying so.
+    pub fn dismiss(&self, project: &dyn Project) -> Result<()> {
+        let recovery = self.recovery(project);
+        let dismissed = self.on(project.identity(), false, |store| {
+            // One that is still on its way needs its marker.
+            let _saving = store.saving.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Ok(recovery) = &recovery {
+                clear(store, recovery)?;
+            }
+            store.write(|change| change.going(None))
+        });
+        match dismissed {
+            Err(Error::Gone) => Ok(()),
+            dismissed => dismissed,
+        }
     }
 
     /// Runs `work` while nobody else saves this project or brings it back.
@@ -247,13 +287,18 @@ impl Checkpoints {
         project: &dyn Project,
         work: impl FnOnce(&Store, &RecoveryFolder) -> Result<T>,
     ) -> Result<T> {
-        let recovery = self.kernel.recovery(project.identity());
-        let recovery = recovery.ok_or(Error::Unsupported)?;
+        let recovery = self.recovery(project)?;
         let folder = recovery.root().map_err(|_| Error::NoFolder)?;
         self.on(project.identity(), true, |store| {
             let _saving = store.saving.lock().unwrap_or_else(PoisonError::into_inner);
+            clear(store, &recovery)?;
             work(store, &folder)
         })
+    }
+
+    fn recovery(&self, project: &dyn Project) -> Result<ProjectRecovery> {
+        let recovery = self.kernel.recovery(project.identity());
+        recovery.ok_or(Error::Unsupported)
     }
 
     /// The caller holds [`Store::saving`].
@@ -286,8 +331,10 @@ impl Checkpoints {
     /// All checkpoints of a project, the newest first.
     pub fn list(&self, project: &dyn Project) -> Result<Vec<Checkpoint>> {
         let listed = self.on(project.identity(), false, |store| {
+            // Read before the marker, which nobody writes until all is saved.
+            let on_its_way = store.is_going_back();
             let view = store.view()?;
-            Ok((view.rows()?, view.going()?))
+            Ok((view.rows()?, view.going()?.filter(|_| !on_its_way)))
         });
         let (rows, going) = match listed {
             Err(Error::Gone) => return Ok(Vec::new()),
@@ -404,6 +451,16 @@ impl Checkpoints {
         }
         done
     }
+}
+
+/// Removes what an interrupted [`Checkpoints::restore`] left half done. What can't be removed
+/// now is tried again the next time.
+fn clear(store: &Store, recovery: &ProjectRecovery) -> Result<()> {
+    let drafts = store.view()?.drafts()?;
+    if !drafts.is_empty() && recovery.clear(&drafts, DEEPEST).is_ok() {
+        store.write(|change| change.drafts(&[]))?;
+    }
+    Ok(())
 }
 
 /// `None` when there is no such file. Anything else that isn't one is an error, because

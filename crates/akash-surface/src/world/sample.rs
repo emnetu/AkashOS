@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use super::{
     areas,
-    state::{New, NewPlace, Thing, World},
+    state::{self, New, NewPlace, Thing, World},
 };
 
 const SAMPLE: &str = "/lab/next.json";
@@ -23,6 +23,8 @@ const SAMPLE: &str = "/lab/next.json";
 struct Sample {
     now_ms: i64,
     texts: HashMap<String, String>,
+    /// The ones that a smaller sample has, the first of them first.
+    few: Vec<PlaceId>,
     places: Vec<Place>,
 }
 
@@ -58,16 +60,27 @@ pub struct Body {
     text: Arc<str>,
 }
 
+/// `#next/fixture/5` shows five of them.
+fn how_many() -> Option<usize> {
+    let hash = window().location().hash().ok()?;
+    hash.strip_prefix("#next/fixture/")?.parse().ok()
+}
+
 /// The moment the sample plays at, and its places.
 pub async fn read() -> Result<(i64, Vec<NewPlace>), String> {
     let response = Request::get(SAMPLE)
         .send()
         .await
         .map_err(|error| format!("The sample couldn't be read: {error}"))?;
-    let sample: Sample = response
+    let mut sample: Sample = response
         .json()
         .await
         .map_err(|error| format!("The sample couldn't be read: {error}"))?;
+    if let Some(count) = how_many() {
+        sample.few.truncate(count);
+        let few = sample.few;
+        sample.places.retain(|place| few.contains(&place.id));
+    }
     let texts: HashMap<String, Arc<str>> = sample
         .texts
         .into_iter()
@@ -95,6 +108,23 @@ pub async fn read() -> Result<(i64, Vec<NewPlace>), String> {
         })
         .collect();
     Ok((sample.now_ms, places))
+}
+
+/// What stands in a project, from far away. A press leads there.
+pub fn brief(world: World, place: state::Place, room: Signal<usize>) -> AnyView {
+    let row = move |(id, title, line): (String, String, String)| {
+        view! {
+            <div class="line">
+                <button class="link" on:click=move |_| world.go_to(place, &id)>{title}</button>
+                <span>{line}</span>
+            </div>
+        }
+    };
+    let rows = move || {
+        let contents = place.contents().into_iter();
+        contents.take(room.get()).map(row).collect_view()
+    };
+    view! { <section class="w-brief"><h3>"Open here"</h3>{rows}</section> }.into_any()
 }
 
 impl Body {

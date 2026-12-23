@@ -1,8 +1,8 @@
-use std::{collections::BTreeMap, fs, time::Duration};
+use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 use akash_proto::{
-    Deed, Need, NeedFrom, ProjectId, Run, RunAgent, RunDetail, RunState, RunStepKind, Standing,
-    StreamEvent, World,
+    BlockStanding, Deed, FileOutcome, Need, NeedFrom, ProjectId, Run, RunAgent, RunDetail,
+    RunResult, RunReview, RunState, RunStepKind, Standing, StreamEvent, World,
 };
 use axum::body::BodyDataStream;
 use futures_util::StreamExt;
@@ -83,11 +83,68 @@ async fn standing(app: &Router, project: &ProjectId) -> Standing {
     here.unwrap().standing
 }
 
+/// Accepts a result over a file that has changed since, and takes it back.
+async fn accept_and_undo(app: &Router, folder: &Path, run: &Run) {
+    let parking = folder.join("parking.txt");
+    let mine = "Behind the house\nOne hour\nFree on Sundays\nMind the dog\n";
+    fs::write(&parking, mine).unwrap();
+    let run = json!({"run_id": run.run_id});
+    let review = post(app, "/api/run/review", run.clone()).await;
+    let review: RunReview = review.json();
+    assert_eq!(review.why_not, None);
+    let handed = review.handed.unwrap();
+    assert_eq!(handed.sentences[0].blocks, [1]);
+    assert_eq!(handed.unsaid, [0]);
+    let [notes, hours] = review.blocks.as_slice() else {
+        panic!("{} places", review.blocks.len())
+    };
+    assert!(matches!(notes.standing, BlockStanding::Fits));
+    let BlockStanding::ChangedMeanwhile { yours, .. } = &hours.standing else {
+        panic!("both changed the same line")
+    };
+    assert!(yours.iter().any(|line| line.text == "One hour"));
+
+    let both = json!({"run_id": run["run_id"], "path": "parking.txt"});
+    let both: Value = post(app, "/api/run/file", both).await.json();
+    assert_eq!(both["now"]["text"], mine);
+    let mut accept = run.clone();
+    accept["revision"] = json!(review.revision);
+    accept["blocks"] = json!([0, 1]);
+    let refused = post(app, "/api/run/apply", accept.clone()).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(fs::read_to_string(&parking).unwrap(), mine);
+    assert!(!folder.join("notes").exists());
+
+    accept["replace"] = json!([1]);
+    let applied: RunResult = post(app, "/api/run/apply", accept).await.json();
+    assert_eq!(applied.run.state, RunState::Applied);
+    assert!(applied.run.can_undo);
+    assert!(
+        applied
+            .files
+            .iter()
+            .all(|file| file.result == FileOutcome::Applied)
+    );
+    assert_eq!(
+        fs::read_to_string(&parking).unwrap(),
+        "Behind the house\nThree hours\nFree on Sundays\nMind the dog\n"
+    );
+    assert!(folder.join("notes").join("parking.txt").exists());
+
+    let undone: RunResult = post(app, "/api/run/undo", run).await.json();
+    assert_eq!(undone.run.state, RunState::Ready);
+    assert_eq!(fs::read_to_string(&parking).unwrap(), mine);
+    assert!(!folder.join("notes").exists());
+}
+
 #[tokio::test]
 async fn three_agents_work_on_one_project_and_the_window_follows_them_all() {
     let (tmp, kernel) = projects();
-    let hours = tmp.path().join("river").join("hours.txt");
+    let river = tmp.path().join("river");
+    let hours = river.join("hours.txt");
     fs::write(&hours, "Weekdays 9 to 17\nSaturday closed\n").unwrap();
+    let parking = "Behind the house\nTwo hours\nFree on Sundays\n";
+    fs::write(river.join("parking.txt"), parking).unwrap();
     let app = granted(kernel, tmp.path()).await;
     let project = boot(&app).await.live.projects[0].project_id.clone();
     let mut window = Window::open(&app).await;
@@ -113,8 +170,13 @@ async fn three_agents_work_on_one_project_and_the_window_follows_them_all() {
     let sentence = "This sentence never ends. ".repeat(200);
     let writes = json!([
         {"do": "use", "tool": "write_file",
-            "input": {"path": "notes/parking.txt", "text": "Behind the house\n"}},
-        {"do": "use", "tool": "finish", "input": {"report": "Parking has a page."}}
+            "input": {"path": "notes/parking.txt", "text": "Ask the neighbours\n"}},
+        {"do": "use", "tool": "edit_file",
+            "input": {"path": "parking.txt", "old": "Two hours", "new": "Three hours"}},
+        {"do": "use", "tool": "finish", "input": {
+            "report": "Parking is longer now.",
+            "sentences": [{"says": "You can park for three hours.", "files": ["parking.txt"]}]
+        }}
     ]);
     let asks = practise(&app, &project, "Open on Saturdays", asks).await;
     let talks = json!([{"do": "say", "text": sentence}]);
@@ -151,7 +213,7 @@ async fn three_agents_work_on_one_project_and_the_window_follows_them_all() {
         .await;
     assert_eq!(
         (done.changed, detail(&app, &done).await.changed.len()),
-        (1, 1)
+        (2, 2)
     );
 
     let here = standing(&app, &project).await;
@@ -192,7 +254,10 @@ async fn three_agents_work_on_one_project_and_the_window_follows_them_all() {
         fs::read_to_string(&hours).unwrap(),
         "Weekdays 9 to 17\nSaturday closed\n"
     );
-    assert!(!tmp.path().join("river").join("notes").exists());
+    assert!(!river.join("notes").exists());
+    accept_and_undo(&app, &river, &writes).await;
+    let undone = |run: &Run| run.because.starts_with("You undid it");
+    window.until(&writes, undone).await;
 
     let reloaded = Window::open(&app).await;
     assert_eq!(reloaded.runs, window.runs);
@@ -247,9 +312,16 @@ async fn only_the_window_itself_can_direct_an_agent() {
         .headers_mut()
         .insert("sec-fetch-dest", "iframe".parse().unwrap());
     assert_eq!(send(&app, framed).await.status, StatusCode::FORBIDDEN);
-    let mut model = body;
-    model["with"] = json!({"agent": "model", "provider": "claude"});
-    let answer = post(&app, "/api/run/start", model).await;
-    assert_eq!(answer.status, StatusCode::CONFLICT);
+    for (provider, why) in [
+        ("copilot", "Nobody is signed in to Copilot. Sign in first."),
+        ("claude", "Claude can't work on a project yet."),
+    ] {
+        let mut model = body.clone();
+        model["with"] = json!({"agent": "model", "provider": provider});
+        let answer = post(&app, "/api/run/start", model).await;
+        assert_eq!(answer.status, StatusCode::CONFLICT);
+        let told = String::from_utf8_lossy(&answer.body);
+        assert!(told.contains(why), "{told}");
+    }
     assert!(Window::open(&app).await.runs.is_empty());
 }
