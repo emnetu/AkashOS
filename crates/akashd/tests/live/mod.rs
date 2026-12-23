@@ -301,6 +301,54 @@ async fn saves_keep_terminators_and_undo_only_the_revision_the_person_saw() {
 }
 
 #[tokio::test]
+async fn a_failed_checkpoint_blocks_the_save_and_undo_survives_a_new_grant() {
+    let (tmp, kernel) = projects();
+    let path = tmp.path().join("river").join("file");
+    fs::write(&path, "before").unwrap();
+    let app = granted(kernel.clone(), tmp.path()).await;
+    let first = &boot(&app).await.live.projects[0];
+    let file = json!({"project_id":first.project_id, "path":"file"});
+    let read = post(&app, "/api/live/read", file).await.json::<Value>();
+    let save = json!({"project_id":first.project_id, "path":"file", "revision":read["revision"], "text":"after"});
+    let busy = kernel
+        .volume(&format!("checkpoints-{}", first.place.0))
+        .unwrap();
+    let refused = post(&app, "/api/live/save", save.clone()).await;
+    assert_eq!(refused.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(fs::read(&path).unwrap(), b"before");
+    drop(busy);
+    let (a, b) = tokio::join!(
+        post(&app, "/api/live/save", save.clone()),
+        post(&app, "/api/live/save", save),
+    );
+    let (winner, stale) = if a.status == StatusCode::OK {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(winner.status, StatusCode::OK);
+    assert_eq!(stale.status, StatusCode::CONFLICT);
+    let saved = winner.json::<Value>();
+    assert_eq!(saved["text"], "after");
+    drop(app);
+
+    let restarted = granted(kernel, tmp.path()).await;
+    let new = &boot(&restarted).await.live.projects[0];
+    assert_ne!(new.project_id, first.project_id);
+    let mut file = json!({"project_id":new.project_id, "path":"file"});
+    let now = post(&restarted, "/api/live/read", file.clone())
+        .await
+        .json::<Value>();
+    assert_ne!(now["revision"], saved["revision"]);
+    file["revision"] = now["revision"].clone();
+    let undone = post(&restarted, "/api/live/undo", file)
+        .await
+        .json::<Value>();
+    assert_eq!(undone["text"], "before");
+    assert_eq!(fs::read(path).unwrap(), b"before");
+}
+
+#[tokio::test]
 async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
     let (tmp, kernel) = projects();
     let root = tmp.path().join("river");
@@ -688,6 +736,37 @@ async fn a_place_stays_where_it_was_put() {
     assert_eq!(answer.status, StatusCode::NO_CONTENT);
     assert_eq!(world(&app).await.places.len(), 1);
     assert!(root.join("lake").is_dir());
+}
+
+#[tokio::test]
+async fn two_places_with_the_same_name_say_where_they_lie() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    for folder in ["home/app", "work/app", "work/river"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let told = async |folders: &[&str]| {
+        let mut kernel =
+            LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0").unwrap();
+        for name in folders {
+            kernel = kernel.with_project(root.join(name)).unwrap();
+        }
+        let app = granted(Arc::new(kernel), root).await;
+        let world: World = call(&app, Method::GET, "/api/world", "").await.json();
+        let told = world.places.into_iter().map(|p| (p.name, p.hint));
+        told.collect::<Vec<_>>()
+    };
+    let place = |name: &str, hint: Option<&str>| (name.to_owned(), hint.map(str::to_owned));
+
+    let alone = [place("app", None), place("river", None)];
+    assert_eq!(told(&["work/app", "work/river"]).await, alone);
+    // The one whose folder isn't open any more counts too.
+    let both = [
+        place("app", Some("home")),
+        place("app", Some("work")),
+        place("river", None),
+    ];
+    assert_eq!(told(&["home/app", "work/river"]).await, both);
 }
 
 #[tokio::test(start_paused = true)]
