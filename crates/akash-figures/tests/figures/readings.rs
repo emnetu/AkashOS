@@ -323,6 +323,10 @@ fn everything_on_record_goes_back_to_the_first_recording() {
     }
     // Since 20:20 yesterday, which is less than a day ago.
     all(&every(HOUR, 20));
+    // The number for 23:20 yesterday came in at five past midnight.
+    let mut late = every(2 * HOUR, 9);
+    late.points[0].at_ms += 45 * 60_000;
+    all(&late);
     all(&monthly());
 
     let mut gaps = every(DAY, 90);
