@@ -14,6 +14,7 @@ akash-agent.workspace = true
 akash-cards.workspace = true
 akash-fs.workspace = true
 akash-kernel.workspace = true
+akash-live.workspace = true
 akash-proto.workspace = true
 anyhow.workspace = true
 axum.workspace = true

@@ -8,11 +8,15 @@
 mod linux;
 mod memory;
 mod project;
+#[cfg(target_os = "linux")]
+mod pty;
 mod window;
 
 pub use linux::{LinuxKernel, PrivateScratch};
 pub use memory::MemoryKernel;
-pub use project::{Entry, Project};
+pub use project::{Entry, Project, Terminal, check_project_path};
+#[cfg(all(target_os = "linux", feature = "pty-worker"))]
+pub use pty::{SERVICE_UID, WORKER_UID, open_pty};
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 
@@ -26,7 +30,7 @@ pub enum KernelError {
     ScratchUnavailable,
     #[error("AKASH_SCRATCH must be a private, user-owned directory on tmpfs")]
     UnsafeScratch,
-    #[error("AKASH_PROJECT needs a dedicated local directory and a loopback listener")]
+    #[error("Each project needs a dedicated local directory separate from private state")]
     UnsafeProject,
     #[error("invalid volume name: {0}")]
     VolumeName(String),
@@ -102,8 +106,8 @@ pub trait Kernel: Send + Sync + 'static {
     }
     /// Only the person starting AkashOS can grant a project. Never a path
     /// supplied by the surface, an item or an agent.
-    fn project(&self) -> Option<Arc<dyn Project>> {
-        None
+    fn projects(&self) -> &[Arc<dyn Project>] {
+        &[]
     }
     /// One file of a surface that is being worked on, as it is right now. A finished
     /// AkashOS has its surface built in and needs no files.

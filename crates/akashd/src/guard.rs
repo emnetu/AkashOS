@@ -59,6 +59,14 @@ pub fn reopen() -> Fault {
     )
 }
 
+fn forbidden() -> Response {
+    Fault::new(
+        StatusCode::FORBIDDEN,
+        "AkashOS only answers its own window on this computer.",
+    )
+    .into_response()
+}
+
 pub async fn guard(
     State(window): State<Arc<Window>>,
     mut request: Request,
@@ -71,16 +79,14 @@ pub async fn guard(
         && !(path == HEALTH && matches!(method, Method::GET | Method::HEAD))
         && !(path == ENTER && method == Method::POST);
     let mut response = if !is_ours(&method, path, request.headers()) {
-        Fault::new(
-            StatusCode::FORBIDDEN,
-            "AkashOS only answers its own window on this computer.",
-        )
-        .into_response()
+        forbidden()
     } else if protected
         && !single(request.headers(), &HeaderName::from_static(WINDOW_HEADER))
             .is_some_and(|proof| window.admits(proof))
     {
         reopen().into_response()
+    } else if path.starts_with("/api/live/") && !direct_post(&method, request.headers()) {
+        forbidden()
     } else {
         request.headers_mut().remove(WINDOW_HEADER);
         explained(next.run(request).await)
@@ -99,6 +105,17 @@ pub async fn guard(
         .entry(header::CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
     response
+}
+
+// Live actions must come directly from the authenticated page, never a
+// navigation, development proxy, or client which omitted its origin.
+fn direct_post(method: &Method, headers: &HeaderMap) -> bool {
+    method == Method::POST
+        && headers.contains_key(header::ORIGIN)
+        && !headers.contains_key(FORWARDED_HOST)
+        && (!headers.contains_key(FETCH_SITE)
+            || single(headers, &FETCH_SITE) == Some("same-origin"))
+        && (!headers.contains_key(FETCH_DEST) || single(headers, &FETCH_DEST) == Some("empty"))
 }
 
 fn is_ours(method: &Method, path: &str, headers: &HeaderMap) -> bool {
