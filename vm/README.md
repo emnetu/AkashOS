@@ -1,8 +1,10 @@
 # AkashOS in QEMU
 
 The VM takes the x86-64 **product image** as input. It copies `/akashd` (including
-the WebAssembly surface) and its CA bundle, never the source tree. There is no
-second build of either Rust program and no Docker daemon inside the VM.
+the WebAssembly surface), the CA bundle and the complete GitHub Copilot CLI,
+never the source tree. The root Dockerfile alone selects and verifies the CLI
+release. There is no second build of either Rust program and no Docker daemon
+inside the VM.
 
 ## Make a bundle
 
@@ -23,6 +25,8 @@ Cog 0.18.5 from the same snapshot, pinned by SHA-256, for its Wayland mouse
 click fix. The other packages come from trixie. No privileged container, loop
 device or disk mount is needed. `SHA256SUMS` covers the kernel, initramfs,
 read-only SquashFS system and empty 2 GiB ext4 disk in a sparse qcow2 file.
+Allow about **565 MiB** for the bundle before first boot (542 MiB for the
+compressed system in a local x86-64 build). The writable disk grows with use.
 
 ## Start and stop
 
@@ -64,9 +68,14 @@ read-only system, mounts a separate writable disk at `/state` and starts
 `akashd` as UID 65532. Its data and keys live on that disk; the browser's home
 is temporary. For provider sign-in, `AKASH_SCRATCH` points to `/run/akash`,
 a private 64 MiB tmpfs owned by the service (0700, nosuid, nodev, noexec).
-It never goes on the state disk. The service listens only on **guest**
-loopback, port 7804. The guest has outbound user-mode networking and no port
-forwarded to the host.
+`COPILOT_CLI_DIST_DIR` points to the already unpacked `/usr/lib/copilot` on
+the read-only system, so the CLI need not unpack itself into that small home.
+The packer checks the executable and its headless native modules against the
+guest's libraries. Only the sealed sign-in profile persists between boots,
+not the temporary CLI home.
+
+The service listens only on **guest** loopback, port 7804. The guest has
+outbound user-mode networking and no port forwarded to the host.
 
 After `/api/health` answers, Cage gives the whole display to Cog (WPE WebKit)
 under a separate unprivileged account. No display manager, login, desktop or
