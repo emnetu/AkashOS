@@ -332,6 +332,10 @@
   margin-bottom: calc(-1 * var(--below));
 }
 
+.w-few:has(+ .w-lower) {
+  margin-bottom: 0;
+}
+
 .w-few .w-card {
   display: grid;
   grid-template-rows: subgrid;
