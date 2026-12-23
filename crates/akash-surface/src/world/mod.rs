@@ -6,7 +6,8 @@
 //! | `state.rs` | [`World`](state::World): what is where, and what the areas may call |
 //! | `camera.rs`, `layout.rs`, `look.rs` | the view, where things stand, what is drawn for a view |
 //! | `input.rs`, `focus.rs` | hands and keys, and coming back |
-//! | `place.rs`, `thing.rs` | a project and a thing, from far and from near |
+//! | `far/` | everything at once: one sheet with every project on it |
+//! | `place.rs`, `thing.rs` | a project and a thing, from near |
 //! | `ask/`, `answers.rs` | the asking field, and what comes of it |
 //! | `deeds.rs`, `flag.rs` | doing something with a way back, and what needs the person |
 //! | `help.rs` | the page about keys |
@@ -21,6 +22,7 @@ mod areas;
 mod ask;
 mod camera;
 mod deeds;
+mod far;
 mod flag;
 mod focus;
 mod help;

@@ -161,6 +161,16 @@ impl Trail {
         step.flatten().is_some_and(|step| step.take_back(world))
     }
 
+    /// The same, but only if it leads back into this place and was the last thing to happen.
+    pub fn back_into(&self, world: World, why: Why, place: Key) -> bool {
+        let leads_there = self.steps.with_value(|steps| {
+            steps
+                .last()
+                .is_some_and(|step| step.why == why && step.moment.at.place == Some(place))
+        });
+        leads_there && self.back_to(world, why)
+    }
+
     pub fn is(&self, why: Why) -> bool {
         self.steps
             .with_value(|steps| steps.last().is_some_and(|step| step.why == why))
