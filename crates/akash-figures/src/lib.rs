@@ -64,9 +64,104 @@
 //! # Some(())
 //! # }
 //! ```
+//!
+//! # Chart: `bars`
+//!
+//! ```
+//! # use akash_figures::*;
+//! # fn example(metric: &akash_proto::Metric, window: Window, frame: Frame, pointer_x: f64) -> Option<()> {
+//! let bars = Bars::of(metric, window, frame, 3.0)?; // 3 pixels between two bars
+//! let each = Written::length(bars.each_ms); // "1 day", or "7 days" in a narrow card
+//! for bar in &bars.bars {
+//!     let shape = bar.path(2.0); // a path with corners of 2 pixels
+//!     let pale = bar.unfinished || bar.partial; // a day that is not over, or half a week
+//! }
+//! let highlighted = bars.best.map(|i| &bars.bars[i]);
+//! let chosen = &bars.bars[bars.nearest(pointer_x)]; // chosen.text, from_ms and to_ms
+//! # Some(())
+//! # }
+//! ```
+//!
+//! # Chart: `compare`
+//!
+//! ```
+//! # use akash_figures::*;
+//! # fn example(metrics: &[&akash_proto::Metric], window: Window, pointer_x: f64) -> Option<()> {
+//! // Each metric gets a `Line` in this frame. Give each an `<svg>` of its own.
+//! let frame = Frame::new(420.0, 72.0).inset(8.0, 12.0, 4.0, 44.0);
+//! let compare = Compare::of(metrics, window, frame)?;
+//! let stop = &compare.stops[compare.nearest(pointer_x)]; // one day, in all of them
+//! for (line, spot) in compare.lines.iter().zip(&stop.spots) {
+//!     let Some(line) = line else { continue }; // nothing was recorded
+//!     let chosen = spot.map(|i| &line.spots[i]);
+//! }
+//! let days = compare.days(5); // under the last chart only
+//! # Some(())
+//! # }
+//! ```
+//!
+//! # Agenda: `timeline`
+//!
+//! For an agenda `now` has to tick.
+//!
+//! ```
+//! # use akash_figures::*;
+//! # fn example(events: &[&akash_proto::Event], now: Now) {
+//! let agenda = Agenda::of(events, now);
+//! for row in &agenda.rows {
+//!     match row {
+//!         Row::Day { at_ms, from_today } => {} // a heading, such as "Tomorrow"
+//!         Row::Event(entry) => {
+//!             let event = events[entry.event];
+//!             let faded = entry.when == When::Past;
+//!         }
+//!         Row::Free { from_ms, to_ms } => {
+//!             let free = Written::length(to_ms - from_ms); // "4 h"
+//!         }
+//!         Row::Now => {} // a line across
+//!     }
+//! }
+//! let next = agenda.next.map(|i| events[i]);
+//! # }
+//! ```
+//!
+//! # Agenda: `week`
+//!
+//! ```
+//! # use akash_figures::*;
+//! # fn example(events: &[&akash_proto::Event], now: Now) {
+//! // The days with something on them. `0..7` gives the seven from today.
+//! let days = Agenda::of(events, now).days;
+//! let frame = Frame::new(560.0, 320.0).inset(8.0, 0.0, 8.0, 36.0);
+//! let week = Timetable::of(events, now, days, frame, 22.0); // no block under 22 pixels
+//! for column in &week.columns {
+//!     for block in &column.blocks {
+//!         let event = events[block.event]; // at block.x, y, width and height
+//!     }
+//!     let line = column.now; // today has one
+//! }
+//! let hours = week.hours(6); // 10, 12, 14 and 16, each with its height
+//! # }
+//! ```
+//!
+//! # Agenda: `event`
+//!
+//! ```
+//! # use akash_figures::*;
+//! # fn example(event: &akash_proto::Event, now: Now) {
+//! let entry = Entry::of(event, now); // entry.when, and entry.passed for a progress bar
+//! let length = if entry.all_day {
+//!     format!("{} days", entry.days)
+//! } else {
+//!     Written::length(event.end_ms - event.start_ms).to_string() // "1 h 30 min"
+//! };
+//! # }
+//! ```
 
 mod across;
 mod agenda;
+mod bars;
+mod compare;
 mod curve;
 mod frame;
 mod line;
@@ -80,6 +175,8 @@ mod window;
 
 pub use across::TimeTick;
 pub use agenda::{Agenda, Entry, Row, When};
+pub use bars::{Bar, Bars};
+pub use compare::{Compare, Stop};
 pub use frame::Frame;
 pub use line::{Line, Spot};
 pub use moment::{Moment, MomentKind};

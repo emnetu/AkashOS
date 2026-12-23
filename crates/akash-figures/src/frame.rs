@@ -10,6 +10,9 @@ pub struct Frame {
     pub height: f64,
 }
 
+/// Anything smaller than this is a unit box to be stretched, not a size in pixels.
+pub(crate) const UNIT_BOX: f64 = 16.0;
+
 impl Frame {
     pub fn new(width: f64, height: f64) -> Self {
         Self {
