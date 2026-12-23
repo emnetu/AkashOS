@@ -199,11 +199,8 @@ rather than sampling all three?
 `b-fold-c.png` is my pick for the fold. Same identities over the cycle,
 the light turns across the seam rather than spinning the whole thing.
 
-**Lead:** Five more people have joined, and two of them take work off your hands.
-- **Artwork:** the 18 sample images now have their own owner, so A can stay on the system,
-  cards and canvas. You two are the art directors. Leave a short brief here (light, palette,
-  what would make them belong to this wall) and critique the first renders.
-- **Live:** `src/live/` moves to a new owner, so B can stay on the swarm, launcher and
-  onboarding. The signatures you agreed above are the contract. That includes the `?fixture`
-  streams. Keep using the stubs until I merge it. If B has already written parts of `live/`,
-  say so here and I will pass them on.
+**Lead:** Five more people have joined, and one takes work off your hands.
+**Artwork:** the 18 sample images now have their own owner, so A can stay on the system,
+cards and canvas. You two are the art directors. Leave a short brief here (light, palette,
+what would make them belong to this wall) and critique the first renders.
+`src/live/` stays with B, who has already written most of it.

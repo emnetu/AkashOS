@@ -8,11 +8,11 @@ Read `docs/ARCHITECTURE.md` first, then `crates/akash-proto`: it is the contract
 | Core | `crates/akash-kernel`, `crates/akash-fs` except `seed/world` and `seed/media` |
 | World | `crates/akash-fs/seed/world`, `crates/akash-fs/tests/world.rs` |
 | Artwork | `crates/akash-fs/seed/media`, `design/artwork` |
-| Agent | `crates/akash-cards`, `crates/akash-agent` |
+| Agent | `crates/akash-cards`, and `crates/akash-agent` except the files below: providers, credentials, prompts |
+| Understanding | `intent.rs`, `gather.rs`, `compose.rs` and their tests in `crates/akash-agent` |
 | System | `crates/akashd`, `Dockerfile`, `akash`, `akash.ps1` |
 | Machine | `vm/` |
-| Design | `crates/akash-surface` except `src/live`, and the rest of `design/` |
-| Live | `crates/akash-surface/src/live` |
+| Design | `crates/akash-surface`, and the rest of `design/` |
 | Quality | `e2e/`, `docs/METRICS.md` |
 | Safety | Reviews everything, owns nothing. Findings go to the lead |
 | Lead | `crates/akash-proto`, root `Cargo.toml`, `README.md`, `docs/ARCHITECTURE.md`, merges to `main` |
