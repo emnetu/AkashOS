@@ -1,10 +1,11 @@
 //! The asking field. It is always there, and every letter typed outside a text goes into it.
 //!
 //! Above it stands what can be done and fits the words. `Enter` takes the chosen line,
-//! which is the first unless someone went to another. Below that stands what an area found,
-//! which can be a lot more.
+//! which is the first unless someone went to another. [`meant`] knows what comes first.
+//! Below that stands what an area found, which can be a lot more.
 
 pub mod found;
+pub mod meant;
 pub mod words;
 
 use akash_proto::{Deed, Offer};
@@ -12,8 +13,9 @@ use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
 
-use super::{areas, flag, focus::Why, state::World};
+use super::{answers, areas, flag, focus::Why, state::World};
 use found::PAGE;
+use meant::Meant;
 use words::Words;
 
 /// Nobody reads more than this while writing.
@@ -25,6 +27,7 @@ const PROJECTS: usize = 4;
 #[derive(Clone, Copy)]
 pub struct Asking {
     pub text: RwSignal<String>,
+    pub meant: Meant,
     open: RwSignal<bool>,
     field: NodeRef<html::Input>,
     chosen: RwSignal<usize>,
@@ -40,6 +43,7 @@ impl Asking {
     pub fn new() -> Self {
         Self {
             text: RwSignal::new(String::new()),
+            meant: Meant::new(),
             open: RwSignal::new(false),
             field: NodeRef::new(),
             chosen: RwSignal::new(0),
@@ -146,16 +150,14 @@ impl Asking {
     }
 }
 
-/// What can be done and fits the words. Lines that begin with exactly what was typed come
-/// first.
+/// What can be done and fits the words.
 fn entries(world: World, most: usize) -> Vec<Offer> {
     let words = Words::new(&world.asking.text.get());
-    let mut all = projects(world, &words);
-    all.extend(areas::offers(world, &words));
-    all.extend(own(world, &words));
-    if !words.is_empty() {
-        all.sort_by_key(|offer| !words.begin(&offer.label));
-    }
+    let mut named = projects(world, &words);
+    named.extend(areas::offers(world, &words));
+    named.extend(own(world, &words));
+    let question = answers::offer(world, &words);
+    let mut all = meant::ordered(&words, world.asking.meant.offers(), named, question);
     all.truncate(most);
     all
 }
@@ -222,6 +224,8 @@ fn own(world: World, words: &Words) -> Vec<Offer> {
 pub fn Field() -> impl IntoView {
     let world = World::expect();
     let asking = world.asking;
+    asking.meant.follow(world);
+    let pending = Memo::new(move |_| asking.open.get() && asking.meant.is_pending(world));
     let found = Memo::new(move |_| {
         let open = asking.open.get();
         open.then(|| areas::found(world)).flatten()
@@ -267,6 +271,9 @@ pub fn Field() -> impl IntoView {
     };
     // `Enter` was quicker than the answer.
     Effect::new(move |_| {
+        if pending.get() {
+            return;
+        }
         let looking = found.with(|found| found.as_ref().is_some_and(|found| found.looking));
         let any = count() > 0;
         if (any || !looking) && asking.soon.get_value() {
@@ -285,8 +292,9 @@ pub fn Field() -> impl IntoView {
         let long = found.with_untracked(Option::is_some);
         match event.key().as_str() {
             "Enter"
-                if count == 0
-                    && found.with_untracked(|f| f.as_ref().is_some_and(|f| f.looking)) =>
+                if at == 0 && pending.get_untracked()
+                    || count == 0
+                        && found.with_untracked(|f| f.as_ref().is_some_and(|f| f.looking)) =>
             {
                 asking.soon.set_value(true);
             }

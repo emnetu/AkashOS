@@ -27,6 +27,7 @@ use super::{
     stream::{StreamEvent, StreamRequest},
 };
 use find::{FILE, FIND};
+use query::Query;
 use state::{Area, THING, TITLE};
 use text::Target;
 
@@ -185,6 +186,15 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
         ("Find a file", "Half its name is enough", FILE),
         ("Find in files", "Every line with the words", FIND),
     ];
+    let sought = (query::read(&words.text) == Query::Sentence).then(|| Offer {
+        label: format!("Find “{}” in files", shortened(&words.text)),
+        effect: "Every line with exactly these words".into(),
+        way_back: true,
+        deed: Deed::Find {
+            project: Some(project.clone()),
+            words: format!("{FIND}{}", words.text),
+        },
+    });
     ways.into_iter()
         .filter(|(label, ..)| words.is_empty() || words.fit(label))
         .map(|(label, effect, kind)| Offer {
@@ -197,7 +207,16 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
             },
         })
         .chain(diff::offer(words, &project))
+        .chain(sought)
         .collect()
+}
+
+/// As much of a sentence as fits into a line.
+fn shortened(text: &str) -> String {
+    match text.char_indices().nth(40) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()),
+        None => text.to_owned(),
+    }
 }
 
 /// Files and lines that match the words.

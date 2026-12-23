@@ -9,6 +9,9 @@ pub enum Query {
     /// `src/board.rs:`, with the line still to come.
     LineOf(String),
     Words(Words),
+    /// Several words that don't say they are about files. "Why is it slow?" is a question,
+    /// even if some file has that line.
+    Sentence,
 }
 
 /// A line as tools print it. Lines and columns count from 1, columns in characters.
@@ -49,6 +52,9 @@ pub fn read(asked: &str) -> Query {
         if let Some(path) = rest.strip_suffix(':').filter(|path| looks_like_path(path)) {
             return Query::LineOf(path.to_owned());
         }
+    }
+    if kind.is_none() && !quoted && rest.contains(char::is_whitespace) {
+        return Query::Sentence;
     }
     let mut text = rest;
     if kind == Some("find") {
@@ -299,6 +305,18 @@ mod tests {
         );
         assert_eq!(read("finder"), words("finder", true, true, false));
         assert_eq!(read("übersicht"), words("übersicht", true, true, false));
+    }
+
+    #[test]
+    fn whole_sentences_are_not_looked_for_in_files() {
+        for text in [
+            "Why is my computer slow?",
+            "Open a terminal",
+            "open the note Packing for Tokyo",
+            "bigger text",
+        ] {
+            assert_eq!(read(text), Query::Sentence, "{text}");
+        }
     }
 
     #[test]

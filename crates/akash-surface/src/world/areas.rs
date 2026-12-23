@@ -44,7 +44,7 @@
 //! [`live::post`](crate::live::post). Class names begin with `w-work`, `w-agents` or
 //! `w-system`, and all values come from `style/world/look.css`.
 
-use akash_proto::{Deed, Offer};
+use akash_proto::{Deed, MachineQuestion, Offer};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -114,6 +114,26 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         .and_then(|deed| work::run(world, deed))
 }
 
+/// Whether anybody here carries out such a deed yet. Take out what you add to your `run`.
+pub fn can(deed: &Deed) -> bool {
+    !matches!(
+        deed,
+        Deed::ShowHistory
+            | Deed::OpenTerminal { .. }
+            | Deed::ShowTerminal { .. }
+            | Deed::OpenServer { .. }
+            | Deed::Connect { .. }
+            | Deed::Disconnect { .. }
+            | Deed::ShowItem { .. }
+            | Deed::ActOnItem { .. }
+    ) && !matches!(deed, Deed::ShowMachine { about } if *about != MachineQuestion::WhySlow)
+}
+
+/// Whether what someone is at shows code.
+pub fn is_at_code(world: World) -> bool {
+    system::is_at_code(world)
+}
+
 /// Whether an area took a key that works anywhere.
 pub fn press(world: World, key: &Pressed) -> bool {
     work::press(world, key) || agents::press(world, key) || system::press(world, key)
@@ -151,6 +171,7 @@ pub fn wants(world: World, request: &mut StreamRequest) {
 }
 
 pub fn hears(world: World, event: &StreamEvent) {
+    world.asking.meant.hears(event);
     system::hears(world, event);
     agents::hears(world, event);
     work::hears(world, event);

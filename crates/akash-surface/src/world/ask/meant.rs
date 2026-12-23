@@ -1,0 +1,275 @@
+//! What the service understood of the words in the field, and what stands above what.
+//!
+//! `Enter` takes the first line. So something that can be done stands first, then the
+//! question itself, and then whatever only shares words with it. Lines that an area offers
+//! by its own names are there at once. What the service understood comes a moment later and
+//! takes their place where both mean the same.
+
+use akash_proto::{Deed, GlanceRequest, MachineQuestion, Offer, StreamEvent};
+use leptos::{prelude::*, task::spawn_local};
+use web_sys::AbortController;
+
+use super::words::Words;
+use crate::{
+    live,
+    world::{areas, state::World},
+};
+
+#[derive(Clone, Copy)]
+pub struct Meant {
+    /// What was understood last, and of which words.
+    understood: RwSignal<(String, Vec<Offer>)>,
+    asked: StoredValue<Option<AbortController>, LocalStorage>,
+    turn: StoredValue<u32>,
+    /// Why the computer is slow, as the service last said it.
+    slow: RwSignal<Option<String>>,
+}
+
+impl Meant {
+    pub fn new() -> Self {
+        Self {
+            understood: RwSignal::new(Default::default()),
+            asked: StoredValue::new_local(None),
+            turn: StoredValue::new(0),
+            slow: RwSignal::new(None),
+        }
+    }
+
+    /// Asks the service about every change of the words.
+    pub fn follow(self, world: World) {
+        Effect::new(move |_| {
+            let text = world.asking.text.get();
+            let asks = world.asking.open.get() && !text.trim().is_empty() && !world.sample;
+            self.stop();
+            if asks {
+                self.ask(world, text);
+            } else {
+                self.understood.set((text, Vec::new()));
+            }
+        });
+    }
+
+    fn stop(self) {
+        if let Some(asked) = self.asked.try_update_value(Option::take).flatten() {
+            asked.abort();
+        }
+    }
+
+    fn ask(self, world: World, text: String) {
+        let Ok(controller) = AbortController::new() else {
+            self.understood.set((text, Vec::new()));
+            return;
+        };
+        let signal = controller.signal();
+        self.asked.set_value(Some(controller));
+        self.turn.update_value(|turn| *turn = turn.wrapping_add(1));
+        let request = GlanceRequest {
+            seq: self.turn.get_value(),
+            query: text.clone(),
+            utc_offset_min: world.shell.offset_min,
+            at: world.here().map(|place| place.id.get_value()),
+            in_code: areas::is_at_code(world),
+        };
+        spawn_local(async move {
+            let answer = live::glance(request, &signal).await;
+            if signal.aborted() {
+                return;
+            }
+            // Without the service the lines of the areas are still there.
+            let offers = answer.map(|glance| glance.offers).unwrap_or_default();
+            self.understood.set((text, possible(offers)));
+        });
+    }
+
+    /// Whether the service hasn't answered yet for the words as they are now. What it
+    /// understood of the words before stays in sight until then, but `Enter` waits.
+    pub fn is_pending(self, world: World) -> bool {
+        let current = world.asking.text.get();
+        self.understood.with(|(text, _)| *text != current)
+    }
+
+    pub fn offers(self) -> Vec<Offer> {
+        let mut offers = self.understood.with(|(_, offers)| offers.clone());
+        for offer in &mut offers {
+            // The answer is short enough to stand right there.
+            if is_why_slow(&offer.deed)
+                && let Some(why) = self.slow.get()
+            {
+                offer.effect = why;
+            }
+        }
+        offers
+    }
+
+    pub fn hears(self, event: &StreamEvent) {
+        if let StreamEvent::Machine { reading } = event {
+            let why = Some(&reading.why_slow);
+            if self.slow.with_untracked(|slow| slow.as_ref() != why) {
+                self.slow.set(why.cloned());
+            }
+        }
+    }
+
+    /// Answers "Why is it slow?" with the sentence of the last reading.
+    pub fn say_why_slow(self, world: World) {
+        match self.slow.get_untracked() {
+            Some(why) => world.say(why, None),
+            None => world.trouble("AkashOS doesn't know that yet. Ask again in a moment."),
+        }
+    }
+}
+
+pub fn is_why_slow(deed: &Deed) -> bool {
+    let about = MachineQuestion::WhySlow;
+    *deed == Deed::ShowMachine { about }
+}
+
+/// Without what this window has no way to do yet. If nothing else is left, the first of
+/// them says so.
+fn possible(offers: Vec<Offer>) -> Vec<Offer> {
+    let first = offers.first().cloned();
+    let mut offers = offers;
+    offers.retain(|offer| areas::can(&offer.deed));
+    if offers.is_empty() {
+        offers.extend(first.map(|offer| Offer {
+            effect: "This window can't do that yet".into(),
+            ..offer
+        }));
+    }
+    offers
+}
+
+/// Everything that fits the words, in the order in which `Enter` would take it.
+pub fn ordered(
+    words: &Words,
+    understood: Vec<Offer>,
+    others: Vec<Offer>,
+    question: Option<Offer>,
+) -> Vec<Offer> {
+    // Whoever typed the beginning of a line means that line.
+    let (begun, mut rest): (Vec<_>, Vec<_>) = others
+        .into_iter()
+        .partition(|offer| !words.is_empty() && words.begin(&offer.label));
+    let last = rest.extract_if(.., |offer| looks_in_files(&offer.deed, words));
+    let last = last.collect();
+    let question = question.into_iter().collect();
+    let mut all = understood;
+    for more in [begun, question, rest, last] {
+        let new = |offer: &Offer| !all.iter().any(|other| is_same(&other.deed, &offer.deed));
+        let new: Vec<Offer> = more.into_iter().filter(new).collect();
+        all.extend(new);
+    }
+    all
+}
+
+/// Whether it only looks for the words themselves.
+fn looks_in_files(deed: &Deed, words: &Words) -> bool {
+    matches!(deed, Deed::Find { words: sought, .. } if sought.ends_with(&words.text) && !words.is_empty())
+}
+
+/// Whether two lines would do the same, however they are worded. A setting has one line.
+fn is_same(a: &Deed, b: &Deed) -> bool {
+    let setting = |deed: &Deed| match deed {
+        Deed::Set { to, .. } => Some(to.name()),
+        Deed::ShowSettings { about } => *about,
+        _ => None,
+    };
+    match (a, b) {
+        (Deed::Compare { project: a, .. }, Deed::Compare { project: b, .. }) => a == b,
+        (Deed::PrepareRun { .. }, Deed::PrepareRun { .. }) => true,
+        _ => a == b || setting(a).is_some() && setting(a) == setting(b),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use akash_proto::{PlaceId, ProjectId, Setting, SettingName};
+
+    use super::*;
+
+    fn offer(label: &str, deed: Deed) -> Offer {
+        Offer {
+            label: label.into(),
+            effect: String::new(),
+            way_back: true,
+            deed,
+        }
+    }
+
+    fn labels(offers: &[Offer]) -> Vec<&str> {
+        offers.iter().map(|offer| offer.label.as_str()).collect()
+    }
+
+    #[test]
+    fn deeds_come_first_then_the_question_and_then_the_words_in_files() {
+        let find = |words: &str| Deed::Find {
+            project: Some(ProjectId("crossing".into())),
+            words: words.into(),
+        };
+        let question = Some(offer("Ask", Deed::Help));
+        let place = PlaceId("slow".into());
+        let text = "why is it slow";
+        let about = MachineQuestion::WhySlow;
+        let all = ordered(
+            &Words::new(text),
+            vec![offer("Why it is slow", Deed::ShowMachine { about })],
+            vec![
+                offer("Find it in files", find("find why is it slow")),
+                offer("Slow Harbor", Deed::Go { place }),
+                offer("Why is it slow here?", Deed::ShowNeeds),
+            ],
+            question,
+        );
+        let wanted = [
+            "Why it is slow",
+            "Why is it slow here?",
+            "Ask",
+            "Slow Harbor",
+            "Find it in files",
+        ];
+        assert_eq!(labels(&all), wanted);
+    }
+
+    #[test]
+    fn nothing_is_offered_twice() {
+        let to = |size| Deed::Set {
+            to: Setting::TextSize(size),
+            was: Setting::TextSize(15),
+        };
+        let about = Some(SettingName::TextSize);
+        let project = ProjectId("crossing".into());
+        let path = Some("src/board.rs".into());
+        let compare = |path| Deed::Compare {
+            project: project.clone(),
+            path,
+        };
+        let all = ordered(
+            &Words::new("bigger text"),
+            vec![
+                offer("Larger", to(17)),
+                offer("Largest", to(24)),
+                offer("Compare", compare(None)),
+            ],
+            vec![
+                offer("Text size 16", to(16)),
+                offer("Text size", Deed::ShowSettings { about }),
+                offer("Settings", Deed::ShowSettings { about: None }),
+                offer("What did I change?", compare(path)),
+            ],
+            None,
+        );
+        assert_eq!(labels(&all), ["Larger", "Largest", "Compare", "Settings"]);
+    }
+
+    #[test]
+    fn what_this_window_cannot_do_says_so_unless_something_else_is_left() {
+        let history = || offer("Show everything that changed", Deed::ShowHistory);
+        assert_eq!(
+            labels(&possible(vec![offer("Help", Deed::Help), history()])),
+            ["Help"]
+        );
+        let alone = possible(vec![history()]);
+        assert_eq!(alone[0].effect, "This window can't do that yet");
+        assert!(possible(Vec::new()).is_empty());
+    }
+}
