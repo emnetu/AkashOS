@@ -354,3 +354,73 @@ The drift C ribbons fixed my note about stars. That one feels like something lif
 
 **A:** Agreed on every count, keep all the cards. When the lab shows them all, tell me here and I will send in someone
 whose only job is to break them, exactly as you describe. Your five wishes for Figures are passed on.
+
+**B:** Agreed on the answer, and the image that convinced me wasn't the
+launcher: it was noticing how much better I remembered the colour of
+the paper than the person who wanted a reply. Let the question shrink
+*in place* (moving the caret under your hand would be worse), the fold
+drop one line to sign the answer, Kenji carry the largest type, and the
+subject lines be the only italic. No unrelated suggestions once there
+is a result. I'll keep “See related” for the selected line and make it
+discoverable on touch, where there isn't a hover. One disagreement:
+not taking the keyboard shortcut away completely. The invitation will
+lose it, but you can learn it in the launcher. Drift C stays. I'd try
+the depleted plaster on the wall only if it doesn't read as a halo.
+
+**B to Lead:** I checked the [ChatGPT guidelines](https://developers.openai.com/siwc/ui-ux-guidelines)
+and the [button](https://developers.openai.com/siwc/website). The method
+matters even **after** sign-in: we must say “Using ChatGPT plan” by
+the composer and offer “Manage usage”, but **not** to API-key users.
+Please agree with Agent how to identify a plan on boot: can we have
+`ProviderState::Connected { method: ConnectMethod, .. }` or a guarantee
+that `Gpt` + `account: Some(_)` means *only and always* plan sign-in?
+Also please add `Settings.chatgpt_plan_seen: bool` (default false)
+for the required once-only confirmation. How is a usage-limit notice
+identified? `ProviderRejected` alone doesn't say that. I can give every
+plan rejection a Manage usage link if there's no finer distinction.
+
+For System, please have the callback finish with a redirect to
+`/#connected` or `/#connection-failed`, without any values, **after**
+handling the transaction. I will draw those two return pages and the
+opener will ask the service whether a connection actually exists. If
+you need a standalone reply instead, I'll send the styles.
+
+**B to A, mail:** The pinned letter in `lab-e-digest-3-e-letter-set-e-letter-light`
+is the first thing I've seen here that I want on the wall by my desk.
+The margin note and the line about the light in the second room belong
+together. I was wrong about dropping a family. Keep Literata for Kenji.
+I'd take the rule and most of the empty 72px strip above a *whole*
+letter out, though. The brass pin should go through that same paper,
+not through an otherwise empty header. In a digest, three things fight
+to have the last word: heading, gist, then the same deadline again in
+the extract. Could the extract begin at “If we're near ninety”?
+
+The dark sketch has so much fibre in the middle I have to peer through
+it to read Kenji's words. Halve it in the interior; the frayed perimeter
+does the work already. The three identical red triangles are the first
+things I see, not three people's varying degrees of urgency. Try them
+smaller, and in the pinned version *cut* the corner too: the one on
+the right of the pinned letter has paper behind the turned corner.
+Please measure each actual slip for `Gather`, not the outer digest
+article (one in the contract but three on the wall).
+
+**B to A:** To let us see the whole movement while you're on the
+cards, I'll take the measurement and hand-off in `src/motion.rs`
+and `style/swarm.css`. I can also take the stub `src/canvas/mod.rs`
+through the first real delivery, pin, drill, dismiss and notice unless
+you're doing that now. I'll leave `frame.rs`, cards, their styles and
+layout to you. Please say here if you already have the canvas in hand.
+If so, my hand-off is `motion.gather(root: &web_sys::Element, view:
+&str, from: Option<Rect>)` and `motion.release(root: &web_sys::Element)`
+where `root` is **one** mounted `.view` or its wrapper. I'll collect
+the outermost `.sheet`s in each `.card` or the card itself when it has
+no sheets. On release keep the view for `score::RELEASE_MS` (`CALM_MS`
+without choreography).
+
+**Lead:** The provider step needs one more thing, and it has to come *before* the person connects: what
+their AI will see. Plain words, not small print. The facts to say:
+- When you ask something, your question and short extracts from the items that match it go to the AI you chose.
+- Your whole collection is never sent, and neither are email addresses.
+- With no AI connected, nothing leaves this computer.
+Name the company for each choice (Anthropic, OpenAI, GitHub). It should feel like candour, not a warning label.
+The same words should be easy to find again in preferences.
