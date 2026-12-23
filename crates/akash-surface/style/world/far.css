@@ -212,3 +212,143 @@
 .w-column .w-card[data-looks="asks"] ~ .w-card {
   flex-shrink: 1000;
 }
+
+/* In a narrow column the answer has its own line. */
+@container column (width < 19em) {
+  .w-card[data-looks="asks"] .w-tile {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .w-column .w-card .w-way-in {
+    gap: var(--space-2);
+  }
+
+  .w-column .w-card[data-looks="asks"] .w-way-in {
+    align-items: start;
+    padding: var(--space-2) var(--space-3) var(--space-1);
+  }
+
+  .w-column .w-card:is([data-looks="asks"], [data-looks="answered"]) .project-name {
+    font-size: var(--size-ask);
+  }
+
+  .w-column .w-card:is([data-looks="asks"], [data-looks="answered"]) .w-tile {
+    min-height: 0;
+  }
+
+  .w-column .w-card[data-looks="asks"] .w-words > small {
+    font-size: var(--size-meta);
+    -webkit-line-clamp: 3;
+  }
+
+  .w-column .w-card .activity {
+    display: none;
+  }
+
+  .w-column .w-answer {
+    justify-content: start;
+    min-height: var(--height-quiet);
+    margin: 0 var(--space-3) var(--space-1) calc(var(--space-3) + var(--icon) + var(--space-2));
+  }
+}
+
+/* A few share the window with what goes on in them. */
+
+.w-far:is([data-form="few"], [data-form="two"], [data-form="one"]) {
+  gap: var(--space-8);
+}
+
+.w-far[data-form="few"] {
+  --widest: 1200px;
+}
+
+.w-far[data-form="two"] {
+  --widest: 1072px;
+}
+
+.w-far[data-form="one"] {
+  --widest: 936px;
+}
+
+.w-few {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--space-8) var(--project-gap);
+}
+
+.w-few .w-card {
+  grid-column: span 2;
+}
+
+.w-few:is([data-count="2"], [data-count="4"]) .w-card,
+.w-few:is([data-count="5"], [data-count="7"]) .w-card:nth-child(n + 4),
+.w-few[data-count="8"] .w-card:nth-child(n + 7) {
+  grid-column: span 3;
+}
+
+.w-few .w-tile {
+  flex: none;
+  min-height: var(--height-decision);
+}
+
+.w-few:not([data-count="1"]) .w-card:nth-child(-n + 3) .w-tile,
+.w-few[data-count="4"] .w-tile {
+  background: var(--surface);
+  box-shadow: var(--rim);
+}
+
+.w-few .w-card:nth-child(-n + 3) .w-way-in {
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+  padding-left: var(--space-4);
+}
+
+.w-few .w-card:nth-child(-n + 3) .project-name {
+  font-size: var(--size-sentence);
+}
+
+/* Here a quiet one has room for its sentence too. */
+.w-few .w-card .w-words > small {
+  margin-top: var(--space-1);
+  color: var(--body);
+  font-size: var(--size-control);
+  opacity: 1;
+  -webkit-line-clamp: 4;
+}
+
+.w-nearby {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.w-few[data-count="2"] {
+  column-gap: var(--space-12);
+}
+
+.w-few[data-count="2"] .w-tile {
+  min-height: 94px;
+}
+
+.w-few:is([data-count="1"], [data-count="2"]) .w-card .project-name {
+  font-size: var(--size-clock);
+}
+
+.w-few:is([data-count="1"], [data-count="2"]) .w-card .w-words > small,
+.w-few:is([data-count="1"], [data-count="2"]) .w-answer.link {
+  font-size: var(--size-body);
+}
+
+.w-few[data-count="1"] {
+  display: block;
+}
+
+.w-few[data-count="1"] .w-card .w-tile {
+  margin-bottom: var(--space-4);
+  background: none;
+  box-shadow: none;
+}
+
+.w-few[data-count="1"] .w-card .project-name {
+  font-size: var(--size-title);
+}
