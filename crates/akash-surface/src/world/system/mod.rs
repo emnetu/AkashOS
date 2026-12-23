@@ -7,6 +7,7 @@ mod asked;
 mod bin;
 mod changes;
 pub(super) mod connect;
+mod deletion;
 mod list;
 mod missing;
 mod page;
@@ -31,6 +32,7 @@ use super::{
     stream::{StreamEvent, StreamRequest},
 };
 use bin::Bin;
+pub use deletion::Deletion;
 use saving::Saving;
 pub use settings::is_at_code;
 use undo::Which;
@@ -81,7 +83,6 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
 
 /// What is in the bin, each item with the change that deleted it, for whoever shows one.
 /// `bin_until_ms` of the change is how long it is kept.
-#[allow(dead_code)]
 pub fn gone(world: World) -> ReadSignal<HashMap<ItemId, PastChange>> {
     let bin = Bin::of(world);
     if bin.is_new() {

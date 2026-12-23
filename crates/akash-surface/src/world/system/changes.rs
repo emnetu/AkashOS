@@ -24,8 +24,8 @@ use crate::{
     canvas::cards::format::Clock,
     live,
     world::{
+        areas::Pressed,
         icon::{Icon, Sign},
-        input::Pressed,
         state::{Thing, World},
     },
 };
