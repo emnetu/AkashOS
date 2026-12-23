@@ -35,7 +35,6 @@ use leptos::prelude::*;
 use super::{
     areas::{self, Found, Pressed, Words},
     icon::{Icon, Sign},
-    layout::{FRAME, Takes, table},
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -51,16 +50,14 @@ pub enum Body {
     Page(page::Page),
 }
 
+/// Code gets a column of its place, whatever it says here. This is only how large it is
+/// drawn as a small sheet.
+const SIZE: Size = Size { w: 700.0, h: 440.0 };
+
 impl Body {
     pub fn size(&self) -> Size {
         match self {
-            Self::Code(_) => {
-                let table = table(Takes::GUESS, 1);
-                Size {
-                    w: FRAME.w,
-                    h: table.front - table.head,
-                }
-            }
+            Self::Code(_) => SIZE,
             Self::Page(_) => page::SIZE,
         }
     }

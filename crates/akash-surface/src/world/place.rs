@@ -4,8 +4,8 @@
 use leptos::{either::Either, html, prelude::*};
 
 use super::{
-    answers, areas, flag, layout,
-    layout::{FRAME, GAP},
+    answers, areas, flag,
+    layout::GAP,
     measure,
     state::{Place, World},
     thing::ThingFrame,
@@ -36,13 +36,14 @@ pub fn Ground(place: Place) -> impl IntoView {
         world.takes(place, |takes| takes.needs = size.h);
     });
     let style = move || {
-        let corner = layout::corner(place.spot.get());
+        let spot = place.spot.get();
+        let frame = world.room.with(|room| room.frame(spot));
         format!(
             "left:{}px;top:{}px;width:{}px;height:{}px;--head:{}px;--foot:{}px",
-            corner.x,
-            corner.y,
-            FRAME.w,
-            FRAME.h,
+            frame.x,
+            frame.y,
+            frame.w,
+            frame.h,
             place.table.with(|table| table.head) - GAP,
             place.foot(),
         )

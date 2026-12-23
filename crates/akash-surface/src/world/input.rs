@@ -15,7 +15,7 @@ use web_sys::{
 use super::{
     areas, flag, focus,
     focus::Why,
-    help, keys, layout,
+    help, keys,
     state::{At, Thing, World},
     thing::{is_ground, scrolls},
 };
@@ -152,7 +152,7 @@ fn bring_into_sight(world: World, at: At) {
             let Some(place) = world.place(place) else {
                 return;
             };
-            layout::frame(place.spot.get_untracked())
+            world.frame(place)
         }
         _ => return,
     };
