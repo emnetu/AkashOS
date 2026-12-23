@@ -2,12 +2,13 @@
 //! what is shown when nothing better is known, so it is never just a list of titles.
 
 use akash_figures::{Now, Reading, Window, Written};
-use akash_proto::{Card, Item, ItemBody, ItemKind, Metric, Person};
+use akash_proto::{Card, Item, ItemAction, ItemBody, ItemId, ItemKind, Metric, Person};
 use leptos::prelude::*;
 
 use super::{
     Here, Way,
     parts::{Cell, Column, Head, Row, Table},
+    question::act,
 };
 use crate::canvas::cards::{
     email::is_heard,
@@ -19,6 +20,10 @@ struct Told {
     heard: String,
     /// All of them need a reply.
     waiting: bool,
+    /// All of them belong to the same project, or none to any.
+    together: bool,
+    /// All of them were done when they were asked for.
+    done: bool,
 }
 
 /// The days a card's numbers cover. The heading of the column and the value both come from
@@ -65,25 +70,53 @@ impl Days {
 pub fn Rows(head: Head, items: Vec<Item>, heard: String, days: Days) -> impl IntoView {
     let here = Here::expect();
     let waits = |item: &Item| matches!(&item.body, ItemBody::Email(mail) if mail.needs_reply);
+    let is_done = |item: &Item| matches!(&item.body, ItemBody::Todo(task) if task.done);
+    let project = same_project(&items);
     let told = Told {
         heard,
         waiting: items.iter().all(waits),
+        together: project.is_some(),
+        done: items.iter().all(is_done),
     };
+    // What they have in common is said once, above them.
+    let mut head = head;
+    if let (None, Some(Some(project))) = (&head.about, project) {
+        let all = if items.len() == 2 { "Both" } else { "All" };
+        head.about = Some(format!("{all} in {}", typeset(&project)));
+    }
     let kind = items.first().map(Item::kind);
     let kind = kind.filter(|kind| items.iter().all(|item| item.kind() == *kind));
+    let columns = columns(kind, days, &told);
     let rows = Signal::derive(move || {
         let clock = here.clock.get();
-        let row = |item: &Item| {
-            let item = here.now(item);
+        let row = |then: &Item| {
+            let item = here.now(then);
             Row {
                 id: item.id.to_string(),
                 way: Some(Way::item(&item)),
-                cells: cells(&item, kind.is_some(), clock, &told, days),
+                done: match &item.body {
+                    ItemBody::Todo(task) if kind.is_some() => Some(task.done),
+                    _ => None,
+                },
+                cells: cells(&item, then, kind.is_some(), clock, &told, days),
             }
         };
         items.iter().map(row).collect::<Vec<_>>()
     });
-    view! { <Table head columns=columns(kind, days) rows noun=noun(kind, 2) /> }
+    let turn = move |(id, done)| act(here.world, ItemId(id), ItemAction::SetDone { done });
+    view! { <Table head columns rows noun=noun(kind, 2) turn /> }
+}
+
+/// The project all of these tasks belong to, or that none of them has one.
+fn same_project(items: &[Item]) -> Option<Option<String>> {
+    let project = |item: &Item| match &item.body {
+        ItemBody::Todo(task) => Some(task.project.clone()),
+        _ => None,
+    };
+    let (one, others) = items.split_first()?;
+    let one = project(one)?;
+    let same = |item: &Item| project(item).as_ref() == Some(&one);
+    (!others.is_empty() && others.iter().all(same)).then_some(one)
 }
 
 /// What such things are called.
@@ -101,7 +134,7 @@ pub fn noun(kind: Option<ItemKind>, count: usize) -> &'static str {
     }
 }
 
-fn columns(kind: Option<ItemKind>, days: Days) -> Vec<Column> {
+fn columns(kind: Option<ItemKind>, days: Days, told: &Told) -> Vec<Column> {
     let words = Column::words;
     match kind {
         Some(ItemKind::Email) => vec![words("From"), words("About"), Column::time("When")],
@@ -121,7 +154,16 @@ fn columns(kind: Option<ItemKind>, days: Days) -> Vec<Column> {
             words("Place"),
             Column::time("From"),
         ],
-        Some(ItemKind::Todo) => vec![words("Task"), words("Project"), Column::words("Due")],
+        Some(ItemKind::Todo) => {
+            let project = (!told.together).then(|| words("Project"));
+            let when = if told.done {
+                Column::time("Done")
+            } else {
+                words("Due")
+            };
+            let columns = [Some(words("Task")), project, Some(when)];
+            columns.into_iter().flatten().collect()
+        }
         Some(ItemKind::File) => vec![
             words("File"),
             words("Kind"),
@@ -134,8 +176,9 @@ fn columns(kind: Option<ItemKind>, days: Days) -> Vec<Column> {
     }
 }
 
-/// A row has a cell for every column. What isn't known says so.
-fn cells(item: &Item, same: bool, clock: Clock, told: &Told, days: Days) -> Vec<Cell> {
+/// A row has a cell for every column. What isn't known says so. `then` is the item as it was
+/// when it was asked for: a task that gets done stays where it stands.
+fn cells(item: &Item, then: &Item, same: bool, clock: Clock, told: &Told, days: Days) -> Vec<Cell> {
     let title = typeset(&item.title);
     let stamp = |ms: i64| Cell::sorted(clock.stamp(ms), ms as f64);
     if !same {
@@ -181,19 +224,24 @@ fn cells(item: &Item, same: bool, clock: Clock, told: &Told, days: Days) -> Vec<
             stamp(item.created_ms),
         ],
         ItemBody::Todo(todo) => {
-            let due = match todo.due_ms {
-                _ if todo.done => Cell::sorted("Done", f64::MAX),
+            let when = match todo.due_ms {
+                _ if told.done && todo.done => {
+                    Cell::sorted(clock.stamp(item.updated_ms), then.updated_ms as f64)
+                }
+                _ if told.done => Cell::sorted("Open again", then.updated_ms as f64),
+                due if todo.done => Cell::sorted("Done", due.map_or(f64::MAX, |due| due as f64)),
                 Some(due) => {
                     let (words, late) = clock.due(due);
                     Cell::sorted(words, due as f64).strong(late)
                 }
                 None => Cell::missing("no date"),
             };
-            vec![
-                Cell::text(title).small(todo.detail.as_deref().map(typeset)),
-                said(todo.project.as_deref(), "none"),
-                due,
-            ]
+            let project = (!told.together).then(|| said(todo.project.as_deref(), "none"));
+            let name = Cell::text(title).small(todo.detail.as_deref().map(typeset));
+            [Some(name), project, Some(when)]
+                .into_iter()
+                .flatten()
+                .collect()
         }
         ItemBody::File(file) => vec![
             Cell::text(title).small(file.pages.map(pages)),

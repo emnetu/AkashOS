@@ -18,11 +18,53 @@ use crate::{
 use flow::Flow;
 use sign_in::{Methods, Waiting};
 
-const ORDER: [ProviderId; 3] = [ProviderId::Copilot, ProviderId::Claude, ProviderId::Gpt];
+pub const ORDER: [ProviderId; 3] = [ProviderId::Copilot, ProviderId::Claude, ProviderId::Gpt];
 const WITHOUT_AI: &str = "Without an AI, AkashOS answers from what's on this computer.";
 
 fn name(id: ProviderId) -> String {
     Setting::Provider(Some(id)).value()
+}
+
+pub(super) fn model(providers: &[ProviderStatus], id: ProviderId) -> Option<&str> {
+    let provider = providers.iter().find(|provider| provider.id == id)?;
+    match &provider.state {
+        ProviderState::Connected { model, .. } => Some(model),
+        _ => None,
+    }
+}
+
+/// The model that can take a request now, independently of who is chosen in Settings.
+pub fn connected(world: World, id: ProviderId) -> Option<String> {
+    if world.sample || live::preview() {
+        return None;
+    }
+    world
+        .shell
+        .providers
+        .with(|all| model(all, id).map(str::to_owned))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Composer {
+    Local,
+    Missing(ProviderId),
+    Model(ProviderId),
+}
+
+/// A connection alone never chooses a model. The same choice is shown and sent.
+pub fn composer(world: World) -> Composer {
+    if world.sample || live::preview() {
+        return Composer::Local;
+    }
+    match world.shell.settings.with(|settings| settings.provider) {
+        Some(id) if connected(world, id).is_some() => Composer::Model(id),
+        Some(id) => Composer::Missing(id),
+        None => Flow::of(world)
+            .signed_out
+            .get()
+            .filter(|&id| connected(world, id).is_none())
+            .map_or(Composer::Local, Composer::Missing),
+    }
 }
 
 fn disconnect(provider: ProviderId) -> Offer {
@@ -51,11 +93,7 @@ pub(super) fn offers(words: &Words, providers: &[ProviderStatus]) -> Vec<Offer> 
                 });
             }
             let offer = disconnect(provider);
-            (words.fit(&offer.label)
-                && providers.iter().any(|p| {
-                    p.id == provider && matches!(p.state, ProviderState::Connected { .. })
-                }))
-            .then_some(offer)
+            (words.fit(&offer.label) && model(providers, provider).is_some()).then_some(offer)
         })
         .collect()
 }
@@ -141,13 +179,17 @@ pub fn first_start(world: World) -> impl IntoView {
 pub(super) fn ways(world: World) -> impl IntoView {
     let way = move |provider| {
         let label = move || {
-            let verb = world.shell.providers.with(|all| {
-                match all.iter().find(|p| p.id == provider).map(|p| &p.state) {
-                    Some(ProviderState::Connected { .. }) => "Manage",
-                    Some(ProviderState::AwaitingSignIn { .. }) => "Finish connecting",
-                    _ => "Connect",
-                }
-            });
+            let verb = if connected(world, provider).is_some() {
+                "Manage"
+            } else if world.shell.providers.with(|all| {
+                all.iter().any(|p| {
+                    p.id == provider && matches!(p.state, ProviderState::AwaitingSignIn { .. })
+                })
+            }) {
+                "Finish connecting"
+            } else {
+                "Connect"
+            };
             format!("{verb} {}", name(provider))
         };
         view! {
@@ -200,7 +242,7 @@ fn show(flow: Flow, status: ProviderStatus) -> AnyView {
     let id = status.id;
     let controls = match status.state {
         ProviderState::Connected { model, account, .. } => {
-            let active = move || flow.world.shell.settings.with(|s| s.provider == Some(id));
+            let active = move || composer(flow.world) == Composer::Model(id);
             view! {
                 <p role="status">"Connected to " {name(id)} " (" {model} ")."</p>
                 {account.map(|account| view! { <small>{account}</small> })}
@@ -242,4 +284,45 @@ fn show(flow: Flow, status: ProviderStatus) -> AnyView {
         <p>"Your provider may charge for requests. " {WITHOUT_AI}</p>
         {controls}
     }.into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use akash_proto::ConnectMethod;
+
+    use super::*;
+
+    #[test]
+    fn only_a_completed_connection_to_this_provider_has_a_model() {
+        let status = |id, state| ProviderStatus {
+            id,
+            label: name(id),
+            maker: String::new(),
+            methods: Vec::new(),
+            state,
+        };
+        let ready = ProviderState::Connected {
+            model: "Example".into(),
+            account: None,
+            method: ConnectMethod::SignIn,
+        };
+        let mut all = vec![status(ProviderId::Copilot, ready)];
+        assert_eq!(model(&all, ProviderId::Copilot), Some("Example"));
+        assert_eq!(model(&all, ProviderId::Claude), None);
+        for state in [
+            ProviderState::Disconnected,
+            ProviderState::AwaitingSignIn {
+                url: String::new(),
+                code: None,
+                expires_ms: 1,
+            },
+            ProviderState::Failed {
+                message: "Sign-in expired.".into(),
+            },
+        ] {
+            all.push(status(ProviderId::Claude, state));
+            assert_eq!(model(&all, ProviderId::Claude), None);
+            all.pop();
+        }
+    }
 }

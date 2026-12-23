@@ -206,6 +206,115 @@ async function lines(page, words) {
   };
 }
 
+// Only the connection status is simulated. Local answers come from the service; a request
+// for a model never leaves the test, even if the window gets the choice wrong.
+async function providers(t, { chosen = null, connected = null } = {}) {
+  const sent = [];
+  const page = await desk({
+    before: async page => {
+      await first(page);
+      await page.route(/\/api\/boot\b/, async route => {
+        const response = await route.fetch();
+        const boot = await response.json();
+        boot.canvas = [];
+        boot.settings.provider = chosen;
+        for (const provider of boot.providers) {
+          const method = provider.id === "copilot" ? "sign_in" : "api_key";
+          provider.state = provider.id === connected
+            ? { state: "connected", model: "Test only", account: null, method }
+            : { state: "disconnected" };
+        }
+        await route.fulfill({ response, json: boot });
+      });
+      await page.route("**/api/setting", route => route.fulfill({ contentType: "application/json", body: "null" }));
+      await page.route("**/api/ask", route => {
+        const { compose_locally } = route.request().postDataJSON();
+        sent.push(compose_locally);
+        if (compose_locally) return route.continue();
+        const notice = {
+          reason: "provider_rejected", title: "The provider declined the request",
+          detail: "The test provider refused.", can_compose_locally: true,
+        };
+        const timing = { gather_ms: 1, compose_ms: 1, check_ms: 0, total_ms: 2 };
+        const events = [{ type: "notice", notice }, { type: "done", timing }];
+        return route.fulfill({ contentType: "application/x-ndjson", body: events.map(e => JSON.stringify(e)).join("\n") + "\n" });
+      });
+    },
+  });
+  t.after(() => page.context().close());
+  return { page, sent };
+}
+
+async function submit(page, expected) {
+  const { taken } = await lines(page, "what needs a reply?");
+  assert.deepEqual(taken, ["Ask"]);
+  const line = page.locator('[data-testid=entry][aria-selected="true"] span');
+  assert.match(await line.innerText(), expected);
+  await page.keyboard.press("Enter");
+  await page.locator(`${answer} :is([data-testid=view], [data-testid=notice])`).waitFor();
+  await still(page);
+}
+
+async function localAnswer({ page, sent }, missing) {
+  const local = "Answered on this computer, without a model";
+  await submit(page, new RegExp(missing ? `${missing} isn't connected\\. ${local}` : `^${local}$`));
+  assert.deepEqual(sent, [true]);
+  const view = page.locator(`${answer} [data-testid=view]`);
+  assert.equal(await view.getAttribute("data-provenance"), "local");
+  const foot = view.locator("footer");
+  assert.match(await foot.innerText(), /On this computer, without a model/);
+  if (missing) assert.match(await foot.innerText(), new RegExp(`${missing} wasn't connected`));
+  const name = missing ?? "Copilot";
+  await foot.getByRole("button", { name: `Connect ${name}`, exact: true }).click();
+  await page.locator(`[data-id="connect/${name}"] .w-system-connect`).waitFor();
+  assert.ok(await view.isVisible());
+  fine(page);
+}
+
+test("With nobody connected, Ask stays local and offers Copilot", async t => {
+  await localAnswer(await providers(t));
+});
+
+test("Choosing an unconnected Claude in Settings does not send the question to another model", async t => {
+  const desk = await providers(t, { connected: "copilot" });
+  const { page } = desk;
+  await page.keyboard.press("Control+,");
+  const row = page.locator('[data-setting="provider"]');
+  await row.getByRole("button", { name: /answers what you ask/ }).click();
+  await row.getByRole("radio", { name: "Claude" }).click();
+  await row.getByText(/Connect Claude first\. Until then, AkashOS answers on this computer/).waitFor();
+  await localAnswer(desk, "Claude");
+});
+
+test("Signing out keeps the way back to the provider that was chosen", async t => {
+  const desk = await providers(t, { chosen: "gpt", connected: "gpt" });
+  const { page } = desk;
+  await page.route("**/api/providers/gpt", route => route.fulfill({
+    json: { id: "gpt", label: "GPT", maker: "OpenAI", methods: ["sign_in"], state: { state: "disconnected" } },
+  }));
+  await lines(page, "Disconnect GPT");
+  await page.keyboard.press("Enter");
+  await page.locator("[data-testid=entry][data-sure]").waitFor();
+  const cleared = page.waitForRequest("**/api/setting");
+  await page.keyboard.press("Enter");
+  assert.deepEqual((await cleared).postDataJSON().to, { setting: "provider", value: null });
+  await localAnswer(desk, "GPT");
+});
+
+test("A connected provider's refusal stands until the person asks without a model", async t => {
+  const { page, sent } = await providers(t, { chosen: "claude", connected: "claude" });
+  await submit(page, /Claude gets the question and short extracts/);
+  assert.deepEqual(sent, [false]);
+  assert.equal(await page.getByTestId("notice").getAttribute("data-reason"), "provider_rejected");
+  assert.equal(await page.locator(`${answer} [data-testid=view]`).count(), 0);
+  await page.getByRole("button", { name: "Ask without a model" }).click();
+  const local = page.locator(`${answer} [data-provenance=local]`);
+  await local.waitFor();
+  assert.deepEqual(sent, [false, true]);
+  assert.doesNotMatch(await local.locator("footer").innerText(), /Connect |wasn't connected|Composed by/);
+  fine(page);
+});
+
 test("What can be done comes before the question, and the question before what was found", async () => {
   const page = await desk();
   for (const words of ["make it darker", "can you make it darker?"]) {
@@ -306,6 +415,54 @@ test("Pictures keep their place while they come, and one of them can be seen lar
   await page.keyboard.press("Escape");
   await still(page);
   assert.equal(await page.locator(answer).count(), 0);
+  fine(page);
+  await page.context().close();
+});
+
+test("A task is ticked off and taken back with the keys, and nothing moves for it", async () => {
+  const page = await desk();
+  await ask(page, "What do I need for Tokyo?");
+  const words = () => page.locator(`${answer} :is(h1, .w-answer-says)`).allInnerTexts();
+  const cells = page.locator(`${answer} .part :is(th, td)`);
+  const places = () => cells.evaluateAll(all => all.map(one => {
+    const { x, y } = one.getBoundingClientRect();
+    return `${Math.round(x)} ${Math.round(y)}`;
+  }));
+  const [said, stood] = [await words(), await places()];
+  assert.match(said[1], /^Six tasks with one overdue, /);
+
+  const boxes = page.locator(`${answer} [role=checkbox]`);
+  const now = checked => page.waitForFunction(([boxes, checked]) => {
+    const box = document.querySelector(boxes);
+    return box === document.activeElement && box.ariaChecked === checked;
+  }, [`${answer} [role=checkbox]`, checked]);
+  await page.keyboard.press("ArrowDown");
+  await now("false");
+  const name = await boxes.first().getAttribute("aria-label");
+  for (const back of ["Space", "Control+z"]) {
+    await page.keyboard.press("Space");
+    await now("true");
+    const after = await words();
+    assert.equal(after[0], `\u201c${name}\u201d is done.`);
+    assert.match(after[1], /^Five tasks, /);
+    assert.deepEqual(await places(), stood);
+    await page.keyboard.press(back);
+    await now("false");
+    assert.deepEqual(await words(), said);
+    assert.deepEqual(await places(), stood);
+  }
+
+  // Its name leads to the task itself, and Esc back to its box.
+  await page.keyboard.press("ArrowDown");
+  const second = await boxes.nth(1).getAttribute("aria-label");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(([title, second]) => {
+    return [...document.querySelectorAll(title)].at(-1)?.innerText === second;
+  }, [`${answer} h1`, second]);
+  await still(page);
+  await page.keyboard.press("Escape");
+  await still(page);
+  assert.ok(await boxes.nth(1).evaluate(box => box === document.activeElement), "Esc leads back to its box");
   fine(page);
   await page.context().close();
 });

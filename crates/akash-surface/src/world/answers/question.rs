@@ -14,6 +14,7 @@ use crate::{
         areas,
         ask::words::Words,
         state::{Key, New, Place, World},
+        system::connect::{self, Composer},
     },
 };
 
@@ -161,12 +162,14 @@ pub fn offer(world: World, words: &Words) -> Option<Offer> {
     if words.is_empty() {
         return None;
     }
-    let effect = match world.shell.settings.with(|settings| settings.provider) {
-        Some(provider) => format!(
+    let local = "Answered on this computer, without a model";
+    let effect = match connect::composer(world) {
+        Composer::Model(provider) => format!(
             "{} gets the question and short extracts from what matches",
             name(provider)
         ),
-        None => "Answered on this computer, without a model".into(),
+        Composer::Missing(id) => format!("{} isn't connected. {local}", name(id)),
+        Composer::Local => local.into(),
     };
     Some(Offer {
         label: "Ask".into(),

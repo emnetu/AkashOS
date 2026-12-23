@@ -27,8 +27,10 @@ mod pictures;
 mod plot;
 mod several;
 mod sheet;
+mod stops;
 mod table;
 mod text;
+mod tick;
 
 use leptos::{either::EitherOf3, prelude::*};
 
@@ -38,8 +40,10 @@ pub use large::Large;
 pub use number::{Figure, Number};
 pub use pictures::{Album, Pictures, Room, Shot};
 pub use several::{Series, Several, Shared};
+pub use stops::enter;
 pub use table::Table;
 pub use text::Text;
+pub use tick::Tick;
 
 pub use crate::world::icon::{Icon, Sign};
 

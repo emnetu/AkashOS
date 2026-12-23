@@ -2,17 +2,18 @@
 //! change.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, HashSet},
     fmt, io,
     net::TcpListener,
     sync::{Arc, Mutex},
 };
 
 use akash_kernel::{
-    Kernel, KernelInfo, LinuxKernel, MemoryKernel, ProjectRecovery, Result, Volume,
+    Kernel, KernelInfo, LinuxKernel, MemoryKernel, ProjectRecovery, Result, Room, Volume,
 };
 
 pub const NOW: i64 = 1_760_000_000_000;
+const BLOCK: u64 = 4 << 10;
 
 pub struct Machine(Arc<Inner>);
 
@@ -25,7 +26,10 @@ struct Inner {
 
 #[derive(Default)]
 struct State {
-    volumes: BTreeSet<String>,
+    /// Each with the blocks that were ever written.
+    volumes: BTreeMap<String, HashSet<u64>>,
+    /// How large the disk is, and how much of it others take.
+    disk: Option<(u64, u64)>,
     key: Option<[u8; 32]>,
     /// How many more steps the disk takes before it says that it is full.
     fails_after: Option<usize>,
@@ -60,6 +64,20 @@ impl Machine {
         self.0.state.lock().unwrap().fails_after = step;
     }
 
+    /// Like on Linux, what was never written takes no room.
+    pub fn set_disk(&self, size: u64, others: u64) {
+        self.0.state.lock().unwrap().disk = Some((size, others));
+    }
+
+    /// What is free on it, and what our volumes take.
+    pub fn room(&self) -> (u64, u64) {
+        let state = self.0.state.lock().unwrap();
+        let (size, others) = state.disk.unwrap();
+        let free = state.free().unwrap();
+        (free, size - others - free)
+    }
+
+    /// The same without telling anyone.
     pub fn no_room_beyond(&self, bytes: Option<u64>) {
         self.0.state.lock().unwrap().most_bytes = bytes;
     }
@@ -89,13 +107,25 @@ impl Machine {
     pub fn disk(&self) -> Vec<u8> {
         let copy = self.0.kernel.after_power_cut(0);
         let mut all = Vec::new();
-        for name in &self.0.state.lock().unwrap().volumes {
+        for name in self.0.state.lock().unwrap().volumes.keys() {
             let volume = copy.volume(name).unwrap();
             let start = all.len();
             all.resize(start + volume.len().unwrap() as usize, 0);
             volume.read_at(0, &mut all[start..]).unwrap();
         }
         all
+    }
+}
+
+impl State {
+    fn free(&self) -> Option<u64> {
+        let (size, others) = self.disk?;
+        let ours: u64 = self
+            .volumes
+            .values()
+            .map(|blocks| blocks.len() as u64)
+            .sum();
+        Some(size.saturating_sub(others + ours * BLOCK))
     }
 }
 
@@ -148,8 +178,13 @@ impl Kernel for Machine {
     }
     fn volume(&self, name: &str) -> Result<Box<dyn Volume>> {
         let volume = self.0.kernel.volume(name)?;
-        self.0.state.lock().unwrap().volumes.insert(name.into());
-        Ok(Box::new(Disk(volume, self.0.clone())))
+        let mut state = self.0.state.lock().unwrap();
+        state.volumes.entry(name.into()).or_default();
+        Ok(Box::new(Disk {
+            name: name.into(),
+            volume,
+            machine: self.0.clone(),
+        }))
     }
     fn sealing_key(&self) -> Result<[u8; 32]> {
         let changed = self.0.state.lock().unwrap().key;
@@ -167,31 +202,56 @@ impl Kernel for Machine {
     }
 }
 
-struct Disk(Box<dyn Volume>, Arc<Inner>);
+struct Disk {
+    name: String,
+    volume: Box<dyn Volume>,
+    machine: Arc<Inner>,
+}
 
 impl fmt::Debug for Disk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        self.volume.fmt(f)
     }
 }
 
 impl Volume for Disk {
     fn len(&self) -> Result<u64> {
-        self.0.len()
+        self.volume.len()
     }
     fn set_len(&self, len: u64) -> Result<()> {
-        self.1.step(len)?;
-        self.0.set_len(len)
+        self.machine.step(len)?;
+        let mut state = self.machine.state.lock().unwrap();
+        let written = state.volumes.entry(self.name.clone()).or_default();
+        written.retain(|block| block * BLOCK < len);
+        self.volume.set_len(len)
     }
     fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<()> {
-        self.0.read_at(offset, out)
+        self.volume.read_at(offset, out)
     }
     fn write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
-        self.1.step(offset + data.len() as u64)?;
-        self.0.write_at(offset, data)
+        let end = offset + data.len() as u64;
+        self.machine.step(end)?;
+        let mut state = self.machine.state.lock().unwrap();
+        let free = state.free();
+        let written = state.volumes.entry(self.name.clone()).or_default();
+        let new = (offset / BLOCK..end.div_ceil(BLOCK)).filter(|block| !written.contains(block));
+        let new: Vec<u64> = new.collect();
+        if free.is_some_and(|free| new.len() as u64 * BLOCK > free) {
+            return Err(io::Error::from(io::ErrorKind::StorageFull).into());
+        }
+        written.extend(new);
+        self.volume.write_at(offset, data)
     }
     fn sync(&self) -> Result<()> {
-        self.1.step(0)?;
-        self.0.sync()
+        self.machine.step(0)?;
+        self.volume.sync()
+    }
+    fn room(&self) -> Result<Room> {
+        let state = self.machine.state.lock().unwrap();
+        let (Some((size, _)), Some(free)) = (state.disk, state.free()) else {
+            return Err(io::Error::from(io::ErrorKind::Unsupported).into());
+        };
+        let taken = state.volumes[&self.name].len() as u64 * BLOCK;
+        Ok(Room { size, free, taken })
     }
 }
