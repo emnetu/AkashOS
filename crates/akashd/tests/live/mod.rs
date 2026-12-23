@@ -12,7 +12,7 @@ mod isolated;
 const ORIGIN: &str = "http://127.0.0.1:7777";
 const OPEN: &str = "/api/live/terminal/open";
 
-fn request(path: &str, body: Value) -> Request<Body> {
+pub(super) fn request(path: &str, body: Value) -> Request<Body> {
     Request::post(path)
         .header("host", "127.0.0.1:7777")
         .header("origin", ORIGIN)
@@ -23,7 +23,7 @@ fn request(path: &str, body: Value) -> Request<Body> {
         .unwrap()
 }
 
-async fn post(app: &Router, path: &str, body: Value) -> Answer {
+pub(super) async fn post(app: &Router, path: &str, body: Value) -> Answer {
     send(app, request(path, body)).await
 }
 
@@ -47,16 +47,16 @@ async fn next_file_change(app: &Router, watch: Value) -> Value {
     event
 }
 
-async fn boot(app: &Router) -> Boot {
+pub(super) async fn boot(app: &Router) -> Boot {
     call(app, Method::GET, "/api/boot", "").await.json()
 }
 
-async fn granted(kernel: SharedKernel, root: &Path) -> Router {
+pub(super) async fn granted(kernel: SharedKernel, root: &Path) -> Router {
     let router = app(kernel, Surface::Bundled(SURFACE)).unwrap();
     window::opened(router, &window::launcher(&root.join("keys"))).await
 }
 
-fn projects() -> (tempfile::TempDir, SharedKernel) {
+pub(super) fn projects() -> (tempfile::TempDir, SharedKernel) {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = tmp.path();
     let mut kernel = LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0").unwrap();
@@ -352,7 +352,7 @@ async fn a_failed_checkpoint_blocks_the_save_and_undo_survives_a_new_grant() {
 async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
     let (tmp, kernel) = projects();
     let root = tmp.path().join("river");
-    let app = granted(kernel, tmp.path()).await;
+    let app = granted(kernel.clone(), tmp.path()).await;
     let id = &boot(&app).await.live.projects[0].project_id;
     let folder = json!({"project_id":id,"path":"src","directory":true});
     assert_eq!(
@@ -385,6 +385,12 @@ async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
     );
     assert_eq!(fs::read(root.join("src/moved")).unwrap(), b"first");
     delete["revision"] = moved["revision"].clone();
+    let mut invalid = delete.clone();
+    invalid["recursive"] = json!(true);
+    assert_eq!(
+        post(&app, "/api/live/delete", invalid).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     assert_eq!(
         post(&app, "/api/live/delete", delete).await.status,
         StatusCode::NO_CONTENT
@@ -401,6 +407,66 @@ async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
         StatusCode::NO_CONTENT
     );
     assert!(fs::read_dir(root).unwrap().next().is_none());
+    drop(app);
+    let kept = akash_live::Workspace::new(kernel.clone())
+        .unwrap()
+        .checkpoints();
+    let saved = kept.list(&*kernel.projects()[0]).unwrap();
+    let prior = kept.version(&saved[0].id, "src/moved").unwrap().unwrap();
+    assert_eq!(prior.data, b"first");
+}
+
+#[tokio::test]
+async fn deleting_contents_requires_consent_and_a_checkpoint_covering_the_entire_folder() {
+    let (tmp, kernel) = projects();
+    let root = tmp.path().join("river");
+    let src = root.join("src");
+    let project = &*kernel.projects()[0];
+    project.create("src/tools/run", b"run", true).unwrap();
+    fs::create_dir(src.join("empty")).unwrap();
+    fs::create_dir(src.join("node_modules")).unwrap();
+    fs::write(src.join("image"), [0, 255]).unwrap();
+    fs::write(src.join(".env.example"), "sample").unwrap();
+    let app = granted(kernel.clone(), tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    let delete = |allow_private: bool| {
+        post(
+            &app,
+            "/api/live/delete",
+            json!({"project_id":id, "path":"src", "directory":true,
+                   "recursive":true, "allow_private":allow_private}),
+        )
+    };
+    assert_eq!(delete(false).await.status, StatusCode::FORBIDDEN);
+    let busy = kernel
+        .volume(&format!("checkpoints-{}", project.identity()))
+        .unwrap();
+    assert_eq!(delete(true).await.status, StatusCode::INTERNAL_SERVER_ERROR);
+    drop(busy);
+    let skipped = delete(true).await;
+    assert_eq!(skipped.status, StatusCode::CONFLICT);
+    assert!(skipped.json::<ApiError>().message.contains("checkpoint"));
+    assert_eq!(fs::read(src.join("tools/run")).unwrap(), b"run");
+    assert!(src.join("empty").is_dir());
+    assert_eq!(fs::read(src.join("image")).unwrap(), [0, 255]);
+
+    fs::rename(src.join("node_modules"), root.join("node_modules")).unwrap();
+    assert_eq!(delete(true).await.status, StatusCode::NO_CONTENT);
+    assert!(!src.exists());
+    assert!(root.join("node_modules").is_dir());
+    drop(app);
+    let kept = akash_live::Workspace::new(kernel.clone())
+        .unwrap()
+        .checkpoints();
+    let saved = kept.list(project).unwrap();
+    assert!(matches!(
+        saved[0].covers,
+        akash_proto::Covers::Project { .. }
+    ));
+    let prior = |path| kept.version(&saved[0].id, path).unwrap().unwrap();
+    assert_eq!(prior("src/image").data, [0, 255]);
+    assert_eq!(prior("src/.env.example").data, b"sample");
+    assert_eq!(prior("src/tools/run").executable, cfg!(unix));
 }
 
 #[tokio::test]
@@ -478,18 +544,28 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
             json!({"project_id":id,"kind":kind,"query":query,"include_ignored":include}),
         )
     };
-    let names = search("name", "srcs/rendrer.rs", false)
-        .await
-        .json::<Value>();
-    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
+    // A page ends early once something was found, so a busy computer needs several.
+    let found = async |kind: &str, query: &str, include: bool| {
+        let mut page = search(kind, query, include).await.json::<Value>();
+        let mut hits = Vec::new();
+        loop {
+            hits.append(page["matches"].as_array_mut().unwrap());
+            if page["cursor"].is_null() {
+                return hits;
+            }
+            let more = json!({"project_id":id,"cursor":page["cursor"]});
+            page = post(&app, "/api/live/search/more", more).await.json();
+        }
+    };
+    let names = found("name", "srcs/rendrer.rs", false).await;
+    assert_eq!(names[0]["path"], "sources/renderer.rs");
     assert_eq!(
-        names["matches"][0]["positions"],
+        names[0]["positions"],
         json!([0, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18])
     );
-    let names = search("name", "renedrer.rs", false).await.json::<Value>();
-    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
-    let plain = search("text", "match.42", false).await.json::<Value>();
-    let hits = plain["matches"].as_array().unwrap();
+    let names = found("name", "renedrer.rs", false).await;
+    assert_eq!(names[0]["path"], "sources/renderer.rs");
+    let hits = found("text", "match.42", false).await;
     assert_eq!(hits.len(), 3);
     assert_eq!(hits[0]["path"], "public.log");
     assert_eq!(hits[1]["line"], 2);
@@ -497,8 +573,7 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
     assert_eq!(hits[2]["column"], 16);
     assert_eq!(hits[2]["snippet"], "\u{1f34a} match.42 and MATCH.42 here");
     assert_eq!(hits[2]["highlight"], json!({"start":15,"end":23}));
-    let all = search("regex", r"match\.\d+", true).await.json::<Value>();
-    assert_eq!(all["matches"].as_array().unwrap().len(), 5);
+    assert_eq!(found("regex", r"match\.\d+", true).await.len(), 5);
     assert_eq!(
         search("regex", "[", true).await.status,
         StatusCode::UNPROCESSABLE_ENTITY
@@ -525,8 +600,13 @@ async fn a_new_project_search_invalidates_even_a_partially_consumed_page() {
             json!({"project_id":id,"cursor":cursor}),
         )
     };
+    assert_eq!(first["matches"][0]["column"], 1);
+    let last = first["matches"].as_array().unwrap().last().unwrap();
     let second = more(&first["cursor"]).await.json::<Value>();
-    assert!(second["matches"][0]["column"].as_u64().unwrap() > 1);
+    assert_eq!(
+        second["matches"][0]["column"],
+        last["column"].as_u64().unwrap() + 5
+    );
     assert_eq!(more(&first["cursor"]).await.status, StatusCode::CONFLICT);
     assert_eq!(
         post(
@@ -651,6 +731,8 @@ async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_indepen
     assert_eq!(ids, ["gone", "other"]);
     for invalid in [
         json!({}),
+        json!({"machine":false}),
+        json!({"machine":"yes"}),
         json!({"terminals":[{"session_id":"a"},{"session_id":"a"}]}),
         json!({"terminals":[{"session_id":"a","command":"no"}]}),
     ] {
@@ -659,6 +741,67 @@ async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_indepen
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }
+}
+
+#[tokio::test]
+async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
+    use akash_proto::{FileState, StreamEvent, TerminalOutput};
+    use futures_util::StreamExt;
+    use tokio::time::{Duration, timeout};
+
+    let app = service().await;
+    let path = "/api/stream";
+    let only = post(&app, path, json!({"machine":true})).await;
+    assert_eq!(only.status, StatusCode::OK);
+    assert_eq!(only.header("content-type"), "application/x-ndjson");
+    assert_eq!(only.header("cache-control"), "no-store");
+    let event = only.json::<Value>();
+    assert_eq!(event["source"], "machine");
+    assert_eq!(event["current"], json!({"scope":"unavailable","at_ms":NOW}));
+    assert_eq!(event["workloads"], json!([]));
+    assert!(
+        event["why_slow"]
+            .as_str()
+            .unwrap()
+            .contains("not available")
+    );
+
+    let mixed = request(
+        path,
+        json!({
+            "machine": true,
+            "world": true,
+            "runs": {"after": 0},
+            "terminals": [{"session_id": "gone"}],
+            "files": [{"project_id":"missing", "path":"book", "revision":"0".repeat(64)}]
+        }),
+    );
+    let response = app.oneshot(mixed).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let first = response
+        .into_body()
+        .into_data_stream()
+        .take(5)
+        .map(|line| serde_json::from_slice::<StreamEvent>(&line.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    let lines = timeout(Duration::from_secs(5), first).await.unwrap();
+    assert!(lines.iter().any(|line| matches!(line, StreamEvent::World)));
+    assert!(
+        lines
+            .iter()
+            .any(|line| matches!(line, StreamEvent::Runs(_)))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| matches!(line, StreamEvent::Machine { .. }))
+    );
+    assert!(lines.iter().any(|line| matches!(line,
+        StreamEvent::Terminal { event, .. } if matches!(event.event, TerminalOutput::Ended)
+    )));
+    assert!(lines.iter().any(|line| matches!(line,
+        StreamEvent::File { event } if event.state == FileState::Ended
+    )));
 }
 
 #[tokio::test]

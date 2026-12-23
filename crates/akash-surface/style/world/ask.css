@@ -55,6 +55,48 @@
   box-shadow: inset 0 0 0 1px var(--w-line);
 }
 
+/* Found files and lines. The folder gives way before the name does. */
+.w-entry .w-entry-file {
+  display: flex;
+  min-width: 0;
+  font-family: var(--w-mono);
+  font-size: var(--w-small);
+}
+
+.w-entry .w-entry-file span {
+  color: inherit;
+  font-size: inherit;
+}
+
+.w-entry .w-entry-file + span {
+  font-family: var(--w-mono);
+}
+
+.w-entry mark {
+  color: var(--w-ink);
+  background: none;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.w-found {
+  display: flex;
+  align-items: baseline;
+  gap: var(--w-3);
+  padding: var(--w-2) var(--w-4) 0;
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+}
+
+.w-found[hidden] {
+  display: none;
+}
+
+.w-found [role="status"] {
+  flex: 1;
+}
+
 .w-entry[data-sure] span {
   color: var(--w-needs-text);
 }

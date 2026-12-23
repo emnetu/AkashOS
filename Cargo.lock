@@ -212,6 +212,8 @@ dependencies = [
 name = "akash-run"
 version = "0.1.0"
 dependencies = [
+ "akash-checkpoints",
+ "akash-diff",
  "akash-kernel",
  "akash-proto",
  "async-trait",
@@ -262,10 +264,12 @@ version = "0.1.0"
 dependencies = [
  "akash-agent",
  "akash-cards",
+ "akash-checkpoints",
  "akash-fs",
  "akash-kernel",
  "akash-live",
  "akash-proto",
+ "akash-run",
  "anyhow",
  "axum",
  "base64 0.22.1",

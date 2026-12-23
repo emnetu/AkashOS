@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import test from "node:test";
+import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
+import { servicePractice } from "../day-practice.mjs";
+import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
+import { serviceExplanation, serviceHistory } from "../day-system.mjs";
+import { checkStep, dayHtml } from "../day.mjs";
+import { checkDiff, edits, serviceConflict } from "../day-work.mjs";
+import { use } from "../day-ui.mjs";
+
+const project = { name: projectName, place: "the-place", project_id: "the-project" };
+const boot = { live: { projects: [project] } };
+
+function service(t, reply, check) {
+  const value = () => randomBytes(32).toString("base64url");
+  t.mock.method(globalThis, "fetch", async (url, { headers, body, method }) => {
+    const { pathname: path, searchParams } = new URL(url);
+    if (path === "/api/enter") return Response.json({ proof: value() });
+    if (/^\/api\/(live\/|run\/|stream$)/.test(path)) assert.equal(headers.Origin, origin);
+    if (path.startsWith("/api/live/")) assert.equal(JSON.parse(body).project_id, project.project_id);
+    return reply(path, body && JSON.parse(body), method, searchParams);
+  });
+  return withWindows(value, async () => {
+    await enterWindow();
+    await check();
+  });
+}
+
+test("a place must describe the actual project and not call a partial scan clean", async t => {
+  let line = "Some files couldn't be compared.";
+  await service(t, path => {
+    if (path === "/api/world") return Response.json({ places: [{
+      id: project.place, name: project.name, project: project.project_id, standing: { line, pace: "quiet" },
+    }] });
+    assert.equal(path, "/api/live/repository");
+    return Response.json({ branch: "day", partial: true, changes: [] });
+  }, async () => {
+    assert.equal(await standing(boot), line);
+    line = "Everything is committed on day.";
+    await assert.rejects(standing(boot), /Standing disagrees/);
+  });
+});
+
+test("project search follows empty pages and checks every matching line across files", async t => {
+  const other = "src/other.rs";
+  const page = (matches, cursor = null) => Response.json({ matches, cursor, partial: false });
+  await service(t, (path, body) => {
+    if (path === "/api/live/search/more") {
+      assert.equal(body.cursor, 2);
+      return page([{ kind: "text", path: other, line: 8, snippet: word },
+        { kind: "text", path: file, line: 3, snippet: word }]);
+    }
+    assert.equal(path, "/api/live/search");
+    return body.kind === "name" ? page([{ kind: "name", path: file }]) : page([], 2);
+  }, async () => {
+    const lines = [`${file}:3`, `${other}:8`];
+    assert.deepEqual(await findInProject(boot, lines), { matches: 2, files: 2, partial: false });
+    await assert.rejects(findInProject(boot, [...lines, `${other}:9`]), /differ from git grep/);
+  });
+});
+
+test("missing routes are different from failed service calls", async t => {
+  let status = 404;
+  await service(t, () => new Response(null, { status }), async () => {
+    await assert.rejects(findInProject(boot, []), NotBuilt);
+    status = 500;
+    await assert.rejects(findInProject(boot, []), /HTTP 500/);
+  });
+});
+
+test("a step needs both proofs and never retries a broken interaction as service only", async () => {
+  const missing = () => { throw new NotBuilt("No named control."); };
+  const found = () => "Found the file.";
+  const broken = () => { throw new ProtocolError("HTTP 500"); };
+  for (const [interact, fallback, expected] of [
+    [missing, missing, "not built yet"],
+    [missing, found, "service only"],
+    [missing, broken, "fails"],
+    [async confirm => { await confirm(found); return "Opened the file."; }, null, "works"],
+    [async confirm => { await confirm(found); return missing(); }, null, "service only"],
+    [async confirm => { await confirm(found); throw new Error("The click failed"); }, found, "fails"],
+    [() => "Opened the file.", found, "fails"],
+  ]) {
+    const row = { status: "not built yet" };
+    await checkStep(row, interact, fallback);
+    assert.equal(row.status, expected);
+    assert(row.seen);
+    if (expected !== "fails") assert(row.service && row.serviceMs >= 0);
+  }
+});
+
+test("no hidden save shortcut substitutes for a missing control", async () => {
+  let pressed;
+  const page = { getByText: () => ({ filter: () => ({ count: () => 0 }) }),
+    keyboard: { press: key => { pressed = key; } } };
+  await assert.rejects(use(page, { isVisible: () => false }, "Save", { key: "Control+s", hint: /Ctrl S/ }),
+    /No visible Save/);
+  assert.equal(pressed, undefined);
+});
+
+const repo = { original: "use crate::Clock;\n/// One column.\npub struct Day;\n" };
+
+test("a conflict must return the exact unsaved text and leave the other writer's version intact", async t => {
+  let disk = { text: repo.original, revision: "0" };
+  let loseDraft = false;
+  await service(t, (path, body) => {
+    assert.equal(body.path, file);
+    if (path === "/api/live/read") return Response.json(disk);
+    assert.equal(path, "/api/live/save");
+    if (body.revision !== disk.revision) {
+      return Response.json({ current: disk, proposed: loseDraft ? "" : body.text }, { status: 409 });
+    }
+    disk = { text: body.text, revision: String(Number(disk.revision) + 1) };
+    return Response.json(disk);
+  }, async () => {
+    await serviceConflict(boot, repo);
+    assert.equal(disk.text, edits(repo.original).incoming.text);
+    disk = { text: repo.original, revision: "0" };
+    loseDraft = true;
+    await assert.rejects(serviceConflict(boot, repo), /preserve both versions/);
+  });
+});
+
+test("a diff of the draft rather than the version on disk cannot pass", () => {
+  const versions = edits(repo.original);
+  const addition = { kind: "addition", new_line: 2, text: versions.incoming.line };
+  const lines = [{ kind: "removal", old_line: 2, text: versions.original }, addition];
+  const diff = { files: [{ path: file, kind: "modified", hunks: [{ lines }] }], partial: false };
+  assert.doesNotThrow(() => checkDiff(diff, versions));
+  addition.text = versions.draft.line;
+  assert.throws(() => checkDiff(diff, versions), /working diff/);
+});
+
+test("practice requires disclosure, exact review, and undo of both additions", async t => {
+  const path = "practice-run.md";
+  const extra = "practice-run.unmentioned.md";
+  const text = "A note.\n";
+  const other = "A second note.\n";
+  const run_id = "practice";
+  let run, onDisk, fault;
+  await service(t, (url, body) => {
+    switch (url) {
+      case "/api/run/updates": return Response.json({ runs: run ? [run] : [] });
+      case "/api/run/start":
+        assert.deepEqual(body.with, { agent: "practice" });
+        run = { run_id, by: body.with, project_id: body.project_id, state: "needs_you", question: {
+          question_id: "q", state: { is: "open" }, before: "This run", choices: [
+            { writes: [] }, { writes: [{ path, was: [], becomes: ["A note."] }] },
+          ],
+        } };
+        return Response.json(run);
+      case "/api/live/list": return Response.json(onDisk ? [{ name: extra }] : []);
+      case "/api/run/answer":
+        assert.deepEqual(body, { run_id, question_id: "q", answer: { with: "choice", choice: 1 } });
+        run.state = "ready";
+        run.question.state = { is: "answered", answer: body.answer, read_ms: 10, used: { path } };
+        return Response.json(run);
+      case "/api/run/review":
+        if (fault === "unbuilt") return new Response(null, { status: 404 });
+        return Response.json({ run_id, revision: "read", outdated: [],
+          files: [path, extra].map(path => ({ path, kind: "added" })),
+          blocks: [extra, path].map(path => ({ path, standing: { is: "fits" } })),
+          handed: { unsaid: fault === "hidden" ? [] : [0], sentences: [] } });
+      case "/api/run/file":
+        return Response.json({ start: { is: "missing" }, now: { is: "missing" },
+          agent: { is: "text", text: body.path === extra ? other : fault === "different" ? "Another change." : text } });
+      case "/api/run/apply":
+        assert.deepEqual(body, { run_id, revision: "read", blocks: [1, 0] });
+        onDisk = true;
+        run.state = "applied";
+        run.can_undo = true;
+        return Response.json({ run });
+      case "/api/live/read":
+        return Response.json({ text: body.path === extra ? (fault === "partial" ? "" : other) : text });
+      case "/api/run/undo":
+        onDisk = fault === "left behind";
+        run.last = { kind: "undone" };
+        run.can_undo = false;
+        return Response.json({ run });
+      default: assert.fail(`Unexpected request to ${url}`);
+    }
+  }, async () => {
+    await servicePractice(boot);
+    for (const [scenario, reason] of [["unbuilt", NotBuilt], ["different", /reviewed change/],
+      ["hidden", /unrequested/], ["partial", /did not write/], ["left behind", /should not be in the project/]]) {
+      run = undefined;
+      onDisk = false;
+      fault = scenario;
+      await assert.rejects(servicePractice(boot), reason);
+    }
+  });
+});
+
+test("setting and note undos must restore the originals, not just report success", async t => {
+  const note = { id: "note-packing", title: "Packing", body: { text: "A lamp." } };
+  const appearance = { what: "setting", setting: "appearance" };
+  const target = { what: "item", id: note.id };
+  const entries = [];
+  function record(target, extra) {
+    const change = { seq: entries.length + 1, target, by: { who: "person" }, can_undo: true, ...extra };
+    entries.unshift(change);
+    return change;
+  }
+  let settings = { appearance: "auto" };
+  let item = note;
+  let corrupt = false;
+  await service(t, (path, body, method, params) => {
+    if (path === "/api/boot") return Response.json({ settings });
+    if (path === "/api/settings" && method === "PUT") {
+      settings = body;
+      record(appearance);
+      return new Response(null);
+    }
+    if (path === "/api/history") {
+      return Response.json({ entries: params.get("bin") ? entries.filter(e => !item && e.bin_until_ms) : entries });
+    }
+    if (path === "/api/item/note-packing") {
+      if (method === "GET") return item ? Response.json({ item }) : new Response(null, { status: 404 });
+      assert.equal(method, "DELETE");
+      item = null;
+      return Response.json(record(target, { name: note.title, at_ms: 1, bin_until_ms: 2 }));
+    }
+    const last = entries[0];
+    assert.equal(path, `/api/history/${last.seq}/undo`);
+    if (last.target === appearance) settings = { appearance: "auto" };
+    else item = corrupt ? { ...note, body: { text: "" } } : note;
+    return Response.json({ outcome: "done", change: record(last.target, { undoes: last.seq }) });
+  }, async () => {
+    await serviceHistory();
+    corrupt = true;
+    await assert.rejects(serviceHistory(), /original note/);
+  });
+});
+
+test("the machine proof needs a dated explanation, not a missing stream or an unrelated error", async t => {
+  const reading = { source: "machine", current: { scope: "container", at_ms: 321 },
+    why_slow: "These readings do not explain the slowdown." };
+  let response;
+  await service(t, (path, body) => {
+    assert.equal(path, "/api/stream");
+    assert.deepEqual(body, { machine: true });
+    return response;
+  }, async () => {
+    const data = new TextEncoder().encode(`${JSON.stringify(reading)}\n`);
+    response = new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(data.slice(0, 30));
+      controller.enqueue(data.slice(30));
+    } }));
+    assert.equal(await serviceExplanation(), reading.why_slow);
+    response = new Response(`${JSON.stringify({ ...reading, current: {} })}\n`);
+    await assert.rejects(serviceExplanation(), /dated machine explanation/);
+    response = Response.json({ message: "AkashOS did not understand that request." }, { status: 422 });
+    await assert.rejects(serviceExplanation(), NotBuilt);
+    response = Response.json({ message: "Bad data" }, { status: 422 });
+    await assert.rejects(serviceExplanation(), ProtocolError);
+  });
+});
+
+test("a failed navigation preserves safe observations, not driver URLs, in both reports", async () => {
+  const marker = randomBytes(32).toString("base64url");
+  const row = { step: 1, task: "Project", pictures: ["01-place.png"] };
+  await checkStep(row, async confirm => {
+    await confirm(() => "A < B");
+    throw new Error(`${origin}/#enter=${marker}`);
+  });
+  const report = { revision: "revision", binarySha256: "build", steps: [row] };
+  const html = dayHtml(report, import.meta.dirname);
+  assert.equal(row.status, "fails");
+  assert(!JSON.stringify(report).includes(marker) && !html.includes(marker));
+  assert.match(html, /A &lt; B/);
+  assert.match(html, /<img src="file:[^"]+01-place\.png"/);
+});

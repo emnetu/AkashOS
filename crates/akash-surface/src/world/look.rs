@@ -30,7 +30,7 @@ pub fn follow(world: World) {
                 let middle = place.spot.get_untracked();
                 if layout::frame(middle).grown(-200.0).touches(&eye) {
                     world.draw_place(place);
-                    set(place.in_sight, true);
+                    world.see(place, true);
                 }
             }
         }
@@ -57,20 +57,12 @@ fn draw_for(world: World, camera: Camera) {
     let around = eye.grown(eye.w * 0.2);
     let drawn = world.drawn.get_untracked();
     for place in world.places.get_untracked() {
-        let ground = layout::frame(place.spot.get_untracked());
-        let things = || {
-            place
-                .things
-                .get_untracked()
-                .into_iter()
-                .map(|thing| world.rect(thing))
-        };
-        let whole = Rect::around(things().chain([ground])).unwrap_or(ground);
-        let in_sight = whole.touches(&around);
+        let frame = layout::frame(place.spot.get_untracked());
+        let in_sight = frame.touches(&around) || world.ground(place).touches(&around);
         if in_sight && !drawn.contains(&place) {
             world.slices.add(move || world.draw_place(place));
         }
-        set(place.in_sight, in_sight);
+        world.see(place, in_sight);
         if in_sight {
             for thing in place.things.get_untracked() {
                 show(world, thing, camera, &around);

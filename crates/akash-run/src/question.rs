@@ -2,16 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use akash_diff::diff_text;
 use akash_proto::{
-    QuestionId, QuestionState, RunChoice, RunFinding, RunLines, RunPlace, RunQuestion, RunReply,
-    RunStepKind, Said,
+    DiffHunk, DiffLine, DiffLineKind, QuestionId, QuestionState, RunChoice, RunFinding, RunLines,
+    RunPlace, RunQuestion, RunReply, RunStepKind, Said,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     copy::{Changed, Copy, No, Text, Tried, Trouble, now_in, path_of},
-    store::digest,
+    store::{digest, digest_of},
     tools::{Effect, LINE_CHARS, Then, around, clean, edit, lines_of, said, write},
 };
 
@@ -185,6 +186,7 @@ pub(crate) fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
     let question = RunQuestion {
         question_id: QuestionId(String::new()),
         first: QuestionId(String::new()),
+        cause: String::new(),
         asked_ms: 0,
         doing: said(&input.doing, TEXT),
         before: Said(clean(before.trim_start(), TEXT)),
@@ -223,6 +225,25 @@ fn gap(sentence: &str) -> Option<(&str, &str)> {
     let after = after.trim_start_matches('_');
     let said_something = !before.trim().is_empty() || !after.trim().is_empty();
     (said_something && !after.contains(GAP)).then_some((before, after))
+}
+
+/// The sentence with its gap.
+pub(crate) fn sentence(question: &RunQuestion) -> String {
+    format!("{}…{}", question.before.0, question.after.0)
+}
+
+/// Equal for questions of any run that the same answer fits. Whatever differs in what the
+/// person sees of the answers, even the line, makes it another one.
+pub(crate) fn cause(project: &str, question: &RunQuestion) -> String {
+    let place = question.place.as_ref();
+    let asks = (
+        project,
+        place.map(|place| (&place.path, place.line, &place.lines)),
+        (&question.before, &question.after),
+        &question.choices,
+        question.suggestion.is_some(),
+    );
+    digest_of(&asks)
 }
 
 /// Whether both ask for the same thing, so that the person can go on where they were.
@@ -412,18 +433,54 @@ fn follow(place: &mut RunPlace, text: &str) -> bool {
     true
 }
 
-/// Where the agent changed the lines it had asked about.
+/// Where the agent changed the line it had asked about, or put something right next to it.
+/// A deleted file has no such place.
 pub(crate) fn used(question: &RunQuestion, changed: &Changed) -> Option<RunPlace> {
-    let mut place = question.place.clone()?;
-    let was = plain(changed.was.as_deref());
-    let now = plain(changed.now.as_deref());
-    if place.path != changed.path || !follow(&mut place, &was) || follow(&mut place.clone(), &now) {
+    let place = question.place.as_ref()?;
+    let now = changed.now.as_deref()?;
+    if place.path != changed.path {
         return None;
     }
-    let same = was.lines().zip(now.lines()).take_while(|(a, b)| a == b);
-    let line = (same.count() + 1).max(place.first_line as usize);
+    let (was, now) = (plain(changed.was.as_deref()), plain(Some(now)));
+    let asked = asked_line(place, &was)?;
+    let hunks = diff_text(&was, &now).ok()?;
+    let line = hunks.iter().find_map(|hunk| touches(hunk, asked))? as usize;
     let line = line.min(now.lines().count()).max(1);
     Some(excerpt(&changed.path, &now, line, 3))
+}
+
+/// The line asked about, also when the lines around it are different by now. Then it must
+/// be the only one of its kind.
+fn asked_line(place: &RunPlace, text: &str) -> Option<u32> {
+    let mut place = place.clone();
+    if follow(&mut place, text) {
+        return Some(place.line);
+    }
+    let asked = place.lines.get((place.line - place.first_line) as usize)?;
+    let lines = text.lines().zip(1..);
+    let mut same = lines.filter(|(line, _)| around(line, 0) == *asked);
+    let (_, line) = same.next()?;
+    same.next().is_none().then_some(line)
+}
+
+/// The line in the new text, if this part of a comparison touches `asked` in the old one.
+fn touches(hunk: &DiffHunk, asked: u32) -> Option<u32> {
+    let context = |line: &DiffLine| line.kind == DiffLineKind::Context;
+    let (mut old, mut new) = (hunk.old_start, hunk.new_start);
+    for block in hunk.lines.chunk_by(|a, b| context(a) == context(b)) {
+        let removed = block.iter().filter(|line| line.old_line.is_some()).count() as u32;
+        let added = block.iter().filter(|line| line.new_line.is_some()).count() as u32;
+        let touched = match removed {
+            0 => asked == old || asked + 1 == old,
+            _ => (old..old + removed).contains(&asked),
+        };
+        if touched && !context(&block[0]) {
+            return Some(new + (asked.saturating_sub(old)).min(added.saturating_sub(1)));
+        }
+        old += removed;
+        new += added;
+    }
+    None
 }
 
 /// The place an answer changed when AkashOS wrote its lines, in the file asked about if
@@ -535,11 +592,12 @@ mod tests {
         let mut question = RunQuestion {
             question_id: QuestionId("1".into()),
             first: QuestionId("1".into()),
+            cause: String::new(),
             asked_ms: 0,
             doing: Said(String::new()),
             before: Said(String::new()),
             after: Said(String::new()),
-            place: Some(excerpt("hours.toml", was, 2, 0)),
+            place: Some(excerpt("hours.toml", was, 2, 3)),
             found: Vec::new(),
             choices: Vec::new(),
             suggestion: None,
@@ -547,14 +605,22 @@ mod tests {
             outdated: Vec::new(),
             state: QuestionState::Open,
         };
-        let elsewhere = "monday = 8\nsaturday = 7\nsunday = 0\n";
-        assert_eq!(used(&question, &changed(was, elsewhere)), None);
-        let there = "tuesday = 7\nmonday = 7\nsaturday = 13\nsunday = 0\n";
-        let moved = "tuesday = 7\nmonday = 7\nsaturday = 7\nsunday = 0\n";
-        let place = used(&question, &changed(moved, there)).unwrap();
-        assert_eq!((place.line, place.first_line), (3, 1));
-        assert_eq!(place.lines[2], "saturday = 13");
+        let line =
+            |was: &str, now: &str| used(&question, &changed(was, now)).map(|place| place.line);
+        let beside = "monday = 8\nsaturday = 7\nsunday = 0\n";
+        assert_eq!(line(was, beside), None);
+        assert_eq!(line(beside, &beside.replace("y = 7", "y = 13")), Some(2));
+        let moved = format!("tuesday = 7\n{was}");
+        assert_eq!(
+            line(&moved, &moved.replace("saturday = 7", "a\nb")),
+            Some(3)
+        );
+        let below = was.replace("sunday", "# Until noon\nsunday");
+        assert_eq!(line(was, &below), Some(3));
+        assert_eq!(line(was, "monday = 7\n"), Some(1));
+        let twice = "saturday = 7\nsaturday = 7\n";
+        assert_eq!(line(twice, "saturday = 8\nsaturday = 7\n"), None);
         question.place = None;
-        assert_eq!(used(&question, &changed(moved, there)), None);
+        assert_eq!(used(&question, &changed(was, &below)), None);
     }
 }

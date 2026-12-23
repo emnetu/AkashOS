@@ -41,6 +41,8 @@ pub struct Before {
     pub calls: u32,
     /// Its latest question that was answered, and what it would have heard.
     pub answered: Option<(String, String)>,
+    /// What the person says to it now.
+    pub words: Option<String>,
 }
 
 /// How a model should work, for every provider alike. Goes where instructions go, never
@@ -66,8 +68,13 @@ or another secret.
 Ask the person only when the answer changes what you do and you can't find it out. They may \
 have been away for an hour, so a question has to make sense by itself.
 
-Use finish when you are done or can't go on. Write to the person in the language of their \
-task, in short plain sentences, without formatting.";
+Use finish when you are done or can't go on. First it shows you every place you changed. Then \
+use it again and say what is true now, one sentence for each thing the person gets, each with \
+the places that make it true. The person decides sentence by sentence and sees the rest as \
+something nobody asked for. Say what you didn't do as well.
+
+Write to the person in the language of their task, in short plain sentences, without \
+formatting.";
 
 /// The newest steps are the ones that help it to go on.
 const RETOLD: usize = 60;
@@ -84,9 +91,9 @@ impl Brief {
             return text;
         };
         text.push_str(
-            "\n\nYou have already worked on this and were interrupted. Your copy still has \
-             your changes, but this conversation starts anew, so read a file again before you \
-             change it. These were your latest steps:",
+            "\n\nYou have already worked on this. Your copy still has your changes, but this \
+             conversation starts anew, so read a file again before you change it. These were \
+             your latest steps:",
         );
         let skipped = before.steps.len().saturating_sub(RETOLD);
         for step in &before.steps[skipped..] {
@@ -101,6 +108,9 @@ impl Brief {
         }
         if let Some((question, answer)) = &before.answered {
             let _ = write!(text, "\n\nYou asked: {question}\n{answer}");
+        }
+        if let Some(words) = &before.words {
+            let _ = write!(text, "\n\nNow the person says to you:\n{words}");
         }
         text.push_str("\n\nGo on from here.");
         text

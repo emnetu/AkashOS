@@ -5,7 +5,7 @@
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template-rows: 3rem minmax(0, 1fr) auto;
+  grid-template-rows: minmax(3rem, auto) minmax(0, 1fr) auto;
   overflow: clip;
   color: var(--w-ink);
   background: var(--w-ground);
@@ -28,21 +28,17 @@
   outline-offset: 1px;
 }
 
-.w kbd {
-  display: inline-block;
-  min-width: 1.4em;
-  padding: 0 0.35em;
-  border: 1px solid var(--w-line);
-  border-radius: var(--w-corner-key);
-  color: var(--w-ink-2);
-  font: 400 0.6875rem / 1.5 var(--w-face);
-  text-align: center;
-  white-space: nowrap;
-}
 
 .w-name {
   font-weight: 600;
 }
+
+.w-hint {
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+  font-weight: 400;
+}
+
 
 /* A card and a short form are one large button with sentences in it. */
 .w :is(.w-card-go, .w-short) {
@@ -255,11 +251,14 @@
 .w-card .w-name {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--w-1);
 }
 
-.w-card .w-name span {
+.w-card .w-name kbd {
+  margin-left: auto;
+}
+
+.w-card .w-name :is(span, .w-hint) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -338,14 +337,14 @@
   content-visibility: hidden;
 }
 
-/* What a place says stands above its first column. The next one begins at the top. */
+/* If it gets longer while someone works below it, it grows up and covers nothing. */
 .w-head {
+  position: absolute;
+  bottom: calc(100% - var(--head));
+  left: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
   gap: var(--w-1);
-  width: var(--lead);
-  height: var(--head);
+  width: 100%;
 }
 
 .w-head .w-name {
@@ -366,17 +365,36 @@
   color: var(--w-ink-2);
 }
 
-/* What needs someone, and the answers */
+/* What needs someone, and the answers beside it */
+
+.w-needs {
+  position: absolute;
+  top: var(--foot);
+  left: 0;
+  display: grid;
+  gap: var(--w-2);
+  width: 100%;
+}
 
 .w-need {
   display: grid;
-  gap: var(--w-1);
-  justify-items: start;
-  margin-top: var(--w-2);
+  grid-template-columns: minmax(0, 1fr) fit-content(58%);
+  align-items: center;
+  gap: var(--w-1) var(--w-5);
   padding: var(--w-2) var(--w-3);
   border: 1px solid var(--w-needs);
   border-radius: var(--w-corner-box);
   background: var(--w-sheet);
+}
+
+.w-need > .w-offers {
+  grid-area: 1 / 2;
+  justify-content: end;
+}
+
+.w-need > .w-effect {
+  grid-area: 2 / 2;
+  text-align: right;
 }
 
 .w-asks {
@@ -469,9 +487,7 @@
 
 /* The short form alone is seen, and its corners show the ground. */
 .w-thing:not([data-near]) .w-full {
-  border-color: transparent;
-  background: none;
-  box-shadow: none;
+  opacity: 0;
 }
 
 .w-short {

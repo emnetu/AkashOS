@@ -91,6 +91,16 @@ fn Window() -> impl IntoView {
     });
     let error = world.shell.connection.boot_error;
     let size = move |of: fn(&Settings) -> u8| world.shell.settings.with(of).to_string();
+    // In another size everything is laid out anew, also where someone is.
+    Effect::new(move |was: Option<u8>| {
+        let size = world.shell.settings.with(|settings| settings.text_size);
+        if was.is_some_and(|was| was != size) {
+            for place in world.drawn.get_untracked() {
+                world.come(place);
+            }
+        }
+        size
+    });
     view! {
         <main
             class="w"
@@ -174,14 +184,13 @@ fn Whereabouts() -> impl IntoView {
             .places
             .with(|places| places.iter().filter(|place| !place.desk).count())
     };
-    let name = move || {
+    let here = move || {
         let here = world.at.get().place?;
         let near = world.near.get();
         world
             .places
             .with(|places| places.iter().find(|place| place.key == here).copied())
             .filter(|_| near)
-            .map(|place| place.name.get())
     };
     view! {
         <nav class="w-where" aria-label="Where you are">
@@ -192,7 +201,9 @@ fn Whereabouts() -> impl IntoView {
                     n => format!("{n} projects"),
                 }} <kbd>"0"</kbd>
             </button>
-            {move || name().map(|name| view! { <strong>{name}</strong> })}
+            {move || {
+                here().map(|place| view! { <strong class="w-name"><place::Name place /></strong> })
+            }}
         </nav>
     }
 }
