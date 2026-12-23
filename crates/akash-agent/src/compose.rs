@@ -9,8 +9,8 @@ use akash_proto::{
 };
 
 use crate::{
-    gather::{Answer, Finder, Gap, Group},
-    intent::{Asks, Clause, Count, Scope, Shape, State},
+    gather::{Answer, Finder, Gap, Group, facts::Given},
+    intent::{Asks, Clause, Count, Part, Scope, Shape, State},
 };
 
 mod glance;
@@ -68,7 +68,8 @@ impl Answer {
             || clause.states().next().is_some()
             || clause.when().is_some()
             || self.intent.pressing
-            || self.intent.missed;
+            || self.intent.missed
+            || self.gap == Some(Gap::Unknown);
         if !understood || matches!(self.gap, Some(Gap::Unmatched(_) | Gap::Cannot(_))) {
             return None;
         }
@@ -224,6 +225,9 @@ impl Answer {
         let along = days >= 14
             && group.clause.when().is_some_and(|w| w.rolling)
             && !sums.iter().any(|a| group.clause.asks(*a));
+        // "The percentage of visitors who order" is a figure, whatever the days.
+        let share = |p: &Part| Given::asked(&p.said) == Some(Given::Share);
+        let along = along && !group.clause.parts.iter().any(share);
         // Two numbers in one question are held against each other.
         let together = items.len() > 1 && self.apart(&group.clause);
         // One day is a figure, not a line.
@@ -456,6 +460,9 @@ impl Answer {
                 }
             }
         }
+        if lead.is_none() && self.lapsed() > 0 {
+            next.push("What's overdue?".into());
+        }
         if let Some(who) = self.person().filter(|_| lead.is_some()) {
             let name = self.called(&self.world.people[who].person.name);
             if self.hits.len() > 1 && self.intent.scope != Scope::Overview {
@@ -477,7 +484,10 @@ impl Answer {
                     next.push(format!("What was the best day for {title}?"));
                 }
                 ItemKind::Event => {
-                    next.insert(0, format!("How long until {title}?"));
+                    let item = self.item(group.items[0]);
+                    if matches!(&item.body, ItemBody::Event(e) if e.start_ms > self.day.now) {
+                        next.insert(0, format!("How long until {}?", plans::titled(item)));
+                    }
                     next.push("What's on this week?".into());
                 }
                 ItemKind::Media => next.push("All my photos".into()),

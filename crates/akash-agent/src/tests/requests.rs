@@ -392,16 +392,30 @@ fn everyday_requests_find_the_right_things() {
     assert_eq!(score.passed + score.known_gaps, score.total);
 }
 
+/// Today, at the time in `AKASH_CLOCK` if there is one: "22:00".
+fn clock() -> Day {
+    let Ok(time) = std::env::var("AKASH_CLOCK") else {
+        return TODAY;
+    };
+    let (hours, minutes) = time.split_once(':').unwrap();
+    let minutes = 60 * hours.parse::<i64>().unwrap() + minutes.parse::<i64>().unwrap();
+    Day {
+        now: TODAY.now + (minutes - TODAY.minute(TODAY.now)) * 60_000,
+        ..TODAY
+    }
+}
+
 /// Shows how requests are read: `AKASH_ASK="one / two" cargo test -p akash-agent trace -- --ignored --nocapture`.
 #[test]
 #[ignore = "prints how the requests in AKASH_ASK are read"]
 fn trace() {
-    let fs = super::world::planted(TODAY);
-    let world = world(TODAY);
+    let day = clock();
+    let fs = super::world::planted(day);
+    let world = world(day);
     for ask in std::env::var("AKASH_ASK").unwrap().split(" / ") {
-        let turns: Vec<String> = ask.split(" >> ").map(|t| dated(t, TODAY)).collect();
+        let turns: Vec<String> = ask.split(" >> ").map(|t| dated(t, day)).collect();
         println!("\n{ask}");
-        super::describe(&world, turns.last().unwrap(), TODAY);
+        super::describe(&world, turns.last().unwrap(), day);
         let query = akash_fs::Query {
             text: turns.last().unwrap().clone(),
             limit: 6,
@@ -411,8 +425,11 @@ fn trace() {
             let why = hit.why.unwrap_or_default();
             println!("    near {:.2} {} ({why})", hit.score, hit.item.id);
         }
-        let reply = super::reply(&world, &turns, TODAY);
+        let reply = super::reply(&world, &turns, day);
         println!("  got  {:?}\n  said {}", reply.shown(), reply.said);
+        if let Some(view) = &reply.view {
+            println!("  next {}", view.followups.join(" / "));
+        }
     }
 }
 
@@ -425,9 +442,10 @@ fn aloud() {
         Ok(path) => std::fs::read_to_string(path).unwrap(),
         Err(_) => include_str!("requests.txt").into(),
     };
-    let world = world(TODAY);
-    for case in cases(&text, TODAY) {
-        let reply = super::reply(&world, &case.turns, TODAY);
+    let day = clock();
+    let world = world(day);
+    for case in cases(&text, day) {
+        let reply = super::reply(&world, &case.turns, day);
         println!("\n{}", case.turns.join(" >> "));
         if let Some(view) = &reply.view {
             let cards: Vec<String> = (view.cards.iter())
@@ -437,7 +455,7 @@ fn aloud() {
         }
         println!("  {}", reply.said);
         if let [ask] = case.turns.as_slice() {
-            let glance = crate::gather::Answer::glance(&world, ask, TODAY, None, 0);
+            let glance = crate::gather::Answer::glance(&world, ask, day, None, 0);
             println!(
                 "  ## {}\n  -- {}",
                 glance.headline.unwrap_or_default(),

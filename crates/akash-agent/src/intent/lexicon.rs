@@ -151,7 +151,7 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Leans(Event),
         "meet call chat visit fly flight attend lunch dinner breakfast coffee session conference
-         talk trip join plan happen going_on set_up party",
+         talk speak trip join plan happen going_on set_up party",
     ),
     (
         Sense::Leans(Todo),
@@ -163,7 +163,7 @@ const WORDS: &[(Sense, &str)] = &[
         "how_do_i how_to how_do_you edit version attach attachment sign contract agreement budget floor_plan floorplan kit
          manual brochure certificate instruction guideline",
     ),
-    (Sense::Leans(Note), "idea thought jot scribble speech list how_do_i how_to how_do_you"),
+    (Sense::Leans(Note), "idea thought thoughts jot scribble speech list how_do_i how_to how_do_you"),
     (Sense::Leans(Media), "landscape camera"),
     (Sense::Leans(Metric), "rate percentage percent average total"),
     (
@@ -203,27 +203,36 @@ const WORDS: &[(Sense, &str)] = &[
     (Sense::Asks(Asks::Who), "who whose whom"),
     (Sense::Asks(Asks::Why), "why how_come reason"),
     (Sense::Asks(Asks::HowMany), "how_many number_of count how_many_of"),
-    (Sense::Asks(Asks::HowMuch), "how_much"),
+    (
+        Sense::Asks(Asks::HowMuch),
+        "how_much what_does_it_cost what_would_it_cost what_did_it_cost what_do_we_charge
+         what_do_they_cost what_does_one_cost",
+    ),
     (
         Sense::Asks(Asks::HowLong),
-        "how_long duration how_far",
+        "how_long duration how_far how_much_time",
     ),
     (
         Sense::Asks(Asks::Until),
-        "how_soon how_far_off how_far_away countdown day_to day_until day_till how_long_until
+        "how_much_longer how_much_time_until how_much_time_till how_much_time_before
+         how_much_time_left how_long_left
+         how_soon how_far_off how_far_away countdown day_to day_until day_till how_long_until
          how_long_till how_long_before how_many_day_until how_many_day_to how_many_day_till
          how_many_day_before how_many_day_left week_until week_to how_many_week_until
          how_many_sleep_until how_many_sleep_till how_many_sleep_to how_many_night_until
          how_many_night_till",
     ),
-    (Sense::Asks(Asks::HowBig), "how_big how_large how_heavy size"),
+    (
+        Sense::Asks(Asks::HowBig),
+        "how_big how_large size",
+    ),
     (
         Sense::Asks(Asks::Doing),
         "how_is how_are how_do how_have how_am how_did how_does how_has how_was progress",
     ),
     (
         Sense::Asks(Asks::Contact),
-        "email_address address phone_number contact_detail reach get_hold_of",
+        "email_address address phone_number contact_detail reach get_hold_of get_in_touch",
     ),
     (Sense::Asks(Asks::Attached), "attached attachment enclosed"),
     (
@@ -325,11 +334,13 @@ const WORDS: &[(Sense, &str)] = &[
         "thing stuff item info information detail situation status update issue topic matter
          data bit piece something nothing someone anyone somebody anybody everyone everybody
          person place way kind sort type lot list set group number time version question name
-         part amount minute hour matching corresponding relevant word date",
+         part amount minute hour matching corresponding relevant word date entry record guy man
+         woman lady folks",
     ),
     (
         Sense::Quiet,
-        "before_i_forget by_the_way i_was_wondering just_wondering quick_question no_rush
+        "ugh argh uh um erm wow gosh yikes haha
+         before_i_forget by_the_way i_was_wondering just_wondering quick_question no_rush
          when_you_can if_you_can if_possible out_of_curiosity
          a an the of to in on at for from by with about as into onto off up down out over under
          is are am be been being was were do does did have has had can could will would shall
@@ -346,7 +357,7 @@ const WORDS: &[(Sense, &str)] = &[
          say write ask tell send hear mention want contact forward touch promise happen edit
          matter thought work start stop finish away look_like coming_in
          good nice great big small little long short whole
-         who's let's gonna wanna gotta cannot
+         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out
          aren isn wasn weren doesn didn don won haven hasn hadn couldn shouldn wouldn",
     ),
 ];
@@ -464,6 +475,15 @@ const TOGETHER: &[(&str, &str)] = &[
     ("be back", "return"),
     ("fly back", "return"),
     ("wake up", "sleep"),
+    ("people buy", "orders"),
+    ("customer buy", "orders"),
+    ("people work", "staff"),
+    ("how heavy", "how much weigh"),
+    ("how tall", "how much height"),
+    ("how wide", "how much width"),
+    ("how old", "when birthday"),
+    ("make on", "profit"),
+    ("make per", "profit"),
 ];
 
 /// Days are read elsewhere, but have to be known here so slips in them can be undone.
@@ -480,6 +500,11 @@ const ALIKE: &str = "
     invoice bill payment pay fee owe
     budget cost expense spend spending
     price pricing cost charge
+    charge fee invoice bill
+    profit margin leftover left
+    power electricity energy watt wattage volt
+    weight weigh kilo gram
+    fit hold seat stand capacity
     money revenue sale sell income earning earn cash turnover finance make
     preorder order sale sell
     contract agreement lease paperwork
@@ -493,7 +518,7 @@ const ALIKE: &str = "
     gift present
     birthday bday
     dentist dental teeth tooth
-    flight fly plane airport airline
+    flight fly airplane airport airline
     trip travel journey
     travel pack luggage suitcase
     hotel stay accommodation room
@@ -518,6 +543,7 @@ const ALIKE: &str = "
     guest attendee invitee headcount rsvp attendance
     delay late behind slow
     ship freight courier delivery send parcel
+    arrive delivery ship freight land transit
     parcel package delivery shipment
     receipt purchase
     newsletter subscriber reader audience mailing subscription
@@ -525,6 +551,7 @@ const ALIKE: &str = "
     checkout payment cart
     website site web webpage online shop store
     visit traffic visitor pageview hit
+    visit tour walkthrough walkaround
     conversion convert
     sleep rest bed asleep insomnia tired
     focus concentration productive productivity concentrate
@@ -540,7 +567,7 @@ const ALIKE: &str = "
     return back home
     dad father papa
     mum mother mom
-    call phone ring talk chat conversation
+    call phone ring talk chat conversation speak
     choose pick select decide
     setup install
     rehearsal rehearse practise practice
@@ -571,6 +598,7 @@ const WIDER: &str = "
     travel flight pack hotel
     family dad mum
     people headcount guest yes
+    rehearsal talk speech
     guest yes
     party launch opening
     personal home

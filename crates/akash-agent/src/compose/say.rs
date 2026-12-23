@@ -10,11 +10,14 @@ use super::text::{
     away, count, join, list, number, quoted, short, stopped, uncapital, unstopped, verb,
 };
 use crate::{
-    gather::{Answer, Gap, Group, Selection, world::Tie},
+    gather::{Answer, Finder, Gap, Group, Selection, world::Tie},
     intent::{Asks, Clause, Intent, Scope, State},
 };
 
 const SUMMARY: usize = 260;
+
+/// For a quantity that nothing gives.
+pub(super) const UNKNOWN: &str = "That number is not written down anywhere here";
 
 /// An answer in words, from the point outwards.
 #[derive(Debug, Clone, Default)]
@@ -88,20 +91,32 @@ impl Answer {
 
     pub(super) fn said(&self) -> Said {
         if self.groups.is_empty() {
-            return Said::new(self.nothing(), None);
+            let frame = matches!(self.gap, Some(Gap::Cannot(_)))
+                .then(|| "It finds what you have and answers questions about it".to_owned());
+            return Said::new(self.nothing(), frame);
         }
         let mut said = match self.intent.scope {
             Scope::Related => self.company(),
             Scope::Briefing | Scope::Missed => self.briefing(),
-            Scope::Overview => self.overview(),
+            Scope::Overview if self.groups.len() > 1 => self.overview(),
             _ if self.groups.len() == 1 => self.group(&self.groups[0]),
             _ => self.mixed(),
         };
+        // "How many people are coming?" is not answered by mail about them.
+        if let Some(uncounted) = self.uncounted() {
+            let point = said.lines.first().cloned().unwrap_or_default();
+            said = Said::new(uncounted, point);
+        }
         match &self.gap {
             // What was understood comes first, then what was not.
             Some(Gap::Unmatched(words)) => {
                 let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
-                said = said.framed(&format!("Nothing here mentions {}", list(&words)));
+                // Only names are worth it. "Nothing here mentions gorgeous" helps nobody.
+                let missed = |word: &String| self.introduced(word);
+                let words: Vec<String> = words.into_iter().filter(missed).collect();
+                if !words.is_empty() {
+                    said = said.framed(&format!("Nothing here mentions {}", list(&words)));
+                }
             }
             Some(Gap::OtherTime) => {
                 let when = self.intent.clauses.first().and_then(Clause::when);
@@ -122,6 +137,22 @@ impl Answer {
         said
     }
 
+    /// Says that a number was asked for and is written down nowhere.
+    fn uncounted(&self) -> Option<String> {
+        let group = self.groups.first()?;
+        let clause = &group.clause;
+        if group.kind == ItemKind::Metric {
+            return None;
+        }
+        let finder = Finder::new(&self.world, self.day, false);
+        let quantity = finder.quantity(clause, &self.intent)?;
+        let given = |i: usize| finder.gives(clause, &quantity, i) > 0.0;
+        if self.shown().any(given) {
+            return None;
+        }
+        Some(UNKNOWN.into())
+    }
+
     /// What goes with something, each by its name.
     fn company(&self) -> Said {
         let names: Vec<String> = self
@@ -140,7 +171,15 @@ impl Answer {
                 }
             })
             .collect();
-        Said::new(join(&names), None)
+        let about = self.about.map(|i| quoted(&self.item(i).title));
+        let said = Said::new(join(&names), None);
+        match about {
+            Some(title) => {
+                let headline = said.headline.clone();
+                said.headed(headline, format!("What goes with {title}"))
+            }
+            None => said,
+        }
     }
 
     /// The words nothing was found for, if they leave no room for an answer: whatever is
@@ -160,8 +199,29 @@ impl Answer {
                 };
                 (0..asked.len()).any(|at| bound(at) && missing.contains(&asked[at]))
             }
+            Some(Gap::Cannot(_)) => true,
             _ => self.plan().is_some(),
         }
+    }
+
+    /// Whether a word was used as the name of something: with a capital, or after a word
+    /// such as "the" or "from".
+    fn introduced(&self, word: &str) -> bool {
+        const BEFORE: &[&str] = &[
+            "the", "a", "an", "my", "our", "from", "by", "about", "with", "for", "of", "in", "at",
+            "to",
+        ];
+        let mut before = String::new();
+        for next in self.request.split(|c: char| !c.is_alphanumeric()) {
+            if next == word {
+                let proper = !before.is_empty() && next.starts_with(char::is_uppercase);
+                return proper || BEFORE.contains(&before.as_str());
+            }
+            if !next.is_empty() {
+                before = next.to_lowercase();
+            }
+        }
+        false
     }
 
     /// The words nothing was found for.
@@ -360,7 +420,7 @@ impl Answer {
         {
             return said;
         }
-        match pressing {
+        match pressing.or_else(|| Some(self.stated(self.shown().next()?))) {
             Some(said) => said.framed(&self.counts()),
             None => Said::new(self.counts(), None),
         }
@@ -430,6 +490,12 @@ impl Answer {
         let clause = self.intent.clauses.first().unwrap_or(&none);
         let when = clause.when().map(|w| format!(" {}", w.said));
         let when = when.unwrap_or_default();
+        if let Some(Gap::Cannot(what)) = &self.gap {
+            return format!("AkashOS can't {what} yet");
+        }
+        if self.gap == Some(Gap::Unknown) {
+            return UNKNOWN.into();
+        }
         if let Some(Gap::Unmatched(words)) = &self.gap {
             let from = clause.topics().any(|p| p.must && p.from);
             let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
@@ -460,7 +526,15 @@ impl Answer {
                 "Nothing is overdue".into()
             }
             Some(ItemKind::Todo) if clause.has(State::Done) => format!("No tasks finished{when}"),
+            Some(ItemKind::Todo) if self.lapsed() > 0 => {
+                let late = count(self.lapsed(), "task* from today");
+                let are = verb(self.lapsed(), "is", "are");
+                format!("Nothing is left to do today, but {late} {are} late")
+            }
             Some(ItemKind::Todo) if !when.is_empty() => format!("Nothing is due{when}"),
+            Some(ItemKind::Event) if self.day_is_done() => {
+                format!("Nothing more on your calendar{when}")
+            }
             Some(ItemKind::Event) => format!("Nothing on your calendar{when}"),
             Some(ItemKind::Email) => format!("No email{who}{when}"),
             Some(ItemKind::Todo) => format!("No tasks{who}"),
@@ -470,6 +544,33 @@ impl Answer {
             Some(ItemKind::Metric) => format!("No numbers{when}"),
             None => format!("Nothing{who}{when}"),
         }
+    }
+
+    /// Whether today is among the days asked about.
+    fn about_today(&self) -> bool {
+        let when = self.intent.clauses.iter().find_map(Clause::when);
+        when.is_some_and(|w| w.ahead.0 <= 0 && w.ahead.1 >= 0)
+    }
+
+    /// How many tasks were due earlier today and are not done.
+    pub(super) fn lapsed(&self) -> usize {
+        let late = |item: &&Item| match &item.body {
+            ItemBody::Todo(t) => {
+                self.late(t) && t.due_ms.is_some_and(|ms| self.day.distance(ms) == 0)
+            }
+            _ => false,
+        };
+        let all = self.world.items.iter().filter(late).count();
+        if self.about_today() { all } else { 0 }
+    }
+
+    /// Whether there were plans today, and all of them have passed.
+    fn day_is_done(&self) -> bool {
+        let past = |item: &Item| match &item.body {
+            ItemBody::Event(e) => self.day.distance(e.start_ms) == 0 && e.end_ms <= self.day.now,
+            _ => false,
+        };
+        self.about_today() && self.world.items.iter().any(past)
     }
 
     /// The word as the person wrote it, capitals and all.
