@@ -283,6 +283,17 @@ pub fn ordered(
         ..
     } = understood;
     understood.retain(|offer| !(can && refuses(offer)));
+    // The alternative to reading a project is the ordinary Ask, with the window's
+    // current connection. Other Ask lines describe records that always stay here.
+    if let Some(ask) = &question
+        && let Deed::Ask { request } = &ask.deed
+        && understood
+            .iter()
+            .any(|it| matches!(&it.deed, Deed::AskProject { question, .. } if question == request))
+        && let Some(other) = understood.iter_mut().find(|it| it.deed == ask.deed)
+    {
+        other.effect.clone_from(&ask.effect);
+    }
     let inside = if understood.is_empty() {
         inside
     } else {
@@ -449,6 +460,37 @@ mod tests {
         ] {
             assert_eq!(is_sentence(typed), is, "{typed:?}");
         }
+    }
+
+    #[test]
+    fn only_the_alternative_to_a_project_question_uses_the_current_ask_disclosure() {
+        let text = "How does the board work?";
+        let words = Words::new(text);
+        let mut ask = offer(
+            "Ask",
+            Deed::Ask {
+                request: text.into(),
+            },
+        );
+        ask.effect = "On this computer".into();
+        let mut alternative = offer("Ask about mail", ask.deed.clone());
+        alternative.effect = "A model gets the question".into();
+        let mut project = offer(
+            "Ask about the board",
+            Deed::AskProject {
+                project: ProjectId("board".into()),
+                question: text.into(),
+            },
+        );
+        project.effect = "Copilot reads the files".into();
+        let lines = |offers| ordered(&words, heard(offers), vec![], Some(ask.clone()), None);
+        let both = lines(vec![project.clone(), alternative.clone()]);
+        alternative.effect.clone_from(&ask.effect);
+        assert_eq!(both.above, [project, alternative]);
+
+        let mut kept = offer("Show where you stopped", ask.deed.clone());
+        kept.effect = "From what you saved".into();
+        assert_eq!(lines(vec![kept.clone()]).above, [kept]);
     }
 
     #[test]
