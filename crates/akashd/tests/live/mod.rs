@@ -987,4 +987,30 @@ async fn words_in_the_asking_field_become_offers() {
     let question = "what does dark mode do in this project?";
     let asked = ask(json!({"seq":5,"query":question,"at":river.id})).await;
     assert!(asked.offers.is_empty());
+
+    // Nobody waits for a disk while writing, so a file is known a moment later.
+    fs::create_dir(tmp.path().join("river/src")).unwrap();
+    fs::write(tmp.path().join("river/src/boat_test.rs"), "").unwrap();
+    let find = json!({"seq":6,"query":"open the boat test","at":river.id});
+    let found = async {
+        loop {
+            if let [offer] = ask(find.clone()).await.offers.as_slice() {
+                break offer.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    let found = tokio::time::timeout(std::time::Duration::from_secs(20), found)
+        .await
+        .unwrap();
+    let project = river.project.clone().unwrap();
+    let path = "src/boat_test.rs".into();
+    assert_eq!(
+        found.deed,
+        Deed::OpenFile {
+            project,
+            path,
+            line: None
+        }
+    );
 }
