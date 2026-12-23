@@ -43,7 +43,6 @@ async function pin(page) {
   assert.ok((await saved).ok());
 }
 
-
 async function ask(page, words) {
   await page.keyboard.press("Control+k");
   await page.keyboard.type(words);
@@ -104,6 +103,28 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await page.context().close();
   });
 }
+
+test("An answer that takes its time is waited for beside where someone is", async () => {
+  const page = await desk();
+  await page.route("**/api/ask", async route => {
+    await new Promise(done => setTimeout(done, 1200));
+    await route.continue();
+  });
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("show my mail");
+  await page.keyboard.press("Enter");
+  const cancel = page.locator(answer).getByRole("button", { name: "Cancel" });
+  await cancel.waitFor();
+  assert.match(await page.locator(answer).innerText(), /Show my mail/);
+  await page.locator(`${answer} h1`).waitFor({ timeout: 5000 });
+  await still(page);
+  assert.equal(await cancel.count(), 0);
+  const seen = await look(page);
+  assert.deepEqual(seen.covered, []);
+  assert.ok(seen.scale > 0.99 && seen.headed, JSON.stringify(seen));
+  clean(page);
+  await page.context().close();
+});
 
 test("Whoever goes on typing asks the next question", async () => {
   const page = await desk();

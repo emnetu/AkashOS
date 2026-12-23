@@ -215,7 +215,8 @@ impl Body {
             })
         });
         let contents = move || {
-            phase.track();
+            // Read, and not only tracked: a memo nobody reads doesn't listen to anything.
+            let _ = phase.get();
             match self.state.get_untracked() {
                 State::Asking { .. } => view! { <waiting::Asking body=self /> }.into_any(),
                 State::Nothing(notice) => {
