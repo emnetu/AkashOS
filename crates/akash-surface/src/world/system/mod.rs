@@ -18,6 +18,7 @@ mod saving;
 mod sentences;
 mod settings;
 mod undo;
+mod versions;
 
 use std::collections::HashMap;
 
@@ -37,6 +38,7 @@ pub use deletion::Deletion;
 use saving::Saving;
 pub use settings::is_at_code;
 use undo::Which;
+use versions::Versions;
 
 #[derive(Clone)]
 pub enum Body {
@@ -109,9 +111,15 @@ pub fn put_back(world: World) -> ReadSignal<Option<Item>> {
     Bin::of(world).put_back.read_only()
 }
 
-pub fn wants(_world: World, _request: &mut StreamRequest) {}
+pub fn wants(world: World, request: &mut StreamRequest) {
+    request.checkpoints = !world.sample;
+}
 
-pub fn hears(_world: World, _event: &StreamEvent) {}
+pub fn hears(world: World, event: &StreamEvent) {
+    if let StreamEvent::Checkpoints { works, trouble } = event {
+        Versions::of(world).hears(works, trouble);
+    }
+}
 
 /// The keys that work anywhere, for the page about keys: `("Ctrl P", "Find a file")`.
 pub const KEYS: &[(&str, &str)] = &[

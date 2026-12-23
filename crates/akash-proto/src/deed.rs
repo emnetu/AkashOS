@@ -72,9 +72,8 @@ pub enum Deed {
         to: CheckpointId,
         scope: RestoreScope,
         /// [`RestorePreview::seen`](crate::RestorePreview::seen) of what the person has read.
-        /// What changed since stays. Without it, that's what is there when it begins.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        seen: Option<CheckpointId>,
+        /// What changed since stays.
+        seen: CheckpointId,
     },
     /// Keeps a version of a whole project as it is now.
     KeepVersion {
