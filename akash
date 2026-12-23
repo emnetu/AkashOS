@@ -66,6 +66,22 @@ END
   fi
 }
 
+# Docker Desktop keeps the network away by itself, so only Linux's own Docker is asked.
+needs_docker_28() {
+  [ "$(uname)" = Linux ] || return
+  engine=$(docker version --format '{{.Server.Platform.Name}} {{.Server.Version}}' 2>/dev/null)
+  case $engine in *Desktop*) return ;; esac
+  version=${engine##* }
+  [ "${version%%.*}" -lt 28 ] 2>/dev/null || return
+  give_up <<END
+Docker needs an update first. Yours is version $version. From version 28 on, it keeps
+other computers on your network away from programs that are only meant for this one.
+This page shows how to update: https://docs.docker.com/engine/install/
+
+Then run this again.
+END
+}
+
 image() {
   docker image inspect --format '{{.Id}}' akashos 2>/dev/null
 }
@@ -86,8 +102,9 @@ END
 
 # Succeeds if this very version is already running where it was asked to be.
 already_running() {
-  state=$(docker container inspect --format '{{.State.Running}} {{.Image}}' akashos 2>/dev/null)
-  [ "$state" = "true $(image)" ] || return 1
+  state=$(docker container inspect \
+    --format '{{.State.Running}} {{.HostConfig.NetworkMode}} {{.Image}}' akashos 2>/dev/null)
+  [ "$state" = "true akashos $(image)" ] || return 1
   at=$(docker port akashos 7777/tcp 2>/dev/null)
   at=${at##*:}
   [ -n "$at" ] && [ "${AKASH_PORT:-$at}" = "$at" ] || return 1
@@ -100,22 +117,30 @@ remove_container() {
   docker rm --force akashos >/dev/null 2>&1
 }
 
+could_not_start() {
+  give_up <<END
+Docker couldn't start AkashOS. It said:
+$problem
+END
+}
+
 start() {
   remove_container
+  # A network of its own, apart from every other container.
+  docker network inspect akashos >/dev/null 2>&1 ||
+    problem=$(docker network create akashos 2>&1 >/dev/null) || could_not_start
   for port in ${AKASH_PORT:-7777 7778 7779 7780 7781 7782 7783 7784 7785 7786}; do
     problem=$(docker run --detach --name akashos --pull never \
-      --publish "127.0.0.1:$port:7777" \
+      --network akashos --publish "127.0.0.1:$port:7777" \
       --volume akashos-data:/data --volume akashos-keys:/keys \
       --tmpfs /run/akash:noexec,nosuid,nodev,size=64m,mode=0700,uid=65532,gid=65532 \
       --read-only --cap-drop ALL --security-opt no-new-privileges \
+      --memory 2g --memory-swap 2g --pids-limit 512 \
       akashos 2>&1 >/dev/null) && return
     docker rm --force akashos >/dev/null 2>&1
     case $problem in
       *"already allocated"* | *"already in use"* | *"orts are not available"*) ;;
-      *) give_up <<END ;;
-Docker couldn't start AkashOS. It said:
-$problem
-END
+      *) could_not_start ;;
     esac
   done
   give_up <<END
@@ -189,6 +214,7 @@ cd "$(dirname "$0")" || exit 1
 case ${1:-start} in
   start)
     needs_docker
+    needs_docker_28
     build
     already_running || start
     url="http://127.0.0.1:$port"
