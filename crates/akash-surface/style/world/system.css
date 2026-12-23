@@ -95,6 +95,7 @@
 
 .w-system-changes > .field {
   flex: none;
+  width: auto;
   margin: var(--w-2) var(--w-3) var(--w-1);
 }
 
@@ -126,6 +127,11 @@
 .w-system-change time {
   color: var(--w-ink-2);
   text-align: right;
+}
+
+/* What became of a change moves to a line of its own before it breaks in two. */
+.w-system-change small {
+  display: inline-block;
 }
 
 .w-system-change .primary {
