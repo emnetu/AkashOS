@@ -2,7 +2,7 @@ use std::{num::NonZeroU16, pin::pin, sync::Arc, time::Duration};
 
 use akash_kernel::Kernel;
 use akash_proto::{
-    AgentEvent, Connect, ConnectMethod, Notice, NoticeReason, Provenance, ProviderId,
+    AgentEvent, Connect, ConnectMethod, MemoryCue, Notice, NoticeReason, Provenance, ProviderId,
     ProviderState, ProviderStatus, Stage, Timing, ViewPlan, ViewSpec,
 };
 use tokio::{
@@ -15,6 +15,7 @@ use crate::{Agent, AgentError, Result, gather::Selection, notice, thinking};
 mod api;
 mod chatgpt;
 mod copilot;
+mod notice;
 mod numbers;
 mod prompt;
 #[cfg(test)]
@@ -389,36 +390,41 @@ impl Agent {
         &self,
         provider: ProviderId,
         selection: Selection,
+        memories: &[MemoryCue],
         id: String,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
     ) -> std::result::Result<ViewSpec, Notice> {
-        #[cfg(feature = "test-hooks")]
-        if self.providers.project_test {
-            return Err(Problem::ProjectTest.into());
-        }
-        if provider == ProviderId::Copilot && self.pending_login().await?.is_some() {
-            return Err(Problem::SignIn.into());
-        }
         // Subscribe before reading the credential. Signing out must also
         // stop an in-flight stream or a pending corrective turn.
         let signed_out = self.providers.signed_out.of(provider).notified();
+        let model = self.connected_model(provider).await?;
+        tokio::select! {
+            biased;
+            _ = signed_out => Err(Problem::Missing.into()),
+            result = model.compose(selection, memories, id, || self.kernel.uptime_us(), out, timing) => result,
+        }
+    }
+
+    async fn connected_model(&self, provider: ProviderId) -> Call<Model<'_>> {
+        #[cfg(feature = "test-hooks")]
+        if self.providers.project_test {
+            return Err(Problem::ProjectTest);
+        }
+        if provider == ProviderId::Copilot && self.pending_login().await?.is_some() {
+            return Err(Problem::SignIn);
+        }
         let access = if provider == ProviderId::Gpt {
             self.gpt_access().await?
         } else {
             Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)?
         };
-        let model = Model {
+        Ok(Model {
             provider,
             access,
             api: &self.providers.api,
             kernel: self.kernel.as_ref(),
-        };
-        tokio::select! {
-            biased;
-            _ = signed_out => Err(Problem::Missing.into()),
-            result = model.compose(selection, id, || self.kernel.uptime_us(), out, timing) => result,
-        }
+        })
     }
 }
 
@@ -430,7 +436,7 @@ struct Model<'a> {
 }
 
 impl Model<'_> {
-    async fn request(&self, system: &str, input: &str) -> Call<ViewPlan> {
+    async fn complete(&self, system: &str, input: &str) -> Call<String> {
         let text = match &self.access {
             Access::ApiKey(key) => self.api.complete(self.provider, key, system, input).await?,
             Access::ChatGpt(session) => self.api.complete_plan(session, system, input).await?,
@@ -441,6 +447,11 @@ impl Model<'_> {
         if self.access.echoed_by(&text) {
             return Err(Problem::InvalidOutput);
         }
+        Ok(text)
+    }
+
+    async fn request(&self, system: &str, input: &str) -> Call<ViewPlan> {
+        let text = self.complete(system, input).await?;
         let plan: ViewPlan = serde_json::from_str(&text).map_err(|_| Problem::InvalidOutput)?;
         if plan.cards.iter().all(|card| card.items.is_empty())
             || self
@@ -455,13 +466,14 @@ impl Model<'_> {
     async fn compose(
         &self,
         mut selection: Selection,
+        memories: &[MemoryCue],
         id: String,
         uptime_us: impl Fn() -> u64,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
     ) -> std::result::Result<ViewSpec, Notice> {
         let mut system = prompt::system();
-        let input = prompt::input(&mut selection)?;
+        let input = prompt::input(&mut selection, memories)?;
         let wire = input.to_string();
         for attempt in 0..2 {
             if attempt > 0 {
