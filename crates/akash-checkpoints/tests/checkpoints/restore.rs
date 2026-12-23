@@ -58,9 +58,23 @@ fn everything_in(folder: &Path) -> Everything {
     all
 }
 
+/// Named like something of ours, but nobody wrote that down.
+const NOT_OURS: &str = ".akash-0123456789abcdef-5";
+
+fn is_half_done(path: &str) -> bool {
+    path.contains(".akash-") && !path.ends_with(NOT_OURS)
+}
+
 impl Folder {
     fn everything(&self) -> Everything {
         everything_in(&self.at(""))
+    }
+
+    /// What a process that dies while it writes a file leaves in this folder.
+    fn leave_half_done(&self, folder: &str) {
+        let recovery = self.kernel.recovery(self.project.identity()).unwrap();
+        let draft = format!("{folder}{}-7", recovery.drafts());
+        self.write(&draft, "half of it");
     }
 
     /// Turns the folder into this, whatever was there.
@@ -96,8 +110,9 @@ impl Folder {
         to: &CheckpointId,
         scope: &RestoreScope,
     ) -> Restored {
-        let before = self.everything();
+        let mut before = self.everything();
         let shown = self.look(checkpoints, to, scope);
+        before.retain(|path, _| !is_half_done(path));
         assert_same(&self.everything(), &before);
         let done = checkpoints
             .restore(&*self.project, to, &shown.seen, scope)
@@ -382,8 +397,9 @@ fn going_back_can_be_finished_and_undone_after_a_crash() {
             for (to, wanted) in [(&first.id, &wanted), (&seen, &now)] {
                 let machine = survivor.without_power().remove(0);
                 folder.put_all(&half);
-                // A process that dies while it writes a file leaves this.
-                folder.write(".akash-0123456789abcdef", "half of it");
+                folder.leave_half_done("");
+                folder.leave_half_done(".git/objects/12/");
+                folder.write(NOT_OURS, "someone's own");
                 cut_when_changed(&machine);
                 folder.go_back(&Checkpoints::new(machine.clone()), to, &scope);
                 assert_same_history(&folder.everything(), wanted);
@@ -441,6 +457,46 @@ fn a_half_done_history_is_not_forgotten() {
     assert_same(&folder.everything(), &now);
     folder.go_back(&checkpoints, &first.id, &FilesAndHistory);
     assert_same(&folder.everything(), &then);
+}
+
+#[test]
+fn only_what_was_left_half_done_is_cleared() {
+    let folder = Folder::new();
+    let (checkpoints, machine) = folder.whole();
+    folder.write("a", "back then");
+    let first = folder.save_all(&checkpoints);
+    folder.write("a", "now");
+    let path = folder.at("a");
+    machine.cut_the_power_when(move || fs::read(&path).unwrap() == b"back then");
+    folder.go_back(&checkpoints, &first.id, &Files);
+    let checkpoints = Checkpoints::new(machine.survivors().remove(0));
+
+    // A name that was about to get another spelling, while something else has that one.
+    let recovery = folder.kernel.recovery(folder.project.identity()).unwrap();
+    let respelled = format!("{}=a", recovery.drafts());
+    folder.write(&respelled, "respelled");
+    folder.write(NOT_OURS, "someone's own");
+    for inside in ["", "b/", ".git/objects/12/"] {
+        folder.leave_half_done(inside);
+    }
+    checkpoints.dismiss(&*folder.project).unwrap();
+    let files = |folder: &Folder| {
+        let mut all = folder.everything();
+        all.retain(|path, _| !path.ends_with('/'));
+        all.into_keys().collect::<Vec<_>>()
+    };
+    let mut left = vec![NOT_OURS.into(), respelled, "a".into()];
+    left.sort();
+    assert_eq!(files(&folder), left);
+
+    fs::remove_file(folder.at("a")).unwrap();
+    folder.save_all(&checkpoints);
+    assert_eq!(files(&folder), [NOT_OURS, "a"]);
+    assert_eq!(fs::read(folder.at("a")).unwrap(), b"respelled");
+    // Now nothing is left to look for.
+    folder.leave_half_done("");
+    folder.save_all(&checkpoints);
+    assert_eq!(files(&folder).len(), 3);
 }
 
 #[test]
