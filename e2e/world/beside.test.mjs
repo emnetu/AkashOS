@@ -5,7 +5,7 @@
 //   node --test e2e/world/beside.test.mjs
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { agent, memory } from "./memory.mjs";
+import { agent, memory, minute } from "./memory.mjs";
 import { browser, clean, open, ready, still } from "./window.mjs";
 
 let chrome;
@@ -22,8 +22,8 @@ const lines = Array.from({ length: 300 }, (_, at) => {
 });
 
 /// Someone in the middle of a long file, with the caret where they clicked.
-async function working(width, height) {
-  const kept = memory({ lines });
+async function working(width, height, more = {}) {
+  const kept = memory({ lines, ...more });
   const page = await open(chrome, { width, height, hash: "#next", before: kept.before });
   await ready(page);
   await page.locator(`[data-testid="place-card"][data-id="${kept.project}"] button`).first().click();
@@ -117,6 +117,42 @@ for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [3440, 14
     await page.keyboard.press("Escape");
     const now = await isSameLine(page, at, "Back from it");
     assert.ok(now.focus, "The caret is in the file again");
+    clean(page);
+    await page.context().close();
+  });
+}
+
+/// Something waits for an answer below the work, which leaves less room above it.
+function waits(place) {
+  place.standing.needs = [{
+    id: "need-key",
+    asks: "Pictures are waiting for a key. Should the project carry on without them until you have one?",
+    since_ms: Date.now() - 50 * minute,
+    by_ms: null,
+    holds_up: [],
+    from: { from: "akash_os" },
+    offers: [{ label: "Carry on without pictures", effect: "Pictures come later.", way_back: true, deed: { do: "not_possible", what: "carry on without pictures" } }],
+  }];
+}
+
+for (const text of [15, 22]) {
+  test(`What is taller than the work beside it scrolls inside: text ${text}`, async () => {
+    const { page, at } = await working(1280, 720, { text, change: waits });
+    await page.keyboard.press("Control+,");
+    const body = page.locator(`${things}[data-loose] .w-body`);
+    await body.waitFor();
+    await isSameLine(page, at, "With settings");
+    await isAllInSight(page);
+    const { x, y, width, height } = await body.boundingBox();
+    const left = () => body.evaluate(body => body.scrollHeight - body.clientHeight - body.scrollTop);
+    assert.ok(await left() > 0, "There is more of it than there is room for");
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.wheel(0, 3000);
+    await page.waitForTimeout(300);
+    assert.ok(await left() < 1.5, "All of it can be reached");
+    await isSameLine(page, at, "Settings scrolled");
+    await page.keyboard.press("Escape");
+    await isBack(page, at, "Without settings");
     clean(page);
     await page.context().close();
   });

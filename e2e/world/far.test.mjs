@@ -47,7 +47,7 @@ function cards(page) {
 
 for (const count of [1, 2, 5, 50]) {
   test(`Everything is in sight with ${count === 1 ? "one project" : `${count} projects`}`, async () => {
-    for (const [width, height] of [[1440, 900], [1280, 720]]) {
+    for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [3440, 1440]]) {
       const page = await open(chrome, { width, height, hash: count === 50 ? "#next/fixture" : `#next/fixture/${count}` });
       await ready(page);
       await still(page);
