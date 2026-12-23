@@ -9,8 +9,8 @@ use std::{
 };
 
 use akash_fs::AkashFs;
-use akash_kernel::{LinuxKernel, MemoryKernel};
-use akash_proto::{Item, ItemBody, ItemId, Note};
+use akash_kernel::{Kernel, LinuxKernel, MemoryKernel};
+use akash_proto::{Item, ItemBody, ItemId, Metric, Note, Point, Rollup, Unit};
 
 const FOLDER: &str = "AKASH_KILL_TEST_FOLDER";
 
@@ -104,4 +104,65 @@ fn records_are_kept_apart_by_space() {
     assert!(!fs.remove_record("canvas", "b").unwrap());
     assert_eq!(fs.records("canvas").unwrap().len(), 1);
     assert_eq!(fs.record("canvas-old", "a").unwrap().unwrap(), b"other");
+}
+
+#[test]
+fn review_a_damaged_item_cannot_shadow_another() {
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    fs.put_all(vec![note(0), note(1)]).unwrap();
+    drop(fs);
+
+    // Flip one bit in the second item's JSON id, not its table key.
+    let volume = kernel.volume("akash").unwrap();
+    let mut bytes = vec![0; volume.len().unwrap() as usize];
+    volume.read_at(0, &mut bytes).unwrap();
+    let id = br#""id":"note-1"#;
+    let start = bytes.windows(id.len()).position(|w| w == id).unwrap();
+    volume
+        .write_at((start + id.len() - 1) as u64, b"0")
+        .unwrap();
+    volume.sync().unwrap();
+    drop(volume);
+
+    let fs = AkashFs::open(kernel).unwrap();
+    assert_eq!(fs.get(&note(0).id).unwrap().unwrap().title, "Note 0");
+}
+
+#[test]
+fn review_a_batch_with_a_nonfinite_reading_survives_all_or_none() {
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    let metric = Item {
+        body: ItemBody::Metric(Metric {
+            unit: Unit::Count,
+            points: vec![Point {
+                at_ms: 0,
+                value: f64::INFINITY,
+            }],
+            step_ms: 86_400_000,
+            goal: None,
+            higher_is_better: true,
+            rollup: Rollup::Sum,
+            story: None,
+        }),
+        ..note(0)
+    };
+    let saved = fs.put_all(vec![metric, note(1)]).is_ok();
+    drop(fs);
+
+    let fs = AkashFs::open(kernel).unwrap();
+    let present = [0, 1].map(|n| fs.get(&note(n).id).unwrap().is_some());
+    assert_eq!(present, [saved; 2]);
+}
+
+#[test]
+fn review_replaying_a_batch_does_not_restore_an_older_version() {
+    let fs = AkashFs::open(Arc::new(MemoryKernel::new(0).unwrap())).unwrap();
+    let mut latest = note(1);
+    latest.title = "Final".into();
+    let batch = || vec![note(1), latest.clone()];
+    fs.put_all(batch()).unwrap();
+    fs.put_all(batch()).unwrap();
+    assert_eq!(fs.get(&latest.id).unwrap().unwrap().title, latest.title);
 }
