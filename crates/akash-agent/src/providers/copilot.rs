@@ -1,4 +1,10 @@
-use std::{env, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
 
 use akash_kernel::{Kernel, KernelError, PrivateScratch, SharedKernel};
 use akash_proto::{ProviderId, ProviderState};
@@ -51,6 +57,62 @@ impl Profile {
     }
 }
 
+fn fresh_home(kernel: &dyn Kernel) -> Call<Option<PrivateScratch>> {
+    match PrivateScratch::new(kernel) {
+        Ok(dir) => Ok(Some(dir)),
+        Err(KernelError::ScratchUnavailable)
+            if matches!(kernel.info().vessel.as_str(), "host" | "memory") =>
+        {
+            Ok(None)
+        }
+        Err(_) => Err(Problem::Scratch),
+    }
+}
+
+fn cli_command(home: Option<&Path>) -> Command {
+    let mut command = Command::new("copilot");
+    command.env_clear();
+    let inherit = |key| env::var_os(key).map(|value| (key, value));
+    command.envs(["PATH", "LANG"].into_iter().filter_map(inherit));
+    if let Some(dir) = home {
+        // No inherited desktop session bus, keychain, cache or home.
+        for key in [
+            "COPILOT_HOME",
+            "HOME",
+            "TMPDIR",
+            "TMP",
+            "TEMP",
+            "XDG_CONFIG_HOME",
+            "XDG_STATE_HOME",
+            "XDG_RUNTIME_DIR",
+        ] {
+            command.env(key, dir);
+        }
+        command
+            .env("COPILOT_CACHE_HOME", dir.join("cache"))
+            .env("XDG_CACHE_HOME", dir.join("cache"));
+    } else {
+        command.envs(
+            [
+                "SystemRoot",
+                "LOCALAPPDATA",
+                "APPDATA",
+                "USERPROFILE",
+                "HOME",
+                "TMPDIR",
+                "TEMP",
+                "TMP",
+                "XDG_CONFIG_HOME",
+                "XDG_RUNTIME_DIR",
+                "DBUS_SESSION_BUS_ADDRESS",
+            ]
+            .into_iter()
+            .filter_map(inherit),
+        );
+    }
+    command
+}
+
 // Use the installed CLI over the SDK's stream transport. Each request owns its
 // child; cancelling or timing out drops it along with the in-flight session.
 struct Runtime {
@@ -68,41 +130,8 @@ impl Runtime {
             .ok_or(Problem::Cli)?;
         #[cfg(not(windows))]
         let cwd = PathBuf::from("/");
-        let runtime_env = [
-            "PATH",
-            "SystemRoot",
-            "LOCALAPPDATA",
-            "APPDATA",
-            "USERPROFILE",
-            "HOME",
-            "TMPDIR",
-            "TEMP",
-            "TMP",
-            "LANG",
-            "XDG_CONFIG_HOME",
-            "XDG_RUNTIME_DIR",
-            "DBUS_SESSION_BUS_ADDRESS",
-        ];
-        let mut command = Command::new("copilot");
-        command.current_dir(&cwd).env_clear().envs(
-            runtime_env
-                .into_iter()
-                .filter_map(|k| env::var_os(k).map(|v| (k, v))),
-        );
-        if let Some(home) = &home {
-            let dir = home.path();
-            command
-                .env("COPILOT_HOME", dir)
-                .env("COPILOT_CACHE_HOME", dir.join("cache"))
-                .env("HOME", dir)
-                .env("TMPDIR", dir)
-                .env("TMP", dir)
-                .env("TEMP", dir)
-                .env("XDG_CONFIG_HOME", dir)
-                .env("XDG_STATE_HOME", dir)
-                .env("XDG_CACHE_HOME", dir.join("cache"));
-        }
-        let mut child = command
+        let mut child = cli_command(home.as_ref().map(PrivateScratch::path))
+            .current_dir(&cwd)
             .args([
                 "--server",
                 "--stdio",
@@ -225,15 +254,7 @@ impl Drop for Pending {
 }
 
 pub(super) async fn connect(kernel: SharedKernel) -> Call<Connection> {
-    let home = match PrivateScratch::new(kernel.as_ref()) {
-        Ok(dir) => Some(dir),
-        Err(KernelError::ScratchUnavailable)
-            if !matches!(kernel.info().vessel.as_str(), "docker" | "qemu") =>
-        {
-            None
-        }
-        Err(_) => return Err(Problem::Scratch),
-    };
+    let home = fresh_home(kernel.as_ref())?;
     let runtime = Runtime::start(home).await?;
     if runtime.home.is_none()
         && let Some(access) = runtime.signed_in().await?
@@ -285,11 +306,12 @@ pub(super) async fn complete(
     system: &str,
     input: &str,
 ) -> Call<String> {
-    let home = account
-        .profile
-        .as_ref()
-        .map(|profile| profile.restore(kernel))
-        .transpose()?;
+    let home = match &account.profile {
+        Some(profile) => Some(profile.restore(kernel)?),
+        // A desktop reference carried into a headless install cannot authorize it.
+        None if fresh_home(kernel)?.is_some() => return Err(Problem::SignIn),
+        None => None,
+    };
     let runtime = Runtime::start(home).await?;
     let session = runtime
         .client
@@ -351,4 +373,17 @@ pub(super) async fn existing_account() -> Call<Access> {
         .signed_in()
         .await?
         .ok_or(Problem::SignIn)
+}
+
+#[test]
+fn scratch_commands_have_no_route_to_the_desktop_session() {
+    let dir = Path::new("private-home");
+    let command = cli_command(Some(dir));
+    let vars: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
+    for name in ["COPILOT_HOME", "HOME", "TMPDIR", "XDG_RUNTIME_DIR"] {
+        assert_eq!(vars[std::ffi::OsStr::new(name)], Some(dir.as_os_str()));
+    }
+    for name in ["DBUS_SESSION_BUS_ADDRESS", "USERPROFILE", "APPDATA"] {
+        assert!(!vars.contains_key(std::ffi::OsStr::new(name)));
+    }
 }

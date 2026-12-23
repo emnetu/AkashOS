@@ -29,6 +29,7 @@ fail closed without it. The kernel creates a separate private directory for
 each CLI child. Only there may the CLI complete the non-keychain step of
 device sign-in. AkashOS seals that new profile (`config.json` and optional
 `settings.json`) and restores it only to another fresh in-memory CLI home.
+The CLI does not inherit a desktop session bus or home in this mode.
 The folder is deleted at the end of each operation, including cancellation.
 No token is placed in the service environment or command line.
 
@@ -79,4 +80,7 @@ observation, not a guarantee that prompts can prevent instruction following.
 The earlier protocol-3 handshake failed before any model request. Linux tests
 exercised private tmpfs allocation, access checks and cleanup. Profile storage
 was tested with generated data, not a real device authorization. Live tests
-are ignored by default.
+are ignored by default. With the complete sample store and real search,
+"What needs a reply?" produced exactly the three matching messages in one
+Copilot turn (4.80 s for `Agent::ask`, excluding initial sign-in). The
+slowest local glance over all prefixes of that question took 18.23 ms.

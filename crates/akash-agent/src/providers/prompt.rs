@@ -134,10 +134,10 @@ pub(super) fn input(selection: &mut Selection) -> Call<Value> {
     });
     let mut remaining = MAX_INPUT_BYTES - input.to_string().len();
     let mut items = Vec::new();
+    selection
+        .hits
+        .retain(|hit| akash_cards::valid_item(&hit.item));
     for hit in selection.hits.iter().take(MAX_ITEMS) {
-        if !akash_cards::valid_item(&hit.item) {
-            return Err(Problem::InvalidInput);
-        }
         let item = describe(&hit.item, selection.day, days);
         let size = item.to_string().len() + usize::from(!items.is_empty());
         if size > remaining {
