@@ -27,7 +27,7 @@ use super::{
     stream::{StreamEvent, StreamRequest},
 };
 use find::{FILE, FIND};
-use state::{Area, THING};
+use state::{Area, THING, TITLE};
 use text::Target;
 
 #[derive(Clone)]
@@ -66,7 +66,7 @@ pub fn things_in(_world: World, place: Place) -> Vec<New> {
     }
     vec![New {
         id: THING.to_owned(),
-        title: "Code".to_owned(),
+        title: TITLE.to_owned(),
         line: "No files open".to_owned(),
         body: areas::Body::Work(Body::Code(place.key)),
     }]

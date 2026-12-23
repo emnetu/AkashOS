@@ -5,7 +5,7 @@ use leptos::{either::Either, prelude::*};
 use super::{
     find::{FILE, FIND},
     lines::Lines,
-    spot::{Refusal, quantity},
+    spot::Refusal,
     start::Brief,
     state::{FIRST, File, State, Work},
     text::{Text, characters},
@@ -19,10 +19,12 @@ pub fn Code(work: Work) -> impl IntoView {
     let is_empty = Memo::new(move |_| work.current.get().is_none());
     view! {
         <div class="w-work" data-empty=move || is_empty.get().then_some("")>
-            <Ways work />
             {move || {
                 if is_empty.get() {
-                    Either::Left(view! { <Brief work room=CHANGES /> })
+                    Either::Left(view! {
+                        <Ways work />
+                        <Brief work room=CHANGES />
+                    })
                 } else {
                     Either::Right(view! {
                         <div class="w-work-files">
@@ -30,6 +32,14 @@ pub fn Code(work: Work) -> impl IntoView {
                                 <Opened work file />
                             </For>
                         </div>
+                        <footer class="line">
+                            {move || {
+                                let file = work.current.get()?;
+                                let is_there = file.state.get() == State::Ready;
+                                is_there.then(|| view! { <Position work file /> })
+                            }}
+                            <Ways work />
+                        </footer>
                     })
                 }
             }}
@@ -37,7 +47,7 @@ pub fn Code(work: Work) -> impl IntoView {
     }
 }
 
-/// How to get to a file, always in the same place.
+/// How to get to another file. It stands beside the project's name, or below the code.
 #[component]
 fn Ways(work: Work) -> impl IntoView {
     let is_empty = move || work.current.get().is_none().then_some("");
@@ -72,19 +82,10 @@ fn Opened(work: Work, file: File) -> impl IntoView {
         State::Refused(refusal) => Some(refusal),
         State::Loading | State::Ready => None,
     });
-    let long = move || {
-        file.turn.track();
-        (file.state.get() == State::Ready).then(|| {
-            file.text.with_value(|text| match text.is_empty() {
-                true => "Empty file".to_owned(),
-                false => quantity(text.count(), "line"),
-            })
-        })
-    };
     let name = {
         let path = path.clone();
         move || match is_current.get() {
-            true => Either::Left(view! { <h4><code>{path.clone()}</code></h4> }),
+            true => Either::Left(view! { <h3><code>{path.clone()}</code></h3> }),
             false => Either::Right(view! {
                 <button data-field=file.field() on:click=move |_| work.turn_to(file)>
                     <code class="link">{path.clone()}</code>
@@ -100,14 +101,21 @@ fn Opened(work: Work, file: File) -> impl IntoView {
         >
             <header class="line">
                 {name}
-                <small>{long}</small>
-                <button
-                    class="link tail"
-                    aria-label=format!("Close {path}")
-                    on:click=move |_| work.close(file)
-                >
-                    "Close"
-                </button>
+                <small>{move || file.long()}</small>
+                <span class="line tail">
+                    <Show when=move || is_current.get()>
+                        <button class="link" on:click=move |_| work.area.world.escape()>
+                            "Back " <kbd>"Esc"</kbd>
+                        </button>
+                    </Show>
+                    <button
+                        class="link"
+                        aria-label=format!("Close {path}")
+                        on:click=move |_| work.close(file)
+                    >
+                        "Close"
+                    </button>
+                </span>
             </header>
             <Show when=move || is_current.get()>
                 {move || match refusal.get() {
@@ -120,13 +128,8 @@ fn Opened(work: Work, file: File) -> impl IntoView {
                         </Show>
                         <Lines work file />
                         <Show when=move || file.state.get() == State::Loading>
-                            <p class="w-work-opening">"Opening"</p>
+                            <p class="w-work-opening w-work-late">"Opening"</p>
                         </Show>
-                        <footer class="line">
-                            <button class="link" on:click=move |_| work.ask_line()>
-                                {move || place(file)} " " <kbd>"Ctrl G"</kbd>
-                            </button>
-                        </footer>
                     }),
                 }}
             </Show>
@@ -134,7 +137,16 @@ fn Opened(work: Work, file: File) -> impl IntoView {
     }
 }
 
-/// "Line 8, col 21".
+/// "Line 8, col 21", and the way to another line.
+#[component]
+fn Position(work: Work, file: File) -> impl IntoView {
+    view! {
+        <button class="link" on:click=move |_| work.ask_line()>
+            {move || place(file)} " " <kbd>"Ctrl G"</kbd>
+        </button>
+    }
+}
+
 fn place(file: File) -> String {
     file.turn.track();
     let head = file.span.get().head;

@@ -4,6 +4,7 @@ use akash_proto::{
     Change, ChangeKind, HistoryPage, ProjectHistory, ProjectId, ProjectRef, Repository,
 };
 use leptos::{prelude::*, task::spawn_local};
+use web_sys::{AbortController, AbortSignal};
 
 use super::{service, state::Work};
 use crate::canvas::cards::format::Clock;
@@ -16,7 +17,8 @@ const COMMITS: usize = 3;
 #[derive(Clone, Copy)]
 pub struct Start {
     now: RwSignal<Now>,
-    asked: StoredValue<u32>,
+    /// Ends the question that is under way.
+    stop: StoredValue<Option<AbortController>, LocalStorage>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -46,15 +48,20 @@ impl Start {
     pub fn new() -> Self {
         Self {
             now: RwSignal::new(Now::default()),
-            asked: StoredValue::new(0),
+            stop: StoredValue::new_local(None),
         }
     }
 
     fn read(&self, project_id: ProjectId) {
-        let turn = self.asked.get_value().wrapping_add(1);
-        self.asked.set_value(turn);
+        let stop = AbortController::new().ok();
+        let signal = stop.as_ref().map(AbortController::signal);
+        let last = self
+            .stop
+            .try_update_value(|last| std::mem::replace(last, stop));
+        if let Some(last) = last.flatten() {
+            last.abort();
+        }
         let start = *self;
-        let is_old = move || start.asked.get_value() != turn;
         let set = move |change: &dyn Fn(&mut Now)| {
             let mut now = start.now.get_untracked();
             change(&mut now);
@@ -63,13 +70,22 @@ impl Start {
             }
         };
         spawn_local(async move {
+            let signal = signal.as_ref();
+            let is_old = || signal.is_some_and(AbortSignal::aborted);
             let project = ProjectRef {
                 project_id: project_id.clone(),
             };
-            let answer = service::ask::<Repository>("/api/live/repository", &project, None).await;
-            if is_old() {
-                return;
-            }
+            let answer = loop {
+                let path = "/api/live/repository";
+                let answer = service::ask::<Repository>(path, &project, signal).await;
+                if is_old() {
+                    return;
+                }
+                // A look at a very large project makes everybody else wait.
+                if !matches!(&answer, Err(refused) if refused.status == Some(429)) {
+                    break answer;
+                }
+            };
             let repository = match answer {
                 Ok(repository) => repository,
                 Err(refused) if refused.status == Some(404) => {
@@ -115,7 +131,7 @@ impl Start {
                 line: None,
                 allow_private: false,
             };
-            let page = service::ask::<HistoryPage>("/api/live/history", &question, None).await;
+            let page = service::ask::<HistoryPage>("/api/live/history", &question, signal).await;
             if let Ok(page) = page
                 && !is_old()
             {
@@ -136,9 +152,10 @@ impl Start {
 pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
     let start = work.start;
     let news = work.area.news;
+    let project = Memo::new(move |_| work.place.project.get());
     Effect::new(move |_| {
         news.track();
-        if let Some(project) = work.place.project.get() {
+        if let Some(project) = project.get() {
             start.read(project);
         }
     });
@@ -169,18 +186,20 @@ pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
                 let branch = repository.branch.clone();
                 let branch = branch.unwrap_or_else(|| "no branch".to_owned());
                 Some(view! {
-                    <h4>{what} " " <code>{branch}</code></h4>
+                    <h3>{what} " " <code>{branch}</code></h3>
                 })
             }
             _ => None,
         })
     };
     let said = move || {
-        start.now.with(|now| match &now.known {
-            Known::Asking | Known::Repository(_) => None,
-            Known::Folder => Some("This folder has no Git repository.".to_owned()),
-            Known::Trouble(message) => Some(message.clone()),
-        })
+        let (said, is_late) = start.now.with(|now| match &now.known {
+            Known::Repository(_) => None,
+            Known::Asking => Some(("Looking at what changed".to_owned(), true)),
+            Known::Folder => Some(("This folder has no Git repository.".to_owned(), false)),
+            Known::Trouble(message) => Some((message.clone(), false)),
+        })?;
+        Some(view! { <p class:w-work-late=is_late>{said}</p> })
     };
     let commits = Memo::new(move |_| start.now.with(|now| now.commits.clone()));
     let time = move |ms: i64| {
@@ -193,7 +212,7 @@ pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
     view! {
         <section class="w-work-brief" aria-label="What changed">
             {head}
-            {move || said().map(|said| view! { <p>{said}</p> })}
+            {said}
             <For each=shown key=|change| format!("{change:?}") let:change>
                 <Changed work change />
             </For>
@@ -203,7 +222,7 @@ pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
                 </button>
             </Show>
             <Show when=move || commits.with(|commits| !commits.is_empty())>
-                <h4>"Latest commits"</h4>
+                <h3>"Latest commits"</h3>
                 <ul>
                     <For each=move || commits.get() key=|one| one.id.clone() let:commit>
                         <li>
