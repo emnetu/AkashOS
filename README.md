@@ -36,8 +36,8 @@ the first request and the first pin can make the picture hesitate for a moment.
    folder and type `./akash`.
 
 The first start builds AkashOS on your computer, which takes a while. After that it
-opens in its own window. Press **Ctrl+Space** (**Cmd+Space** on a Mac) or just start
-typing, and ask *What needs a reply?*
+opens in its own window. Just start typing, or press **Ctrl+Space**, and ask *What needs a
+reply?* On a Mac, typing is the sure way: macOS keeps Cmd+Space for its own search.
 
 To stop it, type `akash.cmd stop` or `./akash stop` in that folder. Everything you
 pinned is there the next time.
