@@ -1,20 +1,19 @@
 //! The person's tools, not agent tools. A grant lasts for the life of the
 //! service. Neither opening a page nor restoring a placement creates a session.
 
-mod diff;
 mod files;
 mod repository;
 mod search;
 mod terminal;
 
-pub use diff::diff_text;
-pub use files::{FileListener, SaveCheckpoints, SaveOutcome};
+pub use files::{FileListener, SaveOutcome};
 pub use terminal::Listener;
 
 use std::sync::Arc;
 
+use akash_checkpoints::Checkpoints;
 use akash_kernel::{Kernel, Project, SharedKernel};
-use akash_proto::{GrantedProject, LiveCatalog, PlaceId, ProjectId};
+use akash_proto::{DiffHunk, GrantedProject, LiveCatalog, PlaceId, ProjectId};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use tokio::sync::Semaphore;
 
@@ -54,6 +53,8 @@ pub enum Error {
     InvalidEdit,
     #[error("There is no earlier save for this revision.")]
     NoUndo,
+    #[error(transparent)]
+    Checkpoint(#[from] akash_checkpoints::Error),
     #[error("Choose up to 32 different files and their current revisions.")]
     InvalidWatch,
     #[error("This is a binary file, not editable text.")]
@@ -68,6 +69,10 @@ pub enum Error {
     Storage,
     #[error("The local repository is damaged or uses an unsupported format.")]
     Repository,
+    #[error(
+        "This checkout stores Git data separately. Grant its Git folder at startup to use repository tools."
+    )]
+    GitGrant,
     #[error("Choose a line in a text file to see its history.")]
     HistoryLine,
     #[error("Use a nonempty search of at most 256 bytes and a valid, simple pattern.")]
@@ -78,12 +83,26 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+impl From<akash_diff::Error> for Error {
+    fn from(error: akash_diff::Error) -> Self {
+        match error {
+            akash_diff::Error::Binary => Self::Binary,
+            akash_diff::Error::Limit => Self::Limit,
+        }
+    }
+}
+
+/// The same comparison as [`akash_diff::diff_text`], with workspace errors.
+pub fn diff_text(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
+    akash_diff::diff_text(before, after).map_err(Error::from)
+}
+
 pub struct Workspace {
     kernel: SharedKernel,
     projects: Vec<(GrantedProject, Arc<dyn Project>)>,
     terminals: terminal::Sessions,
     workers: Arc<Semaphore>,
-    checkpoints: Arc<dyn SaveCheckpoints>,
+    checkpoints: Arc<Checkpoints>,
     watches: Arc<Semaphore>,
     inspecting: Arc<Semaphore>,
     searches: search::Searches,
@@ -107,15 +126,20 @@ impl Workspace {
             ));
         }
         Ok(Self {
+            checkpoints: Arc::new(Checkpoints::new(kernel.clone())),
             kernel,
             projects,
             terminals: terminal::Sessions::new(),
             workers: Arc::new(Semaphore::new(3)),
-            checkpoints: Arc::new(files::RecentSaves::default()),
             watches: Arc::new(Semaphore::new(8)),
             inspecting: Arc::new(Semaphore::new(1)),
             searches: search::Searches::new(),
         })
+    }
+
+    /// Share one holder of each project's checkpoint volume with runs and reviews.
+    pub fn checkpoints(&self) -> Arc<Checkpoints> {
+        self.checkpoints.clone()
     }
 
     pub fn catalog(&self) -> LiveCatalog {
