@@ -704,7 +704,7 @@ impl ProjectEditor<'_> {
         } else {
             drop(descend(&from, name)?);
         }
-        move_new(&from, name, &into, dest)?;
+        move_new(&from, name.as_ref(), &into, dest.as_ref())?;
         sync_parent(&into)?;
         sync_parent(&from)
     }
@@ -810,17 +810,17 @@ pub(crate) fn sync_parent(_dir: &Dir) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn move_new(from: &Dir, name: &str, into: &Dir, dest: &str) -> io::Result<()> {
+pub(crate) fn move_new(from: &Dir, name: &OsStr, into: &Dir, dest: &OsStr) -> io::Result<()> {
     use rustix::fs::{RenameFlags, renameat_with};
     renameat_with(from, name, into, dest, RenameFlags::NOREPLACE)?;
     Ok(())
 }
 
 #[cfg(windows)]
-fn move_new(from: &Dir, name: &str, into: &Dir, dest: &str) -> io::Result<()> {
+pub(crate) fn move_new(from: &Dir, name: &OsStr, into: &Dir, dest: &OsStr) -> io::Result<()> {
     use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
     use cap_std::fs::{OpenOptions, OpenOptionsExt};
-    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
     use windows_sys::Wdk::Storage::FileSystem::{
         FILE_RENAME_INFORMATION, FileRenameInformation, NtSetInformationFile,
     };
@@ -838,7 +838,7 @@ fn move_new(from: &Dir, name: &str, into: &Dir, dest: &str) -> io::Result<()> {
         .follow(FollowSymlinks::No);
     let file = from.open_with(name, &options)?;
     reject_reparse(&file.metadata()?)?;
-    let wide: Vec<_> = dest.encode_utf16().collect();
+    let wide: Vec<_> = dest.encode_wide().collect();
     let bytes = wide.len() * size_of::<u16>();
     let len = size_of::<FILE_RENAME_INFORMATION>() + bytes;
     let mut storage = vec![0usize; len.div_ceil(size_of::<usize>())];
@@ -871,7 +871,7 @@ fn move_new(from: &Dir, name: &str, into: &Dir, dest: &str) -> io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn move_new(_: &Dir, _: &str, _: &Dir, _: &str) -> io::Result<()> {
+pub(crate) fn move_new(_: &Dir, _: &OsStr, _: &Dir, _: &OsStr) -> io::Result<()> {
     Err(ErrorKind::Unsupported.into())
 }
 
