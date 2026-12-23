@@ -17,18 +17,12 @@ use crate::{
     world::{deeds::Said, state::World},
 };
 
-/// Something that was deleted.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Gone {
-    /// The change that deleted it. Undoing it brings everything back.
-    pub change: u64,
-    /// Until then it is kept.
-    pub until_ms: Option<i64>,
-}
-
 #[derive(Clone, Copy)]
 pub struct Bin {
-    pub items: RwSignal<HashMap<ItemId, Gone>>,
+    /// Everything in it, with the change that deleted it. Undoing that brings it back.
+    pub items: RwSignal<HashMap<ItemId, PastChange>>,
+    /// Whether the service has said what is in it.
+    pub is_known: RwSignal<bool>,
     /// The last item that a way back has changed, as it is now.
     pub put_back: RwSignal<Option<Item>>,
     asked: StoredValue<bool>,
@@ -40,6 +34,7 @@ impl Bin {
             use_context::<Self>().unwrap_or_else(|| {
                 let bin = Self {
                     items: RwSignal::new(HashMap::new()),
+                    is_known: RwSignal::new(false),
                     put_back: RwSignal::new(None),
                     asked: StoredValue::new(false),
                 };
@@ -65,10 +60,9 @@ impl Bin {
             let older = before.map_or(String::new(), |seq| format!("&before={seq}"));
             let path = format!("/api/history?bin=true&limit=200{older}");
             let page = live::get::<History>(&path).await?;
-            for entry in &page.entries {
-                let HistoryEntry::Change(change) = entry;
+            for HistoryEntry::Change(change) in page.entries {
                 if let HistoryTarget::Item { id, .. } = &change.target {
-                    items.insert(id.clone(), Gone::by(change));
+                    items.insert(id.clone(), change);
                 }
             }
             if page.next.is_none() {
@@ -79,6 +73,7 @@ impl Bin {
         if self.items.with_untracked(|known| *known != items) {
             self.items.set(items);
         }
+        self.is_known.set(true);
         Ok(())
     }
 
@@ -86,16 +81,17 @@ impl Bin {
     pub async fn take(self, id: ItemId) -> Said {
         match live::delete(&id).await {
             Ok(change) => {
-                self.items.update(|items| {
-                    items.insert(id, Gone::by(&change));
-                });
-                Said {
+                let said = Said {
                     text: past::closed(&change.sentence),
                     undo: Some(Deed::Undo {
                         change: Some(change.seq),
                     }),
                     ..Said::default()
-                }
+                };
+                self.items.update(|items| {
+                    items.insert(id, change);
+                });
+                said
             }
             Err(refused) => {
                 let again = refused.status != Some(404);
@@ -112,8 +108,16 @@ impl Bin {
 
     /// The change that deleted it, if it can still come back.
     pub fn deletion(self, id: &ItemId) -> Option<u64> {
-        let gone = self.items.with_untracked(|items| items.get(id).copied());
-        gone.map(|gone| gone.change)
+        self.items
+            .with_untracked(|items| items.get(id).map(|change| change.seq))
+    }
+
+    /// What was deleted last, of everything that is still in it.
+    pub fn newest(self) -> Option<PastChange> {
+        self.items.with(|items| {
+            let newest = items.values().max_by_key(|change| change.seq);
+            newest.cloned()
+        })
     }
 
     /// `change` took something back, and `now` is what is there since.
@@ -130,17 +134,8 @@ impl Bin {
             self.put_back.set(Some(item.clone()));
         } else {
             self.items.update(|items| {
-                items.insert(id.clone(), Gone::by(change));
+                items.insert(id.clone(), change.clone());
             });
-        }
-    }
-}
-
-impl Gone {
-    fn by(change: &PastChange) -> Self {
-        Self {
-            change: change.seq,
-            until_ms: change.bin_until_ms,
         }
     }
 }
