@@ -5,10 +5,12 @@ use crate::{Rect, Size};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Table {
     pub width: f64,
-    /// What the sentence about the place takes, above the work.
+    /// Where the work begins, below what the place says about itself.
     pub head: f64,
-    /// The height of everything above the small sheets.
+    /// Where the work ends.
     pub front: f64,
+    /// The height of what stands between the work and the small sheets, if anything does.
+    pub foot: f64,
     /// The height of a small sheet.
     pub sheet: f64,
     /// Between columns, and between rows.
@@ -43,17 +45,23 @@ impl Table {
         let left = self.lead();
         let right = self.width - aside - left;
         let beside = left + aside;
+        let high = self.front - self.head;
         let upper = if sizes.len() > 2 {
-            ((self.front - below) * UPPER).round()
+            ((high - below) * UPPER).round()
         } else {
-            self.front
+            high
         };
         let front = [
-            Rect::new(0.0, self.head, left, self.front - self.head),
-            Rect::new(beside, 0.0, right, upper),
-            Rect::new(beside, upper + below, right, self.front - upper - below),
+            Rect::new(0.0, self.head, left, high),
+            Rect::new(beside, self.head, right, upper),
+            Rect::new(
+                beside,
+                self.head + upper + below,
+                right,
+                high - upper - below,
+            ),
         ];
-        let mut corner = (0.0, self.front + below);
+        let mut corner = (0.0, self.sheets());
         let small = sizes.iter().skip(front.len()).map(|size| {
             let (w, h) = (size.w.max(1.0), size.h.max(1.0));
             let scale = (self.sheet / h).min(self.width * WIDEST / w);
@@ -72,12 +80,27 @@ impl Table {
             .collect()
     }
 
+    /// Where the small sheets begin.
+    fn sheets(&self) -> f64 {
+        let foot = if self.foot > 0.0 {
+            self.foot + self.gap.h
+        } else {
+            0.0
+        };
+        self.front + self.gap.h + foot
+    }
+
     /// What the whole place takes, whether or not anything stands in it yet.
     pub fn extent(&self, slots: &[Slot]) -> Size {
         let low = slots.iter().map(|slot| slot.rect.bottom());
+        let least = if self.foot > 0.0 {
+            self.front + self.gap.h + self.foot
+        } else {
+            self.front
+        };
         Size {
             w: self.width,
-            h: low.fold(self.front, f64::max),
+            h: low.fold(least, f64::max),
         }
     }
 }

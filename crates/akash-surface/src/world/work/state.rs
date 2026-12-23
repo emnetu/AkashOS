@@ -239,7 +239,9 @@ impl Area {
         let event = match event {
             StreamEvent::File { event } => event,
             StreamEvent::World => return self.news.update(|news| *news += 1),
-            StreamEvent::Terminal { .. } | StreamEvent::Runs(_) => return,
+            StreamEvent::Terminal { .. } | StreamEvent::Runs(_) | StreamEvent::Machine { .. } => {
+                return;
+            }
         };
         let Some(place) = self.world.place_of(&event.project_id) else {
             return;
@@ -468,10 +470,10 @@ impl Work {
     /// Where the code stands in its place. It takes the whole width, because lines are
     /// long, and all the height of the window while someone works in it.
     fn rect(&self, tall: bool) -> Rect {
-        let needs = self.place.standing.with_untracked(|now| now.needs.len());
-        let head = layout::table(needs).head;
+        let table = self.place.table.get_untracked();
+        let head = table.head;
         let room = self.area.room.get_untracked();
-        let least = FRAME.h - head;
+        let least = table.front - head;
         // Below the frame there is as much room as before the next place begins.
         let most = least + CELL.h - FRAME.h - GAP;
         let height = if tall {
@@ -501,7 +503,7 @@ impl Work {
         let at = world.at.get();
         self.area.room.track();
         self.place.things.track();
-        self.place.standing.track();
+        self.place.table.track();
         let Some(thing) = self.thing() else { return };
         if at.thing != Some(thing.key) {
             self.tall.set(false);
