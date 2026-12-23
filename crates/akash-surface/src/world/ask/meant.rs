@@ -17,9 +17,7 @@
 //! Lines that an area offers by its own names are there at once. What the service understood
 //! comes a moment later and takes their place where both mean the same.
 
-use akash_proto::{
-    Deed, Glance, GlanceRequest, ItemKind, MachineQuestion, Offer, StreamEvent, WhyNot,
-};
+use akash_proto::{Deed, Glance, GlanceRequest, ItemKind, MachineQuestion, Offer, WhyNot};
 use leptos::{prelude::*, task::spawn_local};
 use web_sys::AbortController;
 
@@ -63,8 +61,6 @@ pub struct Meant {
     understood: RwSignal<Understood>,
     asked: StoredValue<Option<AbortController>, LocalStorage>,
     turn: StoredValue<u32>,
-    /// Why the computer is slow, as the service last said it.
-    slow: RwSignal<Option<String>>,
 }
 
 impl Meant {
@@ -73,7 +69,6 @@ impl Meant {
             understood: RwSignal::new(Default::default()),
             asked: StoredValue::new_local(None),
             turn: StoredValue::new(0),
-            slow: RwSignal::new(None),
         }
     }
 
@@ -160,38 +155,8 @@ impl Meant {
             (Deed::OpenFile { path, .. }, Some(below)) => !below.looking && !has(below, path),
             _ => true,
         });
-        for offer in offers {
-            // The answer is short enough to stand right there.
-            if is_why_slow(&offer.deed)
-                && let Some(why) = self.slow.get()
-            {
-                offer.effect = why;
-            }
-        }
         understood
     }
-
-    pub fn hears(self, event: &StreamEvent) {
-        if let StreamEvent::Machine { reading } = event {
-            let why = Some(&reading.why_slow);
-            if self.slow.with_untracked(|slow| slow.as_ref() != why) {
-                self.slow.set(why.cloned());
-            }
-        }
-    }
-
-    /// Answers "Why is it slow?" with the sentence of the last reading.
-    pub fn say_why_slow(self, world: World) {
-        match self.slow.get_untracked() {
-            Some(why) => world.say(why, None),
-            None => world.trouble("AkashOS doesn't know that yet. Ask again in a moment."),
-        }
-    }
-}
-
-pub fn is_why_slow(deed: &Deed) -> bool {
-    let about = MachineQuestion::WhySlow;
-    *deed == Deed::ShowMachine { about }
 }
 
 /// The things of theirs that fit the words. When none does, the service has what matters now
@@ -282,7 +247,15 @@ pub fn ordered(
         theirs,
         ..
     } = understood;
-    understood.retain(|offer| !(can && refuses(offer)));
+    // The window has every reading of the computer, so its own line says why it's slow.
+    let machine = |offer: &Offer| match offer.deed {
+        Deed::ShowMachine { about } => Some(about),
+        _ => None,
+    };
+    let ours = [&exact, &begun, &rest].into_iter().flatten();
+    let ours: Vec<_> = ours.filter_map(machine).collect();
+    let is_ours = |offer: &Offer| machine(offer).is_some_and(|about| ours.contains(&about));
+    understood.retain(|offer| !(can && refuses(offer) || is_ours(offer)));
     let inside = if understood.is_empty() {
         inside
     } else {
@@ -420,13 +393,13 @@ mod tests {
         let about = Some(SettingName::Theme);
         let choices = offer("Other colours", Deed::ShowSettings { about });
         let wrap = offer("Wrap", set(Setting::WrapLines(true)));
-        let about = MachineQuestion::Memory;
-        let memory = offer("Memory", Deed::ShowMachine { about });
+        let about = MachineQuestion::Storage;
+        let space = offer("Space", Deed::ShowMachine { about });
         assert_eq!(possible(vec![colours.clone(), choices]), []);
-        let left = possible(vec![colours.clone(), wrap.clone(), memory.clone()]);
+        let left = possible(vec![colours.clone(), wrap.clone(), space.clone()]);
         assert_eq!(left, [wrap]);
-        let left = possible(vec![colours, memory]);
-        assert_eq!(labels(&left), ["Memory"]);
+        let left = possible(vec![colours, space]);
+        assert_eq!(labels(&left), ["Space"]);
         assert!(matches!(left[0].deed, Deed::NotPossible { .. }));
     }
 
@@ -480,6 +453,14 @@ mod tests {
         ];
         assert_eq!(labels(&lines.above), above);
         assert!(lines.below.is_empty(), "Nobody asked for files");
+        let lines = ordered(
+            &Words::new(text),
+            heard(vec![offer("Why it is slow", Deed::ShowMachine { about })]),
+            vec![offer("See what's running", Deed::ShowMachine { about })],
+            question.clone(),
+            None,
+        );
+        assert_eq!(labels(&lines.above), ["See what's running", "Ask"]);
         // "HourTick" could be a file, so what was found stands before the question.
         let inside = vec![offer("Find it in files", find("find HourTick"))];
         let lines = ordered(
