@@ -1,7 +1,7 @@
 use akash_figures::{Frame, Line, Reading};
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::support::{DAY, awkward, chance, daily, day, last, sales, sample};
+use crate::support::{DAY, awkward, chance, daily, day, frames, inside, last, sales, sample};
 
 const NAN: f64 = f64::NAN;
 
@@ -269,26 +269,13 @@ fn the_picture_points_at_the_days_the_words_name() {
 
 #[test]
 fn nothing_awkward_reaches_the_drawing() {
-    let frames = [
-        Frame::new(400.0, 160.0),
-        Frame::new(320.0, 90.0).inset(8.0, 40.0, 20.0, 8.0),
-        Frame::new(1.0, 1.0),
-        Frame::new(24.0, 200.0),
-        Frame::new(0.0, 0.0),
-        Frame::new(NAN, -5.0),
-        Frame::new(20.0, 20.0).inset(30.0, 30.0, 30.0, 30.0),
-    ];
     for (name, metric) in awkward() {
-        for frame in frames {
+        for frame in frames() {
             for days in [1, 7, 366] {
                 let Some(line) = Line::of(&metric, last(days), frame) else {
                     continue;
                 };
-                let inside = |(x, y): (f64, f64)| {
-                    let slack = 0.01;
-                    (frame.left - slack..=frame.right() + slack).contains(&x)
-                        && (frame.top - slack..=frame.bottom() + slack).contains(&y)
-                };
+                let inside = |point| inside(frame, point);
                 assert!(
                     line.spots.iter().all(|s| inside((s.x, s.y))),
                     "{name} {frame:?}"

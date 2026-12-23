@@ -1,10 +1,12 @@
 //! What every part of the surface shares.
 
+use std::time::Duration;
+
 use akash_proto::{Boot, MotionPreference, ProviderStatus, Settings, Stage};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, prelude::Closure};
 
-use crate::{canvas::Canvas, motion::Motion};
+use crate::{canvas::Canvas, live::Connection, motion::Motion};
 
 /// What the agent is doing, as the person should understand it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -21,6 +23,7 @@ pub enum Phase {
 pub struct Shell {
     /// Set once the first answer from the service has been applied.
     pub booted: RwSignal<bool>,
+    pub connection: Connection,
     pub settings: RwSignal<Settings>,
     pub providers: RwSignal<Vec<ProviderStatus>>,
     /// The service's clock, moved along by the surface.
@@ -29,6 +32,7 @@ pub struct Shell {
     pub offset_min: i32,
     pub phase: RwSignal<Phase>,
     pub launcher: RwSignal<bool>,
+    pub first_question: RwSignal<bool>,
     pub preferences: RwSignal<bool>,
     pub motion: Motion,
     pub canvas: Canvas,
@@ -44,18 +48,49 @@ impl Shell {
             MotionPreference::Calm => true,
         });
         let motion = Motion::new(calm.into());
-        Self {
+        let shell = Self {
             booted: RwSignal::new(false),
+            connection: Connection::new(),
             settings,
             providers: RwSignal::new(Vec::new()),
             now_ms: RwSignal::new(0),
-            offset_min: -(js_sys::Date::new_0().get_timezone_offset() as i32),
+            offset_min: if crate::live::preview() {
+                0
+            } else {
+                -(js_sys::Date::new_0().get_timezone_offset() as i32)
+            },
             phase: RwSignal::new(Phase::Resting),
             launcher: RwSignal::new(false),
+            first_question: RwSignal::new(false),
             preferences: RwSignal::new(false),
             motion,
             canvas: Canvas::new(motion),
-        }
+        };
+        Effect::new(move |_| {
+            if !shell.booted.get() {
+                return;
+            }
+            // The service supplies the date. Measure only elapsed browser time, so a
+            // throttled background tab catches up without counting missed ticks.
+            let Some(timer) = window().performance() else {
+                leptos::logging::warn!("The browser can't advance the service clock");
+                return;
+            };
+            let base = shell.now_ms.get_untracked();
+            let start = timer.now();
+            match set_interval_with_handle(
+                move || {
+                    shell
+                        .now_ms
+                        .set(base.saturating_add((timer.now() - start) as i64))
+                },
+                Duration::from_secs(30),
+            ) {
+                Ok(tick) => on_cleanup(move || tick.clear()),
+                Err(_) => leptos::logging::warn!("The browser couldn't schedule clock updates"),
+            }
+        });
+        shell
     }
 
     pub fn expect() -> Self {

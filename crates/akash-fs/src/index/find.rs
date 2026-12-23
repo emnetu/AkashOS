@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use akash_proto::{Hit, ItemId, Relation};
 
-use super::{Entry, Index, USUAL, likeness, why};
+use super::{Entry, Index, USUAL, why};
 use crate::{
     Query,
     describe::Field,
@@ -15,6 +15,11 @@ use crate::{
 
 /// A request word counts as answered from here. Below, its meaning may still help.
 const ANSWERED: f32 = 0.4;
+/// Whatever scores less is no hit.
+const LEAST: f32 = 0.3;
+/// When nothing in the store scores this much, all hits are guesses, and a few will do.
+const LIKELY: f32 = 0.5;
+const GUESSES: usize = 3;
 
 /// How well an item's own words cover a request.
 struct Coverage {
@@ -30,7 +35,6 @@ struct Ranked<'a> {
     entry: &'a Entry,
     passes: bool,
     score: f32,
-
     linked_to: Option<&'a Entry>,
 }
 
@@ -44,6 +48,10 @@ impl Index {
         let latest = said.iter().any(|word| asks_for_latest(&word.plain));
         let mut asked: Vec<String> = Vec::new();
         for word in said {
+            // Far more than are compared, so that a pasted book takes no longer.
+            if asked.len() == 4 * MOST_TERMS {
+                break;
+            }
             if !is_filler(&word.plain) && !asked.contains(&word.plain) {
                 asked.push(word.plain);
             }
@@ -129,8 +137,8 @@ impl Index {
                 .or_insert_with(|| direction_of(open, reading, &weights));
             let meaning = direction
                 .as_ref()
-                .map_or(0.0, |direction| likeness(entry.nearest(direction)));
-            let mut score = words + (1.0 - words) * 0.6 * meaning;
+                .map_or(0.0, |direction| implied(entry.nearest(direction)));
+            let mut score = words + (1.0 - words) * meaning;
 
             let misses_kind =
                 (0..weights.len()).any(|term| reading.terms[term].is_kind && open & 1 << term != 0);
@@ -146,41 +154,45 @@ impl Index {
                 entry,
                 passes: *passes,
                 score,
-
                 linked_to: None,
             });
         }
         self.follow_links(&mut ranked);
+        let is_guess = ranked.iter().all(|hit| hit.score < LIKELY);
         ranked.retain(|hit| hit.passes);
         ranked.sort_by(|a, b| best_first(&(a.score, a.entry), &(b.score, b.entry)));
         let best = ranked.first().map_or(0.0, |hit| hit.score);
-        ranked.retain(|hit| hit.score >= f32::max(0.3, 0.4 * best));
+        ranked.retain(|hit| hit.score >= f32::max(LEAST, 0.4 * best));
+        if is_guess {
+            ranked.truncate(GUESSES);
+        }
         (ranked, weights)
     }
 
     /// Lifts what is linked to the best hits, though never above them.
     fn follow_links<'a>(&'a self, ranked: &mut [Ranked<'a>]) {
-        let mut best: Vec<(f32, &Entry)> = ranked
-            .iter()
-            .filter(|hit| hit.score >= 0.5)
-            .map(|hit| (hit.score, hit.entry))
-            .collect();
-        best.sort_by(best_first);
+        let mut best: Vec<&Ranked> = ranked.iter().filter(|hit| hit.score >= LIKELY).collect();
+        best.sort_by(|a, b| best_first(&(a.score, a.entry), &(b.score, b.entry)));
         best.truncate(8);
-        let Some((top, _)) = best.first().copied() else {
+        let Some(top) = best.first().map(|hit| hit.score) else {
             return;
         };
-        best.retain(|(score, _)| *score >= 0.6 * top);
+        best.retain(|hit| hit.score >= 0.6 * top);
         let mut lifts: HashMap<&ItemId, (f32, f32, &Entry)> = HashMap::new();
-        for (score, entry) in best {
-            for (other, relation, _) in self.links(&entry.item) {
+        for hit in best {
+            // Asked for a person's photos, the filters leave out the letter they are
+            // linked to. The link is then all that tells they are meant.
+            let trust = if hit.passes { 1.0 } else { 1.5 };
+            for (other, relation, _) in self.links(&hit.entry.item) {
                 let share = match relation {
                     Relation::Mentions => 0.3,
                     _ => 0.4,
                 };
-                let lift = lifts.entry(&other.item.id).or_insert((0.0, 0.0, entry));
-                if share * score > lift.0 {
-                    *lift = (share * score, score, entry);
+                let lift = trust * share * hit.score;
+                let id = &other.item.id;
+                let most = lifts.entry(id).or_insert((0.0, 0.0, hit.entry));
+                if lift > most.0 {
+                    *most = (lift, hit.score, hit.entry);
                 }
             }
         }
@@ -249,10 +261,15 @@ fn direction_of(terms: u16, reading: &Reading, weights: &[f32]) -> Option<Direct
     (length > 1e-3).then(|| sum.map(|part| part / length))
 }
 
+/// How far a passage answers words it does not say, given how close they are in meaning.
+/// Most unrelated texts are a little close, and that says nothing.
+fn implied(near: f32) -> f32 {
+    0.5 * ((near - 0.1) / 0.6).clamp(0.0, 1.0)
+}
+
 /// How much a word tells when it is said about `with` times in `all` items.
 fn rarity(all: usize, with: f32) -> f32 {
     let (all, with) = (all as f32, with.max(0.5));
-
     (1.0 + (all - with).max(0.0) / (with + 0.5)).ln().max(0.05)
 }
 

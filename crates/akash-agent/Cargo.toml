@@ -27,7 +27,7 @@ text2num = { version = "2.8", default-features = false, features = ["en", "std"]
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
 unicode-segmentation = "1"
-zeroize = "1"
+zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
 axum.workspace = true

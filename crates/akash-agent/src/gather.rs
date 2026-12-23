@@ -64,6 +64,14 @@ impl Deref for Answer {
     }
 }
 
+impl Selection {
+    /// What a model may choose from, for a request that leans on nothing before it.
+    #[cfg(test)]
+    pub fn gather(fs: &Arc<AkashFs>, ask: &Ask, day: Day) -> akash_fs::Result<Option<Self>> {
+        Ok(Answer::gather(fs, ask, day, None)?.map(Answer::for_model))
+    }
+}
+
 /// The most items ever considered for one request.
 const EVERYTHING: usize = 4096;
 /// How many more items a model gets to choose from than the local composer shows.

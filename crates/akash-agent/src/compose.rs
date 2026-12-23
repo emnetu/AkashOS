@@ -16,7 +16,6 @@ mod numbers;
 mod say;
 mod text;
 
-pub(crate) use numbers::reading;
 pub(crate) use text::capital;
 
 /// More than this is a pile, not an answer.

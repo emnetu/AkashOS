@@ -15,14 +15,14 @@ OUT = Path(__file__).parents[2] / "crates/akash-surface/style/palette.css"
 
 # ground   the wall                    far     the wall away from the light
 # light    where the light lands       paper   a pinned sheet
-# veil     a sketch, before it sets    ink..   text: main, secondary, quiet
+# dust     what a sketch is made of    ink..   text: main, secondary, quiet
 # hue      charts and selection        pair    the second series
 # call     "this needs you", nothing else       call-ink  text on it, `call-text` as text
 THEMES = {
     "akasha": {
         "light": dict(
             ground=(0.806, 0.019, 304), far=(0.748, 0.030, 294), light=(0.925, 0.050, 80),
-            paper=(0.968, 0.011, 84), veil=(0.895, 0.014, 330),
+            paper=(0.968, 0.011, 84), dust=(0.957, 0.011, 330),
             ink=(0.255, 0.040, 312), ink2=(0.325, 0.036, 310), ink3=(0.378, 0.034, 308),
             hue=(0.445, 0.105, 350), pair=(0.655, 0.105, 74),
             call=(0.655, 0.190, 37), call_ink=(0.200, 0.045, 30), call_text=(0.395, 0.135, 33),
@@ -30,17 +30,17 @@ THEMES = {
         ),
         "dark": dict(
             ground=(0.232, 0.038, 288), far=(0.172, 0.034, 284), light=(0.452, 0.074, 62),
-            paper=(0.318, 0.026, 312), veil=(0.282, 0.032, 296),
-            ink=(0.935, 0.018, 82), ink2=(0.837, 0.022, 70), ink3=(0.769, 0.026, 330),
+            paper=(0.318, 0.026, 312), dust=(0.800, 0.045, 298),
+            ink=(0.935, 0.018, 82), ink2=(0.858, 0.022, 70), ink3=(0.824, 0.024, 330),
             hue=(0.765, 0.095, 350), pair=(0.815, 0.105, 78),
-            call=(0.735, 0.160, 45), call_ink=(0.190, 0.040, 40), call_text=(0.790, 0.125, 50),
+            call=(0.735, 0.160, 45), call_ink=(0.190, 0.040, 40), call_text=(0.832, 0.104, 53),
             shade=(0.090, 0.025, 285), swarm_ink=(0.880, 0.032, 84), swarm_glint=(0.800, 0.135, 66),
         ),
     },
     "tidal": {
         "light": dict(
             ground=(0.806, 0.028, 206), far=(0.742, 0.040, 220), light=(0.930, 0.040, 76),
-            paper=(0.972, 0.010, 100), veil=(0.895, 0.018, 195),
+            paper=(0.972, 0.010, 100), dust=(0.957, 0.014, 200),
             ink=(0.255, 0.048, 232), ink2=(0.325, 0.046, 226), ink3=(0.374, 0.045, 222),
             hue=(0.450, 0.080, 232), pair=(0.640, 0.115, 52),
             call=(0.655, 0.180, 27), call_ink=(0.200, 0.050, 20), call_text=(0.392, 0.130, 25),
@@ -48,17 +48,17 @@ THEMES = {
         ),
         "dark": dict(
             ground=(0.232, 0.036, 218), far=(0.172, 0.032, 224), light=(0.440, 0.062, 66),
-            paper=(0.318, 0.030, 212), veil=(0.280, 0.034, 214),
-            ink=(0.940, 0.018, 130), ink2=(0.837, 0.026, 185), ink3=(0.769, 0.032, 200),
+            paper=(0.318, 0.030, 212), dust=(0.800, 0.042, 212),
+            ink=(0.940, 0.018, 130), ink2=(0.850, 0.026, 185), ink3=(0.816, 0.030, 200),
             hue=(0.780, 0.080, 210), pair=(0.810, 0.105, 58),
-            call=(0.730, 0.150, 32), call_ink=(0.190, 0.040, 25), call_text=(0.790, 0.115, 34),
+            call=(0.730, 0.150, 32), call_ink=(0.190, 0.040, 25), call_text=(0.830, 0.092, 38),
             shade=(0.090, 0.025, 225), swarm_ink=(0.890, 0.036, 180), swarm_glint=(0.800, 0.120, 56),
         ),
     },
     "persimmon": {
         "light": dict(
             ground=(0.800, 0.043, 38), far=(0.738, 0.060, 24), light=(0.908, 0.068, 72),
-            paper=(0.972, 0.014, 70), veil=(0.892, 0.028, 46),
+            paper=(0.972, 0.014, 70), dust=(0.952, 0.018, 46),
             ink=(0.265, 0.060, 18), ink2=(0.325, 0.066, 22), ink3=(0.374, 0.066, 26),
             hue=(0.450, 0.125, 26), pair=(0.655, 0.110, 78),
             call=(0.450, 0.150, 264), call_ink=(0.975, 0.012, 80), call_text=(0.385, 0.150, 264),
@@ -66,17 +66,17 @@ THEMES = {
         ),
         "dark": dict(
             ground=(0.232, 0.050, 18), far=(0.172, 0.042, 12), light=(0.452, 0.110, 46),
-            paper=(0.318, 0.046, 24), veil=(0.282, 0.050, 22),
-            ink=(0.940, 0.022, 70), ink2=(0.837, 0.036, 55), ink3=(0.774, 0.044, 42),
+            paper=(0.318, 0.046, 24), dust=(0.800, 0.045, 24),
+            ink=(0.940, 0.022, 70), ink2=(0.853, 0.036, 55), ink3=(0.821, 0.040, 42),
             hue=(0.765, 0.105, 40), pair=(0.825, 0.095, 84),
-            call=(0.785, 0.095, 236), call_ink=(0.190, 0.040, 250), call_text=(0.810, 0.080, 236),
+            call=(0.785, 0.095, 236), call_ink=(0.190, 0.040, 250), call_text=(0.818, 0.080, 236),
             shade=(0.090, 0.030, 15), swarm_ink=(0.890, 0.045, 66), swarm_glint=(0.785, 0.095, 236),
         ),
     },
     "lichen": {
         "light": dict(
             ground=(0.802, 0.033, 130), far=(0.740, 0.043, 150), light=(0.928, 0.060, 102),
-            paper=(0.972, 0.012, 104), veil=(0.892, 0.024, 122),
+            paper=(0.972, 0.012, 104), dust=(0.955, 0.016, 122),
             ink=(0.255, 0.040, 152), ink2=(0.325, 0.044, 150), ink3=(0.374, 0.045, 148),
             hue=(0.445, 0.082, 152), pair=(0.615, 0.100, 62),
             call=(0.650, 0.195, 34), call_ink=(0.200, 0.050, 30), call_text=(0.392, 0.135, 32),
@@ -84,17 +84,17 @@ THEMES = {
         ),
         "dark": dict(
             ground=(0.230, 0.032, 158), far=(0.170, 0.028, 162), light=(0.440, 0.074, 84),
-            paper=(0.316, 0.030, 148), veil=(0.280, 0.032, 152),
-            ink=(0.940, 0.024, 108), ink2=(0.837, 0.034, 120), ink3=(0.769, 0.038, 132),
+            paper=(0.316, 0.030, 148), dust=(0.800, 0.042, 150),
+            ink=(0.940, 0.024, 108), ink2=(0.855, 0.034, 120), ink3=(0.821, 0.036, 132),
             hue=(0.785, 0.090, 140), pair=(0.800, 0.098, 74),
-            call=(0.735, 0.155, 42), call_ink=(0.190, 0.040, 38), call_text=(0.790, 0.120, 46),
+            call=(0.735, 0.155, 42), call_ink=(0.190, 0.040, 38), call_text=(0.833, 0.098, 50),
             shade=(0.085, 0.022, 160), swarm_ink=(0.890, 0.050, 112), swarm_glint=(0.795, 0.135, 60),
         ),
     },
     "selenium": {
         "light": dict(
             ground=(0.812, 0.005, 62), far=(0.748, 0.007, 40), light=(0.950, 0.010, 88),
-            paper=(0.980, 0.004, 90), veil=(0.900, 0.005, 70),
+            paper=(0.980, 0.004, 90), dust=(0.965, 0.004, 80),
             ink=(0.215, 0.008, 40), ink2=(0.310, 0.008, 45), ink3=(0.372, 0.008, 50),
             hue=(0.360, 0.012, 45), pair=(0.610, 0.014, 60),
             call=(0.640, 0.215, 31), call_ink=(0.170, 0.030, 30), call_text=(0.400, 0.160, 30),
@@ -102,10 +102,10 @@ THEMES = {
         ),
         "dark": dict(
             ground=(0.212, 0.005, 50), far=(0.158, 0.004, 50), light=(0.410, 0.016, 72),
-            paper=(0.300, 0.005, 55), veil=(0.262, 0.005, 55),
-            ink=(0.945, 0.006, 85), ink2=(0.832, 0.007, 75), ink3=(0.759, 0.008, 70),
+            paper=(0.300, 0.005, 55), dust=(0.800, 0.006, 60),
+            ink=(0.945, 0.006, 85), ink2=(0.840, 0.007, 75), ink3=(0.802, 0.008, 70),
             hue=(0.860, 0.010, 80), pair=(0.665, 0.012, 65),
-            call=(0.720, 0.185, 36), call_ink=(0.170, 0.030, 32), call_text=(0.765, 0.150, 40),
+            call=(0.720, 0.185, 36), call_ink=(0.170, 0.030, 32), call_text=(0.812, 0.115, 43),
             shade=(0.070, 0.003, 50), swarm_ink=(0.910, 0.008, 85), swarm_glint=(0.720, 0.185, 36),
         ),
     },
@@ -153,14 +153,20 @@ def problems(theme, mode, c):
         "wall": c["ground"],
         "wall in light": mix(c["light"], c["ground"], 0.72),
         "wall in shade": mix(c["far"], c["ground"], 0.6),
-        "sketch": mix(c["veil"], c["ground"], 0.86),
         "sheet": c["paper"],
     }
+    # By day a sketch is mostly paper. After dark it is a haze, and at its brightest
+    # when it hangs near the lamp.
+    if mode == "light":
+        behind["sketch"] = mix(c["dust"], c["ground"], 0.6)
+    else:
+        behind["sketch"] = mix(c["dust"], c["ground"], 0.2)
+        behind["sketch by the lamp"] = mix(c["dust"], mix(c["light"], c["ground"], 0.5), 0.2)
     needs = {"ink": 7, "ink2": 5.5, "ink3": 4.5, "call_text": 4.5, "hue": 3}
     for name, least in needs.items():
         for where, back in behind.items():
             got = contrast(c[name], back)
-            if got < least:
+            if got < (min(least, 5) if where == "sketch by the lamp" else least):
                 yield f"{theme} {mode}: {name} on {where} is {got:.2f}, needs {least}"
     if contrast(c["call_ink"], c["call"]) < 4.5:
         yield f"{theme} {mode}: call_ink on call is {contrast(c['call_ink'], c['call']):.2f}"

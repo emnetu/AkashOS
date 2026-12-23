@@ -1,4 +1,4 @@
-use akash_figures::{Now, Window};
+use akash_figures::{Frame, Now, Window};
 use akash_proto::{Metric, Point, Rollup, Unit};
 
 pub const HOUR: i64 = 3_600_000;
@@ -74,6 +74,26 @@ pub fn sample(title: &str) -> Metric {
     }
 }
 
+/// Sizes a card can have, also before it has been laid out.
+pub fn frames() -> [Frame; 7] {
+    [
+        Frame::new(400.0, 160.0),
+        Frame::new(320.0, 90.0).inset(8.0, 40.0, 20.0, 8.0),
+        Frame::new(1.0, 1.0),
+        Frame::new(24.0, 200.0),
+        Frame::new(0.0, 0.0),
+        Frame::new(f64::NAN, -5.0),
+        Frame::new(20.0, 20.0).inset(30.0, 30.0, 30.0, 30.0),
+    ]
+}
+
+/// Whether a point is in a frame, give or take a hundredth.
+pub fn inside(frame: Frame, (x, y): (f64, f64)) -> bool {
+    let slack = 0.01;
+    (frame.left - slack..=frame.right() + slack).contains(&x)
+        && (frame.top - slack..=frame.bottom() + slack).contains(&y)
+}
+
 /// Series that have broken charts before, each with a name for the failure message.
 pub fn awkward() -> Vec<(&'static str, Metric)> {
     let money = || Unit::Currency { code: "USD".into() };
@@ -120,6 +140,7 @@ pub fn awkward() -> Vec<(&'static str, Metric)> {
             ),
         ),
         ("huge and tiny", sales([1e300, 1e-300, 0.0, 7.0])),
+        ("a little after a great loss", sales([-1e6, 1.0, 2.0])),
         (
             "full marks",
             daily(Unit::Rating { out_of: 5 }, Rollup::Mean, [5.0; 9]),

@@ -32,9 +32,9 @@ pub struct Moment {
 #[derive(Clone, Copy)]
 pub(crate) struct Found {
     pub at: usize,
+    pub kind: MomentKind,
     from: usize,
     to: usize,
-    kind: MomentKind,
     usual: f64,
 }
 

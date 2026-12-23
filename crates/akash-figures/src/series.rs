@@ -3,9 +3,7 @@
 
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::window::{DAY, Now, Window, narrow};
-
-const HOUR: i64 = 3_600_000;
+use crate::window::{DAY, HOUR, Now, Window, narrow};
 
 /// A recorded value and the interval it counts for. Interval 0 is the newest.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,6 +82,16 @@ impl<'a> Series<'a> {
         narrow(i128::from(self.newest_ms) + i128::from(slot) * i128::from(self.metric.step_ms))
     }
 
+    /// The interval a time is in.
+    pub fn during(&self, ms: i64) -> i64 {
+        (ms - self.newest_ms).div_euclid(self.metric.step_ms)
+    }
+
+    /// The first interval that starts at a time or after it.
+    pub fn from(&self, ms: i64) -> i64 {
+        -(self.newest_ms - ms).div_euclid(self.metric.step_ms)
+    }
+
     pub fn at(&self, slot: i64) -> Option<&Cell> {
         let i = self.cells.partition_point(|c| c.slot < slot);
         self.cells.get(i).filter(|c| c.slot == slot)
@@ -98,6 +106,12 @@ impl<'a> Series<'a> {
     /// A total that is still being added to.
     pub fn unfinished(&self, slot: i64) -> bool {
         slot == self.running && self.metric.rollup == Rollup::Sum
+    }
+
+    /// Whether a total can go down again, as money that comes and goes can. If not, an
+    /// unfinished one can only end higher than it is.
+    pub fn falls(&self) -> bool {
+        self.cells.iter().any(|c| c.value < 0.0)
     }
 
     /// The newest interval that is fair to hold against an earlier one. Sales, minutes
@@ -117,22 +131,23 @@ impl<'a> Series<'a> {
         let step = self.metric.step_ms;
         let days = i64::from(window.days.max(1)) * DAY;
         let ended = self.today - i64::from(window.ended_days_ago);
-        let last_day = self.now.midnight(ended) - self.newest_ms;
-        let (first, last, length) = if step >= DAY {
-            let last = last_day.div_euclid(step);
+        let last_day = self.now.midnight(ended);
+        let (first, end, length) = if step >= DAY {
+            let end = self.during(last_day);
             let length = (days / step).max(1);
-            (last - length + 1, last, length)
+            (end - length + 1, end, length)
         } else {
-            let from = |ms: i64| -(-ms).div_euclid(step);
             let until = last_day + DAY;
-            let last = (from(until) - 1).min(self.running);
-            (from(until - days), last, nearest(days, step).max(1))
+            let length = nearest(days, step).max(1);
+            (self.from(until - days), self.from(until) - 1, length)
         };
+        let last = end.min(self.running);
         let cells = self.between(first, last);
         (!cells.is_empty()).then_some(View {
             series: self,
             first,
             last,
+            end,
             length,
             cells,
         })
@@ -144,6 +159,8 @@ pub(crate) struct View<'a> {
     pub series: &'a Series<'a>,
     pub first: i64,
     pub last: i64,
+    /// The last interval of the last day. Later than `last` when it is still to come.
+    pub end: i64,
     /// Intervals from this window to the same place in the one before it.
     pub length: i64,
     /// Never empty.
@@ -154,6 +171,12 @@ impl View<'_> {
     /// The first interval there could be a recording for.
     pub fn begins(&self) -> i64 {
         self.first.max(self.series.cells[0].slot)
+    }
+
+    /// Each value, and whether it is a total that can still grow.
+    pub fn values(&self) -> impl Iterator<Item = (f64, bool)> {
+        let cells = self.cells.iter();
+        cells.map(|c| (c.value, self.series.unfinished(c.slot)))
     }
 }
 

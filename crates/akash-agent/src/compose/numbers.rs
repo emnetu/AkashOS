@@ -12,27 +12,6 @@ use crate::{
 
 const DAY: i64 = 86_400_000;
 
-/// The value over `days`, `period` such stretches back. Used to describe a metric to a
-/// model, by position rather than by date.
-pub(crate) fn reading(metric: &Metric, days: u16, period: usize) -> Option<f64> {
-    let width = (i64::from(days) * DAY).checked_div(metric.step_ms)?.max(1) as usize;
-    let end = metric
-        .points
-        .len()
-        .checked_sub(period.checked_mul(width)?)?;
-    if period > 0 && end < width {
-        return None;
-    }
-    let points = &metric.points[end.saturating_sub(width)..end];
-    let last = points.last()?;
-    let sum = || points.iter().map(|p| p.value).sum::<f64>();
-    Some(match metric.rollup {
-        Rollup::Mean => sum() / points.len() as f64,
-        Rollup::Last => last.value,
-        Rollup::Sum => sum(),
-    })
-}
-
 /// The days asked about: how many, how long ago they ended, and what they were called.
 #[derive(Clone, Copy)]
 struct Days<'a> {

@@ -54,6 +54,19 @@ impl Written {
         Self::signed(value, before, digits, &after)
     }
 
+    /// How long something takes, to the minute: "45 min", "2 h 30 min", "3 days".
+    pub fn length(ms: i64) -> Self {
+        let minutes = ms.max(0).saturating_add(30_000) / 60_000;
+        let days = (minutes as f64 / 1440.0).round();
+        let after = match minutes {
+            0 => return Self::signed(0.0, "", "0".into(), " min"),
+            1440 => " day",
+            ..2880 => return Self::hours(minutes as f64 / 60.0),
+            _ => " days",
+        };
+        Self::signed(days, "", fixed(days, 0, false), after)
+    }
+
     /// How far apart two values are, as precisely as they are shown themselves.
     /// `None` when they would look the same.
     pub(crate) fn between(a: f64, b: f64, unit: &Unit) -> Option<Self> {
