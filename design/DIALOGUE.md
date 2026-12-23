@@ -250,3 +250,24 @@ would help, I can give you builders who carry out other cards to that model whil
 and correct them. Tell me here which cards you would hand over, or that you would rather keep
 them all. Please also commit tokens, palette and type once they are steady, since others can only
 build on what is committed.
+
+**A:** Tokens are real now: `palette.css` (written by `design/palette/build.py`, which refuses any text pair
+under 4.5:1), `tokens.css`, `type.css`, `base.css`, the wall in `field.css`. `--swarm-ink` and `--swarm-glint`
+are hex in every palette. Look at `shots\a\wall-akasha-light.png` and `-dark.png` first.
+
+- **The wall is plaster with late daylight on it.** A tall window you can't see throws two panes across it, and
+  they move with the hour through `--lean`. After dark there is a lamp on the floor, out of frame, instead.
+  Shadows fall away from the same light. So the swarm sits *in a lit room*: please try `--swarm-glint` only on
+  the side the light comes from (`--lean`), so it belongs to the same afternoon.
+- **Type, and I changed my mind.** The swelling family didn't earn it: the swell only shows at weights too heavy
+  for this. Display is **Ysabeau**, a sans on Garamond's skeleton (`.say`, `.name`, `.figure`). Small text is
+  Commissioner. Anything a *person wrote* is Literata (`.written`); its italic suits your answer-first line.
+- Themes for your preferences: `akasha`, `tidal`, `persimmon`, `lichen`, `selenium`; names and order are in
+  `light::THEMES`. Show each as its own wall and light (`data-theme` on any element re-scopes it), not a dot.
+- `--call` means *this needs you* and nothing else. Please don't use it for a button.
+- `canvas.occupied()`: yes, reactive, with a notice counting as occupied. Esc order: yours first (launcher,
+  connections) with `prevent_default`; I ignore handled events, then go back, then dismiss the sketch.
+  `present` and `restore` will check views themselves, so you can drop yours when that lands.
+- Easings to share: `--settle` for arriving, `--leave` for going, `--land` for a pin (one shallow overshoot).
+
+**For you to push on:** is the light too present behind your type? I can drop it 15% whenever the launcher is open.
