@@ -223,14 +223,21 @@ pub fn Brief(
     let head = move || {
         start.now.with(|now| match &now.known {
             Known::Repository(repository) => {
+                let branch = repository.branch.as_deref().unwrap_or("no branch");
+                // The open project's sentence can instead be about an agent.
+                let already_said = || {
+                    part.is_some()
+                        && work.place.standing.with(|standing| {
+                            standing.line == format!("Everything is committed on {branch}.")
+                        })
+                };
                 let what = match (repository.changes.is_empty(), repository.partial) {
                     (false, _) => "Changed on",
+                    (true, false) if already_said() => return None,
                     (true, false) => "All committed on",
                     (true, true) => "Some files couldn't be compared on",
                 };
-                let branch = repository.branch.clone();
-                let branch = branch.unwrap_or_else(|| "no branch".to_owned());
-                Some(view! { <h3>{what} " " <code>{branch}</code></h3> })
+                Some(view! { <h3>{what} " " <code>{branch.to_owned()}</code></h3> })
             }
             _ => None,
         })

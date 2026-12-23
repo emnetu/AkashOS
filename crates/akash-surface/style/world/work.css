@@ -89,6 +89,10 @@
   margin-top: var(--space-8);
 }
 
+.w-work-head:empty + h3 {
+  margin-top: 0;
+}
+
 .w-work-head {
   display: flex;
   flex-wrap: wrap;
