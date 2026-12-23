@@ -6,14 +6,22 @@ import { demo, persistence } from "./flows.mjs";
 import { hostile } from "./hostile.mjs";
 import { withLoad } from "./load.mjs";
 import { lookups, measure } from "./performance.mjs";
-import { score, scoreOffset } from "./score.mjs";
+import { daily, learning } from "./practice-3.mjs";
+import { score, scoreOffset, scoreSet } from "./score.mjs";
 import { withService } from "./service.mjs";
+
+function practice(cases, includeMisses) {
+  return async ({ utcOffsetMin }) => {
+    const result = await scoreSet(cases, { utcOffsetMin, includeMisses });
+    return { ...result, pass: result.passed === result.total };
+  };
+}
 
 const [command, binary] = process.argv.slice(2);
 const flows = { demo, persistence };
-const apiFlows = { score, lookup: lookups };
+const apiFlows = { score, learn: practice(learning, true), daily: practice(daily, false), lookup: lookups };
 if (command !== "proof" && (!binary || ![...Object.keys(flows), ...Object.keys(apiFlows), "hostile", "measure"].includes(command))) {
-  throw new Error("Usage: node e2e\\run.mjs proof | <score|lookup|hostile|persistence|measure|demo> <path-to-akashd.exe>");
+  throw new Error("Usage: node e2e\\run.mjs proof | <score|learn|daily|lookup|hostile|persistence|measure|demo> <path-to-akashd.exe>");
 }
 
 const root = String.raw`D:\akash-build\quality`;
@@ -27,7 +35,7 @@ async function run() {
   if (command === "hostile") return hostile(executable, dir);
   if (Object.hasOwn(apiFlows, command)) {
     return withService(executable, dir, apiFlows[command], {
-      apiOnly: true, utcOffsetMin: command === "score" ? scoreOffset() : undefined,
+      apiOnly: true, utcOffsetMin: command === "lookup" ? undefined : scoreOffset(),
     });
   }
   return withService(executable, dir, state => withLoad(dir, () =>

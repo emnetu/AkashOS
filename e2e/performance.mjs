@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { withChrome, withPage } from "./browser.mjs";
 import { api, glance } from "./contract.mjs";
 import { demoQuery, headcountQuery, replies, scripted } from "./requests.mjs";
-import { judge } from "./score.mjs";
+import { claimsNothing, judge } from "./score.mjs";
 import { skipOnboarding } from "./service.mjs";
 import { pacingSummary, summary } from "./stats.mjs";
 import { canvas, generated, launch, pin, swarmTimes, watchSwarm, workspace } from "./surface.mjs";
@@ -15,13 +15,6 @@ function lookupTimes(samples) {
     serviceUs: summary(samples.map(s => s.serviceUs)),
     roundTripMs: summary(samples.map(s => s.roundTripMs)),
   };
-}
-
-function claimsNothing({ headline }) {
-  if (headline === null) return false;
-  const text = headline.trim();
-  return /^(?:(?:yes|no),\s+)?nothing\b/i.test(text) ||
-    /^no\s+(?:matches|results|items|(?:unread )?emails?|(?:finished )?tasks|photos|files|notes|numbers|events)\b/i.test(text);
 }
 
 export async function prefixLookups(requests, sample) {
@@ -39,7 +32,7 @@ export async function prefixLookups(requests, sample) {
   // A silent preview isn't a negative answer. A negative headline can also
   // appear above suggested items, so counting empty hit lists isn't enough.
   const unfinished = trials.filter(t => !t.complete);
-  const negative = unfinished.filter(claimsNothing);
+  const negative = unfinished.filter(t => claimsNothing(t.headline));
   return {
     ...lookupTimes(trials),
     unfinished: {

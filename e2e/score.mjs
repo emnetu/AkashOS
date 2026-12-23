@@ -34,8 +34,27 @@ async function loadExam(path) {
   return exam2;
 }
 
+export function claimsNothing(headline) {
+  if (typeof headline !== "string") return false;
+  const text = headline.trim();
+  return /^(?:(?:yes|no),\s+)?nothing\b/i.test(text) ||
+    /^no\s+(?:matches|results|items|(?:unread )?emails?|(?:finished )?tasks|photos|files|notes|numbers|events)\b/i.test(text);
+}
+
+function judgeStatement(statement, lines) {
+  const refusal = /\b(?:can['\u2019]t|cannot|can not|unable to) (?!find\b)[^.!?]*\byet\b|\bnot (?:yet )?supported\b/i;
+  const refused = lines.some(line => refusal.test(line));
+  if (statement === "cannot") return refused ? null : "no_refusal";
+  const absent = lines.some(line => claimsNothing(line) ||
+    /\b(?:not written down anywhere|not found|couldn['\u2019]t find|could not find)\b/i.test(line));
+  return absent && !refused ? null : "no_absence";
+}
+
 export function judge(expected, { view, notice }) {
-  if (notice) return "notice";
+  if (notice) {
+    if (!expected.statement || notice.reason !== "nothing_found" || view) return "notice";
+    return judgeStatement(expected.statement, [notice.title, notice.detail]);
+  }
   if (view?.version !== 1 || !view.id || !Array.isArray(view.cards)) return "invalid_view";
   if (view.provenance?.by !== "local") return "provenance";
   const actual = new Map();
@@ -49,6 +68,23 @@ export function judge(expected, { view, notice }) {
       if (!item?.id || item.body?.kind !== bodyKind[card.kind]) return "wrong_item_kind";
       actual.get(card.kind).add(item.id);
     }
+  }
+  if (expected.statement) {
+    if (!view.cards.length) return "invalid_view";
+    // Never count the echoed request or words in a retrieved item as the agent's reply.
+    const answers = view.cards.filter(card => card.kind === "answer").map(card => card.note);
+    const reason = judgeStatement(expected.statement, [view.title, view.summary, ...answers]);
+    if (reason || !actual.size) return reason;
+    return expected.related ? judgeCards(expected.related, actual) : "extra_items";
+  }
+  return judgeCards(expected, actual);
+}
+
+function judgeCards(expected, actual) {
+  if (expected.oneOf) {
+    const reasons = expected.oneOf.map(choice => judgeCards(choice, actual));
+    if (reasons.includes(null)) return null;
+    return reasons.find(reason => reason !== "card_kinds") ?? "card_kinds";
   }
   if (actual.size !== Object.keys(expected).length) return "card_kinds";
   for (const [kind, ids] of Object.entries(expected)) {

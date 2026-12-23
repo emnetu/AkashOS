@@ -1,7 +1,7 @@
 # AkashOS quality measurements
 
 Run from the checkout root in PowerShell with Node 26. No browser download.
-`score` and `lookup` use only the service; they need no compiled surface.
+`score`, `learn`, `daily` and `lookup` use only the service; they need no compiled surface.
 
 ```powershell
 $env:CARGO_TARGET_DIR = 'D:\akash-build\target-quality'
@@ -49,9 +49,10 @@ calls. Each new page gets its own ticket in `/#enter=...`; the surface
 exchanges it and clears the fragment. Keep tickets, proofs and protocol
 debug logs out of reports. The standalone `proof` animation needs no service.
 
-`score`, `lookup`, `measure`, `persistence` and `demo` require a shipping build: the
-test item route must return 404. Only `hostile` uses `test-hooks`. Runs
-fail on protocol/infrastructure errors and return nonzero on missed gates.
+`score`, `learn`, `daily`, `lookup`, `measure`, `persistence` and `demo`
+require a shipping build: the test item route must return 404. Only `hostile`
+uses `test-hooks`. Runs fail on protocol/infrastructure errors and return
+nonzero on missed gates.
 Do not publish stores, provider exchanges or raw request logs.
 
 `measure`, `persistence` and `demo` also write `load.json`. One `nvidia-smi`
@@ -296,11 +297,12 @@ before those deadlines. Neither the code nor the expected answers changed.
 | `score-59WqLR` | Same binary | 10:06 | 40/40 | 21/26 |
 | `score-Xdwdoz` | `main` `999589a` | 10:31 | 40/40 | 21/26 |
 
-`score` now chooses one UTC offset that puts local time at about 10:00.
-It sends that same offset when planting the fresh world, checking the deck
-and asking every question. It forces local composition. Other commands keep
-the host's offset. The public cases are in `e2e\requests.mjs` and practice
-cases in `e2e\practice.mjs`; the oracle is `SAMPLE_WORLD.md` and `akash-proto`.
+`score`, `learn` and `daily` each choose one UTC offset that puts local time
+at about 10:00. They use that offset for the fresh world and every request,
+including the deck probe in `score`, and force local composition. Other
+commands keep the host's offset. The public cases are in `e2e\requests.mjs`
+and the original practice cases in `e2e\practice.mjs`; the oracle is
+`SAMPLE_WORLD.md` and `akash-proto`.
 
 Leave `AKASH_EXAM` unset for ordinary runs. Only when authorized, set it to
 the path of a trusted local ES module outside the checkout exporting `exam2`
@@ -317,6 +319,35 @@ hydrated with the right body kind. The Tokyo launch deck must also rank first
 in the public glance probe. A notice, malformed stream, missing/duplicate
 `Done` or wrong provenance is not a successful answer. This measures selection,
 not summary quality, numeric rollups, visual quality or live provider behavior.
+
+### Exam-2, attempt 1
+
+Reported by the lead: `score-XF1LPs`, `main` `2c49637`, 10:00 local.
+Public **40/40**, practice **26/26**, **exam-2 32/40**. Target: **36/40**.
+Exam-2 misses: `card_kinds` 5, `missing_items` 1, `extra_items` 1, `notice` 1.
+
+### Practice 3
+
+Both sets in `e2e\practice-3.mjs` are public. Neither runs as part of `score`,
+and neither loads `AKASH_EXAM`. Use the same shipping `$exe` as above.
+
+| Command | Purpose | Report |
+| --- | --- | --- |
+| `node e2e\run.mjs learn $exe` | 80 learning requests | Includes individual misses |
+| `node e2e\run.mjs daily $exe` | 40 checks, at most once a day by Understanding | Totals and failure counts only |
+
+The 120 requests include 30 instructions (10 supported, 20 unsupported) and
+20 separate searches for things that aren't there. Each `[request, expected]`
+uses the usual exact card map, with these practice-only options:
+
+- `oneOf`: any one complete map is sufficient. A metric and a chart can
+  both answer some questions; explicit requests for a graph still need a chart.
+- `statement: "cannot"`: the reply must say it can't do that yet. It may
+  also show the exact `related` material, never a substitute.
+- `statement: "absent"`: an explicit no-match answer, with no data cards.
+
+Statements may come in a `nothing_found` notice or a local view. A generic
+error, an empty view or a relevant card alone is not an honest refusal.
 
 ## Hostile inputs
 

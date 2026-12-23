@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import { bootPath, enterWindow, events, ProtocolError, withWindows } from "../co
 import { judge, score, scoreOffset, scoreSet } from "../score.mjs";
 import { scripted } from "../requests.mjs";
 import { practiceCases } from "../practice.mjs";
+import { daily, learning } from "../practice-3.mjs";
 
 const card = (kind, id, body) => ({ kind, items: [{ id, body: { kind: body } }] });
 const view = (...cards) => ({ view: { version: 1, id: "v", provenance: { by: "local" }, cards } });
@@ -23,6 +24,52 @@ test("judge binds hydrated ids to their cards, not just the result as a whole", 
     { ...metric, kind: "chart" })), "missing_items");
   assert.equal(judge(expected, view(chart, metric, card("agenda", "event-dentist", "todo"))), "wrong_item_kind");
   assert.equal(judge(expected, view(agenda, chart, metric, card("metric", "metric-focus", "metric"))), "extra_items");
+});
+
+test("practice alternatives accept whole answers without relaxing exact requests", () => {
+  const metric = card("metric", "metric-focus", "metric");
+  const chart = { ...metric, kind: "chart" };
+  const exact = { chart: ["metric-focus"] };
+  const either = { oneOf: [exact, { metric: ["metric-focus"] }] };
+  assert.equal(judge(either, view(metric)), null);
+  assert.equal(judge(either, view(chart)), null);
+  assert.equal(judge(either, view(metric, chart)), "card_kinds");
+  assert.equal(judge(either, view(card("metric", "metric-visits", "metric"))), "missing_items");
+  assert.equal(judge(exact, view(metric)), "card_kinds");
+});
+
+test("an unsupported action needs an explicit refusal even when the right file is shown", () => {
+  const expected = { statement: "cannot", related: { file: ["file-care-card"] } };
+  const title = "AkashOS can't print yet";
+  const notice = { reason: "nothing_found", title };
+  assert.equal(judge(expected, { notice }), null);
+  assert.equal(judge(expected.related, { notice }), "notice");
+  assert.equal(judge(expected, { notice: { ...notice, reason: "internal" } }), "notice");
+  assert.equal(judge(expected, { notice: { ...notice, title: "Nothing found" } }), "no_refusal");
+  assert.equal(judge(expected, view({ kind: "answer", note: "I can\u2019t do that yet." })), null);
+
+  const response = view(card("file", "file-care-card", "file"));
+  response.view.request = title;
+  assert.equal(judge(expected, response), "no_refusal");
+  response.view.summary = title;
+  assert.equal(judge(expected, response), null);
+  response.view.cards.push(card("file", "file-press-kit", "file"));
+  assert.equal(judge(expected, response), "extra_items");
+});
+
+test("missing things need a clear no-match statement and no data, not uncertainty or refusal", () => {
+  const absent = { statement: "absent" };
+  const notice = title => ({ notice: { reason: "nothing_found", title } });
+  assert.equal(judge(absent, notice("Nothing about ceramics")), null);
+  assert.equal(judge(absent, notice("Not sure what you're after")), "no_absence");
+  assert.equal(judge(absent, notice("AkashOS can't print yet")), "no_absence");
+  assert.equal(judge(absent, view()), "invalid_view");
+  const answer = { kind: "answer", note: "No events tomorrow" };
+  assert.equal(judge(absent, view(answer)), null);
+  assert.equal(judge(absent, view(answer, card("agenda", "event-dentist", "event"))), "extra_items");
+  const remote = view(answer);
+  remote.view.provenance.by = "model";
+  assert.equal(judge(absent, remote), "provenance");
 });
 
 test("a stream must finish exactly once after exactly one result", () => {
@@ -103,22 +150,43 @@ test("an optional exam shares the scoring clock, gates success and reports only 
   await assert.rejects(runScore(), error => /AKASH_EXAM/.test(error.message) && !error.stack.includes("private text"));
 });
 
-test("public and practice sets cover the domains with unique requests and matching id types", () => {
+test("practice 3 separates learning and daily checks, unsupported instructions and missing items", () => {
+  assert.equal(learning.length, 80);
+  assert.equal(daily.length, 40);
+  const cases = [...learning, ...daily];
+  assert.equal(cases.filter(([, e]) => e.statement === "cannot").length, 20);
+  assert.equal(cases.filter(([, e]) => e.statement === "absent").length, 20);
+});
+
+test("all open sets use unique requests and real sample items of the right kind", async () => {
+  const world = join(import.meta.dirname, "..", "..", "crates", "akash-fs", "seed", "world");
+  const items = new Map();
+  for (const name of ["emails", "metrics", "media", "todos", "files", "notes", "events"]) {
+    const rows = JSON.parse(await readFile(join(world, `${name}.json`), "utf8"));
+    for (const item of rows) items.set(item.id, item.body.kind);
+  }
   const prompts = new Set();
-  for (const [cases, minimum] of [[scripted, 30], [practiceCases, 20]]) {
+  for (const [cases, minimum] of [[scripted, 30], [practiceCases, 20], [learning, 80], [daily, 40]]) {
     const kinds = new Set();
     assert(cases.length >= minimum);
-    assert(cases.some(([, expected]) => Object.keys(expected).length > 1));
+    let mixed = false;
     for (const [request, expected] of cases) {
       const key = request.toLowerCase().replace(/\W/g, "");
-      assert(key && !prompts.has(key));
+      assert(key && !prompts.has(key) && request.length <= 512 && !/[\r\n]/.test(request));
       prompts.add(key);
-      for (const [kind, ids] of Object.entries(expected)) {
-        kinds.add(kind);
-        const prefix = ({ chart: "metric", agenda: "event" })[kind] ?? kind;
-        assert(ids.length > 0 && ids.every(id => id.startsWith(`${prefix}-`)));
+      const cards = expected.statement ? expected.related : expected;
+      if (!cards) continue;
+      for (const choice of cards.oneOf ?? [cards]) {
+        if (Object.keys(choice).length > 1) mixed = true;
+        for (const [kind, ids] of Object.entries(choice)) {
+          kinds.add(kind);
+          const body = ({ chart: "metric", agenda: "event" })[kind] ?? kind;
+          assert(Array.isArray(ids) && ids.length && new Set(ids).size === ids.length);
+          for (const id of ids) assert.equal(items.get(id), body, id);
+        }
       }
     }
+    assert(mixed);
     assert.equal(kinds.size, 8);
   }
 });
