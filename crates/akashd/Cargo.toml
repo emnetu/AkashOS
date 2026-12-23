@@ -16,6 +16,7 @@ akash-fs.workspace = true
 akash-kernel.workspace = true
 akash-live.workspace = true
 akash-proto.workspace = true
+akash-run.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true

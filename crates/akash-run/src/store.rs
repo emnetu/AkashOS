@@ -129,14 +129,17 @@ pub(crate) struct Record {
     pub state: RunState,
     pub since_ms: i64,
     pub because: String,
+    /// A restart stopped it, not the person.
+    #[serde(default)]
+    pub cut_off: bool,
     pub started_ms: i64,
     pub question: Option<RunQuestion>,
     /// Only while the question is open.
     #[serde(default)]
     pub asking: Option<Asking>,
-    /// The latest answer, in the words the agent got.
+    /// The latest question that was answered, and what the agent heard.
     #[serde(default)]
-    pub told: Option<String>,
+    pub told: Option<(String, String)>,
     pub report: Option<Said>,
     pub last: RunStep,
     pub steps: u32,
@@ -160,6 +163,9 @@ pub(crate) struct Applied {
     pub folders: Vec<String>,
     /// `false` from just before the first file is written until after the last one.
     pub complete: bool,
+    /// How the run stood before, for when it is undone.
+    pub was: RunState,
+    pub because: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
