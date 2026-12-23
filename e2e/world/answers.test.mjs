@@ -1,5 +1,5 @@
-// A question, its answer, and the way back. Needs a service with the sample world and
-// nothing kept yet.
+// A question, its answer, and the way back. Needs a service with the sample world. What is
+// kept there is let go.
 //
 //   node --test e2e/world/answers.test.mjs
 import assert from "node:assert/strict";
@@ -22,6 +22,12 @@ async function desk(options) {
     before: async page => {
       await page.waitForFunction(() => document.body.innerText.length > 40);
       await page.waitForLoadState("networkidle");
+      await page.evaluate(async () => {
+        const headers = { "x-akash-window": sessionStorage.getItem("akash.window") };
+        for (const { id } of await (await fetch("/api/canvas", { headers })).json()) {
+          await fetch(`/api/canvas/${encodeURIComponent(id)}`, { method: "DELETE", headers });
+        }
+      });
     },
     ...options,
   });
@@ -29,6 +35,14 @@ async function desk(options) {
   await still(page);
   return page;
 }
+
+/// Presses the pin, and waits until the service has heard of it.
+async function pin(page) {
+  const saved = page.waitForResponse(response => /\/api\/canvas\//.test(response.url()));
+  await page.locator(`${answer} [data-testid=pin]`).click();
+  assert.ok((await saved).ok());
+}
+
 
 async function ask(page, words) {
   await page.keyboard.press("Control+k");
@@ -72,9 +86,19 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     const rows = page.locator(`${answer} tbody tr`);
     assert.ok((await rows.count()) >= 5);
     assert.match(await page.locator(answer).innerText(), /Read (at|yesterday)/);
+    // The caret stands in a word when the next question comes to mind.
+    await page.locator(`${answer} input`).fill("the");
+    await page.keyboard.press("ArrowLeft");
+    await still(page);
+    const line = await where(page);
+    await ask(page, "tasks");
+    assert.equal(await page.locator(answer).count(), 2);
     await page.keyboard.press("Escape");
     await still(page);
-    assert.deepEqual(await where(page), from);
+    assert.deepEqual(await where(page), line);
+    await page.keyboard.press("Escape");
+    await still(page);
+    assert.equal((await where(page)).view, from.view);
     assert.equal(await page.locator(answer).count(), 0);
     clean(page);
     await page.context().close();
@@ -93,16 +117,14 @@ test("What is kept is still there after a reload, until it isn't kept any more",
   const page = await desk();
   await ask(page, "what needs a reply?");
   const said = await page.locator(`${answer} h1`).innerText();
-  await page.locator(`${answer} [data-testid=pin]`).click();
+  await pin(page);
   await page.locator(kept).waitFor();
-  await page.waitForLoadState("networkidle");
   await page.reload();
   await ready(page);
   await page.locator(kept).waitFor();
   assert.equal(await page.locator(`${answer} h1`).innerText(), said);
-  await page.locator(kept).click();
+  await pin(page);
   await page.locator(kept).waitFor({ state: "detached" });
-  await page.waitForLoadState("networkidle");
   await page.reload();
   await ready(page);
   await still(page);

@@ -19,11 +19,11 @@ const TOGETHER: usize = 48;
 
 /// So many rows are shown at first that the whole answer is seen at its reading size, in a
 /// window of this height.
-fn at_first(window: f64) -> usize {
-    /// What an answer has above and below its rows.
-    const AROUND: f64 = 380.0;
-    const ROW: f64 = 44.0;
-    ((window - AROUND) / ROW).clamp(5.0, 12.0) as usize
+fn at_first(window: f64, two_lines: bool) -> usize {
+    /// What an answer has above and below its rows, and the air around it.
+    const AROUND: f64 = 424.0;
+    let row = if two_lines { 57.5 } else { 40.5 };
+    ((window - AROUND) / row).clamp(5.0, 12.0) as usize
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +107,18 @@ impl Cell {
         self
     }
 
+    /// The letters of its words, and of what is small beside them.
+    fn length(&self) -> (usize, usize) {
+        let small = self.small.as_deref().unwrap_or_default();
+        (self.text.chars().count(), small.chars().count())
+    }
+
+    /// Whether what is small finds room next to its words.
+    fn fits_a_line(&self) -> bool {
+        let (text, small) = self.length();
+        small == 0 || text + small < TOGETHER
+    }
+
     fn compare(&self, other: &Self) -> Ordering {
         match (self.order, other.order) {
             (Some(a), Some(b)) => a.total_cmp(&b),
@@ -160,7 +172,11 @@ pub fn Table(
     let sorted = RwSignal::new(None::<(usize, bool)>);
     let count = rows.with_untracked(Vec::len);
     // Two or three rows more are no reason for a button.
-    let most = at_first(here.world.view.screen().h);
+    let two_lines = rows.with_untracked(|rows| {
+        let mut names = rows.iter().filter_map(|row| row.cells.first());
+        names.any(|name| !name.fits_a_line())
+    });
+    let most = at_first(here.world.view.screen().h, two_lines);
     let shown = RwSignal::new(if count > most + 3 { most } else { count });
     let found = Memo::new(move |_| {
         rows.with(|rows| words.with(|words| arrange(rows, words, sorted.get())))
@@ -264,15 +280,9 @@ pub fn Table(
                 }
                 None => text.into_any(),
             };
-            let length = Memo::new(move |_| {
-                cell.with(|cell| {
-                    let small = cell.small.as_deref().unwrap_or_default();
-                    (cell.text.chars().count(), small.chars().count())
-                })
-            });
-            let short = move || column == 0 && length.get().0 < SHORT;
+            let short = move || column == 0 && cell.with(|cell| cell.length().0 < SHORT);
             // Further on, what is small follows the words like more of them.
-            let beside = move || column > 0 || length.get().0 + length.get().1 < TOGETHER;
+            let beside = move || column > 0 || cell.with(Cell::fits_a_line);
             let (name_of, number) =
                 named.with_value(|named| named.get(column).copied().unwrap_or_default());
             view! {
@@ -383,10 +393,10 @@ mod tests {
 
     #[test]
     fn a_low_window_shows_fewer_rows_but_never_none() {
-        assert_eq!(at_first(690.0), 7);
-        assert_eq!(at_first(790.0), 9);
-        assert_eq!(at_first(300.0), 5);
-        assert_eq!(at_first(2000.0), 12);
+        assert_eq!(at_first(790.0, false), 9);
+        assert_eq!(at_first(790.0, true), 6);
+        assert_eq!(at_first(300.0, false), 5);
+        assert_eq!(at_first(2000.0, true), 12);
     }
 
     #[test]
