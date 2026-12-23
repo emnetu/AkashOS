@@ -84,6 +84,15 @@ export async function open(chrome, { hash = "#next/fixture", search = "", width 
   return page;
 }
 
+/// Someone who has been nowhere yet stands at the desk, wherever the window before this one was.
+/// For `before`. A reload leads to where they are by then.
+export async function first(page) {
+  await page.route("**/api/world", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), view: null } });
+  }, { times: 1 });
+}
+
 export async function ready(page) {
   await page.locator('[data-testid="world"][data-ready]').waitFor();
 }

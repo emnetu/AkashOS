@@ -28,6 +28,7 @@ use tokio::{
 use crate::{Error, Result, Workspace, checkpoints::Keeper, random_id};
 use screen::{Display, Frame};
 
+const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const FRAME_TIME: Duration = Duration::from_millis(16);
 /// How often a project is saved while a terminal of it is used.
@@ -233,7 +234,7 @@ impl Sessions {
         place: Place,
         connect: impl Future<Output = io::Result<Box<dyn Terminal>>>,
     ) -> Result<watch::Receiver<Tail>> {
-        let pty = match timeout(IO_TIMEOUT, connect).await {
+        let pty = match timeout(OPEN_TIMEOUT, connect).await {
             Ok(Ok(pty)) => pty,
             Ok(Err(error)) if error.kind() == io::ErrorKind::Unsupported => {
                 return Err(Error::Terminal);

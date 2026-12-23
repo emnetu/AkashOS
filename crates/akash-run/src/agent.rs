@@ -45,8 +45,8 @@ pub struct Before {
     pub steps: Vec<RunStep>,
     /// Tools used so far, an answered question included.
     pub calls: u32,
-    /// Its latest question that was answered, and what it would have heard.
-    pub answered: Option<(String, String)>,
+    /// Its questions that the person answered, each with what it heard. The latest is last.
+    pub answered: Vec<(String, String)>,
     /// What the person says to it now.
     pub words: Option<String>,
 }
@@ -125,7 +125,7 @@ impl Brief {
                 let _ = write!(text, " “{}”", short.replace('\n', " "));
             }
         }
-        if let Some((question, answer)) = &before.answered {
+        for (question, answer) in &before.answered {
             let _ = write!(text, "\n\nYou asked: {question}\n{answer}");
         }
         if let Some(words) = &before.words {

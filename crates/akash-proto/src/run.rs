@@ -142,6 +142,8 @@ pub struct Run {
     pub started_ms: i64,
     /// The latest question, also after it was answered or withdrawn.
     pub question: Option<RunQuestion>,
+    /// Questions before that one that found their own answer: the last five, the oldest first.
+    pub earlier: Vec<RunQuestion>,
     /// The sentence it is in the middle of.
     pub saying: Option<Said>,
     /// What it reported at the end. When it may change nothing, this is the answer.
@@ -277,6 +279,15 @@ pub enum QuestionState {
         /// Where the agent's copy is different because of it.
         used: Option<RunPlace>,
     },
+    /// The place had changed, and the project has the answer by now. The agent goes on with it.
+    /// The person can still decide otherwise.
+    Found {
+        at_ms: i64,
+        answer: Said,
+        /// The line that says so. AkashOS read it in the project, where the agent had changed
+        /// nothing.
+        place: RunPlace,
+    },
     /// It no longer matters. `why` is one sentence, about `path` if there is one.
     Withdrawn {
         at_ms: i64,
@@ -288,6 +299,10 @@ pub enum QuestionState {
 /// `POST /api/run/answer`: answers with the [`Run`]. After a restart of the service
 /// this is also what sets the agent to work again. An answer to a question that has
 /// changed or is closed is refused.
+///
+/// A question that found its own answer takes one, in the person's words or as a choice. An
+/// agent at work hears it with its next step, and one that has ended goes on at once. A result
+/// that is in the project has to be undone first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunAnswer {

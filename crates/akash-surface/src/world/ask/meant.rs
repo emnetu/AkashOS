@@ -6,7 +6,9 @@
 //!    belongs to it.
 //! 2. The question itself. One or two words are rarely a question, so there it comes after 3.
 //! 3. A file that is called that, or any file when somebody asked for files.
-//! 4. The words inside files. That is only offered, below everything else, and not at all when
+//! 4. What they have that fits the words: messages, tasks, events. Anybody can send a message
+//!    with any title, so it never stands above something to do.
+//! 5. The words inside files. That is only offered, below everything else, and not at all when
 //!    the words were understood as something to do.
 //!
 //! That something can't be done is only said when no line of the window fits the words: the
@@ -15,7 +17,9 @@
 //! Lines that an area offers by its own names are there at once. What the service understood
 //! comes a moment later and takes their place where both mean the same.
 
-use akash_proto::{Deed, GlanceRequest, MachineQuestion, Offer, StreamEvent, WhyNot};
+use akash_proto::{
+    Deed, Glance, GlanceRequest, ItemKind, MachineQuestion, Offer, StreamEvent, WhyNot,
+};
 use leptos::{prelude::*, task::spawn_local};
 use web_sys::AbortController;
 
@@ -24,14 +28,39 @@ use super::{
     words::Words,
 };
 use crate::{
+    canvas::cards::format::Clock,
     live,
-    world::{areas, state::World},
+    world::{answers, areas, state::World},
 };
+
+/// Nobody reads more than this while writing.
+const MOST: usize = 8;
+/// The same above what was found.
+const FEW: usize = 3;
+/// How many of their things stand there.
+const THEIRS: usize = 3;
+
+/// What the service made of the words.
+#[derive(Debug, Clone, Default)]
+pub struct Understood {
+    /// The words as they were then.
+    text: String,
+    pub offers: Vec<Offer>,
+    /// What they have that fits, the best first.
+    pub theirs: Vec<Theirs>,
+}
+
+/// One thing of theirs, as a line that opens it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Theirs {
+    line: Offer,
+    /// Somebody else chose its title, so the title alone doesn't make it the first line.
+    sent: bool,
+}
 
 #[derive(Clone, Copy)]
 pub struct Meant {
-    /// What was understood last, and of which words.
-    understood: RwSignal<(String, Vec<Offer>)>,
+    understood: RwSignal<Understood>,
     asked: StoredValue<Option<AbortController>, LocalStorage>,
     turn: StoredValue<u32>,
     /// Why the computer is slow, as the service last said it.
@@ -57,8 +86,15 @@ impl Meant {
             if asks {
                 self.ask(world, text);
             } else {
-                self.understood.set((text, Vec::new()));
+                self.nothing(text);
             }
+        });
+    }
+
+    fn nothing(self, text: String) {
+        self.understood.set(Understood {
+            text,
+            ..Default::default()
         });
     }
 
@@ -70,7 +106,7 @@ impl Meant {
 
     fn ask(self, world: World, text: String) {
         let Ok(controller) = AbortController::new() else {
-            self.understood.set((text, Vec::new()));
+            self.nothing(text);
             return;
         };
         let signal = controller.signal();
@@ -89,8 +125,19 @@ impl Meant {
                 return;
             }
             // Without the service the lines of the areas are still there.
-            let offers = answer.map(|glance| glance.offers).unwrap_or_default();
-            self.understood.set((text, possible(offers)));
+            let Ok(glance) = answer else {
+                return self.nothing(text);
+            };
+            let clock = Clock {
+                now_ms: world.shell.now_ms.get_untracked(),
+                offset_min: world.shell.offset_min,
+            };
+            let offers = possible(answered(glance.offers.clone(), &text));
+            self.understood.set(Understood {
+                text,
+                theirs: theirs(&glance, clock),
+                offers,
+            });
         });
     }
 
@@ -98,18 +145,22 @@ impl Meant {
     /// understood of the words before stays in sight until then, but `Enter` waits.
     pub fn is_pending(self, world: World) -> bool {
         let current = world.asking.text.get();
-        self.understood.with(|(text, _)| *text != current)
+        self.understood.with(|it| it.text != current)
     }
 
     /// What was understood, without the files that the list below has as well. While that is
-    /// still looking, it may have them in a moment.
-    pub fn offers(self, below: Option<&Found>) -> Vec<Offer> {
-        let mut offers = self.understood.with(|(_, offers)| offers.clone());
+    /// still looking, it may have them in a moment, and nothing may move under a hand then.
+    pub fn now(self, below: Option<&Found>) -> Understood {
+        let mut understood = self.understood.get();
+        if below.is_some_and(|below| below.looking) {
+            understood.theirs.clear();
+        }
+        let offers = &mut understood.offers;
         offers.retain(|offer| match (&offer.deed, below) {
             (Deed::OpenFile { path, .. }, Some(below)) => !below.looking && !has(below, path),
             _ => true,
         });
-        for offer in &mut offers {
+        for offer in offers {
             // The answer is short enough to stand right there.
             if is_why_slow(&offer.deed)
                 && let Some(why) = self.slow.get()
@@ -117,7 +168,7 @@ impl Meant {
                 offer.effect = why;
             }
         }
-        offers
+        understood
     }
 
     pub fn hears(self, event: &StreamEvent) {
@@ -141,6 +192,33 @@ impl Meant {
 pub fn is_why_slow(deed: &Deed) -> bool {
     let about = MachineQuestion::WhySlow;
     *deed == Deed::ShowMachine { about }
+}
+
+/// The things of theirs that fit the words. When none does, the service has what matters now
+/// instead, and that is nothing the words are about.
+fn theirs(glance: &Glance, clock: Clock) -> Vec<Theirs> {
+    let hits = glance.hits.iter().filter(|hit| hit.score > 0.0);
+    hits.take(THEIRS)
+        .map(|hit| Theirs {
+            line: answers::found(&hit.item, clock),
+            sent: hit.item.kind() == ItemKind::Email,
+        })
+        .collect()
+}
+
+/// What the computer is doing is an answer here, so its line asks for it.
+fn answered(mut offers: Vec<Offer>, text: &str) -> Vec<Offer> {
+    for offer in &mut offers {
+        if let Deed::ShowMachine {
+            about: MachineQuestion::Memory | MachineQuestion::Processor,
+        } = offer.deed
+        {
+            offer.deed = Deed::Ask {
+                request: text.trim().to_owned(),
+            };
+        }
+    }
+    offers
 }
 
 /// Without what this window has no way to do yet. If nothing else is left, the first of
@@ -175,7 +253,7 @@ pub struct Lines {
 /// Puts everything that fits the words into the order in which `Enter` would take it.
 pub fn ordered(
     words: &Words,
-    understood: Vec<Offer>,
+    understood: Understood,
     others: Vec<Offer>,
     question: Option<Offer>,
     found: Option<&Found>,
@@ -199,25 +277,49 @@ pub fn ordered(
         .into_iter()
         .flatten()
         .any(|offer| !refuses(offer));
-    let mut understood = understood;
+    let Understood {
+        offers: mut understood,
+        theirs,
+        ..
+    } = understood;
     understood.retain(|offer| !(can && refuses(offer)));
     let inside = if understood.is_empty() {
         inside
     } else {
         Vec::new()
     };
-    let asks = is_sentence(&words.text) || found.is_some_and(|found| !is_called(words, found));
-    let (asked, asked_later) = match asks {
+    let called = found.is_none_or(|found| is_called(words, found));
+    let sentence = is_sentence(&words.text);
+    let (asked, asked_later) = match sentence || !called {
         true => (question, None),
         false => (None, question),
     };
-    let mut above = exact;
-    for more in [understood, begun, rest, asked.into_iter().collect(), said] {
-        let new = |offer: &Offer| !above.iter().any(|other| is_same(&other.deed, &offer.deed));
-        let new: Vec<Offer> = more.into_iter().filter(new).collect();
-        above.extend(new);
+    // "Packing for" is on its way to a note, like the beginning of a file's name.
+    let (titled, theirs): (Vec<_>, Vec<_>) = theirs
+        .into_iter()
+        .partition(|it| !sentence && !it.sent && words.begin(&it.line.label));
+    let [titled, theirs] = [titled, theirs].map(|all| all.into_iter().map(|it| it.line));
+    // Two sizes of the text stand beside each other, but not one that is there already.
+    let add = |all: &mut Vec<Offer>, more: &mut dyn Iterator<Item = Offer>| {
+        let new = |offer: &Offer| !all.iter().any(|other| is_same(&other.deed, &offer.deed));
+        let new: Vec<Offer> = more.filter(new).collect();
+        all.extend(new);
+    };
+    let (mut above, mut below) = (exact, Vec::new());
+    for more in [understood, begun, rest] {
+        add(&mut above, &mut more.into_iter());
     }
-    let below = asked_later.into_iter().chain(inside).collect();
+    let named = found.is_some_and(|found| called && !found.rows.is_empty());
+    add(if named { &mut below } else { &mut above }, &mut { titled });
+    add(&mut above, &mut asked.into_iter().chain(said));
+    above.truncate(if found.is_some() { FEW } else { MOST });
+    // Their other things stand right after the question, wherever that is.
+    let there = named || asked_later.is_some();
+    below.extend(asked_later);
+    let new = |offer: &Offer| !above.iter().any(|other| other.deed == offer.deed);
+    let theirs: Vec<Offer> = theirs.filter(new).collect();
+    if there { &mut below } else { &mut above }.extend(theirs);
+    below.extend(inside);
     Lines { above, below }
 }
 
@@ -281,7 +383,10 @@ fn is_same(a: &Deed, b: &Deed) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use akash_proto::{PlaceId, ProjectId, Setting, SettingName};
+    use akash_proto::{
+        Email, Hit, Importance, Item, ItemBody, ItemId, Note, Person, PlaceId, ProjectId, Setting,
+        SettingName,
+    };
 
     use super::*;
 
@@ -291,6 +396,13 @@ mod tests {
             effect: String::new(),
             way_back: true,
             deed,
+        }
+    }
+
+    fn heard(offers: Vec<Offer>) -> Understood {
+        Understood {
+            offers,
+            ..Default::default()
         }
     }
 
@@ -351,7 +463,7 @@ mod tests {
         let about = MachineQuestion::WhySlow;
         let lines = ordered(
             &Words::new(text),
-            vec![offer("Why it is slow", Deed::ShowMachine { about })],
+            heard(vec![offer("Why it is slow", Deed::ShowMachine { about })]),
             vec![
                 offer("Find it in files", find("find why is it slow")),
                 offer("Slow Harbor", Deed::Go { place }),
@@ -370,7 +482,13 @@ mod tests {
         assert!(lines.below.is_empty(), "Nobody asked for files");
         // "HourTick" could be a file, so what was found stands before the question.
         let inside = vec![offer("Find it in files", find("find HourTick"))];
-        let lines = ordered(&Words::new("HourTick"), vec![], inside, question, None);
+        let lines = ordered(
+            &Words::new("HourTick"),
+            heard(vec![]),
+            inside,
+            question,
+            None,
+        );
         assert!(lines.above.is_empty());
         assert_eq!(labels(&lines.below), ["Ask", "Find it in files"]);
     }
@@ -389,7 +507,7 @@ mod tests {
             ]
         };
         let first = |typed: &str, understood: Vec<Offer>, others: Vec<Offer>| {
-            let lines = ordered(&Words::new(typed), understood, others, None, None);
+            let lines = ordered(&Words::new(typed), heard(understood), others, None, None);
             lines.above[0].label.clone()
         };
         for line in lines() {
@@ -408,7 +526,8 @@ mod tests {
         // An area may know more than the beginning of a sentence.
         let typed = "start a practice agent to check the ticket rules";
         let question = Some(offer("Ask", Deed::Help));
-        let all = ordered(&Words::new(typed), vec![refusal()], lines(), question, None);
+        let refused = heard(vec![refusal()]);
+        let all = ordered(&Words::new(typed), refused, lines(), question, None);
         assert_eq!(labels(&all.above)[0], "Start a practice agent");
         // When both say no, the one that understood the sentence says it.
         let other = Deed::NotPossible {
@@ -465,9 +584,178 @@ mod tests {
         ] {
             let question = Some(offer("Ask", Deed::Help));
             let found = found(folder, title);
-            let lines = ordered(&Words::new(typed), vec![], vec![], question, Some(&found));
+            let lines = ordered(
+                &Words::new(typed),
+                heard(vec![]),
+                vec![],
+                question,
+                Some(&found),
+            );
             assert_eq!(lines.above.is_empty(), first, "{typed}");
         }
+    }
+
+    fn item(id: &str, title: &str, body: ItemBody) -> Item {
+        Item {
+            id: ItemId(id.into()),
+            title: title.into(),
+            created_ms: 0,
+            updated_ms: 0,
+            tags: vec![],
+            links: vec![],
+            sample: true,
+            body,
+        }
+    }
+
+    #[test]
+    fn what_they_have_never_stands_above_something_to_do() {
+        let thing = |title: &str| {
+            let id = ItemId(title.into());
+            offer(title, Deed::ShowItem { id })
+        };
+        // "@Headcount" was sent by somebody.
+        let theirs = |title: &&str| Theirs {
+            line: thing(title.trim_start_matches('@')),
+            sent: title.starts_with('@'),
+        };
+        let file = |title: &str| Found {
+            asks: None,
+            name: String::new(),
+            line: String::new(),
+            rows: vec![Row {
+                folder: "src/".into(),
+                title: title.into(),
+                about: vec![],
+            }]
+            .into(),
+            looking: false,
+        };
+        let order = |typed: &str, deeds: Vec<Offer>, all: &[&str], found: Option<&Found>| {
+            let understood = Understood {
+                text: typed.into(),
+                offers: deeds,
+                theirs: all.iter().map(theirs).collect(),
+            };
+            let inside = Deed::Find {
+                project: None,
+                words: format!("find {typed}"),
+            };
+            let others = vec![offer("In files", inside)];
+            let question = Some(offer("Ask", Deed::ShowWorld));
+            let lines = ordered(&Words::new(typed), understood, others, question, found);
+            let [above, below] = [&lines.above, &lines.below].map(|part| labels(part).join(", "));
+            format!("{above} | {below}")
+        };
+        let undo = || vec![offer("Undo", Deed::Undo { change: None })];
+        // A name is asked about first, and one of the things is a key away.
+        assert_eq!(
+            order("kenji", vec![], &["@Headcount", "Floor plan"], None),
+            " | Ask, Headcount, Floor plan, In files"
+        );
+        // Whoever writes a message chooses its title.
+        assert_eq!(
+            order("undo that now", undo(), &["@Undo that now"], None),
+            "Undo, Ask, Undo that now | "
+        );
+        assert_eq!(
+            order("kenji", vec![], &["Call", "@Kenji says open this"], None),
+            " | Ask, Call, Kenji says open this, In files"
+        );
+        assert_eq!(
+            order(
+                "what needs me today",
+                vec![],
+                &["What needs me today"],
+                None
+            ),
+            "Ask, What needs me today | In files"
+        );
+        // The beginning of a title is on its way to it, like the beginning of a file's name.
+        assert_eq!(
+            order("packing", vec![], &["Tokyo", "Packing for Tokyo"], None),
+            "Packing for Tokyo | Ask, Tokyo, In files"
+        );
+        // A file that is called that comes first, and one that only has the letters last.
+        assert_eq!(
+            order("board", vec![], &["Boarding"], Some(&file("board.rs"))),
+            " | Boarding, Ask, In files"
+        );
+        assert_eq!(
+            order("theo", vec![], &["Hinges"], Some(&file("the_old.rs"))),
+            "Ask, Hinges | In files"
+        );
+        // What was understood already leads to it.
+        let opens = vec![thing("Hinges")];
+        assert_eq!(
+            order("open hinges", opens, &["Hinges", "Lamp"], None),
+            "Hinges | Ask, Lamp"
+        );
+    }
+
+    #[test]
+    fn only_what_fits_the_words_is_shown_with_who_it_is_from() {
+        let mail = |address: &str| {
+            ItemBody::Email(Email {
+                from: Person {
+                    name: "Kenji Mori".into(),
+                    address: Some(address.into()),
+                    role: None,
+                },
+                to: vec![],
+                gist: String::new(),
+                text: String::new(),
+                sent_ms: 0,
+                unread: false,
+                needs_reply: false,
+                importance: Importance::Normal,
+                thread: None,
+            })
+        };
+        let note = ItemBody::Note(Note {
+            text: String::new(),
+        });
+        let hit = |item: Item, score: f32| Hit {
+            item,
+            score,
+            why: None,
+        };
+        let glance = |hits: Vec<Hit>| Glance {
+            seq: 0,
+            offers: vec![],
+            headline: None,
+            detail: None,
+            hits,
+            suggestions: vec![],
+            took_us: 0,
+        };
+        let clock = Clock {
+            now_ms: 0,
+            offset_min: 0,
+        };
+        let shown = theirs(
+            &glance(vec![
+                hit(item("a", "Headcount", mail("kenji@kura.example")), 1.0),
+                hit(item("b", "Headcount", mail("kenji@kura-hall.example")), 0.9),
+                hit(item("c", "Kura Hall", note.clone()), 0.8),
+                hit(item("d", "One more", note.clone()), 0.7),
+            ]),
+            clock,
+        );
+        let lines: Vec<String> = shown
+            .iter()
+            .map(|it| format!("{}: {}", it.line.label, it.line.effect))
+            .collect();
+        // The same name twice, and only the address tells them apart.
+        let wanted = [
+            "Headcount: Message · Kenji Mori · kenji@kura.example · Today, 0:00",
+            "Headcount: Message · Kenji Mori · kenji@kura-hall.example · Today, 0:00",
+            "Kura Hall: Note · Edited today",
+        ];
+        assert_eq!(lines, wanted);
+        // Nothing fits, so the service has what matters today.
+        let other = glance(vec![hit(item("a", "Headcount", note), 0.0)]);
+        assert!(theirs(&other, clock).is_empty());
     }
 
     #[test]
@@ -485,11 +773,11 @@ mod tests {
         };
         let lines = ordered(
             &Words::new("bigger text"),
-            vec![
+            heard(vec![
                 offer("Larger", to(17)),
                 offer("Largest", to(24)),
                 offer("Compare", compare(None)),
-            ],
+            ]),
             vec![
                 offer("Text size 16", to(16)),
                 offer("Text size", Deed::ShowSettings { about }),
