@@ -3,6 +3,7 @@
 use akash_figures::{Bars, Frame, Line, Tick, Written};
 use akash_proto::{Metric, Rollup, Unit};
 
+use super::every;
 use crate::{
     canvas::cards::{
         format::{capital, count, typeset},
@@ -37,9 +38,16 @@ struct Spot {
     met: bool,
 }
 
+pub struct Drawn {
+    pub picture: Picture,
+    /// "The most on one day was 55, on Thursday 11 December." Where every day has its value
+    /// below it, nobody needs to be told.
+    pub most: Option<String>,
+}
+
 /// `None` when there are not two days to hold against each other. Then the number is all
 /// there is to show.
-pub fn picture(asked: &Asked, variant: &str) -> Option<Picture> {
+pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     let metric = &asked.metric;
     let mut window = asked.window;
     // One day says little on its own, so the six before it stand there too, but paler.
@@ -98,10 +106,8 @@ pub fn picture(asked: &Asked, variant: &str) -> Option<Picture> {
     let last = spots.len() - 1;
     let slot = (spots[last].x - spots[0].x) / last as f64;
     let highest = highest(&spots);
-    let every = match spots.len() {
-        ..=14 => 1,
-        many => many.div_ceil(6).div_ceil(7) * 7,
-    };
+    let every = every(spots.len());
+    let most = (!roomy).then(|| most(asked, &spots[highest]));
     // Counted from the end, because that is what somebody looks for first.
     let named = spots.iter().enumerate();
     let named = named.filter(|(at, _)| (last - at).is_multiple_of(every));
@@ -124,7 +130,7 @@ pub fn picture(asked: &Asked, variant: &str) -> Option<Picture> {
         main: !alone || at == last,
         missing: spot.value.is_none(),
     });
-    Some(Picture {
+    let picture = Picture {
         label: format!("{}, day by day", asked.name()),
         height: HEIGHT,
         base,
@@ -141,7 +147,27 @@ pub fn picture(asked: &Asked, variant: &str) -> Option<Picture> {
         days: days.collect(),
         slot,
         form,
-    })
+    };
+    Some(Drawn { picture, most })
+}
+
+fn most(asked: &Asked, spot: &Spot) -> String {
+    let much = most_of(asked);
+    if spot.from == spot.to {
+        let day = asked.when((spot.from, spot.to), spot.open);
+        format!("The {much} on one day was {}, {day}.", spot.text)
+    } else {
+        let week = asked.clock.span(spot.from, spot.to);
+        format!("The {much} in one week was {}, from {week}.", spot.text)
+    }
+}
+
+/// There are more preorders on one day than on another, but a rating is higher.
+fn most_of(asked: &Asked) -> &'static str {
+    match (asked.metric.rollup, &asked.metric.unit) {
+        (Rollup::Sum, _) | (_, Unit::Hours | Unit::Minutes) => "most",
+        _ => "highest",
+    }
 }
 
 /// Things that were counted, if each of them has room for a grain of its own.
@@ -234,11 +260,8 @@ fn says(asked: &Asked, spot: &Spot, highest_of: Option<&Vec<Spot>>) -> String {
         says.push_str(" so far");
     }
     if let Some(all) = highest_of {
-        let most = match (asked.metric.rollup, &asked.metric.unit) {
-            (Rollup::Sum, _) | (_, Unit::Hours | Unit::Minutes) => "the most",
-            _ => "the highest",
-        };
-        says = format!("{says}, {most} of all {}", count(all.len() as i64));
+        let (most, all) = (most_of(asked), count(all.len() as i64));
+        says = format!("{says}, the {most} of all {all}");
     }
     if spot.met {
         says.push_str(", goal reached");
