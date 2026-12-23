@@ -274,11 +274,33 @@ impl AkashFs {
     /// and again goes further and further back. What AkashOS did on its own is passed over
     /// too, because nobody means that.
     pub fn newest_undoable(&self) -> Result<Option<PastChange>> {
+        self.newest(|_, row| Ok(row.undoes.is_none()))
+    }
+
+    /// The newest undo that can be undone itself, for "bring that back". Asking for this and
+    /// undoing it again and again brings back one change after the other, beginning with the
+    /// one that was undone last.
+    pub fn newest_undone(&self) -> Result<Option<PastChange>> {
+        let now_ms = self.kernel.now_ms();
+        self.newest(|store, row| {
+            let Some(undone) = row.undoes else {
+                return Ok(false);
+            };
+            // An undo of an undo is what brought something back.
+            let undone = store.row(undone, now_ms)?;
+            Ok(undone.is_none_or(|undone| undone.undoes.is_none()))
+        })
+    }
+
+    fn newest(
+        &self,
+        is_meant: impl Fn(&ReadTransaction, &Row) -> Result<bool>,
+    ) -> Result<Option<PastChange>> {
         let now_ms = self.kernel.now_ms();
         let store = self.store.read()?;
         for row in rows_before(&store, u64::MAX, now_ms)? {
             let row = row?;
-            if row.by == Actor::AkashOs || row.undoes.is_some() {
+            if row.by == Actor::AkashOs || !is_meant(&store, &row)? {
                 continue;
             }
             let change = store.past(&row, now_ms)?;
@@ -748,7 +770,8 @@ trait Reads {
         let since = match can_undo {
             true => None,
             false => Some(match self.led_away(row, now_ms)? {
-                Some(undo) if undo.undoes.is_some() && undo.to == row.from => Since::Undone {
+                // Only an undo leads back to where a thing was before.
+                Some(undo) if undo.to == row.from => Since::Undone {
                     at_ms: undo.at_ms,
                     by: is_as_left_by(&undo).then_some(undo.seq),
                 },

@@ -52,8 +52,9 @@ async fn changes(app: &Router, path: &str) -> Vec<PastChange> {
     entries.map(|HistoryEntry::Change(change)| change).collect()
 }
 
-async fn next(app: &Router) -> Option<PastChange> {
-    call(app, Method::GET, "/api/history/next", "").await.json()
+async fn next(app: &Router, back: bool) -> Option<PastChange> {
+    let path = format!("/api/history/next?back={back}");
+    call(app, Method::GET, &path, "").await.json()
 }
 
 async fn canvas(app: &Router) -> Vec<Placement> {
@@ -244,29 +245,37 @@ async fn changing_one_setting_keeps_what_another_window_changed() {
 }
 
 #[tokio::test]
-async fn undo_without_saying_more_goes_further_back_each_time() {
+async fn undo_without_saying_more_goes_further_back_and_everything_can_come_back() {
     let app = service_on(with_item(&todo("todo-tickets"))).await;
     // AkashOS put the item there, and nobody means that.
-    assert_eq!(next(&app).await, None);
+    assert_eq!(next(&app, false).await, None);
     set_done(&app, true).await;
     delete(&app, TICKETS).await;
-    for expected in [
+    let mut made = [
         "Deleted Book the tickets",
         "Marked Book the tickets as done",
-    ] {
-        let change = next(&app).await.unwrap();
+    ];
+    for expected in made {
+        let change = next(&app, false).await.unwrap();
         assert_eq!(change.sentence, expected);
         undo(&app, change.seq).await;
     }
-    assert_eq!(next(&app).await, None);
-
-    let left = changes(
-        &app,
-        "/api/history?by=person&without_undos=true&words=tickets%20del",
-    )
-    .await;
-    let [deleted] = left.try_into().unwrap();
+    assert_eq!(next(&app, false).await, None);
+    let without_undos = "/api/history?by=person&without_undos=true&words=tickets%20del";
+    let [deleted] = changes(&app, without_undos).await.try_into().unwrap();
     assert!(deleted.removed && matches!(deleted.since, Some(Since::Undone { by: None, .. })));
+
+    made.reverse();
+    for expected in made {
+        let change = next(&app, true).await.unwrap();
+        let UndoOutcome::Done { change, .. } = undo(&app, change.seq).await else {
+            panic!("nothing stands in the way")
+        };
+        assert_eq!(change.sentence, expected);
+    }
+    assert_eq!(next(&app, true).await, None);
+    let [deleted] = changes(&app, BIN).await.try_into().unwrap();
+    assert_eq!(next(&app, false).await.unwrap().target, deleted.target);
 }
 
 #[tokio::test]

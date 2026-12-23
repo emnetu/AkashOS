@@ -472,22 +472,27 @@ fn undoing_again_and_again_goes_further_and_further_back() {
     me.put(note("Lease draft", "Three months of notice."))
         .unwrap();
     me.set(Setting::TextSize(18), None).unwrap();
-    for expected in [
+    let made = [
         "Text size is now 18. It was 15",
         "Changed Lease draft",
         "Added Lease draft",
         "Pinned This week",
-    ] {
+    ];
+    assert_eq!(fs.newest_undone().unwrap(), None);
+    for expected in made {
         let next = fs.newest_undoable().unwrap().unwrap();
         assert_eq!(next.sentence, expected);
         undone(&me, next.seq);
     }
     assert_eq!(fs.newest_undoable().unwrap(), None);
-    // What is brought back is next again.
-    let undos = changes(&fs, HistoryQuery::default());
-    undone(&me, undos[0].seq);
-    let next = fs.newest_undoable().unwrap().unwrap();
-    assert_eq!(next.sentence, "Pinned This week");
+    // They come back in the opposite order, and what came back is the next to undo.
+    for expected in made.into_iter().rev() {
+        let undo = fs.newest_undone().unwrap().unwrap();
+        assert_eq!(undone(&me, undo.seq).sentence, expected);
+        let next = fs.newest_undoable().unwrap().unwrap();
+        assert_eq!(next.sentence, expected);
+    }
+    assert_eq!(fs.newest_undone().unwrap(), None);
 }
 
 #[test]

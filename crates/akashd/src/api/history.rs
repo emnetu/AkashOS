@@ -10,6 +10,7 @@ use axum::{
     http::StatusCode,
     routing::{delete, get, post},
 };
+use serde::Deserialize;
 
 use super::{Routes, SMALL, Shared, unusable, wait};
 use crate::reply::{Body, Fault, Reply};
@@ -56,10 +57,23 @@ async fn history(
     .await
 }
 
-/// What "undo" means without saying more: the newest change that can be undone.
-async fn next(State(services): Shared) -> Reply<Json<Option<PastChange>>> {
-    wait(services, |services| {
-        Ok(Json(services.fs.newest_undoable()?))
+#[derive(Deserialize)]
+struct Next {
+    #[serde(default)]
+    back: bool,
+}
+
+/// What "undo" means without saying more, and what "bring it back" means: the change that is
+/// to be undone then.
+async fn next(
+    State(services): Shared,
+    Query(next): Query<Next>,
+) -> Reply<Json<Option<PastChange>>> {
+    wait(services, move |services| {
+        Ok(Json(match next.back {
+            true => services.fs.newest_undone()?,
+            false => services.fs.newest_undoable()?,
+        }))
     })
     .await
 }
