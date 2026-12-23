@@ -4,6 +4,7 @@
 //! changed and how to reach a file. [`state`] knows what is open and how to go back,
 //! [`find`] searches from the asking field, and [`lines`] draws the text.
 
+mod away;
 mod clash;
 mod code;
 pub(crate) mod diff;

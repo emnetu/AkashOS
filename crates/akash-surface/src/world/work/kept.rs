@@ -276,13 +276,13 @@ fn store() -> Option<Storage> {
     window().local_storage().ok().flatten()
 }
 
-fn read<T: DeserializeOwned>(slot: &str) -> Option<T> {
+pub fn read<T: DeserializeOwned>(slot: &str) -> Option<T> {
     let text = store()?.get_item(slot).ok().flatten()?;
     serde_json::from_str(&text).ok()
 }
 
 /// Whether it is there now. The browser only gives so much room.
-fn write<T: Serialize>(slot: &str, what: &T) -> bool {
+pub fn write<T: Serialize>(slot: &str, what: &T) -> bool {
     let put = || {
         store()?
             .set_item(slot, &serde_json::to_string(what).ok()?)
