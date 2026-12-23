@@ -1,10 +1,13 @@
 //! The person's tools, not agent tools. A grant lasts for the life of the
 //! service. Neither opening a page nor restoring a placement creates a session.
 
+mod diff;
 mod files;
 mod repository;
+mod search;
 mod terminal;
 
+pub use diff::diff_text;
 pub use terminal::Listener;
 
 use std::sync::Arc;
@@ -36,18 +39,28 @@ pub enum Error {
     Id,
     #[error("That path is not available in this project.")]
     Denied,
+    #[error("This name looks private. Choose to open it explicitly.")]
+    Private,
     #[error("That file or repository isn't here.")]
     Missing,
     #[error("This file changed elsewhere. Read it again before saving.")]
     Conflict,
-    #[error("This file is not UTF-8 text.")]
+    #[error("This is a binary file, not editable text.")]
     Binary,
+    #[error("This text is not encoded as UTF-8.")]
+    Encoding,
+    #[error("This file is too large to edit. The limit is 256 KiB.")]
+    LargeFile,
     #[error("That is too large for this workspace.")]
     Limit,
     #[error("The project could not be read or saved.")]
     Storage,
     #[error("The local repository is damaged or uses an unsupported format.")]
     Repository,
+    #[error("Use a nonempty search of at most 256 bytes and a valid, simple pattern.")]
+    Query,
+    #[error("This search was replaced or its page has already been read.")]
+    Superseded,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -59,6 +72,7 @@ pub struct Workspace {
     workers: Arc<Semaphore>,
     watches: Semaphore,
     inspecting: Arc<Semaphore>,
+    searches: search::Searches,
 }
 
 impl Workspace {
@@ -85,6 +99,7 @@ impl Workspace {
             workers: Arc::new(Semaphore::new(3)),
             watches: Semaphore::new(8),
             inspecting: Arc::new(Semaphore::new(1)),
+            searches: search::Searches::new(),
         })
     }
 

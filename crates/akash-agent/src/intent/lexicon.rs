@@ -167,10 +167,10 @@ const WORDS: &[(Sense, &str)] = &[
     ),
     (
         Sense::Leans(Note),
-        "idea thought thoughts jot scribble speech list how_do_i how_to how_do_you observation
+        "idea thought thoughts jot scribble speech text list should_be_in must_be_in how_do_i how_to how_do_you observation
          impression reflection musing consider reasoning rationale go_in go_into",
     ),
-    (Sense::Leans(Media), "landscape camera close_up closeup"),
+    (Sense::Leans(Media), "landscape camera close_up closeup spot scene"),
     (Sense::Leans(Metric), "rate percentage percent average total"),
     (
         Sense::State(State::Reply),
@@ -371,85 +371,12 @@ const WORDS: &[(Sense, &str)] = &[
          want_to like_to love_to going able trying need must should ought doing us cause
          say write ask tell send hear mention want contact forward touch promise happen edit
          matter thought work start stop finish away look_like coming_in
-         good nice great big small little long short whole
+         good nice great big small little long short whole urgency importance
          who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out together mark flag label begin commence occur take_place in_front in_front_of
          in_front_of_me whatever whoever whichever sender behind where when who whom whose why
          aren isn wasn weren doesn didn don won haven hasn hadn couldn shouldn wouldn",
     ),
 ];
-
-/// What AkashOS would have to do for these, and does not. It finds and shows things.
-const CANNOT: &[(&str, &str)] = &[
-    ("book", "book things"),
-    ("order", "order things"),
-    ("buy", "buy things"),
-    ("send", "send things"),
-    ("forward", "send things"),
-    ("pay", "make payments"),
-    ("call", "make calls"),
-    ("ring", "make calls"),
-    ("text", "send messages"),
-    ("play", "play anything"),
-    ("translate", "translate"),
-    ("delete", "delete things"),
-    ("remove", "delete things"),
-    ("create", "make things for you"),
-    ("add", "make things for you"),
-    ("draft", "write for you"),
-    ("cancel", "cancel things"),
-    ("move", "move things"),
-    ("rename", "rename things"),
-    ("print", "print"),
-    ("share", "share things"),
-    ("turn", "do that"),
-    ("set", "do that"),
-    ("remind", "set reminders"),
-    ("schedule", "add to your calendar"),
-];
-
-/// What a request that starts with `verb` asks to be done. "Call with Theo" and "book
-/// list" are things, and "send me the deck" only wants to see it.
-pub(crate) fn cannot(verb: &str, next: &str, person: bool) -> Option<&'static str> {
-    const OBJECTS: &[&str] = &[
-        "a",
-        "an",
-        "the",
-        "some",
-        "this",
-        "that",
-        "it",
-        "my",
-        "our",
-        "all",
-        "everything",
-        "him",
-        "her",
-        "them",
-    ];
-    // Words that are only ever something to do.
-    const DEEDS: &[&str] = &[
-        "send",
-        "buy",
-        "pay",
-        "play",
-        "translate",
-        "delete",
-        "remove",
-        "create",
-        "add",
-        "cancel",
-        "rename",
-    ];
-    let me = matches!(next, "me" | "us");
-    let ordered = match verb {
-        "send" | "forward" if me => false,
-        "remind" => me,
-        _ if DEEDS.contains(&verb) => true,
-        _ => me || person || OBJECTS.contains(&next),
-    };
-    let (_, what) = CANNOT.iter().find(|(word, _)| *word == verb)?;
-    ordered.then_some(what)
-}
 
 /// Shorthand, and what it is short for.
 const SHORT: &[(&str, &str)] = &[
@@ -472,6 +399,32 @@ const SHORT: &[(&str, &str)] = &[
 /// Verbs that mean something else together, and a plain word for it.
 const TOGETHER: &[(&str, &str)] = &[
     ("look after", "care"),
+    ("keep putting off", "overdue"),
+    ("kept putting off", "overdue"),
+    ("been putting off", "overdue"),
+    ("keep avoiding", "overdue"),
+    ("been avoiding", "overdue"),
+    ("supposed to be ready", "due"),
+    ("supposed to be done", "due"),
+    ("supposed to be finished", "due"),
+    ("need to be ready", "due"),
+    ("need to be done", "due"),
+    ("have to be ready", "due"),
+    ("have to be done", "due"),
+    ("has to be ready", "due"),
+    ("has to be done", "due"),
+    ("must be ready", "due"),
+    ("must be done", "due"),
+    ("expecting something from me", "awaiting"),
+    ("want something from me", "awaiting"),
+    ("need something from me", "awaiting"),
+    ("waiting for something from me", "awaiting"),
+    ("bad nights", "sleep"),
+    ("bad night", "sleep"),
+    ("sleepless nights", "sleep"),
+    ("sleepless night", "sleep"),
+    ("press pack", "press kit"),
+    ("media kit", "press kit"),
     ("set aside", "reserve"),
     ("put aside", "reserve"),
     ("put by", "reserve"),
@@ -630,6 +583,7 @@ const ALIKE: &str = "
     arrive delivery ship freight land transit
     parcel package delivery shipment
     receipt purchase
+    buy purchase order
     newsletter subscriber reader audience mailing subscription
     subscriber subscribe signup follower reader
     checkout payment cart
@@ -650,7 +604,7 @@ const ALIKE: &str = "
     brand identity style logo voice tone
     care maintenance clean instruction
     interview question
-    worry worried anxious anxiety afraid fear stress nervous dread nightmare
+    worry worried anxious anxiety afraid fear stress nervous dread nightmare scare scary frighten terrify
     reject discard drop abandon refuse decline unused
     observation impression reflection
     return back home
@@ -678,11 +632,35 @@ const ALIKE: &str = "
     expensive costly
     water plant
     study studies experiment
+    test try attempt experiment
     grey gray
     colour color
     hallway hall corridor
     crowd audience
     expect await
+";
+
+/// A verb and its noun, where one does not simply grow out of the other.
+const SAME: &str = "
+    fly flight
+    pay payment
+    weigh weight
+    choose choice
+    sell sale
+    think thought
+    speak speech
+    sing song
+    lose loss
+    give gift
+    lend loan
+    prove proof
+    decide decision
+    respond response
+    advise advice
+    long length
+    high height
+    wide width
+    deep depth
 ";
 
 /// The first word takes in the others, but not the other way round: a trip has flights,
@@ -727,6 +705,7 @@ pub(crate) struct Lexicon {
     /// Every word used in a row that joins several.
     joined: HashSet<String>,
     alike: HashMap<String, Vec<String>>,
+    same: HashMap<String, String>,
     /// The words of those rows, as written.
     likened: HashSet<&'static str>,
     /// Ordinary English, so a word that is spelled right is left alone.
@@ -786,8 +765,21 @@ pub(crate) fn lexicon() -> &'static Lexicon {
                 alike.entry(wide).or_default().extend(words);
             }
         }
+        let mut same = HashMap::new();
+        for line in SAME.lines() {
+            if let [verb, noun] = line
+                .split_whitespace()
+                .map(stem)
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
+                same.insert(verb.clone(), noun.clone());
+                same.insert(noun.clone(), verb.clone());
+            }
+        }
         Lexicon {
             exact,
+            same,
             stems,
             joined,
             alike,
@@ -875,6 +867,11 @@ impl Lexicon {
             });
             same.then_some((n, *plain))
         })
+    }
+
+    /// The noun of a verb, or the verb of a noun: "flight" for "fly".
+    pub fn same(&self, stem: &str) -> Option<&String> {
+        self.same.get(stem)
     }
 
     pub fn alike(&self, stem: &str) -> &[String] {

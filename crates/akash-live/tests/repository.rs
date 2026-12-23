@@ -2,7 +2,7 @@ use std::{fs, process::Command, sync::Arc};
 
 use akash_kernel::LinuxKernel;
 use akash_live::{Error, Workspace};
-use akash_proto::{ChangeKind, ProjectRef};
+use akash_proto::{ChangeKind, CompareProject, Comparison, DiffIssue, DiffKind, ProjectRef};
 
 fn workspace() -> (tempfile::TempDir, Workspace, ProjectRef) {
     let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
@@ -17,12 +17,9 @@ fn workspace() -> (tempfile::TempDir, Workspace, ProjectRef) {
     (root, workspace, ProjectRef { project_id })
 }
 
-#[tokio::test]
-async fn a_real_checkout_before_and_after_packing() {
-    let (root, workspace, project) = workspace();
-    let status = || workspace.repository(project.clone());
+fn git(root: &tempfile::TempDir) -> impl Fn(&[&str]) {
     let work = root.path().join("work");
-    let git = |args: &[&str]| {
+    move |args: &[&str]| {
         // Only the test uses Git, to produce independent inputs for the Rust reader.
         let status = Command::new("git")
             .env_clear()
@@ -44,7 +41,15 @@ async fn a_real_checkout_before_and_after_packing() {
             .status()
             .unwrap();
         assert!(status.success());
-    };
+    }
+}
+
+#[tokio::test]
+async fn a_real_checkout_before_and_after_packing() {
+    let (root, workspace, project) = workspace();
+    let status = || workspace.repository(project.clone());
+    let work = root.path().join("work");
+    let git = git(&root);
     git(&["init", "-q", "-b", "trunk"]);
     let unborn = status().await.unwrap();
     assert_eq!(unborn.branch.as_deref(), Some("trunk"));
@@ -138,6 +143,120 @@ async fn a_real_checkout_before_and_after_packing() {
         .set_len(4 * 1024 * 1024 + 1)
         .unwrap();
     assert!(matches!(status().await, Err(Error::Limit)));
+}
+
+#[tokio::test]
+async fn compare_index_head_worktree_and_commits_with_renames() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "trunk"]);
+    fs::write(work.join("one"), "the first value\nunchanged\n").unwrap();
+    fs::write(work.join("two"), "a separate file").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "First"]);
+    fs::rename(work.join("one"), work.join("moved")).unwrap();
+    fs::rename(work.join("two"), work.join("other")).unwrap();
+    fs::write(work.join("moved"), "the second value\nunchanged\n").unwrap();
+    git(&["add", "-A"]);
+    let compare = |comparison, path: Option<&str>| {
+        workspace.diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path: path.map(str::to_owned),
+            comparison,
+            allow_private: false,
+        })
+    };
+    let staged = compare(Comparison::Staged, None).await.unwrap();
+    assert!(!staged.partial);
+    assert_eq!(staged.files.len(), 2);
+    let moved = &staged.files[0];
+    assert_eq!(moved.kind, DiffKind::Renamed);
+    assert_eq!(moved.old_path.as_deref(), Some("one"));
+    assert_eq!(moved.path, "moved");
+    assert_eq!(moved.hunks[0].lines[1].changed[0].start, 4);
+    assert_eq!(staged.files[1].old_path.as_deref(), Some("two"));
+    assert!(staged.files[1].hunks.is_empty());
+    fs::write(work.join("moved"), "the third value\nunchanged\n").unwrap();
+    let unstaged = compare(Comparison::Unstaged, Some("moved")).await.unwrap();
+    assert_eq!(unstaged.files.len(), 1);
+    let lines = &unstaged.files[0].hunks[0].lines;
+    assert_eq!(lines[0].text, "the second value");
+    assert_eq!(lines[1].text, "the third value");
+    let working = compare(Comparison::Working, Some("one")).await.unwrap();
+    assert_eq!(working.files.len(), 1);
+    assert_eq!(working.files[0].path, "moved");
+    assert_eq!(working.files[0].hunks[0].lines[0].text, "the first value");
+    git(&["commit", "-qm", "Second"]);
+    git(&["repack", "-adq"]);
+    git(&["prune-packed", "-q"]);
+    let commits = workspace.repository(project.clone()).await.unwrap().commits;
+    let between = compare(
+        Comparison::Commits {
+            from: commits[1].id.clone(),
+            to: commits[0].id.clone(),
+        },
+        Some("moved"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(between.files[0].kind, DiffKind::Renamed);
+    assert!(between.files[0].hunks == moved.hunks);
+    assert!(matches!(
+        compare(
+            Comparison::Commits {
+                from: "HEAD".into(),
+                to: commits[0].id.clone()
+            },
+            None
+        )
+        .await,
+        Err(Error::Repository)
+    ));
+}
+
+#[tokio::test]
+async fn omitted_hunks_have_reasons_and_private_blobs_require_an_exact_request() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "trunk"]);
+    fs::write(work.join(".env.example"), "a sample").unwrap();
+    fs::write(work.join("binary"), [0, 1]).unwrap();
+    fs::write(work.join("invalid"), [255]).unwrap();
+    for i in 0..70 {
+        fs::write(work.join(format!("item{i:02}")), "new").unwrap();
+    }
+    git(&["add", "."]);
+    let compare = |path: Option<&str>, allow_private| {
+        workspace.diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path: path.map(str::to_owned),
+            comparison: Comparison::Staged,
+            allow_private,
+        })
+    };
+    let all = compare(None, false).await.unwrap();
+    assert!(all.partial);
+    for reason in [
+        DiffIssue::Private,
+        DiffIssue::Binary,
+        DiffIssue::NotUtf8,
+        DiffIssue::FileRequired,
+    ] {
+        assert!(all.reasons.contains(&reason));
+    }
+    assert!(all.files[0].hunks.is_empty());
+    assert!(matches!(compare(None, true).await, Err(Error::Private)));
+    assert!(matches!(
+        compare(Some(".env.example"), false).await,
+        Err(Error::Private)
+    ));
+    let private = compare(Some(".env.example"), true).await.unwrap();
+    assert_eq!(private.files[0].hunks[0].lines[0].text, "a sample");
+    let last = compare(Some("item69"), false).await.unwrap();
+    assert!(!last.partial);
+    assert_eq!(last.files[0].hunks[0].lines[0].text, "new");
 }
 
 #[tokio::test]

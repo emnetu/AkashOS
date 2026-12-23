@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{PlaceId, Video, WebPage};
+use crate::{DevServer, PlaceId, Video, WebPage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -23,6 +23,7 @@ pub enum Live {
     Repository { project_id: ProjectId },
     Video(Video),
     WebPage(WebPage),
+    DevServer(DevServer),
 }
 
 /// The active ids at boot, independent of the pins that reference them.
@@ -59,6 +60,18 @@ pub struct ProjectPath {
 pub struct ProjectEntry {
     pub name: String,
     pub directory: bool,
+    #[serde(default)]
+    pub private: bool,
+    /// A display name only, not a path to open (e.g. Git metadata or a link).
+    #[serde(default)]
+    pub blocked: bool,
+    #[serde(default)]
+    pub link: bool,
+    pub reason: Option<String>,
+    /// Byte length of a regular file, not a directory or link.
+    pub size: Option<u64>,
+    /// None for non-repositories or when a safe comparison wasn't possible.
+    pub changed: Option<bool>,
 }
 
 /// `POST /api/live/read`. Save and watch use the revision returned here.

@@ -93,6 +93,25 @@ fn what_was_opened_is_called_the_same_everywhere_and_found_by_that() {
     assert!(lost.is_empty(), "{lost:#?}");
 }
 
+/// A heading uses words that are on what it heads, and no others.
+#[test]
+fn headings_say_what_is_there() {
+    let world = world(TODAY);
+    for (request, title) in [
+        ("Which tasks belong to home rather than work?", "Home tasks"),
+        ("both decks", "Decks"),
+        ("list all pdf files", "PDFs"),
+        ("which emails are about the photos of Moth?", "Moth photos"),
+        ("small hours", "Small Hours"),
+        ("i'm so stressed, which tasks are open", "Tasks"),
+        ("tasks for the studio", "Studio tasks"),
+        ("launch files", "Launch files"),
+    ] {
+        let view = view(&ask(&world, request)).unwrap();
+        assert_eq!(view.title, title, "{request}");
+    }
+}
+
 /// Numbers are read from the items, so they follow them.
 #[test]
 fn counts_follow_the_items() {
@@ -141,16 +160,24 @@ fn what_goes_with_a_letter_starts_with_what_was_written_about_it() {
     assert!(!summary.contains("tin"), "{summary}");
 }
 
+/// A word in common is not enough: a flight to Paris is not the one to Tokyo.
 #[test]
-fn what_cannot_be_done_is_said_and_what_exists_is_offered() {
+fn what_cannot_be_done_is_said_and_only_what_was_named_is_shown() {
     let world = world(TODAY);
-    let flight = view(&ask(&world, "Book me a flight to Paris")).unwrap();
-    let summary = flight.summary.unwrap();
-    assert!(summary.starts_with("AkashOS can't book things yet. Flight to Tokyo is on Monday"));
-    assert_eq!(flight.cards[0].items[0].id.as_str(), "event-flight-tokyo");
-    let music = ask(&world, "Play some music");
-    assert!(music.plan().is_none());
-    assert_eq!(music.notice().title, "AkashOS can't play anything yet");
+    let paris = ask(&world, "Book me a flight to Paris");
+    assert!(paris.plan().is_none());
+    assert_eq!(paris.notice().title, "AkashOS can't book things yet");
+    let tokyo = view(&ask(&world, "Book me a flight to Tokyo")).unwrap();
+    let summary = tokyo.summary.unwrap();
+    assert!(
+        summary.starts_with("AkashOS can't book things yet. Flight to Tokyo is on Monday"),
+        "{summary}"
+    );
+    let plan = view(&ask(&world, "Print the floor plan")).unwrap();
+    assert_eq!(
+        plan.summary.as_deref(),
+        Some("AkashOS can't print yet. Here is “Kura Hall floor plan”.")
+    );
 }
 
 #[test]
