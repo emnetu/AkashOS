@@ -20,10 +20,7 @@ impl Memories {
     }
 
     fn create(&self, fact: Remember, source: MemorySource) -> Result<Remembered> {
-        let mut book = self.lock()?;
-        if !book.consent.enabled {
-            return Err(Error::Off);
-        }
+        let mut book = self.enabled()?;
         let mut random = [0; 16];
         self.kernel.fill_random(&mut random)?;
         let id = MemoryId(format!("{:032x}", u128::from_be_bytes(random)));
@@ -35,6 +32,35 @@ impl Memories {
         };
         let mut saved = self.insert(&mut book, vec![memory])?;
         Ok(saved.remove(0))
+    }
+
+    /// Only the current version can be corrected. An undo can still bring back
+    /// the old version, which is sealed under this same memory's key.
+    pub fn correct(&self, id: MemoryId, fact: Remember) -> Result<Remembered> {
+        let book = self.enabled()?;
+        let key = book.keys.get(&id).ok_or(Error::Missing)?;
+        if !self.read(&book)?.iter().any(|memory| memory.id == id) {
+            return Err(Error::Missing);
+        }
+        let memory = Memory {
+            id,
+            at_ms: self.kernel.now_ms(),
+            source: MemorySource::Correction,
+            fact,
+        };
+        let revision = self.revision(&memory, key)?;
+        let undo = self.fs.save_memories(&[revision])?[0];
+        Ok(receipt((memory, undo)))
+    }
+
+    /// The person chose a plain export. Keep its original dates and sources,
+    /// including guesses. As with any editable file, those are claims, not proof.
+    pub fn import(&self, memories: Vec<Memory>) -> Result<Vec<Remembered>> {
+        let mut book = self.enabled()?;
+        if memories.is_empty() {
+            return Ok(vec![]);
+        }
+        self.insert(&mut book, memories)
     }
 
     fn insert(&self, book: &mut Book, memories: Vec<Memory>) -> Result<Vec<Remembered>> {

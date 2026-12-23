@@ -32,6 +32,8 @@ pub enum Error {
     Expired,
     #[error("That memory already exists. Correct it instead.")]
     Exists,
+    #[error("That memory is no longer here.")]
+    Missing,
     #[error("There's room for 4,096 memories, including those you can still bring back.")]
     Full,
 }
@@ -92,6 +94,14 @@ impl Memories {
         Ok(book)
     }
 
+    fn enabled(&self) -> Result<MutexGuard<'_, Book>> {
+        let book = self.lock()?;
+        if !book.consent.enabled {
+            return Err(Error::Off);
+        }
+        Ok(book)
+    }
+
     fn save(&self, book: &mut Book) -> Result<()> {
         // After an I/O error either side may have reached the disk.
         book.interrupted = true;
@@ -104,10 +114,18 @@ impl Memories {
 #[cfg(test)]
 mod tests {
     use akash_fs::LOGINS;
-    use akash_kernel::MemoryKernel;
-    use akash_proto::{MemoryScope, Remember};
+    use akash_kernel::{Kernel, MemoryKernel};
+    use akash_proto::{Actor, MemoryScope, MemorySource, PlaceId, Remember, UndoOutcome};
 
     use super::*;
+
+    fn on() -> (Arc<MemoryKernel>, Memories) {
+        let kernel = Arc::new(MemoryKernel::new(6000).unwrap());
+        let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+        let store = Memories::open(fs, kernel.clone()).unwrap();
+        store.set_consent(MemoryConsent { enabled: true }).unwrap();
+        (kernel, store)
+    }
 
     fn fact(sentence: &str) -> Remember {
         Remember {
@@ -148,5 +166,63 @@ mod tests {
         assert!(open().consent().unwrap().enabled);
         set(false);
         assert!(!open().consent().unwrap().enabled);
+    }
+
+    #[test]
+    fn an_export_read_back_in_is_identical_and_guesses_stay_guesses() {
+        let (_, from) = on();
+        let mut guess = fact("The labels might need waterproof ink.");
+        guess.scope = MemoryScope::Project(PlaceId("canal".into()));
+        guess.related = vec!["note-ink".into()];
+        guess.expires_ms = Some(9000);
+        from.confirm_guess(guess).unwrap();
+        from.remember(fact("Keep the spare pens.")).unwrap();
+        let file = serde_json::to_vec(&from.export().unwrap()).unwrap();
+        let (_, to) = on();
+        let mut bad = from.export().unwrap();
+        bad[1].fact.sentence = "Password: [omitted]".into();
+        assert!(matches!(to.import(bad), Err(Error::Secret)));
+        assert!(to.export().unwrap().is_empty());
+        let imported = to.import(serde_json::from_slice(&file).unwrap()).unwrap();
+        assert!(
+            imported
+                .iter()
+                .any(|r| r.memory.source == MemorySource::ConfirmedGuess)
+        );
+        assert_eq!(file, serde_json::to_vec(&to.export().unwrap()).unwrap());
+        assert!(matches!(
+            to.import(from.export().unwrap()),
+            Err(Error::Exists)
+        ));
+    }
+
+    #[test]
+    fn a_sealing_key_change_interrupted_in_the_middle_preserves_corrections_and_undo() {
+        let (old, store) = on();
+        let first = store.remember(fact("Meet on Monday.")).unwrap();
+        let last = store
+            .correct(first.memory.id.clone(), fact("Meet on Friday."))
+            .unwrap();
+        assert!(store.export().unwrap() == [last.memory.clone()]);
+        let new = Arc::new(MemoryKernel::new(old.now_ms()).unwrap());
+        store
+            .prepare_key_change(&new.sealing_key().unwrap())
+            .unwrap();
+        // The power fails between preparing both wrappings and retiring the old
+        // one. On either side of the kernel switch the same disk must work.
+        for (current, other) in [(&old, &new), (&new, &old)] {
+            let disk = Arc::new(old.after_power_cut(7));
+            let fs = Arc::new(AkashFs::open(disk).unwrap());
+            let store = Memories::open(fs.clone(), current.clone()).unwrap();
+            assert!(store.export().unwrap() == std::slice::from_ref(&last.memory));
+            let undo = fs.by(Actor::Person).undo(last.undo).unwrap();
+            assert!(matches!(undo, Some(UndoOutcome::Done { .. })));
+            assert!(store.export().unwrap() == std::slice::from_ref(&first.memory));
+            drop(store);
+            assert!(matches!(
+                Memories::open(fs, other.clone()),
+                Err(Error::Locked)
+            ));
+        }
     }
 }
