@@ -99,19 +99,19 @@ impl Runs {
         let office = &self.0;
         let task = words(&request.task, TASK)
             .ok_or(Error::Invalid("Say in 1 to 8000 characters what to do."))?;
-        let mut places = office.places.iter();
-        let place = places.find(|place| place.id == request.project_id);
-        let place = place.ok_or(Error::Missing("This project isn't there any more."))?;
+        let place = office.asked_for(&request.project_id)?;
         let agent = office.agent(request.with.clone())?;
         let by = agent.by();
         let run_id = RunId(random_id(&*office.kernel)?);
         let (may_change, about, saved) = {
             // Its copy, before it has one.
             let copy = Copy::open(&*place.project, &office.store, &run_id, &request.may_change)?;
-            let may_change = may::checked(&copy, request.may_change.clone(), &[])?;
+            let may_change = may::checked(&copy, request.may_change.clone(), &[]);
+            let may_change = may_change.map_err(Error::unstarted)?;
             match request.about {
                 Some(about) => {
-                    let (about, saved) = given::about(&copy, about)?;
+                    let about = given::about(&copy, about);
+                    let (about, saved) = about.map_err(Error::unstarted)?;
                     (may_change, Some(about), saved)
                 }
                 None => (may_change, None, true),
@@ -221,7 +221,7 @@ impl Runs {
     }
 
     /// The runs that make room for a new one: the oldest that nobody has to look at again.
-    fn dispensable(&self) -> Result<Vec<Record>> {
+    pub(crate) fn dispensable(&self) -> Result<Vec<Record>> {
         let too_many = (self.0.records(|_| true).len() + 1).saturating_sub(KEPT);
         if too_many == 0 {
             return Ok(Vec::new());
@@ -352,7 +352,8 @@ impl Runs {
         let may_change = match request.may_change {
             Some(may) => {
                 let copy = Copy::open(&*project, &office.store, run, &before.may_change)?;
-                Some(may::checked(&copy, may, &before.wanted)?)
+                let may = may::checked(&copy, may, &before.wanted);
+                Some(may.map_err(Error::unstarted)?)
             }
             None => None,
         };

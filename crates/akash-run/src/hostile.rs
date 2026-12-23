@@ -100,7 +100,7 @@ fn link(target: &Path, link: &Path) {
 }
 
 /// The shop, with everything in it and next to it that no agent gets.
-fn with_secrets() -> Lab {
+pub(crate) fn with_secrets() -> Lab {
     let lab = Lab::new();
     let key = format!(
         "-----BEGIN {}-----\n{}\n",

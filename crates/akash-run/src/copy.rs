@@ -314,7 +314,7 @@ fn in_project(project: &dyn Project, path: &str) -> Tried<Option<Current>> {
         Err(_) => return Err(No::unreadable(path).into()),
     };
     if std::str::from_utf8(&data).is_ok_and(names::holds_a_key) {
-        return Err(No::private(path).into());
+        return Err(No::private(path).leaving_out(LeftOutWhy::HoldsKey).into());
     }
     Ok(Some(Current {
         side: Side::of(&data, executable.unwrap_or(false)),

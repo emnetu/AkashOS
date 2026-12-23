@@ -25,8 +25,7 @@ impl Runs {
     /// One sentence about the agents in a project, and everything they wait for. `None`
     /// when there is nothing to say about them.
     pub fn standing(&self, project: &ProjectId) -> Option<Standing> {
-        let mut places = self.0.places.iter();
-        let place = places.find(|place| place.id == *project)?;
+        let place = self.0.asked_for(project).ok()?;
         let identity = place.project.identity();
         let mut runs = self.0.records(|record| record.project == identity);
         // Practice comes last, whatever it wants.

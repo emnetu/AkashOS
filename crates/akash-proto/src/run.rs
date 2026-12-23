@@ -373,14 +373,67 @@ pub struct LeftOut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LeftOutWhy {
-    /// Looks like a key, a password or another secret.
+    /// Its name says that it holds a key, a password or another secret.
     Private,
+    /// A private key stands in it, under an ordinary name.
+    HoldsKey,
     /// The repository's own data.
     Git,
     /// A link, or a name that isn't safe to use.
     Unsafe,
     TooLarge,
     NotText,
+}
+
+/// `POST /api/run/preview`: a run as it could begin, while the person still writes its task.
+/// Nothing starts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunPlan {
+    pub project_id: ProjectId,
+    #[serde(default)]
+    pub about: Option<RunAbout>,
+    #[serde(default)]
+    pub may_change: MayChange,
+    /// `None` as long as nobody is chosen.
+    #[serde(default)]
+    pub with: Option<RunWith>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunPreview {
+    /// What stands in the way of a start. Without any, a task is all that is missing.
+    pub hurdles: Vec<RunHurdle>,
+    /// The project has other lines than those in `about`: the file as it was saved last. The
+    /// copy gets these.
+    pub unsaved: bool,
+    /// What no agent gets from this project, the first 500 of `left_out_count`.
+    pub left_out: Vec<LeftOut>,
+    pub left_out_count: u32,
+    /// `false` when the project is so large that AkashOS didn't look at all of it. What it
+    /// missed stays out as well, but nobody knows of it before an agent asks for it.
+    pub whole: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunHurdle {
+    pub at: RunGap,
+    /// For the place, and for a name in what it may change: the one that can't be used, as it
+    /// was sent.
+    pub path: Option<String>,
+    /// One sentence for the person.
+    pub says: String,
+}
+
+/// The part of a plan that has to change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunGap {
+    About,
+    MayChange,
+    With,
+    /// Nothing in the plan. There are too many runs.
+    Room,
 }
 
 /// The whole result of a run against the project as it is now. Project text: untrusted.
