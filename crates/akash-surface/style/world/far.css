@@ -330,21 +330,16 @@
 .w-few .w-tile {
   flex: none;
   min-height: var(--height-decision);
-}
-
-.w-few:not([data-count="1"]) .w-card:nth-child(-n + 3) .w-tile,
-.w-few[data-count="4"] .w-tile {
   background: var(--surface);
   box-shadow: var(--rim);
 }
 
-.w-few .w-card:nth-child(-n + 3) .w-way-in {
+.w-few .w-way-in {
   gap: var(--space-3);
-  padding-block: var(--space-2);
-  padding-left: var(--space-4);
+  padding: var(--space-2) var(--space-4);
 }
 
-.w-few .w-card:nth-child(-n + 3) .project-name {
+.w-few .w-card .project-name {
   font-size: var(--size-sentence);
 }
 
@@ -362,12 +357,47 @@
   padding: var(--space-3) var(--space-4) var(--below);
 }
 
+/* The rows below the first are plain, unless somebody is needed there. */
+.w-few:not([data-count="4"]) .w-card:nth-child(n + 4) {
+  &:not([data-looks="asks"], [data-looks="answered"]) .w-tile {
+    background: none;
+    box-shadow: none;
+  }
+
+  .project-name {
+    font-size: var(--size-summary);
+  }
+
+  .w-nearby {
+    padding-top: 0;
+  }
+
+  /* What goes on there takes one line. */
+  .w-nearby > section {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-4);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--rule);
+  }
+
+  .w-nearby h3 {
+    margin: 0;
+
+    &::after {
+      display: none;
+    }
+  }
+}
+
 .w-few[data-count="2"] {
   column-gap: var(--space-12);
 }
 
-.w-few[data-count="2"] .w-tile {
+.w-few:is([data-count="1"], [data-count="2"]) .w-tile {
   min-height: 94px;
+  padding-block: var(--space-2);
 }
 
 .w-few:is([data-count="1"], [data-count="2"]) .w-card .project-name {
@@ -407,7 +437,6 @@
   font-size: var(--size-title);
 }
 
-
 /* The contents of the sample. Those of a real project come from the area "work". */
 
 .w-brief h3 {
@@ -427,25 +456,29 @@
   background: var(--rule);
 }
 
+/* What has no room beside the name is left out as a whole: it wraps and is out of sight. */
 .w-brief .line {
-  min-height: var(--height-quiet);
+  flex-wrap: wrap;
+  align-items: center;
+  height: var(--height-quiet);
+  min-width: 0;
+  overflow: clip;
+  overflow-clip-margin: var(--space-1);
   color: var(--body);
 }
 
-.w-brief .line > .link {
-  flex: 0 1 auto;
-  min-width: 4em;
+.w-brief .line > * {
+  height: var(--height-quiet);
   min-height: 0;
-  padding: 0;
-  overflow-x: clip;
-  text-overflow: ellipsis;
+  line-height: var(--height-quiet);
   white-space: nowrap;
 }
 
-.w-brief .line > span {
-  flex: 1 1 0;
-  min-width: 30%;
+.w-brief .line > .link {
+  display: block;
+  max-width: 100%;
+  padding: 0;
   overflow-x: clip;
+  text-align: start;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
