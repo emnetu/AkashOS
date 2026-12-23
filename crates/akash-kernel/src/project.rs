@@ -1,13 +1,14 @@
 //! A grant to an already-open directory, not permission to open host paths.
 
 use std::{
+    ffi::OsStr,
     io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
 use cap_fs_ext::{DirEntryExt, MetadataExt};
-use cap_std::fs::{Dir, File};
+use cap_std::fs::{Dir, File, Metadata};
 use sha2::{Digest, Sha256};
 
 use crate::{KernelError, Result};
@@ -172,7 +173,7 @@ pub(crate) struct ProjectDir {
 }
 
 const MAX_ENTRIES: usize = 32_768;
-const DENIED: ErrorKind = ErrorKind::PermissionDenied;
+pub(crate) const DENIED: ErrorKind = ErrorKind::PermissionDenied;
 
 impl ProjectDir {
     /// `id` is the launcher's word for where the folder really is. In a container every
@@ -242,9 +243,13 @@ impl ProjectDir {
         })
     }
 
+    pub(crate) fn root(&self) -> io::Result<Dir> {
+        self.root.try_clone()
+    }
+
     fn directory(&self, path: &str) -> io::Result<Dir> {
         if path.is_empty() {
-            return self.root.try_clone();
+            return self.root();
         }
         check_project_path(path)?;
         descend(&self.root, path)
@@ -259,7 +264,7 @@ impl ProjectDir {
         Ok((self.directory(parent)?, name))
     }
 
-    fn guard(&self) -> io::Result<std::sync::MutexGuard<'_, ()>> {
+    pub(crate) fn guard(&self) -> io::Result<std::sync::MutexGuard<'_, ()>> {
         self.writing
             .lock()
             .map_err(|_| io::Error::other("save failed"))
@@ -487,7 +492,7 @@ impl ProjectEditor<'_> {
     }
 }
 
-fn sync_parent(_dir: &Dir) -> io::Result<()> {
+pub(crate) fn sync_parent(_dir: &Dir) -> io::Result<()> {
     #[cfg(unix)]
     _dir.open(".")?.sync_all()?;
     Ok(())
@@ -748,6 +753,15 @@ fn unchanged(file: File, expected: &[u8]) -> io::Result<()> {
 }
 
 fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
+    let (file, meta) = plain_file(dir, name.as_ref())?;
+    if meta.nlink() != 1 {
+        return Err(DENIED.into());
+    }
+    Ok(file)
+}
+
+/// Can have several names, which [`ordinary`] refuses.
+pub(crate) fn plain_file(dir: &Dir, name: &OsStr) -> io::Result<(File, Metadata)> {
     #[cfg(not(windows))]
     if !dir.symlink_metadata(name)?.is_file() {
         return Err(DENIED.into());
@@ -770,10 +784,10 @@ fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
     let meta = file.metadata()?;
     #[cfg(windows)]
     reject_reparse(&meta)?;
-    if !meta.is_file() || meta.nlink() != 1 {
+    if !meta.is_file() {
         return Err(DENIED.into());
     }
-    Ok(file)
+    Ok((file, meta))
 }
 
 #[cfg(windows)]
@@ -787,16 +801,20 @@ fn reject_reparse(meta: &cap_std::fs::Metadata) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn descend(dir: &Dir, path: &str) -> io::Result<Dir> {
+pub(crate) fn descend(dir: &Dir, path: impl AsRef<Path>) -> io::Result<Dir> {
     Ok(Dir::from_std_file(open_beneath(
         dir,
-        path,
+        path.as_ref(),
         rustix::fs::OFlags::DIRECTORY,
     )?))
 }
 
 #[cfg(target_os = "linux")]
-fn open_beneath(dir: &Dir, path: &str, flags: rustix::fs::OFlags) -> io::Result<std::fs::File> {
+fn open_beneath(
+    dir: &Dir,
+    path: impl rustix::path::Arg,
+    flags: rustix::fs::OFlags,
+) -> io::Result<std::fs::File> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
     // NO_XDEV also excludes bind mounts, even on the same device.
     let file = openat2(
@@ -814,10 +832,10 @@ fn open_beneath(dir: &Dir, path: &str, flags: rustix::fs::OFlags) -> io::Result<
 }
 
 #[cfg(not(target_os = "linux"))]
-fn descend(dir: &Dir, path: &str) -> io::Result<Dir> {
+pub(crate) fn descend(dir: &Dir, path: impl AsRef<Path>) -> io::Result<Dir> {
     use cap_fs_ext::DirExt;
     let mut current = dir.try_clone()?;
-    for name in path.split('/') {
+    for name in path.as_ref() {
         #[cfg(windows)]
         reject_reparse(&current.symlink_metadata(name)?)?;
         current = current.open_dir_nofollow(name)?;

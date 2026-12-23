@@ -10,7 +10,7 @@ use std::{
 };
 
 use crate::{
-    Kernel, KernelError, KernelInfo, Project, Result, Volume, check_volume_name,
+    Kernel, KernelError, KernelInfo, Project, ProjectRecovery, Result, Volume, check_volume_name,
     project::ProjectDir, system_random, window,
 };
 
@@ -23,6 +23,7 @@ pub struct LinuxKernel {
     keys: PathBuf,
     scratch: Option<PathBuf>,
     projects: Vec<Arc<dyn Project>>,
+    recoveries: Vec<(String, ProjectRecovery)>,
     surface: Option<PathBuf>,
     address: String,
     fixed_now: Option<i64>,
@@ -45,6 +46,7 @@ impl LinuxKernel {
             keys,
             scratch: None,
             projects: Vec::new(),
+            recoveries: Vec::new(),
             surface: None,
             address: address.into(),
             fixed_now: None,
@@ -145,7 +147,10 @@ impl LinuxKernel {
         for private in [&self.data, &self.keys].into_iter().chain(&self.scratch) {
             project.require_separate(private)?;
         }
-        self.projects.push(Arc::new(project));
+        let project = Arc::new(project);
+        let recovery = ProjectRecovery::new(project.clone());
+        self.recoveries.push((project.identity().into(), recovery));
+        self.projects.push(project);
         Ok(self)
     }
 
@@ -251,6 +256,11 @@ impl Kernel for LinuxKernel {
 
     fn projects(&self) -> &[Arc<dyn Project>] {
         &self.projects
+    }
+
+    fn recovery(&self, project: &str) -> Option<ProjectRecovery> {
+        let found = self.recoveries.iter().find(|(id, _)| id == project);
+        found.map(|(_, recovery)| recovery.clone())
     }
 
     fn surface_file(&self, name: &str) -> Option<Vec<u8>> {
