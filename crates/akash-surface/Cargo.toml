@@ -22,7 +22,7 @@ wasm-bindgen-futures = "0.4"
 wasm-streams = "0.5"
 web-sys = { version = "0.3", features = [
     "AbortController", "AbortSignal", "AddEventListenerOptions", "CanvasRenderingContext2d",
-    "CssStyleDeclaration", "Document", "DomRect", "DomRectList", "DomTokenList", "Element",
+    "Clipboard", "CssStyleDeclaration", "Document", "DomRect", "DomRectList", "DomTokenList", "Element",
     "EventTarget", "FocusEvent", "FocusOptions", "History", "HtmlCanvasElement", "HtmlDialogElement", "HtmlElement",
     "HtmlImageElement", "HtmlInputElement", "HtmlTextAreaElement", "ImageData", "KeyboardEvent", "Location",
     "MediaQueryList", "MediaQueryListEvent", "MouseEvent", "Navigator", "Node", "NodeList",
