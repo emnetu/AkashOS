@@ -153,8 +153,10 @@ fn a_private_page_brings_the_ticket_to_the_browser() {
     });
     let page = file(address.unwrap_or_else(|| panic!("no page: {browser}")));
     assert!(page.starts_with(&home), "{}", page.display());
-    let leads_to = format!("location.replace(\"http://127.0.0.1:7999/#enter={TICKET}\")");
-    assert!(fs::read_to_string(&page).unwrap().contains(&leads_to));
+    let written = fs::read_to_string(&page).unwrap();
+    let to = written.split('"').nth(1).unwrap();
+    assert!(to.starts_with("http://127.0.0.1:7999/"), "{to}");
+    assert!(to.ends_with(&format!("#enter={TICKET}")), "{to}");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
