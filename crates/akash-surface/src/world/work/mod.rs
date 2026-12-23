@@ -9,6 +9,7 @@ pub(crate) mod diff;
 mod find;
 mod hits;
 mod lines;
+mod page;
 mod query;
 mod service;
 mod spot;
@@ -35,6 +36,7 @@ pub enum Body {
     /// The files of the project with this key.
     Code(Key),
     Diff(diff::Reading),
+    Page(page::Page),
 }
 
 impl Body {
@@ -48,6 +50,7 @@ impl Body {
                 }
             }
             Self::Diff(_) => Size { w: 960.0, h: 600.0 },
+            Self::Page(_) => page::SIZE,
         }
     }
 
@@ -58,25 +61,28 @@ impl Body {
                 work.map(|work| view! { <code::Code work /> }).into_any()
             }
             Self::Diff(reading) => reading.draw(world, thing),
+            Self::Page(page) => page::draw(page, thing),
         }
     }
 }
 
 /// What stands in a project, the work itself first.
-pub fn things_in(_world: World, place: Place) -> Vec<New> {
+pub fn things_in(world: World, place: Place) -> Vec<New> {
     if place.project.with_untracked(Option::is_none) {
         return Vec::new();
     }
-    vec![New {
+    let code = New {
         id: THING.to_owned(),
         title: TITLE.to_owned(),
         line: "No files open".to_owned(),
         body: areas::Body::Work(Body::Code(place.key)),
-    }]
+    };
+    vec![code, page::thing(world, place)]
 }
 
 /// Carries out what belongs here, and gives back what doesn't.
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
+    let deed = page::run(world, deed)?;
     let area = Area::of(world);
     let work = |project: &ProjectId| {
         let place = world.place_of(project);
@@ -197,6 +203,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
             },
         })
         .chain(diff::offer(words, &project))
+        .chain(page::offer(words))
         .collect()
 }
 
