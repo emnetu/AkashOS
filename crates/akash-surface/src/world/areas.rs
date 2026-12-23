@@ -1,4 +1,4 @@
-//! The three areas that stand on the frame, and the one file that knows all of them.
+//! The areas that stand on the frame, and the one file that knows all of them.
 //!
 //! An area is a folder with a `Body` and a few functions. The frame calls them here and
 //! nowhere else, so people work in different areas without touching the same file.
@@ -60,7 +60,7 @@ use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
-    agents, answers, help, sample,
+    agents, answers, help, memory, sample,
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
     system, work,
@@ -78,6 +78,7 @@ pub use super::{
 #[derive(Clone)]
 pub enum Body {
     System(system::Body),
+    Memory(memory::Body),
     Agents(agents::Body),
     Work(work::Body),
     Answer(answers::Body),
@@ -90,6 +91,7 @@ impl Body {
     pub fn size(&self) -> Size {
         match self {
             Body::System(body) => body.size(),
+            Body::Memory(body) => body.size(),
             Body::Agents(body) => body.size(),
             Body::Work(body) => body.size(),
             Body::Answer(body) => body.size(),
@@ -101,12 +103,13 @@ impl Body {
     /// Whether nothing gets smaller to have all of it in sight. In the settings someone
     /// judges how large something looks, and an answer is read from its top.
     pub fn keeps_size(&self) -> bool {
-        matches!(self, Body::System(_) | Body::Answer(_))
+        matches!(self, Body::System(_) | Body::Memory(_) | Body::Answer(_))
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
             Body::System(body) => body.draw(world, thing),
+            Body::Memory(body) => body.draw(world, thing),
             Body::Agents(body) => body.draw(world, thing),
             Body::Work(body) => body.draw(world, thing),
             Body::Answer(body) => body.draw(world, thing),
@@ -159,6 +162,7 @@ pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
 /// Carries out a deed that belongs to an area. Gives it back if none of them knows it.
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
     system::run(world, deed)
+        .and_then(|deed| memory::run(world, deed))
         .and_then(|deed| agents::run(world, deed))
         .and_then(|deed| work::run(world, deed))
         .and_then(|deed| answers::run(world, deed))
@@ -209,6 +213,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     let mut offers = work::offers(world, words);
     offers.extend(agents::offers(world, words));
     offers.extend(system::offers(world, words));
+    offers.extend(memory::offers(world, words));
     offers
 }
 
@@ -225,12 +230,14 @@ pub fn open_found(world: World, row: usize) {
 /// What the areas want to hear from the window's one stream.
 pub fn wants(world: World, request: &mut StreamRequest) {
     system::wants(world, request);
+    memory::wants(world, request);
     agents::wants(world, request);
     work::wants(world, request);
 }
 
 pub fn hears(world: World, event: &StreamEvent) {
     system::hears(world, event);
+    memory::hears(world, event);
     agents::hears(world, event);
     work::hears(world, event);
 }

@@ -737,8 +737,8 @@ mod tests {
             .collect();
         // The same name twice, and only the address tells them apart.
         let wanted = [
-            "Headcount: Message · Kenji Mori · kenji@kura.example · Today, 0:00",
-            "Headcount: Message · Kenji Mori · kenji@kura-hall.example · Today, 0:00",
+            "Headcount: Message · Kenji Mori · kenji@kura.example · Today, 00:00",
+            "Headcount: Message · Kenji Mori · kenji@kura-hall.example · Today, 00:00",
             "Kura Hall: Note · Edited today",
         ];
         assert_eq!(lines, wanted);

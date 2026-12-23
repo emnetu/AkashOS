@@ -57,7 +57,6 @@ impl World {
             }
             Deed::ShowNeeds => flag::next(world, false),
             Deed::Help => help::open(world),
-            Deed::EnableMemory | Deed::ForgetMemories { .. } => world.trouble("Not here yet."),
             Deed::NotPossible { what, why } => world.trouble(match why {
                 WhyNot::Yet => format!("AkashOS can't {what} yet."),
                 WhyNot::OutOfReach => {

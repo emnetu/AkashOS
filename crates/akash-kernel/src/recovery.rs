@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicI64, AtomicU64, Ordering::Relaxed},
     },
 };
 
@@ -19,6 +19,7 @@ use cap_std::{
 use crate::project::{DENIED, ProjectDir, descend, move_new, plain_file, sync_parent};
 
 mod batch;
+mod held;
 mod unchanged;
 pub use batch::RecoveryBatch;
 
@@ -37,6 +38,8 @@ struct Recovery {
     project: Arc<ProjectDir>,
     drafts: String,
     count: AtomicU64,
+    /// How many ms may still be spent on waiting in vain.
+    patience: AtomicI64,
 }
 
 /// An open folder. It stays the same one, whatever happens to its name. What is put here or
@@ -81,13 +84,16 @@ impl ProjectRecovery {
             project,
             drafts: format!("{DRAFT}{:016x}", u64::from_le_bytes(random)),
             count: AtomicU64::default(),
+            patience: AtomicI64::default(),
         })))
     }
 
     pub fn root(&self) -> io::Result<RecoveryFolder<'_>> {
+        let dir = self.0.project.root()?;
+        self.0.patience.store(held::patience(&dir), Relaxed);
         Ok(RecoveryFolder {
             recovery: &self.0,
-            dir: self.0.project.root()?.into(),
+            dir: dir.into(),
         })
     }
 
@@ -256,10 +262,10 @@ impl RecoveryFolder<'_> {
         // name in between says which one it should get.
         let to = to.to_str().ok_or(DENIED)?;
         let draft = OsString::from(format!("{}{RESPELL}{to}", self.recovery.drafts));
-        self.dir.rename(name, &self.dir, &draft)?;
-        let moved = self.move_new(&draft, to.as_ref());
+        self.patiently(|| self.dir.rename(name, &self.dir, &draft))?;
+        let moved = self.patiently(|| self.move_new(&draft, to.as_ref()));
         if moved.is_err() {
-            self.dir.rename(&draft, &self.dir, name)?;
+            self.patiently(|| self.dir.rename(&draft, &self.dir, name))?;
         }
         moved
     }
@@ -273,18 +279,22 @@ impl RecoveryFolder<'_> {
     /// Removes a file or a link, never what it points to.
     pub fn remove(&self, name: &OsStr, expected: &Fingerprint) -> io::Result<()> {
         leaf(name)?;
-        let _guard = self.recovery.project.guard()?;
-        self.release(name, expected)?;
-        self.dir.remove_file_or_symlink(name)
+        self.patiently(|| {
+            let _guard = self.recovery.project.guard()?;
+            self.release(name, expected)?;
+            self.dir.remove_file_or_symlink(name)
+        })
     }
 
     /// Only when nothing is in it.
     pub fn remove_folder(&self, name: &OsStr) -> io::Result<()> {
         leaf(name)?;
-        let _guard = self.recovery.project.guard()?;
-        // Windows would remove a junction as if it were an empty folder.
-        drop(descend(&self.dir, name)?);
-        self.dir.remove_dir(name)
+        self.patiently(|| {
+            let _guard = self.recovery.project.guard()?;
+            // Windows would remove a junction as if it were an empty folder.
+            drop(descend(&self.dir, name)?);
+            self.dir.remove_dir(name)
+        })
     }
 
     pub fn sync(&self) -> io::Result<()> {
@@ -329,14 +339,15 @@ impl RecoveryFolder<'_> {
         name: &OsStr,
         expected: Option<&Fingerprint>,
     ) -> io::Result<()> {
-        let placed = written.and_then(|()| {
+        let place = || {
             let _guard = self.recovery.project.guard()?;
             let Some(expected) = expected else {
                 return self.move_new(draft, name);
             };
             self.release(name, expected)?;
             self.dir.rename(draft, &self.dir, name)
-        });
+        };
+        let placed = written.and_then(|()| self.patiently(place));
         if placed.is_err() {
             self.discard(draft)?;
         }

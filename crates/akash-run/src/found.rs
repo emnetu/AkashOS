@@ -182,7 +182,10 @@ impl Runs {
     pub(crate) fn decide(&self, request: RunAnswer) -> Result<Run> {
         let office = &self.0;
         let run = &request.run_id;
-        let project = self.place_of(&office.record(run)?)?.project.clone();
+        let before = office.record(run)?;
+        let project = self.place_of(&before)?.project.clone();
+        // Looked for before anyone has to wait for it. One at work doesn't need it.
+        let agent = office.agent_of(&before);
 
         let _applying = self.applying();
         let _alone = office.alone();
@@ -195,10 +198,9 @@ impl Runs {
         if active(draft.record.state) {
             return office.save(draft, |_, _| Ok(()));
         }
-        let agent = office.agent_of(&draft.record)?;
+        let agent = agent?;
         office.room()?;
-        let renewed = self.renew_rules(&mut draft)?;
-        if let Some(renewed) = renewed {
+        if let Some(renewed) = self.renew_rules(&mut draft)? {
             draft.step(RunStepKind::Resumed, renewed);
         }
         let brief = self.again(&mut draft, None)?;

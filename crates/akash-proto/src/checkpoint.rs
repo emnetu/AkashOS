@@ -20,7 +20,7 @@ impl fmt::Display for CheckpointId {
 
 /// One way back. With a [`ProjectRef`](crate::ProjectRef), `POST /api/live/checkpoints`
 /// answers with all of them, the newest first, and `POST /api/live/checkpoints/save` makes
-/// one of the whole project. That one is the newest there is when nothing changed since.
+/// one of the whole project, by hand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checkpoint {
     pub id: CheckpointId,
@@ -28,11 +28,31 @@ pub struct Checkpoint {
     /// One line that says what was about to happen.
     pub note: String,
     pub covers: Covers,
+    /// The person made or kept it, so it stays until they say otherwise, see
+    /// [`KeepCheckpoint`]. All others go when room is needed, the oldest first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
+    /// Someone looked at earlier versions, and nothing has followed from it so far.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_look: bool,
+    /// Older ones than this had to go, to make room. At most one says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub older_gone: bool,
     /// Going back from here was interrupted, so the project can be a mixture of both. Offer
     /// to finish it, to come back here, and to leave it like that. The last one is
     /// `POST /api/live/checkpoints/dismiss` with a [`ProjectRef`](crate::ProjectRef).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<Interrupted>,
+}
+
+/// `POST /api/live/checkpoints/keep` sets [`Checkpoint::by_hand`]. Without it, a checkpoint
+/// goes like all others, but not before room is needed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeepCheckpoint {
+    pub project_id: ProjectId,
+    pub checkpoint: CheckpointId,
+    pub keep: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -249,6 +249,8 @@ fn a_new_answer_prefers_the_clear_patch_being_looked_at() {
     assert_eq!(empty.center(), eye.center());
 }
 
+const MARGIN: Size = Size { w: 24.0, h: 24.0 };
+
 #[test]
 fn a_view_moves_no_further_than_showing_something_takes() {
     let here = Camera {
@@ -257,19 +259,19 @@ fn a_view_moves_no_further_than_showing_something_takes() {
         zoom: 1.0,
     };
     let in_sight = Rect::new(100.0, 100.0, 600.0, 400.0);
-    assert_eq!(here.showing(in_sight, SCREEN, 24.0, 0.4), here);
+    assert_eq!(here.showing(in_sight, SCREEN, MARGIN, 0.4), here);
 
     let half_out = Rect::new(1200.0, 100.0, 500.0, 300.0);
-    let moved = here.showing(half_out, SCREEN, 24.0, 0.4);
+    let moved = here.showing(half_out, SCREEN, MARGIN, 0.4);
     assert_eq!((moved.y, moved.zoom), (here.y, here.zoom));
     assert!(close(moved.eye(SCREEN).right(), half_out.right() + 24.0));
 
     let wide = Rect::new(0.0, 0.0, 2600.0, 300.0);
-    let stepped_back = here.showing(wide, SCREEN, 24.0, 0.4);
+    let stepped_back = here.showing(wide, SCREEN, MARGIN, 0.4);
     assert!(stepped_back.eye(SCREEN).holds(&wide) && stepped_back.zoom < 1.0);
 
     let endless = Rect::new(300.0, 200.0, 500.0, 90_000.0);
-    let top = here.showing(endless, SCREEN, 24.0, 1.0);
+    let top = here.showing(endless, SCREEN, MARGIN, 1.0);
     assert_eq!(top.zoom, 1.0);
     assert!(close(top.eye(SCREEN).y, endless.y - 24.0));
 }
@@ -283,28 +285,85 @@ fn something_new_is_seen_whole_with_what_it_is_about() {
         zoom: 1.0,
     };
     let answer = Rect::new(724.0, 0.0, 500.0, 600.0);
-    let both = here.making_room(answer, Some(work), SCREEN, 24.0, 0.9);
+    let both = here.making_room(answer, Some(work), SCREEN, MARGIN, 0.9);
     assert_eq!(both.zoom, 1.0);
     assert!(both.eye(SCREEN).holds(&work) && both.eye(SCREEN).holds(&answer));
 
     let too_wide = Rect::new(724.0, 0.0, 1300.0, 600.0);
-    let new_first = here.making_room(too_wide, Some(work), SCREEN, 24.0, 0.9);
+    let new_first = here.making_room(too_wide, Some(work), SCREEN, MARGIN, 0.9);
     assert!(new_first.eye(SCREEN).holds(&too_wide));
     assert!(new_first.eye(SCREEN).touches(&work));
 }
 
-#[test]
-fn things_in_a_place_share_it_without_covering_each_other() {
-    let table = Table {
-        width: 1296.0,
+/// A place as wide as this, for text of the usual size.
+fn table(width: f64) -> Table {
+    Table {
+        width,
+        most: 1116.0,
+        least: 460.0,
         head: 112.0,
         front: 560.0,
         foot: 72.0,
-        sheet: 144.0,
-        gap: Size { w: 48.0, h: 24.0 },
+        sheet: Size { w: 190.0, h: 132.0 },
+        gap: Size { w: 40.0, h: 24.0 },
+    }
+}
+
+#[test]
+fn width_goes_to_more_columns_and_not_to_longer_lines() {
+    let widths = |width: f64, things: usize| -> Vec<f64> {
+        let size = Size { w: 700.0, h: 440.0 };
+        let slots = table(width).arrange(&vec![size; things]);
+        let top = slots.iter().filter(|slot| slot.rect.y == 112.0);
+        top.map(|slot| slot.rect.w).collect()
     };
-    let foot = Rect::new(0.0, table.front + table.gap.h, table.width, table.foot);
-    for count in 0..=14 {
+    assert_eq!(widths(1188.0, 1), [1116.0]);
+    assert_eq!(widths(3192.0, 1), [1116.0]);
+    assert_eq!(widths(1188.0, 2), [688.0, 460.0]);
+    assert_eq!(widths(1336.0, 2), [836.0, 460.0]);
+    assert_eq!(widths(1782.0, 2), [1116.0, 626.0]);
+    assert_eq!(widths(1782.0, 3), [1116.0, 626.0]);
+    assert_eq!(widths(3192.0, 2), [1116.0, 1116.0]);
+    assert_eq!(widths(3192.0, 3), [1116.0, 1116.0, 880.0]);
+    assert_eq!(widths(3192.0, 9).len(), 4);
+    assert!(table(3192.0).has_room(2) && !table(1782.0).has_room(2));
+    assert!(table(1782.0).has_room(1) && !table(1336.0).has_room(1));
+
+    let page = Size { w: 9000.0, h: 1.0 };
+    let code = Size { w: 700.0, h: 440.0 };
+    let slots = table(3192.0).arrange(&[code, page]);
+    assert_eq!(slots[1].rect.right(), 3192.0);
+}
+
+#[test]
+fn whatever_else_a_place_holds_the_work_keeps_its_height() {
+    let sizes = [Size { w: 516.0, h: 394.0 }; 4];
+    let read_as_it_is = |front: f64, things: usize| {
+        let table = Table {
+            front,
+            ..table(1336.0)
+        };
+        let slots = table.arrange(&sizes[..things]);
+        assert_eq!(slots[0].rect.bottom(), front);
+        assert!(slots[..2].iter().all(|slot| slot.rect.h >= 160.0));
+        assert!(things == 2 || slots[2].rect.bottom() == front);
+        assert!(things == 2 || slots[2].rect.x == slots[1].rect.x);
+        slots.iter().filter(|slot| slot.scale == 1.0).count()
+    };
+    let counts = [2, 3, 4];
+    assert_eq!(counts.map(|things| read_as_it_is(560.0, things)), [2, 3, 2]);
+    // Too low for two that are used one above the other.
+    assert_eq!(counts.map(|things| read_as_it_is(460.0, things)), [2, 2, 2]);
+}
+
+#[test]
+fn things_in_a_place_share_it_without_covering_each_other() {
+    for (width, count) in [1040.0, 1336.0, 1782.0, 2376.0, 3192.0, 4752.0]
+        .into_iter()
+        .flat_map(|width| (0..=14).map(move |count| (width, count)))
+    {
+        let table = table(width);
+        let foot = Rect::new(0.0, table.front + table.gap.h, table.width, table.foot);
         let sizes: Vec<Size> = (0..count)
             .map(|index| Size {
                 w: 500.0 + f64::from(index % 4) * 200.0,

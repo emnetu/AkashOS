@@ -1,6 +1,6 @@
 use std::{fs, io::ErrorKind, path::Path, sync::Arc};
 
-use akash_kernel::{Kernel, LinuxKernel, Project, private_project_path};
+use akash_kernel::{Kernel, LinuxKernel, Project, check_project_path, private_project_path};
 
 fn kernel(root: &Path, address: &str) -> LinuxKernel {
     LinuxKernel::new(root.join("data"), root.join("keys"), address).unwrap()
@@ -77,6 +77,8 @@ fn only_project_files_can_be_read_or_replaced() {
         assert!(grant.read(bad, 100).is_err(), "{bad}");
         assert!(grant.replace(bad, b"outside", b"changed").is_err(), "{bad}");
     }
+    // What some file systems take for .git.
+    assert!(check_project_path(".G\u{200c}it/config").is_err());
     assert_eq!(fs::read(root.join("other")).unwrap(), b"outside");
     assert!(grant.git_file("config", 16).is_err());
     assert!(grant.git_file("refs/heads/../../config", 16).is_err());
@@ -227,7 +229,13 @@ fn directory_and_file_links_are_not_grants() {
 #[test]
 fn source_code_that_git_leaves_out_is_private_if_its_name_leaves_a_doubt() {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let grant = project(tmp.path());
+    let home = tmp.path().join("home/.config/git");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("ignore"), "my_password.*\n").unwrap();
+    project(tmp.path());
+    let kernel = kernel(tmp.path(), "[::1]:7777").with_home(tmp.path().join("home"));
+    let kernel = kernel.with_project(tmp.path().join("work")).unwrap();
+    let grant = &kernel.projects()[0];
     let dir = tmp.path().join("work");
     let write = |path: &str, text: &str| {
         fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
@@ -237,8 +245,8 @@ fn source_code_that_git_leaves_out_is_private_if_its_name_leaves_a_doubt() {
         ".gitignore",
         "local_secrets.py\n/config/secret_token.rb\n*.made.ts\n!api-token.made.ts\nnode_modules/\n",
     );
-    write("web/.gitignore", "tokens/\n");
-    write(".git/info/exclude", "secret_*.go\n");
+    write("web/.gitignore", "tokens/\n!my_password.ts\n");
+    write(".git/info/exclude", "secret_*.go\n!my_password.go\n");
     let files = [
         ("local_secrets.py", true),
         ("scripts/deep/Local_Secrets.py", true),
@@ -249,6 +257,10 @@ fn source_code_that_git_leaves_out_is_private_if_its_name_leaves_a_doubt() {
         ("web/tokens/deep/index.ts", true),
         ("tokens/user1.json", false),
         ("secret_box.go", true),
+        ("lib/my_password.rb", true),
+        ("lib/my_password.go", false),
+        ("web/my_password.ts", false),
+        ("web/my_password.rb", true),
         ("web/my-token.made.ts", true),
         ("web/api-token.made.ts", false),
         ("web/main.made.ts", false),
@@ -359,6 +371,15 @@ fn what_probably_holds_a_sign_in_or_a_key_is_private_and_ordinary_code_is_not() 
         "terraform.tfvars",
         "deploy/PROD.tfvars",
         "deploy/prod.tfvars.json",
+        "api_keys/stripe.txt",
+        "ops/private-keys-old/deploy",
+        "infra/gcp-service-account/ci.txt",
+        "UserApiKeys/production",
+        "passwords.md",
+        "API Keys.md",
+        // What some file systems take for .ssh and .env.
+        ".\u{17f}SH/config",
+        ".e\u{200d}nv",
     ] {
         assert!(private_project_path(path), "{path}");
     }
@@ -391,6 +412,13 @@ fn what_probably_holds_a_sign_in_or_a_key_is_private_and_ordinary_code_is_not() 
         "ops/kube/config.yaml",
         "deploy/main.tf",
         "boto/session.py",
+        "api_keys/client.ts",
+        "api-key-storage/config.yaml",
+        "test/integ.eks-service-account-sdk-call.js.snapshot/manifest.json",
+        "docs/passwords.md",
+        "password-reset.md",
+        "TOKENS.md",
+        "überblick/größe.txt",
     ] {
         assert!(!private_project_path(path), "{path}");
     }

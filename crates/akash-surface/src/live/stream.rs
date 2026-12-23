@@ -1,12 +1,12 @@
-use akash_proto::{AgentEvent, Notice, Stage, ViewSpec};
+use akash_proto::{AgentEvent, MemoryAnswer, Notice, Stage, ViewSpec};
 
 const BROKEN: &str = "The answer was interrupted. Please ask again.";
 const INVALID: &str = "The service sent an answer this surface could not read.";
 
 /// What came of a question.
 pub enum Answer {
-    View(ViewSpec),
-    Notice(Notice),
+    View(ViewSpec, Option<MemoryAnswer>),
+    Notice(Notice, Option<MemoryAnswer>),
 }
 
 #[derive(Default)]
@@ -42,12 +42,18 @@ impl Stream {
         match event {
             AgentEvent::Thinking { stage: next } if self.answer.is_none() => stage(next),
             AgentEvent::View { view } if self.answer.is_none() => {
-                self.answer = Some(Answer::View(view))
+                self.answer = Some(Answer::View(view, None))
             }
             AgentEvent::Notice { notice } if self.answer.is_none() => {
-                self.answer = Some(Answer::Notice(notice))
+                self.answer = Some(Answer::Notice(notice, None))
             }
-            AgentEvent::Done { .. } if self.answer.is_some() => self.done = true,
+            AgentEvent::Done { memory, .. } => {
+                let Some(Answer::View(_, used) | Answer::Notice(_, used)) = &mut self.answer else {
+                    return Err(INVALID.into());
+                };
+                *used = memory;
+                self.done = true;
+            }
             _ => return Err(INVALID.into()),
         }
         Ok(())
@@ -86,8 +92,24 @@ mod tests {
             .push(&data.as_bytes()[split..], |_| unreachable!())
             .unwrap();
         assert!(
-            matches!(stream.finish(), Ok(Answer::Notice(n)) if n.detail == "It isn’t in this set.")
+            matches!(stream.finish(), Ok(Answer::Notice(n, None)) if n.detail == "It isn’t in this set.")
         );
+    }
+
+    #[test]
+    fn the_last_line_carries_the_memories_separately_from_the_answer() {
+        let mut stream = Stream::default();
+        let notice = NOTICE.replace("nothing_found", "memory");
+        stream
+            .push(format!("{notice}\n").as_bytes(), |_| {})
+            .unwrap();
+        let mut done: serde_json::Value = serde_json::from_str(DONE).unwrap();
+        done["memory"] = serde_json::json!({"kind":"matched", "ids":["one"], "confidence":"clear"});
+        stream.push(done.to_string().as_bytes(), |_| {}).unwrap();
+        let Ok(Answer::Notice(_, Some(MemoryAnswer::Matched { ids, .. }))) = stream.finish() else {
+            panic!("missing citation");
+        };
+        assert_eq!(ids, [akash_proto::MemoryId("one".into())]);
     }
 
     #[test]
