@@ -1,8 +1,8 @@
 use crate::{Rect, Size};
 
 /// How the things in one place share its space: the first is the work itself, the next
-/// ones stand beside it, and the rest wait underneath as small sheets. More width makes
-/// more columns, not longer lines.
+/// ones stand beside it, and the rest wait under the last of them as small sheets. More
+/// width makes more columns, not longer lines, and nothing takes height from the work.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Table {
     pub width: f64,
@@ -15,10 +15,10 @@ pub struct Table {
     pub head: f64,
     /// Where the work ends.
     pub front: f64,
-    /// The height of what stands between the work and the small sheets, if anything does.
+    /// The height of what stands below the work, if anything does.
     pub foot: f64,
-    /// The height of a small sheet.
-    pub sheet: f64,
+    /// How large a small sheet is, or a little wider.
+    pub sheet: Size,
     /// Between columns, and between rows.
     pub gap: Size,
 }
@@ -33,10 +33,10 @@ pub struct Slot {
 
 /// Every column is a little wider than the next.
 const LEAN: f64 = 1.27;
-/// The share of the last column the upper thing gets, when there are two.
-const UPPER: f64 = 0.62;
-/// Nothing is so wide that it fills the row alone.
-const WIDEST: f64 = 0.3;
+/// The share of the last column the lower thing gets, when there are two.
+const LOWER: f64 = 0.38;
+/// In less height than this nobody can use a thing, so it doesn't share its column.
+const LOWEST: f64 = 160.0;
 
 impl Table {
     /// The width of the work when something stands beside it.
@@ -48,12 +48,6 @@ impl Table {
     /// Whether one more thing gets a column of its own, and the work stays as wide as it is.
     pub fn has_room(&self, things: usize) -> bool {
         things == 0 || self.lead() >= self.most && self.columns(things + 1, |_| 0.0).len() > things
-    }
-
-    /// How many of so many things aren't small sheets.
-    pub fn in_front(&self, things: usize) -> usize {
-        let columns = self.columns(things, |_| 0.0).len();
-        things.min(columns + 1)
     }
 
     /// Where each column begins and how wide it is, for so many things that like to be so
@@ -87,44 +81,63 @@ impl Table {
     }
 
     /// A slot for everything, in the same order, measured from the top left corner.
-    /// `sizes` are what the contents would like to be. Those in front fill what they get,
-    /// and two of them share the last column if there is one more than columns.
+    /// `sizes` are what the contents would like to be. Those in front fill what they get.
+    /// One more than columns shares the last column. More than that stand at its foot as
+    /// small sheets, and those it has no room for wait below everything.
     pub fn arrange(&self, sizes: &[Size]) -> Vec<Slot> {
         let below = self.gap.h;
         let columns = self.columns(sizes.len(), |at| sizes[at].w);
         let high = self.front - self.head;
-        let mut front: Vec<Rect> = columns
+        let mut slots: Vec<Slot> = columns
             .iter()
-            .map(|&(from, width)| Rect::new(from, self.head, width, high))
+            .map(|&(from, width)| Slot {
+                rect: Rect::new(from, self.head, width, high),
+                scale: 1.0,
+            })
             .collect();
-        if sizes.len() > front.len()
-            && let Some(last) = front.last_mut()
-        {
-            let upper = ((high - below) * UPPER).round();
-            let lower = Rect::new(last.x, last.y + upper + below, last.w, high - upper - below);
-            last.h = upper;
-            front.push(lower);
+        let rest = &sizes[slots.len()..];
+        let Some(Slot { rect: last, .. }) = slots.last_mut() else {
+            return slots;
+        };
+        let lower = ((high - below) * LOWER).round();
+        if rest.len() == 1 && lower >= LOWEST {
+            last.h = high - below - lower;
+            let rect = Rect::new(last.x, last.bottom() + below, last.w, lower);
+            slots.push(Slot { rect, scale: 1.0 });
+            return slots;
         }
-        let mut corner = (0.0, self.sheets());
-        let small = sizes.iter().skip(front.len()).map(|size| {
-            let (w, h) = (size.w.max(1.0), size.h.max(1.0));
-            let scale = (self.sheet / h).min(self.width * WIDEST / w);
-            if corner.0 > 0.0 && corner.0 + w * scale > self.width {
-                corner = (0.0, corner.1 + self.sheet + below);
+
+        let fit = |room: f64, width: f64| ((room + below) / (width + below)).floor().max(1.0);
+        let across = fit(last.w, self.sheet.w);
+        let wide = ((last.w + below) / across - below).floor();
+        let step = Size {
+            w: wide + below,
+            h: self.sheet.h + below,
+        };
+        let rows = (rest.len() as f64 / across).ceil();
+        let rows = rows.min(((high - LOWEST) / step.h).floor()).max(0.0);
+        last.h = high - rows * step.h;
+        let (at_foot, across) = ((last.x, last.bottom() + below), across as usize);
+        let first = rows as usize * across;
+        let small = rest.iter().enumerate().map(|(at, size)| {
+            let (from, at, across) = if at < first {
+                (at_foot, at, across)
+            } else {
+                let across = fit(self.width, wide) as usize;
+                ((0.0, self.sheets()), at - first, across)
+            };
+            let x = from.0 + (at % across) as f64 * step.w;
+            let y = from.1 + (at / across) as f64 * step.h;
+            Slot {
+                rect: Rect::new(x, y, wide, self.sheet.h),
+                scale: (wide / size.w.clamp(1.0, self.most)).min(1.0),
             }
-            let rect = Rect::new(corner.0, corner.1, w * scale, h * scale);
-            corner.0 = rect.right() + below;
-            Slot { rect, scale }
         });
-        let small: Vec<Slot> = small.collect();
-        front
-            .into_iter()
-            .map(|rect| Slot { rect, scale: 1.0 })
-            .chain(small)
-            .collect()
+        slots.extend(small);
+        slots
     }
 
-    /// Where the small sheets begin.
+    /// Where the small sheets begin that wait below everything.
     fn sheets(&self) -> f64 {
         let foot = if self.foot > 0.0 {
             self.foot + self.gap.h

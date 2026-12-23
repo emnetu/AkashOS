@@ -304,7 +304,7 @@ fn table(width: f64) -> Table {
         head: 112.0,
         front: 560.0,
         foot: 72.0,
-        sheet: 144.0,
+        sheet: Size { w: 190.0, h: 132.0 },
         gap: Size { w: 40.0, h: 24.0 },
     }
 }
@@ -333,6 +333,27 @@ fn width_goes_to_more_columns_and_not_to_longer_lines() {
     let code = Size { w: 700.0, h: 440.0 };
     let slots = table(3192.0).arrange(&[code, page]);
     assert_eq!(slots[1].rect.right(), 3192.0);
+}
+
+#[test]
+fn whatever_else_a_place_holds_the_work_keeps_its_height() {
+    let sizes = [Size { w: 516.0, h: 394.0 }; 4];
+    let read_as_it_is = |front: f64, things: usize| {
+        let table = Table {
+            front,
+            ..table(1336.0)
+        };
+        let slots = table.arrange(&sizes[..things]);
+        assert_eq!(slots[0].rect.bottom(), front);
+        assert!(slots[..2].iter().all(|slot| slot.rect.h >= 160.0));
+        assert!(things == 2 || slots[2].rect.bottom() == front);
+        assert!(things == 2 || slots[2].rect.x == slots[1].rect.x);
+        slots.iter().filter(|slot| slot.scale == 1.0).count()
+    };
+    let counts = [2, 3, 4];
+    assert_eq!(counts.map(|things| read_as_it_is(560.0, things)), [2, 3, 2]);
+    // Too low for two that are used one above the other.
+    assert_eq!(counts.map(|things| read_as_it_is(460.0, things)), [2, 2, 2]);
 }
 
 #[test]

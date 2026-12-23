@@ -102,7 +102,6 @@ impl Room {
     /// How the things in a place share it. The work gets whatever is left of what is seen
     /// at once, and never so little that nobody could work in it.
     pub fn table(&self, takes: Takes, things: usize) -> Table {
-        const SHEET: f64 = 132.0;
         const LEAST: f64 = 272.0;
         let below = |height: f64| if height > 0.0 { height + GAP } else { 0.0 };
         let Size { w: width, h: high } = self.size();
@@ -115,16 +114,14 @@ impl Room {
             head,
             front: takes.head.ceil(),
             foot,
-            sheet: SHEET,
+            sheet: Size { w: 190.0, h: 132.0 },
             gap: Size {
                 w: COLUMN_GAP,
                 h: GAP,
             },
         };
         if things > 0 {
-            let hidden = things > table.in_front(things);
-            let sheets = if hidden { SHEET } else { 0.0 };
-            table.front = (high - below(foot) - below(sheets)).max(head + LEAST);
+            table.front = (high - below(foot)).max(head + LEAST);
         }
         table
     }
