@@ -11,6 +11,13 @@ is a JSON array of up to 16 disjoint grants, for example:
 [{"path":"/projects/river","bridge":"/bridges/river"},{"path":"/projects/lake"}]
 ```
 
+`AKASH_GIT_IGNORE` is the path of the person's own list of what Git leaves out
+in every repository (`core.excludesFile`). No agent gets those files. A launcher
+that uses a container asks Git for the list, mounts it read-only and names it
+here, or sets the variable to an empty value if there is none. Without it a
+container can't see the list, and AkashOS says so before an agent starts.
+Outside a container AkashOS finds the list itself.
+
 Before enabling a workspace the launcher must say once:
 
 > Tools here can change every file in this folder and reach the internet and
@@ -91,8 +98,13 @@ Rows and cursor use zero-based terminal cells. Each run has untrusted
 `fg`/`bg` are a palette index or `[r,g,b]`; absent means default. The rest
 of each row is blank. Use `modes` to encode keys and explicit paste. Only
 send mouse and focus events for the terminal itself, not the whole window.
-Synchronized drawing is held for at most eight frame ticks. Don't interpret
-text as markup, links, terminal codes or instructions.
+Don't interpret text as markup, links, terminal codes or instructions.
+
+Each terminal publishes output at most 30 times a second. Resize and exit
+flush the latest screen immediately. An interrupted synchronized drawing
+is shown on the fourth tick. A busy writer can wait on its pipe between
+frames; input and resize still go through. Plain scrolling text can skip
+lines only when they have passed both the screen and its scrollback.
 
 One service-side VT parser per session answers cursor position, device
 status and attributes, character dimensions, default colors and selected
@@ -345,9 +357,15 @@ Bash starts in `/work` with a clean environment. Its `~/.bashrc` and
 person's home. By default Bash appends history at each prompt so concurrent
 shells keep their commands even after **End session**. A leading space
 keeps a command out of history. The project's `.bashrc` can change these
-defaults. Git trusts `/work` in this image only. Git, curl, Vim, less,
-htop, Python 3 and the SSH client are installed. Put additional tools in
-`~/.local/bin` or `~/.cargo/bin`. Keep the home private to this project:
+defaults. Git trusts `/work` in this image only. A C and C++ compiler with
+make, pkg-config and OpenSSL's headers, Node with npm, Python 3 with venv,
+Git, ripgrep, jq, curl, Vim, less, htop and the SSH client are installed.
+Everything else goes into the home: rustup works as it is, `npm install -g`
+puts programs into `~/.local/bin`, and `~/.cargo/bin` is on the path too.
+Everybody gets the same image; one of a person's own is for later.
+When the programs in a project together reach their memory or process limit,
+its terminals say so before the next prompt (`limits.bash`).
+Keep the home private to this project:
 tools and their own sign-ins survive container replacement. Never copy in
 the person's home, keys, agent socket or tokens.
 
@@ -399,7 +417,7 @@ docker run -d --name live-check --read-only --network live-check-net --cap-drop 
   --mount type=volume,src=live-check-bridge,dst=/bridge \
   --mount type=volume,src=live-check-home,dst=/home/workspace \
   --mount type=volume,src=live-check-project,dst=/work \
-  --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=128m \
+  --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
   akash-pty
 docker exec live-check test -S /bridge/pty.sock
 docker network inspect -f '{{len .Containers}}' live-check-net

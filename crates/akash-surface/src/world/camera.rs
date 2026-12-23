@@ -147,7 +147,7 @@ impl View {
     /// The view someone had chosen when the window changed, if they haven't chosen another
     /// since.
     pub fn chosen(&self) -> Option<Seen> {
-        self.hand.with_value(|hand| hand.chosen)
+        self.hand.with_value(|hand| hand.chosen.clone())
     }
 
     pub fn eye(&self) -> Rect {

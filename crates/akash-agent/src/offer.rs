@@ -457,7 +457,8 @@ impl Heard<'_> {
         if self.said.is_empty() || self.only(SMALL | I) {
             return vec![];
         }
-        let all: [Reading<Self>; 18] = [
+        let all: [Reading<Self>; 19] = [
+            Self::versions,
             Self::go,
             Self::afar,
             Self::undo,
@@ -580,6 +581,63 @@ impl Heard<'_> {
             all.extend(self.sizes(&[Sized::Text, Sized::Code], |now, _| now - LARGER));
         }
         Some(all)
+    }
+
+    /// "Go back to an earlier version of this project", "what did it look like this morning".
+    /// The page has all of them with their times, and says what going back would change.
+    fn versions(&self) -> Option<Vec<Offer>> {
+        let around = SMALL | I | IS | HOW | WHAT | GO | SHOW | CHANGE | LATEST | OPEN;
+        let around = around | PROJECT | PLACE | UNDO | BACK | WHEN | NUMBER | LOOK | RESTORE | KEEP;
+        if !self.only(around | VERSION | EARLIER | TIME) || self.forbids() {
+            return None;
+        }
+        let when = self.has(TIME | WHEN | EARLIER);
+        let version = self.has(VERSION);
+        // "Version 2" is one that only the person knows.
+        let mut pairs = self.said.windows(2);
+        if pairs.any(|w| w[0].roles.meets(VERSION) && w[1].number.is_some()) {
+            return None;
+        }
+        let mut said = self.said.iter().flat_map(|w| w.text.split(' '));
+        let back = self.has(UNDO | BACK | RESTORE) || said.any(|word| word == "back");
+        let looked = self.has(LOOK) && self.says("did") && self.has(TIME | WHEN);
+        // "Monday" alone could be about anything, but not in a project.
+        let inside = self
+            .here
+            .place()
+            .is_some_and(|place| place.project.is_some());
+        let here = inside || self.has(PLACE | PROJECT);
+        if version && self.has(KEEP) && !self.asks && !self.has(TIME | EARLIER) && !back {
+            return Some(self.each_project(|place, project| {
+                offer(
+                    format!("Keep a version of {} as it is now", called(place)),
+                    "You can go back to it.",
+                    Deed::KeepVersion { project },
+                )
+            }));
+        }
+        let shows = version && (back || self.has(EARLIER | SHOW | GO) || self.says("versions"));
+        let meant = !self.asks && (shows || back && when && here) || looked && here;
+        meant.then(|| {
+            self.each_project(|place, project| {
+                offer(
+                    format!("Show the earlier versions of {}", called(place)),
+                    "Then choose one to go back to. What is there now is kept.",
+                    Deed::ShowVersions { project, at: None },
+                )
+            })
+        })
+    }
+
+    /// One line for the project that is meant, or for each when it could be any.
+    fn each_project(&self, line: impl Fn(&Place, ProjectId) -> Offer) -> Vec<Offer> {
+        let mut places = self.places();
+        if places.is_empty() && !self.has(PLACE) {
+            places = self.here.places.iter().collect();
+        }
+        let open = places.into_iter();
+        open.filter_map(|place| Some(line(place, place.project.clone()?)))
+            .collect()
     }
 
     fn undo(&self) -> Option<Vec<Offer>> {

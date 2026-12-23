@@ -310,9 +310,17 @@
   grid-column: 1 / -1;
 }
 
-.w-full:has(.w-agents-receipt) {
-  height: auto;
-  max-height: var(--h);
+/* The frame measures both pages. A receipt needs only as much room as its files. */
+.w-thing[data-measured] .w-full:has(.w-agents-review) {
+  max-height: 632px;
+}
+
+.w-thing[data-measured] .w-full:has(.w-agents-review):not(:has(.w-agents-receipt)) {
+  height: 632px;
+}
+
+.w-full:has(.w-agents-review .w-agents-back) .w-close {
+  display: none;
 }
 
 .w .w-agents-part {

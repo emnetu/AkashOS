@@ -15,14 +15,16 @@ use super::{
 use crate::{
     live,
     world::{
-        areas,
+        areas, layout,
         state::{New, Place, Thing, World},
     },
 };
 
 /// What is kept here stands at a place of this world. The wall before it counted in its own
 /// way, so what was pinned there goes to a clear spot at the desk.
-const HERE: i32 = 0;
+const HERE: i32 = -1;
+/// It was kept before the places of this world grew with the window.
+const BEFORE: i32 = 0;
 
 /// Puts everything that was kept back where it stood.
 pub fn restore(world: World) {
@@ -38,7 +40,11 @@ pub fn restore(world: World) {
         let PlacementContent::View { view } = content else {
             continue;
         };
-        let corner = (z == HERE).then_some(Point { x, y });
+        let corner = match z {
+            HERE => Some(Point { x, y }),
+            BEFORE => Some(layout::from_before(Point { x, y })),
+            _ => None,
+        };
         let height = room::tall(&view);
         let new = New {
             id: format!("kept-{}", view.id),

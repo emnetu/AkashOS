@@ -79,6 +79,36 @@ async fn a_matching_memory_never_substitutes_for_the_computers_readings() {
 }
 
 #[tokio::test]
+async fn only_when_asked_is_the_default_and_cancels_even_pending_guesses() {
+    let app = service().await;
+    let explicit = async || {
+        let status = post(&app, CONSENT, json!({"enabled":true}))
+            .await
+            .json::<Value>();
+        assert_eq!(status["automatic"], false);
+    };
+    let ask = async |line| post(&app, "/api/ask", typed(line)).await;
+    explicit().await;
+    ask("Remember this: Keep the map dry.").await;
+    ask("I prefer red labels.").await;
+    enable(&app).await;
+    assert_eq!(
+        post(&app, LEAVE, json!({})).await.json::<Value>(),
+        json!([])
+    );
+    ask("I always draw bridges.").await;
+    explicit().await;
+    enable(&app).await;
+    assert_eq!(
+        post(&app, LEAVE, json!({})).await.json::<Value>(),
+        json!([])
+    );
+    let saved = post(&app, EXPORT, json!({})).await.json::<Vec<Value>>();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["fact"]["sentence"], "Keep the map dry.");
+}
+
+#[tokio::test]
 async fn leaving_checks_only_submissions_since_consent() {
     let app = service().await;
     let ask = async |line| post(&app, "/api/ask", typed(line)).await;
@@ -286,8 +316,10 @@ fn fact(text: &str) -> Value {
 }
 
 async fn enable(app: &Router) {
-    let answer = post(app, CONSENT, json!({"enabled":true})).await;
-    assert_eq!(answer.json::<Value>()["enabled"], true);
+    let answer = post(app, CONSENT, json!({"enabled":true, "automatic":true})).await;
+    let status = answer.json::<Value>();
+    assert_eq!(status["enabled"], true);
+    assert_eq!(status["automatic"], true);
 }
 
 #[tokio::test]

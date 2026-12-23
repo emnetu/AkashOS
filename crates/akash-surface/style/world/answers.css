@@ -25,6 +25,11 @@
   }
 }
 
+/* A picture that is open is what `Esc` closes first, and it says so there. */
+.w-thing:has(> .w-full > .w-body > .w-answer-body .pictures[data-open]) > .w-full > .w-bar {
+  visibility: hidden;
+}
+
 .w-answer-body {
   color: var(--ink);
   font: var(--weight-body) var(--size-body) / var(--leading-body) var(--plain);
@@ -46,13 +51,14 @@
 
 .w-answer-about {
   grid-column: 1 / -1;
-  /* The way back stands at the right end of this line. */
+  /* The way back stands at the right end of this line, even if nothing else does. */
+  min-height: 1lh;
   padding-right: 4em;
   color: var(--quiet);
   overflow-wrap: anywhere;
 
   & > * + *::before {
-    content: " \00b7 ";
+    content: "\00a0\b7\20";
   }
 
   & > strong {

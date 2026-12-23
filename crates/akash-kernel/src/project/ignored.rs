@@ -14,28 +14,32 @@ const RULES_BYTES: usize = 256 << 10;
 /// The rules that count in one folder.
 #[derive(Default)]
 pub(super) struct Rules {
-    /// The one the repository keeps for itself, then one for each of `folders`.
+    /// The person's for all repositories, the one this repository keeps for itself, then one for
+    /// each of `folders`.
     lists: gix_ignore::Search,
     /// From the top of the project down.
     folders: Vec<String>,
 }
 
 impl ProjectReader<'_> {
-    /// As `git check-ignore`, with the rules that lie in the project. Git doesn't tell upper from
-    /// lower case on Windows, so that is never done here.
+    /// As `git check-ignore`. Git doesn't tell upper from lower case on Windows, so that is never
+    /// done here.
     pub(super) fn is_left_out(&mut self, path: &str) -> io::Result<bool> {
         if self.rules.lists.patterns.is_empty() {
+            // Not seeing one of these doesn't make source code private.
+            let persons = self.project.git_excludes(RULES_BYTES);
             let own = self.project.git_file("info/exclude", RULES_BYTES);
-            let lists = &mut self.rules.lists;
-            let own = own.unwrap_or_default();
-            lists.add_patterns_buffer(&own, "info/exclude", None, Default::default())?;
+            for rules in [persons, own] {
+                let (rules, lists) = (rules.unwrap_or_default(), &mut self.rules.lists);
+                lists.add_patterns_buffer(&rules, "exclude", None, Default::default())?;
+            }
         }
         let slashes = path.match_indices('/').map(|(at, _)| at);
         let mut folder = "";
         for (depth, end) in slashes.chain([path.len()]).enumerate() {
             if self.rules.folders.get(depth).map(String::as_str) != Some(folder) {
                 self.rules.folders.truncate(depth);
-                self.rules.lists.patterns.truncate(depth + 1);
+                self.rules.lists.patterns.truncate(depth + 2);
                 let name = join(folder, ".gitignore");
                 let rules = match self.read_private(&name, RULES_BYTES) {
                     Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),

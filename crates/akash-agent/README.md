@@ -151,6 +151,17 @@ adapters check `GET /v1/models/{model}` there, then use `POST /v1/messages`
 for Claude or `POST /v1/responses` for GPT. This does not redirect ChatGPT
 sign-in or plan requests. Use only disposable data and simulated keys.
 
+For project runs in the same `test-hooks` build, set `AKASH_TEST_PROJECT_AGENT=1`
+and choose Copilot. The **Local test stand-in (no model)** uses the run's own
+tools, without an account. Normal builds ignore this setting.
+
+- `fix the typo in the readme`: put `Teh river is quiet.` on a line of `README.md`
+  once and allow changes to that file. The stand-in corrects it in its copy,
+  asks whether to quote the original line and hands over the change for review.
+- `keep talking until stopped`: streams words until stopped, without using files.
+- With changes set to nothing, ask what hours are always on the timetable in
+  AkashOS. The answer points to the `WORKDAY` line in `timetable.rs`.
+
 One live Copilot request through the signed-in CLI returned a valid plan for
 fictional unread mail, bound to the actual supplied item (4.04 s including
 startup and account discovery, retries not measured). A separate single turn
