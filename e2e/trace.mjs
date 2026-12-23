@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cadence } from "./stats.mjs";
+import { cadence, frameMs } from "./stats.mjs";
 
 export async function trace(cdp, run) {
   const data = [];
@@ -64,31 +64,43 @@ export function analyze(data) {
     return displayed.end;
   }
 
+  const launcher = painted("launcher");
+  const glance = painted("glance");
   const submit = mark("submit");
   const moving = painted("dispersing");
   const forming = painted("forming");
   const settled = painted("settled");
   const generated = painted("view");
-  assert(submit <= moving && moving < forming && forming < settled, "Missing visible swarm phase");
-  const end = Math.max(settled, generated);
+  const end = Math.max(settled, generated, painted("complete"));
+  const phasesPresented = submit <= moving && moving < forming && forming < settled;
+  const inputsSeparated = launcher <= mark("query") && glance <= submit;
   const timingsMs = {
-    launcher: (painted("launcher") - start.ts) / 1000,
-    concise: (painted("glance") - mark("query")) / 1000,
+    launcher: (launcher - start.ts) / 1000,
+    concise: (glance - mark("query")) / 1000,
     swarm: (moving - submit) / 1000,
     generated: (generated - submit) / 1000,
     settled: (settled - submit) / 1000,
+    finished: (end - submit) / 1000,
   };
+  const marksFromSubmitMs = Object.fromEntries([...marks].map(
+    ([name, ts]) => [name.slice(3), (ts - submit) / 1000]));
   assert(Object.values(timingsMs).every(ms => ms >= 0), "Invalid presentation timeline");
   const stamps = [...new Set(draws.map(f => f.end))].sort((a, b) => a - b);
   function pacing(from) {
     const frames = stamps.filter(ts => ts >= from && ts <= end).map(ts => ts / 1000);
+    const firstGapMs = frames[0] - from / 1000;
+    const previous = stamps.findLast(ts => ts < from);
+    if (previous !== undefined) frames.unshift(previous / 1000);
     const dropped = events.filter(e => e.name === "DroppedFrame" &&
       e.ts >= from && e.ts <= end && e.args.layerTreeId === layer).length;
-    return { ...cadence(frames), dropped };
+    const pace = cadence(frames);
+    return { ...pace, dropped, firstGapMs, worstStartFromSubmitMs: frames[pace.worstAfterFrame] - submit / 1000 };
   }
   const transitions = pacing(start.ts);
   const swarm = pacing(submit);
-  const pass = timingsMs.launcher < 100 && timingsMs.concise < 300 && timingsMs.swarm < 100 &&
-    [transitions, swarm].every(p => !p.missedSlots && !p.dropped && Math.round(p.fps) >= 60);
-  return { timingsMs, transitions, swarm, pass };
+  const pass = phasesPresented && inputsSeparated &&
+    timingsMs.launcher < 100 && timingsMs.concise < 300 && timingsMs.swarm < 100 &&
+    [transitions, swarm].every(p => !p.missedSlots && !p.dropped &&
+      p.firstGapMs < 1.5 * frameMs && Math.round(p.fps) >= 60);
+  return { timingsMs, marksFromSubmitMs, phasesPresented, inputsSeparated, transitions, swarm, pass };
 }

@@ -26,3 +26,16 @@ export function cadence(stamps) {
     maxDriftMs: Math.max(...drift),
   };
 }
+
+export function pacingSummary(periods) {
+  const sum = key => periods.reduce((n, p) => n + p[key], 0);
+  const worstFrameMs = Math.max(...periods.map(p => p.gapsMs.max));
+  return {
+    // A trial with N frames contributes N-1 intervals, never a gap to the next trial.
+    fps: 1000 * (sum("frames") - periods.length) / sum("spanMs"),
+    missedSlots: sum("missedSlots"),
+    dropped: sum("dropped"),
+    worstFrameMs,
+    worstTrial: periods.findIndex(p => p.gapsMs.max === worstFrameMs) + 1,
+  };
+}

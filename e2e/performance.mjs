@@ -1,8 +1,12 @@
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { withPage } from "./browser.mjs";
 import { glance } from "./contract.mjs";
-import { deckQuery, mailQuery, scripted } from "./requests.mjs";
+import { demoQuery, headcountQuery, replies, scripted } from "./requests.mjs";
+import { judge } from "./score.mjs";
 import { skipOnboarding } from "./service.mjs";
-import { summary } from "./stats.mjs";
+import { pacingSummary, summary } from "./stats.mjs";
 import { generated, launch, swarmTimes, watchSwarm, workspace } from "./surface.mjs";
 import { analyze, trace } from "./trace.mjs";
 
@@ -22,7 +26,7 @@ export async function lookups({ boot }) {
 
 // Mark input at its browser event timestamp, not after Playwright returns.
 // Mark visible content inside a render cycle; trace.mjs follows it to display.
-function observe(query) {
+function observe({ query, ids }) {
   const visible = el => {
     if (!el?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const r = el.getBoundingClientRect();
@@ -32,6 +36,7 @@ function observe(query) {
   const find = id => document.querySelector(`[data-testid="${id}"]`);
   function time(event, start, end, ready) {
     performance.mark(`qa-${start}`, { startTime: event.timeStamp });
+    performance.mark(`qa-${start}-received`);
     function sample() {
       if (ready()) performance.mark(`qa-${end}`);
       else requestAnimationFrame(sample);
@@ -45,7 +50,21 @@ function observe(query) {
     if (event.key === "Enter" && event.target === find("launcher-input")) {
       time(event, "submit", "view", () => {
         const view = find("view");
-        return view?.dataset.viewId && visible(view) && visible(view.querySelector('[data-testid="card"]'));
+        if (!view?.dataset.viewId || !visible(view)) return false;
+        // The article has a box well before the email ink begins to appear.
+        const items = () => [...view.querySelectorAll('[data-testid="card"] [data-testid="item"]')];
+        const shown = item => visible(item) && item.textContent.trim();
+        if (!items().some(shown)) return false;
+        function complete() {
+          const current = items();
+          const allShown = ids.every(id => current.some(item => item.dataset.itemId === id && shown(item)));
+          if (allShown && !view.getAnimations({ subtree: true }).some(
+            animation => animation.playState === "running" && animation.effect.getTiming().iterations !== Infinity
+          )) performance.mark("qa-complete");
+          else requestAnimationFrame(complete);
+        }
+        complete();
+        return true;
       });
     }
   }, true);
@@ -58,42 +77,69 @@ function observe(query) {
   }, true);
 }
 
-export async function trial(page, cdp, query) {
+export async function trial(page, cdp, query, path) {
   await workspace(page);
   await page.evaluate(() => document.fonts.ready);
-  await page.evaluate(observe, query);
-  const wait = name => page.waitForFunction(name =>
-    performance.getEntriesByName(`qa-${name}`).length === 1, name);
+  const ids = query === demoQuery ? replies : ["email-venue-headcount"];
+  await page.evaluate(observe, { query, ids });
+  const wait = (name, hold = 0) => page.waitForFunction(({ name, hold }) => {
+    const [mark] = performance.getEntriesByName(`qa-${name}`);
+    return mark && performance.now() - mark.startTime >= hold;
+  }, { name, hold });
+  let answer;
+  const start = Date.now();
   const data = await trace(cdp, async () => {
+    // Trace a few real canvas frames before keydown so the interval crossing
+    // the key is measured, not mistaken for missing presentation feedback.
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    });
     await launch(page);
-    await wait("launcher");
+    // Leave the marked result on screen long enough to present before the next input.
+    await wait("launcher", 100);
     await page.keyboard.insertText(query);
-    await wait("glance");
+    await wait("glance", 100);
     await watchSwarm(page, "qa");
-    await generated(page);
-    await wait("view");
+    answer = await generated(page);
+    await wait("complete");
     await swarmTimes(page, "qa");
     // Presentation feedback trails the JS callbacks by several vsyncs.
     await page.waitForTimeout(200);
   });
-  return analyze(data);
+  const end = Date.now();
+  await writeFile(path, JSON.stringify(data));
+  const renderer = await page.getByTestId("swarm").getAttribute("data-renderer");
+  assert.equal(renderer, "webgl2", "The actual swarm did not use the WebGL renderer");
+  assert.equal(answer.ask.request, query);
+  assert.equal(judge({ email: ids }, answer), null);
+  const network = await page.evaluate(() => {
+    const end = (path, mark) => performance.getEntriesByName(location.origin + path, "resource").at(-1).responseEnd -
+      performance.getEntriesByName(`qa-${mark}`)[0].startTime;
+    return { glance: end("/api/glance", "query"), ask: end("/api/ask", "submit") };
+  });
+  return { start, end, renderer, variant: answer.view.cards[0].variant, networkEndMs: network,
+    serviceMs: answer.timing.total_ms, ...analyze(data) };
 }
 
-export async function measure(browser, state) {
+export async function measure(browser, state, dir) {
   const lookup = await lookups(state);
   const runs = [];
   for (const rate of [1, 4]) {
     const trials = [];
     for (let i = 0; i < 10; i++) {
-      const query = i % 2 === 0 ? mailQuery : deckQuery;
-      trials.push(await withPage(browser, (page, cdp) => trial(page, cdp, query), rate));
+      const query = i % 2 === 0 ? demoQuery : headcountQuery;
+      const path = join(dir, `trace-${rate}x-${i + 1}.json`);
+      trials.push(await withPage(browser, (page, cdp) => trial(page, cdp, query, path), rate));
     }
     const timingsMs = {};
     for (const key of Object.keys(trials[0].timingsMs)) {
       timingsMs[key] = summary(trials.map(t => t.timingsMs[key]));
     }
-    const worstFrameMs = Math.max(...trials.map(t => t.transitions.gapsMs.max));
-    runs.push({ cpuSlowdown: rate, timingsMs, worstFrameMs, pass: trials.every(t => t.pass), trials });
+    const transitions = pacingSummary(trials.map(t => t.transitions));
+    const swarm = pacingSummary(trials.map(t => t.swarm));
+    const cleanTrials = trials.filter(t => t.pass).length;
+    runs.push({ cpuSlowdown: rate, timingsMs, transitions, swarm, worstFrameMs: transitions.worstFrameMs,
+      cleanTrials, pass: cleanTrials === trials.length, trials });
   }
   return { lookup, runs, pass: runs.every(r => r.pass) };
 }
