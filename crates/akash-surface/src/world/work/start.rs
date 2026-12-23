@@ -55,7 +55,9 @@ impl Start {
     fn read(&self, project_id: ProjectId) {
         let stop = AbortController::new().ok();
         let signal = stop.as_ref().map(AbortController::signal);
-        let last = self.stop.try_update_value(|last| std::mem::replace(last, stop));
+        let last = self
+            .stop
+            .try_update_value(|last| std::mem::replace(last, stop));
         if let Some(last) = last.flatten() {
             last.abort();
         }
