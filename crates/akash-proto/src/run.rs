@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ProjectId, ProviderId, QuestionId, RunId};
+use crate::{DiffHunk, ProjectId, ProviderId, QuestionId, RunId};
 
 /// An agent's own words. Untrusted: show them as a quotation ("The agent says"),
 /// never as a label, a button or a fact.
@@ -139,6 +139,8 @@ pub enum RunStepKind {
     Finished,
     Stopped,
     Failed,
+    /// The person let it go on, or sent it back.
+    Resumed,
     Applied,
     Undone,
 }
@@ -258,8 +260,19 @@ pub enum RunReply {
     Agent,
 }
 
-/// `POST /api/run/stop` and `/api/run/resume` answer with the [`Run`], `/api/run/get` with
-/// [`RunDetail`], `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
+/// `POST /api/run/resume`: answers with the [`Run`]. Lets a stopped or failed run go on, and
+/// sends back a finished one. The agent keeps its copy with its changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunResume {
+    pub run_id: RunId,
+    /// What the agent hears first, in the person's words. A finished run needs them.
+    #[serde(default)]
+    pub words: Option<String>,
+}
+
+/// `POST /api/run/stop` answers with the [`Run`], `/api/run/get` with [`RunDetail`],
+/// `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
 /// `/api/run/remove` deletes a run and its copy. It never touches the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -334,6 +347,9 @@ pub struct RunReview {
 pub struct ReviewFile {
     pub path: String,
     pub kind: RunChangeKind,
+    /// Lines, from the start to the agent's version.
+    pub added: u32,
+    pub removed: u32,
     pub standing: FileStanding,
     pub runs_later: Option<RunsLater>,
 }
@@ -383,16 +399,20 @@ pub struct RunPath {
 }
 
 /// The three versions that decide. Project text: untrusted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunFile {
     pub path: String,
     /// What the agent started from.
     pub start: Version,
     pub agent: Version,
     pub now: Version,
+    /// From the start to the agent's version. `None` when it can't be compared as text.
+    pub by_agent: Option<Vec<DiffHunk>>,
+    /// From the start to the version in the project now. Empty when nobody changed it.
+    pub meanwhile: Option<Vec<DiffHunk>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Version {
     Missing,
