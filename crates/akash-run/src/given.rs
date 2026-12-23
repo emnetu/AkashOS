@@ -20,9 +20,8 @@ pub(crate) fn named(about: Option<&RunAbout>, may: &MayChange) -> Vec<String> {
         MayChange::Everything | MayChange::Except { .. } | MayChange::Nothing => &[],
     };
     let paths = about.map(|about| &about.path).into_iter().chain(only);
-    let plain = paths.map(|path| path.strip_prefix("./").unwrap_or(path));
-    plain
-        .map(|path| path.trim_end_matches('/').into())
+    paths
+        .map(|path| path.strip_prefix("./").unwrap_or(path).into())
         .collect()
 }
 

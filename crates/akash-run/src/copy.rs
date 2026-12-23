@@ -395,9 +395,10 @@ impl<'a> Copy<'a> {
 
     /// What the project's ignore rules leave out isn't in the copy.
     fn unless_ignored(&self, path: &str, directory: bool) -> Tried<()> {
+        let slash = if directory { "/" } else { "" };
         match is_left_out(self.project, &self.named, path, directory) {
             Ok(false) => Ok(()),
-            Ok(true) => Err(No::ignored(path).into()),
+            Ok(true) => Err(No::ignored(&format!("{path}{slash}")).into()),
             Err(Unknown) => Err(No::unknown(path).into()),
         }
     }

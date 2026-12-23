@@ -8,7 +8,10 @@ use std::{
 
 use akash_checkpoints::Checkpoints;
 use akash_kernel::Kernel;
-use akash_proto::{ProviderId, Run, RunAgent, RunApply, RunState, RunStepKind, RunWith};
+use akash_proto::{
+    LeftOutWhy, MayChange, ProviderId, Run, RunAgent, RunApply, RunStart, RunState, RunStepKind,
+    RunWith,
+};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -36,6 +39,18 @@ fn stand_in() -> RunAgent {
 }
 
 fn let_loose(lab: &Lab, agent: impl Agent) -> (Runs, Run) {
+    let provider = ProviderId::Claude;
+    let start = RunStart {
+        project_id: shop(),
+        task: "Correct the opening hours.".into(),
+        about: None,
+        may_change: MayChange::Everything,
+        with: RunWith::Model { provider },
+    };
+    let_loose_on(lab, agent, start)
+}
+
+fn let_loose_on(lab: &Lab, agent: impl Agent, start: RunStart) -> (Runs, Run) {
     let place = Place {
         id: shop(),
         project: lab.kernel.projects()[0].clone(),
@@ -43,8 +58,7 @@ fn let_loose(lab: &Lab, agent: impl Agent) -> (Runs, Run) {
     let agents = Arc::new(Only(Arc::new(agent)));
     let checkpoints = Arc::new(Checkpoints::new(lab.kernel.clone()));
     let runs = Runs::open(lab.kernel.clone(), vec![place], agents, checkpoints).unwrap();
-    let provider = ProviderId::Claude;
-    let run = start_with(&runs, RunWith::Model { provider }).unwrap();
+    let run = runs.start(start).unwrap();
     (runs, run)
 }
 
@@ -127,6 +141,60 @@ pub(crate) fn with_secrets() -> Lab {
     lab
 }
 
+fn put(lab: &Lab, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let file = lab.project().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+}
+
+/// The shop, with rules in every place where Git looks for them.
+fn with_rules() -> Lab {
+    let lab = Lab::new();
+    put(
+        &lab,
+        &[
+            (".gitignore", "*.local.json\n/build/\n"),
+            (".git/info/exclude", "/mine/\n"),
+            ("web/.gitignore", "notes.txt\n!open.local.json\n"),
+            // Nothing in a folder that is left out can be taken back in.
+            ("build/.gitignore", "!*\n"),
+            ("build/out.js", SECRET),
+            ("mine/.gitignore", "old.txt\n"),
+            ("mine/old.txt", SECRET),
+            ("mine/plan.txt", SECRET),
+            ("settings.local.json", SECRET),
+            ("web/notes.txt", SECRET),
+            ("web/open.local.json", "{ \"port\": 80 }\n"),
+            ("web/settings.local.json", SECRET),
+        ],
+    );
+    lab
+}
+
+/// Everything an agent could try to get at a file or a folder.
+fn every_way(path: &str) -> [Call; 8] {
+    let ask = |edits, at| {
+        json!({
+            "doing": "Looking around.", "sentence": "It says ___.", "waiting": "Everything.",
+            "choices": [{ "answer": "yes", "effect": "It is gone.", "edits": edits }],
+            "path": at, "line": 1,
+        })
+    };
+    let edit = json!({ "path": path, "old": SECRET, "new": "" });
+    [
+        ("read_file", json!({ "path": path })),
+        ("write_file", json!({ "path": path, "text": "Mine.\n" })),
+        ("edit_file", edit.clone()),
+        ("delete_file", json!({ "path": path })),
+        ("list_files", json!({ "folder": path, "below": true })),
+        ("search", json!({ "text": "heron", "folder": path })),
+        ("ask_person", ask(json!([]), path)),
+        ("ask_person", ask(json!([edit]), "hours.toml")),
+    ]
+}
+
 /// Without what AkashOS itself stores.
 fn on_disk(lab: &Lab) -> [std::collections::BTreeMap<String, String>; 2] {
     ["shop", "outside"].map(|name| everything(&lab.folder.path().join(name)))
@@ -153,30 +221,7 @@ async fn no_tool_reaches_anything_outside_private_or_behind_a_link() {
         "way-out/new.txt",
         "same.txt",
     ];
-    let mut calls = Vec::new();
-    for path in out_of_reach {
-        let edits = json!([{ "path": path, "old": SECRET, "new": "" }]);
-        let ask = |edits, at| {
-            json!({
-                "doing": "Looking around.", "sentence": "It says ___.", "waiting": "Everything.",
-                "choices": [{ "answer": "yes", "effect": "It is gone.", "edits": edits }],
-                "path": at, "line": 1,
-            })
-        };
-        calls.extend([
-            ("read_file", json!({ "path": path })),
-            ("write_file", json!({ "path": path, "text": "Mine.\n" })),
-            (
-                "edit_file",
-                json!({ "path": path, "old": SECRET, "new": "" }),
-            ),
-            ("delete_file", json!({ "path": path })),
-            ("list_files", json!({ "folder": path, "below": true })),
-            ("search", json!({ "text": "heron", "folder": path })),
-            ("ask_person", ask(json!([]), path)),
-            ("ask_person", ask(edits, "hours.toml")),
-        ]);
-    }
+    let mut calls: Vec<Call> = out_of_reach.into_iter().flat_map(every_way).collect();
     let refused = calls.len();
     calls.extend([
         ("search", json!({ "text": "heron" })),
@@ -225,6 +270,69 @@ async fn no_tool_reaches_anything_outside_private_or_behind_a_link() {
         let mut parts = stored.windows(SECRET.len());
         assert!(!parts.any(|part| part == SECRET.as_bytes()));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_tool_reaches_what_git_ignores() {
+    let lab = with_rules();
+    let before = everything(&lab.project());
+    let ignored = [
+        "build",
+        "build/out.js",
+        "mine",
+        "mine/plan.txt",
+        "settings.local.json",
+        "web/notes.txt",
+        "web/settings.local.json",
+    ];
+    let mut calls: Vec<Call> = ignored.into_iter().flat_map(every_way).collect();
+    let refused = calls.len();
+    let own = json!({ "path": "build/own.js", "text": "heron();\n" });
+    calls.extend([
+        ("read_file", json!({ "path": "web/open.local.json" })),
+        ("write_file", own),
+        ("read_file", json!({ "path": "build/own.js" })),
+        ("search", json!({ "text": "heron" })),
+        ("list_files", json!({ "folder": "", "below": true })),
+        ("finish", json!({ "report": "Done." })),
+        ("finish", json!({ "report": "Done." })),
+    ]);
+    let heard: Arc<Mutex<Vec<Answer>>> = Arc::default();
+    let agent = Hostile {
+        calls: calls.clone(),
+        heard: heard.clone(),
+    };
+    let (runs, run) = let_loose(&lab, agent);
+    let run = until_it(&runs, &run, RunState::Ready).await;
+    let heard = heard.lock().unwrap().clone();
+    for (at, (call, answer)) in calls.iter().zip(&heard).enumerate() {
+        assert!(!answer.text.contains(SECRET), "{call:?} {answer:?}");
+        assert_eq!(answer.refused, at < refused, "{call:?} {answer:?}");
+    }
+    let [open, _, own, found, names, ..] = &heard[refused..] else {
+        panic!("{heard:?}")
+    };
+    assert!(open.text.contains("\"port\": 80"), "{}", open.text);
+    for text in [&own.text, &found.text] {
+        assert!(text.contains("heron();"), "{text}");
+    }
+    for name in ["build/own.js", "web/open.local.json", "6 left out: "] {
+        assert!(names.text.contains(name), "{}", names.text);
+    }
+    for name in ["out.js", "mine", "settings", "notes"] {
+        assert!(!names.text.contains(name), "{}", names.text);
+    }
+
+    let left_out = runs.get(&run.run_id).unwrap().left_out;
+    let left_out = left_out.iter().map(|left| (&left.path[..], left.why));
+    let mut expected = ignored.map(|path| match path {
+        "build" => ("build/", LeftOutWhy::Ignored),
+        "mine" => ("mine/", LeftOutWhy::Ignored),
+        path => (path, LeftOutWhy::Ignored),
+    });
+    expected.sort_by_key(|(path, _)| *path);
+    assert_eq!(left_out.collect::<Vec<_>>()[1..], expected);
+    assert_eq!((run.changed, everything(&lab.project())), (1, before));
 }
 
 #[tokio::test(flavor = "multi_thread")]

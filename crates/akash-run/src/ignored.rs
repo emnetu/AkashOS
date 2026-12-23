@@ -3,7 +3,7 @@
 //! No agent gets any of it, because people keep their own settings and passwords in files that
 //! are never committed. Only the person can hand one over, by naming it.
 
-use std::{io::ErrorKind, path::Path};
+use std::{collections::BTreeSet, io::ErrorKind, path::Path};
 
 use akash_kernel::{Entry, Project, ProjectReader};
 use gix_glob::pattern::Case;
@@ -106,7 +106,7 @@ impl<'a> Ignored<'a> {
     /// Whether a rule leaves this out, or the folder `around` it is left out: no rule can take
     /// anything in there back in.
     pub fn leaves_out(&self, around: bool, path: &str, directory: bool) -> bool {
-        if self.named.iter().any(|named| named == path) {
+        if is_among(self.named, path) {
             return false;
         }
         let rules = &self.rules;
@@ -122,7 +122,7 @@ pub(crate) fn is_left_out(
     path: &str,
     directory: bool,
 ) -> Result<bool, Unknown> {
-    if named.iter().any(|named| named == path) {
+    if is_among(named, path) {
         return Ok(false);
     }
     let mut ignored = Ignored::new(project, named)?;
@@ -131,15 +131,25 @@ pub(crate) fn is_left_out(
     Ok(ignored.leaves_out(around, path, directory))
 }
 
-/// Those that an agent only gets because the person named them.
+fn is_among(named: &[String], path: &str) -> bool {
+    let mut named = named.iter().map(|named| named.trim_end_matches('/'));
+    named.any(|named| named == path)
+}
+
+/// Those that an agent only gets because the person named them. A folder ends with a slash.
 pub(crate) fn given_anyway(project: &dyn Project, named: &[String]) -> Vec<String> {
-    let covered = |path: &&String| match look(project, path) {
-        Ok((Found::Nothing, _)) | Err(_) => false,
-        Ok((found, _)) => {
-            is_left_out(project, &[], path, found == Found::Folder).unwrap_or_default()
-        }
+    let given = |path: &String| {
+        let path = path.trim_end_matches('/');
+        let (directory, slash) = match look(project, path) {
+            Ok((Found::Folder, _)) => (true, "/"),
+            Ok((Found::File, _)) => (false, ""),
+            Ok((Found::Nothing, _)) | Err(_) => return None,
+        };
+        let left_out = is_left_out(project, &[], path, directory).unwrap_or_default();
+        left_out.then(|| format!("{path}{slash}"))
     };
-    named.iter().filter(covered).cloned().collect()
+    let given: BTreeSet<String> = named.iter().filter_map(given).collect();
+    given.into_iter().collect()
 }
 
 /// Git pays no attention to upper and lower case where the filesystem doesn't either.
