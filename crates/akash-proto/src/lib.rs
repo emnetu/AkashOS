@@ -13,6 +13,8 @@ mod item;
 mod live;
 mod machine;
 mod place;
+mod screen;
+mod stream;
 mod view;
 mod web;
 
@@ -22,5 +24,7 @@ pub use item::*;
 pub use live::*;
 pub use machine::*;
 pub use place::*;
+pub use screen::*;
+pub use stream::*;
 pub use view::*;
 pub use web::*;

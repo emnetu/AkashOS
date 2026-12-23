@@ -29,6 +29,7 @@ use crate::{
 pub const CALLBACK: &str = "/auth/callback";
 pub const HEALTH: &str = "/api/health";
 pub const ENTER: &str = "/api/enter";
+pub const STREAM: &str = "/api/stream";
 
 const FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
@@ -85,7 +86,9 @@ pub async fn guard(
             .is_some_and(|proof| window.admits(proof))
     {
         reopen().into_response()
-    } else if path.starts_with("/api/live/") && !direct_post(&method, request.headers()) {
+    } else if (path.starts_with("/api/live/") || path == STREAM)
+        && !direct_post(&method, request.headers())
+    {
         forbidden()
     } else {
         request.headers_mut().remove(WINDOW_HEADER);

@@ -21,7 +21,8 @@ pub struct Entry {
 #[async_trait::async_trait]
 pub trait Terminal: Send + Sync + 'static {
     async fn read(&self, buffer: &mut [u8]) -> io::Result<usize>;
-    async fn write(&self, bytes: &[u8]) -> io::Result<()>;
+    /// One write, returning the number of input bytes accepted by the PTY.
+    async fn write(&self, bytes: &[u8]) -> io::Result<usize>;
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
 }
 
