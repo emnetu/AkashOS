@@ -73,7 +73,7 @@ fn plant(entry: Value) -> Item {
         let daily = daily.as_array().unwrap();
         let points: Vec<Value> = (1 - daily.len() as i64..)
             .zip(daily)
-            .map(|(day, value)| json!({ "at_ms": at(day, "12:00"), "value": value }))
+            .map(|(day, value)| json!({ "at_ms": at(day, "00:00"), "value": value }))
             .collect();
         body.insert("points".into(), points.into());
         body.insert("step_ms".into(), DAY.into());
@@ -496,16 +496,16 @@ fn links_resolve_and_could_have_happened() {
         neighbours.entry(id).or_default().insert(to);
         neighbours.entry(to).or_default().insert(id);
 
-        let kinds = (from.kind(), target.kind());
+        let kind = target.kind();
         match link.relation {
-            Relation::Attachment => assert_eq!(kinds.1, ItemKind::File, "{id} attaches {to}"),
+            Relation::Attachment => assert_eq!(kind, ItemKind::File, "{id} attaches {to}"),
             Relation::PartOf => assert!(
-                matches!(kinds.1, ItemKind::Event | ItemKind::File),
+                matches!(kind, ItemKind::Event | ItemKind::File),
                 "{id} is part of {to}"
             ),
             Relation::About | Relation::Mentions | Relation::FollowsUp => {}
         }
-        // An email cannot mention, attach or answer something that did not exist yet.
+        // Nothing can mention, attach or follow up something that did not exist yet.
         if matches!(
             link.relation,
             Relation::Attachment | Relation::Mentions | Relation::FollowsUp
@@ -712,7 +712,7 @@ fn guests_money_and_times_add_up() {
     world.assert_says("file-launch-budget", "$2,000 reserve");
     world.assert_says(
         "note-pricing",
-        "To make one: 97\nTo post one: 22\nCard fees: 7\nLeft over: 114",
+        "- To make one: 97\n- To post one: 22\n- Card fees: 7\n- Left over: 114",
     );
     assert_eq!(97 + 22 + 7 + 114, 240);
     for id in ["email-ines-invoice", "todo-invoice-ines"] {
@@ -780,6 +780,12 @@ fn the_writing_stays_true_and_short_enough_to_show() {
         }
         for slip in ["http", "www.", "@", ".com", "  ", " \n", "\n ", "\n\n\n"] {
             assert!(!lower.contains(slip), "{} has {slip:?}", item.id);
+        }
+        // `Note::text` promises paragraphs and "- " lists. Other line breaks may be lost.
+        if let ItemBody::Note(note) = &item.body {
+            for block in note.text.split("\n\n").filter(|block| block.contains('\n')) {
+                assert!(block.lines().all(|l| l.starts_with("- ")), "{block}");
+            }
         }
         let line = match &item.body {
             ItemBody::Email(email) => &email.gist,

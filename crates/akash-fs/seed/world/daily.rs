@@ -14,6 +14,7 @@ const VISITS: [f64; 13] = [
     2790.0, 1412.0, 1130.0, 1004.0, 1018.0, 1007.0, 1036.0, 1058.0, 1172.0, 1143.0, 1106.0, 1287.0,
     1438.0,
 ];
+/// The last ten nights.
 const SLEEP: [f64; 10] = [7.2, 7.0, 7.1, 6.4, 6.2, 6.6, 6.3, 6.0, 6.1, 5.6];
 
 /// Ordinary unevenness from a fixed seed. The seeds for orders and visits were picked so

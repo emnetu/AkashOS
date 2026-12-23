@@ -259,7 +259,7 @@
       "kind": "email",
       "from": { "name": "Dad", "address": "dad@family.example", "role": "Family" },
       "gist": "Dad's leeks are fine, and his lamp noticed a cloud.",
-      "text": "Photos of the garden attached. The leeks are standing up well. The robin sat on the fork handle the whole time I was digging and I think he believes he did it.\n\nYour lamp is on the hall table. It went dim at lunchtime and I thought it had broken, then I looked out and it had clouded over. I gave it a five again.\n\nDad",
+      "text": "Photos of the garden attached. The leeks are standing up well. The robin sat on the wheelbarrow the whole time I was digging and I think he believes he did it.\n\nYour lamp is on the hall table. It went dim at lunchtime and I thought it had broken, then I looked out and it had clouded over. I gave it a five again.\n\nDad",
       "sent": { "day": -4, "time": "10:32" },
       "unread": false,
       "needs_reply": false,
