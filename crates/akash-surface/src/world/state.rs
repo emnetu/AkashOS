@@ -923,6 +923,10 @@ impl World {
                     untrack(|| self.has_heading(place)).then(|| self.heading(place))
                 });
             let from = self.vantage(thing.place);
+            // Whoever sees all of it already is reading, and nothing may move under their eyes.
+            if !first && from.eye(self.view.screen()).holds(&rect) {
+                return;
+            }
             let least = if thing.body.with_value(Body::keeps_size) {
                 from.zoom
             } else {

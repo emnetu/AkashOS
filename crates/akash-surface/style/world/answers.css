@@ -177,6 +177,11 @@
 
 .w-answer-quotes {
   margin: 0;
+
+  &:not(:first-child) {
+    margin-top: var(--space-2-half);
+  }
+
   padding: 0;
   list-style: none;
 
@@ -271,7 +276,7 @@
 
 .w-answer-body:has(> :is(.w-answer-doing, [data-reading])) {
   /* The room of an answer with a few rows. */
-  min-height: 480px;
+  min-height: 600px;
 }
 
 /* What is read stands where the sentence will stand, and stays quiet until it's there. */

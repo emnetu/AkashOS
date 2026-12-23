@@ -177,10 +177,12 @@ impl Crew {
     }
 
     fn agents(self) {
-        let only = self.runs.with_untracked(|runs| match runs.as_slice() {
-            [run] => Some(run.run_id.clone()),
-            _ => None,
-        });
+        let only = self
+            .runs
+            .with_untracked(|runs| match reader::without_read(runs).as_slice() {
+                [run] => Some(run.run_id.clone()),
+                _ => None,
+            });
         if let Some(id) = only {
             self.follow(&id);
         } else {
@@ -670,17 +672,18 @@ pub fn Rail() -> impl IntoView {
     follow::furnish(crew);
     start::watch(crew);
     let label = Memo::new(move |_| {
-        crew.runs.with(|runs| match runs.as_slice() {
-            [] => String::new(),
-            [run] => crew.label(run),
-            all if all.iter().all(|r| r.by == RunAgent::Practice) => {
-                format!("{} practice agents", all.len())
-            }
-            all => format!("{} agents", all.len()),
-        })
+        crew.runs
+            .with(|runs| match reader::without_read(runs).as_slice() {
+                [] => String::new(),
+                [run] => crew.label(run),
+                all if all.iter().all(|r| r.by == RunAgent::Practice) => {
+                    format!("{} practice agents", all.len())
+                }
+                all => format!("{} agents", all.len()),
+            })
     });
     view! {
-        <Show when=move || !crew.runs.with(Vec::is_empty)>
+        <Show when=move || !label.with(String::is_empty)>
             <button class="link" aria-keyshortcuts="Shift+F9"
                 on:mousedown=|event| event.prevent_default() on:click=move |_| crew.agents()>
                 {label} <kbd aria-hidden="true">"Shift F9"</kbd>

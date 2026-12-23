@@ -180,7 +180,11 @@ fn another_question_has_its_own_time_and_its_own_files() {
     let files = ["b", "c", "d", "e", "f"];
     told.read
         .extend(files.iter().map(|file| read(file, 95_000)));
-    let review = review(vec![finding("It says so.", Some(("d", 1, "saturday")))]);
+    told.read.push(read("a", 1_000));
+    let review = review(vec![
+        finding("It says so.", Some(("d", 1, "saturday"))),
+        finding("So it did before.", Some(("a", 1, "saturday"))),
+    ]);
     let view = shown(&told, &review);
     assert_eq!(view.title, "And on weekends?");
     assert_eq!(view.id, "reply-r1-6");
@@ -189,12 +193,12 @@ fn another_question_has_its_own_time_and_its_own_files() {
     // The 30 seconds that the person needed for an answer aren't the agent's.
     let took = first.unwrap().known(FieldName::Took);
     assert_eq!(took, Some(&Value::Span { ms: 7_000 }));
-    // The finding's file comes first, and nothing from the first question.
+    // The files of its findings come first. The others of the first question aren't named.
     let known = [
+        ("a", 1_000),
         ("d", 95_000),
         ("b", 95_000),
-        ("c", 95_000),
-        ("two more files", 95_000),
+        ("three more files", 95_000),
     ];
     assert_eq!(from(&view), known);
 }

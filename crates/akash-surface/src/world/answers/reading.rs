@@ -29,14 +29,26 @@ pub fn Reading(body: Body) -> impl IntoView {
         let says = run.with(|run| {
             let run = run.as_ref()?;
             match run.state {
-                RunState::Stopped | RunState::Failed => Some(run.because.clone()),
+                RunState::Stopped | RunState::Failed => Some(why(&run.because).into()),
                 RunState::NeedsYou => Some("It has a question for you first".into()),
                 _ => doing(&run.last),
             }
         });
         says.or(was.cloned()).unwrap_or_else(|| BEGIN.into())
     });
-    let read = move || run.with(|run| run.as_ref().map_or(0, |run| run.read));
+    // What they read for the question before isn't news.
+    let known = StoredValue::new(None);
+    let read = move || {
+        run.with(|run| {
+            let run = run.as_ref()?;
+            let again = run.last.kind == RunStepKind::Resumed;
+            let before = known
+                .get_value()
+                .unwrap_or(if again { run.read } else { 0 });
+            known.set_value(Some(before));
+            (run.read > before).then_some(run.read)
+        })
+    };
     let moment = RwSignal::new(false);
     after(MOMENT, move || {
         moment.try_set(true);
@@ -100,7 +112,7 @@ pub fn Reading(body: Body) -> impl IntoView {
                 {says}
             </h1>
             <p class="w-answer-far line">
-                <span>{move || (read() > 0).then(|| files(read()))}</span>
+                <span>{move || read().map(files)}</span>
                 <Show when=move || state.get() == RunState::NeedsYou>
                     <button type="button" class="secondary" on:click=answer>
                         "See the question"
@@ -128,6 +140,12 @@ pub fn Reading(body: Body) -> impl IntoView {
             </p>
         </header>
     }
+}
+
+/// Why it ended. They may change nothing, so nobody needs to hear that they didn't.
+fn why(because: &str) -> &str {
+    let known = " It changed nothing. Your project is untouched.";
+    because.strip_suffix(known).unwrap_or(because)
 }
 
 fn files(read: u32) -> String {

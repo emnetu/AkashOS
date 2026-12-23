@@ -199,7 +199,7 @@ fn sources(told: &RunDetail, asked_ms: i64, paths: &[&str]) -> Vec<Source> {
     let mut read: Vec<&RunRead> = told.read.iter().collect();
     // Another question may rest on what was read for the one before.
     if read.iter().any(|file| file.at_ms >= asked_ms) {
-        read.retain(|file| file.at_ms >= asked_ms);
+        read.retain(|file| file.at_ms >= asked_ms || paths.contains(&file.path.as_str()));
     }
     read.sort_by_key(|file| (!paths.contains(&file.path.as_str()), file.at_ms));
     let (named, others) = match read.len() > FILES + 1 {

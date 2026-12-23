@@ -1,7 +1,7 @@
 //! Agents that only read. They were asked something, and `world/answers` shows how far they
 //! are and what they answer, right where it was asked. This is what it needs to know of them.
 
-use akash_proto::{MayChange, Run, RunId};
+use akash_proto::{MayChange, Run, RunId, RunState};
 use leptos::prelude::*;
 
 use super::{Asked, Crew};
@@ -10,6 +10,12 @@ use crate::world::state::World;
 /// Whether it was asked something. It may change nothing, so there is nothing to review.
 pub(super) fn only_reads(run: &Run) -> bool {
     run.may_change == MayChange::Nothing
+}
+
+/// Everyone but those whose answer was read. A question that is answered is over.
+pub(super) fn without_read(runs: &[Run]) -> Vec<&Run> {
+    let is_over = |run: &Run| only_reads(run) && run.state == RunState::Ready && run.seen;
+    runs.iter().filter(|run| !is_over(run)).collect()
 }
 
 /// How far it is. Whoever asks inside an effect hears of every step.
