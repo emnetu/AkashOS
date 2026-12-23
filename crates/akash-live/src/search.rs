@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use akash_kernel::{Kernel, Project};
+use akash_kernel::{Kernel, Project, ProjectReader};
 use akash_proto::{
     ProjectId, ProjectSearch, SearchHit, SearchKind, SearchMore, SearchPage, TextSpan,
 };
@@ -153,7 +153,10 @@ enum Query {
         letters: Vec<char>,
         case_sensitive: bool,
     },
-    Text(Regex),
+    Text {
+        pattern: Regex,
+        literal: bool,
+    },
 }
 
 impl Scan {
@@ -194,15 +197,16 @@ impl Scan {
                 } else {
                     query
                 };
-                Query::Text(
-                    RegexBuilder::new(&pattern)
+                Query::Text {
+                    literal: matches!(kind, SearchKind::Text),
+                    pattern: RegexBuilder::new(&pattern)
                         .case_insensitive(!case_sensitive)
                         .size_limit(512 << 10)
                         .dfa_size_limit(512 << 10)
                         .nest_limit(64)
                         .build()
                         .map_err(|_| Error::Query)?,
-                )
+                }
             }
         };
         Ok(Box::new(Self {
@@ -223,6 +227,7 @@ impl Scan {
         cancelled: &AtomicBool,
     ) -> Result<SearchPage> {
         let mut matches = Vec::new();
+        let mut reader = project.reader();
         loop {
             if cancelled.load(Ordering::Relaxed) {
                 return Err(Error::Superseded);
@@ -239,7 +244,7 @@ impl Scan {
                 Ok(Step::Continue) => continue,
                 Ok(Step::Done) => self.done = true,
                 Ok(Step::File { path, private }) => {
-                    self.visit(project, path, private, cancelled)?;
+                    self.visit(&mut reader, path, private, cancelled)?;
                     self.hits -= self.pending.len();
                     if self.hits == 0 {
                         self.done = true;
@@ -268,7 +273,7 @@ impl Scan {
 
     fn visit(
         &mut self,
-        project: &dyn Project,
+        reader: &mut ProjectReader<'_>,
         path: String,
         private: bool,
         cancelled: &AtomicBool,
@@ -286,17 +291,29 @@ impl Scan {
                     folded = path.to_lowercase();
                     &folded
                 };
-                if let Some(score) = name_score(candidate, query, letters) {
+                if let Some((score, mut positions)) = name_match(candidate, query, letters) {
+                    if !case_sensitive && !path.is_ascii() {
+                        let offsets = path
+                            .chars()
+                            .enumerate()
+                            .flat_map(|(i, c)| c.to_lowercase().map(move |_| i as u32))
+                            .collect::<Vec<_>>();
+                        for position in &mut positions {
+                            *position = offsets[*position as usize];
+                        }
+                        positions.dedup();
+                    }
                     self.pending.push_back(SearchHit::Name {
                         path,
                         score,
                         private,
+                        positions,
                     });
                 }
             }
-            Query::Text(pattern) if !private => {
-                let bytes = match project.read(&path, MAX_TEXT.min(self.bytes)) {
-                    Ok(bytes) => bytes,
+            Query::Text { pattern, literal } if !private => {
+                let bytes = match reader.read_tracked(&path, MAX_TEXT.min(self.bytes)) {
+                    Ok((bytes, _)) => bytes,
                     Err(e)
                         if matches!(
                             e.kind(),
@@ -318,6 +335,9 @@ impl Scan {
                 let Ok(text) = std::str::from_utf8(&bytes) else {
                     return Ok(());
                 };
+                if *literal && !pattern.is_match(text) {
+                    return Ok(());
+                }
                 for (number, line) in text.lines().enumerate() {
                     if cancelled.load(Ordering::Relaxed) {
                         return Err(Error::Superseded);
@@ -355,44 +375,72 @@ impl Scan {
                     }
                 }
             }
-            Query::Text(_) => {}
+            Query::Text { .. } => {}
         }
         Ok(())
     }
 }
 
-fn name_score(path: &str, query: &str, letters: &[char]) -> Option<u8> {
+fn name_match(path: &str, query: &str, letters: &[char]) -> Option<(u8, Vec<u32>)> {
     let name = path.rsplit('/').next()?;
-    if name == query || path == query {
-        Some(100)
-    } else if name.starts_with(query) {
-        Some(95)
-    } else if name.contains(query) {
-        Some(90)
-    } else if path.contains(query) {
-        Some(85)
-    } else {
-        subsequence(name, letters).or_else(|| subsequence(path, letters).map(|score| score - 20))
+    let prefix = path.len() - name.len();
+    if let Some(byte) = name
+        .find(query)
+        .map(|i| i + prefix)
+        .or_else(|| path.find(query))
+    {
+        let score = if name == query || path == query {
+            100
+        } else if byte == prefix {
+            95
+        } else if byte > prefix {
+            90
+        } else {
+            85
+        };
+        let start = path[..byte].chars().count() as u32;
+        return Some((
+            score,
+            (start..start + query.chars().count() as u32).collect(),
+        ));
     }
+    let (candidate, offset, (score, skipped)) = if let Some(hit) = subsequence(name, letters) {
+        (name, path[..prefix].chars().count(), hit)
+    } else {
+        let (score, skip) = subsequence(path, letters)?;
+        (path, 0, (score - 20, skip))
+    };
+    let mut positions = Vec::with_capacity(letters.len());
+    let mut chars = candidate.chars().enumerate();
+    for (i, letter) in letters.iter().enumerate() {
+        if Some(i) != skipped {
+            let (pos, _) = chars.find(|(_, c)| c == letter)?;
+            positions.push((offset + pos) as u32);
+        }
+    }
+    Some((score, positions))
 }
 
 // Keep the longest subsequence with and without one missed letter. This
 // admits insertions, replacements and adjacent swaps without an edit matrix.
-fn subsequence(candidate: &str, query: &[char]) -> Option<u8> {
-    let (mut exact, mut typo) = (0, 1);
+fn subsequence(candidate: &str, query: &[char]) -> Option<(u8, Option<usize>)> {
+    let (mut exact, mut typo, mut skipped) = (0, 1, 0);
     for c in candidate.chars() {
         if query.get(typo) == Some(&c) {
             typo += 1;
         }
         if query.get(exact) == Some(&c) {
             exact += 1;
-            typo = typo.max(exact + 1);
+            if typo < exact + 1 {
+                typo = exact + 1;
+                skipped = exact;
+            }
         }
     }
     if exact == query.len() {
-        Some(75)
+        Some((75, None))
     } else if query.len() >= 4 && typo >= query.len() {
-        Some(65)
+        Some((65, Some(skipped)))
     } else {
         None
     }

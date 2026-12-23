@@ -145,6 +145,8 @@ async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
     assert!(entries[0].private && !entries[0].blocked);
     assert_eq!(entries[1].name, "main.rs");
     assert!(!entries[1].private && !entries[1].directory);
+    assert_eq!(entries[1].size, Some(5));
+    assert_eq!(entries[1].changed, None);
     let mut private = json!({"project_id":river,"path":".env"});
     assert_eq!(
         post(&app, "/api/live/read", private.clone()).await.status,
@@ -261,6 +263,10 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
         .await
         .json::<Value>();
     assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
+    assert_eq!(
+        names["matches"][0]["positions"],
+        json!([0, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18])
+    );
     let names = search("name", "renedrer.rs", false).await.json::<Value>();
     assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
     let plain = search("text", "match.42", false).await.json::<Value>();
@@ -335,6 +341,16 @@ async fn repository_inspection_is_local_to_one_id_even_for_a_new_branch() {
     let snapshot = inspect(0).await.json::<akash_proto::Repository>();
     assert_eq!(snapshot.branch.as_deref(), Some("trunk"));
     assert_eq!(snapshot.changes[0].path, "new.rs");
+    let listing = post(
+        &app,
+        "/api/live/list",
+        json!({"project_id":projects[0].project_id,"path":""}),
+    )
+    .await
+    .json::<Value>();
+    assert_eq!(listing[0]["name"], ".git");
+    assert_eq!(listing[0]["blocked"], true);
+    assert_eq!(listing[1]["changed"], true);
     assert_eq!(inspect(1).await.status, StatusCode::NOT_FOUND);
     let extra = json!({"project_id": projects[0].project_id, "path":"../lake"});
     assert_eq!(

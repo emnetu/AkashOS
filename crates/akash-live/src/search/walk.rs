@@ -54,7 +54,7 @@ impl Walk {
     }
 
     fn enter(&mut self, project: &dyn Project, path: String) -> Result<()> {
-        let files = project.browse(&path)?;
+        let files = project.scan(&path)?;
         self.entries = self.entries.checked_sub(files.len()).ok_or(Error::Limit)?;
         let bytes = files.iter().map(|f| f.name.len()).sum::<usize>();
         self.names = self.names.checked_sub(bytes).ok_or(Error::Limit)?;

@@ -44,17 +44,38 @@ impl Workspace {
     }
 
     pub async fn list(&self, request: ProjectPath) -> Result<Vec<ProjectEntry>> {
+        let inspecting = self.inspecting.clone();
         self.work(request.project_id, move |project, _| {
-            Ok(project
+            let mut entries: Vec<_> = project
                 .browse(&request.path)?
                 .into_iter()
                 .map(|e| ProjectEntry {
+                    reason: if e.link {
+                        Some("Links cannot be opened from a project.".into())
+                    } else if e.name.eq_ignore_ascii_case(".git") {
+                        Some("Git metadata is not available in the editor.".into())
+                    } else if e.blocked {
+                        Some("This name or file type cannot be opened safely.".into())
+                    } else {
+                        None
+                    },
                     name: e.name,
                     directory: e.directory,
                     private: e.private,
                     blocked: e.blocked,
+                    size: e.size,
+                    link: e.link,
+                    changed: None,
                 })
-                .collect())
+                .collect();
+            if let Ok(_slot) = inspecting.try_acquire()
+                && let Err(error) =
+                    crate::repository::mark_changes(project, &request.path, &mut entries)
+                && !matches!(error, Error::Missing)
+            {
+                tracing::debug!(%error, "Git decorations unavailable for project listing");
+            }
+            Ok(entries)
         })
         .await
     }

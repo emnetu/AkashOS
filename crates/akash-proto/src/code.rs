@@ -58,6 +58,8 @@ pub enum SearchHit {
         private: bool,
         /// Higher scores first, also across pages.
         score: u8,
+        /// Zero-based Unicode scalar offsets in the full path.
+        positions: Vec<u32>,
     },
     Text {
         path: String,

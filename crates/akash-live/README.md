@@ -75,7 +75,7 @@ and local repository all use the same files. There is no export or copy step.
 
 | Endpoint under `/api/live/` | Additional fields | Response |
 |---|---|---|
-| `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked}` |
+| `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked, link, reason, size, changed}` |
 | `read` | `allow_private` (default false) | `{text, revision}` |
 | `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
 | `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
@@ -87,6 +87,9 @@ editor buffer on conflicts. Saves recheck the current bytes after flushing
 the draft, then atomically replace the original. An external editor is not
 locked out between the final check and the rename.
 
+`size` counts bytes. `changed` includes staged, unstaged and untracked changes,
+also below a folder; null means unknown, **not** clean. Decorations yield to
+an active repository request and skip scans over 1,024 entries.
 Names, including dotfiles, are untrusted display text. Do not turn them into
 markup or commands. `blocked` entries (including `.git` and unsupported names)
 cannot be opened. Private-looking names such as `.env.example`, private keys
@@ -102,7 +105,8 @@ Limit: 32,768 names or 2 MiB of names per directory. A regular file over
 `POST /api/live/search` with `{project_id, kind, query, case_sensitive?,
 include_ignored?}`. Both switches default to false. `name` matches basenames
 and path fragments, allowing a missing or wrong letter or transposition.
-Sort by descending `score` across pages. `text` is literal, `regex` is a
+Sort by descending `score` across pages; `positions` are zero-based Unicode
+scalar offsets in the full path. `text` is literal, `regex` is a
 Rust regex, both line by line. `line` and `column` are one-based Unicode
 scalar positions. `length` is the full match; `highlight` is a zero-based,
 half-open scalar range inside the clipped `snippet`. Only names, never
