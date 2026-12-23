@@ -536,6 +536,14 @@ impl Answer {
                 format!("Nothing more on your calendar{when}")
             }
             Some(ItemKind::Event) => format!("Nothing on your calendar{when}"),
+            // There is mail from Theo, but not what was asked for.
+            Some(ItemKind::Email)
+                if clause.who().is_some_and(|w| {
+                    (0..self.world.items.len()).any(|i| self.world.by(i) == Some(w))
+                }) && when.is_empty() =>
+            {
+                format!("Nothing like that{who}")
+            }
             Some(ItemKind::Email) => format!("No email{who}{when}"),
             Some(ItemKind::Todo) => format!("No tasks{who}"),
             Some(ItemKind::Media) => format!("No photos{who}{when}"),

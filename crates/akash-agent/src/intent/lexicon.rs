@@ -195,7 +195,7 @@ const WORDS: &[(Sense, &str)] = &[
         Sense::State(State::Overdue),
         "overdue late past_due behind let_slip slip lapsed miss_deadline deadline_miss
          behind_schedule let_slide past_their_due past_its_due past_the_due past_their_deadline
-         past_its_deadline past_the_deadline past_deadline by_now",
+         past_its_deadline past_the_deadline past_deadline by_now fail_to failed_to fail_todo",
     ),
     (Sense::State(State::Due), "due deadline"),
     (
@@ -261,7 +261,8 @@ const WORDS: &[(Sense, &str)] = &[
         Sense::Asks(Asks::Trend),
         "trend change grow growth improve worse better rise fall drop climb increase decrease
          decline go_up go_down up_or_down down_or_up dip jump spike direction slow_down
-         vary fluctuate move better_or_worse worse_or_better develop evolve shift",
+         vary fluctuate move better_or_worse worse_or_better develop evolve shift up_and_down
+         ups_and_downs high_and_low",
     ),
     (Sense::Asks(Asks::Free), "free busy available availability"),
     (Sense::Asks(Asks::Else), "else more other another"),
@@ -371,7 +372,8 @@ const WORDS: &[(Sense, &str)] = &[
          say write ask tell send hear mention want contact forward touch promise happen edit
          matter thought work start stop finish away look_like coming_in
          good nice great big small little long short whole
-         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out together mark flag label begin commence occur take_place whatever whoever whichever sender behind where when who whom whose why
+         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out together mark flag label begin commence occur take_place in_front in_front_of
+         in_front_of_me whatever whoever whichever sender behind where when who whom whose why
          aren isn wasn weren doesn didn don won haven hasn hadn couldn shouldn wouldn",
     ),
 ];
@@ -489,6 +491,7 @@ const TOGETHER: &[(&str, &str)] = &[
     ("be back", "return"),
     ("fly back", "return"),
     ("left over", "profit"),
+    ("mailing list", "subscribers"),
     ("switch on", "lit"),
     ("turn on", "lit"),
     ("been called", "names"),
@@ -706,6 +709,8 @@ const WIDER: &str = "
     personal home
     private home
     house home
+    household home
+    domestic home
     paperwork contract invoice receipt
     legal contract
     finances revenue budget invoice

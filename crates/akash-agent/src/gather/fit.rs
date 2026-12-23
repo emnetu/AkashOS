@@ -979,10 +979,13 @@ impl Finder<'_> {
             ItemBody::Note(n) => whole(f) && n.text.starts_with("- "),
             _ => false,
         };
-        let doing = |p: &Part| matches!(p.said.as_str(), "do" | "done" | "finish" | "finished");
+        let doing = |p: &Part| matches!(p.said.as_str(), "done" | "finish" | "finished");
         if ought && !clause.parts.iter().any(doing) && fits.iter().any(listed) {
             return fits.into_iter().filter(listed).collect();
         }
+        // A task that says it all needs no note next to it.
+        let task = |f: &Fit| self.item(f.item).kind() == ItemKind::Todo && whole(f);
+        let ought = ought && !fits.iter().any(task);
         fits.into_iter()
             .filter(|f| {
                 let note = ought && self.item(f.item).kind() == ItemKind::Note;
@@ -1108,6 +1111,17 @@ impl Finder<'_> {
             if (2..4).contains(&close.len()) {
                 items.retain(|i| close.contains(i));
                 return items;
+            }
+        }
+        // "The document on how we write": only small words, but one of these uses them.
+        if clause.count == Count::One && !subject && clause.order.is_none() {
+            let mut edges: Vec<&Fit> = fits.iter().collect();
+            edges.sort_by(|a, b| b.edge.total_cmp(&a.edge));
+            if let [first, second, ..] = edges.as_slice()
+                && first.edge >= 0.08
+                && first.edge >= 1.5 * second.edge
+            {
+                return vec![first.item];
             }
         }
         let narrow = subject || clause.who().is_some() || clause.order.is_some();

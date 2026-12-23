@@ -1033,7 +1033,11 @@ impl Finder<'_> {
                 .chain(far.map(|j| (j, true)))
                 .collect::<Vec<_>>()
             {
+                // "The hinge email": the email is what it is, and the hinge what it is about.
+                let kind_said = |p: &Part| matches!(p.need, Need::Kind(_)) && !p.said.is_empty();
+                let whole = clauses[j].parts.iter().any(kind_said);
                 let last = clauses[j].topics().last().map(|p| p.said.clone());
+                let last = last.filter(|_| !whole);
                 let lent: Vec<Part> = clauses[j]
                     .parts
                     .iter()

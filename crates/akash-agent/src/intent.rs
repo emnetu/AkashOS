@@ -1377,6 +1377,16 @@ impl<'a> Reading<'a> {
                 } else if self.text(i).ends_with("ly") && !self.world.knows(&self.words[i].stem) {
                     // "Absolutely", "honestly"
                     self.topic(at, 0.15, 0.0);
+                } else if matches!(self.text(i), "night" | "evening")
+                    && t > 0
+                    && matches!(self.tokens[t - 1].mark, Mark::Plain)
+                    && [Asks::When, Asks::Where, Asks::Who]
+                        .iter()
+                        .any(|a| self.clause.asks(*a))
+                {
+                    // "When do doors open on launch night" is about the launch.
+                    self.clause.leans.push((ItemKind::Event, 1.5));
+                    self.topic(at, 0.15, 0.0);
                 } else {
                     self.topic(at, 1.0, 1.0);
                 }
@@ -1671,7 +1681,7 @@ impl<'a> Reading<'a> {
             return self.topic(at, 0.15, 0.0);
         }
         // "What does the second room look like": there may be a picture.
-        if word == "look" && self.text(at.end - 1) == "like" {
+        if self.words[i].stem == "look" && self.text(at.end - 1) == "like" {
             self.clause.leans.push((ItemKind::Media, 1.5));
             return;
         }
@@ -1935,6 +1945,12 @@ impl<'a> Reading<'a> {
                     }
                     return self.topic(at, 1.0, 1.0);
                 }
+                // "Which jobs are waiting" are the ones that are open.
+                Sense::State(State::Reply)
+                    if word == "waiting" && self.clause.kinds().any(|k| k == ItemKind::Todo) =>
+                {
+                    return self.state(State::Open, at);
+                }
                 Sense::State(state) if self.stated(t, first, state) => {
                     return self.state(state, at);
                 }
@@ -2130,8 +2146,11 @@ impl<'a> Reading<'a> {
         let word = self.text(i);
         let next = self.tokens.get(t + 1);
         let subject = matches!(next.map(|t| &t.mark), Some(Mark::Plain | Mark::Person(_)));
-        let elsewhere =
-            |kind: ItemKind| self.names_kind() && !self.any(|s| *s == Sense::Kind(kind));
+        // "What Theo sent about late parts" is mail, and mail is not late.
+        let elsewhere = |kind: ItemKind| {
+            self.names_kind() && !self.any(|s| *s == Sense::Kind(kind))
+                || self.clause.kinds().any(|k| k != kind)
+        };
         match state {
             // "Theo's reply" and "a reply from Theo" are messages.
             State::Reply => {
@@ -2237,7 +2256,9 @@ impl<'a> Reading<'a> {
             self.clause.order,
             Some(Order::Soonest | Order::First | Order::Newest | Order::Oldest)
         );
-        let many = many && !(calendar && next);
+        // "The calendar entry for the launch"
+        let entry = matches!(self.text(at.end), "entry" | "event" | "item" | "slot");
+        let many = many && !(calendar && (next || entry));
         // "Which PDF shows the hall" expects one.
         let pointed = pointed || self.before(at.start) == "which";
         // "Photo of the lamp" is one photo. "Kenji email" could be many.

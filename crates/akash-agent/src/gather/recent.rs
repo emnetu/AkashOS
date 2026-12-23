@@ -155,6 +155,17 @@ impl Recent {
                 return Some(show(items, &self.clause));
             }
             if !kinds.is_empty() && !about {
+                // "The talk and the event it's for": the talk says which.
+                if within {
+                    let own = &world.items[lead].links;
+                    let own = own.iter().filter_map(|link| world.find(&link.to));
+                    let own: Vec<usize> = own
+                        .filter(|&i| kinds.contains(&world.items[i].kind()))
+                        .collect();
+                    if !own.is_empty() {
+                        return Some(show(own, &clause));
+                    }
+                }
                 // "What do I still have to do for it?", when it goes by a name.
                 let mut named = clause.clone();
                 named.parts.extend(self.topics().cloned());

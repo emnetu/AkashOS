@@ -244,6 +244,10 @@ pub(crate) fn stem(word: &str) -> String {
         return word.into();
     }
     let mut w = singular(word);
+    // "His seventieth" is when he turns seventy.
+    if let Some(tens) = w.strip_suffix("ieth") {
+        return format!("{tens}y");
+    }
     for suffix in ["ing", "ed"] {
         if let Some(rest) = w.strip_suffix(suffix)
             && rest.len() >= 3
