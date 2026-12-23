@@ -60,30 +60,60 @@ function onTime(stats) {
   return !stats.missedSlots && !stats.shortIntervals && stats.maxDriftMs < frameMs / 2;
 }
 
+export function auditSource(frames, start, end) {
+  const outOfOrder = frames.filter((f, i) => i && f.ms < frames[i - 1].ms).length;
+  // A late JPEG can distort two adjacent gaps. Diagnose the clock in time
+  // order, but never accept or encode a take delivered out of order.
+  const timeline = outOfOrder ? frames.toSorted((a, b) => a.ms - b.ms) : frames;
+  const source = cadence(timeline.map(f => f.ms));
+  source.startGapMs = timeline[0].ms - start;
+  source.endGapMs = end - timeline.at(-1).ms;
+  source.outOfOrder = outOfOrder;
+  source.duplicatePairs = timeline.filter((f, i) => i && f.jpeg.equals(timeline[i - 1].jpeg)).length;
+  source.pass = !outOfOrder && onTime(source) && !source.duplicatePairs &&
+    Math.max(source.startGapMs, source.endGapMs) < 1.5 * frameMs;
+  return source;
+}
+
+export async function screencast(cdp, drive) {
+  const incoming = [];
+  const acks = [];
+  let ackError;
+  const receive = ({ sessionId, metadata, data }) => {
+    acks.push(cdp.send("Page.screencastFrameAck", { sessionId }).catch(error => {
+      ackError ??= error;
+    }));
+    incoming.push({ ms: metadata.timestamp * 1000, jpeg: Buffer.from(data, "base64") });
+  };
+  let interval;
+  cdp.on("Page.screencastFrame", receive);
+  try {
+    await cdp.send("Page.startScreencast", {
+      format: "jpeg", quality: 95, everyNthFrame: 1, maxWidth: 1920, maxHeight: 1080,
+    });
+    try {
+      interval = await drive();
+    } finally {
+      await cdp.send("Page.stopScreencast");
+    }
+  } finally {
+    // Chrome can deliver another queued frame after stop. No new ACKs may
+    // escape the drain and race with closing the page.
+    cdp.off("Page.screencastFrame", receive);
+    await Promise.all(acks);
+  }
+  if (ackError) throw ackError;
+  return { incoming, ...interval };
+}
+
 // Chrome emits compositor frames, not a constant-rate movie. Only assign a
 // 60 Hz time base after proving one real frame per slot for the entire take.
 export async function record(page, cdp, dir, drive) {
   await mkdir(dir);
-  const incoming = [];
-  const acks = [];
-  cdp.on("Page.screencastFrame", ({ sessionId, metadata, data }) => {
-    acks.push(cdp.send("Page.screencastFrameAck", { sessionId }));
-    incoming.push({ ms: metadata.timestamp * 1000, jpeg: Buffer.from(data, "base64") });
-  });
-  await cdp.send("Page.startScreencast", {
-    format: "jpeg", quality: 95, everyNthFrame: 1, maxWidth: 1920, maxHeight: 1080,
-  });
-  const { start, end, stills, ticks } = await drive(page);
-  await cdp.send("Page.stopScreencast");
-  await Promise.all(acks);
+  const { incoming, start, end, stills, ticks } = await screencast(cdp, () => drive(page));
   const frames = incoming.filter(f => f.ms >= start && f.ms < end);
   const stamps = frames.map(f => f.ms);
-  const source = cadence(stamps);
-  source.startGapMs = stamps[0] - start;
-  source.endGapMs = end - stamps.at(-1);
-  source.duplicatePairs = frames.filter((f, i) => i && f.jpeg.equals(frames[i - 1].jpeg)).length;
-  source.pass = onTime(source) && !source.duplicatePairs &&
-    Math.max(source.startGapMs, source.endGapMs) < 1.5 * frameMs;
+  const source = auditSource(frames, start, end);
   await writeFile(join(dir, "source.json"), JSON.stringify({ start, end, stamps, stills, source }));
   if (!source.pass) return { source, pass: false };
 

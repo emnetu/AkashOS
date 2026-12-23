@@ -207,8 +207,11 @@ it, and records its timestamp before encoding off-line. No screenshot loop,
 virtual time, resampling, interpolation, extended holds or speed changes.
 Require one source frame per 60 Hz slot: no gaps of 1.5 slots or more (also at
 the edges), intervals under half a slot, drift of half a slot, or adjacent
-identical JPEGs. An idle page that stops submitting frames can fail this
-conservative check. Never fill in or silently trim a failed take.
+identical JPEGs. Reject out-of-order delivery. `source.json` preserves delivery
+order; for diagnostics only, compute gaps on a time-sorted copy so a late
+frame isn't mistaken for a missing one. An idle page that stops submitting
+frames can fail this conservative check. Never fill, reorder or trim a failed
+take.
 
 Only then encode H.264 4:2:0 MP4 with passthrough timing. Check dimensions,
 rate, duration, every presentation timestamp, frame count and adjacent decoded
