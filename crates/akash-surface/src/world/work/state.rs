@@ -460,6 +460,13 @@ impl Work {
         focus::to_field(world, thing, field);
     }
 
+    /// Goes to the choice between two versions of a file.
+    pub fn to_choice(&self, file: File) {
+        if let Some(thing) = self.thing() {
+            focus::to_field(self.area.world, thing, file.choice());
+        }
+    }
+
     /// What had the focus is about to be drawn anew, and the new one takes it.
     fn keep_focus(&self, file: File) {
         let world = self.area.world;
@@ -625,6 +632,11 @@ impl File {
     /// What the focus finds it by, even when it was drawn anew.
     pub fn field(&self) -> String {
         format!("file-{}", self.key)
+    }
+
+    /// The first answer to two versions of it.
+    pub fn choice(&self) -> String {
+        format!("choice-{}", self.key)
     }
 
     /// Whatever was asked about it before counts no longer.

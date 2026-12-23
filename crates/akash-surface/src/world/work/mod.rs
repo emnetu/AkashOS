@@ -19,6 +19,7 @@ mod spot;
 mod start;
 mod state;
 mod text;
+mod typing;
 
 use akash_proto::{Deed, Offer, ProjectId};
 use akash_space::Size;

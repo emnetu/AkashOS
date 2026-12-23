@@ -88,7 +88,9 @@ impl Sheet {
                 let next = Spot::new(caret.line + 1, 0);
                 (caret.at == long && next.line < text.lines().len()).then_some((caret, next))?
             } else {
-                let line = (caret.at == 0).then(|| caret.line.checked_sub(1)).flatten()?;
+                let line = (caret.at == 0)
+                    .then(|| caret.line.checked_sub(1))
+                    .flatten()?;
                 (Spot::new(line, units(text.line(line))), caret)
             };
             Some(Span { anchor, head })
@@ -136,7 +138,10 @@ impl Sheet {
             self.redraw();
         } else if let Some(row) = self.row(from.line) {
             let now = row.text_content().unwrap_or_default();
-            let was = self.file.text.with_value(|text| text.line(from.line).to_owned());
+            let was = self
+                .file
+                .text
+                .with_value(|text| text.line(from.line).to_owned());
             let (start, end, text) = differs(&was, &now);
             let at = |at| Spot::new(from.line, at);
             self.write(at(start), at(end), text, How::Typed);
@@ -215,7 +220,10 @@ fn differs<'a>(was: &str, now: &'a str) -> (usize, usize, &'a str) {
     let head: usize = bytes(head, was);
     let (left, new) = (&was[head..], &now[head..]);
     let tail = left.chars().rev().zip(new.chars().rev());
-    let tail: usize = tail.take_while(same).map(|(letter, _)| letter.len_utf8()).sum();
+    let tail: usize = tail
+        .take_while(same)
+        .map(|(letter, _)| letter.len_utf8())
+        .sum();
     let start = units(&was[..head]);
     let end = start + units(&left[..left.len() - tail]);
     (start, end, &new[..new.len() - tail])

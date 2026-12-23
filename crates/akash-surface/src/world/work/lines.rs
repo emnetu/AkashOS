@@ -11,7 +11,7 @@ use std::{
 
 use leptos::{html, prelude::*};
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
-use web_sys::{ClipboardEvent, DomRect, Element, Event, HtmlElement, KeyboardEvent, Node};
+use web_sys::{DomRect, Element, Event, HtmlElement, KeyboardEvent, Node};
 
 use super::{
     super::measure,
@@ -50,6 +50,10 @@ pub(super) struct Sheet {
     putting: Cell<u32>,
     /// The view is on its way to a line, so what passes by doesn't count.
     pub holding: Cell<bool>,
+    /// Several keys are making one letter, and the browser writes it into its row.
+    pub composing: Cell<bool>,
+    /// Another text came meanwhile and isn't drawn yet.
+    pub late: Cell<bool>,
     waiting: Cell<bool>,
     /// How wide a letter is, how high a line and how wide the view, in the view's own pixels.
     size: Cell<(f64, f64, f64)>,
@@ -98,6 +102,11 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             sheet.set_value(Some(Rc::new(Sheet::new(file, node.into()))));
         }
         with(&|sheet| {
+            // A letter that isn't complete yet lives only in its row.
+            if sheet.composing.get() {
+                sheet.late.set(true);
+                return;
+            }
             match before.flatten() {
                 Some((turn, _)) if turn == now.0 => sheet.guess(),
                 _ => sheet.draw(),
@@ -138,8 +147,12 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             class="source w-work-lines"
             role="textbox"
             tabindex="0"
+            contenteditable="true"
+            spellcheck="false"
+            autocorrect="off"
+            autocapitalize="off"
+            translate="no"
             aria-multiline="true"
-            aria-readonly="true"
             aria-label=file.path.get_value()
             aria-busy=move || (file.state.get() == State::Loading).then_some("true")
             data-first
@@ -150,24 +163,19 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             on:pointerdown=move |_| with(&|sheet| sheet.touched())
             on:focus=move |_| with(&|sheet| sheet.show_selection())
             on:keydown=move |event| with(&|sheet| sheet.press(&event))
-            on:copy=move |event| copy(file, &event)
+            on:beforeinput=move |event| with(&|sheet| sheet.before_input(&event))
+            on:compositionstart=move |_| with(&|sheet| sheet.compose())
+            on:compositionend=move |event| with(&|sheet| sheet.composed(&event))
+            on:copy=move |event| with(&|sheet| {
+                sheet.copy(&event);
+            })
+            on:cut=move |event| with(&|sheet| sheet.cut(&event))
+            on:paste=move |event| with(&|sheet| sheet.paste(&event))
+            // The browser would move rows about, or leave for a file that was dropped.
+            on:dragstart=|event| event.prevent_default()
+            on:dragover=|event| event.prevent_default()
+            on:drop=|event| event.prevent_default()
         ></div>
-    }
-}
-
-/// The text itself, without line numbers and as the file has it.
-fn copy(file: File, event: &ClipboardEvent) {
-    let span = file.span.get_untracked();
-    if span.is_caret() {
-        return;
-    }
-    let text = file
-        .text
-        .with_value(|text| text.between(span.start(), span.end()));
-    if let Some(board) = event.clipboard_data()
-        && board.set_data("text/plain", &text).is_ok()
-    {
-        event.prevent_default();
     }
 }
 
@@ -182,6 +190,8 @@ impl Sheet {
             putting: Cell::new(0),
             drawn: Cell::new(0),
             holding: Cell::new(false),
+            composing: Cell::new(false),
+            late: Cell::new(false),
             waiting: Cell::new(false),
             size: Cell::new((1.0, 1.0, 0.0)),
             digits: Cell::new(0),
@@ -566,6 +576,9 @@ impl Sheet {
     }
 
     pub(super) fn read_selection(&self) {
+        if self.composing.get() {
+            return;
+        }
         let Ok(Some(selection)) = document().get_selection() else {
             return;
         };
@@ -637,29 +650,36 @@ impl Sheet {
 
     fn press(self: &Rc<Self>, event: &KeyboardEvent) {
         self.holding.set(false);
+        if self.takes(event) {
+            event.prevent_default();
+            return;
+        }
         let ctrl = event.ctrl_key() || event.meta_key();
         let text = self.file.text;
         let (first, last) = (Spot::default(), text.with_value(Text::end));
-        let head = self.file.span.get_untracked().head;
+        let span = self.file.span.get_untracked();
         let to = match (event.key().as_str(), ctrl, event.alt_key()) {
             ("a" | "A", true, false) => {
                 event.prevent_default();
                 return self.select_all();
             }
-            ("Home", _, false) => first,
-            ("End", _, false) => last,
-            ("PageDown", false, true) => stride(head, STRIDE, last),
-            ("PageUp", false, true) => stride(head, -STRIDE, last),
+            ("Home", true, false) => first,
+            ("End", true, false) => last,
+            ("PageDown", false, true) => stride(span.head, STRIDE, last),
+            ("PageUp", false, true) => stride(span.head, -STRIDE, last),
+            ("ArrowLeft" | "ArrowUp" | "Home" | "PageUp", ..) if self.is_all() => first,
+            ("ArrowRight" | "ArrowDown" | "End" | "PageDown", ..) if self.is_all() => last,
             _ => return,
         };
         event.prevent_default();
-        self.file.span.set(Span::caret(to));
+        let anchor = if event.shift_key() { span.anchor } else { to };
+        self.file.span.set(Span { anchor, head: to });
         self.file.top.set_value(None);
+        self.mark();
         self.put();
         self.show_selection();
     }
 }
-
 fn stride(from: Spot, by: isize, last: Spot) -> Spot {
     Spot::new(from.line.saturating_add_signed(by).min(last.line), 0)
 }
