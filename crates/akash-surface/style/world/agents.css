@@ -254,7 +254,7 @@
   border-color: currentColor;
 }
 
-.w .w-agents-actions .primary {
+.w .w-agents-actions .primary:not(:disabled, [aria-disabled="true"]) {
   color: var(--on-action);
 }
 
@@ -289,10 +289,6 @@
 
 .w-agents-review .needs {
   display: block;
-}
-
-.w .w-agents-review .primary:disabled {
-  color: var(--quiet);
 }
 
 .w-agents-reason,

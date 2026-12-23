@@ -6,6 +6,7 @@
 mod asked;
 mod bin;
 mod changes;
+pub(super) mod connect;
 mod list;
 mod page;
 mod past;
@@ -18,12 +19,13 @@ mod undo;
 
 use std::collections::HashMap;
 
-use akash_proto::{Deed, Item, ItemId, Offer};
+use akash_proto::{Deed, Item, ItemId, Offer, ProviderId};
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
     areas::{Pressed, Words},
+    icon::{Icon, Sign},
     state::{Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -36,6 +38,7 @@ use undo::Which;
 pub enum Body {
     Settings,
     Changes,
+    Connect(ProviderId),
 }
 
 impl Body {
@@ -43,6 +46,7 @@ impl Body {
         match *self {
             Self::Settings => Size { w: 440.0, h: 0.0 },
             Self::Changes => Size { w: 440.0, h: 560.0 },
+            Self::Connect(_) => Size { w: 410.0, h: 0.0 },
         }
     }
 
@@ -50,6 +54,7 @@ impl Body {
         match self {
             Self::Settings => settings::draw(world, thing),
             Self::Changes => changes::draw(world, thing),
+            Self::Connect(id) => connect::draw(world, id),
         }
     }
 }
@@ -60,6 +65,8 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         Deed::Set { to, .. } => Saving::of(world).wish(to),
         Deed::ShowSettings { about } => settings::open(world, about),
         Deed::ShowHistory => changes::open(world),
+        Deed::Connect { provider } => connect::open(world, provider),
+        Deed::Disconnect { provider } => connect::remove(world, provider),
         Deed::Undo { change } => {
             Saving::of(world).undo(change.map_or(Which::Newest, Which::Change));
         }
@@ -127,6 +134,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
         .into_iter()
         .map(|meant| asked::offer(meant, &now, &providers))
         .chain(recall::offers(world, words))
+        .chain(connect::offers(words, &providers))
         .collect()
 }
 
@@ -134,14 +142,22 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
 pub fn Rail() -> impl IntoView {}
 
 #[component]
-pub fn Foot() -> impl IntoView {}
+pub fn Foot() -> impl IntoView {
+    World::expect().sample.then(|| {
+        view! {
+            <a class="link" href="#next">"Leave samples"</a>
+        }
+    })
+}
 
 #[component]
 pub fn Load() -> impl IntoView {
     let world = World::expect();
     recall::watch(world);
+    connect::follow(world);
     view! {
         <button class="w-system-open" on:click=move |_| settings::turn(world)>
+            <Sign icon=Icon::Tune />
             "Settings "
             <kbd>"Ctrl ,"</kbd>
         </button>

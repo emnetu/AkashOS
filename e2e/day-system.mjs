@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import { api, bootPath, ProtocolError, send } from "./contract.mjs";
 import { file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
 import { action, answer, ask, enterNext, onScreen, show, use } from "./day-ui.mjs";
@@ -63,7 +64,8 @@ async function savedWork(boot) {
 }
 
 export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids }) {
-  const location = page.getByRole("navigation", { name: "Where you are" }).getByText(projectName, { exact: true });
+  const opened = page.getByRole("region", { name: projectName, exact: true });
+  const location = opened.getByRole("heading", { name: projectName, exact: true });
   await show(location, "the open project before restart");
   await photo("before");
   const before = await probe(() => route(bootPath()));
@@ -86,10 +88,14 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   const { places } = await probe(() => route("/api/world"));
   const line = places.find(p => p.id === saved.place)?.standing.line;
   assert(line, "The restarted service did not report the project's standing.");
-  const opened = page.getByRole("region", { name: projectName, exact: true });
   const standing = opened.getByText(line);
   await show(standing, "the restored project's current standing");
-  assert(await onScreen(standing), "The restored standing is outside the window.");
+  // Let the camera finish returning without scrolling or moving it ourselves.
+  const deadline = performance.now() + 5_000;
+  while (!await onScreen(standing)) {
+    assert(performance.now() < deadline, "The restored standing is outside the window.");
+    await delay(50);
+  }
   await photo("returned");
   return `Reopened at ${projectName} without choosing it again: ${line}`;
 }
