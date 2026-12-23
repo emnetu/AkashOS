@@ -162,6 +162,7 @@ pub fn Load() -> impl IntoView {
             <kbd>"Ctrl ,"</kbd>
         </button>
         <button class="w-system-open" on:click=move |_| changes::turn(world)>
+            <Sign icon=Icon::Clock />
             "What changed "
             <kbd>"Alt H"</kbd>
         </button>

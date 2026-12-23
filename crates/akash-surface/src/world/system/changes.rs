@@ -273,7 +273,7 @@ fn line(page: Page, change: &PastChange, clock: &Clock) -> impl IntoView + use<>
             on:mousedown=move |event| page.hold(&event)
             on:click=move |_| at.set(Some(seq))
         >
-            <time role="gridcell">{clock.time(change.at_ms)}</time>
+            <time role="gridcell">{clock.exact(change.at_ms)}</time>
             <div role="gridcell">
                 <span>{past::told(change)}</span>
                 {state.map(|state| view! { " " <small>{state}</small> })}
