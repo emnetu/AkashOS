@@ -139,6 +139,22 @@ pub fn place(spot: Point, sky: Size) -> Camera {
     .showing(rect, sky, MARGIN.h, PLACE_LEAST)
 }
 
+/// A view that was chosen in one window, for another: the same middle, and as much closer
+/// or further away as that window shows a place.
+pub fn again(chosen: Camera, was: Size, sky: Size) -> Camera {
+    let own = |sky| place(Point::default(), sky).zoom;
+    Camera {
+        zoom: chosen.zoom * own(sky) / own(was),
+        ..chosen
+    }
+}
+
+/// The nearest view with all of this in sight, as far from the edge as a place is. It steps
+/// back for that, but not past `least`.
+pub fn whole(view: Camera, rect: Rect, sky: Size, least: f64) -> Camera {
+    view.showing(rect, sky, MARGIN.h, least.min(view.zoom))
+}
+
 /// One thing, as close as its text is meant to be read.
 pub fn thing(rect: Rect, scale: f64, sky: Size) -> Camera {
     Camera::framing(rect, sky, MARGIN, THING_MOST / scale)
@@ -195,6 +211,40 @@ mod tests {
             );
             assert_eq!(table.front + GAP + 66.0, FRAME.h);
         }
+    }
+
+    #[test]
+    fn a_view_somebody_chose_shows_the_same_in_every_window() {
+        let spot = Point {
+            x: 1500.0,
+            y: 600.0,
+        };
+        let (wide, laptop) = (
+            Size {
+                w: 1440.0,
+                h: 736.0,
+            },
+            Size {
+                w: 1280.0,
+                h: 589.0,
+            },
+        );
+        let work = frame(spot);
+        let beside = Rect::new(work.right() + GAP, work.y, 400.0, 500.0);
+        let part = Rect::new(work.x + 500.0, work.y, work.w - 500.0, 300.0);
+        let mut chosen = place(spot, wide);
+        chosen.x += 420.0;
+        for (was, sky) in [(wide, laptop), (laptop, wide), (wide, wide)] {
+            let mut to = again(chosen, was, sky);
+            assert_eq!((to.x, to.y), (chosen.x, chosen.y));
+            for seen in [Rect::around([part, beside]).unwrap(), beside] {
+                to = whole(to, seen, sky, READABLE);
+                assert!(to.eye(sky).holds(&seen) && to.zoom >= READABLE);
+            }
+        }
+        let there = again(chosen, wide, laptop);
+        assert_eq!(there.zoom, place(spot, laptop).zoom);
+        assert_eq!(again(there, laptop, wide), chosen);
     }
 
     #[test]

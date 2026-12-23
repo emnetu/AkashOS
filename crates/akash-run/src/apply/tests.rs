@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 use akash_kernel::Kernel;
-use akash_proto::{PracticeStep, RunReview};
+use akash_proto::{PracticeStep, RunPath, RunReview};
 use serde_json::json;
 
 use super::*;
@@ -186,6 +186,73 @@ async fn what_the_person_changed_meanwhile_stays() {
     let kept = ("page.md".to_owned(), FileOutcome::KeptYours);
     assert_eq!(outcomes(undone), [kept]);
     assert_eq!((is(), checkpoints(&lab, &runs)), (further, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn line_ends_that_a_checkout_changed_are_nobodys_change() {
+    let lab = Lab::new();
+    let file = lab.project().join("page.md");
+    let is = || fs::read_to_string(&file).unwrap();
+    let check_out = |ends: &str| {
+        for name in ["page.md", "hours.toml"] {
+            let file = lab.project().join(name);
+            let text = fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+            fs::write(&file, text.replace('\n', ends)).unwrap();
+        }
+    };
+    let changed = |place: usize| with(&page(), place, &format!("agent {place}."));
+    fs::write(&file, page()).unwrap();
+    let runs = lab.open().await;
+    let mut script = two_places();
+    script.push(read("hours.toml"));
+    let run = finished(&runs, script).await;
+
+    check_out("\r\n");
+    let review = look_at(&runs, &run);
+    assert!(review.outdated.is_empty());
+    assert!(!review.files[0].changed_meanwhile);
+    let shown = RunPath {
+        run_id: run.run_id.clone(),
+        path: "page.md".into(),
+    };
+    let shown = runs.file(&shown).ok().unwrap();
+    assert!(shown.meanwhile.unwrap().is_empty());
+    runs.apply(&accept(&runs, &run, &[0], &[])).unwrap();
+    assert_eq!(is(), changed(2).replace('\n', "\r\n"));
+
+    check_out("\n");
+    assert_eq!(is(), changed(2));
+    runs.undo(&run.run_id).unwrap();
+    assert_eq!(is(), page());
+
+    // And they were changed again between applying and undoing, next to a line of the person.
+    runs.apply(&accept(&runs, &run, &[1], &[])).unwrap();
+    fs::write(&file, with(&is(), 8, "mine 8.")).unwrap();
+    check_out("\r\n");
+    runs.undo(&run.run_id).unwrap();
+    assert_eq!(is(), with(&page(), 8, "mine 8.").replace('\n', "\r\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_written_anew_ends_as_it_did() {
+    let lab = Lab::new();
+    for (name, text) in [("with.md", "one\ntwo\n"), ("without.md", "one\ntwo")] {
+        fs::write(lab.project().join(name), text).unwrap();
+    }
+    let runs = lab.open().await;
+    let script = vec![
+        read("with.md"),
+        write("with.md", "one\n2"),
+        read("without.md"),
+        write("without.md", "one\n2\n"),
+    ];
+    let run = finished(&runs, script).await;
+    runs.apply(&accept(&runs, &run, &[0, 1], &[])).unwrap();
+    let is = all(&lab);
+    assert_eq!(
+        (&*is["with.md"], &*is["without.md"]),
+        ("one\n2\n", "one\n2")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

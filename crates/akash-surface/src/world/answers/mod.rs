@@ -7,6 +7,7 @@
 //! | `frame` | one answer: its sentence, its pieces, and where it came from |
 //! | `said`, `room` | what stands above and below the pieces, and how much room it all takes |
 //! | `way` | what leads on from it |
+//! | `proof` | an answer from what AkashOS keeps itself: its sentence and its records |
 //! | `mail`, `note` | the pieces, one file for each kind of thing |
 //! | `rows` | anything as a table, for what has no piece of its own |
 //! | `parts` | what the pieces are drawn with |
@@ -18,6 +19,7 @@ mod kept;
 mod mail;
 mod note;
 mod parts;
+mod proof;
 mod question;
 mod room;
 mod rows;

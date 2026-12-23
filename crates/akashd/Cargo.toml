@@ -3,6 +3,7 @@ name = "akashd"
 description = "The AkashOS service: one process that serves the surface and answers it."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [features]
@@ -11,6 +12,7 @@ test-hooks = ["akash-agent/test-hooks"]
 
 [dependencies]
 akash-agent.workspace = true
+akash-answers.workspace = true
 akash-cards.workspace = true
 akash-checkpoints.workspace = true
 akash-fs.workspace = true

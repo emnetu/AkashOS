@@ -118,6 +118,12 @@ impl Clock {
         }
     }
 
+    /// The day someone lived this time in.
+    pub(crate) fn around(self, ms: i64) -> Range<i64> {
+        let start = ms - (self.local(ms) - DAWN).rem_euclid(DAY);
+        start..start + DAY
+    }
+
     /// "09:04", as everywhere in the window.
     pub fn time(self, ms: i64) -> String {
         let minutes = self.local(ms).rem_euclid(DAY) / MINUTE;
@@ -178,6 +184,12 @@ mod tests {
         assert!(morning.yesterday().contains(&(TUESDAY + HOUR)));
         assert!(!morning.today().contains(&(TUESDAY + HOUR)));
         assert!(!morning.yesterday().contains(&(TUESDAY - DAY + HOUR)));
+
+        assert_eq!(morning.around(TUESDAY + HOUR), morning.yesterday());
+        assert_eq!(
+            morning.around(TUESDAY - DAY + 4 * HOUR),
+            morning.yesterday()
+        );
 
         let still_up = at(TUESDAY + HOUR);
         assert!(still_up.yesterday().contains(&(TUESDAY - MINUTE)));

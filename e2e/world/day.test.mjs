@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { withChrome, withPage } from "../browser.mjs";
-import { openReview, practiceReceipt, readChanges, reviewChoice } from "../day-practice.mjs";
+import { openReview, practiceReceipt, readChanges, reviewChoice, startPractice } from "../day-practice.mjs";
 import { file, halfName, word } from "../day-project.mjs";
-import { terminal, whySlow } from "../day-system.mjs";
-import { use } from "../day-ui.mjs";
-import { compare, edits, find } from "../day-work.mjs";
+import { openNote, terminal, whySlow } from "../day-system.mjs";
+import { textInSight, use } from "../day-ui.mjs";
+import { compare, edits, find, pauseLine } from "../day-work.mjs";
 import { checkStep } from "../day.mjs";
 
 test("Find keeps the mode and waits for the last batch and warning before paging", () =>
@@ -15,9 +15,11 @@ test("Find keeps the mode and waits for the last batch and warning before paging
       <button onclick="start(this, 'find ')">Find in files</button>
       <input role="combobox" aria-label="Ask">
       <textarea aria-label="timetable.rs" hidden></textarea>
-      <div role="group" aria-label="Matches in project"><div role="status"></div></div>
+      <button onclick="list.textContent = ''">Next file F6</button>
+      <div role="group" aria-label="Matches in project"><div role="status"></div>
+        <button hidden onclick="list.textContent = ''; add('b.rs:8:1 ${word}')">Next</button>
+      </div>
       <div role="listbox"></div>
-      <button hidden onclick="list.textContent = ''; add('b.rs:8:1 ${word}')">Next PgDn</button>
       <script>
         const input = document.querySelector("input");
         const list = document.querySelector("[role=listbox]");
@@ -66,6 +68,20 @@ test("Find keeps the mode and waits for the last batch and warning before paging
     assert.deepEqual(pages, [`a.rs:3:1 ${word}`, `b.rs:8:1 ${word}`]);
   }), { checkGraphics: false }));
 
+test("returning to a wrapped editable region must restore the draft, scroll and exact caret", () =>
+  withChrome(browser => withPage(browser, async page => {
+    const line = "const total = columns.length;";
+    const lines = [...Array(30).fill("row"), "", line, "word ".repeat(24), "}"];
+    const rows = lines.map(text => `<div>${text || "<br>"}</div>`).join("");
+    await page.setContent(`<div role="textbox" aria-label="timetable.rs" contenteditable
+      style="height:120px; width:320px; overflow:auto; font:14px monospace; white-space:pre-wrap"><div>${rows}</div></div>`);
+    const saved = await pauseLine({ page, probe: async () => ({ text: lines.join("\n") }) });
+    assert.equal(saved.location, `timetable.rs:32:${Math.floor(line.length / 2) + 2}`);
+    await saved.same();
+    await page.keyboard.press("ArrowLeft");
+    await assert.rejects(saved.same(), /caret/);
+  }), { checkGraphics: false }));
+
 test("comparison in a file checks both numbered changes and scrolls to read the clipped end", () =>
   withChrome(browser => withPage(browser, async page => {
     const repo = { original: "/// The hours are shown in the same order for all of the days of the week." };
@@ -93,6 +109,48 @@ test("an off-camera key hint is not an advertised alternative to Save", () =>
     const save = () => use(page, page.getByRole("button", { name: "Save" }), "Save",
       { key: "Control+s", hint: /save ctrl s/i });
     await assert.rejects(save(), /No visible Save/);
+  }), { checkGraphics: false }));
+
+test("the standing must be readable, not the empty middle of its wide paragraph", () =>
+  withChrome(browser => withPage(browser, async page => {
+    const sentence = "Everything is committed on day.";
+    await page.setContent(`
+      <p style="position:relative;width:1000px;margin:0">${sentence} <time>Since 08:00</time></p>
+      <button style="position:absolute;top:0;left:425px;width:150px;height:50px">Find in files</button>`);
+    const line = page.getByText(sentence);
+    assert(await textInSight(line, sentence));
+    await page.getByRole("button").evaluate(button => { button.style.left = "240px"; });
+    assert(await textInSight(line, sentence));
+    await page.getByRole("button").evaluate(button => { button.style.left = "0"; });
+    assert(!await textInSight(line, sentence));
+  }), { checkGraphics: false }));
+
+test("a list note is already open, and its Close action is not a search result", () =>
+  withChrome(browser => withPage(browser, async page => {
+    const note = { title: "Packing", body: { text: "- Printed talk\n- Adapter" } };
+    await page.setContent(`
+      <input aria-label="Ask" onkeydown="if(event.key==='Enter') document.querySelector('article').hidden=false">
+      <article hidden><button onclick="this.parentElement.remove()">Close Open my note “Packing”</button>
+        <h1>Packing</h1><ul><li>Printed talk</li><li>Adapter</li></ul>
+      </article>`);
+    const card = await openNote(page, note);
+    assert(await card.getByRole("heading", { name: note.title }).isVisible());
+  }), { checkGraphics: false }));
+
+test("practice chooses the named suggestion even when a refusal is selected first", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent(`
+      <input aria-label="Ask" oninput="options.hidden = false">
+      <div role="listbox" id="options" hidden>
+        <div role="option" aria-selected="true">AkashOS can't do that yet</div>
+        <div role="option" onclick="options.hidden=true; form.hidden=false">Start a practice agent</div>
+      </div>
+      <section id="form" hidden>
+        <input aria-label="What should the agent do?" oninput="start.disabled = !this.value">
+        <button id="start" disabled onclick="this.textContent='Started'">Start practice agent</button>
+      </section>`);
+    await startPractice(page, async () => {});
+    assert(await page.getByRole("button", { name: "Started" }).isVisible());
   }), { checkGraphics: false }));
 
 test("review uses the answer receipt, then the flag, never an off-camera project heading", () =>

@@ -7,6 +7,7 @@ mod index;
 mod objects;
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     io::{self, ErrorKind},
     time::Duration,
@@ -200,6 +201,39 @@ fn oid(bytes: &[u8]) -> Result<ObjectId> {
     ObjectId::from_hex(bytes).map_err(|_| Error::Repository)
 }
 
+fn blob_id(bytes: &[u8]) -> Result<ObjectId> {
+    gix_object::compute_hash(Sha1, Kind::Blob, bytes).map_err(|_| Error::Repository)
+}
+
+fn lf_id(bytes: &[u8]) -> Result<Option<ObjectId>> {
+    if let Ok(text) = compare::text(bytes)
+        && let Cow::Owned(lf) = akash_diff::as_lf(text)
+        // CR CR LF contains a literal CR, not a checkout of a stored CRLF.
+        && !lf.contains("\r\n")
+    {
+        return blob_id(lf.as_bytes()).map(Some);
+    }
+    Ok(None)
+}
+
+// Prefer an exact index match, including a deliberately staged change of endings.
+// Only accept conversion if the resulting bytes identify a known Git blob.
+fn working_id(
+    bytes: &[u8],
+    indexed: Option<ObjectId>,
+    committed: Option<ObjectId>,
+) -> Result<ObjectId> {
+    let id = blob_id(bytes)?;
+    if let Some(stored) = indexed.or(committed)
+        && id != stored
+        && let Some(lf) = lf_id(bytes)?
+        && (lf == stored || Some(lf) == committed)
+    {
+        return Ok(lf);
+    }
+    Ok(id)
+}
+
 fn head(project: &dyn Project) -> Result<(Option<String>, Option<ObjectId>)> {
     let head = optional(project.git_file("HEAD", 4096))?.ok_or(Error::Missing)?;
     let head = std::str::from_utf8(&head)
@@ -308,8 +342,7 @@ impl Budget {
                 if entry.intent {
                     return Ok(Some(ChangeKind::Added));
                 }
-                let id = gix_object::compute_hash(Sha1, Kind::Blob, &bytes)
-                    .map_err(|_| Error::Repository)?;
+                let id = working_id(&bytes, Some(entry.id), None)?;
                 let changed = executable.is_some_and(|x| x != entry.mode.is_executable());
                 Ok((changed || id != entry.id).then_some(ChangeKind::Modified))
             }

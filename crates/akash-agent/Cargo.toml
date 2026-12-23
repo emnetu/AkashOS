@@ -3,6 +3,7 @@ name = "akash-agent"
 description = "Understands a request, chooses cards, fills them with real items."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [features]
