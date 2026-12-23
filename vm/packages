@@ -10,7 +10,7 @@ cog=cog_0.18.5-1_amd64.deb
     "archives/$cog" SHA256:4d5a76480e2449185fd6b7dad88f0337f93882327b02d6e517ebf9d6b93a4f2b
 apt-get -qy --no-install-recommends --download-only \
     -o Dir::State::status="$PWD/status" -o Dir::Cache::archives="$PWD/archives" \
-    install base-files busybox-static util-linux udev acpid dbus-daemon \
+    install base-files busybox-static util-linux udev acpid dbus-daemon tzdata \
     seatd cage "./archives/$cog" bubblewrap xdg-dbus-proxy libglib2.0-bin \
     libegl-mesa0 libgl1-mesa-dri libgles2 fonts-dejavu-core fontconfig
 for deb in archives/*.deb; do dpkg-deb -x "$deb" root; done

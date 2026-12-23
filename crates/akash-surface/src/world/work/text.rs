@@ -132,6 +132,17 @@ impl Moved {
             Spot::new(spot.line.min(last.max(self.line)), spot.at)
         }
     }
+
+    /// This change and the next one, as one piece.
+    pub fn then(self, next: Self) -> Self {
+        let line = self.line.min(next.line);
+        let end = (self.line + self.new).max(next.line + next.old);
+        Self {
+            line,
+            old: end - self.new + self.old - line,
+            new: end - next.old + next.new - line,
+        }
+    }
 }
 
 /// The lines that differ between two versions, as one piece from the first to the last.
@@ -211,6 +222,13 @@ impl Text {
         Self {
             lines,
             marked,
+            ..Self::default()
+        }
+    }
+
+    pub fn of(lines: Vec<Line>) -> Self {
+        Self {
+            lines,
             ..Self::default()
         }
     }
@@ -347,6 +365,28 @@ impl Text {
         }
     }
 
+    /// Ends the text with a line break, or without one, as those lines do. This is a step like
+    /// one that was typed, so that the way back through the typing stays. True if it changed.
+    pub fn end_like(&mut self, lines: &[Line], before: Span) -> bool {
+        let is_broken = |lines: &[Line]| {
+            let last = lines.last().is_some_and(|last| last.text.is_empty());
+            last && lines.len() > 1
+        };
+        let is_wanted = is_broken(lines);
+        if is_broken(&self.lines) == is_wanted {
+            return false;
+        }
+        let end = self.end();
+        if is_wanted {
+            self.replace(end, end, "\n", How::Whole, before);
+        } else {
+            let line = end.line - 1;
+            let from = Spot::new(line, units(self.line(line)));
+            self.replace(from, end, "", How::Whole, before);
+        }
+        true
+    }
+
     /// Puts another version of the whole file here. There is no way back through typing.
     pub fn exchange(&mut self, lines: Vec<Line>) {
         self.lines = lines;
@@ -468,6 +508,34 @@ impl Text {
     }
 }
 
+/// Whether two texts are the same. Lines that nobody touched are the same piece of memory,
+/// so this is quick enough for every key.
+pub fn same(a: &[Line], b: &[Line]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.ending == b.ending && (Rc::ptr_eq(&a.text, &b.text) || a.text == b.text)
+        })
+}
+
+/// How many bytes two lines have in common at the start, and behind that at the end.
+pub fn alike(a: &str, b: &str) -> (usize, usize) {
+    let head = a.chars().zip(b.chars());
+    let head = head.take_while(|(a, b)| a == b);
+    let head = head.map(|(letter, _)| letter.len_utf8()).sum();
+    let tail = a[head..].chars().rev().zip(b[head..].chars().rev());
+    let tail = tail.take_while(|(a, b)| a == b);
+    (head, tail.map(|(letter, _)| letter.len_utf8()).sum())
+}
+
+/// Where the caret stands after text was written at a spot.
+pub fn behind(from: Spot, text: &str) -> Spot {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    match text.rsplit_once('\n') {
+        Some((above, last)) => Spot::new(from.line + above.split('\n').count(), units(last)),
+        None => Spot::new(from.line, from.at + units(&text)),
+    }
+}
+
 fn shift(spot: &mut Spot, old: usize, new: usize) {
     spot.line = (spot.line + new).saturating_sub(old);
 }
@@ -517,6 +585,37 @@ pub fn unit(text: &str, character: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn two_changes_become_one_piece() {
+        let start = "a\nb\nc\nd\ne\nf";
+        for (first, second) in [
+            ((1, 0, 1, 1, "\n\n"), (4, 0, 4, 1, "x")),
+            ((4, 0, 4, 1, "x\ny"), (0, 0, 2, 0, "")),
+            ((1, 0, 3, 1, ""), (1, 0, 1, 0, "1\n2\n3")),
+        ] {
+            let mut text = Text::new(start);
+            let before = text.lines().to_vec();
+            let mut put = |(a, b, c, d, what): (usize, usize, usize, usize, &str)| {
+                let (from, to) = (Spot::new(a, b), Spot::new(c, d));
+                text.replace(from, to, what, How::Whole, Span::caret(from))
+            };
+            let both = put(first).then(put(second));
+            let mut lines = before;
+            let new = text.lines()[both.line..both.line + both.new].to_vec();
+            lines.splice(both.line..both.line + both.old, new);
+            assert_eq!(lines, text.lines());
+        }
+    }
+
+    #[test]
+    fn the_caret_stands_behind_what_was_written() {
+        let from = Spot::new(3, 5);
+        assert_eq!(behind(from, "ab"), Spot::new(3, 7));
+        assert_eq!(behind(from, "é😀"), Spot::new(3, 8));
+        assert_eq!(behind(from, "a\r\nb\rcd"), Spot::new(5, 2));
+        assert_eq!(behind(from, "\n"), Spot::new(4, 0));
+    }
+
     use super::*;
 
     fn caret(line: usize, at: usize) -> Span {
@@ -553,6 +652,26 @@ mod tests {
         let mut alone = Text::new("one");
         write(&mut alone, 0, 3, "\n");
         assert_eq!(alone.whole(), "one\n");
+    }
+
+    #[test]
+    fn a_line_break_at_the_end_comes_and_goes_as_a_step() {
+        for (typed, saved) in [("one\r\ntwo", "one\r\ntwo\r\n"), ("one\ntwo\n", "one\ntwo")] {
+            let mut text = Text::new("");
+            let start = Spot::default();
+            text.replace(start, start, typed, How::Whole, Span::caret(start));
+            text = Text {
+                past: text.past,
+                ..Text::new(typed)
+            };
+            assert!(text.end_like(&split(saved).0, caret(1, 1)));
+            assert_eq!(text.whole(), saved);
+            assert!(!text.end_like(&split(saved).0, caret(1, 1)));
+            let (_, span) = text.undo().unwrap();
+            assert_eq!((text.whole().as_str(), span), (typed, caret(1, 1)));
+            text.undo().unwrap();
+            assert_eq!(text.whole(), "");
+        }
     }
 
     #[test]

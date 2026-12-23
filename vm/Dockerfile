@@ -7,7 +7,7 @@ COPY --from=product /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY snapshot.sources /etc/apt/sources.list.d/debian.sources
 RUN echo 'Acquire::https::CAInfo "/etc/ssl/certs/ca-certificates.crt";' >/etc/apt/apt.conf.d/90akash \
  && apt-get update -q --error-on=any \
- && apt-get install -yq --no-install-recommends cpio e2fsprogs kmod qemu-utils squashfs-tools xz-utils
+ && apt-get install -yq --no-install-recommends cpio e2fsprogs git kmod qemu-utils squashfs-tools xz-utils
 
 WORKDIR /work
 COPY packages .

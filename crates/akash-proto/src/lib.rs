@@ -7,6 +7,7 @@
 //! - [`ViewSpec`]: what the surface draws, after the plan was validated and every
 //!   id was replaced with the real item it names.
 
+mod answer;
 mod api;
 mod checkpoint;
 mod code;
@@ -23,6 +24,7 @@ mod stream;
 mod view;
 mod web;
 
+pub use answer::*;
 pub use api::*;
 pub use checkpoint::*;
 pub use code::*;

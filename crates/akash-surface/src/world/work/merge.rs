@@ -58,10 +58,47 @@ pub struct Merge {
 
 /// Compares what became of `base` on both sides.
 pub fn merge(base: &[Line], mine: &[Line], theirs: &[Line]) -> Merge {
+    let mut merge = Merge::default();
+    for (is_mine, place) in changed(base, mine, theirs) {
+        if is_mine {
+            merge.clashes.push(place);
+        } else {
+            merge.bring.push(Hunk {
+                old: place.mine,
+                new: place.theirs,
+            });
+        }
+    }
+    merge
+}
+
+/// Every place that still waits for a choice. `base` differs from `theirs` only there, and
+/// taking back what was typed doesn't decide anything.
+pub fn waiting(base: &[Line], mine: &[Line], theirs: &[Line]) -> Vec<Clash> {
+    let places = changed(base, mine, theirs).into_iter();
+    places.map(|(_, place)| place).collect()
+}
+
+/// The new `base` once `theirs` is known: theirs, with the old lines wherever both sides
+/// changed something.
+pub fn rebase(base: &[Line], theirs: &[Line], clashes: &[Clash]) -> Vec<Line> {
+    let mut lines = theirs.to_vec();
+    for clash in clashes.iter().rev() {
+        lines.splice(
+            clash.theirs.clone(),
+            base[clash.base.clone()].iter().cloned(),
+        );
+    }
+    lines
+}
+
+/// Where `theirs` changed something that `mine` doesn't have, and whether `mine` changed
+/// something there too.
+fn changed(base: &[Line], mine: &[Line], theirs: &[Line]) -> Vec<(bool, Clash)> {
     let ours = hunks(base, mine);
     let others = hunks(base, theirs);
     let (mut a, mut b) = (ours.iter().peekable(), others.iter().peekable());
-    let mut merge = Merge::default();
+    let mut places = Vec::new();
     // How far each side has moved away from the base so far.
     let (mut here, mut there) = (0isize, 0isize);
     loop {
@@ -87,22 +124,16 @@ pub fn merge(base: &[Line], mine: &[Line], theirs: &[Line]) -> Merge {
         }
         let own = moved(range.start, start_here)..moved(range.end, here);
         let other = moved(range.start, start_there)..moved(range.end, there);
-        match both {
-            (false, true) => merge.bring.push(Hunk {
-                old: own,
-                new: other,
-            }),
-            (true, true) if mine[own.clone()] != theirs[other.clone()] => {
-                merge.clashes.push(Clash {
-                    base: range,
-                    mine: own,
-                    theirs: other,
-                });
-            }
-            _ => {}
+        if both.1 && mine[own.clone()] != theirs[other.clone()] {
+            let place = Clash {
+                base: range,
+                mine: own,
+                theirs: other,
+            };
+            places.push((both.0, place));
         }
     }
-    merge
+    places
 }
 
 fn first(a: &Range<usize>, b: &Range<usize>) -> bool {
@@ -146,24 +177,46 @@ mod tests {
     #[test]
     fn different_lines_come_together() {
         let base = "a\nb\nc\nd\ne\n";
-        assert_eq!(merged(base, "A\nb\nc\nd\ne\n", base), ("A\nb\nc\nd\ne\n".into(), 0));
-        assert_eq!(merged(base, "A\nb\nc\nd\ne\n", "a\nb\nc\nd\nE\n"), ("A\nb\nc\nd\nE\n".into(), 0));
+        assert_eq!(
+            merged(base, "A\nb\nc\nd\ne\n", base),
+            ("A\nb\nc\nd\ne\n".into(), 0)
+        );
+        assert_eq!(
+            merged(base, "A\nb\nc\nd\ne\n", "a\nb\nc\nd\nE\n"),
+            ("A\nb\nc\nd\nE\n".into(), 0)
+        );
         assert_eq!(
             merged(base, "a\nnew\nb\nc\nd\ne\n", "a\nb\nd\ne\nlast\n"),
             ("a\nnew\nb\nd\ne\nlast\n".into(), 0)
         );
         // Neighbours.
-        assert_eq!(merged(base, "a\nB\nc\nd\ne\n", "a\nb\nC\nd\ne\n"), ("a\nB\nC\nd\ne\n".into(), 0));
+        assert_eq!(
+            merged(base, "a\nB\nc\nd\ne\n", "a\nb\nC\nd\ne\n"),
+            ("a\nB\nC\nd\ne\n".into(), 0)
+        );
     }
 
     #[test]
     fn the_same_line_waits_for_the_person() {
         let base = "a\nb\nc\n";
-        assert_eq!(merged(base, "a\nmine\nc\n", "a\ntheirs\nc\n"), ("a\nmine\nc\n".into(), 1));
-        assert_eq!(merged(base, "a\nsame\nc\n", "a\nsame\nc\n"), ("a\nsame\nc\n".into(), 0));
-        assert_eq!(merged(base, "a\nx\nb\nc\n", "a\ny\nb\nc\n"), ("a\nx\nb\nc\n".into(), 1));
+        assert_eq!(
+            merged(base, "a\nmine\nc\n", "a\ntheirs\nc\n"),
+            ("a\nmine\nc\n".into(), 1)
+        );
+        assert_eq!(
+            merged(base, "a\nsame\nc\n", "a\nsame\nc\n"),
+            ("a\nsame\nc\n".into(), 0)
+        );
+        assert_eq!(
+            merged(base, "a\nx\nb\nc\n", "a\ny\nb\nc\n"),
+            ("a\nx\nb\nc\n".into(), 1)
+        );
         assert_eq!(merged(base, "", "a\nB\nc\n"), ("".into(), 1));
-        let found = merge(&lines(base), &lines("0\na\nmine\nc\n"), &lines("a\ntheirs\nmore\nc\n"));
+        let found = merge(
+            &lines(base),
+            &lines("0\na\nmine\nc\n"),
+            &lines("a\ntheirs\nmore\nc\n"),
+        );
         assert_eq!(
             found.clashes,
             [Clash {
@@ -179,6 +232,24 @@ mod tests {
         let base = "a\nb\nc\nd\ne\nf\ng\n";
         let (text, clashes) = merged(base, "a\nB1\nc\nd\ne\nf\ng\n", "0\na\nB2\nc\nd\ne\nF\ng\n");
         assert_eq!((text.as_str(), clashes), ("0\na\nB1\nc\nd\ne\nF\ng\n", 1));
+    }
+
+    #[test]
+    fn a_place_waits_until_someone_chooses() {
+        let (base, theirs) = (lines("a\nb\nc\nd\n"), lines("a\nB2\nc\nd\nmore\n"));
+        let mine = lines("a\nB1\nc\nd\n");
+        let found = merge(&base, &mine, &theirs);
+        let base = rebase(&base, &theirs, &found.clashes);
+        assert_eq!(base, lines("a\nb\nc\nd\nmore\n"));
+        let count = |mine: &str| waiting(&base, &lines(mine), &theirs).len();
+        assert_eq!(count("a\nB1\nc\nd\nmore\n"), 1);
+        // Taking back what was typed would lose the other side's line without a word.
+        assert_eq!(count("a\nb\nc\nd\nmore\n"), 1);
+        assert_eq!(count("a\nB2\nc\nd\nmore\n"), 0);
+        // Both put a line at the same spot.
+        let (base, theirs) = (lines("a\nb\n"), lines("a\ny\nb\n"));
+        let found = merge(&base, &lines("a\nx\nb\n"), &theirs);
+        assert_eq!(rebase(&base, &theirs, &found.clashes), base);
     }
 
     #[test]

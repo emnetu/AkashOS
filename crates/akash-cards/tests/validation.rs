@@ -115,6 +115,7 @@ fn note_view() -> ViewSpec {
             window_ended_days_ago: None,
             drill: None,
         }],
+        evidence: None,
         followups: vec![],
         provenance: Provenance::Local,
         created_ms: 0,

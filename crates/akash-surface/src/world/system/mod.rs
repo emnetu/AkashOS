@@ -10,6 +10,7 @@ pub(super) mod connect;
 mod list;
 mod page;
 mod past;
+mod recall;
 mod row;
 mod saving;
 mod sentences;
@@ -31,6 +32,7 @@ use super::{
 use bin::Bin;
 pub use bin::Gone;
 use saving::Saving;
+pub use settings::is_at_code;
 use undo::Which;
 
 #[derive(Clone)]
@@ -132,6 +134,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     asked::asked(&words.text, &now, at_code, last)
         .into_iter()
         .map(|meant| asked::offer(meant, &now, &providers))
+        .chain(recall::offers(world, words))
         .chain(connect::offers(words, &providers))
         .collect()
 }
@@ -151,6 +154,7 @@ pub fn Foot() -> impl IntoView {
 #[component]
 pub fn Load() -> impl IntoView {
     let world = World::expect();
+    recall::watch(world);
     connect::follow(world);
     view! {
         <button class="w-system-open" on:click=move |_| settings::turn(world)>
@@ -159,6 +163,7 @@ pub fn Load() -> impl IntoView {
             <kbd>"Ctrl ,"</kbd>
         </button>
         <button class="w-system-open" on:click=move |_| changes::turn(world)>
+            <Sign icon=Icon::Clock />
             "What changed "
             <kbd>"Alt H"</kbd>
         </button>

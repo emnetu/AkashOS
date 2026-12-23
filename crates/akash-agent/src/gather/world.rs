@@ -304,12 +304,15 @@ impl World {
         world
     }
 
-    /// What is called exactly this, once words such as "open" and "show me" are taken off.
+    /// What is called exactly this, once words such as "open" and "show me" are taken off, and
+    /// "please" at the end.
     pub fn called_exactly(&self, request: &str) -> &[usize] {
         const OPENING: &str = "open show me read go to back pull bring up find take please can you
             the my";
+        const CLOSING: &str = "please pls plz thanks thank you thx now again for me";
         let words = read(request);
         let opens = |w: &&Word| OPENING.split_whitespace().any(|o| o == w.text);
+        let closes = |w: &&Word| CLOSING.split_whitespace().any(|c| c == w.text);
         // "Show me my notes" means all of them, even if one is called "Notes".
         let telling = |rest: &&[Word]| match rest {
             [] => false,
@@ -317,7 +320,10 @@ impl World {
             _ => true,
         };
         let most = words.iter().take_while(opens).count();
-        let rest = (1..=most).map(|n| &words[n..]).filter(telling);
+        let least = words.len() - words.iter().rev().take_while(closes).count();
+        let ends = (least..=words.len()).rev();
+        let rest = ends.flat_map(|end| (1..=most.min(end)).map(move |n| (n, end)));
+        let rest = rest.map(|(n, end)| &words[n..end]).filter(telling);
         let mut titles = rest.filter_map(|rest| self.titles.get(&spelled(rest)));
         titles.next().map_or(&[], Vec::as_slice)
     }
