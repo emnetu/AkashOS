@@ -5,16 +5,16 @@ use std::{collections::HashMap, sync::Arc};
 use akash_kernel::{OnVolume, Volume};
 use akash_proto::{Item, ItemBody, ItemId};
 use redb::{
-    Builder, CompactionMode, Database, ReadableDatabase, ReadableTable, TableDefinition,
-    TableHandle, WriteTransaction,
+    Builder, CompactionMode, Database, ReadTransaction, ReadableDatabase, ReadableTable,
+    TableDefinition, TableHandle, WriteTransaction,
 };
 
-use crate::{FsError, LOGINS, MAX_ITEM_BYTES, Result, logins::Logins};
+use crate::{FsError, LOGINS, MAX_ITEM_BYTES, Result, history, logins::Logins};
 
-const ITEMS: TableDefinition<&str, &[u8]> = TableDefinition::new("items");
-const RECORDS: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("records");
+pub(crate) const ITEMS: TableDefinition<&str, &[u8]> = TableDefinition::new("items");
+pub(crate) const RECORDS: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("records");
 /// Every sample item ever planted, and whether the person has since made it theirs.
-const SAMPLES: TableDefinition<&str, bool> = TableDefinition::new("samples");
+pub(crate) const SAMPLES: TableDefinition<&str, bool> = TableDefinition::new("samples");
 /// Exists once no login is left anywhere in the volume, not even in its free parts.
 const NO_LOGINS: TableDefinition<(), ()> = TableDefinition::new("no logins");
 /// Takes up the free parts of the volume for a moment, to overwrite them.
@@ -61,7 +61,7 @@ impl Store {
             if new {
                 change.0.open_table(NO_LOGINS).map_err(broken)?;
             }
-            Ok(())
+            history::open_tables(change)
         })?;
         Ok(store)
     }
@@ -126,6 +126,11 @@ impl Store {
         Ok(done)
     }
 
+    /// Everything as it is now, whatever changes meanwhile.
+    pub fn read(&self) -> Result<ReadTransaction> {
+        self.db.begin_read().map_err(broken)
+    }
+
     /// Calls `each` with every stored item, still encoded.
     pub fn for_each_item(&self, mut each: impl FnMut(&str, &[u8])) -> Result<()> {
         let read = self.db.begin_read().map_err(broken)?;
@@ -174,7 +179,7 @@ impl Store {
 }
 
 /// A change in progress. Dropping it without finishing leaves the store as it was.
-pub(crate) struct Change(WriteTransaction);
+pub(crate) struct Change(pub WriteTransaction);
 
 impl Change {
     pub fn put_item(&self, item: &Item) -> Result<()> {
@@ -252,7 +257,7 @@ fn is_finite(item: &Item) -> bool {
     readings.chain(metric.goal).all(f64::is_finite)
 }
 
-fn broken(error: impl std::fmt::Display) -> FsError {
+pub(crate) fn broken(error: impl std::fmt::Display) -> FsError {
     FsError::Store(error.to_string())
 }
 
