@@ -1357,9 +1357,15 @@ impl World {
             untrack(|| self.has_heading(place)).then(|| self.heading(place))
         });
         let both = about.and_then(|about| Rect::around([about, rect]));
-        let eye = from.eye(sky);
-        if eye.holds(&both.unwrap_or(rect)) {
+        let holds = |view: &Camera| view.eye(sky).holds(&both.unwrap_or(rect));
+        if holds(&from) {
             return from;
+        }
+        // Beside the work it is seen like the work, with all of the place in sight.
+        let place = thing.place.and_then(|key| self.place(key));
+        let own = place.map(|place| self.own_view(place));
+        if let Some(own) = own.filter(|own| own.zoom <= from.zoom && holds(own)) {
+            return own;
         }
         let to = both
             .map(|both| from.showing(both, sky, margin, from.zoom))
