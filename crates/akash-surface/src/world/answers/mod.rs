@@ -164,14 +164,21 @@ impl Body {
     }
 
     pub fn size(&self) -> Size {
+        let width = self.state.try_with_untracked(|state| self.width(state));
         Size {
-            w: self
-                .state
-                .try_with_untracked(State::width)
-                .unwrap_or(NARROW)
-                .min(self.most),
+            w: width.unwrap_or(NARROW),
             h: 0.0,
         }
+    }
+
+    /// A question to a project keeps the place it was read at, even if nothing came of it.
+    fn width(&self, state: &State) -> f64 {
+        let reads = || self.asks.with_value(|asks| matches!(asks, Asks::Reader(_)));
+        let width = match state {
+            State::Nothing(_) if reads() => room::WIDE,
+            state => state.width(),
+        };
+        width.min(self.most)
     }
 
     /// Asks. `arrived` runs once there is an answer, or a word about why there is none.
@@ -295,7 +302,7 @@ impl Body {
                 State::There(view) if opened => Some(said::title(view)),
                 _ => None,
             };
-            (state.width().min(self.most), state.line(), title)
+            (self.width(state), state.line(), title)
         });
         if thing.line.with_untracked(|was| *was != line) {
             thing.line.set(line);

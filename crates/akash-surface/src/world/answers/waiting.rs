@@ -5,7 +5,7 @@ use std::time::Duration;
 use akash_proto::{Deed, Notice, NoticeReason, ProviderId, ProviderState, Stage};
 use leptos::prelude::*;
 
-use super::{Asks, Body, Here, State, question::name};
+use super::{Asks, Body, Here, State, question::name, said::size};
 use crate::{onboarding::plan, world::state::World};
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.
@@ -41,29 +41,31 @@ pub fn Asking(body: Body) -> impl IntoView {
         }),
     };
     view! {
-        <Asked />
-        <p class="w-answer-doing" role="status">
-            {doing}
-        </p>
-        <p class="line">
-            {move || {
-                late.get()
-                    .map(|_| {
-                        view! {
-                            <button
-                                type="button"
-                                class="secondary"
-                                on:click=move |_| body.begin(world, true, || {})
-                            >
-                                "Ask without a model"
-                            </button>
-                        }
-                    })
-            }}
-            <button type="button" class="link" on:click=move |_| world.close(thing)>
-                "Cancel"
-            </button>
-        </p>
+        <header class="w-answer-head" data-reading="on">
+            <Asked />
+            <h1 data-size="sentence" aria-live="polite">
+                {doing}
+            </h1>
+            <p class="w-answer-far line">
+                {move || {
+                    late.get()
+                        .map(|_| {
+                            view! {
+                                <button
+                                    type="button"
+                                    class="secondary"
+                                    on:click=move |_| body.begin(world, true, || {})
+                                >
+                                    "Ask without a model"
+                                </button>
+                            }
+                        })
+                }}
+                <button type="button" class="link" on:click=move |_| world.close(thing)>
+                    "Cancel"
+                </button>
+            </p>
+        </header>
     }
 }
 
@@ -91,11 +93,12 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
     let reads = body.asks.with_value(|asks| matches!(asks, Asks::Reader(_)));
     let alone = move || reads && is_alone(world);
     view! {
-        <Asked />
-        <div class="w-answer-nothing" role="alert" data-testid="notice" data-reason=named(reason)>
-            <h1 data-size="sentence">{title}</h1>
-            {(!detail.is_empty()).then(|| view! { <p>{detail}</p> })}
-        </div>
+        <section class="w-answer-view">
+        <header class="w-answer-head" role="alert" data-testid="notice" data-reason=named(reason)>
+            <Asked />
+            <h1 data-size=size(&title)>{title.clone()}</h1>
+            {(!detail.is_empty()).then(|| view! { <p class="w-answer-says">{detail}</p> })}
+        </header>
         <p class="line">
             {can_compose_locally
                 .then(|| {
@@ -141,6 +144,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                     })
             }}
         </p>
+        </section>
     }
 }
 
