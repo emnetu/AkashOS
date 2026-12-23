@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use akash_proto::{Memory, MemoryId, MemoryScope, MemorySource, Remember, Remembered};
+use akash_proto::{Actor, Memory, MemoryId, MemoryScope, MemorySource, Remember, Remembered};
 use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
@@ -11,7 +11,8 @@ use crate::{
 
 impl Memories {
     pub fn remember(&self, fact: Remember) -> Result<Remembered> {
-        self.create(fact, MemorySource::RememberThis)
+        let mut book = self.enabled()?;
+        self.create(&mut book, fact, MemorySource::RememberThis)
     }
 
     pub fn confirm_guess(&self, id: &MemoryId) -> Result<Remembered> {
@@ -21,11 +22,15 @@ impl Memories {
             return Err(Error::NotAGuess);
         }
         memory.source = MemorySource::ConfirmedGuess;
-        self.replace(&book, memory)
+        self.replace(&mut book, memory)
     }
 
-    pub(super) fn create(&self, fact: Remember, source: MemorySource) -> Result<Remembered> {
-        let mut book = self.enabled()?;
+    pub(super) fn create(
+        &self,
+        book: &mut Book,
+        fact: Remember,
+        source: MemorySource,
+    ) -> Result<Remembered> {
         let mut random = [0; 16];
         self.kernel.fill_random(&mut random)?;
         let id = MemoryId(format!("{:032x}", u128::from_be_bytes(random)));
@@ -35,7 +40,8 @@ impl Memories {
             source,
             fact,
         };
-        let mut saved = self.insert(&mut book, vec![memory])?;
+        let by = author(&memory);
+        let mut saved = self.insert(book, vec![memory], by)?;
         Ok(saved.remove(0))
     }
 
@@ -46,7 +52,7 @@ impl Memories {
         let mut memory = self.existing(&mut book, &id)?;
         memory.source = MemorySource::Correction;
         memory.fact = fact;
-        self.replace(&book, memory)
+        self.replace(&mut book, memory)
     }
 
     fn existing(&self, book: &mut Book, id: &MemoryId) -> Result<Memory> {
@@ -56,11 +62,11 @@ impl Memories {
             .ok_or(Error::Missing)
     }
 
-    fn replace(&self, book: &Book, mut memory: Memory) -> Result<Remembered> {
+    pub(super) fn replace(&self, book: &mut Book, mut memory: Memory) -> Result<Remembered> {
         memory.at_ms = self.kernel.now_ms();
         let key = book.keys.get(&memory.id).ok_or(Error::Missing)?;
         let revision = self.revision(&memory, key)?;
-        let undo = self.fs.save_memories(&[revision])?[0];
+        let undo = self.fs.save_memories(author(&memory), &[revision])?[0];
         Ok(receipt((memory, undo)))
     }
 
@@ -71,10 +77,10 @@ impl Memories {
         if memories.is_empty() {
             return Ok(vec![]);
         }
-        self.insert(&mut book, memories)
+        self.insert(&mut book, memories, Actor::Person)
     }
 
-    fn insert(&self, book: &mut Book, memories: Vec<Memory>) -> Result<Vec<Remembered>> {
+    fn insert(&self, book: &mut Book, memories: Vec<Memory>, by: Actor) -> Result<Vec<Remembered>> {
         // Even a full export fits back through the service's 16 MiB import limit.
         const LIMIT: usize = 4096;
         if book.keys.len() + memories.len() > LIMIT
@@ -101,7 +107,7 @@ impl Memories {
         // their undo numbers then land in a single transaction.
         book.keys.extend(keys);
         self.save(book)?;
-        let numbers = self.fs.save_memories(&revisions)?;
+        let numbers = self.fs.save_memories(by, &revisions)?;
         Ok(memories.into_iter().zip(numbers).map(receipt).collect())
     }
 
@@ -139,6 +145,14 @@ impl Memories {
             self.erase(book, expired)?;
         }
         Ok(out)
+    }
+}
+
+fn author(memory: &Memory) -> Actor {
+    if matches!(memory.source, MemorySource::Noticed { .. }) {
+        Actor::AkashOs
+    } else {
+        Actor::Person
     }
 }
 

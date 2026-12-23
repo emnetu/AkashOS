@@ -265,11 +265,15 @@ impl AkashFs {
         Ok(ids)
     }
 
-    /// Saves the person's changes in one transaction, with an undo number per revision.
-    pub fn save_memories(&self, revisions: &[(MemoryId, Vec<u8>)]) -> Result<Vec<u64>> {
+    /// Saves one transaction with an undo number per revision. Automatic saves
+    /// belong to AkashOS, never to the person or to a proposing agent.
+    pub fn save_memories(&self, by: Actor, revisions: &[(MemoryId, Vec<u8>)]) -> Result<Vec<u64>> {
+        if !matches!(by, Actor::Person | Actor::AkashOs) {
+            return Err(FsError::Store("invalid author for a memory".into()));
+        }
         let _changing = self.change();
         let mut numbers = Vec::with_capacity(revisions.len());
-        self.record_as(&Actor::Person, |recording| {
+        self.record_as(&by, |recording| {
             for (id, bytes) in revisions {
                 let seq = recording.next;
                 let target = HistoryTarget::Memory { id: id.clone() };

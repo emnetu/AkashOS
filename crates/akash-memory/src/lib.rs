@@ -191,7 +191,9 @@ mod tests {
         let noticed = MemorySource::Noticed {
             words: guess.sentence.clone(),
         };
-        from.create(guess, noticed.clone()).unwrap();
+        from.create(&mut from.enabled().unwrap(), guess, noticed.clone())
+            .unwrap();
+        assert!(from.fs.newest_undoable().unwrap().is_none());
         from.remember(fact("Keep the spare pens.")).unwrap();
         let file = serde_json::to_vec(&from.export().unwrap()).unwrap();
         let (_, to) = on();
@@ -205,6 +207,12 @@ mod tests {
             .find(|r| r.memory.source == noticed)
             .unwrap();
         assert!(guess.memory.source.guessed());
+        let automatic = akash_proto::HistoryQuery {
+            by: Some(akash_proto::Who::AkashOs),
+            ..Default::default()
+        };
+        assert_eq!(from.fs.history(&automatic).unwrap().entries.len(), 1);
+        assert!(to.fs.history(&automatic).unwrap().entries.is_empty());
         assert_eq!(file, serde_json::to_vec(&to.export().unwrap()).unwrap());
         assert!(matches!(
             to.import(from.export().unwrap()),

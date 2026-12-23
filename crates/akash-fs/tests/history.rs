@@ -107,7 +107,14 @@ fn forgetting_purges_even_undone_revisions_but_not_other_history() {
     let (_, fs) = new();
     let me = fs.by(Actor::Person);
     let id = MemoryId("first".into());
-    let write = |v| fs.save_memories(&[(id.clone(), vec![v; 120])]).unwrap()[0];
+    let write = |v| {
+        fs.save_memories(Actor::Person, &[(id.clone(), vec![v; 120])])
+            .unwrap()[0]
+    };
+    assert!(
+        fs.save_memories(Actor::Terminal, &[(id.clone(), vec![0])])
+            .is_err()
+    );
     let saved = write(1);
     me.put(lease()).unwrap();
     let kept = last(&fs);
