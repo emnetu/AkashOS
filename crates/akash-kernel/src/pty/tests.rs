@@ -69,7 +69,12 @@ async fn resize_and_round_trip_raw_bytes_through_a_worker_owned_pty() {
 #[tokio::test]
 async fn a_blocked_paste_leaves_only_acknowledged_bytes_and_the_lease_is_still_usable() {
     timeout(Duration::from_secs(8), async {
-        let (pty, slave, relay) = pair().await;
+        let (mut pty, slave, relay) = pair().await;
+        // Cut off reporting during this paste. Its next write must not
+        // interrupt the worker's output or the pending acknowledgement.
+        let mut reports = pty.reports.take().unwrap();
+        assert!(reports.read(&mut [0; 64]).await.unwrap() > 0);
+        drop(reports);
         let mut written = 0;
         let start = Instant::now();
         loop {
@@ -101,28 +106,36 @@ async fn a_blocked_paste_leaves_only_acknowledged_bytes_and_the_lease_is_still_u
     .unwrap();
 }
 
-async fn endpoints() -> (Pty, UnixStream, OwnedFd) {
+async fn endpoints() -> (Pty, UnixStream, [OwnedFd; 2]) {
     let (service, mut worker) = UnixStream::pair().unwrap();
-    let (pty, output) = tokio::join!(attach(service, 1, 2, 80, 24), async {
-        let output = worker
-            .async_io(Interest::READABLE, || worker::receive_output(&worker))
+    let (pty, pipes) = tokio::join!(attach(service, 1, 2, 80, 24), async {
+        let pipes = worker
+            .async_io(Interest::READABLE, || worker::receive_pipes(&worker))
             .await
             .unwrap();
         worker.read_exact(&mut [0; 20]).await.unwrap();
         worker.write_u8(VERSION).await.unwrap();
-        output
+        pipes
     });
-    (pty.unwrap(), worker, output)
+    (pty.unwrap(), worker, pipes)
 }
 
 #[tokio::test]
 async fn changing_the_workers_flags_cannot_make_service_reads_blocking() {
-    let (pty, _worker, output) = endpoints().await;
-    fcntl_setfl(&output, OFlags::empty()).unwrap();
-    assert!(!fcntl_getfl(&output).unwrap().contains(OFlags::NONBLOCK));
-    assert!(fcntl_getfl(&pty.output).unwrap().contains(OFlags::NONBLOCK));
+    let (pty, _worker, [output, usage]) = endpoints().await;
+    for (writer, reader) in [
+        (&output, &pty.output),
+        (&usage, pty.reports.as_ref().unwrap()),
+    ] {
+        fcntl_setfl(writer, OFlags::empty()).unwrap();
+        assert!(!fcntl_getfl(writer).unwrap().contains(OFlags::NONBLOCK));
+        assert!(fcntl_getfl(reader).unwrap().contains(OFlags::NONBLOCK));
+    }
+    rustix::io::write(&usage, b"report").unwrap();
     rustix::io::write(&output, b"a").unwrap();
-    assert_eq!(pty.read(&mut [0; 1]).await.unwrap(), 1);
+    let mut byte = [0];
+    assert_eq!(pty.read(&mut byte).await.unwrap(), 1);
+    assert_eq!(byte, *b"a");
     assert!(
         timeout(Duration::from_millis(30), pty.read(&mut [0; 1]))
             .await
@@ -133,7 +146,7 @@ async fn changing_the_workers_flags_cannot_make_service_reads_blocking() {
 #[tokio::test]
 async fn a_late_reply_never_acknowledges_the_next_key() {
     timeout(Duration::from_secs(3), async {
-        let (pty, mut worker, _output) = endpoints().await;
+        let (pty, mut worker, _pipes) = endpoints().await;
         tokio::select! {
             _ = pty.write(b"abc") => panic!("no reply yet"),
             _ = async {

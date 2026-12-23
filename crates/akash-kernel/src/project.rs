@@ -124,6 +124,15 @@ pub trait Terminal: Send + Sync + 'static {
     /// An error means the accepted count is unknown. Never replay the input.
     async fn write(&self, bytes: &[u8]) -> io::Result<usize>;
     async fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
+    /// Bind a service-assigned owner to this lease, never to terminal output.
+    /// A worker without readings can still provide a working terminal.
+    fn report_usage(
+        &mut self,
+        _jobs: &crate::Workloads,
+        _owner: akash_proto::MachineOwner,
+    ) -> bool {
+        false
+    }
 }
 
 #[async_trait::async_trait]

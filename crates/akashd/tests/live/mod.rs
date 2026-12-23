@@ -741,6 +741,8 @@ async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_indepen
     assert_eq!(ids, ["gone", "other"]);
     for invalid in [
         json!({}),
+        json!({"machine":false}),
+        json!({"machine":"yes"}),
         json!({"terminals":[{"session_id":"a"},{"session_id":"a"}]}),
         json!({"terminals":[{"session_id":"a","command":"no"}]}),
     ] {
@@ -749,6 +751,67 @@ async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_indepen
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }
+}
+
+#[tokio::test]
+async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
+    use akash_proto::{FileState, StreamEvent, TerminalOutput};
+    use futures_util::StreamExt;
+    use tokio::time::{Duration, timeout};
+
+    let app = service().await;
+    let path = "/api/stream";
+    let only = post(&app, path, json!({"machine":true})).await;
+    assert_eq!(only.status, StatusCode::OK);
+    assert_eq!(only.header("content-type"), "application/x-ndjson");
+    assert_eq!(only.header("cache-control"), "no-store");
+    let event = only.json::<Value>();
+    assert_eq!(event["source"], "machine");
+    assert_eq!(event["current"], json!({"scope":"unavailable","at_ms":NOW}));
+    assert_eq!(event["workloads"], json!([]));
+    assert!(
+        event["why_slow"]
+            .as_str()
+            .unwrap()
+            .contains("not available")
+    );
+
+    let mixed = request(
+        path,
+        json!({
+            "machine": true,
+            "world": true,
+            "runs": {"after": 0},
+            "terminals": [{"session_id": "gone"}],
+            "files": [{"project_id":"missing", "path":"book", "revision":"0".repeat(64)}]
+        }),
+    );
+    let response = app.oneshot(mixed).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let first = response
+        .into_body()
+        .into_data_stream()
+        .take(5)
+        .map(|line| serde_json::from_slice::<StreamEvent>(&line.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    let lines = timeout(Duration::from_secs(5), first).await.unwrap();
+    assert!(lines.iter().any(|line| matches!(line, StreamEvent::World)));
+    assert!(
+        lines
+            .iter()
+            .any(|line| matches!(line, StreamEvent::Runs(_)))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| matches!(line, StreamEvent::Machine { .. }))
+    );
+    assert!(lines.iter().any(|line| matches!(line,
+        StreamEvent::Terminal { event, .. } if matches!(event.event, TerminalOutput::Ended)
+    )));
+    assert!(lines.iter().any(|line| matches!(line,
+        StreamEvent::File { event } if event.state == FileState::Ended
+    )));
 }
 
 #[tokio::test]
