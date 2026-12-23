@@ -65,12 +65,12 @@ pub fn Code(work: Work) -> impl IntoView {
 /// while no file is open.
 #[component]
 pub fn Ways(work: Work) -> impl IntoView {
-    let many = move || work.files.with(|files| files.len() > 1);
+    let onward = Memo::new(move |_| work.onward());
     view! {
         <nav class="w-work-ways" aria-label="Files">
-            <Show when=many>
-                <button class="link" on:mousedown=stay on:click=move |_| work.turn(1)>
-                    "Next file " <kbd>"F6"</kbd>
+            <Show when=move || onward.get().is_some()>
+                <button class="link" on:mousedown=stay on:click=move |_| { work.turn(1); }>
+                    {move || onward.get()} <kbd>"F6"</kbd>
                 </button>
             </Show>
             <button class="link" on:mousedown=stay on:click=move |_| work.ask(FILE)>
