@@ -1,8 +1,9 @@
 //! What the tests share: a project on disk, runs in it, and stand-ins for agents.
 
 use std::{
+    collections::BTreeMap,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -52,12 +53,15 @@ impl Lab {
             id: shop(),
             project: akash_kernel::Kernel::projects(&*self.kernel)[0].clone(),
         };
+        self.open_with(vec![place]).await
+    }
+
+    pub async fn open_with(&self, places: Vec<Place>) -> Runs {
         // What the runs before were doing lets go of the volume a moment after they end.
         for _ in 0..100 {
             let agents = Arc::new(StandIn(self.briefs.clone()));
             let checkpoints = Arc::new(Checkpoints::new(self.kernel.clone()));
-            let places = vec![place.clone()];
-            match Runs::open(self.kernel.clone(), places, agents, checkpoints) {
+            match Runs::open(self.kernel.clone(), places.clone(), agents, checkpoints) {
                 Ok(runs) => return runs,
                 Err(_) => sleep(Duration::from_millis(50)).await,
             }
@@ -216,6 +220,29 @@ pub(crate) fn kinds(runs: &Runs, run: &Run) -> Vec<RunStepKind> {
     let steps = runs.get(&run.run_id).unwrap().steps;
     assert!(steps.iter().map(|step| step.seq).eq(1..=run.steps));
     steps.into_iter().map(|step| step.kind).collect()
+}
+
+/// Every file below a folder with its text, and every folder and link.
+pub(crate) fn everything(folder: &Path) -> BTreeMap<String, String> {
+    fn collect(folder: &Path, name: &str, found: &mut BTreeMap<String, String>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            let name = format!("{name}{}", entry.file_name().to_str().unwrap());
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                let name = format!("{name}/");
+                collect(&entry.path(), &name, found);
+                found.insert(name, String::new());
+            } else if kind.is_symlink() {
+                found.insert(name, "a link".into());
+            } else {
+                found.insert(name, fs::read_to_string(entry.path()).unwrap());
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    collect(folder, "", &mut found);
+    found
 }
 
 pub(crate) fn conflict<T>(result: crate::Result<T>) -> String {
