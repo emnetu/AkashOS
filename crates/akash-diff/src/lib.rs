@@ -8,13 +8,22 @@ const CONTEXT: u32 = 3;
 const MAX_LINES: usize = 65_536;
 const MAX_OUTPUT: usize = 16_384;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum Error {
-    #[error("Binary data cannot be compared as text.")]
     Binary,
-    #[error("This comparison is too large.")]
     Limit,
 }
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Binary => "Binary data cannot be compared as text.",
+            Self::Limit => "This comparison is too large.",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 

@@ -8,5 +8,4 @@ repository.workspace = true
 [dependencies]
 akash-proto.workspace = true
 imara-diff = { version = "0.2", default-features = false }
-thiserror.workspace = true
 unicode-segmentation = "1"
