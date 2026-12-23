@@ -468,6 +468,19 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     })
 }
 
+/// Whether an agent is done and nothing of it waits for anybody.
+pub fn rests(world: World, body: &Body) -> bool {
+    let Body::Following(id) = body else {
+        return false;
+    };
+    let run = Crew::of(world).find(id);
+    run.is_some_and(|run| match run.state {
+        RunState::Applied => true,
+        RunState::Stopped => run.changed == 0,
+        _ => false,
+    })
+}
+
 /// Carries out what belongs here, and gives back what doesn't.
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
     let crew = Crew::of(world);

@@ -28,6 +28,9 @@ fn in_text(event: &KeyboardEvent) -> bool {
     matches!(tag.as_str(), "TEXTAREA" | "INPUT")
 }
 
+/// How wide a receipt is, as wide as preparing an agent.
+const RECEIPT: f64 = 534.0;
+
 pub(super) fn available(run: &Run) -> bool {
     match run.state {
         RunState::Ready | RunState::Applied => true,
@@ -91,7 +94,13 @@ impl Desk {
     }
 
     fn show(self, page: Page) {
+        // The receipt is a few lines, so it stands beside the work instead of hiding it.
+        let width = match page {
+            Page::Receipt(..) => RECEIPT,
+            _ => super::Body::Review(self.id.get_value()).size().w,
+        };
         if self.page.try_set(page).is_none() {
+            self.crew.world.becomes(self.thing, width);
             self.crew.refocus(self.thing);
         }
     }

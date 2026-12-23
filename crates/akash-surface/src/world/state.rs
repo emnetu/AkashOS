@@ -99,6 +99,8 @@ pub struct Place {
     /// The things that share what is seen at once, in the order of their columns. What came
     /// while somebody was working here waits below everything.
     sharing: StoredValue<Vec<Key>>,
+    /// The ones that have done their part. They stand small at the foot and take no column.
+    resting: StoredValue<Vec<Key>>,
     /// One column can borrow the whole table without changing the order above.
     wide: RwSignal<Option<Key>>,
     /// When it was last drawn, came into sight, or had someone come to it, until they do
@@ -198,8 +200,10 @@ pub struct Thing {
     pub slot: RwSignal<Slot>,
     /// Stands on its own, outside the table of a place.
     pub loose: bool,
-    /// Narrow enough to stand beside the work, which gives way to it as long as it is open.
-    pub aside: bool,
+    /// How wide its contents want to be, which can change with what they show.
+    across: RwSignal<f64>,
+    /// It has become something else and finds its place again.
+    anew: StoredValue<bool>,
     /// How tall its contents are, also where only a part of them is in sight.
     tall: StoredValue<f64>,
     /// The last thing somebody opened or came back to has the highest.
@@ -224,8 +228,21 @@ impl PartialEq for Thing {
 }
 
 impl Thing {
+    /// How large its contents want to be. A height of 0 means as tall as they turn out.
+    pub fn size(&self) -> Size {
+        Size {
+            w: self.across.get_untracked(),
+            ..self.body.with_value(Body::size)
+        }
+    }
+
+    /// Narrow enough to stand beside the work, which gives way to it as long as it is open.
+    pub fn is_narrow(&self) -> bool {
+        self.loose && self.across.get_untracked() <= ASIDE
+    }
+
     fn stands_aside(&self) -> bool {
-        self.aside && self.placed.get_untracked() && !self.kept.get_untracked()
+        self.is_narrow() && self.placed.get_untracked() && !self.kept.get_untracked()
     }
 }
 
@@ -392,6 +409,7 @@ impl World {
             takes: RwSignal::new(Takes::GUESS),
             table: RwSignal::new(self.room.get_untracked().table(Takes::GUESS, 0)),
             sharing: StoredValue::new(Vec::new()),
+            resting: StoredValue::new(Vec::new()),
             wide: RwSignal::new(None),
             came: StoredValue::new(f64::NEG_INFINITY),
             laid: StoredValue::new(f64::NEG_INFINITY),
@@ -423,7 +441,8 @@ impl World {
         let key = self.key();
         self.lasting(|| Thing {
             key,
-            aside: loose && new.body.size().w <= ASIDE,
+            across: RwSignal::new(new.body.size().w),
+            anew: StoredValue::new(false),
             opened: StoredValue::new(key),
             tall: StoredValue::new(0.0),
             id: StoredValue::new(new.id),
@@ -491,15 +510,19 @@ impl World {
         self.beside_after(place, new, "")
     }
 
-    /// The same right behind the thing with this id, if it is there.
+    /// The same right behind the thing with this id, if it is there. What came by itself
+    /// before moves to that column.
     pub fn beside_after(&self, place: Place, new: New, after: &str) -> Thing {
         self.draw_place(place);
+        let before = place.named(after);
         if let Some(thing) = place.named(&new.id) {
-            self.let_in(place, thing.key, None);
+            place
+                .sharing
+                .update_value(|sharing| sharing.retain(|key| *key != thing.key));
+            self.let_in(place, thing.key, before.map(|thing| thing.key));
             return thing;
         }
         let thing = self.new_thing(new, Some(place.key), None, false);
-        let before = place.named(after);
         let at = place.things.with_untracked(|things| {
             let at = things.iter().position(|thing| Some(*thing) == before);
             at.map_or(1.min(things.len()), |at| at + 1)
@@ -510,19 +533,32 @@ impl World {
     }
 
     /// Somebody wants to see this thing beside the work, or beside another one, so the work
-    /// gives it the room that it needs.
+    /// gives it the room that it needs, and so does what has done its part.
     fn let_in(&self, place: Place, thing: Key, after: Option<Key>) {
-        let waits = place.sharing.try_update_value(|sharing| {
-            let waits = !sharing.contains(&thing);
-            if waits {
-                let at = sharing.iter().position(|key| Some(*key) == after);
-                sharing.insert(at.map_or(1.min(sharing.len()), |at| at + 1), thing);
-            }
-            waits
-        });
-        if waits == Some(true) {
-            self.arrange(place);
+        if place.sharing.with_value(|sharing| sharing.contains(&thing)) {
+            return;
         }
+        let mut resting = self.at_rest(place);
+        resting.retain(|key| *key != thing);
+        place.sharing.update_value(|sharing| {
+            sharing.retain(|key| !resting.contains(key));
+            let at = sharing.iter().position(|key| Some(*key) == after);
+            sharing.insert(at.map_or(1.min(sharing.len()), |at| at + 1), thing);
+        });
+        place.resting.set_value(resting);
+        self.arrange(place);
+    }
+
+    /// What has done its part in a place and needs nobody, except where someone is.
+    fn at_rest(&self, place: Place) -> Vec<Key> {
+        let in_hand = self.at.get_untracked().thing;
+        let rests = |thing: &&Thing| {
+            let done = |body: &Body| untrack(|| areas::rests(*self, body));
+            Some(thing.key) != in_hand && thing.body.with_value(done)
+        };
+        place
+            .things
+            .with_untracked(|things| things.iter().filter(rests).map(|t| t.key).collect())
     }
 
     /// Someone is on their way to a place, and what has changed there gets its room before
@@ -595,14 +631,20 @@ impl World {
         self.lay(place, None);
     }
 
-    /// A new table, for everything that is there now.
+    /// A new table, for everything that is there now. The columns somebody has made stay in
+    /// their order.
     fn lay_anew(&self, place: Place) {
-        let things: Vec<Key> = place
+        let resting = self.at_rest(place);
+        let mut things: Vec<Key> = place
             .things
             .with_untracked(|things| things.iter().map(|thing| thing.key).collect());
         let (room, takes) = (self.room.get_untracked(), place.takes.get_untracked());
         place.table.set(room.table(takes, things.len()));
+        things.retain(|key| !resting.contains(key));
+        let was = place.sharing.get_value();
+        things.sort_by_key(|key| was.iter().position(|was| was == key).unwrap_or(was.len()));
         place.sharing.set_value(things);
+        place.resting.set_value(resting);
     }
 
     /// What came by itself gets its share as soon as nobody has to give any for it.
@@ -615,10 +657,11 @@ impl World {
             !loose.iter().any(stands)
         });
         let things = place.things.get_untracked();
+        let resting = self.at_rest(place);
         place.sharing.update_value(|sharing| {
             sharing.retain(|key| things.iter().any(|thing| thing.key == *key));
             for thing in things {
-                let waits = !sharing.contains(&thing.key);
+                let waits = !sharing.contains(&thing.key) && !resting.contains(&thing.key);
                 if waits && is_free && table.has_room(sharing.len()) {
                     sharing.push(thing.key);
                 }
@@ -705,19 +748,18 @@ impl World {
     fn fill_table(&self, place: Place) {
         let table = place.table.get_untracked();
         let wide = place.wide.get_untracked();
-        let sharing = place.sharing.get_value();
+        let (sharing, resting) = (place.sharing.get_value(), place.resting.get_value());
         let turn = |thing: &Thing| sharing.iter().position(|key| *key == thing.key);
+        let rests = |thing: &Thing| resting.iter().position(|key| *key == thing.key);
         let mut things = place.things.get_untracked();
         things.sort_by_key(|thing| {
             (
                 Some(thing.key) != wide,
                 turn(thing).unwrap_or(sharing.len()),
+                rests(thing).unwrap_or(resting.len()),
             )
         });
-        let mut sizes: Vec<Size> = things
-            .iter()
-            .map(|thing| thing.body.with_value(Body::size))
-            .collect();
+        let mut sizes: Vec<Size> = things.iter().map(Thing::size).collect();
         let share = if things.first().is_some_and(|thing| Some(thing.key) == wide) {
             sizes[0].w = table.width;
             1
@@ -726,7 +768,8 @@ impl World {
         };
         let open = self.aside(place).first().copied();
         let open = open.map(|thing| self.size_beside(place, thing));
-        let slots = table.arrange_with(&sizes, share, open);
+        let rest = things.iter().filter(|thing| rests(thing).is_some());
+        let slots = table.arrange_all(&sizes, share, rest.count(), open);
         for (thing, slot) in things.into_iter().zip(slots) {
             if thing.slot.get_untracked() != slot {
                 thing.slot.set(slot);
@@ -766,7 +809,7 @@ impl World {
             self.frame(place).h
         };
         Size {
-            w: thing.body.with_value(Body::size).w.min(ASIDE),
+            w: thing.size().w.min(ASIDE),
             h: thing.tall.get_value().min(low - head),
         }
     }
@@ -1187,7 +1230,7 @@ impl World {
             place,
             thing: Some(thing.key),
         });
-        let mut size = thing.body.with_value(Body::size);
+        let mut size = thing.size();
         size.h = size.h.max(1.0);
         let eye = self.vantage(place);
         thing.slot.set(Slot {
@@ -1238,16 +1281,28 @@ impl World {
         thing
     }
 
+    /// What an open thing shows has become something else, which wants another width. Once
+    /// that has its height it finds its place again: narrow as it may be now, it stands beside
+    /// the work, and the work is in view with it.
+    pub fn becomes(&self, thing: Thing, width: f64) {
+        if thing.loose && thing.across.get_untracked() != width {
+            thing.across.set(width);
+            thing.anew.set_value(true);
+            thing.slot.update(|slot| slot.rect.w = width);
+        }
+    }
+
     /// Gives an open thing its place once its contents have a height, and moves the view
     /// just enough to have it in sight together with what it is about.
     pub fn stand(&self, thing: Thing, height: f64) {
         let place = thing.place.and_then(|key| self.place(key));
         let was = thing.slot.get_untracked().rect;
-        let first = !thing.placed.get_untracked();
-        let mut size = thing.body.with_value(Body::size);
+        let anew = thing.anew.try_update_value(std::mem::take);
+        let first = !thing.placed.get_untracked() || anew == Some(true);
+        let mut size = thing.size();
         size.h = height;
         thing.tall.set_value(height);
-        let beside = place.filter(|_| thing.aside && !thing.kept.get_untracked());
+        let beside = place.filter(|_| thing.is_narrow() && !thing.kept.get_untracked());
         if let Some(place) = beside {
             size = self.size_beside(place, thing);
         }

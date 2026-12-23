@@ -413,6 +413,52 @@ fn something_new_waits_until_nobody_has_to_move_for_it() {
 }
 
 #[test]
+fn what_is_done_stands_small_at_the_foot_and_takes_no_column() {
+    let size = Size { w: 516.0, h: 394.0 };
+    let place = |width: f64, sharing: usize, rest: usize, open: Option<Size>| {
+        let table = Table {
+            front: 996.0,
+            ..table(width)
+        };
+        let slots = table.arrange_all(&vec![size; sharing + rest], sharing, rest, open);
+        let columns = table.arrange(&vec![size; sharing]);
+        for (at, column) in columns.iter().enumerate().take(slots.len() - rest) {
+            assert_eq!(slots[at].rect.x, column.rect.x);
+            assert!(open.is_some() || slots[at].rect.w == column.rect.w);
+        }
+        for (at, slot) in slots.iter().enumerate() {
+            let covers = |other: &Slot| slot.rect.touches(&other.rect);
+            assert!(!slots[at + 1..].iter().any(covers), "{width}: {slots:?}");
+        }
+        slots
+    };
+    // Below the last column, which gives up that much height. The work keeps all of its own.
+    for (width, sharing) in [(1336.0, 2), (1782.0, 2), (1782.0, 3), (3192.0, 3)] {
+        let slots = place(width, sharing, 2, None);
+        assert_eq!(slots[0].rect.bottom(), 996.0);
+        let last = slots[..sharing].last().unwrap().rect;
+        for small in &slots[sharing..] {
+            assert_eq!((small.rect.h, small.rect.bottom()), (132.0, 996.0));
+            assert!(small.scale < 0.5 && small.rect.x >= last.x);
+            assert_eq!(small.rect.y, last.bottom() + 24.0);
+        }
+    }
+    // Beside work that stands alone, at the far end, where nothing else would like to be.
+    for width in [1782.0, 3192.0] {
+        let slots = place(width, 1, 2, None);
+        assert_eq!(slots[2].rect.right(), width);
+        assert_eq!(slots[2].rect.bottom(), 996.0);
+    }
+    // Something that was opened there comes first.
+    let page = Size { w: 516.0, h: 640.0 };
+    assert_eq!(place(1782.0, 1, 2, Some(page))[2].rect.bottom(), 996.0);
+    let page = Size { w: 516.0, h: 884.0 };
+    assert!(place(1782.0, 1, 2, Some(page))[2].rect.y > 996.0);
+    // Too narrow for that: they wait below everything.
+    assert!(place(1188.0, 1, 2, None)[1].rect.y > 996.0);
+}
+
+#[test]
 fn things_in_a_place_share_it_without_covering_each_other() {
     for (width, count) in [1040.0, 1336.0, 1782.0, 2376.0, 3192.0, 4752.0]
         .into_iter()
@@ -426,7 +472,8 @@ fn things_in_a_place_share_it_without_covering_each_other() {
                 h: 640.0,
             })
             .collect();
-        let slots = table.arrange(&sizes);
+        let rest = sizes.len() / 3;
+        let slots = table.arrange_all(&sizes, sizes.len() - rest, rest, None);
         assert_eq!(slots.len(), sizes.len());
         let all = table.extent(&slots);
         let whole = Rect::new(0.0, 0.0, all.w, all.h);
