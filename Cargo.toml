@@ -10,6 +10,7 @@ default-members = [
   "crates/akash-space",
   "crates/akash-agent",
   "crates/akash-live",
+  "crates/akash-run",
   "crates/akashd",
 ]
 
@@ -27,6 +28,7 @@ akash-figures = { path = "crates/akash-figures" }
 akash-space = { path = "crates/akash-space" }
 akash-agent = { path = "crates/akash-agent" }
 akash-live = { path = "crates/akash-live" }
+akash-run = { path = "crates/akash-run" }
 
 anyhow = "1"
 axum = "0.8"
