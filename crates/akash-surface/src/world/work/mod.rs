@@ -34,7 +34,6 @@ use text::Target;
 pub enum Body {
     /// The files of the project with this key.
     Code(Key),
-    Diff(diff::Reading),
 }
 
 impl Body {
@@ -47,17 +46,15 @@ impl Body {
                     h: table.front - table.head,
                 }
             }
-            Self::Diff(_) => Size { w: 960.0, h: 600.0 },
         }
     }
 
-    pub fn draw(self, world: World, thing: Thing) -> AnyView {
+    pub fn draw(self, world: World, _thing: Thing) -> AnyView {
         match self {
             Self::Code(place) => {
                 let work = world.place(place).map(|place| Area::of(world).work(place));
                 work.map(|work| view! { <code::Code work /> }).into_any()
             }
-            Self::Diff(reading) => reading.draw(world, thing),
         }
     }
 }
@@ -103,16 +100,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         }
         Deed::Compare { project, path } => {
             if let Some(work) = work(&project) {
-                let comparison = New {
-                    id: format!("changes/{}", work.place.key),
-                    title: "Changes since the last commit".into(),
-                    line: work.place.name.get_untracked(),
-                    body: areas::Body::Work(Body::Diff(diff::Reading::new())),
-                };
-                let thing = world.open_in(work.place, comparison, work.thing().map(|t| t.key));
-                if let areas::Body::Work(Body::Diff(reading)) = thing.body.get_value() {
-                    reading.start(path);
-                }
+                work.compare(path);
             }
             None
         }
