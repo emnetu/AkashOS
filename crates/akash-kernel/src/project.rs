@@ -471,6 +471,14 @@ impl Project for ProjectDir {
         } else {
             descend(&git, parent)?
         };
+        if parent.starts_with("objects/") {
+            let (file, shared) = regular(&dir, name)?;
+            let raw = contents(file, limit.min(32 << 20))?;
+            if shared {
+                verify_shared_object(parent, name, &raw)?;
+            }
+            return Ok(raw);
+        }
         contents(ordinary(&dir, name)?, limit)
     }
 
@@ -714,6 +722,63 @@ fn pack_name(name: &str) -> bool {
         .is_some_and(|(hash, ext)| hex(hash, 40) && matches!(ext, "idx" | "pack"))
 }
 
+// A local clone can share immutable Git objects, not ordinary files, refs
+// or an index. Do not release even their raw bytes on the name alone.
+fn verify_shared_object(parent: &str, name: &str, raw: &[u8]) -> io::Result<()> {
+    let digest = |bytes: &[u8]| {
+        let mut hash = gix_hash::hasher(gix_hash::Kind::Sha1);
+        hash.update(bytes);
+        hash.try_finalize().map_err(|_| DENIED)
+    };
+    if parent == "objects/pack" {
+        let (body, checksum) = raw.split_last_chunk::<20>().ok_or(DENIED)?;
+        let (id, ext) = name
+            .strip_prefix("pack-")
+            .and_then(|s| s.split_once('.'))
+            .ok_or(DENIED)?;
+        let pack = match ext {
+            "pack"
+                if body.len() >= 12
+                    && matches!(&body[..8], b"PACK\0\0\0\x02" | b"PACK\0\0\0\x03") =>
+            {
+                checksum
+            }
+            "idx" if body.len() >= 8 + 256 * 4 + 20 && body.starts_with(b"\xfftOc\0\0\0\x02") => {
+                body.last_chunk::<20>().ok_or(DENIED)?
+            }
+            _ => return Err(DENIED.into()),
+        };
+        if gix_hash::ObjectId::Sha1(*pack) != id || digest(body)?.as_slice() != checksum {
+            return Err(DENIED.into());
+        }
+    } else {
+        let fan = parent.strip_prefix("objects/").ok_or(DENIED)?;
+        let mut decoder = flate2::bufread::ZlibDecoder::new(raw);
+        let mut data = Vec::new();
+        decoder
+            .by_ref()
+            .take((2 << 20) + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| DENIED)?;
+        if data.len() > 2 << 20 {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        let end = data.iter().position(|&b| b == 0).ok_or(DENIED)?;
+        let (kind, size) = std::str::from_utf8(&data[..end])
+            .ok()
+            .and_then(|s| s.split_once(' '))
+            .ok_or(DENIED)?;
+        if decoder.total_in() != raw.len() as u64
+            || !matches!(kind, "commit" | "tree" | "blob" | "tag")
+            || size != (data.len() - end - 1).to_string()
+            || digest(&data)? != format!("{fan}{name}")
+        {
+            return Err(DENIED.into());
+        }
+    }
+    Ok(())
+}
+
 /// Check a relative name, including names found only in Git metadata.
 /// Git administration directories are never ordinary project paths.
 pub fn check_project_path(path: &str) -> io::Result<()> {
@@ -889,6 +954,14 @@ fn unchanged(file: File, expected: &[u8]) -> io::Result<()> {
 }
 
 fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
+    let (file, shared) = regular(dir, name)?;
+    if shared {
+        return Err(DENIED.into());
+    }
+    Ok(file)
+}
+
+fn regular(dir: &Dir, name: &str) -> io::Result<(File, bool)> {
     #[cfg(not(windows))]
     if !dir.symlink_metadata(name)?.is_file() {
         return Err(DENIED.into());
@@ -911,10 +984,10 @@ fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
     let meta = file.metadata()?;
     #[cfg(windows)]
     reject_reparse(&meta)?;
-    if !meta.is_file() || meta.nlink() != 1 {
+    if !meta.is_file() || meta.nlink() == 0 {
         return Err(DENIED.into());
     }
-    Ok(file)
+    Ok((file, meta.nlink() != 1))
 }
 
 #[cfg(windows)]
