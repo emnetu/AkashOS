@@ -269,7 +269,8 @@ async fn no_tool_reaches_anything_outside_private_or_behind_a_link() {
     assert_eq!((run.changed, on_disk(&lab)), (0, before));
     drop(runs);
     for file in fs::read_dir(lab.folder.path().join("data")).unwrap() {
-        let stored = fs::read(file.unwrap().path()).unwrap();
+        let file = file.unwrap().path();
+        let stored = when_free(|| fs::read(&file)).await;
         let mut parts = stored.windows(SECRET.len());
         assert!(!parts.any(|part| part == SECRET.as_bytes()));
     }
@@ -471,6 +472,7 @@ async fn a_result_never_goes_through_a_link_that_was_made_meanwhile() {
             revision: review.revision,
             blocks: vec![block],
             replace: vec![block],
+            runs_later: vec![],
         }));
         assert!(
             why.ends_with("It is a link now, or can't be changed safely."),
