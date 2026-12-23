@@ -12,13 +12,14 @@ npm test --prefix e2e
 node e2e\run.mjs proof
 $exe = 'D:\akash-build\target-quality\release\akashd.exe'
 node e2e\run.mjs score $exe
+node e2e\run.mjs measure $exe
 node e2e\run.mjs persistence $exe
 node e2e\run.mjs demo $exe
 ```
 
 Each invocation creates a new directory under `D:\akash-build\quality` for
 its report, data and keys. Service runs start only the named executable, bound to
-`127.0.0.1:7805`, and stops that child by PID. Leave that port free. Runs
+`127.0.0.1:7805`, and stop that child by PID. Leave that port free. Runs
 fail on protocol/infrastructure errors and return nonzero on missed gates.
 Do not publish stores, provider exchanges or raw request logs.
 
@@ -37,11 +38,45 @@ in the public glance probe. A notice, malformed stream, missing/duplicate
 `Done` or wrong provenance is not a successful answer. This measures selection,
 not summary quality, numeric rollups, visual quality or live provider behavior.
 
+## Latency and frame pacing
+
+`measure` issues three serial passes over the public requests to `/api/glance`.
+Report nearest-rank p50/p95/max for service `took_us` and, separately, the
+loopback round trip including JSON parsing (ms). These are end-to-end lookups,
+not isolated embedding times. No provider, external network or recording.
+
+Each of the 1x and 4x renderer CPU runs uses ten fresh browser contexts,
+alternating mail and deck requests. CPU throttling doesn't slow the server
+or the RTX 3070. See `report.json` for individual trials. Input times use
+browser event timestamps, not the host's command completion time:
+
+| Interval | End of measurement | Gate per trial |
+| --- | --- | --- |
+| Ctrl+Space keydown | First visible launcher and input frame | <100 ms |
+| Single input event with complete query | Nonempty glance for that exact query | <300 ms |
+| Enter keydown | First drawn dispersing phase | <100 ms |
+| Enter keydown | First visible view with a displayed card | Report ms |
+| Enter keydown | Settled swarm | Report ms |
+
+The in-page observer samples visible content on animation frames and listens
+for actual draw-phase mutations. Chrome trace links each marker to a main
+frame, layer-tree activation, draw and `PipelineReporter` presentation. Missing
+feedback invalidates the measurement. This includes rendering, not monitor
+scanout or human perception. A change after the observer in the same frame
+can cost another frame; swarm onset relies on the draw-time hook contract.
+
+Report presented-frame interval p50/p95/max, worst frame index, effective
+fps, missed 60 Hz slots and Chrome drops, both from keydown and from submit
+until the later of view and settlement. Require at least 60 fps rounded to
+the nearest integer, zero drops and no interval of 1.5 slots or longer. A
+motionless pause can produce a long presentation gap even without a reported
+drop. Don't interpret a fast average as smoothness.
+
 ## Persistence
 
 `persistence` uses the real launcher, pins the result of a Tokyo deck request,
-then generates a different, temporary mail view. It checks the saved placement, closes that
-browser context, stops the child process and starts a new PID on the same
+then generates a different, temporary mail view. It checks the saved placement,
+closes that browser context, stops the child and starts a new PID on the same
 data and keys. Boot, `GET /api/canvas` and a fresh browser must agree: same
 placement geometry, same cards and hydrated ids, no temporary view. This checks
 restart durability, not recovery from a power failure or simultaneous writes.
