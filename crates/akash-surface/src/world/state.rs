@@ -812,7 +812,9 @@ impl World {
             });
             let from = self.vantage(thing.place);
             let least = layout::READABLE.min(from.zoom);
-            self.travel(from.showing(self.rect(thing), self.view.screen(), GAP, least));
+            let rect = self.rect(thing);
+            let to = from.showing(rect, self.view.screen(), GAP, least);
+            self.travel(self.with_heading(to, thing.place, [rect]));
             focus::into(*self, thing);
             return thing;
         }
@@ -860,26 +862,45 @@ impl World {
         thing.slot.set(Slot { rect, scale: 1.0 });
         thing.placed.set(true);
         if self.at.get_untracked().thing == Some(thing.key) {
-            let heading = |place: Place| {
-                let w = place.table.with_untracked(Table::lead);
-                Rect {
-                    w,
-                    ..self.head(place)
-                }
-            };
             let about = thing
                 .about
                 .and_then(|key| self.thing(key))
                 .map(|about| self.rect(about))
-                .or_else(|| Some(heading(self.place(thing.place?)?)));
-            self.travel(self.vantage(thing.place).making_room(
-                rect,
-                about,
-                self.view.screen(),
-                GAP,
-                layout::READABLE + 0.08,
-            ));
+                .or_else(|| Some(self.heading(self.place(thing.place?)?)));
+            let from = self.vantage(thing.place);
+            // Someone who chooses a size has to see it as large as it will be.
+            let least = if thing.body.with_value(Body::shows_sizes) {
+                from.zoom
+            } else {
+                layout::READABLE + 0.08
+            };
+            let to = from.making_room(rect, about, self.view.screen(), GAP, least);
+            self.travel(self.with_heading(to, thing.place, about.into_iter().chain([rect])));
         }
+    }
+
+    /// The same view with the whole heading of a place, where it was cut at an edge and
+    /// everything that `seen` tells of stays whole.
+    fn with_heading(
+        &self,
+        view: Camera,
+        place: Option<Key>,
+        seen: impl IntoIterator<Item = Rect>,
+    ) -> Camera {
+        let Some(place) = place.and_then(|key| self.place(key)) else {
+            return view;
+        };
+        let sky = self.view.screen();
+        let (heading, eye) = (self.heading(place), view.eye(sky));
+        if !eye.touches(&heading) || eye.holds(&heading) {
+            return view;
+        }
+        let seen = seen.into_iter().filter(|rect| eye.holds(rect));
+        let all = Rect::around(seen.chain([heading])).unwrap_or(heading);
+        let mut nearer = [GAP, 1.0]
+            .map(|margin| view.showing(all, sky, margin, view.zoom))
+            .into_iter();
+        nearer.find(|to| to.eye(sky).holds(&all)).unwrap_or(view)
     }
 
     /// Where to look from when something opens in a place: the view someone has, unless
@@ -913,6 +934,14 @@ impl World {
             },
             taken,
         )
+    }
+
+    /// The part of a heading that is above the work itself.
+    fn heading(&self, place: Place) -> Rect {
+        Rect {
+            w: place.table.with_untracked(Table::lead),
+            ..self.head(place)
+        }
     }
 
     /// What a place says about itself.

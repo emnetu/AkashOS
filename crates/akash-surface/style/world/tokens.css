@@ -134,6 +134,9 @@
   --quiet: #c2b8ca;
   --faint: #ada3b8;
   --line-number: #d5ccdb;
+  --code-comment: #c2b8ca;
+  --code-string: #ade0dc;
+  --code-keyword: #c6c4ff;
   --action: #f0bfd6;
   --pressable-quiet: color-mix(in srgb,var(--action) 76%,#707070);
   --on-action: #311b30;
@@ -167,6 +170,9 @@
   --quiet: #5a4e62;
   --faint: #675b71;
   --line-number: #483a51;
+  --code-comment: #514858;
+  --code-string: #125559;
+  --code-keyword: #413977;
   --action: #803a62;
   --pressable-quiet: color-mix(in srgb,var(--action) 66%,#505050);
   --on-action: #fff6f9;

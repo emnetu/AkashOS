@@ -391,6 +391,10 @@
   color: var(--w-ink-2);
 }
 
+.w-thing:not([data-chosen]) .w-out {
+  visibility: hidden;
+}
+
 .w-close {
   flex: none;
   padding: 0;

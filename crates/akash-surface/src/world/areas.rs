@@ -84,6 +84,11 @@ impl Body {
         }
     }
 
+    /// Whether someone judges here how large something looks, as in the settings.
+    pub fn shows_sizes(&self) -> bool {
+        matches!(self, Body::System(_))
+    }
+
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
             Body::System(body) => body.draw(world, thing),

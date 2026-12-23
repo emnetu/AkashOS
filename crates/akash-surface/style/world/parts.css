@@ -125,6 +125,9 @@
   .notice .link { margin-top:var(--space-2); }
 
   .source { font:var(--size-code)/var(--leading-code) var(--code); }
+  ::highlight(akash-comment) { color:var(--code-comment); }
+  ::highlight(akash-string) { color:var(--code-string); }
+  ::highlight(akash-keyword) { color:var(--code-keyword); }
   .terminal { font:var(--size-shell)/var(--leading-shell) var(--code); color:var(--body); }
   .source,.terminal { font-variant-ligatures:none; }
   .terminal em { font-style:normal; color:var(--ink); font-weight:bold; }
@@ -138,7 +141,7 @@
   .hunk.cut { background:var(--removed); color:var(--minus); }
   .hunk:is(.add,.cut) code { color:inherit; }
   .hunk mark { color:var(--ink); background:var(--selection-cut); border-radius:var(--radius-mark); }
-  .hunk .keyword { color:var(--quiet); font-weight:bold; }
+  .hunk .keyword { color:var(--code-keyword); font-weight:bold; }
   .evidence { color:var(--quiet); font-size:var(--size-control); }
   .evidence strong { font-weight:var(--weight-name); color:var(--ink); }
   .gap {
