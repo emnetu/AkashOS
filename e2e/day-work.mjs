@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { basename } from "node:path";
-import { send } from "./contract.mjs";
+import { readFile } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { origin, send } from "./contract.mjs";
 import { file, findInProject, grant, halfName, NotBuilt, route, word } from "./day-project.mjs";
-import { action, answer, ask, named, show, type, use } from "./day-ui.mjs";
+import { action, answer, ask, named, onScreen, show, type, use } from "./day-ui.mjs";
+import { loopback } from "./faults.mjs";
 
 const filename = basename(file);
 const fileLabel = new RegExp(RegExp.escape(filename), "i");
-const editor = page => page.getByRole("textbox", { name: fileLabel });
+const editor = (page, path = file) => page.getByRole("textbox", { name: new RegExp(RegExp.escape(basename(path)), "i") });
 const target = boot => ({ project_id: grant(boot).project_id, path: file });
 const read = boot => route("/api/live/read", target(boot));
 const save = (boot, revision, text) => route("/api/live/save", { ...target(boot), revision, text });
@@ -113,14 +116,14 @@ async function saveInWindow(page) {
     "Save", { key: "Control+s", hint: /\bsave\b.*ctrl\s*\+?\s*s\b/i });
 }
 
-async function openEditor(page) {
-  const field = editor(page);
+async function openEditor(page, path = file) {
+  const field = editor(page, path);
   if (!await field.isVisible()) {
-    await ask(page, `open ${file}`);
-    await answer(page, field, `an editor named ${filename}`);
+    await ask(page, `open ${path}`);
+    await answer(page, field, `an editor named ${basename(path)}`);
   }
   if (await field.getAttribute("aria-readonly") === "true" || await field.getAttribute("readonly") !== null) {
-    throw new NotBuilt(`${filename} is open for reading, not editing.`);
+    throw new NotBuilt(`${basename(path)} is open for reading, not editing.`);
   }
   return field;
 }
@@ -218,4 +221,52 @@ export async function compare({ page, repo, photo, confirm }) {
   await show(page.getByText(/before.*after|removed|added|differences|working changes|comparison/i), "a labelled difference");
   await photo("changes");
   return `Read the old and new text at ${filename}:${versions.index + 1}.`;
+}
+
+export async function preview({ page, boot, repo, photo, probe, confirm }) {
+  const path = "day-preview.html";
+  const source = join(repo.path, path);
+  const before = "Morning departures";
+  const after = "Evening departures";
+  const html = heading => `<!doctype html>\n<meta charset="utf-8">\n<h1>${heading}</h1>\n`;
+  await writeFile(source, html(before), { flag: "wx" });
+  const saved = () => route("/api/live/read", { project_id: grant(boot).project_id, path });
+  const field = await openEditor(page, path);
+  assert((await probe(saved)).text === html(before), "The preview source does not match the project.");
+
+  // A single-file dev server. Refresh reads the actual saved bytes, never the editor's draft.
+  await loopback((request, response) => {
+    if (request.method !== "GET" || request.url !== "/") return response.writeHead(404).end();
+    readFile(source, "utf8", (error, text) => {
+      if (error || (text !== html(before) && text !== html(after))) return response.writeHead(500).end();
+      response.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Refresh: "1",
+        "Content-Security-Policy": `default-src 'none'; frame-ancestors ${origin}`,
+      }).end(text);
+    });
+  }, async url => {
+    await ask(page, `${url}/`);
+    const frame = page.locator(`iframe[src="${url}/"], iframe[src="${url}"]`);
+    const open = action(page, /^(?:open|show|load|start) (?:this |the )?(?:page|preview)\b/i);
+    await answer(page, frame.or(open), "the local page or an action to open it");
+    if (!await frame.isVisible()) await open.click();
+    async function together(heading) {
+      await show(frame.contentFrame().getByRole("heading", { name: heading, exact: true }), `the page saying "${heading}"`);
+      assert(await onScreen(field) && await onScreen(frame), "The editor and the page are not both in sight.");
+      const a = await field.boundingBox();
+      const b = await frame.boundingBox();
+      assert(a.x + a.width <= b.x || b.x + b.width <= a.x, "The page is not beside the editor.");
+    }
+    await together(before);
+    await photo("page");
+    await replaceLine(field, 2, `<h1>${after}</h1>`);
+    await saveInWindow(page);
+    await together(after);
+    await confirm(async () => {
+      assert((await saved()).text === html(after), "The displayed change did not reach the saved file.");
+      return `Read back the new heading in ${path} from the granted project.`;
+    });
+    await photo("changed");
+  });
+  return `Beside the editor the local page changed from "${before}" to "${after}" after Save.`;
 }
