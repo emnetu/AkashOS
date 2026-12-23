@@ -352,7 +352,7 @@ async fn a_failed_checkpoint_blocks_the_save_and_undo_survives_a_new_grant() {
 async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
     let (tmp, kernel) = projects();
     let root = tmp.path().join("river");
-    let app = granted(kernel, tmp.path()).await;
+    let app = granted(kernel.clone(), tmp.path()).await;
     let id = &boot(&app).await.live.projects[0].project_id;
     let folder = json!({"project_id":id,"path":"src","directory":true});
     assert_eq!(
@@ -385,6 +385,12 @@ async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
     );
     assert_eq!(fs::read(root.join("src/moved")).unwrap(), b"first");
     delete["revision"] = moved["revision"].clone();
+    let mut invalid = delete.clone();
+    invalid["recursive"] = json!(true);
+    assert_eq!(
+        post(&app, "/api/live/delete", invalid).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     assert_eq!(
         post(&app, "/api/live/delete", delete).await.status,
         StatusCode::NO_CONTENT
@@ -401,6 +407,66 @@ async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
         StatusCode::NO_CONTENT
     );
     assert!(fs::read_dir(root).unwrap().next().is_none());
+    drop(app);
+    let kept = akash_live::Workspace::new(kernel.clone())
+        .unwrap()
+        .checkpoints();
+    let saved = kept.list(&*kernel.projects()[0]).unwrap();
+    let prior = kept.version(&saved[0].id, "src/moved").unwrap().unwrap();
+    assert_eq!(prior.data, b"first");
+}
+
+#[tokio::test]
+async fn deleting_contents_requires_consent_and_a_checkpoint_covering_the_entire_folder() {
+    let (tmp, kernel) = projects();
+    let root = tmp.path().join("river");
+    let src = root.join("src");
+    let project = &*kernel.projects()[0];
+    project.create("src/tools/run", b"run", true).unwrap();
+    fs::create_dir(src.join("empty")).unwrap();
+    fs::create_dir(src.join("node_modules")).unwrap();
+    fs::write(src.join("image"), [0, 255]).unwrap();
+    fs::write(src.join(".env.example"), "sample").unwrap();
+    let app = granted(kernel.clone(), tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    let delete = |allow_private: bool| {
+        post(
+            &app,
+            "/api/live/delete",
+            json!({"project_id":id, "path":"src", "directory":true,
+                   "recursive":true, "allow_private":allow_private}),
+        )
+    };
+    assert_eq!(delete(false).await.status, StatusCode::FORBIDDEN);
+    let busy = kernel
+        .volume(&format!("checkpoints-{}", project.identity()))
+        .unwrap();
+    assert_eq!(delete(true).await.status, StatusCode::INTERNAL_SERVER_ERROR);
+    drop(busy);
+    let skipped = delete(true).await;
+    assert_eq!(skipped.status, StatusCode::CONFLICT);
+    assert!(skipped.json::<ApiError>().message.contains("checkpoint"));
+    assert_eq!(fs::read(src.join("tools/run")).unwrap(), b"run");
+    assert!(src.join("empty").is_dir());
+    assert_eq!(fs::read(src.join("image")).unwrap(), [0, 255]);
+
+    fs::rename(src.join("node_modules"), root.join("node_modules")).unwrap();
+    assert_eq!(delete(true).await.status, StatusCode::NO_CONTENT);
+    assert!(!src.exists());
+    assert!(root.join("node_modules").is_dir());
+    drop(app);
+    let kept = akash_live::Workspace::new(kernel.clone())
+        .unwrap()
+        .checkpoints();
+    let saved = kept.list(project).unwrap();
+    assert!(matches!(
+        saved[0].covers,
+        akash_proto::Covers::Project { .. }
+    ));
+    let prior = |path| kept.version(&saved[0].id, path).unwrap().unwrap();
+    assert_eq!(prior("src/image").data, [0, 255]);
+    assert_eq!(prior("src/.env.example").data, b"sample");
+    assert_eq!(prior("src/tools/run").executable, cfg!(unix));
 }
 
 #[tokio::test]
@@ -471,35 +537,38 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
     .unwrap();
     let app = granted(kernel, tmp.path()).await;
     let id = &boot(&app).await.live.projects[0].project_id;
-    let search = |kind: &str, query: &str, include: bool| {
-        post(
+    let search = async |kind: &str, query: &str, include: bool| {
+        let mut page = post(
             &app,
             "/api/live/search",
             json!({"project_id":id,"kind":kind,"query":query,"include_ignored":include}),
         )
-    };
-    // A page ends early once something was found, so a busy computer needs several.
-    let found = async |kind: &str, query: &str, include: bool| {
-        let mut page = search(kind, query, include).await.json::<Value>();
+        .await
+        .json::<Value>();
         let mut hits = Vec::new();
         loop {
             hits.append(page["matches"].as_array_mut().unwrap());
-            if page["cursor"].is_null() {
-                return hits;
-            }
-            let more = json!({"project_id":id,"cursor":page["cursor"]});
-            page = post(&app, "/api/live/search/more", more).await.json();
+            let Some(cursor) = page["cursor"].as_u64() else {
+                break hits;
+            };
+            page = post(
+                &app,
+                "/api/live/search/more",
+                json!({"project_id":id, "cursor":cursor}),
+            )
+            .await
+            .json::<Value>();
         }
     };
-    let names = found("name", "srcs/rendrer.rs", false).await;
+    let names = search("name", "srcs/rendrer.rs", false).await;
     assert_eq!(names[0]["path"], "sources/renderer.rs");
     assert_eq!(
         names[0]["positions"],
         json!([0, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18])
     );
-    let names = found("name", "renedrer.rs", false).await;
+    let names = search("name", "renedrer.rs", false).await;
     assert_eq!(names[0]["path"], "sources/renderer.rs");
-    let hits = found("text", "match.42", false).await;
+    let hits = search("text", "match.42", false).await;
     assert_eq!(hits.len(), 3);
     assert_eq!(hits[0]["path"], "public.log");
     assert_eq!(hits[1]["line"], 2);
@@ -507,9 +576,16 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
     assert_eq!(hits[2]["column"], 16);
     assert_eq!(hits[2]["snippet"], "\u{1f34a} match.42 and MATCH.42 here");
     assert_eq!(hits[2]["highlight"], json!({"start":15,"end":23}));
-    assert_eq!(found("regex", r"match\.\d+", true).await.len(), 5);
+    let all = search("regex", r"match\.\d+", true).await;
+    assert_eq!(all.len(), 5);
     assert_eq!(
-        search("regex", "[", true).await.status,
+        post(
+            &app,
+            "/api/live/search",
+            json!({"project_id":id,"kind":"regex","query":"["})
+        )
+        .await
+        .status,
         StatusCode::UNPROCESSABLE_ENTITY
     );
 }
@@ -534,8 +610,13 @@ async fn a_new_project_search_invalidates_even_a_partially_consumed_page() {
             json!({"project_id":id,"cursor":cursor}),
         )
     };
+    assert_eq!(first["matches"][0]["column"], 1);
+    let last = first["matches"].as_array().unwrap().last().unwrap();
     let second = more(&first["cursor"]).await.json::<Value>();
-    assert!(second["matches"][0]["column"].as_u64().unwrap() > 1);
+    assert_eq!(
+        second["matches"][0]["column"],
+        last["column"].as_u64().unwrap() + 5
+    );
     assert_eq!(more(&first["cursor"]).await.status, StatusCode::CONFLICT);
     assert_eq!(
         post(

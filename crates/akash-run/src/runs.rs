@@ -18,7 +18,7 @@ use crate::{
     Agents, Before, Brief, Error, Place, Result,
     copy::{Copy, Trouble},
     office::{Draft, Office, active},
-    question::{Look, choice_of, look_again, make},
+    question::{Look, cause, choice_of, look_again, make},
     random_id,
     store::{Record, Store},
 };
@@ -505,6 +505,7 @@ impl Office {
             Look::Moved(moved, asking) => {
                 *question = *moved;
                 question.outdated.clear();
+                question.cause = cause(&before.project, question);
                 draft.record.asking = Some(asking);
             }
             Look::Gone(gone) if self.works(run) => told = Some(draft.look_again(&gone)),
