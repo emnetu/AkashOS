@@ -257,6 +257,8 @@ pub enum DiffKind {
     Added,
     Deleted,
     Modified,
+    /// LF/CRLF changes only. No lines to mark; the comparison is complete.
+    LineEndings,
     Renamed,
     Unavailable,
 }

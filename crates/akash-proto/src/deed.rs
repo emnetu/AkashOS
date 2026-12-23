@@ -127,6 +127,13 @@ pub enum Deed {
     Ask {
         request: String,
     },
+    /// A question about the project itself. It starts a run that may change nothing, and the
+    /// answer forms in place, with the lines that show it. The offer's `effect` names who gets
+    /// to read the files. Never offered while no agent is connected.
+    AskProject {
+        project: ProjectId,
+        question: String,
+    },
     ShowItem {
         id: ItemId,
     },

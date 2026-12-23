@@ -56,6 +56,29 @@ async fn an_explicit_ask_keeps_no_draft_then_saves_locally_and_answers_with_its_
 }
 
 #[tokio::test]
+async fn a_matching_memory_never_substitutes_for_the_computers_readings() {
+    let app = service().await;
+    enable(&app).await;
+    let saved = post(&app, SAVE, fact("My computer is slow when drawing labels.")).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    let response = post(&app, "/api/ask", typed("Why is my computer slow?")).await;
+    let events: Vec<AgentEvent> = response
+        .body
+        .split_inclusive(|b| *b == b'\n')
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect();
+    assert!(events.iter().any(|event| matches!(
+        event, AgentEvent::View { view }
+            if view.evidence.is_some() && view.title.contains("readings are not available")
+    )));
+    assert!(matches!(
+        events.last(),
+        Some(AgentEvent::Done { memory: None, .. })
+    ));
+    assert!(!String::from_utf8_lossy(&response.body).contains("drawing labels"));
+}
+
+#[tokio::test]
 async fn leaving_checks_only_submissions_since_consent() {
     let app = service().await;
     let ask = async |line| post(&app, "/api/ask", typed(line)).await;

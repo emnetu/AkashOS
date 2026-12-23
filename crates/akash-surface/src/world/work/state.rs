@@ -550,7 +550,8 @@ impl Work {
         }
     }
 
-    /// After a choice, whoever used the keyboard goes to the next one, or back into the text.
+    /// A button goes away once it was pressed. Whoever did that with the keyboard goes to the
+    /// next choice, or back into the text.
     pub fn go_on(self, file: File) {
         let world = self.area.world;
         let Some(thing) = self.thing() else { return };
@@ -713,7 +714,7 @@ impl Work {
 }
 
 impl File {
-    fn new(key: Key, path: &str) -> Self {
+    pub fn new(key: Key, path: &str) -> Self {
         Self {
             key,
             path: StoredValue::new(path.to_owned()),
@@ -781,7 +782,7 @@ impl File {
         if was_there && self.revision.get_value() == read.revision {
             return;
         }
-        self.revision.set_value(read.revision);
+        self.is_at(read.revision);
         if was_there {
             self.hear(split(&read.text).0);
             return;
@@ -792,7 +793,7 @@ impl File {
                 self.hear(split(&read.text).0);
                 let is_draft = self.draft.standing.get_untracked() == Standing::Draft;
                 if is_draft && self.draft.note.with_untracked(Option::is_none) {
-                    self.draft.say("Draft restored.", None);
+                    self.draft.say("Draft restored.");
                 }
             }
             None => self.begin(Text::new(&read.text)),

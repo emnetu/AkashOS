@@ -9,7 +9,7 @@ import { NotBuilt, projectName, standing, withProjectCopy } from "./day-project.
 import {
   restartWindow, serviceExplanation, serviceHistory, terminal, terminalRefusal, undoAndRestore, whySlow,
 } from "./day-system.mjs";
-import { enterNext } from "./day-ui.mjs";
+import { enterNext, show, textInSight } from "./day-ui.mjs";
 import { compare, edit, find, preview, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
 import { withService } from "./service.mjs";
 
@@ -70,13 +70,22 @@ async function openPlace({ page, photo, boot: initial, confirm }) {
     throw new NotBuilt(`${label}. No ${projectName} button in Projects.`);
   }
   assert(line, "No service standing to compare with the place");
-  await place.getByText(line, { exact: true }).waitFor();
+  let summary = place.getByText(line, { exact: true });
+  if (line === "Everything is committed on day.") {
+    const row = projects.getByRole("listitem").filter({ has: page.getByRole("button", { name: projectName, exact: true }) });
+    summary = summary.or(row.getByRole("region", { name: "What changed" })
+      .getByRole("heading", { name: "All committed on day", exact: true }));
+  }
+  await show(summary, "the project's standing in the overview");
+  assert(await textInSight(summary), "The project's standing is out of sight in the overview.");
   await photo("place");
   await place.click();
   const opened = page.getByRole("region", { name: projectName, exact: true });
   // The project name is in the heading, not necessarily in the navigation bar.
   await opened.getByRole("heading", { name: projectName, exact: true }).click({ trial: true });
-  await opened.getByText(line, { exact: true }).waitFor();
+  const sentence = opened.getByText(line, { exact: true });
+  await show(sentence, "the full standing of the open project");
+  assert(await textInSight(sentence), "The open project's standing is outside the window.");
   await photo("open");
   return `Opened ${projectName}: ${line}`;
 }

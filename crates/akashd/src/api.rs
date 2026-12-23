@@ -25,7 +25,7 @@ use axum::{
 };
 
 use crate::{
-    Services, Surface,
+    Services, Surface, answers,
     guard::{CALLBACK, ENTER, HEALTH, STREAM, browser_port, guard, reopen},
     reply::{Body, Fault, Reply, file},
     stream, surface, world as places,
@@ -250,7 +250,9 @@ async fn ask(
     .await?;
     let kernel = services.kernel.clone();
     Ok(stream::answer(kernel, |out| async move {
-        answer.send(&services, request, provider, out).await;
+        if !answers::answer(&services, &request, &out).await {
+            answer.send(&services, request, provider, out).await;
+        }
     }))
 }
 

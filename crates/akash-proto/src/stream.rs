@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckpointWork, FileEvent, MachineReading, Remembered, RunCursor, RunUpdates, SessionId,
-    TerminalCursor, TerminalEvent, WatchFile,
+    CheckpointTrouble, CheckpointWork, FileEvent, MachineReading, Remembered, RunCursor,
+    RunUpdates, SessionId, TerminalCursor, TerminalEvent, WatchFile,
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -58,6 +58,8 @@ pub enum StreamEvent {
     /// going on.
     Checkpoints {
         works: Vec<CheckpointWork>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        trouble: Vec<CheckpointTrouble>,
     },
     Memory {
         receipt: Remembered,

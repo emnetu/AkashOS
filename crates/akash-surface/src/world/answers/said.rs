@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use akash_proto::{Item, ItemBody, ItemKind, Provenance, ViewSpec};
 
-use super::{question::name, rows};
+use super::{proof, question::name, rows};
 use crate::canvas::{
     cards::{
         TOLD,
@@ -23,6 +23,9 @@ pub fn title(view: &ViewSpec) -> String {
 
 /// What it says from far away.
 pub fn line(view: &ViewSpec) -> String {
+    if view.evidence.is_some() {
+        return typeset(&view.title);
+    }
     let said = view.summary.as_deref().map(|said| first(said).0);
     typeset(said.unwrap_or(&view.title))
 }
@@ -58,7 +61,11 @@ impl Top {
             name: None,
             count: None,
         };
-        if only(view, &TOLD) {
+        if view.evidence.is_some() {
+            // The title is the sentence that answers, and the rest qualifies it.
+            top.heading = Some(typeset(&view.title));
+            top.rest = view.summary.as_deref().map(typeset);
+        } else if only(view, &TOLD) {
             top.name = (!is_named(view)).then(|| typeset(&view.title));
         } else if only(view, &WHOLE) {
             let item = view.cards.iter().find_map(|card| card.items.first());
@@ -161,7 +168,7 @@ pub fn facts(item: &Item, clock: Clock) -> Vec<(bool, String)> {
 }
 
 /// "Today" and "Yesterday" in the middle of a line. The names of days stay as they are.
-fn lower(day: &str) -> String {
+pub fn lower(day: &str) -> String {
     match day {
         "Today" | "Yesterday" | "Tomorrow" => day.to_lowercase(),
         day => day.into(),
@@ -181,8 +188,12 @@ pub fn maker(view: &ViewSpec) -> String {
     }
 }
 
-/// When what is shown was read from the store.
+/// When what is shown was read, and what it was read from.
 pub fn read(view: &ViewSpec, clock: Clock) -> String {
+    let from = view.evidence.as_deref();
+    if let Some(origin) = from.and_then(|from| proof::origin(from, clock)) {
+        return origin;
+    }
     let at = view.created_ms;
     let did = if view.cards.iter().all(|card| card.items.is_empty()) {
         "Answered"
@@ -190,9 +201,9 @@ pub fn read(view: &ViewSpec, clock: Clock) -> String {
         "Read"
     };
     if clock.days_away(at) == 0 {
-        format!("{did} at {}", clock.time(at))
+        format!("{did} at {}", clock.exact(at))
     } else {
-        format!("{did} {} at {}", lower(&clock.day(at)), clock.time(at))
+        format!("{did} {} at {}", lower(&clock.day(at)), clock.exact(at))
     }
 }
 

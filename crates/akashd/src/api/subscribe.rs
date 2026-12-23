@@ -52,8 +52,8 @@ pub(super) async fn subscribe(
     if request.checkpoints {
         sources.push(
             stream::unfold(s.live.follow_checkpoints(), |mut listener| async move {
-                let works = listener.next_event().await?;
-                Some((StreamEvent::Checkpoints { works }, listener))
+                let (works, trouble) = listener.next_event().await?;
+                Some((StreamEvent::Checkpoints { works, trouble }, listener))
             })
             .boxed(),
         );
