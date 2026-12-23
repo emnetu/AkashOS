@@ -38,10 +38,11 @@ pub(crate) fn words(text: &str) -> Vec<Word> {
                 && rest.starts_with(|c: char| c.is_ascii_digit());
             match c {
                 '\'' | '’' if rest.starts_with(char::is_alphabetic) => {
-                    // "Kenji's" is about Kenji. "Don't" is one word.
+                    // "Kenji's" is about Kenji, "she'll" about her. "Don't" is one word.
                     let ending = rest.split(|c: char| !c.is_alphanumeric()).next();
-                    if matches!(ending, Some("s" | "S")) {
-                        chars.next();
+                    let ending = ending.unwrap_or_default().to_lowercase();
+                    if ["s", "d", "m", "ll", "re", "ve"].contains(&ending.as_str()) {
+                        chars.nth(ending.len() - 1);
                         words.extend(open.take());
                     }
                 }
@@ -84,46 +85,75 @@ pub(crate) fn stem(plain: &str) -> String {
     Stemmer::create(Algorithm::English).stem(plain).into_owned()
 }
 
-/// Words that shape a request without saying what it is about.
+/// Words that shape a request without saying what it is about. "Nothing" is not here,
+/// because a photo of an empty room may say it.
 pub(crate) fn is_filler(plain: &str) -> bool {
     static FILLER: LazyLock<HashSet<&str>> = LazyLock::new(|| {
-        "a about again all already also always am an and another any anybody anyone anything
-        are arent around as ask asked asking at back be because been being between both bring but
+        "a about after again against all along already also although always am among an and
+        another any anybody anyone anything anyway anywhere are arent around as ask asked asking
+        at back be because been before behind being beside besides between beyond both bring but
         by came can cant come could couldnt create created current currently did didnt display do
-        does doesnt doing dont each either else enough even ever every everybody everyone everything
-        fetch find finding for from gave get gets getting give given go goes going gone gonna got
-        had has hasnt have havent having he hello help her here hers hey hi him his how i id if ill
-        im in instead into is isnt it its ive just kind know let lets list look lot lots looking looks made make
-        makes making many may maybe me might mine more most much must my myself need needed needs
-        neither never nor not of oh ok okay on one ones only onto open or other our ours out over
-        please pull put quite rather really remember right said same saw say saying says search
-        see seen send sending sends sent shall she should show showing since so some somebody
-        someone something somewhere still stuff such sure take tell than thank thanks that thats
-        the their theirs them then there these they theyre thing things think this those though
-        thought through to told too trying up upon us use used very view wanna want wanted wants
-        was wasnt way we well went were werent weve what whats whatever when whenever where whereas
-        whether which while who whom whose why will with within without wont would wouldnt write
-        writes writing written wrote yes yet you youre your yours youve"
+        does doesnt doing dont down during each either else enough etc even ever every everybody
+        everyone everything except fetch few find finding for from further gave get gets getting
+        give given go goes going gone gonna got had hadnt happen happened happening happens has
+        hasnt have havent having he hello help her here hers herself hey hi him himself his how i
+        id if ill im in instead into is isnt it itll its itself ive just kind know let lets list
+        look looking looks lot lots made make makes making many may maybe me might mine more most
+        much must my myself need needed needs neither never no nor not of oh ok okay on once one
+        ones only onto open or other our ours ourselves out over own per perhaps please pull put
+        quite rather really remember right said same saw say saying says search see seen send
+        sending sends sent shall she should shouldnt show showing since so some somebody someone
+        something sometimes somewhere still stuff such sure take tell than thank thanks that thats
+        the their theirs them themselves then there these they theyd theyll theyre theyve thing
+        things think this those though thought through till to told too toward towards trying
+        unless until up upon us use used very view wanna want wanted wants was wasnt way we well
+        went were werent weve what whatever whats when whenever where whereas whether which while
+        who whom whos whose why will with within without wont would wouldnt write writes writing
+        written wrote yes yet you youd youll your youre yours yourself yourselves youve"
             .split_ascii_whitespace()
             .collect()
     });
-    FILLER.contains(plain) || asks_for_latest(plain)
+    FILLER.contains(plain) || Age::asked_by(plain).is_some()
 }
 
 /// Times are for [`crate::Query::since_ms`] and `until_ms`. As words they only count
-/// when a request has no others.
+/// when a request has neither those nor other words.
 pub(crate) fn is_time(plain: &str) -> bool {
     const TIME: &str =
         "ago date dates day days last month months next now quarter quarters soon time times today
-        tomorrow tonight week weeks year years yesterday";
+        tomorrow tonight upcoming week weeks year years yesterday";
     TIME.split_ascii_whitespace().any(|word| word == plain)
 }
 
-pub(crate) fn asks_for_latest(plain: &str) -> bool {
-    matches!(
-        plain,
-        "latest" | "new" | "newest" | "recent" | "recently" | "lately"
-    )
+/// Once a period is given, these only repeat it. Without one they say something: "Sunday
+/// lunch", "who is coming".
+pub(crate) fn repeats_period(plain: &str) -> bool {
+    const WHEN: &str = "monday tuesday wednesday thursday friday saturday sunday weekend january
+        february march april june july august september october november december morning noon
+        afternoon evening night coming";
+    is_time(plain) || WHEN.split_ascii_whitespace().any(|word| word == plain)
+}
+
+/// Small words that make a new word when attached to one: "set up", "setup".
+pub(crate) fn is_particle(plain: &str) -> bool {
+    matches!(plain, "up" | "in" | "out" | "on" | "down" | "over" | "back")
+}
+
+/// Which of several alike a request is after.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Age {
+    Latest,
+    Older,
+}
+
+impl Age {
+    pub fn asked_by(plain: &str) -> Option<Self> {
+        match plain {
+            "latest" | "new" | "newest" | "recent" | "recently" | "lately" => Some(Self::Latest),
+            "older" | "oldest" | "previous" => Some(Self::Older),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -141,6 +171,7 @@ mod tests {
             plain("Don't pay $2,960.50 — Ærø’s"),
             ["dont", "pay", "2960.50", "aero"]
         );
+        assert_eq!(plain("She’ll say I'd"), ["she", "say", "i"]);
         assert_eq!(
             plain("蔵ホール at 18:00"),
             ["蔵", "ホ", "ー", "ル", "at", "18", "00"]

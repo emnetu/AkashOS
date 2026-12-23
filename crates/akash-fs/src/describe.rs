@@ -158,12 +158,26 @@ fn metric_words(metric: &Metric) -> (&'static str, &'static str) {
 }
 
 fn file_words(file: &FileRef) -> String {
-    let also = match file.extension.as_str() {
-        "key" => "deck presentation slides",
-        "ppt" | "pptx" | "odp" => "powerpoint deck presentation slides",
-        "xls" | "xlsx" | "ods" => "excel spreadsheet sheet table",
-        "csv" | "numbers" => "spreadsheet sheet table",
-        _ => "",
+    let format = file.format.to_lowercase();
+    let is = |known: &[&str]| {
+        let mut said = format.split(' ').chain([file.extension.as_str()]);
+        said.any(|word| known.contains(&word))
+    };
+    // A deck saved as a PDF is still a presentation.
+    let also = if is(&[
+        "deck",
+        "slides",
+        "presentation",
+        "key",
+        "ppt",
+        "pptx",
+        "odp",
+    ]) {
+        "deck presentation slides powerpoint"
+    } else if is(&["spreadsheet", "csv", "numbers", "xls", "xlsx", "ods"]) {
+        "spreadsheet sheet table excel"
+    } else {
+        ""
     };
     format!("{} {also} document file", file.format)
 }

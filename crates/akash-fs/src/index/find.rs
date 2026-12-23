@@ -9,8 +9,8 @@ use crate::{
     Query,
     describe::Field,
     meaning::{Direction, NOWHERE, toward},
-    vocabulary::{MOST_TERMS, Reading},
-    words::{asks_for_latest, is_filler, is_time, words},
+    vocabulary::{Asked, MOST_TERMS, Reading},
+    words::{Age, is_filler, is_particle, is_time, repeats_period, words},
 };
 
 /// A request word counts as answered from here. Below, its meaning may still help.
@@ -45,25 +45,34 @@ impl Index {
         if said.is_empty() && !query.text.trim().is_empty() {
             return Vec::new();
         }
-        let latest = said.iter().any(|word| asks_for_latest(&word.plain));
-        let mut asked: Vec<String> = Vec::new();
-        for word in said {
+        let age = said.iter().find_map(|word| Age::asked_by(&word.plain));
+        let mut asked: Vec<Asked> = Vec::new();
+        for (i, word) in said.iter().enumerate() {
             // Far more than are compared, so that a pasted book takes no longer.
             if asked.len() == 4 * MOST_TERMS {
                 break;
             }
-            if !is_filler(&word.plain) && !asked.contains(&word.plain) {
-                asked.push(word.plain);
+            let plain = &word.plain;
+            if is_filler(plain) || asked.iter().any(|known| known.plain == *plain) {
+                continue;
             }
+            let next = said.get(i + 1).map(|next| &next.plain);
+            let next = next.filter(|next| !is_filler(next) || is_particle(next));
+            asked.push(Asked {
+                plain: plain.clone(),
+                joined: next.map(|next| format!("{plain}{next}")),
+            });
         }
-        if asked.iter().any(|word| !is_time(word)) {
-            asked.retain(|word| !is_time(word));
+        if query.since_ms.is_some() || query.until_ms.is_some() {
+            asked.retain(|word| !repeats_period(&word.plain));
+        } else if asked.iter().any(|word| !is_time(&word.plain)) {
+            asked.retain(|word| !is_time(&word.plain));
         }
         if asked.is_empty() {
             return self.around_now(query, limit, now_ms);
         }
-        let reading = self.vocabulary.read(&asked, &self.meaning);
-        let (ranked, weights) = self.rank(query, &reading, latest, now_ms);
+        let reading = self.vocabulary.read(asked, &self.meaning);
+        let (ranked, weights) = self.rank(query, &reading, age, now_ms);
         ranked
             .into_iter()
             .take(limit)
@@ -97,7 +106,7 @@ impl Index {
         &self,
         query: &Query,
         reading: &Reading,
-        latest: bool,
+        age: Option<Age>,
         now_ms: i64,
     ) -> (Vec<Ranked<'_>>, Vec<f32>) {
         // What the filters leave out still counts for its links: the photos linked to
@@ -146,9 +155,10 @@ impl Index {
                 score *= 0.8;
             }
             score *= 0.95 + 0.05 * said.title;
-            score *= match latest {
-                true => 0.5 + 0.5 * entry.freshness(now_ms, 5.0),
-                false => 0.9 + 0.1 * entry.freshness(now_ms, 14.0),
+            score *= match age {
+                Some(Age::Latest) => 0.5 + 0.5 * entry.freshness(now_ms, 5.0),
+                Some(Age::Older) => 1.0 - 0.5 * entry.freshness(now_ms, 14.0),
+                None => 0.9 + 0.1 * entry.freshness(now_ms, 14.0),
             };
             ranked.push(Ranked {
                 entry,
