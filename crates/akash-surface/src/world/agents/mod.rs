@@ -1,16 +1,19 @@
 //! Keep one open thing through the trip with F8. The frame remembers the original
 //! caret and view; the agent area remembers the answers still being written.
 
+mod lines;
 mod question;
 mod sample;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use akash_proto::{
-    Deed, Need, NeedFrom, Offer, QuestionId, Run, RunAgent, RunAnswer, RunId, RunQuestion, RunReply,
+    Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunId,
+    RunQuestion, RunReply,
 };
 use akash_space::Size;
 use leptos::prelude::*;
+use wasm_bindgen_futures::spawn_local;
 
 use super::{
     areas::{self, Pressed, Words},
@@ -18,23 +21,23 @@ use super::{
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
-use crate::canvas::cards::format::Clock;
+use crate::{canvas::cards::format::Clock, live};
 use question::{Draft, Question};
 
 const ATTENTION: &str = "agents/question";
 
-/// Question numbers start over in each run.
+/// The first id survives a second look. Only the current id can be sent.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Asked {
     run: RunId,
-    question: QuestionId,
+    first: QuestionId,
 }
 
 impl Asked {
     fn of(run: &Run) -> Option<Self> {
         Some(Self {
             run: run.run_id.clone(),
-            question: run.question.as_ref()?.question_id.clone(),
+            first: run.question.as_ref()?.first.clone(),
         })
     }
 
@@ -43,7 +46,7 @@ impl Asked {
             .find(|run| run.run_id == self.run)?
             .question
             .as_ref()
-            .filter(|q| q.question_id == self.question)
+            .filter(|q| q.first == self.first)
     }
 }
 
@@ -52,8 +55,9 @@ struct Crew {
     world: World,
     sample: Option<sample::Moment>,
     runs: RwSignal<Vec<Run>>,
+    pending: RwSignal<HashSet<RunId>>,
     current: RwSignal<Option<Asked>>,
-    drafts: StoredValue<HashMap<Asked, Draft>>,
+    drafts: StoredValue<HashMap<Asked, (QuestionId, Draft)>>,
 }
 
 impl Crew {
@@ -66,6 +70,7 @@ impl Crew {
                 world,
                 sample: sample::moment(world),
                 runs: RwSignal::new(Vec::new()),
+                pending: RwSignal::new(HashSet::new()),
                 current: RwSignal::new(None),
                 drafts: StoredValue::new(HashMap::new()),
             };
@@ -75,6 +80,9 @@ impl Crew {
     }
 
     fn clock(self) -> Clock {
+        if self.sample.is_some() {
+            return sample::CLOCK;
+        }
         Clock {
             now_ms: self.world.shell.now_ms.get_untracked(),
             offset_min: self.world.shell.offset_min,
@@ -132,21 +140,21 @@ impl Crew {
     fn refocus(self, thing: Thing) {
         leptos::task::spawn_local(async move {
             leptos::task::tick().await;
-            if self.world.at.get_untracked().thing == Some(thing.key) {
+            if self.world.at.get_untracked().thing == Some(thing.key)
+                && !self.world.asking.is_open()
+            {
+                thing.last.set_value(None);
                 focus::into(self.world, thing);
             }
         });
     }
 
     fn answer(self, answer: RunAnswer) {
-        let asked = Asked {
-            run: answer.run_id.clone(),
-            question: answer.question_id.clone(),
-        };
         let valid = self.runs.with_untracked(|runs| {
-            asked.find(runs).is_some_and(|question| {
-                question.outcome.is_none() && question::valid(question, &answer.answer)
-            })
+            runs.iter()
+                .find(|r| r.run_id == answer.run_id && r.state == akash_proto::RunState::NeedsYou)
+                .and_then(|r| r.question.as_ref())
+                .is_some_and(|q| question::valid(q, &answer))
         });
         if !valid {
             self.world
@@ -154,8 +162,37 @@ impl Crew {
         } else if self.sample.is_some() {
             sample::answer(self, answer);
         } else {
-            self.world.trouble("AkashOS can’t reach this agent yet.");
+            self.request(answer.run_id.clone(), async move {
+                live::post("/api/run/answer", &answer, None).await
+            });
         }
+    }
+
+    fn request(self, id: RunId, send: impl Future<Output = Result<Run, live::Refused>> + 'static) {
+        if self.pending.with_untracked(|busy| busy.contains(&id)) {
+            self.world.say("Still waiting for the agent.", None);
+            return;
+        }
+        self.pending.update(|busy| {
+            busy.insert(id.clone());
+        });
+        spawn_local(async move {
+            match send.await {
+                Ok(run) if run.run_id == id => self.runs.update(|runs| {
+                    // The shared stream may already have brought the next step.
+                    if let Some(old) = runs.iter_mut().find(|old| old.run_id == id)
+                        && old.steps <= run.steps
+                    {
+                        *old = run;
+                    }
+                }),
+                Ok(_) => self.world.trouble("That reply was for a different agent."),
+                Err(error) => self.world.trouble(error.message),
+            }
+            self.pending.update(|busy| {
+                busy.remove(&id);
+            });
+        });
     }
 }
 
@@ -222,15 +259,18 @@ pub fn needs(world: World) -> Vec<(Need, Key)> {
     crew.runs.with(|runs| {
         runs.iter()
             .filter_map(|run| {
-                let q = run.question.as_ref().filter(|q| q.outcome.is_none())?;
+                let q = run
+                    .question
+                    .as_ref()
+                    .filter(|q| q.state == QuestionState::Open)?;
                 let place = places
                     .iter()
                     .find(|p| run.project_id.is_some() && p.project.get() == run.project_id)
                     .or_else(|| places.iter().find(|p| p.desk))?;
                 let name = crew.label(run);
                 let need = Need {
-                    id: format!("question:{}:{}", run.run_id.0, q.question_id.0),
-                    asks: format!("{name} needs you, in {}", run.project),
+                    id: format!("question:{}:{}", run.run_id.0, q.first.0),
+                    asks: format!("1 needs you, in {}", run.project),
                     since_ms: q.asked_ms,
                     by_ms: None,
                     holds_up: vec![name],
@@ -251,7 +291,8 @@ pub fn next(world: World, backwards: bool) -> bool {
         runs.iter()
             .filter_map(|run| {
                 let q = run.question.as_ref()?;
-                (q.outcome.is_none() || backwards).then_some((q.asked_ms, Asked::of(run)?))
+                (q.state == QuestionState::Open || backwards)
+                    .then_some((q.asked_ms, Asked::of(run)?))
             })
             .collect::<Vec<_>>()
     });

@@ -1,46 +1,84 @@
-use akash_proto::{Deed, QuestionOutcome, Run, RunAnswer, RunPlace, RunQuestion, RunReply};
+use akash_proto::{Deed, QuestionState, Run, RunAnswer, RunQuestion, RunReply};
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
-use web_sys::{HtmlInputElement, KeyboardEvent};
+use web_sys::{Element, KeyboardEvent};
 
-use super::{Asked, Crew, Thing, sample};
+use super::{Asked, Crew, Thing, lines, sample};
+use crate::canvas::cards::format::length;
 
 #[derive(Clone, Default)]
 pub(super) struct Draft {
     text: String,
-    pick: Option<u32>,
+    picked: Option<RunReply>,
 }
 
 impl Draft {
     fn reply(&self) -> Option<RunReply> {
-        if let Some(choice) = self.pick {
-            Some(RunReply::Choice { choice })
-        } else {
+        self.picked.clone().or_else(|| {
             let text = self.text.trim();
             (!text.is_empty()).then(|| RunReply::Words { text: text.into() })
+        })
+    }
+
+    fn preview(&self) -> Option<u32> {
+        match self.picked {
+            Some(RunReply::Choice { choice }) => Some(choice),
+            Some(RunReply::Agent) => Some(0),
+            _ => None,
         }
     }
 }
 
-pub(super) fn valid(question: &RunQuestion, reply: &RunReply) -> bool {
-    match reply {
-        RunReply::Choice { choice } => question.choices.get(*choice as usize).is_some(),
-        RunReply::Words { text } => !text.trim().is_empty(),
-    }
+pub(super) fn valid(q: &RunQuestion, answer: &RunAnswer) -> bool {
+    q.question_id == answer.question_id
+        && q.state == QuestionState::Open
+        && match &answer.answer {
+            RunReply::Choice { choice } => q.choices.get(*choice as usize).is_some(),
+            RunReply::Words { text } => !text.trim().is_empty(),
+            RunReply::Agent => q.suggestion.is_some() && !q.choices.is_empty(),
+        }
 }
 
-fn numeric(question: &RunQuestion) -> bool {
-    question
+fn numeric(q: &RunQuestion) -> bool {
+    q.choices.iter().any(|c| {
+        c.answer
+            .0
+            .trim_start()
+            .starts_with(|c: char| c.is_ascii_digit())
+    })
+}
+
+#[derive(Clone)]
+struct Answer {
+    word: String,
+    effect: String,
+    reply: RunReply,
+}
+
+fn answers(q: &RunQuestion) -> Vec<Answer> {
+    let mut answers = q
         .choices
         .iter()
-        .any(|c| c.answer.0.starts_with(|c: char| c.is_ascii_digit()))
-}
-
-fn sentence(text: &str) -> (String, String) {
-    match text.split_once("‹›") {
-        Some((before, after)) => (before.into(), after.into()),
-        None => (format!("{text} "), String::new()),
+        .enumerate()
+        .map(|(i, choice)| Answer {
+            word: choice.answer.0.clone(),
+            effect: choice.effect.0.clone(),
+            reply: RunReply::Choice { choice: i as u32 },
+        })
+        .collect::<Vec<_>>();
+    if let (Some(why), Some(first)) = (&q.suggestion, answers.first()) {
+        let word = first.word.clone();
+        // The service always carries the suggestion first. Kite offers it third.
+        if q.first.0 == sample::SWAP {
+            answers.rotate_left(1);
+        }
+        answers.push(Answer {
+            word,
+            effect: why.0.clone(),
+            reply: RunReply::Agent,
+        });
     }
+    answers
 }
 
 #[component]
@@ -66,12 +104,19 @@ pub(super) fn Question(crew: Crew, thing: Thing) -> impl IntoView {
         let Some(run) = run else {
             return ().into_any();
         };
-        let draft = crew
-            .drafts
-            .with_value(|drafts| drafts.get(&asked).cloned().unwrap_or_default());
-        match q.outcome.clone() {
-            Some(outcome) => closed(crew, thing, run, q, outcome, draft),
-            None => open(crew, thing, run, asked, q, draft),
+        let mut draft = Draft::default();
+        if let Some((revision, saved)) = crew.drafts.with_value(|all| all.get(&asked).cloned())
+            && (revision == q.question_id
+                || saved.picked.is_none()
+                || q.state != QuestionState::Open)
+        {
+            draft = saved;
+        }
+        crew.refocus(thing);
+        if q.state == QuestionState::Open {
+            open(crew, thing, run, asked, q, draft)
+        } else {
+            outcome(crew, thing, run, q, draft)
         }
     }
 }
@@ -81,29 +126,35 @@ fn open(crew: Crew, thing: Thing, run: Run, asked: Asked, q: RunQuestion, was: D
     let who = crew.name(&run);
     let clock = crew.clock();
     let when = clock.stamp(q.asked_ms);
+    let waited = clock.now_ms.saturating_sub(q.asked_ms);
+    let duration = (waited >= 60_000).then(|| format!(", for {}", length(waited)));
     let began = clock.stamp(run.started_ms);
     let digits = numeric(&q);
-    let count = q.choices.len() as u32;
-    let (before, after) = sentence(&q.question.0);
+    let options = StoredValue::new(answers(&q));
+    let count = options.with_value(Vec::len);
     let asked = StoredValue::new(asked);
+    let revision = StoredValue::new(q.question_id.clone());
+    let pending = move || {
+        crew.pending
+            .with(|busy| asked.with_value(|id| busy.contains(&id.run)))
+    };
     let draft = RwSignal::new(was);
     let nudge = RwSignal::new("");
     let gap = NodeRef::<html::Input>::new();
     let update = move |new: Draft| {
         nudge.set("");
         crew.drafts.update_value(|drafts| {
-            drafts.insert(asked.get_value(), new.clone());
+            drafts.insert(asked.get_value(), (revision.get_value(), new.clone()));
         });
         draft.set(new);
     };
-    let choices = StoredValue::new(q.choices);
-    let pick = move |i: u32| {
-        let word =
-            choices.with_value(|choices| choices.get(i as usize).map(|c| c.answer.0.clone()));
-        if let Some(text) = word {
+    let pick = move |i: usize| {
+        if !pending()
+            && let Some(answer) = options.with_value(|all| all.get(i).cloned())
+        {
             update(Draft {
-                pick: Some(i),
-                text,
+                text: answer.word,
+                picked: Some(answer.reply),
             });
             if let Some(gap) = gap.get_untracked() {
                 let _ = gap.focus();
@@ -111,27 +162,27 @@ fn open(crew: Crew, thing: Thing, run: Run, asked: Asked, q: RunQuestion, was: D
         }
     };
     let type_in = move |text: String| {
-        let pick = choices.with_value(|choices| {
-            choices
-                .iter()
-                .position(|c| c.answer.0 == text.trim())
-                .map(|i| i as u32)
+        let picked = options.with_value(|all| {
+            all.iter()
+                .find(|c| c.word == text.trim())
+                .map(|c| c.reply.clone())
         });
-        update(Draft { text, pick });
+        update(Draft { text, picked });
     };
     let answer = move || {
         let Some(answer) = draft.with_untracked(Draft::reply) else {
             nudge.set("Pick one, or type.");
             return;
         };
-        let Asked { run, question } = asked.get_value();
+        let run = asked.get_value().run;
+        let question = revision.get_value();
         match answer {
             RunReply::Choice { choice } => world.run(Deed::AnswerRun {
                 run,
                 question,
                 choice,
             }),
-            RunReply::Words { .. } => crew.answer(RunAnswer {
+            _ => crew.answer(RunAnswer {
                 run_id: run,
                 question_id: question,
                 answer,
@@ -143,76 +194,87 @@ fn open(crew: Crew, thing: Thing, run: Run, asked: Asked, q: RunQuestion, was: D
             run: asked.get_value().run,
         })
     };
+    let selected = Memo::new(move |_| {
+        let picked = draft.with(|d| d.picked.clone())?;
+        options.with_value(|all| all.iter().position(|c| c.reply == picked))
+    });
     let key = move |e: KeyboardEvent| {
-        if !e.is_trusted()
-            || e.is_composing()
-            || e.key_code() == 229
-            || e.ctrl_key()
-            || e.meta_key()
-            || e.alt_key()
-        {
+        if !plain(&e) {
             return;
         }
-        let input = e
-            .target()
-            .is_some_and(|t| t.is_instance_of::<HtmlInputElement>());
-        let (picked, writing) =
-            draft.with_untracked(|d| (d.pick, d.pick.is_none() && !d.text.is_empty()));
+        let Some(target) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+            return;
+        };
+        let input = target.has_attribute("data-field");
+        let radio = target
+            .get_attribute("data-answer")
+            .and_then(|s| s.parse::<usize>().ok());
+        let picked = selected.get_untracked();
+        let writing = input && picked.is_none() && draft.with_untracked(|d| !d.text.is_empty());
         match e.key().as_str() {
             "Escape" => world.close(thing),
-            "F9" => {
-                if !e.repeat() {
-                    stop();
-                }
-            }
-            "Enter" if input => {
-                if !e.repeat() {
+            "F9" if !e.repeat() => stop(),
+            "Enter" if (input || radio.is_some()) && !e.repeat() => {
+                if let Some(i) = radio.filter(|at| picked != Some(*at)) {
+                    pick(i);
+                } else {
                     answer();
                 }
             }
-            "ArrowDown" if input && !writing && count > 0 => {
+            "ArrowDown" if (input || radio.is_some()) && !writing && count > 0 => {
                 pick(picked.map_or(0, |at| (at + 1).min(count - 1)));
             }
-            "ArrowUp" if input && !writing && count > 0 => {
+            "ArrowUp" if (input || radio.is_some()) && !writing && count > 0 => {
                 pick(picked.map_or(count - 1, |at| at.saturating_sub(1)));
             }
             digit if !digits && !writing && matches!(digit.as_bytes(), [b'1'..=b'9']) => {
-                pick(u32::from(digit.as_bytes()[0] - b'1'));
+                pick(usize::from(digit.as_bytes()[0] - b'1'));
+            }
+            "Backspace" if !input => {
+                update(Draft::default());
+                if let Some(gap) = gap.get_untracked() {
+                    let _ = gap.focus();
+                }
+            }
+            letter if !input && letter != " " && letter.chars().count() == 1 => {
+                if let Some(gap) = gap.get_untracked() {
+                    let _ = gap.focus();
+                }
+                return;
             }
             _ => return,
         }
         e.prevent_default();
     };
-    let rows = choices
-        .get_value()
-        .into_iter()
-        .enumerate()
-        .map(|(i, choice)| {
-            let id = format!("answer-{}-{i}", thing.key);
-            let i = i as u32;
-            let number = i + 1;
-            let picked = move || draft.with(|d| d.pick == Some(i));
+    let rows = options.get_value().into_iter().enumerate().map(|(i, choice)| {
+        let number = i + 1;
+        let id = format!("answer-{}-{i}", thing.key);
+        let picked = move || selected.get() == Some(i);
+        let text = if choice.reply == RunReply::Agent {
+            let label = format!("Let {who} decide");
             view! {
-                <div class="w-agents-option" data-picked=picked>
-                    <label>
-                        <input
-                            type="radio"
-                            name=format!("answers-{}", thing.key)
-                            aria-label=format!("Answer {number}")
-                            aria-describedby=id.clone()
-                            prop:checked=picked
-                            on:change=move |_| pick(i)
-                        />
-                        {(!digits).then(|| view! { <kbd aria-hidden="true">{number}</kbd> })}
-                    </label>
-                    <span id=id>
-                        <strong><q dir="auto">{choice.answer.0}</q></strong>
-                        <q class="w-agents-cost" dir="auto">{choice.effect.0}</q>
-                    </span>
-                </div>
-            }
-        })
-        .collect_view();
+                <strong>{label}</strong>
+                <span class="w-agents-cost">"It would take " <q dir="auto">{choice.word}</q>
+                    ": " <q dir="auto">{choice.effect}</q>
+                </span>
+            }.into_any()
+        } else {
+            view! {
+                <strong><q dir="auto">{choice.word}</q></strong>
+                <q class="w-agents-cost" dir="auto">{choice.effect}</q>
+            }.into_any()
+        };
+        view! {
+            <button type="button" class="w-agents-option" role="radio"
+                data-answer=i aria-checked=move || picked().to_string()
+                tabindex=move || if selected.get().unwrap_or(0) == i { 0 } else { -1 }
+                aria-label=format!("Answer {number}") aria-describedby=id.clone()
+                disabled=pending on:click=move |_| pick(i)>
+                <span>{(!digits).then(|| view! { <kbd aria-hidden="true">{number}</kbd> })}</span>
+                <span id=id.clone()>{text}</span>
+            </button>
+        }
+    }).collect_view();
     let instructions = if count == 0 {
         "Type it into the gap."
     } else if digits {
@@ -220,51 +282,45 @@ fn open(crew: Crew, thing: Thing, run: Run, asked: Asked, q: RunQuestion, was: D
     } else {
         "Or just type: your own words."
     };
-    let lines = lines(
-        q.place,
-        crew.sample,
-        Signal::derive(move || draft.with(|d| d.pick)),
+    let context = lines::show(
+        q.clone(),
+        &who,
+        Signal::derive(move || draft.with(Draft::preview)),
     );
+    let outdated = (!q.outdated.is_empty()).then(|| {
+        let files = q.outdated.join(", ");
+        view! { <p role="status">"Changed since the agent asked: " <bdi>{files}</bdi> "."</p> }
+    });
     view! {
         <section class="w-agents-pair" aria-label="A question" data-keys="own" on:keydown=key>
             <div class="w-agents-roll w-agents-stack">
                 <p><strong>{run.project}</strong> " " {who.clone()} " asks"</p>
                 <p>"At " {began} " you said: " <q dir="auto">{run.task}</q></p>
                 <p class="w-agents-said"><q dir="auto">{q.doing.0}</q></p>
+                {outdated}
                 <h2 class="w-agents-sentence">
-                    <q><bdi>{before}</bdi>
-                        <input
-                            class="w-agents-gap"
-                            node_ref=gap
-                            data-first
-                            data-field="answer"
-                            type="text"
-                            aria-label="Your answer"
-                            spellcheck="false"
-                            autocomplete="off"
-                            prop:value=move || draft.with(|d| d.text.clone())
-                            on:input=move |e| type_in(event_target_value(&e))
-                        />
-                    <bdi>{after}</bdi></q>
+                    <q><bdi>{q.before.0}</bdi>
+                        <input class="w-agents-gap" node_ref=gap data-first data-field="answer"
+                            type="text" aria-label="Your answer" spellcheck="false" autocomplete="off"
+                            readonly=pending prop:value=move || draft.with(|d| d.text.clone())
+                            on:input=move |e| type_in(event_target_value(&e)) />
+                    <bdi>{q.after.0}</bdi></q>
                 </h2>
                 <div role="radiogroup" aria-label="Answers">{rows}</div>
                 <p class="w-agents-quiet">{instructions}</p>
-                <p>{who.clone()} " has waited since " {when} ". " <q dir="auto">{q.waiting.0}</q></p>
+                <p>{who.clone()} " has waited since " {when} {duration} ". " <q dir="auto">{q.waiting.0}</q></p>
             </div>
-            {lines}
+            {context}
             <footer class="w-agents-actions">
-                <button
-                    class="w-agents-go"
-                    aria-keyshortcuts="Enter"
+                <button class="w-agents-go" aria-keyshortcuts="Enter" disabled=pending
                     aria-disabled=move || draft.with(|d| d.reply().is_none()).to_string()
-                    on:click=move |e| if e.is_trusted() { answer(); }
-                >
+                    on:click=move |e| if e.is_trusted() { answer(); }>
                     <kbd aria-hidden="true">"Enter"</kbd> "Answer"
                 </button>
-                <button aria-keyshortcuts="F9" on:click=move |e| if e.is_trusted() { stop(); }>
+                <button aria-keyshortcuts="F9" disabled=pending on:click=move |e| if e.is_trusted() { stop(); }>
                     <kbd aria-hidden="true">"F9"</kbd> "Stop " {who}
                 </button>
-                <span role="status">{nudge}</span>
+                <span role="status">{move || if pending() { "Sending…" } else { nudge.get() }}</span>
                 <button class="w-agents-back" on:click=move |_| world.close(thing)>
                     <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
                 </button>
@@ -273,111 +329,144 @@ fn open(crew: Crew, thing: Thing, run: Run, asked: Asked, q: RunQuestion, was: D
     }.into_any()
 }
 
-fn closed(
-    crew: Crew,
-    thing: Thing,
-    run: Run,
-    q: RunQuestion,
-    outcome: QuestionOutcome,
-    draft: Draft,
-) -> AnyView {
-    let (before, after) = sentence(&q.question.0);
+pub(super) fn plain(e: &KeyboardEvent) -> bool {
+    e.is_trusted()
+        && !e.is_composing()
+        && e.key_code() != 229
+        && !e.ctrl_key()
+        && !e.meta_key()
+        && !e.alt_key()
+}
+
+fn outcome(crew: Crew, thing: Thing, run: Run, q: RunQuestion, draft: Draft) -> AnyView {
     let clock = crew.clock();
-    let (text, pick, told) = match outcome {
-        QuestionOutcome::Answered { at_ms, answer } => {
-            let (text, pick) = match answer {
-                RunReply::Words { text } => (text, None),
-                RunReply::Choice { choice } => {
-                    let word = q
-                        .choices
-                        .get(choice as usize)
-                        .map(|c| c.answer.0.clone())
-                        .unwrap_or_else(|| format!("Answer {}", choice.saturating_add(1)));
-                    (word, Some(choice))
-                }
+    let who = crew.name(&run);
+    let context = lines::show(q.clone(), &who, Signal::stored(None));
+    let (text, told) = match q.state {
+        QuestionState::Open => unreachable!(),
+        QuestionState::LookingAgain { path, .. } => (
+            draft.text,
+            view! {
+                <p role="status"><bdi>{path}</bdi> " changed. " {who} " is looking again."</p>
+            }
+            .into_any(),
+        ),
+        QuestionState::Answered {
+            at_ms,
+            answer,
+            read_ms,
+            used,
+        } => {
+            let word = |choice: u32| {
+                q.choices
+                    .get(choice as usize)
+                    .map(|c| c.answer.0.clone())
+                    .unwrap_or_else(|| format!("Answer {}", choice.saturating_add(1)))
             };
             let when = clock.stamp(at_ms);
-            let status = move || {
-                crew.runs.with(|runs| {
-                    runs.iter()
-                        .find(|r| r.run_id == run.run_id)
-                        .map(|r| r.because.clone())
-                })
+            let decision = if answer == RunReply::Agent {
+                format!("You let {who} decide at {when}.")
+            } else {
+                format!("You decided this at {when}.")
+            };
+            let text = match answer {
+                RunReply::Words { text } => text,
+                RunReply::Choice { choice } => word(choice),
+                RunReply::Agent => word(0),
+            };
+            let status = match (used, read_ms) {
+                (Some(place), _) => format!(
+                    "It’s in {who}’s copy now: {}, line {}.",
+                    place.path, place.line
+                ),
+                (_, Some(read)) => format!("{who} read it at {}.", clock.stamp(read)),
+                _ => format!("{who} hasn’t read it yet."),
             };
             (
                 text,
-                pick,
-                view! { <p role="status">"You decided this at " {when} ". " {status}</p> }
-                    .into_any(),
+                view! { <p>{decision} " " <span role="status">{status}</span></p> }.into_any(),
             )
         }
-        QuestionOutcome::Withdrawn { why, .. } => {
+
+        QuestionState::Withdrawn { why, path, .. } => {
             let unsent = draft.reply().map(|_| {
-                let action = if draft.pick.is_some() { "picked" } else { "written" };
+                let action = if draft.picked.is_some() { "picked" } else { "written" };
                 view! { <p>"You had " {action} " " <q dir="auto">{draft.text}</q> ". That was never sent."</p> }
             });
-            (String::new(), None, view! {
+            let path = path.filter(|path| !why.contains(path));
+            (String::new(), view! {
                 <p role="status"><strong>"You don’t need to answer this any more."</strong><br />{why}</p>
+                {path.map(|p| view! { <p><bdi>{p}</bdi></p> })}
                 {unsent}
             }.into_any())
         }
     };
-    let lines = lines(q.place, crew.sample, Signal::stored(pick));
-    crew.refocus(thing);
     view! {
         <section class="w-agents-pair" aria-label="What became of your answer">
             <div class="w-agents-roll w-agents-stack">
                 <strong>{run.project}</strong>
                 <h2 class="w-agents-sentence">
-                    <q><bdi>{before}</bdi><mark><bdi>{text}</bdi></mark><bdi>{after}</bdi></q>
+                    <q><bdi>{q.before.0}</bdi><mark><bdi>{text}</bdi></mark><bdi>{q.after.0}</bdi></q>
                 </h2>
                 {told}
             </div>
-            {lines}
+            {context}
             <footer class="w-agents-actions">
                 <button class="w-agents-go" data-first on:click=move |_| crew.world.close(thing)>
                     <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
                 </button>
             </footer>
         </section>
-    }
-    .into_any()
+    }.into_any()
 }
 
-fn lines(
-    place: Option<RunPlace>,
-    sample: Option<sample::Moment>,
-    pick: Signal<Option<u32>>,
-) -> AnyView {
-    let Some(place) = place else {
-        return view! {
-            <p class="w-agents-roll w-agents-quiet">"The agent didn’t point to a line."</p>
-        }
-        .into_any();
-    };
-    let rows = place
-        .lines
-        .into_iter()
-        .enumerate()
-        .map(|(i, line)| {
-            let n = place.first_line.saturating_add(i as u32);
-            let here = n == place.line;
-            let text = move || {
-                if sample.is_some() && here {
-                    sample::preview(&line, pick.get())
-                } else {
-                    line.clone()
-                }
-            };
-            view! {
-                <li data-here=here><span>{n}</span><code dir="ltr">{text}</code></li>
-            }
-        })
-        .collect_view();
-    view! {
-        <div class="w-agents-roll w-agents-lines" tabindex="0" role="region" aria-label="The lines">
-            <p><strong><bdi>{place.path}</bdi></strong> ", line " {place.line} " in the agent’s copy"</p>
-            <ol>{rows}</ol>
-        </div>
-    }.into_any()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use akash_proto::QuestionId;
+
+    #[test]
+    fn a_second_look_keeps_the_draft_but_invalidates_the_old_button() {
+        let mut run = sample::kite();
+        let asked = Asked::of(&run).unwrap();
+        let answer = RunAnswer {
+            run_id: run.run_id.clone(),
+            question_id: asked.first.clone(),
+            answer: RunReply::Choice { choice: 1 },
+        };
+        let q = run.question.as_mut().unwrap();
+        assert!(valid(q, &answer));
+        q.state = QuestionState::LookingAgain {
+            since_ms: 1,
+            path: "swap.ts".into(),
+        };
+        assert!(!valid(q, &answer));
+        q.state = QuestionState::Open;
+        q.question_id = QuestionId("second".into());
+        assert!(!valid(q, &answer));
+        assert!(asked.find(&[run]).is_some());
+    }
+
+    #[test]
+    fn no_suggestion_no_delegation_and_numeric_words_are_typed() {
+        let run = sample::kite();
+        let mut q = run.question.unwrap();
+        let answer = RunAnswer {
+            run_id: run.run_id,
+            question_id: q.question_id.clone(),
+            answer: RunReply::Agent,
+        };
+        assert!(valid(&q, &answer));
+        assert_eq!(answers(&q).last().unwrap().word, q.choices[0].answer.0);
+        assert!(!numeric(&q));
+        q.suggestion = None;
+        q.choices[1].answer.0 = "13:00".into();
+        assert!(!valid(&q, &answer));
+        assert!(numeric(&q));
+        assert!(
+            answers(&q)
+                .iter()
+                .all(|option| option.reply != RunReply::Agent)
+        );
+    }
 }

@@ -5,15 +5,15 @@
 
 use std::{ops::ControlFlow, sync::atomic::AtomicBool};
 
-use akash_kernel::Project;
-use akash_proto::{LeftOut, RunChoice, RunPlace, RunStepKind, Said};
+use akash_proto::{LeftOut, RunStepKind, Said};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, now_in, path_of},
-    store::{Mark, Side},
+    copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, path_of},
+    question::{AskPerson, Asked, ask},
+    store::{Mark, Record, Side, Write},
     walk::{Seen, walk},
 };
 
@@ -22,13 +22,11 @@ const PAGE_BYTES: usize = 100 << 10;
 const LISTED: usize = 1000;
 const FOUND: usize = 100;
 /// A longer line is cut, in search results and in the lines a question shows.
-const LINE_CHARS: usize = 300;
+pub(crate) const LINE_CHARS: usize = 300;
 /// Read by one search. Enough for a large project, and an end for an endless one.
 const SEARCHED_BYTES: usize = 256 << 20;
 
 pub(crate) const SAID: usize = 8000;
-const QUESTION: usize = 600;
-const CHOICES: usize = 4;
 
 /// A tool as a provider is told about it.
 #[derive(Debug, Clone)]
@@ -98,36 +96,6 @@ struct EditFile {
 #[serde(deny_unknown_fields)]
 struct DeleteFile {
     path: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct AskPerson {
-    /// What you are working on, for someone who has been away for an hour.
-    doing: String,
-    /// One question.
-    question: String,
-    /// The file the question is about. Empty if it is about none.
-    #[serde(default)]
-    path: String,
-    /// The line in that file, counted from 1. 0 if there is no file.
-    #[serde(default)]
-    line: usize,
-    /// At most four answers to choose from, the one you suggest first. The person can
-    /// always answer in their own words. Empty if only words can answer.
-    #[serde(default)]
-    choices: Vec<Choice>,
-    /// What can't go on without the answer.
-    waiting: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Choice {
-    /// A few words.
-    answer: String,
-    /// What you will do then, in one sentence.
-    effect: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -253,21 +221,8 @@ fn parse(name: &str, input: &Value) -> Result<Call, No> {
 pub(crate) enum Then {
     GoOn,
     Refused,
-    Ask {
-        question: Asked,
-        /// The lines it shows are the project's own.
-        in_project: bool,
-    },
+    Ask(Box<Asked>),
     Finish(Said),
-}
-
-/// A question before it has an id and a time.
-pub(crate) struct Asked {
-    pub doing: Said,
-    pub question: Said,
-    pub place: Option<RunPlace>,
-    pub choices: Vec<RunChoice>,
-    pub waiting: Said,
 }
 
 /// What a call did. Nothing of it is there until it is stored.
@@ -285,7 +240,7 @@ pub(crate) struct Effect {
 }
 
 impl Effect {
-    fn new(kind: RunStepKind, step: impl Into<String>, tell: impl Into<String>) -> Self {
+    pub fn new(kind: RunStepKind, step: impl Into<String>, tell: impl Into<String>) -> Self {
         Self {
             kind,
             step: step.into(),
@@ -299,9 +254,28 @@ impl Effect {
         }
     }
 
-    fn at(mut self, path: impl Into<String>) -> Self {
+    pub fn at(mut self, path: impl Into<String>) -> Self {
         self.path = Some(path.into()).filter(|path| !path.is_empty());
         self
+    }
+
+    /// Everything about it that isn't a step.
+    pub fn store(&self, write: &Write, record: &mut Record) -> crate::Result<()> {
+        for (path, mark) in &self.marks {
+            if write.mark(&record.run_id, path, mark)? {
+                record.read += 1;
+            }
+        }
+        if let Some(changed) = &self.changed {
+            write.change(&record.run_id, changed)?;
+            record.changed = changed.count as u32;
+        }
+        if let Some(left) = &self.left_out
+            && write.left_out(&record.run_id, left)?
+        {
+            record.left_out += 1;
+        }
+        Ok(())
     }
 }
 
@@ -321,16 +295,19 @@ impl From<No> for Effect {
 
 /// An agent's words without characters that could change how the page around them reads.
 pub(crate) fn said(text: &str, limit: usize) -> Said {
+    Said(clean(text.trim(), limit))
+}
+
+pub(crate) fn clean(text: &str, limit: usize) -> String {
     let turns = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let mut chars = text
-        .trim()
         .chars()
         .filter(|c| *c == '\n' || !c.is_control() && !turns(*c));
     let mut clean: String = chars.by_ref().take(limit).collect();
     if chars.next().is_some() {
         clean.push('…');
     }
-    Said(clean)
+    clean
 }
 
 /// Works out what one call does. The copy only changes when the effect is stored.
@@ -345,43 +322,8 @@ pub(crate) fn call(
         Call::List(input) => list(copy, input, stop),
         Call::Search(input) => search(copy, input, now_ms, stop),
         Call::Read(input) => read(copy, input, now_ms),
-        Call::Write(input) => {
-            let path = path_of(&input.path)?;
-            let mark = copy.store.mark(copy.run, &path)?;
-            let new = copy.current(&path)?.is_none();
-            let changed = copy.write(&path, &input.text, &mark)?;
-            let lines = input.text.lines().count();
-            let step = match (&changed.change, new) {
-                (None, _) => "Put this file back as it was.".into(),
-                (_, true) => format!("Added this file with {}.", lines_of(lines)),
-                (_, false) => format!("Rewrote this file. It has {} now.", lines_of(lines)),
-            };
-            Ok(change(changed, mark, true, step, "Written."))
-        }
-        Call::Edit(input) => {
-            let path = path_of(&input.path)?;
-            let mark = copy.store.mark(copy.run, &path)?;
-            let before = copy.current(&path)?;
-            let known = before
-                .as_ref()
-                .is_some_and(|b| mark.knows.as_deref() == b.side.digest());
-            let behind = mark.knows.is_some() && !known && before.is_some_and(|b| b.in_project);
-            let changed = copy.edit(&path, &input.old, &input.new)?;
-            let (old, new) = (input.old.lines().count(), input.new.lines().count());
-            let step = match (&changed.change, new) {
-                (None, _) => "Put this file back as it was.".into(),
-                (_, 0) => format!("Removed {} from this file.", lines_of(old)),
-                _ if old == new => format!("Changed {} in this file.", lines_of(old)),
-                _ => format!("Replaced {} with {} in this file.", lines_of(old), new),
-            };
-            let tell = if behind {
-                "Changed. The person has changed other parts of this file since you read it, \
-                 so read it again."
-            } else {
-                "Changed."
-            };
-            Ok(change(changed, mark, known, step, tell))
-        }
+        Call::Write(input) => write(copy, &path_of(&input.path)?, &input.text),
+        Call::Edit(input) => edit(copy, &path_of(&input.path)?, &input.old, &input.new),
         Call::Delete(input) => {
             let path = path_of(&input.path)?;
             let mark = copy.store.mark(copy.run, &path)?;
@@ -419,7 +361,44 @@ pub(crate) fn call(
     }
 }
 
-fn lines_of(count: usize) -> String {
+pub(crate) fn write(copy: &Copy, path: &str, text: &str) -> Tried<Effect> {
+    let mark = copy.store.mark(copy.run, path)?;
+    let new = copy.current(path)?.is_none();
+    let changed = copy.write(path, text, &mark)?;
+    let lines = text.lines().count();
+    let step = match (&changed.change, new) {
+        (None, _) => "Put this file back as it was.".into(),
+        (_, true) => format!("Added this file with {}.", lines_of(lines)),
+        (_, false) => format!("Rewrote this file. It has {} now.", lines_of(lines)),
+    };
+    Ok(change(changed, mark, true, step, "Written."))
+}
+
+pub(crate) fn edit(copy: &Copy, path: &str, old: &str, new: &str) -> Tried<Effect> {
+    let mark = copy.store.mark(copy.run, path)?;
+    let before = copy.current(path)?;
+    let known = before
+        .as_ref()
+        .is_some_and(|b| mark.knows.as_deref() == b.side.digest());
+    let behind = mark.knows.is_some() && !known && before.is_some_and(|b| b.in_project);
+    let changed = copy.edit(path, old, new)?;
+    let (old, new) = (old.lines().count(), new.lines().count());
+    let step = match (&changed.change, new) {
+        (None, _) => "Put this file back as it was.".into(),
+        (_, 0) => format!("Removed {} from this file.", lines_of(old)),
+        _ if old == new => format!("Changed {} in this file.", lines_of(old)),
+        _ => format!("Replaced {} with {} in this file.", lines_of(old), new),
+    };
+    let tell = if behind {
+        "Changed. The person has changed other parts of this file since you read it, so read \
+         it again."
+    } else {
+        "Changed."
+    };
+    Ok(change(changed, mark, known, step, tell))
+}
+
+pub(crate) fn lines_of(count: usize) -> String {
     match count {
         1 => "1 line".into(),
         _ => format!("{count} lines"),
@@ -430,7 +409,7 @@ fn lines_of(count: usize) -> String {
 fn change(changed: Changed, mut mark: Mark, known: bool, step: String, tell: &str) -> Effect {
     let path = changed.path.clone();
     if known {
-        mark.knows = changed.now.digest().map(str::to_owned);
+        mark.knows = changed.side.digest().map(str::to_owned);
     }
     let mut effect = Effect::new(RunStepKind::Changed, step, tell).at(&path);
     effect.marks = vec![(path, mark)];
@@ -618,7 +597,7 @@ impl Hunt {
 }
 
 /// The part of a long line where something was found.
-fn around(line: &str, at: usize) -> String {
+pub(crate) fn around(line: &str, at: usize) -> String {
     let first = line[..at].chars().count().saturating_sub(LINE_CHARS / 3);
     let mut chars = line.chars().skip(first);
     let mut part: String = chars.by_ref().take(LINE_CHARS).collect();
@@ -701,97 +680,6 @@ fn read(copy: &Copy, input: ReadFile, now_ms: i64) -> Tried<Effect> {
     let mut effect = Effect::new(RunStepKind::Read, step, tell).at(&path);
     effect.marks = vec![(path, mark)];
     Ok(effect)
-}
-
-fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
-    let unclear = |tell: &str| No {
-        tell: tell.into(),
-        step: "Wanted to ask something the person couldn't have answered.".into(),
-        ..No::default()
-    };
-    let short = |text: &str| text.chars().count() <= QUESTION && !text.trim().is_empty();
-    if ![&input.doing, &input.question, &input.waiting]
-        .iter()
-        .all(|text| short(text))
-    {
-        return Err(unclear(
-            "The person may have been away for an hour. Say what you are doing, ask one \
-             question and say what waits for the answer, each with 1 to 600 characters.",
-        )
-        .into());
-    }
-    let each = |choice: &Choice| short(&choice.answer) && short(&choice.effect);
-    if input.choices.len() > CHOICES || !input.choices.iter().all(each) {
-        return Err(unclear(
-            "Give at most four choices, and say for each one what you will do then.",
-        )
-        .into());
-    }
-    let mut place = None;
-    if !input.path.is_empty() {
-        let path = path_of(&input.path)?;
-        let (_, text) = copy.text(&path)?;
-        let lines: Vec<&str> = text.plain.lines().collect();
-        if input.line == 0 || input.line > lines.len() {
-            return Err(No::new(
-                &path,
-                "Wanted to ask about a line that this file doesn't have.",
-                format!("This file has {}.", lines_of(lines.len())),
-            )
-            .into());
-        }
-        let first = input.line.saturating_sub(3).max(1);
-        place = Some(RunPlace {
-            line: input.line as u32,
-            first_line: first as u32,
-            lines: lines[first - 1..(input.line + 3).min(lines.len())]
-                .iter()
-                .map(|line| around(line, 0))
-                .collect(),
-            path,
-        });
-    }
-    let in_project = place
-        .as_ref()
-        .is_some_and(|place| still_shows(copy.project, place) == Some(true));
-    let mut effect = Effect::new(RunStepKind::Asked, "Asked you something.", "");
-    if let Some(place) = &place {
-        effect = effect.at(&place.path);
-    }
-    let question = said(&input.question, QUESTION);
-    effect.said = Some(question.clone());
-    effect.then = Then::Ask {
-        question: Asked {
-            doing: said(&input.doing, QUESTION),
-            question,
-            place,
-            choices: input
-                .choices
-                .iter()
-                .map(|choice| RunChoice {
-                    answer: said(&choice.answer, QUESTION),
-                    effect: said(&choice.effect, QUESTION),
-                })
-                .collect(),
-            waiting: said(&input.waiting, QUESTION),
-        },
-        in_project,
-    };
-    Ok(effect)
-}
-
-/// Whether the lines a question shows are in the project itself. `None` when that can't be
-/// told right now.
-pub(crate) fn still_shows(project: &dyn Project, place: &RunPlace) -> Option<bool> {
-    let Some((data, _)) = now_in(project, &place.path).ok()? else {
-        return Some(false);
-    };
-    let Some(text) = Text::of(&data) else {
-        return Some(false);
-    };
-    let lines: Vec<String> = text.plain.lines().map(|line| around(line, 0)).collect();
-    let mut blocks = lines.windows(place.lines.len().max(1));
-    Some(blocks.any(|block| block == place.lines))
 }
 
 #[cfg(test)]

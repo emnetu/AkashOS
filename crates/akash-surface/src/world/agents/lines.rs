@@ -1,0 +1,113 @@
+//! Evidence for a question. Proposals come from the checked `writes`, not from
+//! interpolating the answer into a project file.
+
+use akash_proto::{QuestionState, RunFinding, RunLines, RunPlace, RunQuestion};
+use leptos::prelude::*;
+
+fn code(start: u32, here: Option<u32>, lines: Vec<String>) -> impl IntoView {
+    let rows = lines
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let n = start.saturating_add(index as u32);
+            view! {
+                <li data-here=move || here == Some(n)>
+                    <span>{n}</span><code dir="ltr">{line}</code>
+                </li>
+            }
+        })
+        .collect_view();
+    view! { <ol>{rows}</ol> }
+}
+
+fn location(place: &RunPlace) -> String {
+    format!("{}, line {}", place.path, place.line)
+}
+
+fn source(place: RunPlace) -> impl IntoView {
+    view! {
+        <p><strong><bdi>{location(&place)}</bdi></strong> " in the agent’s copy"</p>
+        {code(place.first_line, Some(place.line), place.lines)}
+    }
+}
+
+fn change(lines: RunLines) -> impl IntoView {
+    view! {
+        <p><bdi>{lines.path}</bdi> ", line " {lines.line}</p>
+        {(!lines.was.is_empty()).then(|| view! {
+            <del aria-label="Before">{code(lines.line, None, lines.was)}</del>
+        })}
+        {(!lines.becomes.is_empty()).then(|| view! {
+            <ins aria-label="After">{code(lines.line, None, lines.becomes)}</ins>
+        })}
+    }
+}
+
+fn finding(found: RunFinding) -> impl IntoView {
+    let said = view! { <q dir="auto">{found.says.0}</q> };
+    match found.place {
+        Some(place) => view! {
+            <details>
+                <summary><bdi>{location(&place)}</bdi></summary>
+                {code(place.first_line, Some(place.line), place.lines)}
+            </details>
+            {said}
+        }
+        .into_any(),
+        None => view! { <p>"A guess: " {said}</p> }.into_any(),
+    }
+}
+
+pub(super) fn show(q: RunQuestion, who: &str, pick: Signal<Option<u32>>) -> AnyView {
+    let open = q.state == QuestionState::Open;
+    let place = match q.state {
+        QuestionState::Answered {
+            used: Some(place), ..
+        } => Some(place),
+        _ => q.place,
+    };
+    let no_line = place.is_none();
+    let preview = move || {
+        let choice = q.choices.get(pick.get()? as usize)?;
+        if choice.writes.is_empty() {
+            return Some(
+                view! {
+                    <p class="w-agents-quiet">"No lines are shown for this answer."</p>
+                }
+                .into_any(),
+            );
+        }
+        let mut lines = choice.writes.iter().cloned();
+        let first = lines.next().map(change);
+        let more = lines.map(change).collect_view();
+        Some(
+            view! {
+                <div class="w-agents-block">
+                    <strong>"What the agent would write"</strong>
+                    {first}
+                    {(choice.writes.len() > 1).then(|| view! {
+                        <strong>"Then this changes too"</strong>{more}
+                    })}
+                </div>
+            }
+            .into_any(),
+        )
+    };
+    let head = format!("What {who} found");
+    view! {
+        <div class="w-agents-roll w-agents-lines" tabindex="0" role="region" aria-label="The lines">
+            {place.map(source)}
+            {no_line.then(|| view! {
+                <p class="w-agents-quiet">"The agent didn’t point to a line."</p>
+            })}
+            {open.then_some(preview)}
+            {(open && !q.found.is_empty()).then(|| view! {
+                <div class="w-agents-block">
+                    <strong>{head}</strong>
+                    {q.found.into_iter().map(finding).collect_view()}
+                </div>
+            })}
+        </div>
+    }
+    .into_any()
+}

@@ -7,7 +7,7 @@ use std::{
 };
 
 use akash_kernel::Project;
-use akash_proto::{LeftOut, QuestionId, RunId, RunQuestion, RunState, RunStepKind};
+use akash_proto::{LeftOut, QuestionState, RunId, RunState, RunStepKind};
 use serde_json::Value;
 use tokio::{sync::oneshot, task::spawn_blocking, time::sleep};
 
@@ -15,7 +15,7 @@ use crate::{
     Answer, Error,
     copy::{Copy, No, Trouble},
     office::Office,
-    store::Write,
+    question::used,
     tools::{Effect, Then, call},
     walk::{Seen, walk},
 };
@@ -64,7 +64,14 @@ impl Desk {
 
     /// More of what the agent is saying, as it comes. Untrusted, and shown as its words.
     pub fn saying(&self, piece: &str) {
+        self.heard();
         self.office.saying(&self.run, &self.stop, piece);
+    }
+
+    /// The agent has everything the tools answered so far. A model has shown that as soon
+    /// as its next reply begins. The person then sees that their answer was read.
+    pub fn heard(&self) {
+        self.office.heard(&self.run, &self.stop);
     }
 
     /// The end of what it was saying. It becomes a step of the run.
@@ -155,7 +162,7 @@ impl Desk {
         let Some(mut draft) = self.office.draft_by(&self.run, &self.stop) else {
             return;
         };
-        draft.withdraw("The agent isn't waiting for the answer any more.");
+        draft.withdraw("The agent isn't waiting for the answer any more.", None);
         match how {
             Ok(()) => {
                 draft.step(RunStepKind::Finished, "Ended its work without a report.");
@@ -261,13 +268,22 @@ impl Desk {
         };
         draft.record.calls += 1;
         draft.record.handed_out += effect.tell.len() as u64;
-        let step = draft.step(effect.kind, effect.step);
-        step.path = effect.path;
-        step.said = effect.said;
+        let step = draft.step(effect.kind, &*effect.step);
+        step.path = effect.path.clone();
+        step.said = effect.said.clone();
 
+        if let Some(changed) = &effect.changed {
+            draft.settle();
+            if let Some(question) = &mut draft.record.question
+                && let Some(place) = used(question, changed)
+                && let QuestionState::Answered { used, .. } = &mut question.state
+            {
+                used.get_or_insert(place);
+            }
+        }
         let refused = matches!(effect.then, Then::Refused);
         let (mut over, mut asked) = (false, false);
-        match effect.then {
+        match &effect.then {
             Then::GoOn => {}
             Then::Refused if draft.record.calls > CALLS + CALLS_TOO_MANY => {
                 over = true;
@@ -276,31 +292,14 @@ impl Desk {
                 draft.state(RunState::Failed, why);
             }
             Then::Refused => {}
-            Then::Ask {
-                question,
-                in_project,
-            } => {
+            Then::Ask(question) => {
                 asked = true;
-                draft.record.asked += 1;
-                draft.record.question_in_project = in_project;
-                draft.record.question = Some(RunQuestion {
-                    question_id: QuestionId(draft.record.asked.to_string()),
-                    asked_ms: office.kernel.now_ms(),
-                    doing: question.doing,
-                    question: question.question,
-                    place: question.place,
-                    choices: question.choices,
-                    waiting: question.waiting,
-                    outcome: None,
-                });
-                draft.state(
-                    RunState::NeedsYou,
-                    "It asked you something and waits for the answer.",
-                );
+                draft.ask((**question).clone());
             }
             Then::Finish(report) => {
                 over = true;
-                draft.record.report = Some(report);
+                draft.settle();
+                draft.record.report = Some(report.clone());
                 draft.state(
                     RunState::Ready,
                     match draft.record.changed {
@@ -312,28 +311,7 @@ impl Desk {
         }
         // Its task would otherwise live on if the agent didn't return.
         let task = office.task_of(&self.run).filter(|_| over);
-        office.save(draft, |write, record| {
-            store(write, &self.run, &effect.marks, record)?;
-            if let Some(changed) = &effect.changed {
-                record.changed = changed.count as u32;
-                match &changed.change {
-                    Some(change) => write.change(
-                        &self.run,
-                        &changed.path,
-                        change,
-                        changed.start.as_deref(),
-                        changed.agent.as_deref(),
-                    )?,
-                    None => write.unchanged(&self.run, &changed.path)?,
-                }
-            }
-            if let Some(left) = &effect.left_out
-                && write.left_out(&self.run, left)?
-            {
-                record.left_out += 1;
-            }
-            Ok(())
-        })?;
+        office.save(draft, |write, record| effect.store(write, record))?;
         if let Some(task) = task {
             office.runtime.spawn(async move {
                 sleep(GRACE).await;
@@ -349,18 +327,4 @@ impl Desk {
             over,
         })))
     }
-}
-
-fn store(
-    write: &Write,
-    run: &RunId,
-    marks: &[(String, crate::store::Mark)],
-    record: &mut crate::store::Record,
-) -> crate::Result<()> {
-    for (path, mark) in marks {
-        if write.mark(run, path, mark)? {
-            record.read += 1;
-        }
-    }
-    Ok(())
 }
