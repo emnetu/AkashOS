@@ -176,7 +176,11 @@ fn finding(found: &RunFinding, at: usize, run: &Run, project: Option<&Record>) -
         .with(FieldName::Says, says)
         .with(FieldName::Path, Value::Path(path))
         .with(FieldName::Line, Value::count(place.line as usize));
-    let code = cut(&place.lines.join(" "));
+    let named = place.line.saturating_sub(place.first_line) as usize;
+    let code = place
+        .lines
+        .get(named)
+        .map_or_else(String::new, |line| cut(line));
     if !code.is_empty() {
         record = record.with(FieldName::Code, Value::Code(code));
     }

@@ -136,7 +136,12 @@ fn its_sentence_stands_first_and_every_finding_opens_its_line() {
         says: Said("Who calls it".into()),
         why: Said("No file names it.".into()),
     };
-    review.handed.as_mut().unwrap().not_done.push(open);
+    let handed = review.handed.as_mut().unwrap();
+    handed.not_done.push(open);
+    let around = handed.found[1].place.as_mut().unwrap();
+    around.first_line -= 1;
+    around.lines.insert(0, "fn next() {".into());
+    around.lines.push("}".into());
     let view = shown(&told, &review);
     assert_eq!(view.title, told.run.task);
     assert_eq!(
