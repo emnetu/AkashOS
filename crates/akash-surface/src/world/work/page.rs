@@ -11,6 +11,7 @@ use super::{
         state::{New, Place, Thing, World},
     },
     Body,
+    state::Area,
 };
 use crate::web::{ServerCheck, WebState};
 
@@ -94,7 +95,8 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             return None;
         }
     };
-    let page = world.here().and_then(|place| {
+    let page = Area::of(world).searched().and_then(|work| {
+        let place = work.place;
         world.draw_place(place);
         place.things.with_untracked(|things| {
             things
