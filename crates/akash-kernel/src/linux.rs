@@ -15,6 +15,7 @@ use crate::{Kernel, KernelError, KernelInfo, Result, Volume, check_volume_name, 
 pub struct LinuxKernel {
     data: PathBuf,
     keys: PathBuf,
+    scratch: Option<PathBuf>,
     address: String,
     fixed_now: Option<i64>,
     started: Instant,
@@ -32,13 +33,14 @@ impl LinuxKernel {
         Ok(Self {
             data,
             keys,
+            scratch: None,
             address: address.into(),
             fixed_now: None,
             started: Instant::now(),
         })
     }
 
-    /// Reads `AKASH_DATA`, `AKASH_KEYS`, `AKASH_ADDR` and, for repeatable tests,
+    /// Reads `AKASH_DATA`, `AKASH_KEYS`, `AKASH_SCRATCH`, `AKASH_ADDR` and, for repeatable tests,
     /// `AKASH_NOW_MS`. An empty variable counts as unset, an unusable one is an error.
     pub fn from_env() -> Result<Self> {
         Self::from_settings(|name| std::env::var_os(name))
@@ -72,6 +74,7 @@ impl LinuxKernel {
             path("AKASH_KEYS", "data/keys"),
             address,
         )?;
+        kernel.scratch = set("AKASH_SCRATCH").map(PathBuf::from);
         kernel.fixed_now = fixed_now;
         Ok(kernel)
     }
@@ -146,6 +149,14 @@ impl Kernel for LinuxKernel {
         read_key(&path)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound).into())
     }
 
+    fn private_scratch(&self) -> Result<PathBuf> {
+        let root = self
+            .scratch
+            .as_ref()
+            .ok_or(KernelError::ScratchUnavailable)?;
+        verify_scratch(root)
+    }
+
     fn surface_listener(&self) -> Result<TcpListener> {
         TcpListener::bind(&self.address)
             .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
@@ -153,6 +164,97 @@ impl Kernel for LinuxKernel {
                 address: self.address.clone(),
                 source,
             })
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn verify_scratch(root: &Path) -> Result<PathBuf> {
+    use nix::sys::statfs::{TMPFS_MAGIC, statfs};
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = root.symlink_metadata()?;
+    if !root.is_absolute()
+        || !metadata.is_dir()
+        || metadata.uid() != nix::unistd::geteuid().as_raw()
+        || metadata.mode() & 0o777 != 0o700
+        || statfs(root).map_err(io::Error::from)?.filesystem_type() != TMPFS_MAGIC
+    {
+        return Err(KernelError::UnsafeScratch);
+    }
+    Ok(root.canonicalize()?)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn verify_scratch(_: &Path) -> Result<PathBuf> {
+    Err(KernelError::UnsafeScratch)
+}
+
+/// A fresh child home. Dropping it also cleans up a cancelled operation.
+pub struct PrivateScratch(tempfile::TempDir);
+
+impl PrivateScratch {
+    pub fn new(kernel: &dyn Kernel) -> Result<Self> {
+        let root = kernel.private_scratch()?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("akash-").rand_bytes(24);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let dir = builder.tempdir_in(root)?;
+        verify_scratch(dir.path())?;
+        Ok(Self(dir))
+    }
+
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    fn file(&self, name: &str) -> Result<PathBuf> {
+        if Path::new(name).file_name() != Some(name.as_ref()) {
+            return Err(KernelError::UnsafeScratch);
+        }
+        Ok(self.path().join(name))
+    }
+
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        Ok(write_private(&self.file(name)?, bytes)?)
+    }
+
+    /// Only small, regular files created in this home, never links.
+    pub fn read(&self, name: &str) -> Result<Option<String>> {
+        const LIMIT: u64 = 256 * 1024;
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
+        }
+        let file = match options.open(self.file(name)?) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let meta = file.metadata()?;
+        #[cfg(unix)]
+        if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+            return Err(KernelError::UnsafeScratch);
+        }
+        if !meta.is_file() || meta.len() > LIMIT {
+            return Err(KernelError::UnsafeScratch);
+        }
+        let mut content = String::new();
+        file.take(LIMIT + 1).read_to_string(&mut content)?;
+        if content.len() as u64 > LIMIT {
+            return Err(KernelError::UnsafeScratch);
+        }
+        Ok(Some(content))
+    }
+
+    pub fn close(self) -> Result<()> {
+        Ok(self.0.close()?)
     }
 }
 
@@ -305,6 +407,41 @@ impl Volume for FileVolume {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn scratch_requires_private_tmpfs_and_does_not_follow_links_or_reuse_homes() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/dev/shm")
+            .unwrap();
+        let root = dir.path();
+        let mut kernel = LinuxKernel::new(root, root, "127.0.0.1:0").unwrap();
+        assert!(matches!(
+            kernel.private_scratch(),
+            Err(KernelError::ScratchUnavailable)
+        ));
+        kernel.scratch = Some(root.to_owned());
+        fs::set_permissions(root, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(PrivateScratch::new(&kernel).is_err());
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let a = PrivateScratch::new(&kernel).unwrap();
+        let b = PrivateScratch::new(&kernel).unwrap();
+        assert_ne!(a.path(), b.path());
+        a.write("state", b"private").unwrap();
+        assert!(b.read("state").unwrap().is_none());
+        assert_eq!(a.read("state").unwrap().as_deref(), Some("private"));
+        assert!(a.write("../outside", b"invalid").is_err());
+        symlink(a.path().join("state"), b.path().join("link")).unwrap();
+        assert!(b.read("link").is_err());
+        let path = a.path().to_owned();
+        drop(a);
+        assert!(!path.exists());
+        b.close().unwrap();
+    }
 
     #[test]
     fn settings_are_strict_about_the_clock_and_relaxed_about_empty_values() {

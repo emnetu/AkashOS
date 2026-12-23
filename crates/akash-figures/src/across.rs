@@ -16,8 +16,8 @@ pub(crate) struct Across {
     pub frame: Frame,
 }
 
-/// A moment worth naming under a chart: the start of a day, or an hour when there is
-/// only a day or so to show.
+/// A time worth naming under a chart: the start of a day, or an hour when there is only
+/// a day or so to show.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimeTick {
     pub x: f64,
@@ -34,10 +34,20 @@ impl Across {
         self.frame.left + share * self.frame.width
     }
 
-    /// Up to `most` moments, earliest first. Over two weeks or less, days counted back
-    /// from the newest. Over longer, Mondays, then the 1st and 15th, then the first of
-    /// the month, quarter or year.
-    pub fn ticks(&self, most: usize) -> Vec<i64> {
+    /// Up to `most` times with their places, earliest first.
+    pub fn named(&self, most: usize) -> Vec<TimeTick> {
+        let ticks = self.ticks(most).into_iter();
+        ticks
+            .map(|at_ms| TimeTick {
+                x: self.x(at_ms),
+                at_ms,
+            })
+            .collect()
+    }
+
+    /// Over two weeks or less, days counted back from the newest. Over longer, Mondays,
+    /// then the 1st and 15th, then the first of the month, quarter or year.
+    fn ticks(&self, most: usize) -> Vec<i64> {
         if most == 0 {
             return Vec::new();
         }

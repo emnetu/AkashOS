@@ -1,7 +1,8 @@
 use std::time::Duration;
 
+use akash_kernel::Kernel;
 use akash_proto::{
-    AgentEvent, Connect, ConnectMethod, Notice, NoticeReason, Provenance, ProviderId,
+    AgentEvent, CardKind, Connect, ConnectMethod, Notice, NoticeReason, Provenance, ProviderId,
     ProviderState, ProviderStatus, Stage, Timing, ViewPlan, ViewSpec,
 };
 use tokio::{
@@ -49,6 +50,8 @@ enum Problem {
     Missing,
     #[error("Install a compatible GitHub Copilot CLI and make it available on PATH.")]
     Cli,
+    #[error("Copilot needs a private memory filesystem. Check AKASH_SCRATCH.")]
+    Scratch,
     #[error(
         "Sign in with the GitHub Copilot CLI and reconnect. Secure credential storage is required."
     )]
@@ -141,8 +144,8 @@ impl Agent {
         }
         let result = (&mut login.task).await;
         *guard = None;
-        let access = result.map_err(|_| Problem::SignIn)??;
-        access.save(&self.fs, self.kernel.as_ref(), ProviderId::Copilot)?;
+        let record = result.map_err(|_| Problem::SignIn)??;
+        record.save(&self.fs)?;
         Ok(None)
     }
 
@@ -186,7 +189,7 @@ impl Agent {
             (ProviderId::Copilot, Connect::SignIn) => {
                 let mut guard = self.providers.login.lock().await;
                 *guard = None;
-                match timeout(CONNECT_TIMEOUT, copilot::connect(self.kernel.now_ms()))
+                match timeout(CONNECT_TIMEOUT, copilot::connect(self.kernel.clone()))
                     .await
                     .map_err(|_| Problem::Timeout)??
                 {
@@ -200,7 +203,7 @@ impl Agent {
             }
             _ => return Err(Problem::Method.into()),
         };
-        access.save(&self.fs, self.kernel.as_ref(), id)?;
+        access.protect(self.kernel.as_ref(), id)?.save(&self.fs)?;
         Ok(status(id, connected(id, &access)))
     }
 
@@ -229,6 +232,7 @@ impl Agent {
             provider,
             access,
             api: &self.providers.api,
+            kernel: self.kernel.as_ref(),
         };
         model
             .compose(selection, id, || self.kernel.uptime_us(), out, timing)
@@ -240,13 +244,16 @@ struct Model<'a> {
     provider: ProviderId,
     access: Access,
     api: &'a Api,
+    kernel: &'a dyn Kernel,
 }
 
 impl Model<'_> {
     async fn request(&self, system: &str, input: &str) -> Call<ViewPlan> {
         let text = match &self.access {
             Access::ApiKey(key) => self.api.complete(self.provider, key, system, input).await?,
-            Access::Copilot(account) => copilot::complete(account, system, input).await?,
+            Access::Copilot(account) => {
+                copilot::complete(self.kernel, account, system, input).await?
+            }
         };
         let plan: ViewPlan = serde_json::from_str(&text).map_err(|_| Problem::InvalidOutput)?;
         if plan.cards.iter().all(|card| card.items.is_empty()) {
@@ -280,7 +287,7 @@ impl Model<'_> {
             let start = uptime_us();
             let result = timeout(TURN_TIMEOUT, self.request(&system, &wire)).await;
             timing.compose_ms += uptime_us().saturating_sub(start) as f64 / 1000.0;
-            let plan = match result.map_err(|_| Problem::Timeout)? {
+            let mut plan = match result.map_err(|_| Problem::Timeout)? {
                 Ok(plan) => plan,
                 Err(Problem::InvalidOutput) => {
                     system.push_str("\nCorrect the previous invalid output. Provide a single complete ViewPlan JSON object with real items and no extra fields.");
@@ -290,6 +297,16 @@ impl Model<'_> {
             };
             thinking(out, Stage::Checking).await?;
             let start = uptime_us();
+            // The surface otherwise defaults an omitted window to 30 days,
+            // even when the supplied reading was for a week.
+            for card in &mut plan.cards {
+                if matches!(card.kind, CardKind::Metric | CardKind::Chart)
+                    && card.window_days.is_none()
+                    && card.window_ended_days_ago.is_none()
+                {
+                    card.window_days = Some(selection.intent.days);
+                }
+            }
             let provenance = Provenance::Model {
                 provider: self.provider,
                 model: model(self.provider).into(),

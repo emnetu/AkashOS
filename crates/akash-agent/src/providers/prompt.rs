@@ -1,9 +1,9 @@
-use akash_proto::{Item, ItemBody, Person, Unit, ViewPlan};
+use akash_figures::{Mark, Now, Reading, Window};
+use akash_proto::{Item, ItemBody, Metric, Person, Unit, ViewPlan};
 use serde_json::{Value, json};
 
 use super::{Call, Problem};
 use crate::{
-    compose::reading,
     gather::Selection,
     intent::{Day, Scope},
 };
@@ -23,7 +23,11 @@ pub(super) fn system() -> String {
          Use 1-8 cards, only listed variants and counts. A drill id must be on its card. \
          Use window_days (1-366) only on a metric or chart. Only with window_days, set \
          window_ended_days_ago (0-366, omitted means today). For yesterday use 1 and 1; \
-         for the previous week use 7 and 7. An answer card requires note. \
+         for the previous week use 7 and 7. Use the supplied window_days on each metric or chart. \
+         A metric's history describes its entire series, not the selected window. \
+         Use only the selected window for numbers, dates and best or worst days. \
+         Use its like_for_like change for trends; it can exclude an unfinished day. \
+         Label any previous total as such. An answer card requires note. \
          Titles are 1-80 characters, summary and notes 1-280, at most 3 followups of 1-120. \
          Use plain single-line text, no markup, links or code. Summarize only supplied facts. \
          Lead with the specific answer: who needs what and by when. Only cite facts from the \
@@ -63,6 +67,29 @@ fn names(people: &[Person]) -> Vec<String> {
     people.iter().take(12).map(name).collect()
 }
 
+pub(super) fn now(day: Day) -> Now {
+    Now {
+        ms: day.now,
+        offset_min: day.offset,
+    }
+}
+
+fn metric_window(metric: &Metric, day: Day, days: u16, ago: u16) -> Value {
+    let window = Window::last(days, now(day)).ending(ago);
+    let Some(reading) = Reading::of(metric, window) else {
+        return json!({"window_ended_days_ago": ago, "value": null});
+    };
+    let mark = |m: Mark| json!({"day": day.distance(m.at_ms), "value": m.value});
+    json!({
+        "window_ended_days_ago": ago, "value": reading.value, "display": reading.text.to_string(),
+        "recorded": reading.recorded, "unfinished": reading.unfinished,
+        "best": reading.best.map(mark), "worst": reading.worst.map(mark),
+        "like_for_like": reading.change.ok().map(|c| json!({
+            "change": c.to_string(), "periods": c.days, "now": c.now, "before": c.before,
+        })),
+    })
+}
+
 fn describe(item: &Item, day: Day, days: u16) -> Value {
     let short = |s: &str| text(s, 280);
     let facts = match &item.body {
@@ -89,11 +116,9 @@ fn describe(item: &Item, day: Day, days: u16) -> Value {
                 unit => json!(unit),
             };
             json!({
-                "unit": unit, "rollup": m.rollup, "goal": m.goal, "story": m.story.as_deref().map(short),
-                "windows": [
-                    {"window_ended_days_ago": 0, "value": reading(m, days, 0)},
-                    {"window_ended_days_ago": days, "value": reading(m, days, 1)},
-                ],
+                "unit": unit, "rollup": m.rollup, "goal": m.goal,
+                "history": {"whole_series_story": m.story.as_deref().map(short)},
+                "windows": [metric_window(m, day, days, 0), metric_window(m, day, days, days)],
             })
         }
         ItemBody::File(f) => json!({
@@ -134,10 +159,10 @@ pub(super) fn input(selection: &mut Selection) -> Call<Value> {
     });
     let mut remaining = MAX_INPUT_BYTES - input.to_string().len();
     let mut items = Vec::new();
+    selection
+        .hits
+        .retain(|hit| akash_cards::valid_item(&hit.item));
     for hit in selection.hits.iter().take(MAX_ITEMS) {
-        if !akash_cards::valid_item(&hit.item) {
-            return Err(Problem::InvalidInput);
-        }
         let item = describe(&hit.item, selection.day, days);
         let size = item.to_string().len() + usize::from(!items.is_empty());
         if size > remaining {

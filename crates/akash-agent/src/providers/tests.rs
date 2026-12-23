@@ -218,6 +218,7 @@ async fn run(
         provider,
         api,
         access,
+        kernel: &MemoryKernel::new(0).unwrap(),
     }
     .compose(mail(), "v".into(), || 0, &out, &mut Timing::default())
     .await
@@ -530,6 +531,56 @@ fn drill(compose_locally: bool) -> AskRequest {
     }
 }
 
+#[tokio::test]
+async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt() {
+    let server = stand_in(ProviderId::Gpt, Script::Correct).await;
+    let agent = open(Arc::new(MemoryKernel::new(0).unwrap()), &server);
+    let good = mail().hits.remove(0).item;
+    let mut bad = good.clone();
+    bad.id = "undrawable".into();
+    bad.title = "Hidden\u{202e}title".into();
+    agent.fs.put_all(vec![bad, good.clone()]).unwrap();
+    let ask = Ask::Request {
+        request: mail().request,
+    };
+    let mut selection = Selection::gather(&agent.fs, &ask, mail().day)
+        .unwrap()
+        .unwrap();
+    assert_eq!(selection.hits.len(), 2);
+    selection.hits.sort_by_key(|h| h.item.id == good.id);
+    let input = prompt::input(&mut selection).unwrap();
+    assert_eq!(selection.hits.len(), 1);
+    assert_eq!(selection.hits[0].item, good);
+    assert_eq!(input["items"][0]["id"], good.id.as_str());
+    assert!(
+        input["items"][0]["extract"]
+            .as_str()
+            .unwrap()
+            .contains(INSTRUCTION)
+    );
+    assert!(!input.to_string().contains("undrawable"));
+
+    let (tx, mut rx) = mpsc::channel(8);
+    agent
+        .ask(
+            AskRequest {
+                ask,
+                compose_locally: true,
+                utc_offset_min: 0,
+            },
+            None,
+            tx,
+        )
+        .await;
+    let mut shown = vec![];
+    while let Some(event) = rx.recv().await {
+        if let AgentEvent::View { view } = event {
+            shown.extend(view.cards.into_iter().flat_map(|c| c.items));
+        }
+    }
+    assert_eq!(shown, [good]);
+}
+
 #[derive(Default, Clone)]
 struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -623,6 +674,51 @@ async fn a_saved_key_survives_restart_without_appearing_in_storage_logs_errors_o
 }
 
 #[tokio::test]
+async fn private_copilot_profile_is_sealed_and_never_used_in_a_desktop_home() {
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+    let sample = generated_input();
+    let id = ProviderId::Copilot;
+    let access = Access::Copilot(vault::Identity {
+        id: "selected".into(),
+        login: "studio".into(),
+        profile: Some(vault::Profile {
+            config: zeroize::Zeroizing::new(json!({"opaque": sample}).to_string()),
+            settings: None,
+        }),
+    });
+    access
+        .protect(kernel.as_ref(), id)
+        .unwrap()
+        .save(&fs)
+        .unwrap();
+    let record = fs
+        .record("provider-credentials", "copilot")
+        .unwrap()
+        .unwrap();
+    assert!(!record.windows(sample.len()).any(|p| p == sample.as_bytes()));
+    drop(fs);
+    let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+    let agent = Agent::new(fs.clone(), kernel.clone()).unwrap();
+    let public = serde_json::to_string(&agent.providers().await).unwrap();
+    assert!(public.contains("studio") && !public.contains(&sample));
+    let Some(Access::Copilot(account)) = Access::load(&fs, kernel.as_ref(), id).unwrap() else {
+        panic!("Missing saved profile")
+    };
+    assert!(account.profile.as_ref().unwrap().config.contains(&sample));
+    // No scratch in MemoryKernel: fail before spawning a CLI, never fall
+    // back to putting the saved profile into the user's own home.
+    let result = copilot::complete(kernel.as_ref(), &account, "", "").await;
+    assert!(matches!(result, Err(Problem::Scratch)));
+    agent.disconnect(id).await.unwrap();
+    assert!(
+        fs.record("provider-credentials", "copilot")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn dropping_the_response_stream_cancels_a_stalled_provider() {
     let id = ProviderId::Claude;
     let server = stand_in(id, Script::Stall).await;
@@ -653,6 +749,198 @@ async fn dropping_the_response_stream_cancels_a_stalled_provider() {
     assert_eq!(server.calls.load(Ordering::SeqCst), 1);
 }
 
+fn sample_agent() -> Agent {
+    let kernel = Arc::new(MemoryKernel::new(1_797_984_000_000).unwrap());
+    let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+    fs.prepare_sample_world(0).unwrap();
+    Agent::new(fs, kernel).unwrap()
+}
+
+#[test]
+fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
+    let agent = sample_agent();
+    let day = Day {
+        now: agent.kernel.now_ms(),
+        offset: 0,
+    };
+    let ask = Ask::Request {
+        request: "How are preorders going this week?".into(),
+    };
+    let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
+    let input = prompt::input(&mut selection).unwrap();
+    let facts = &input["items"][0]["facts"];
+    let current = &facts["windows"][0];
+    assert_eq!(current["value"], 211.0);
+    assert_eq!(current["best"], json!({"day": 0, "value": 45.0}));
+    assert_eq!(current["worst"], json!({"day": -6, "value": 7.0}));
+    assert_eq!(current["like_for_like"]["change"], "down 7%");
+    assert_eq!(facts["windows"][1]["value"], 205.0);
+    assert!(
+        facts["history"]["whole_series_story"]
+            .as_str()
+            .unwrap()
+            .contains("55")
+    );
+    let plan = serde_json::from_value(json!({
+        "title": "Weekly preorders", "layout": "focus",
+        "summary": "211 so far versus 205 last week. The best day brought 55 orders. Today had 45.",
+        "cards": [{"kind":"metric","items":["metric-preorders"],"window_days":7,
+                   "note":"Down 7% over six comparable days."}]
+    }))
+    .unwrap();
+    let view = selection
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider: ProviderId::Copilot,
+                model: model(ProviderId::Copilot).into(),
+            },
+        )
+        .unwrap();
+    let faults = numbers::check(view.clone(), &selection, &input, false).unwrap_err();
+    assert_eq!(faults.len(), 1);
+    assert!(faults[0].problem.contains("55"));
+    let mut view = numbers::check(view, &selection, &input, true).unwrap();
+    assert_eq!(
+        view.summary.as_deref(),
+        Some("211 so far versus 205 last week. Today had 45.")
+    );
+    assert!(view.cards[0].note.is_some());
+    view.summary = Some("Last week peaked at 55 orders.".into());
+    view.cards[0].note = None;
+    view.cards[0].window_ended_days_ago = Some(7);
+    numbers::check(view, &selection, &input, false).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "uses a signed-in Copilot CLI and one real model turn, without correction"]
+async fn signed_in_copilot_weekly_preorders_pass_the_first_check() {
+    let agent = sample_agent();
+    let ask = Ask::Request {
+        request: "how are preorders going this week?".into(),
+    };
+    let day = Day {
+        now: agent.kernel.now_ms(),
+        offset: 0,
+    };
+    let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
+    let input = prompt::input(&mut selection).unwrap();
+    let provider = ProviderId::Copilot;
+    let live = Model {
+        provider,
+        api: &agent.providers.api,
+        access: timeout(CONNECT_TIMEOUT, copilot::existing_account())
+            .await
+            .unwrap()
+            .unwrap(),
+        kernel: agent.kernel.as_ref(),
+    };
+    let start = agent.kernel.uptime_us();
+    let plan = timeout(
+        TURN_TIMEOUT,
+        live.request(&prompt::system(), &input.to_string()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    eprintln!("Copilot turn: {:.0} ms", agent.elapsed(start));
+    let view = selection
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider,
+                model: model(provider).into(),
+            },
+        )
+        .unwrap();
+    let view = numbers::check(view, &selection, &input, false).unwrap();
+    assert!(
+        view.cards.iter().any(|c| c.window_days == Some(7)
+            && c.items.iter().any(|i| i.id.as_str() == "metric-preorders"))
+    );
+}
+
+#[tokio::test]
+#[ignore = "uses a signed-in Copilot CLI and a real model turn"]
+async fn signed_in_copilot_answers_from_the_seeded_store() {
+    let agent = sample_agent();
+    let provider = ProviderId::Copilot;
+    timeout(CONNECT_TIMEOUT, copilot::existing_account())
+        .await
+        .unwrap()
+        .unwrap()
+        .protect(agent.kernel.as_ref(), provider)
+        .unwrap()
+        .save(&agent.fs)
+        .unwrap();
+    let request = "What needs a reply?";
+    let mut longest = 0;
+    for n in 1..=request.len() {
+        let glance = agent
+            .glance(&akash_proto::GlanceRequest {
+                seq: n as u32,
+                query: request[..n].into(),
+                utc_offset_min: 0,
+            })
+            .unwrap();
+        longest = longest.max(glance.took_us);
+    }
+    let (tx, mut rx) = mpsc::channel(16);
+    agent
+        .ask(
+            AskRequest {
+                ask: Ask::Request {
+                    request: request.into(),
+                },
+                compose_locally: false,
+                utc_offset_min: 0,
+            },
+            Some(provider),
+            tx,
+        )
+        .await;
+    let mut shown = vec![];
+    let mut attempts = 0;
+    while let Some(event) = rx.recv().await {
+        match event {
+            AgentEvent::Thinking {
+                stage: Stage::Composing,
+            } => attempts += 1,
+            AgentEvent::View { view } => {
+                akash_cards::check_view(&view).unwrap();
+                assert!(matches!(
+                    view.provenance,
+                    Provenance::Model {
+                        provider: ProviderId::Copilot,
+                        ..
+                    }
+                ));
+                for item in view.cards.into_iter().flat_map(|card| card.items) {
+                    assert!(item.sample && agent.fs.get(&item.id).unwrap().as_ref() == Some(&item));
+                    shown.push(item.id.0);
+                }
+            }
+            AgentEvent::Notice { notice } => panic!("Unexpected notice: {:?}", notice.reason),
+            AgentEvent::Done { timing } => {
+                eprintln!("{timing:?}, attempts={attempts}, slowest prefix={longest} us")
+            }
+            _ => {}
+        }
+    }
+    shown.sort();
+    assert_eq!(
+        shown,
+        [
+            "email-brass-delay",
+            "email-press-embargo",
+            "email-venue-headcount"
+        ]
+    );
+    assert!(longest < 300_000);
+}
+
 #[tokio::test]
 #[ignore = "uses a signed-in Copilot CLI and a real model turn"]
 async fn signed_in_copilot_receives_a_hostile_email_as_data_in_one_turn() {
@@ -666,6 +954,7 @@ async fn signed_in_copilot_receives_a_hostile_email_as_data_in_one_turn() {
         provider,
         api: &api,
         access,
+        kernel: &MemoryKernel::new(0).unwrap(),
     };
     let mut selected = mail();
     let input = prompt::input(&mut selected).unwrap().to_string();

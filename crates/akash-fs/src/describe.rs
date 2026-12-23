@@ -156,15 +156,16 @@ fn metric_words(metric: &Metric) -> (&'static str, &'static str) {
         ),
     }
 }
+
 fn file_words(file: &FileRef) -> String {
     let also = match file.extension.as_str() {
         "key" => "deck presentation slides",
         "ppt" | "pptx" | "odp" => "powerpoint deck presentation slides",
         "xls" | "xlsx" | "ods" => "excel spreadsheet sheet table",
         "csv" | "numbers" => "spreadsheet sheet table",
-        _ => "document",
+        _ => "",
     };
-    format!("{} {also} file", file.format)
+    format!("{} {also} document file", file.format)
 }
 
 /// The item as texts short enough to mean one thing each.

@@ -7,4 +7,8 @@ repository.workspace = true
 
 [dependencies]
 getrandom.workspace = true
+tempfile = "3"
 thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.32", default-features = false, features = ["fs", "user"] }

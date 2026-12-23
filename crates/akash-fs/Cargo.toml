@@ -20,3 +20,6 @@ unicode-normalization.workspace = true
 
 [build-dependencies]
 image-webp.workspace = true
+
+[dev-dependencies]
+akash-cards.workspace = true

@@ -4,7 +4,7 @@ mod find;
 mod related;
 mod why;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use akash_proto::{Hit, Item, ItemId, Relation};
 
@@ -23,7 +23,8 @@ const DAY: f32 = 86_400_000.0;
 pub(crate) struct Index {
     meaning: Meaning,
     vocabulary: Vocabulary,
-    entries: HashMap<ItemId, Entry>,
+    /// Ordered, so that sums over all of them come out the same after a restart.
+    entries: BTreeMap<ItemId, Entry>,
     /// What links to an item. The item itself may be missing.
     linked_from: HashMap<ItemId, Vec<(ItemId, Relation)>>,
 }
@@ -43,7 +44,7 @@ impl Index {
         let mut index = Self {
             meaning: Meaning::load()?,
             vocabulary: Vocabulary::default(),
-            entries: HashMap::new(),
+            entries: BTreeMap::new(),
             linked_from: HashMap::new(),
         };
         index.insert(items);
@@ -161,10 +162,4 @@ impl Entry {
             why,
         }
     }
-}
-
-/// How much two things have in common, from 0 to 1, given how close they are. Most
-/// unrelated texts are a little close, and that says nothing.
-fn likeness(near: f32) -> f32 {
-    ((near - 0.15) / 0.45).clamp(0.0, 1.0).powi(2)
 }
