@@ -19,7 +19,10 @@ function Stop-Because([string]$Words) {
 
 # What docker printed, as plain text. $LASTEXITCODE says whether it worked.
 function Invoke-Docker {
-    (& docker @args 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    (& docker @args 2>&1 | ForEach-Object {
+        # As text, an empty line on the error stream would be the name of its type.
+        if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ }
+    }) -join "`n"
 }
 
 function Confirm-Docker {
