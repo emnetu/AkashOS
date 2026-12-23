@@ -11,7 +11,9 @@ use gix_object::{
     tree::{EntryKind, EntryMode},
 };
 
-use super::{FILES, INDEX, Objects, Tree, WORKTREE, head, index, oid, optional, read_tree};
+use super::{
+    FILES, INDEX, Objects, Tree, WORKTREE, head, index, lf_id, oid, optional, read_tree, working_id,
+};
 use crate::{
     Error, Result, diff_text,
     search::walk::{Step, Walk},
@@ -110,18 +112,33 @@ impl Snapshot {
             && mode.is_blob()
             && !self.problems.contains_key(path)
         {
-            self.working_file(&mut reader, path, before, mode, &mut budget, requested)?;
+            self.working_file(
+                &mut reader,
+                path,
+                before,
+                index.get(path),
+                &mut budget,
+                requested,
+            )?;
             if self.files.contains_key(path) || self.problems.contains_key(path) {
                 return Ok(());
             }
         }
-        for (path, &(id, mode)) in &index {
+        for (path, entry) in &index {
+            let (id, mode) = *entry;
             if skipped.contains(path) {
                 self.files.insert(path.clone(), (id, mode));
             } else if !mode.is_blob() {
                 self.problems.insert(path.clone(), non_file(mode));
             } else {
-                self.working_file(&mut reader, path, before, mode, &mut budget, requested)?;
+                self.working_file(
+                    &mut reader,
+                    path,
+                    before,
+                    Some(entry),
+                    &mut budget,
+                    requested,
+                )?;
             }
         }
         let mut walk = Walk::start(project, false, FILES)?;
@@ -132,14 +149,7 @@ impl Snapshot {
                 Ok(Step::Done) => break,
                 Ok(Step::Continue) => {}
                 Ok(Step::File { path, .. }) => {
-                    self.working_file(
-                        &mut reader,
-                        &path,
-                        before,
-                        EntryKind::Blob.into(),
-                        &mut budget,
-                        requested,
-                    )?;
+                    self.working_file(&mut reader, &path, before, None, &mut budget, requested)?;
                 }
                 Err(Error::Limit) => {
                     self.reasons.insert(DiffIssue::ScanLimit);
@@ -159,7 +169,7 @@ impl Snapshot {
         reader: &mut ProjectReader<'_>,
         path: &str,
         before: &Tree,
-        mode: EntryMode,
+        indexed: Option<&(ObjectId, EntryMode)>,
         remaining: &mut usize,
         requested: Option<&str>,
     ) -> Result<()> {
@@ -190,14 +200,14 @@ impl Snapshot {
             }
         };
         *remaining -= bytes.len();
-        let id =
-            gix_object::compute_hash(Sha1, Kind::Blob, &bytes).map_err(|_| Error::Repository)?;
+        let old = before.get(path);
+        let id = working_id(&bytes, indexed.map(|e| e.0), old.map(|e| e.0))?;
         let mode = match executable {
             Some(true) => EntryKind::BlobExecutable.into(),
             Some(false) => EntryKind::Blob.into(),
-            None => mode,
+            None => indexed.or(old).map_or(EntryKind::Blob.into(), |e| e.1),
         };
-        if before.get(path).is_none_or(|old| old.0 != id) {
+        if old.is_none_or(|old| old.0 != id) {
             if bytes.len() > MAX_FILE {
                 self.problems.insert(path.into(), DiffIssue::TooLarge);
             } else {
@@ -284,6 +294,12 @@ fn render(
                     requested.is_some(),
                 ) {
                     Ok(hunks) => {
+                        if hunks.is_empty()
+                            && file.kind == DiffKind::Modified
+                            && file.old_executable == file.new_executable
+                        {
+                            file.kind = DiffKind::LineEndings;
+                        }
                         let cost = hunks
                             .iter()
                             .flat_map(|h| &h.lines)
@@ -330,12 +346,15 @@ fn hunks(
         None => Ok(Vec::new()),
     };
     let old = blob(a)?;
+    let checkout = disk.is_some() && a.is_some();
     let new = match disk {
         Some(bytes) => bytes,
         None => blob(b)?,
     };
     let (old, new) = (text(&old)?, text(&new)?);
-    if one_file {
+    if checkout {
+        akash_diff::diff_checkout(old, new, one_file).map_err(Error::from)
+    } else if one_file {
         akash_diff::diff_file(old, new).map_err(Error::from)
     } else {
         diff_text(old, new)
@@ -385,7 +404,15 @@ fn renames(
         if before.contains_key(p) || !candidate(p, mode) {
             continue;
         }
-        if let Some(old) = removed.get_mut(id).and_then(Vec::pop) {
+        let mut source = removed.get_mut(id).and_then(Vec::pop);
+        if source.is_none()
+            && !removed.is_empty()
+            && let Some(bytes) = after.working.get(p)
+            && let Some(lf) = lf_id(bytes)?
+        {
+            source = removed.get_mut(&lf).and_then(Vec::pop);
+        }
+        if let Some(old) = source {
             pairs.insert(p.clone(), old.clone());
         } else {
             added.push((p, *id));

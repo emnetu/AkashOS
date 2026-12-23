@@ -6,12 +6,13 @@
 
 use std::{collections::BTreeMap, io::ErrorKind};
 
+use akash_diff::line_diff;
 use akash_kernel::{Project, check_project_path};
 use akash_proto::{LeftOutWhy, MayChange, RunId};
 
 use crate::{
     Error, may, names,
-    store::{Change, Mark, Side, Store},
+    store::{Change, Mark, Side, Store, digest_of_text},
 };
 
 /// Larger files are neither read nor written, and so never applied without a way back.
@@ -326,8 +327,6 @@ fn in_project(project: &dyn Project, path: &str) -> Tried<Option<Current>> {
 /// What a change does to the stored copy.
 pub(crate) struct Changed {
     pub path: String,
-    /// The file as it is in the copy after this.
-    pub side: Side,
     /// How many files differ from the project after this.
     pub count: usize,
     /// `None` when the file is again as the agent found it.
@@ -488,7 +487,7 @@ impl<'a> Copy<'a> {
     /// An agent that replaces or deletes a file has to know what is in it now. Otherwise
     /// something the person wrote a minute ago would be gone without anyone noticing.
     fn knows(&self, path: &str, current: &Current, mark: &Mark) -> Tried<()> {
-        if mark.knows.as_deref() == current.side.digest() {
+        if mark.knows == Some(digest_of_text(&current.data)) {
             return Ok(());
         }
         let was_known = mark.knows.is_some() && current.in_project;
@@ -526,8 +525,9 @@ impl<'a> Copy<'a> {
             .into());
         };
         self.knows(path, &current, mark)?;
+        let plain = ended_as(&before.plain, plain);
         turns_no_text(path, &before.plain, &plain)?;
-        let data = before.styled(&plain, true);
+        let data = before.rewritten(&current.data, &plain);
         self.change(path, Some(current), Some(data))
     }
 
@@ -566,7 +566,7 @@ impl<'a> Copy<'a> {
             data.extend(BOM);
         }
         data.extend(&original[..from]);
-        data.extend(text.styled(&new, false));
+        data.extend(text.styled(&new));
         data.extend(&original[to..]);
         self.change(path, Some(current), Some(data))
     }
@@ -685,7 +685,6 @@ impl<'a> Copy<'a> {
         if agent.same(&start) {
             return Ok(Changed {
                 path: path.into(),
-                side: agent,
                 count: self.changes.len() - usize::from(!first),
                 change: None,
                 first,
@@ -711,7 +710,6 @@ impl<'a> Copy<'a> {
         }
         Ok(Changed {
             path: path.into(),
-            side: agent.clone(),
             count,
             change: Some(Change { start, agent }),
             first,
@@ -768,18 +766,52 @@ impl Text {
     }
 
     /// Plain text in the style of this file.
-    fn styled(&self, plain: &str, whole: bool) -> Vec<u8> {
-        let mut data = Vec::with_capacity(plain.len());
-        if whole && self.bom {
-            data.extend(BOM);
+    fn styled(&self, plain: &str) -> Vec<u8> {
+        match self.crlf {
+            true => plain.replace('\n', "\r\n").into(),
+            false => plain.into(),
         }
-        if self.crlf {
-            data.extend(plain.replace('\n', "\r\n").as_bytes());
-        } else {
-            data.extend(plain.as_bytes());
-        }
-        data
     }
+
+    /// The whole file, which was `data`, with this plain text. Lines that stay end as they
+    /// did, also in a file where some end differently.
+    fn rewritten(&self, data: &[u8], plain: &str) -> Vec<u8> {
+        let mut whole = Vec::with_capacity(data.len() + plain.len());
+        if self.bom {
+            whole.extend(BOM);
+        }
+        let Ok(diff) = line_diff(&self.plain, plain) else {
+            whole.extend(self.styled(plain));
+            return whole;
+        };
+        let original = data[whole.len()..].split_inclusive(|byte| *byte == b'\n');
+        let original: Vec<&[u8]> = original.collect();
+        let lines: Vec<&str> = plain.split_inclusive('\n').collect();
+        let mut at = 0;
+        for edit in diff.hunks() {
+            whole.extend(original[at..edit.before.start as usize].concat());
+            for line in &lines[edit.after.start as usize..edit.after.end as usize] {
+                whole.extend(self.styled(line));
+            }
+            at = edit.before.end as usize;
+        }
+        whole.extend(original[at..].concat());
+        whole
+    }
+}
+
+/// Models forget the line break at the end of a file, or add one. A file that is written
+/// anew ends as it did.
+fn ended_as(before: &str, mut text: String) -> String {
+    match (before.ends_with('\n'), text.ends_with('\n')) {
+        _ if before.is_empty() || text.is_empty() => {}
+        (true, false) => text.push('\n'),
+        (false, true) => {
+            text.pop();
+        }
+        _ => {}
+    }
+    text
 }
 
 /// Where a position in the plain text is in the file itself, whose lines may end differently.
@@ -808,7 +840,12 @@ mod tests {
         let from = original_offset(original, at);
         let to = original_offset(original, at + "three\n".len());
         assert_eq!(&original[from..to], b"three\r\n");
-        assert_eq!(text.styled("a\nb\n", false), b"a\r\nb\r\n");
+        assert_eq!(text.styled("a\nb\n"), b"a\r\nb\r\n");
+
+        let whole = text.rewritten(file, "zero\none\ntwo\nthird\nfour\n");
+        let expected = "\u{feff}zero\r\none\r\ntwo\nthird\r\nfour\r\n";
+        assert_eq!(whole, expected.as_bytes());
+        assert_eq!(text.rewritten(file, &text.plain), file);
     }
 
     #[test]

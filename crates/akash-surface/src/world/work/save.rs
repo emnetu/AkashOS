@@ -74,6 +74,7 @@ impl Work {
                     path: file.path.get_value(),
                     revision: file.revision.get_value(),
                     text: text.clone(),
+                    keep_final_newline: false,
                     allow_private: file.private.get_value(),
                 };
                 match service::ask("/api/live/save", &question, None).await {

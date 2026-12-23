@@ -1,10 +1,13 @@
 //! Pure text comparison shared by local Git, saved versions and run reviews.
 
+use std::borrow::Cow;
+
 use akash_proto::{DiffHunk, DiffLine, LineEnding, TextSpan};
 use imara_diff::{Algorithm, Diff, InternedInput, Token};
 use unicode_segmentation::UnicodeSegmentation;
 
 const CONTEXT: u32 = 3;
+const MAX_BYTES: usize = 2 << 20;
 const MAX_LINES: usize = 65_536;
 const MAX_OUTPUT: usize = 16_384;
 const FILE_LINES: usize = 20_000;
@@ -31,7 +34,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Zero-based edits without context, for tracing a line across versions.
 pub fn line_diff(before: &str, after: &str) -> Result<Diff> {
     for text in [before, after] {
-        if text.len() > 2 << 20 || text.lines().take(MAX_LINES + 1).count() > MAX_LINES {
+        if text.len() > MAX_BYTES || text.lines().take(MAX_LINES + 1).count() > MAX_LINES {
             return Err(Error::Limit);
         }
         if text.contains('\0') {
@@ -48,16 +51,33 @@ pub fn line_diff(before: &str, after: &str) -> Result<Diff> {
 
 /// Three lines of context per side. Text is untrusted, not markup.
 pub fn diff_text(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
-    compare(before, after, false)
+    compare(before, after, line_diff(before, after)?, false)
 }
 
 /// One file opened on its own, not a project preview or a run block.
 pub fn diff_file(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
-    compare(before, after, true)
+    compare(before, after, line_diff(before, after)?, true)
 }
 
-fn compare(before: &str, after: &str, file: bool) -> Result<Vec<DiffHunk>> {
-    let diff = line_diff(before, after)?;
+/// A Git checkout can add CR before LF. Never drop a lone CR or invent a final break.
+pub fn as_lf(text: &str) -> Cow<'_, str> {
+    if text.contains("\r\n") {
+        Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Match the lines independently of checkout style, but draw the original bytes.
+pub fn diff_checkout(before: &str, after: &str, one_file: bool) -> Result<Vec<DiffHunk>> {
+    if before.len().max(after.len()) > MAX_BYTES {
+        return Err(Error::Limit);
+    }
+    let diff = line_diff(&as_lf(before), &as_lf(after))?;
+    compare(before, after, diff, one_file)
+}
+
+fn compare(before: &str, after: &str, diff: Diff, file: bool) -> Result<Vec<DiffHunk>> {
     let old = before.split_inclusive('\n').collect::<Vec<_>>();
     let new = after.split_inclusive('\n').collect::<Vec<_>>();
     let mut changes = diff.hunks().peekable();
@@ -88,12 +108,13 @@ fn compare(before: &str, after: &str, file: bool) -> Result<Vec<DiffHunk>> {
             });
         }
         let lines = &mut output.last_mut().expect("opened a hunk").lines;
+        // Expanding a gap checks its context against the working file.
         for i in (1..=prefix).rev() {
-            let pos = edit.before.start - i;
+            let pos = edit.after.start - i;
             lines.push(line(
-                old[pos as usize],
+                new[pos as usize],
+                Some(edit.before.start - i),
                 Some(pos),
-                Some(edit.after.start - i),
             ));
         }
         let start = lines.len();
@@ -115,8 +136,12 @@ fn compare(before: &str, after: &str, file: bool) -> Result<Vec<DiffHunk>> {
             *budget = budget.checked_sub(count).ok_or(Error::Limit)?;
         }
         for i in 0..suffix {
-            let pos = edit.before.end + i;
-            lines.push(line(old[pos as usize], Some(pos), Some(edit.after.end + i)));
+            let pos = edit.after.end + i;
+            lines.push(line(
+                new[pos as usize],
+                Some(edit.before.end + i),
+                Some(pos),
+            ));
         }
         last = edit.before.end;
     }
