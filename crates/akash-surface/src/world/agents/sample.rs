@@ -466,6 +466,7 @@ pub(super) fn kite() -> Run {
         because: "Waiting for your answer.".into(),
         started_ms: (15 * 60 + 5) * MINUTE,
         question: Some(question),
+        earlier: Vec::new(),
         saying: None,
         report: None,
         seen: false,

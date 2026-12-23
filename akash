@@ -19,6 +19,10 @@ END
 
 AKASH_PORT=8080 uses that port. AKASH_NO_WINDOW=1 starts without opening a window.
 END
+  [ -z "$folders" ] || cat <<'END'
+Programs in the folder share half of the memory and every processor but one.
+AKASH_MEMORY=6 gives them 6 GB instead, and AKASH_CPUS=2 two processors.
+END
 }
 
 give_up() {
@@ -108,6 +112,7 @@ Docker is set up to give programs other user numbers than yours (rootless or
 userns-remap), so AkashOS can't work in your folders here.
 END
   esac
+  share=2
   owner=$(stat -c %u:%g "$folder" 2>/dev/null)
   worker=$owner
   case ${engine:+$owner} in
@@ -120,6 +125,24 @@ AkashOS couldn't find out who owns that folder or how Docker runs programs here,
 so it can't work in it.
 END
   esac
+}
+
+# The most that programs in the folder may use together. AkashOS keeps the 2 GB it may need.
+find_limits() {
+  case ${AKASH_MEMORY:-1}:${AKASH_CPUS:-1} in 0* | *:0* | *[!0-9:]*) give_up <<'END' ;;
+AKASH_MEMORY is a number of gigabytes and AKASH_CPUS a number of processors, like 6 and 2.
+END
+  esac
+  read -r has all <<END
+$(docker info --format '{{.MemTotal}} {{.NCPU}}' 2>/dev/null || echo 0 1)
+END
+  has=$((has / 1048576))
+  memory=$((has / share))
+  [ -z "${AKASH_MEMORY:-}" ] || memory=$((AKASH_MEMORY * 1024))
+  [ "$memory" -le $((has - 2048)) ] || memory=$((has - 2048))
+  [ "$memory" -ge 1024 ] || memory=1024
+  cpus=${AKASH_CPUS:-$((all - 1))}
+  [ "$cpus" -ge 1 ] && [ "$cpus" -le "$all" ] || cpus=$all
 }
 
 # A second working copy of a repository, and a submodule, keep their history in another
@@ -282,8 +305,6 @@ quote() {
 # They meet AkashOS only in the folder and at a socket.
 start_tools() {
   make_network akashos-tools
-  cpus=$(docker info --format '{{.NCPU}}')
-  [ "$cpus" -lt 2 ] || cpus=2
   problem=$(docker run --detach --name akashos-tools --pull never \
     --network akashos-tools --user "$worker" \
     --mount "$(bind "$folder" /work)" --volume "akashos-home-$id:/home/workspace" \
@@ -291,10 +312,20 @@ start_tools() {
     --env "AKASH_SERVICE_UID=${owner%:*}" --env "AKASH_WORKER_UID=${worker%:*}" \
     --env "AKASH_WORKSPACE_GID=${worker#*:}" \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --memory 1g --memory-swap 1g --pids-limit 256 --cpus "$cpus" \
+    --memory "${memory}m" --memory-swap "${memory}m" --pids-limit 256 --cpus "$cpus" \
     akashos-tools 2>&1 >/dev/null) || could_not_start
   wait_until_ready akashos-tools "AkashOS can't work in that folder. To start it without, run ./akash." \
     docker exec akashos-tools test -S /bridge/pty.sock
+}
+
+# Gives the running tools other limits, if somebody asked for that. Nothing in there ends.
+change_limits() {
+  [ -n "$folder" ] && [ -n "${AKASH_MEMORY:-}${AKASH_CPUS:-}" ] || return 0
+  problem=$(docker update --memory "${memory}m" --memory-swap "${memory}m" --cpus "$cpus" \
+    akashos-tools 2>&1 >/dev/null) || give_up <<END
+AkashOS is running, but Docker couldn't change what programs in the folder may use. It said:
+$problem
+END
 }
 
 # What AkashOS remembers belongs to whoever it runs as. This may only change owners.
@@ -462,6 +493,7 @@ folder=
 repository=
 owner=65532:65532
 worker=65531:65532
+share=1   # Docker Desktop only has a part of this computer's memory. All of that counts.
 wish=${1:-start}
 case $wish in
   start | stop) ;;
@@ -484,12 +516,12 @@ case $wish in
     if [ -n "$folders" ]; then
       using=$(given folder)
       folder=${folder:-$using}
-      [ -z "$folder" ] || check_folder
+      [ -z "$folder" ] || { check_folder; find_limits; }
       [ "$folder" = "$using" ] && [ "$repository" = "$(given repository)" ] || ask
     fi
     build
     [ -z "$folder" ] || build_tools
-    if ! already_running || wants_new_start; then start; fi
+    if ! already_running || wants_new_start; then start; else change_limits; fi
     url="http://127.0.0.1:$port"
     wait_until_ready akashos "AkashOS started but isn't answering." answers
     [ -z "$before" ] || [ "$before" = "$(image)" ] || docker image rm "$before" >/dev/null 2>&1

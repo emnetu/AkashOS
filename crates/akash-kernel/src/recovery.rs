@@ -191,12 +191,23 @@ impl RecoveryFolder<'_> {
         Ok(mode(&self.dir.dir_metadata()?))
     }
 
+    /// Whether what is made in here belongs to its group is only ever added: a new folder has
+    /// that from the one around it.
     pub fn set_mode(&self, mode: u32) -> io::Result<()> {
-        let now = self.dir.dir_metadata()?.permissions();
         #[cfg(unix)]
-        self.dir.set_permissions(".", permissions(now, mode))?;
+        {
+            use cap_std::fs::PermissionsExt;
+            let mut permissions = self.dir.dir_metadata()?.permissions();
+            let now = permissions.mode() & 0o7777;
+            let mode = now & 0o7000 | mode & FOLDER_BITS;
+            // Linux would take that away from whoever isn't in the group.
+            if mode != now {
+                permissions.set_mode(mode);
+                self.dir.set_permissions(".", permissions)?;
+            }
+        }
         #[cfg(not(unix))]
-        let _ = (now, mode);
+        let _ = mode;
         Ok(())
     }
 
@@ -507,11 +518,16 @@ fn is_draft(name: &str) -> bool {
     random.is_some_and(|it| it.len() == 16 && it.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// Besides the rights: what is made in here belongs to its group, and only owners remove
+/// something. A program never gets the rights of its owner back.
+#[cfg(unix)]
+const FOLDER_BITS: u32 = 0o3777;
+
 fn mode(meta: &Metadata) -> u32 {
     #[cfg(unix)]
     {
         use cap_std::fs::PermissionsExt;
-        meta.permissions().mode() & 0o777
+        meta.permissions().mode() & if meta.is_dir() { FOLDER_BITS } else { 0o777 }
     }
     #[cfg(not(unix))]
     match (meta.is_dir(), meta.permissions().readonly()) {
