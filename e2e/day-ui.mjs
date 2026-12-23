@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import { enterWindow, origin } from "./contract.mjs";
 import { NotBuilt } from "./day-project.mjs";
 
@@ -25,9 +26,37 @@ export function onScreen(locator) {
   return locator.evaluateAll(elements => {
     if (elements.length !== 1) return false;
     const el = elements[0];
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const { left, top, width, height } = el.getBoundingClientRect();
     return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
   });
+}
+
+export async function readLines(page, code, { path, lines }, photo, name) {
+  await show(code, `the text of ${path}`);
+  assert.deepEqual(await code.allTextContents(), lines.filter(Boolean), `Wrong lines for ${path}.`);
+  await code.first().hover({ position: { x: 4, y: 4 } });
+  // Highlighted words can be separate elements. Check the text, not the enclosing row.
+  const edges = () => code.evaluateAll(elements => elements.map(el => {
+    const text = new Range();
+    text.selectNodeContents(el);
+    const { left, right, top, bottom } = text.getBoundingClientRect();
+    const visible = x => el.contains(document.elementFromPoint(x, (top + bottom) / 2));
+    return { start: visible(left + 1), end: visible(right - 1), width: right - left };
+  }));
+  const before = await edges();
+  assert(before.every(line => line.start), `The starts of the lines in ${path} are out of sight.`);
+  await photo(name);
+  if (before.every(line => line.end)) return;
+  await page.mouse.wheel(Math.ceil(Math.max(...before.map(line => line.width))), 0);
+  const deadline = performance.now() + 2_000;
+  for (;;) {
+    const after = await edges();
+    if (before.every((line, i) => line.end || after[i]?.end)) break;
+    assert(performance.now() < deadline, `Cannot read the ends of the lines in ${path}.`);
+    await delay(50);
+  }
+  await photo(`${name}-end`);
 }
 
 export async function show(locator, description, timeout = 5_000) {
@@ -61,8 +90,12 @@ export async function ask(page, words, submit = true) {
 // binding after the corresponding visible control has gone missing.
 export async function use(page, button, label, shortcut) {
   if (await button.isVisible()) return button.click();
-  if (shortcut && await page.getByText(shortcut.hint).filter({ visible: true }).count()) {
-    return page.keyboard.press(shortcut.key);
+  if (shortcut) {
+    const hints = page.getByText(shortcut.hint).filter({ visible: true });
+    const count = await hints.count();
+    for (let i = 0; i < count; i++) {
+      if (await onScreen(hints.nth(i))) return page.keyboard.press(shortcut.key);
+    }
   }
   assert.fail(`No visible ${label} control${shortcut ? ` or ${shortcut.key} hint` : ""}.`);
 }

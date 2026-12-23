@@ -114,12 +114,25 @@ pub enum Deed {
         run: RunId,
     },
 
+    /// Answers in the window, beside what the person is at.
+    Ask {
+        request: String,
+    },
     ShowItem {
         id: ItemId,
     },
     ActOnItem {
         id: ItemId,
         action: ItemAction,
+    },
+    /// Into the bin, at once. Undoing that change takes it out again, and so does
+    /// `BringBack`.
+    Delete {
+        id: ItemId,
+    },
+    /// Out of the bin, as it was.
+    BringBack {
+        id: ItemId,
     },
 
     /// Understood, but AkashOS can't do it. `what` finishes "AkashOS can't …".

@@ -90,9 +90,16 @@ async fn a_deleted_item_waits_in_the_bin_and_comes_back_as_it_was() {
     let gone = call(&app, Method::GET, TICKETS, "").await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 
-    let UndoOutcome::Done { change, now } = undo(&app, deleted.seq).await else {
+    let UndoOutcome::Done {
+        change,
+        undone,
+        now,
+    } = undo(&app, deleted.seq).await
+    else {
         panic!("nothing stands in the way")
     };
+    let listed = changes(&app, "/api/history?without_undos=true").await;
+    assert_eq!(listed[0], undone);
     let back = Some(HistoryVersion::Item {
         item: before[0].clone(),
     });

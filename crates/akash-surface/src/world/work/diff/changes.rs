@@ -7,12 +7,35 @@ use leptos::{prelude::*, task::spawn_local};
 use web_sys::AbortController;
 
 use super::{
-    super::{service, state::Work},
+    super::{service, spot::quantity, state::Work},
     sheet,
 };
 
+fn header(work: Work, path: Option<&str>, places: usize) -> AnyView {
+    let name = path.unwrap_or("Changes since the last commit").to_owned();
+    let count = (places > 0).then(|| quantity(places, "place"));
+    view! {
+        <header class="line">
+            <h3 aria-live="polite"><code title=name>{name.clone()}</code></h3>
+            <small>{count}</small>
+            <span class="line tail">
+                <button class="link" on:click=move |_| work.area.world.escape()>
+                    "Back " <kbd>"Esc"</kbd>
+                </button>
+                <button class="link" aria-label="Close comparison"
+                    on:click=move |_| work.close_comparison()>"Close"</button>
+            </span>
+        </header>
+    }
+    .into_any()
+}
+
 fn notice(message: impl Into<String>) -> AnyView {
     view! { <p class="notice" role="status">{message.into()}</p> }.into_any()
+}
+
+pub(super) fn status(work: Work, path: Option<&str>, message: impl Into<String>) -> AnyView {
+    view! { {header(work, path, 0)}{notice(message)} }.into_any()
 }
 
 pub(super) fn load(
@@ -21,15 +44,24 @@ pub(super) fn load(
     draw: impl Fn(Arc<ProjectDiff>) -> AnyView + Send + Sync + 'static,
 ) -> AnyView {
     let Some(project_id) = work.project() else {
-        return notice("That project isn't open in this window.");
+        return status(
+            work,
+            path.as_deref(),
+            "That project isn't open in this window.",
+        );
     };
     let Ok(stop) = AbortController::new() else {
-        return notice("The browser could not start the comparison.");
+        return status(
+            work,
+            path.as_deref(),
+            "The browser could not start the comparison.",
+        );
     };
     let signal = stop.signal();
     let stop = StoredValue::new_local(stop);
     on_cleanup(move || stop.with_value(AbortController::abort));
     let answer = RwSignal::new(None);
+    let opening = path.clone();
     spawn_local(async move {
         let request = CompareProject {
             project_id,
@@ -43,8 +75,12 @@ pub(super) fn load(
         }
     });
     (move || match answer.get() {
-        None => notice("Comparing saved files with the last commit..."),
-        Some(Err(why)) => notice(why),
+        None => status(
+            work,
+            opening.as_deref(),
+            "Comparing saved files with the last commit...",
+        ),
+        Some(Err(why)) => status(work, opening.as_deref(), why),
         Some(Ok(project)) => draw(project),
     })
     .into_any()
@@ -72,17 +108,22 @@ pub(super) fn show(work: Work, file: &FileDiff) -> AnyView {
     load(work, Some(path.clone()), move |project| {
         match project.files.iter().find(|f| f.path == path) {
             Some(file) => draw(work, file),
-            None => notice(incomplete(&project).unwrap_or(
-                "This file no longer has the same changes. Compare again to update the list.",
-            )),
+            None => status(
+                work,
+                Some(&path),
+                incomplete(&project).unwrap_or(
+                    "This file no longer has the same changes. Compare again to update the list.",
+                ),
+            ),
         }
     })
 }
 
 fn draw(work: Work, file: &FileDiff) -> AnyView {
+    let title = header(work, Some(&file.path), file.hunks.len());
     let words = description(file).map(notice);
     let lines = (!file.hunks.is_empty()).then(|| sheet::file(work, file));
-    view! { {words}{lines} }.into_any()
+    view! { {title}{words}{lines} }.into_any()
 }
 
 fn description(file: &FileDiff) -> Option<String> {

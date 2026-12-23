@@ -18,6 +18,7 @@ use akash_proto::{
 use akash_space::Size;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
+use web_sys::KeyboardEvent;
 
 use super::{
     areas::{self, Pressed, Words},
@@ -132,6 +133,41 @@ impl Crew {
     fn find(self, id: &RunId) -> Option<Run> {
         self.runs
             .with_untracked(|runs| runs.iter().find(|r| r.run_id == *id).cloned())
+    }
+
+    fn agents(self) {
+        let only = self.runs.with_untracked(|runs| match runs.as_slice() {
+            [run] => Some(run.run_id.clone()),
+            _ => None,
+        });
+        if let Some(id) = only {
+            self.follow(&id);
+        } else {
+            self.world.open(
+                New {
+                    id: "agents/all".into(),
+                    title: if self.world.sample {
+                        "Agents · Sample data"
+                    } else {
+                        "Agents"
+                    }
+                    .into(),
+                    line: String::new(),
+                    body: areas::Body::Agents(Body::All),
+                },
+                None,
+            );
+        }
+    }
+
+    fn shift_f9(self, event: &KeyboardEvent) -> bool {
+        if event.key() != "F9" || !event.shift_key() || !question::plain(event) {
+            return false;
+        }
+        if !event.repeat() {
+            self.agents();
+        }
+        true
     }
 
     fn follow(self, id: &RunId) {
@@ -526,14 +562,20 @@ pub fn open_need(world: World, need: &Need) -> Option<Key> {
     world.at.get_untracked().thing
 }
 
-pub const KEYS: &[(&str, &str)] = &[("F9", "Stop an agent or let it go on")];
+pub const KEYS: &[(&str, &str)] = &[
+    ("F9", "Stop an agent or let it go on"),
+    ("Shift F9", "Everyone who works for you"),
+];
 
 pub fn press(world: World, key: &Pressed) -> bool {
     let event = key.event;
-    if event.key() != "F9" || event.shift_key() || !question::plain(event) {
+    if event.key() != "F9" || !question::plain(event) {
         return false;
     }
     let crew = Crew::of(world);
+    if event.shift_key() {
+        return crew.shift_f9(event);
+    }
     match key.thing.map(|thing| thing.body.get_value()) {
         Some(areas::Body::Agents(Body::Following(id))) => event.repeat() || crew.toggle(id),
         Some(areas::Body::Agents(Body::Question)) => {
@@ -582,33 +624,12 @@ pub fn Rail() -> impl IntoView {
             all => format!("{} agents", all.len()),
         })
     });
-    let show = move |_| {
-        let only = crew.runs.with_untracked(|runs| match runs.as_slice() {
-            [run] => Some(run.run_id.clone()),
-            _ => None,
-        });
-        if let Some(id) = only {
-            crew.follow(&id);
-        } else {
-            world.open(
-                New {
-                    id: "agents/all".into(),
-                    title: if world.sample {
-                        "Agents · Sample data"
-                    } else {
-                        "Agents"
-                    }
-                    .into(),
-                    line: String::new(),
-                    body: areas::Body::Agents(Body::All),
-                },
-                None,
-            );
-        }
-    };
     view! {
         <Show when=move || !crew.runs.with(Vec::is_empty)>
-            <button class="link" on:mousedown=|event| event.prevent_default() on:click=show>{label}</button>
+            <button class="link" aria-keyshortcuts="Shift+F9"
+                on:mousedown=|event| event.prevent_default() on:click=move |_| crew.agents()>
+                {label} <kbd aria-hidden="true">"Shift F9"</kbd>
+            </button>
         </Show>
     }
 }

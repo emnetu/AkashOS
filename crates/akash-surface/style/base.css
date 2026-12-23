@@ -49,8 +49,8 @@ h3 {
   background: color-mix(in srgb, var(--pair) 42%, transparent);
 }
 
-/* A drawn line, offset like a pencil frame round a picture. */
-:focus-visible {
+/* A drawn line, offset like a pencil frame round a picture. The new world has its own. */
+:focus-visible:where(:not(.w *)) {
   outline: 1.5px solid var(--focus);
   outline-offset: 3px;
   border-radius: var(--r-cut);

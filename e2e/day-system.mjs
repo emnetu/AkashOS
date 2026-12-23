@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import { api, bootPath, ProtocolError, send } from "./contract.mjs";
 import { file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
 import { action, answer, ask, enterNext, onScreen, show, use } from "./day-ui.mjs";
@@ -7,6 +8,12 @@ const notePath = "/api/item/note-packing";
 const history = async () => (await route("/api/history")).entries;
 const bin = async () => (await route("/api/history?bin=true")).entries;
 const settings = async () => (await route(bootPath())).settings;
+
+// The test project itself contains these questions and some of the expected replies.
+function responseText(page, text) {
+  return page.getByText(text).filter({ visible: true }).and(page.locator(
+    ":not(textarea, [role=textbox], [role=textbox] *, [role=listbox] *, code, code *, pre, pre *)"));
+}
 
 // The Windows day grants a folder, never a terminal worker. No command is sent.
 export async function terminalRefusal(boot) {
@@ -22,20 +29,19 @@ export async function terminalRefusal(boot) {
 }
 
 export async function terminal({ page, confirm, photo }) {
-  const unavailable = page.getByText(/\b(?:terminal|shell)s?\b/i).filter({
-    visible: true,
+  const unavailable = responseText(page, /\b(?:terminal|shell)s?\b/i).filter({
     hasText: /\bunavailable|(?:not|isn['’]t|aren['’]t) (?:available|supported)|(?:can['’]t|cannot) (?:open|start|run)|(?:only|needs?|requires?) .*\b(?:linux|docker)\b|no (?:terminal|shell)s? on windows/i,
   });
   if (!await unavailable.count()) {
     const open = action(page, /^(?:(?:open|start|show) (?:a )?)?terminal\b/i);
     if (await open.isVisible() && await open.isEnabled()) await open.click();
     else await ask(page, "Open a terminal");
-    await answer(page, unavailable, "why this project cannot open a terminal");
   }
+  await confirm();
+  await answer(page, unavailable, "why this project cannot open a terminal");
   assert(await onScreen(unavailable.first()), "The terminal explanation is outside the window.");
   const line = (await unavailable.first().innerText()).trim();
   await photo("unavailable");
-  await confirm();
   return `Windows: ${line} No Linux shell or reload tested.`;
 }
 
@@ -58,7 +64,8 @@ async function savedWork(boot) {
 }
 
 export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids }) {
-  const location = page.getByRole("navigation", { name: "Where you are" }).getByText(projectName, { exact: true });
+  const opened = page.getByRole("region", { name: projectName, exact: true });
+  const location = opened.getByRole("heading", { name: projectName, exact: true });
   await show(location, "the open project before restart");
   await photo("before");
   const before = await probe(() => route(bootPath()));
@@ -81,10 +88,14 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   const { places } = await probe(() => route("/api/world"));
   const line = places.find(p => p.id === saved.place)?.standing.line;
   assert(line, "The restarted service did not report the project's standing.");
-  const opened = page.getByRole("region", { name: projectName, exact: true });
   const standing = opened.getByText(line);
   await show(standing, "the restored project's current standing");
-  assert(await onScreen(standing), "The restored standing is outside the window.");
+  // Let the camera finish returning without scrolling or moving it ourselves.
+  const deadline = performance.now() + 5_000;
+  while (!await onScreen(standing)) {
+    assert(performance.now() < deadline, "The restored standing is outside the window.");
+    await delay(50);
+  }
   await photo("returned");
   return `Reopened at ${projectName} without choosing it again: ${line}`;
 }
@@ -212,10 +223,10 @@ export async function serviceExplanation() {
 
 export async function whySlow({ page, photo, confirm }) {
   await ask(page, "Why is my computer slow?");
-  await answer(page, page.getByText(/processor|memory|storage|slowdown|readings|disk space|CPU|computer load|container|measure/i),
-    "an explanation of the computer's load or what AkashOS cannot measure");
   const explanation = await confirm();
-  await show(page.getByText(explanation), "the explanation from the current machine reading");
+  const shown = responseText(page, explanation);
+  await answer(page, shown, "the explanation from the current machine reading");
+  assert(await onScreen(shown.first()), "The machine explanation is outside the window.");
   await photo("explanation");
   return explanation;
 }

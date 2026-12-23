@@ -180,9 +180,8 @@ impl Find {
                     words.text
                 ),
                 None if listed.rows.is_empty() => format!("Looking in {project}"),
-                None if ended && hunt.partial => {
-                    format!("{}. There may be more.", listed.line())
-                }
+                None if !ended => format!("{} so far", listed.line()),
+                None if hunt.partial => format!("{}. There may be more.", listed.line()),
                 None => listed.line(),
             };
             Shown {

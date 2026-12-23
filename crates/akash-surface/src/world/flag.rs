@@ -187,10 +187,55 @@ pub fn run_action(need: &Need) -> Option<&'static str> {
     })
 }
 
-/// How a place stands, and the way into what its agents ask.
+// The service can append an agent's sentence to a Git conflict. Only the file
+// count belongs to the comparison, including a branch name with dots in it.
+fn changed(line: &str) -> Option<(&str, &str)> {
+    let end = line
+        .find(". ")
+        .or_else(|| line.strip_suffix('.').map(str::len))?;
+    let (files, rest) = line.split_at(end);
+    let count = files.strip_prefix("At least ").unwrap_or(files);
+    let (number, what) = count.split_once(' ')?;
+    let changed = match number {
+        "One" | "one" => {
+            what.starts_with("file changed on ") || what.starts_with("file has a conflict on ")
+        }
+        n if n.parse::<usize>().is_ok_and(|n| n > 0) => {
+            what.starts_with("files changed on ") || what.starts_with("files have conflicts on ")
+        }
+        _ => false,
+    };
+    changed.then_some((files, rest))
+}
+
+/// How a place stands, the files that changed, and the way into what its agents ask.
 #[component]
 pub fn Standing(place: Place) -> impl IntoView {
     let world = World::expect();
+    let sentence = Memo::new(move |_| {
+        (
+            place.standing.with(|standing| standing.line.clone()),
+            place.project.get(),
+        )
+    });
+    let line = move || {
+        let (line, project) = sentence.get();
+        let Some((project, (files, rest))) = project.filter(|_| !world.sample).zip(changed(&line))
+        else {
+            return line.into_any();
+        };
+        let press = move |_| {
+            world.run(Deed::Compare {
+                project: project.clone(),
+                path: None,
+            })
+        };
+        view! {
+            <button class="link" style="display:inline;white-space:normal"
+                on:click=press>{files.to_owned()}</button>{rest.to_owned()}
+        }
+        .into_any()
+    };
     let since = move || {
         place
             .standing
@@ -207,7 +252,7 @@ pub fn Standing(place: Place) -> impl IntoView {
     });
     view! {
         <p class="w-line">
-            {move || place.standing.with(|standing| standing.line.clone())} " "
+            {line} " "
             <span class="w-since">{since}</span> " "
             {move || {
                 let need = first_run.get()?;
@@ -223,9 +268,24 @@ pub fn Standing(place: Place) -> impl IntoView {
     }
 }
 
+#[test]
+fn only_the_changed_files_open_a_comparison() {
+    assert_eq!(
+        changed("One file changed on fix.2."),
+        Some(("One file changed on fix.2", "."))
+    );
+    assert_eq!(
+        changed("2 files have conflicts on main. Kite needs you."),
+        Some(("2 files have conflicts on main", ". Kite needs you."))
+    );
+    assert!(changed("At least one file changed on no branch.").is_some());
+    assert!(changed("Everything is committed on main.").is_none());
+    assert!(changed("Some files couldn't be compared.").is_none());
+}
+
 /// "Since 7:48", unless the sentence itself says when.
 fn since(standing: &akash_proto::Standing, clock: &Clock) -> Option<String> {
-    let when = clock.stamp(standing.since_ms?);
+    let when = clock.listed(standing.since_ms?);
     let told = standing.line.to_lowercase().contains(&when.to_lowercase());
     (!told).then(|| capital(&format!("since {when}")))
 }
@@ -276,14 +336,14 @@ fn when(need: &Need, clock: &Clock) -> String {
     }
     told.push(format!("Asked {}.", at(clock, need.since_ms)));
     if let Some(by) = need.by_ms {
-        told.push(format!("Until {}.", clock.stamp(by)));
+        told.push(format!("Until {}.", clock.listed(by)));
     }
     told.join(" ")
 }
 
 fn at(clock: &Clock, ms: i64) -> String {
     if clock.days_away(ms) == 0 {
-        format!("at {}", clock.time(ms))
+        format!("at {}", clock.exact(ms))
     } else {
         let day = clock.named(ms);
         match day {

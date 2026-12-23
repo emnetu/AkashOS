@@ -67,7 +67,7 @@ roles! {
     UNDO BACK STEP LATEST CHANGES CHANGED DIFF HELP SETTINGS
     SLOW MEMORY STORAGE PROCESSOR NETWORK USED COMPUTER
     SOUND BRIGHTNESS WIFI BLUETOOTH CONNECT SLEEP LOCK
-    READ FILES SPACE DONE
+    OPEN READ FILES FOLDER SPACE DONE TINY
     CLOSE CLAUDE GPT COPILOT ANSWER
 }
 
@@ -145,7 +145,7 @@ const WORDS: &[(Roles, &str)] = &[
     (USUAL, "normal default usual original standard reset"),
     (FRAME, "interface menu menus labels"),
     (PORT, "localhost port"),
-    (PROJECT, "project projects repo repository folder place"),
+    (PROJECT, "project projects repo repository folder directory dir place"),
     (ALL, "everything all"),
     (AFAR, "zoom_out step_back overview"),
     (
@@ -153,7 +153,7 @@ const WORDS: &[(Roles, &str)] = &[
         "go go_to goto go_back take bring jump jump_to switch switch_to back_to get_to move_to
          work_on continue_with",
     ),
-    (SHOW, "open show see view visit enter give list load find return over_to bring_up"),
+    (SHOW, "open open_up reopen show see view visit enter give list load find return over_to bring_up pull_up look_at"),
     (
         CHANGE,
         "make set turn switch change put use set_up adjust choose select pick apply try go get
@@ -181,7 +181,9 @@ const WORDS: &[(Roles, &str)] = &[
     (USED, "used using uses use usage left free busy full available taken eating takes enough"),
     (SPACE, "space"),
     (READ, "read see"),
+    (OPEN, "open open_up reopen edit"),
     (FILES, "file files"),
+    (FOLDER, "folder folders directory dir"),
     (COMPUTER, "computer machine laptop pc mac"),
     (SOUND, "volume sound louder quieter mute unmute"),
     (BRIGHTNESS, "brightness dim dimmer"),
@@ -197,6 +199,13 @@ const WORDS: &[(Roles, &str)] = &[
     (SLEEP, "sleep"),
     (LOCK, "lock"),
     (STOP, "power_off"),
+    // Never a word of a name that somebody gave to something.
+    (
+        TINY,
+        "a an the it its this that these those to in inside into on of for with at from and or as so
+         please pls plz thanks thank thx ok okay kindly quickly again back now then would could can
+         will want wanna need let get got there here called named",
+    ),
     (
         SMALL,
         "a an the it its this that these those to in into on of for with at from and or as so please
@@ -243,6 +252,8 @@ const OPENINGS: &[&str] = &[
     "may i",
     "should we",
     "i would like you to",
+    "i would like to",
+    "i would like",
     "i want you to",
     "i need you to",
     "let us",
@@ -425,7 +436,7 @@ pub(super) fn read(words: &[String], places: &[String]) -> Vec<Said> {
 }
 
 /// Whether two words are the same but for a slip.
-fn same(word: &str, typed: &str) -> bool {
+pub(super) fn same(word: &str, typed: &str) -> bool {
     // "Kites" are not Kite.
     let many = typed.strip_suffix('s') == Some(word);
     word == typed || word.len() > 3 && !many && slipped(typed, word)
@@ -472,6 +483,12 @@ pub(super) fn partly(said: &[&str], names: &[String]) -> Vec<usize> {
     };
     let found = names.iter().enumerate().filter(|(_, name)| all(name));
     found.map(|(i, _)| i).collect()
+}
+
+/// The words that never name anything.
+pub(super) fn tiny() -> impl Iterator<Item = &'static str> {
+    let rows = WORDS.iter().filter(|(roles, _)| *roles == TINY);
+    rows.flat_map(|(_, row)| row.split_whitespace())
 }
 
 /// The theme a word names, by its id.

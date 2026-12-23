@@ -77,7 +77,7 @@
 }
 
 .w-where :is(button, .line) {
-  gap: var(--space-2-half);
+  gap: var(--space-3);
 }
 
 .w-where > .line {
@@ -125,12 +125,19 @@
   display: none;
 }
 
+/* Alone at the end there is nothing to divide it from. */
+.w-now:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
 .w-sample {
   color: var(--faint);
   font-size: var(--size-meta);
 }
 
 .w-foot-end > :is(button, a) > svg {
+  align-self: center;
   width: 17px;
   height: 17px;
 }
@@ -434,6 +441,11 @@
 
 .w-thing:not([data-chosen]) .w-out {
   visibility: hidden;
+}
+
+/* What is inside keeps its keys, so the way out takes one more. */
+.w-thing:has([data-keys="own"]:focus-within) .w-bar :is(.w-close kbd, .w-out)::before {
+  content: "Shift ";
 }
 
 .w-close {

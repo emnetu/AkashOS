@@ -204,6 +204,10 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
         options.with_value(|all| all.iter().position(|c| c.reply == picked))
     });
     let key = move |e: KeyboardEvent| {
+        if crew.shift_f9(&e) {
+            e.prevent_default();
+            return;
+        }
         if !plain(&e) {
             return;
         }

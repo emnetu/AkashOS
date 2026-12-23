@@ -8,18 +8,18 @@ use leptos::{html, prelude::*};
 
 use crate::motion::Rect;
 
-mod agenda;
+pub(crate) mod agenda;
 mod chart;
-mod email;
+pub(crate) mod email;
 pub mod format;
 mod grain;
 mod ground;
-mod measure;
+pub(crate) mod measure;
 mod metric;
-mod note;
+pub(crate) mod note;
 mod painter;
-mod range;
-mod todo;
+pub(crate) mod range;
+pub(crate) mod todo;
 
 use format::Clock;
 use ground::Ground;

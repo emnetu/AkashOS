@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { origin, send } from "./contract.mjs";
 import { file, findInProject, grant, halfName, NotBuilt, route, word } from "./day-project.mjs";
-import { action, answer, ask, named, onScreen, show, type, use } from "./day-ui.mjs";
+import { action, answer, ask, named, onScreen, readLines, show, type, use } from "./day-ui.mjs";
 import { loopback } from "./faults.mjs";
 
 const filename = basename(file);
@@ -16,32 +16,45 @@ const save = (boot, revision, text) => route("/api/live/save", { ...target(boot)
 
 async function search(page, label, prefix, query) {
   const field = named(page, ["searchbox", "textbox", "combobox"], label);
-  if (await field.isVisible()) return type(field, query);
-  const open = page.getByRole("button", { name: label });
-  if (await open.isVisible()) {
+  if (!await field.isVisible()) {
+    const open = page.getByRole("button", { name: label });
+    if (!await open.isVisible()) return ask(page, `${prefix} ${query}`, false);
     await open.click();
-    return type(field, query);
   }
-  await ask(page, `${prefix} ${query}`, false);
+  // The named actions put "file " or "find " in Ask. Selecting all would undo the action.
+  if (await field.inputValue() === `${prefix} `) return field.pressSequentially(query);
+  return type(field, query);
+}
+
+function searchSummary({ matches, files, namesPartial, textPartial }) {
+  return `"${halfName}" found ${filename}. "${word}": ${matches} matches in ${files} files, ` +
+    `as in git grep.${namesPartial || textPartial ? " Scan marked partial." : ""}`;
 }
 
 export async function serviceSearch(boot, repo) {
-  const { matches, files, partial } = await findInProject(boot, repo.lines);
-  return `"${halfName}" found ${filename}. "${word}": ${matches} matches in ${files} files, ` +
-    `as in git grep.${partial ? " Scan marked partial." : ""}`;
+  return searchSummary(await findInProject(boot, repo.lines));
 }
 
-export async function find({ page, repo, photo, confirm }) {
-  await confirm();
+export async function find({ page, boot, repo, photo, confirm, probe }) {
+  const result = await probe(() => findInProject(boot, repo.lines));
+  await confirm(() => searchSummary(result));
+  const status = page.getByRole("group", { name: /^Matches in /i }).getByRole("status");
+  const partial = status.filter({ hasText: /there may be more/i });
   await search(page, /find (a )?file|file name|go to file|open file/i, "file", halfName);
   const hit = named(page, ["option", "button", "link", "treeitem"], fileLabel);
   await answer(page, hit, `${filename} for "${halfName}"`);
+  if (result.namesPartial) await show(partial, "the partial file search warning");
   await photo("file");
   await hit.click();
   await show(editor(page), `an editor named ${filename}`);
   await search(page, /find in files|search (all files|project|in files)|project search/i, "find", word);
 
+  // The window publishes batches as the scan advances, including an incomplete first page.
   const remaining = new Set(repo.lines);
+  const total = remaining.size;
+  const count = new RegExp(`^${total} matching lines?\\b`, "i");
+  await answer(page, status.filter({ hasText: count }), `the count of ${total} matching lines for "${word}"`);
+  if (result.textPartial) await show(partial, "the partial word search warning");
   for (let n = 1; remaining.size; n++) {
     const matches = named(page, ["option", "button", "link", "treeitem", "row"], /\S/)
       .filter({ hasText: word });
@@ -49,15 +62,18 @@ export async function find({ page, repo, photo, confirm }) {
     const before = remaining.size;
     for (const location of remaining) {
       const hit = matches.filter({ hasText: new RegExp(`${RegExp.escape(location)}\\b`, "i") });
-      if (await hit.count()) remaining.delete(location);
+      if (await onScreen(hit.first())) remaining.delete(location);
     }
     await photo(`word-${n}`);
     if (!remaining.size) break;
     const next = action(page, /^next\b.*(?:pgdn|matches|results)/i);
-    assert(before > remaining.size && await next.isVisible(), `No visible "${word}" result at ${[...remaining][0]}.`);
+    assert(before > remaining.size && await next.isVisible() && await next.isEnabled(),
+      `No visible "${word}" result at ${[...remaining][0]}.`);
     await next.click();
   }
-  return `Opened ${filename} from "${halfName}" and saw "${word}" on all ${new Set(repo.lines).size} lines.`;
+  await page.keyboard.press("Escape");
+  return `Opened ${filename} from "${halfName}" and saw "${word}" on all ${total} lines.` +
+    (result.textPartial ? " The window warned there may be more." : "");
 }
 
 // Edit one real documentation line. Keeping all three versions distinct catches
@@ -216,10 +232,19 @@ export async function compare({ page, repo, photo, confirm }) {
   const open = action(page, /^(compare( changes| last commit)?|show (diff|changes)|working changes)$/i);
   if (await open.isVisible()) await open.click();
   else await ask(page, `compare changes in ${file}`);
-  await answer(page, page.getByText(versions.original), "the original line in a comparison");
-  await show(page.getByText(versions.incoming.line), "the other writer's line in the same comparison");
-  await show(page.getByText(/before.*after|removed|added|differences|working changes|comparison/i), "a labelled difference");
-  await photo("changes");
+  const name = /changes since the last commit|working changes/i;
+  const diff = page.getByRole("article", { name }).or(page.getByLabel(name));
+  await answer(page, diff.getByText(file, { exact: true }), `a comparison of ${filename}`);
+  const number = new RegExp(`^${versions.index + 1}$`);
+  const changed = (title, sign) => diff.getByRole("button")
+    .filter({ has: page.getByTitle(title, { exact: true }).filter({ hasText: number, visible: true }) })
+    .filter({ has: page.getByText(sign, { exact: true }).filter({ visible: true }) });
+  const before = changed("Before", "-");
+  const after = changed("After", "+");
+  await show(before, "the removed line with its original number");
+  await show(after, "the added line with its new number");
+  const code = before.or(after).getByRole("code");
+  await readLines(page, code, { path: file, lines: [versions.original, versions.incoming.line] }, photo, "changes");
   return `Read the old and new text at ${filename}:${versions.index + 1}.`;
 }
 
@@ -245,11 +270,16 @@ export async function preview({ page, boot, repo, photo, probe, confirm }) {
       }).end(text);
     });
   }, async url => {
-    await ask(page, `${url}/`);
-    const frame = page.locator(`iframe[src="${url}/"], iframe[src="${url}"]`);
-    const open = action(page, /^(?:open|show|load|start) (?:this |the )?(?:page|preview)\b/i);
-    await answer(page, frame.or(open), "the local page or an action to open it");
-    if (!await frame.isVisible()) await open.click();
+    const address = page.getByRole("textbox", { name: "Local address or port", exact: true });
+    if (await onScreen(address)) {
+      await type(address, `${url}/`);
+      await use(page, action(page, /^Open page\b/i), "Open page");
+    } else {
+      await ask(page, `open page ${new URL(url).port}`);
+    }
+    const frame = page.getByTitle("Local development server", { exact: true });
+    await answer(page, frame, "the local development server beside the code");
+    assert.equal(await frame.evaluate(el => el.src), `${url}/`, "The preview opened a different address.");
     async function together(heading) {
       await show(frame.contentFrame().getByRole("heading", { name: heading, exact: true }), `the page saying "${heading}"`);
       assert(await onScreen(field) && await onScreen(frame), "The editor and the page are not both in sight.");

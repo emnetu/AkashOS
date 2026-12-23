@@ -257,9 +257,20 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
             let (thing, before, after) = past[undone].clone();
             let outcome = by.undo(undone as u64 + 1).unwrap().unwrap();
             if now[thing] == after {
-                let UndoOutcome::Done { change, now: shows } = outcome else {
+                let UndoOutcome::Done {
+                    change,
+                    undone: past_one,
+                    now: shows,
+                } = outcome
+                else {
                     panic!("change {} can be undone", undone + 1);
                 };
+                assert_eq!(past_one.seq, undone as u64 + 1);
+                let since = Since::Undone {
+                    at_ms: number as i64,
+                    by: Some(number),
+                };
+                assert_eq!(past_one.since, Some(since));
                 assert_eq!(
                     (change.seq, change.undoes),
                     (number, Some(undone as u64 + 1))
@@ -362,6 +373,39 @@ fn the_oldest_changes_leave_when_there_is_no_more_room() {
     // After 30 days nothing would be left of them anyway.
     kernel.set_now_ms(30 + 30 * DAY);
     assert_eq!(fs.history(&query).unwrap().complete_after_ms, None);
+}
+
+#[test]
+fn what_is_in_the_bin_leaves_last() {
+    const ROOM: u64 = 11_000;
+    let (_, fs) = new();
+    let by = fs.by(Actor::Person);
+    for id in ["first", "second", "back"] {
+        by.put(note(id, &long(id))).unwrap();
+    }
+    let delete = |id: &str| by.remove(&id.into()).unwrap().unwrap().seq;
+    let (first, second) = (delete("first"), delete("second"));
+    undo(&by, delete("back"));
+
+    let save = |text: &str| {
+        let save = |recording: &mut Recording| recording.put_item(&note("a", text));
+        let saved = record(&fs.store, &Actor::Person, 0, ROOM, save);
+        saved.unwrap().unwrap()
+    };
+    let texts = ["lamp", "hinge", "paper"].map(long);
+    let mut newest = 0;
+    for n in 0..20 {
+        newest = save(&texts[n % 3]);
+    }
+    assert_eq!(numbers(&fs), [newest, newest - 1, second, first]);
+
+    // Only when nothing else is left to go does the oldest leave the bin.
+    save(&long("paper").repeat(3));
+    let newest = save("Short");
+    assert_eq!(numbers(&fs), [newest, second]);
+    in_use(&fs);
+    undo(&by, second);
+    assert!(fs.get(&"second".into()).unwrap().is_some());
 }
 
 #[test]
