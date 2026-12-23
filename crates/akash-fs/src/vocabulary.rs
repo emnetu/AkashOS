@@ -10,6 +10,9 @@ use crate::{
 
 /// Longer requests are cut to this many distinct words.
 pub(crate) const MOST_TERMS: usize = 16;
+/// What is longer is a key or a number that was pasted. Only the very same one will do,
+/// and looking for slips in it would take seconds.
+const LONGEST_WORD: usize = 40;
 
 #[derive(Default)]
 pub(crate) struct Vocabulary {
@@ -255,9 +258,9 @@ impl Vocabulary {
 
     fn misspelled(&self, plain: &str, sure: f32) -> Vec<(usize, f32)> {
         let slips = match plain.chars().count() {
-            0..=3 => return Vec::new(),
             4..=7 => 1,
-            _ => 2,
+            8..=LONGEST_WORD => 2,
+            _ => return Vec::new(),
         };
         if !plain.chars().all(char::is_alphabetic) {
             return Vec::new();
@@ -318,6 +321,7 @@ impl Vocabulary {
         for word in asked {
             let plain = &word.plain;
             let halves = (3..plain.len().saturating_sub(2))
+                .take_while(|_| plain.len() <= LONGEST_WORD)
                 .filter(|at| plain.is_char_boundary(*at))
                 .map(|at| plain.split_at(at))
                 .find(|(a, b)| knows(a) && knows(b))

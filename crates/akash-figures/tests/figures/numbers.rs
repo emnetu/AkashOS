@@ -60,6 +60,7 @@ fn rounding_never_leaves_a_number_in_the_size_below() {
 fn something_small_is_not_written_as_nothing() {
     assert_eq!(Written::full(0.0043, &Unit::Percent).to_string(), "0.0043%");
     assert_eq!(Written::full(0.001, &money("USD")).to_string(), "$0.001");
+    assert_eq!(Written::full(0.005, &Unit::Hours).to_string(), "0.3 min");
     assert_eq!(Written::full(5e-300, &Unit::Count).to_string(), "5.0e-300");
     assert_eq!(Written::full(2e18, &Unit::Count).to_string(), "2.0e18");
 }

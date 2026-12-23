@@ -6,6 +6,7 @@ grain    blue noise. The stuff everything is made of. Fine, even, no clumps.
 plaster  the wall, lit from the side.
 paper    a pinned sheet: short fibres and a little tooth.
 scatter  raw blue noise for `canvas/cards/ground.rs`, which draws loose sheets with it.
+relief   light and shade for the turned corner, brass pin and edge of a pinned sheet.
 """
 
 from pathlib import Path
@@ -95,7 +96,49 @@ lay(9000, (5, 20), 0.05, 1.0)
 lay(90, (60, 170), 0.012, 1.7)
 fibres = blur(fibres, 0.6)
 sheet = 0.8 * fibres / fibres.std() + 0.16 * cloud(size, 26) + 0.55 * cloud(size, 0.6)
-save("paper.webp", 0.5 + np.tanh(sheet / 3.4) * 0.3, quality=60, method=6)
+# The two sides of soft light as translucent black and white fibres. After dark
+# hold the tooth back, so the paper behind the writing stays quiet.
+tooth = np.tanh(sheet / 3.4) * 0.6
+for name, darken, lighten in [("paper", 0.06, 0.49), ("paper-dark", 0.11, 0.04)]:
+    paper = np.empty((*sheet.shape, 4), dtype=np.uint8)
+    paper[:, :, :3] = np.where(tooth > 0, 255, 0)[:, :, None]
+    alpha = np.where(tooth > 0, tooth * lighten, -tooth * darken)
+    paper[:, :, 3] = np.round(alpha * 255)
+    Image.fromarray(paper).save(OUT / f"{name}.webp", lossless=True, method=6)
 
 order = np.round(blue_noise(128) * 255).astype(np.uint8)
 (OUT.parents[1] / "src/canvas/cards/scatter.bin").write_bytes(order.tobytes())
+
+# Bake just the relief. The colours of the paper, pin and fold still come from the room.
+# A new gradient or blur on each of those small shapes can stall the first frame on a GPU.
+def relief_image(name, shade, light=0):
+    tone = np.where((light > shade)[:, :, None], [255, 245, 217], [22, 13, 28])
+    pixels = np.empty((*shade.shape, 4), dtype=np.uint8)
+    pixels[:, :, :3] = tone
+    pixels[:, :, 3] = np.clip(np.round(np.maximum(light, shade) * 255), 0, 255)
+    Image.fromarray(pixels).save(OUT / name, optimize=True)
+
+
+def cast(shape, drop, spread, offset=0):
+    moved = ndimage.shift(shape.astype(float), (drop, offset), order=1)
+    return ndimage.gaussian_filter(moved, spread, mode="constant")
+
+
+# Nine slices. Each edge reaches 16 CSS pixels past the paper at twice the density.
+y, x = np.mgrid[-64:64, -64:64] + 0.5
+page = np.maximum(abs(x), abs(y)) < 32
+relief_image("rest.png", 0.45 * cast(page, 1, 1.2) + 0.42 * cast(page, 8, 9))
+
+# The button itself supplies the brass. Leave room around it for the cast shadow.
+x, y = x / 16, y / 16
+disc = np.hypot(x, y) < 1
+rim = np.clip((np.hypot(x, y + 0.18) - 0.45) * 1.2, 0, 0.62)
+shine = np.exp(-((x + 0.29) ** 2 + (y + 0.45) ** 2) * 10)
+shadow = 0.46 * cast(disc, 5, 4, 2) + 0.42 * cast(disc, 18, 11, 8)
+relief_image("brass.png", np.where(disc, rim, shadow), shine * disc)
+
+# A bright crease along the diagonal, with a softer edge near the foot.
+y, x = np.mgrid[-16:80, -16:80] + 0.5
+corner = (x >= 0) & (x < y) & (y < 64)
+shadow = np.where(corner, 0, 0.38 * cast(corner, 4, 4, -2))
+relief_image("crease.png", shadow, 0.34 * corner * np.exp((x - y) / 8))

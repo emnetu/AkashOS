@@ -87,11 +87,11 @@ def picture(shown):
     return Image.fromarray(np.clip(shown * 255 + rng.random(shown.shape), 0, 255).astype(np.uint8))
 
 
-def write_webp(image, path, most_kb=240, best=88, least=62):
-    """The best quality that fits, with no metadata of any kind."""
+def write_webp(image, path, most_kb=240, best=95, least=62):
+    """The best quality that fits, with no metadata of any kind. Below 90 the grain turns to small blocks."""
     clean = Image.new("RGB", image.size)
     clean.paste(image)
-    for quality in range(best, least - 1, -2):
+    for quality in range(best, least - 1, -1):
         data = io.BytesIO()
         clean.save(data, "WEBP", quality=quality, method=6)
         if data.tell() <= most_kb * 1024:

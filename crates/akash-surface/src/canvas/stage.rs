@@ -1,7 +1,7 @@
 use akash_proto::{Notice, NoticeReason};
 use leptos::{html, prelude::*};
 
-use super::{Place, Sheet, frame::Frame};
+use super::{Sheet, edge::ReturnPin, frame::Frame, grip::Grip};
 use crate::{
     live,
     motion::{Cue, Rect},
@@ -9,11 +9,43 @@ use crate::{
     shell::Shell,
 };
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Lesson {
+    Quiet,
+    Pin,
+    Move,
+    Unpin,
+    Dismiss,
+}
+
+impl Lesson {
+    pub(super) fn after(self, was_pinned: bool, pinned: bool) -> Self {
+        match (self, was_pinned, pinned) {
+            (Self::Pin, false, true) => Self::Move,
+            (Self::Move | Self::Unpin, true, true) => Self::Unpin,
+            (Self::Move | Self::Unpin, true, false) => Self::Dismiss,
+            _ => Self::Quiet,
+        }
+    }
+
+    fn hint(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Quiet => return None,
+            Self::Pin => "Pin this answer to keep it.",
+            Self::Move => "Drag the pin or use the arrow keys.",
+            Self::Unpin => "Press the pin again to lift it.",
+            Self::Dismiss => "Dismiss or press Esc to let it go.",
+        })
+    }
+}
+
 #[component]
 pub(super) fn Mounted(sheet: Sheet) -> impl IntoView {
     let canvas = Shell::expect().canvas;
     let root = NodeRef::<html::Div>::new();
     let id = StoredValue::new(sheet.id.clone());
+    let target = StoredValue::new(format!("sheet-{}", sheet.id));
+    let name = sheet.view.title.clone();
     let place = Memo::new(move |_| {
         id.with_value(|key| {
             canvas
@@ -22,60 +54,60 @@ pub(super) fn Mounted(sheet: Sheet) -> impl IntoView {
         })
     });
     let pinned = Signal::derive(move || place.get().is_some());
-    let pin = Callback::new(move |()| {
-        let (Some(node), Some(wall)) = (root.get_untracked(), canvas.wall.get_untracked()) else {
-            return;
-        };
-        let Some(frame) = node.query_selector(".view").expect("valid frame selector") else {
-            return;
-        };
-        let rect = Rect::of(&frame);
-        let next = (!pinned.get_untracked()).then(|| Place {
-            x: f64::from(rect.x),
-            y: f64::from(rect.y) + f64::from(wall.scroll_top()),
-            width: f64::from(rect.w),
-            z: canvas.sheets.with_untracked(|all| {
-                all.iter()
-                    .filter_map(|s| s.place.map(|p| p.z))
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(1)
-            }),
-        });
-        canvas.persist(id.get_value(), next, rect);
+    // A return tab must not disappear when it takes focus from the sheet above it.
+    let raised = Signal::derive(move || {
+        target.with_value(|id| canvas.raised.with(|front| front.as_ref() == Some(id)))
     });
+    let grip = Grip::new(canvas, root, id, place);
 
-    if sheet.place.is_none() {
-        let view = sheet.view.id.clone();
-        Effect::new(move |_| {
-            let (Some(node), Some(wall)) = (root.get(), canvas.wall.get()) else {
-                return;
-            };
-            let below = canvas
-                .stones()
-                .into_iter()
-                .map(|r| r.y + r.h + wall.scroll_top() as f32)
-                .fold(0.0, f32::max);
-            let _ =
-                web_sys::HtmlElement::style(&node).set_property("--below", &format!("{below}px"));
+    let view = sheet.view.id.clone();
+    let mut arriving = sheet.place.is_none();
+    Effect::new(move |_| {
+        let Some(node) = root.get() else { return };
+        if pinned.get() {
+            return;
+        }
+        if arriving {
             let _ = node.focus();
-            wall.set_scroll_top(below.ceil() as i32);
+        }
+        node.scroll_into_view();
+        if arriving {
+            arriving = false;
             canvas.motion.gather(&node, &view, sheet.from);
-        });
-    }
+        }
+    });
     view! {
-        <div class="hanging" node_ref=root data-key=sheet.id tabindex="-1"
+        <div class="hanging" node_ref=root id=target.get_value() data-key=sheet.id tabindex="-1"
             data-kept=move || pinned.get().then_some("")
+            data-raised=move || raised.get().then_some("")
+            data-moving=move || grip.moving().then_some("")
             inert=move || canvas.notice.with(Option::is_some)
             aria-busy=move || canvas.saving.with(|saving| *saving == Some(id.get_value())).to_string()
-            style=move || place.get().map(|p| format!("--x:{}px;--y:{}px;--width:{}px", p.x, p.y, p.width))>
+            style=move || grip.style()
+            on:pointerdown=move |e| grip.down(e)
+            on:pointermove=move |e| grip.drag(e)
+            on:pointerup=move |e| grip.up(e, false)
+            on:pointercancel=move |e| grip.up(e, true)
+            on:lostpointercapture=move |e| grip.up(e, true)
+            on:keydown=move |e| grip.key(e)
+            on:keyup=move |e| if e.key().starts_with("Arrow") { grip.finish_keys() }
+            on:focusin=move |_| if pinned.get_untracked() && !raised.get_untracked() {
+                canvas.raised.set(Some(target.get_value()));
+            }
+            on:focusout=move |_| grip.finish_keys()>
             <Show when=move || !pinned.get() && canvas.history.with(|stack| !stack.is_empty())>
                 <button type="button" class="retrace pen-link" on:click=move |e| {
                     canvas.back(Some(Rect::of(&event_target::<web_sys::Element>(&e))));
                 }>"Back"</button>
             </Show>
-            <Frame spec=(*sheet.view).clone() pinned on_pin=pin
+            {move || canvas.lesson.get().hint().map(|text| view! {
+                <p class="first-gesture" role="status">{text}</p>
+            })}
+            <Frame spec=(*sheet.view).clone() pinned on_pin=Callback::new(move |_| grip.toggle())
                 on_dismiss=Callback::new(move |_| canvas.dismiss()) />
+            <Show when=move || pinned.get() && target.with_value(|key| canvas.edge.with(|edge| edge.strips.contains(key)))>
+                <ReturnPin target=target.get_value() title=name.clone() />
+            </Show>
         </div>
     }
 }

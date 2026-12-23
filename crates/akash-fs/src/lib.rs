@@ -12,7 +12,10 @@ mod store;
 mod vocabulary;
 mod words;
 
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+};
 
 use akash_kernel::SharedKernel;
 use akash_proto::{Hit, Item, ItemId, ItemKind};
@@ -35,7 +38,8 @@ pub type Result<T> = std::result::Result<T, FsError>;
 #[derive(Debug, Clone, Default)]
 pub struct Query {
     /// Natural language. Blank, or without a telling word as in "show me everything",
-    /// means all that passes the filters, what is closest to now first.
+    /// means all that passes the filters, what is closest to now first. With a period set
+    /// below, "today" and other words for a time only repeat it and do not count.
     pub text: String,
     /// Empty means any kind.
     pub kinds: Vec<ItemKind>,
@@ -70,7 +74,14 @@ impl AkashFs {
         let store = Store::open(kernel.volume("akash")?)?;
         let mut items = Vec::new();
         store.for_each_item(|id, bytes| match serde_json::from_slice::<Item>(bytes) {
-            Ok(item) => items.push(item),
+            Ok(mut item) => {
+                // The key decides. Under a damaged id it would take another item's place.
+                if item.id.as_str() != id {
+                    tracing::error!(id, "gave an item with a damaged id its own back");
+                    item.id = id.into();
+                }
+                items.push(item);
+            }
             // One unreadable item must not keep the person from everything else.
             Err(error) => tracing::error!(id, %error, "left out an item that cannot be read"),
         })?;
@@ -131,23 +142,38 @@ impl AkashFs {
         Ok(true)
     }
 
+    /// Goes up whenever an item is saved, changed or removed, so that whoever keeps
+    /// something worked out from the items knows when it is out of date. Ask for it
+    /// before reading the items, not after. It starts over when the store is opened.
+    pub fn revision(&self) -> u64 {
+        self.read().revision
+    }
+
     pub fn get(&self, id: &ItemId) -> Result<Option<Item>> {
         Ok(self.read().get(id).cloned())
     }
 
     /// Saves an item, replacing any with the same id. Once this returns, the item
-    /// survives a power cut.
+    /// survives a power cut. An item that could not be read back is refused, such as a
+    /// metric with an infinite value.
     pub fn put(&self, item: Item) -> Result<()> {
         self.put_all(vec![item])
     }
 
-    /// Saves several items as one change: all of them, or none.
+    /// Saves several items as one change: all of them, or none. Where an id comes up
+    /// more than once, the last item counts.
     pub fn put_all(&self, items: Vec<Item>) -> Result<()> {
         let _changing = self.change();
+        // Settled before leaving out what is stored already. Otherwise only the older
+        // versions would be left, and one of them would be saved.
+        let mut latest = BTreeMap::new();
+        for item in items {
+            latest.insert(item.id.clone(), item);
+        }
         let items: Vec<Item> = {
             let known = self.read();
             let is_new = |item: &Item| known.get(&item.id) != Some(item);
-            items.into_iter().filter(is_new).collect()
+            latest.into_values().filter(is_new).collect()
         };
         if items.is_empty() {
             return Ok(());

@@ -299,6 +299,26 @@ body:has(.preferences[open]) :is(.swarm, .invitation) {
   margin-top: var(--s3);
 }
 
+.first-gesture {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / 2;
+  bottom: calc(100% + var(--s2));
+  padding-block: var(--s2);
+  text-align: center;
+  font: italic 400 var(--t-body)/1.4 var(--written);
+  color: var(--ink-2);
+  animation: ink-in var(--calm) var(--release) backwards;
+}
+
+[data-arrival="grain"]:not([data-kept]) .first-gesture {
+  animation-delay: var(--last, var(--gather));
+}
+
+.retrace + .first-gesture {
+  left: 3.5rem;
+  right: 0;
+}
+
 .connection-feedback {
   font-size: var(--t-body);
   color: var(--call-text);

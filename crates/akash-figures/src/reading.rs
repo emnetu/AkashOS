@@ -5,8 +5,8 @@ use akash_proto::{Metric, Rollup, Unit};
 use crate::{
     moment::{self, Moment},
     number::Written,
-    series::{Series, View, roll},
-    window::Window,
+    series::{Cell, Series, View, roll},
+    window::{DAY, Window},
 };
 
 /// What a metric says over a window. The service writes its sentence from this and
@@ -74,14 +74,20 @@ impl Reading {
             to_ms: view.cells[view.cells.len() - 1].at_ms,
             recorded,
             asked,
-            over: partly.then(|| covering(recorded, metric)),
+            over: partly.then(|| covering(&series, view.cells.iter())),
         })
     }
 }
 
-/// How long so many recordings are together.
-fn covering(recordings: usize, metric: &Metric) -> Written {
-    Written::length((recordings as i64).saturating_mul(metric.step_ms))
+/// How long the intervals of some recordings are together.
+fn covering<'a>(series: &Series, cells: impl ExactSizeIterator<Item = &'a Cell>) -> Written {
+    let step = series.metric.step_ms;
+    Written::length(if step < DAY {
+        // Hours are not recorded to the second.
+        step * cells.len() as i64
+    } else {
+        cells.map(|c| series.ms(c.slot + 1) - c.at_ms).sum()
+    })
 }
 
 /// One day worth pointing at.
@@ -188,30 +194,32 @@ impl Change {
             return Err(NoChange::TooEarly);
         }
         let asked = view.asked();
-        let (now, before, days) = if metric.rollup == Rollup::Last {
+        let (now, before, days, over) = if metric.rollup == Rollup::Last {
             let newest = view.cells[view.cells.len() - 1];
             let then = newest.slot - view.length;
             if oldest > then {
                 return Err(NoChange::TooShort);
             }
             let before = series.between(view.first - view.length, then).last();
-            (newest.value, before.ok_or(NoChange::Gaps)?.value, asked)
+            let before = before.ok_or(NoChange::Gaps)?;
+            (newest.value, before.value, asked, None)
         } else {
             if oldest > view.first - view.length {
                 return Err(NoChange::TooShort);
             }
-            let pairs: Vec<(f64, f64)> = series
+            let pairs: Vec<(&Cell, &Cell)> = series
                 .between(view.first, last)
                 .iter()
-                .filter_map(|c| Some((c.value, series.at(c.slot - view.length)?.value)))
+                .filter_map(|c| Some((c, series.at(c.slot - view.length)?)))
                 .collect();
             if (pairs.len() as i64) * 4 < (last - view.first + 1) * 3 {
                 return Err(NoChange::Gaps);
             }
             (
-                roll(metric.rollup, pairs.iter().map(|p| p.0)),
-                roll(metric.rollup, pairs.iter().map(|p| p.1)),
+                roll(metric.rollup, pairs.iter().map(|(now, _)| now.value)),
+                roll(metric.rollup, pairs.iter().map(|(_, before)| before.value)),
                 pairs.len(),
+                (pairs.len() < asked).then(|| covering(series, pairs.iter().map(|(now, _)| *now))),
             )
         };
         let text = size(now, before, &metric.unit);
@@ -224,7 +232,7 @@ impl Change {
             now,
             before,
             days,
-            over: (days < asked).then(|| covering(days, metric)),
+            over,
             direction,
             better: (direction != Direction::Level)
                 .then_some((direction == Direction::Up) == metric.higher_is_better),
@@ -254,17 +262,24 @@ fn size(now: f64, before: f64, unit: &Unit) -> Option<Written> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Goal {
     /// A goal is for one recording, such as hours of sleep a night. For a total it is
-    /// multiplied by the days counted, so that both sides cover the same time.
+    /// multiplied by the days that were recorded, so that both sides cover the same time.
     pub target: f64,
     pub text: Written,
+    /// Judged on the exact numbers, also when the value and the target read the same.
     pub met: bool,
-    /// How far the value is from the target, on either side. `None` when it is there.
+    /// How far the value is from the target, on either side, however little that is.
+    /// `None` when it is right on it.
     pub apart: Option<Written>,
     /// Days that met the goal, out of those whose result is known. 0 out of 0 when there is
     /// only today and that can still change.
     pub days_met: usize,
     pub days: usize,
     value: f64,
+}
+
+/// Whether two numbers are equal. Ten times 0.1 is a hair less than 1.
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() <= a.abs().max(b.abs()) * 1e-12
 }
 
 /// Days that pass a test, out of those whose result is known. A day that is not over is
@@ -280,8 +295,8 @@ fn count(view: &View, rising: bool, passes: impl Fn(f64) -> bool) -> (usize, usi
     (known.iter().filter(|passed| **passed).count(), known.len())
 }
 
-/// How many days were on one side of a line, as in "12 of 30 nights were above 7 h".
-/// Counted in the same way as the days of a [`Goal`].
+/// How many days were on one side of a line, as in "12 of 30 nights were above 7 h". One
+/// that is right on it is on neither. Counted in the same way as the days of a [`Goal`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tally {
     pub days: usize,
@@ -306,7 +321,7 @@ impl Tally {
         let series = Series::new(metric, window.now)?;
         let view = series.view(window).filter(|_| line.is_finite())?;
         let (days, out_of) = count(&view, above, |value| {
-            (value > line) == above && Written::between(value, line, &metric.unit).is_some()
+            !same(value, line) && (value > line) == above
         });
         (out_of > 0).then(|| Self {
             days,
@@ -327,25 +342,19 @@ impl Goal {
     fn of(view: &View, value: f64, goal: f64) -> Self {
         let metric = view.series.metric;
         let target = if metric.rollup == Rollup::Sum {
-            let days = view.last - view.begins() + 1;
-            (goal * days as f64).clamp(f64::MIN, f64::MAX)
+            (goal * view.cells.len() as f64).clamp(f64::MIN, f64::MAX)
         } else {
             goal
         };
         let reaches = |value: f64, target: f64| {
-            let there = if metric.higher_is_better {
-                value >= target
-            } else {
-                value <= target
-            };
-            there || Written::between(value, target, &metric.unit).is_none()
+            same(value, target) || (value > target) == metric.higher_is_better
         };
         let (days_met, days) = count(view, metric.higher_is_better, |v| reaches(v, goal));
         Self {
             target,
             text: Written::full(target, &metric.unit),
             met: reaches(value, target),
-            apart: Written::between(value, target, &metric.unit),
+            apart: (!same(value, target)).then(|| Written::apart(value, target, &metric.unit)),
             days_met,
             days,
             value,

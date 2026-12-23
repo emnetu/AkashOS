@@ -109,7 +109,10 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
     cancel(shell);
     shell.motion.cue(Cue::Stir { from });
     shell.launcher.set(false);
-    shell.first_question.set(false);
+    if shell.first_question.get_untracked() {
+        shell.first_question.set(false);
+        shell.canvas.introduce();
+    }
     shell.phase.set(Phase::Thinking(Stage::Listening));
     let request = AskRequest {
         ask,

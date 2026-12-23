@@ -71,6 +71,14 @@ fn over(days: u16, card: Card) -> Card {
     }
 }
 
+/// Days that ended before today.
+fn ended(days_ago: u16, card: Card) -> Card {
+    Card {
+        window_ended_days_ago: Some(days_ago),
+        ..card
+    }
+}
+
 fn hero(card: Card) -> Card {
     Card {
         emphasis: Emphasis::Hero,
@@ -119,6 +127,25 @@ fn laid(layout: Layout, view: ViewSpec) -> ViewSpec {
     ViewSpec { layout, ..view }
 }
 
+/// The way an item looks when somebody opened it.
+fn opened(view: ViewSpec) -> ViewSpec {
+    ViewSpec {
+        request: format!("Open {}", view.title),
+        ..view
+    }
+}
+
+/// In words the service would not find by itself.
+fn composed(view: ViewSpec) -> ViewSpec {
+    ViewSpec {
+        provenance: Provenance::Model {
+            provider: ProviderId::Claude,
+            model: "a model".into(),
+        },
+        ..view
+    }
+}
+
 const REPLIES: [&str; 3] = [
     "email-venue-headcount",
     "email-brass-delay",
@@ -144,25 +171,49 @@ pub fn all(world: &World) -> Vec<Entry> {
     );
     add(
         "email",
-        "letter",
+        "digest under its own gist",
         view(
+            "e-digest-said",
+            "Waiting for a reply",
+            "Kenji needs the headcount by tomorrow evening, or you lose the second room. The most urgent of three \
+             emails waiting for a reply.",
+            mail("digest", world.pick(&REPLIES)),
+            &[],
+        ),
+    );
+    add(
+        "email",
+        "letter",
+        opened(view(
             "e-letter",
             "Final headcount for Kura Hall",
-            "",
+            "Kenji needs the headcount by tomorrow evening, or you lose the second room. Kenji wrote today at 01:41 and is waiting for a reply.",
             mail("letter", world.pick(&REPLIES[..1])),
             &["Who is coming so far?"],
+        )),
+    );
+    add(
+        "email",
+        "letter, asked for",
+        view(
+            "e-letter-asked",
+            "Hinges are late, need a yes or no",
+            "Theo's brass hinges are four days late. Fly the 40 finished lamps, or wait? Theo wrote today at 00:52 \
+             and is waiting for a reply.",
+            mail("letter", world.pick(&REPLIES[1..2])),
+            &[],
         ),
     );
     add(
         "email",
         "letter of six words",
-        view(
+        opened(view(
             "e-letter-short",
             "Re: moth picks",
             "",
             mail("letter", world.pick(&["email-ines-picks-reply"])),
             &[],
-        ),
+        )),
     );
     add(
         "email",
@@ -234,7 +285,7 @@ pub fn all(world: &World) -> Vec<Entry> {
     add(
         "answer",
         "headline",
-        view(
+        composed(view(
             "a-headline",
             "How many people are coming?",
             "",
@@ -243,23 +294,23 @@ pub fn all(world: &World) -> Vec<Entry> {
                 "Tell Kenji 110. Ninety-six have said yes and fourteen are a maybe.",
             ))],
             &["Give Kenji the number", "Who hasn't answered?"],
-        ),
+        )),
     );
     add(
         "answer",
         "headline, as short as they come",
-        view(
+        composed(view(
             "a-headline-short",
             "Did the thousandth order come in?",
             "",
             vec![hero(answer("headline", "Yes, on Saturday."))],
             &[],
-        ),
+        )),
     );
     add(
         "answer",
         "brief",
-        view(
+        composed(view(
             "a-brief",
             "What happened to checkout?",
             "",
@@ -270,7 +321,7 @@ pub fn all(world: &World) -> Vec<Entry> {
                  a white page and haven't heard from you.",
             ))],
             &["Who are the 41 people?"],
-        ),
+        )),
     );
 
     let todo = |variant, items| vec![hero(card(CardKind::Todo, variant, items))];
@@ -413,13 +464,13 @@ pub fn all(world: &World) -> Vec<Entry> {
     add(
         "note",
         "page, a talk",
-        view(
+        opened(view(
             "n-page",
             "Opening words for the night",
             "",
             note("page", world.pick(&["note-launch-talk"])),
             &["Read it to me in order of what matters"],
-        ),
+        )),
     );
     add(
         "note",
@@ -431,6 +482,29 @@ pub fn all(world: &World) -> Vec<Entry> {
             note("page", world.pick(&["note-packing"])),
             &[],
         ),
+    );
+    add(
+        "note",
+        "page, asked for",
+        view(
+            "n-page-hinge",
+            "Hinge ideas",
+            "Wanted: a hinge that stays where you leave it, like a book that's been read too often. From \
+             “Hinge ideas”, written on 13 January.",
+            note("page", world.pick(&["note-hinge-ideas"])),
+            &[],
+        ),
+    );
+    add(
+        "note",
+        "page, a sum",
+        composed(view(
+            "n-page-sum",
+            "What do we make on a lamp?",
+            "$114 on every lamp. Making one costs $97, posting it $22 and the card fees are $7.",
+            note("page", world.pick(&["note-pricing"])),
+            &[],
+        )),
     );
 
     let file = |variant, items| vec![hero(card(CardKind::File, variant, items))];
@@ -598,7 +672,7 @@ pub fn all(world: &World) -> Vec<Entry> {
         view(
             "g-today",
             "Today",
-            "Noor at ten, then nothing until Theo at half past two",
+            "Check-in with Noor is today at 10:00, in 19 minutes. The next of two events today.",
             agenda(
                 "timeline",
                 world.pick(&["event-noor-checkin", "event-theo-call"]),
@@ -620,13 +694,13 @@ pub fn all(world: &World) -> Vec<Entry> {
     add(
         "agenda",
         "week",
-        view(
+        composed(view(
             "g-week",
             "This week",
-            "Quiet until Monday, then Tokyo",
+            "Two calls today, the printer tomorrow, and you fly on Monday",
             agenda("week", world.some(ItemKind::Event, 6)),
             &["When do I leave for Tokyo?"],
-        ),
+        )),
     );
     add(
         "agenda",
@@ -645,7 +719,7 @@ pub fn all(world: &World) -> Vec<Entry> {
         view(
             "g-event",
             "Moth launch at Kura Hall",
-            "",
+            "Moth launch at Kura Hall is on Thursday 12 February at 18:30, in 9 days. Doors at 18:30. Talk at 19:00, then Kenji turns the hall lights off.",
             agenda("event", world.pick(&["event-moth-launch"])),
             &["Who is coming?", "What is still left to do?"],
         ),
@@ -661,6 +735,44 @@ pub fn all(world: &World) -> Vec<Entry> {
             &[],
         ),
     );
+    add(
+        "agenda",
+        "event, asked about",
+        view(
+            "g-event-who",
+            "Moth launch at Kura Hall",
+            "With Noor, Theo, Ines, Kenji and Saoirse. Moth launch at Kura Hall is on Thursday 12 February at \
+             18:30, in 9 days.",
+            agenda("event", world.pick(&["event-moth-launch"])),
+            &[],
+        ),
+    );
+    add(
+        "agenda",
+        "event of today",
+        opened(view(
+            "g-event-today",
+            "Call with Theo",
+            "",
+            agenda("event", world.pick(&["event-theo-call"])),
+            &[],
+        )),
+    );
+    let mut on = world.pick(&["event-noor-checkin"]);
+    if let ItemBody::Event(event) = &mut on[0].body {
+        (event.start_ms, event.end_ms) = (NOW - HOUR / 3, NOW + HOUR / 4);
+    }
+    add(
+        "agenda",
+        "event that is on now",
+        opened(view(
+            "g-event-on",
+            "Check-in with Noor",
+            "",
+            agenda("event", on),
+            &[],
+        )),
+    );
 
     let metric = |variant, days, ids: &[&str]| {
         vec![hero(over(
@@ -673,8 +785,8 @@ pub fn all(world: &World) -> Vec<Entry> {
         "stat, a total",
         view(
             "k-stat",
-            "Moth preorders this month",
-            "",
+            "Moth preorders",
+            "621 Moth preorders in the last 30 days so far. Over the 29 finished days, up 93% on the 30 days before.",
             metric("stat", 30, &["metric-preorders"]),
             &["What happened in the middle?"],
         ),
@@ -692,11 +804,28 @@ pub fn all(world: &World) -> Vec<Entry> {
     );
     add(
         "metric",
-        "strip of four",
+        "stat, days that are over",
         view(
+            "k-stat-past",
+            "Preorder revenue",
+            "$42,480 of preorder revenue last week, 26 January to 1 February. Down 3% on the week before.",
+            vec![hero(ended(
+                2,
+                over(
+                    7,
+                    card(CardKind::Metric, "stat", world.pick(&["metric-revenue"])),
+                ),
+            ))],
+            &[],
+        ),
+    );
+    add(
+        "metric",
+        "strip of four",
+        composed(view(
             "k-strip-4",
             "How Moth is doing",
-            "Every number that matters went up this week",
+            "A slower week than the last one. Orders are down 7% and visits 14%, but as many visitors as ever buy a lamp.",
             metric(
                 "strip",
                 7,
@@ -708,7 +837,7 @@ pub fn all(world: &World) -> Vec<Entry> {
                 ],
             ),
             &["Compare it with last month"],
-        ),
+        )),
     );
     add(
         "metric",
@@ -750,8 +879,8 @@ pub fn all(world: &World) -> Vec<Entry> {
         "goal, missed",
         view(
             "k-goal",
-            "Sleep last week",
-            "",
+            "Sleep",
+            "6 h 10 min of sleep a night in the last 7 days, 1 h 20 min short of your 7 h 30 min goal. Over the six finished nights, down 1 h 1 min on the week before.",
             metric("goal", 7, &["metric-sleep"]),
             &["What changed ten days ago?"],
         ),
@@ -763,7 +892,13 @@ pub fn all(world: &World) -> Vec<Entry> {
             "k-goal-day",
             "Focus yesterday",
             "",
-            metric("goal", 1, &["metric-focus"]),
+            vec![hero(ended(
+                1,
+                over(
+                    1,
+                    card(CardKind::Metric, "goal", world.pick(&["metric-focus"])),
+                ),
+            ))],
             &[],
         ),
     );
@@ -777,13 +912,13 @@ pub fn all(world: &World) -> Vec<Entry> {
     add(
         "chart",
         "line over ninety days",
-        view(
+        composed(view(
             "c-line",
             "Preorders since November",
-            "Steady for two months, then Slow Objects linked to it",
+            "Climbing since November. The best day was the one Slow Objects linked to it.",
             chart("line", 90, &["metric-preorders"]),
             &["What happened on the best day?"],
-        ),
+        )),
     );
     add(
         "chart",
@@ -798,14 +933,26 @@ pub fn all(world: &World) -> Vec<Entry> {
     );
     add(
         "chart",
-        "bars over two weeks",
+        "line with its own words",
         view(
+            "c-line-said",
+            "Moth preorders",
+            "1,126 Moth preorders in the last 90 days so far. Climbing. The best day was 55 orders, when Slow \
+             Objects linked to it.",
+            chart("line", 90, &["metric-preorders"]),
+            &["What happened on the best day?"],
+        ),
+    );
+    add(
+        "chart",
+        "bars over two weeks",
+        composed(view(
             "c-bars",
             "Preorders, day by day",
             "Checkout broke for two days in the middle",
             chart("bars", 14, &["metric-preorders"]),
             &[],
-        ),
+        )),
     );
     add(
         "chart",
@@ -823,8 +970,8 @@ pub fn all(world: &World) -> Vec<Entry> {
         "compare two",
         view(
             "c-compare-2",
-            "Visits and preorders",
-            "",
+            "Site visits and Moth preorders",
+            "Site visits up 103% and Moth preorders up 93%. Over the 29 finished days, compared with the 30 days before. 25,082 site visits and 621 Moth preorders in the last 30 days so far.",
             chart("compare", 30, &["metric-visits", "metric-preorders"]),
             &[],
         ),
@@ -878,7 +1025,7 @@ pub fn all(world: &World) -> Vec<Entry> {
     add(
         "together",
         "a day, on a board",
-        laid(
+        composed(laid(
             Layout::Board,
             view(
                 "w-day",
@@ -887,17 +1034,17 @@ pub fn all(world: &World) -> Vec<Entry> {
                 day,
                 &["Draft the reply to Kenji", "What can wait?"],
             ),
-        ),
+        )),
     );
     add(
         "together",
         "a split",
-        laid(
+        composed(laid(
             Layout::Split,
             view(
                 "w-moth",
                 "How is Moth doing?",
-                "Preorders doubled in a month",
+                "Preorders nearly doubled in a month",
                 vec![
                     hero(over(
                         90,
@@ -919,12 +1066,12 @@ pub fn all(world: &World) -> Vec<Entry> {
                 ],
                 &["What happened on the best day?"],
             ),
-        ),
+        )),
     );
     add(
         "together",
         "a column",
-        laid(
+        composed(laid(
             Layout::Column,
             view(
                 "w-launch",
@@ -958,12 +1105,12 @@ pub fn all(world: &World) -> Vec<Entry> {
                 ],
                 &["Show me the hall"],
             ),
-        ),
+        )),
     );
     add(
         "together",
         "a gallery",
-        laid(
+        composed(laid(
             Layout::Gallery,
             view(
                 "w-hall",
@@ -992,6 +1139,160 @@ pub fn all(world: &World) -> Vec<Entry> {
                     )),
                 ],
                 &["Is the second room big enough?"],
+            ),
+        )),
+    );
+    add(
+        "together",
+        "what goes with Theo's letter",
+        laid(
+            Layout::Board,
+            view(
+                "w-hinges",
+                "Related to Hinges are late, need a yes or no",
+                "Setup at Kura Hall is on Wednesday 11 February at 09:00, in 8 days. Three events, one file, one \
+                 note and three emails.",
+                vec![
+                    hero(titled(
+                        "Coming up",
+                        "",
+                        card(
+                            CardKind::Agenda,
+                            "week",
+                            world.pick(&[
+                                "event-theo-call",
+                                "event-kura-setup",
+                                "event-moth-launch",
+                            ]),
+                        ),
+                    )),
+                    card(
+                        CardKind::File,
+                        "preview",
+                        world.pick(&["file-hinge-drawing"]),
+                    ),
+                    quiet(card(
+                        CardKind::Note,
+                        "page",
+                        world.pick(&["note-hinge-ideas"]),
+                    )),
+                    quiet(titled(
+                        "From Tern Freight and Theo",
+                        "",
+                        card(
+                            CardKind::Email,
+                            "digest",
+                            world.pick(&[
+                                "email-freight-quote",
+                                "email-hinge-samples",
+                                "email-theo-headlights",
+                            ]),
+                        ),
+                    )),
+                ],
+                &[],
+            ),
+        ),
+    );
+    add(
+        "together",
+        "what goes with the preorders",
+        laid(
+            Layout::Board,
+            view(
+                "w-orders",
+                "Related to Moth preorders",
+                "Five emails, four files, one number and five photos.",
+                vec![
+                    hero(titled(
+                        "Inbox",
+                        "",
+                        card(
+                            CardKind::Email,
+                            "digest",
+                            world.pick(&[
+                                "email-slow-objects-letter",
+                                "email-checkout-broken",
+                                "email-investor-note",
+                                "email-noor-thousand",
+                                "email-ines-picks",
+                            ]),
+                        ),
+                    )),
+                    titled(
+                        "Files",
+                        "",
+                        card(
+                            CardKind::File,
+                            "list",
+                            world.pick(&[
+                                "file-preorder-list",
+                                "file-care-card",
+                                "file-press-kit",
+                                "file-tokyo-deck",
+                            ]),
+                        ),
+                    ),
+                    quiet(over(
+                        30,
+                        card(CardKind::Metric, "stat", world.pick(&["metric-revenue"])),
+                    )),
+                    quiet(titled(
+                        "Moth, final shots",
+                        "",
+                        card(CardKind::Media, "filmstrip", world.pick(&SHOTS[..5])),
+                    )),
+                ],
+                &[],
+            ),
+        ),
+    );
+    add(
+        "together",
+        "everything about the hall",
+        laid(
+            Layout::Board,
+            view(
+                "w-kura",
+                "Kura Hall",
+                "Kenji needs the headcount by tomorrow evening, or you lose the second room. One email to answer, \
+                 two events, one overdue task and four photos.",
+                vec![
+                    hero(card(
+                        CardKind::Email,
+                        "letter",
+                        world.pick(&["email-venue-headcount"]),
+                    )),
+                    titled(
+                        "Coming up",
+                        "",
+                        card(
+                            CardKind::Agenda,
+                            "timeline",
+                            world.pick(&["event-kura-setup", "event-moth-launch"]),
+                        ),
+                    ),
+                    quiet(card(
+                        CardKind::Todo,
+                        "task",
+                        world.pick(&["todo-passport-photo"]),
+                    )),
+                    quiet(titled(
+                        "Kura Hall visit",
+                        "",
+                        card(
+                            CardKind::Media,
+                            "filmstrip",
+                            world.pick(&[
+                                "media-kura-03",
+                                "media-kura-01",
+                                "media-kura-04",
+                                "media-kura-02",
+                            ]),
+                        ),
+                    )),
+                ],
+                &[],
             ),
         ),
     );

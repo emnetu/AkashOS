@@ -68,22 +68,31 @@ impl Written {
     }
 
     /// How far apart two values are, as precisely as they are shown themselves.
-    /// `None` when they would look the same.
+    /// `None` when they would look the same. That says nothing about whether they are.
     pub(crate) fn between(a: f64, b: f64, unit: &Unit) -> Option<Self> {
+        let written = Self::distance(a, b, unit, shown(a, unit).max(shown(b, unit)));
+        let alike = Self::full(a, unit) == Self::full(b, unit);
+        (!alike && written.shows_something()).then_some(written)
+    }
+
+    /// How far apart two values are, also when they would look the same.
+    pub(crate) fn apart(a: f64, b: f64, unit: &Unit) -> Self {
+        Self::between(a, b, unit).unwrap_or_else(|| Self::distance(a, b, unit, usize::MAX))
+    }
+
+    /// The difference between two values, with at most so many digits after the point.
+    fn distance(a: f64, b: f64, unit: &Unit, most: usize) -> Self {
         let size = (a - b).abs().min(f64::MAX);
-        let written = if *unit == Unit::Hours {
-            Self::hours(size)
-        } else {
-            let (places, trim) = precision(a.abs().max(b.abs()), unit, false);
-            let (before, after) = match unit {
-                Unit::Percent => ("", " points".to_owned()),
-                Unit::Rating { .. } => ("", String::new()),
-                _ => affixes(unit, false),
-            };
-            Self::signed(size, before, fixed(size, places, trim), &after)
+        if *unit == Unit::Hours {
+            return Self::hours(size);
+        }
+        let (places, trim) = precision(size, unit, false);
+        let (before, after) = match unit {
+            Unit::Percent => ("", " points".to_owned()),
+            Unit::Rating { .. } => ("", String::new()),
+            _ => affixes(unit, false),
         };
-        let same = Self::full(a, unit) == Self::full(b, unit);
-        (!same && written.shows_something()).then_some(written)
+        Self::signed(size, before, fixed(size, places.min(most), trim), &after)
     }
 
     /// A share of one in whole percent, or `None` when that rounds to nothing.
@@ -119,9 +128,12 @@ impl Written {
     fn hours(value: f64) -> Self {
         let size = value.abs();
         let minutes = (size * 60.0).round();
-        if size == 0.0 || minutes >= 6000.0 || minutes < 1.0 {
+        if size == 0.0 || minutes >= 6000.0 {
             let (places, trim) = precision(size, &Unit::Hours, false);
             return Self::signed(value, "", fixed(size, places, trim), " h");
+        }
+        if minutes < 1.0 {
+            return Self::full(value * 60.0, &Unit::Minutes);
         }
         let (hours, minutes) = ((minutes / 60.0).floor(), minutes % 60.0);
         if hours == 0.0 {
@@ -211,6 +223,16 @@ fn precision(size: f64, unit: &Unit, tight: bool) -> (usize, bool) {
     }
     // 99.96% rounds into the next size up, and is 100% there, not 100.0%.
     (normal.min(places(round(size, normal))), trim)
+}
+
+/// Digits after the point that are left once zeros that say nothing are gone.
+fn shown(value: f64, unit: &Unit) -> usize {
+    let size = value.abs();
+    let (mut places, trim) = precision(size, unit, false);
+    while trim && places > 0 && round(size, places - 1) == round(size, places) {
+        places -= 1;
+    }
+    places
 }
 
 /// Digits after the point up to the first that is not zero.

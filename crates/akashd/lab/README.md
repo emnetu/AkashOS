@@ -11,9 +11,11 @@ From the repository's folder, this builds the current source, starts it at
 powershell -ExecutionPolicy Bypass -File crates\akashd\lab\lab.ps1
 ```
 
-Add `stop` to stop AkashOS, or `off` to shut the emulated computer down as well. Pins
-and settings are kept. After the emulated computer is ready, `lab.ps1` runs the same
-`akash.cmd` as everyone else, with only the port and Docker's address changed.
+Add `stop` to stop AkashOS, or `off` to shut the emulated computer down as well: it takes
+over 5 GB of this PC's memory while it runs. Pins and settings are kept, and so is
+everything compiled so far if it is shut down during a build. Once the emulated computer
+is ready, `lab.ps1` runs the same `akash.cmd` as everyone else, with only the port and
+Docker's address changed.
 
 `prove.ps1`, started the same way, checks the image that `lab.ps1` built: size, start,
 privileges, the surface, requests from other websites, pictures, pins through a restart,
@@ -57,4 +59,5 @@ Everything lives in `D:\akash-build`. No admin rights are needed.
 
 Run `lab.ps1 off`, then `wsl --unregister akash-build`, then delete `dl`, `docker-cli`,
 `lab`, `qemu` and `target-system` in `D:\akash-build`. Nothing else was registered or
-installed. The other folders there belong to other parts of the project.
+installed. The other folders there belong to other parts of the project, and the virtual
+machine in `vm/` can be running from `qemu` too: check before you delete that one.

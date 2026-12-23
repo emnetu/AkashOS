@@ -228,7 +228,7 @@ pub(crate) fn moment(item: &Item) -> (i64, i64) {
         ItemBody::Media(_) => at(item.created_ms),
         ItemBody::Todo(todo) if !todo.done => at(todo.due_ms.unwrap_or(item.updated_ms)),
         ItemBody::Metric(metric) => match (metric.points.first(), metric.points.last()) {
-            (Some(first), Some(last)) => (first.at_ms, last.at_ms + metric.step_ms),
+            (Some(first), Some(last)) => (first.at_ms, last.at_ms.saturating_add(metric.step_ms)),
             _ => at(item.updated_ms),
         },
         _ => at(item.updated_ms),

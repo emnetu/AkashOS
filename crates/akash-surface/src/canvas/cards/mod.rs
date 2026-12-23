@@ -9,12 +9,16 @@ use leptos::{html, prelude::*};
 use crate::motion::Rect;
 
 mod agenda;
+mod chart;
 mod email;
 pub mod format;
 mod grain;
 mod ground;
+mod measure;
+mod metric;
 mod note;
 mod painter;
+mod range;
 mod todo;
 
 use format::Clock;
@@ -42,12 +46,54 @@ impl Desk {
     }
 }
 
+/// What a card has to know about the view it is in.
+#[derive(Debug, Clone)]
+pub struct Around {
+    pub made_ms: i64,
+    /// There is no other card.
+    pub alone: bool,
+    pub title: String,
+    /// The view's sentence, when its only card is the one to say it.
+    pub said: Option<String>,
+    /// What stands over the cards, so that none of them says it again.
+    pub heard: String,
+    /// The view's sentence says which days its numbers are held against. What is composed
+    /// on this machine always does.
+    pub compared: bool,
+}
+
+/// Variants that start with a figure, set larger than any headline. The sentence they get
+/// goes with it.
+pub const TOLD: [&str; 4] = ["stat", "goal", "line", "bars"];
+
+/// What stands above a card: its title, unless that is over the whole view, and its note,
+/// unless the card is what says it.
+fn caption(card: &Card, around: &Around) -> Option<impl IntoView + use<>> {
+    let told = TOLD.contains(&card.variant.as_str()) && around.said.is_none();
+    let title = card
+        .title
+        .as_deref()
+        .filter(|title| !(around.alone && title.to_lowercase() == around.title.to_lowercase()));
+    let note = card.note.as_deref();
+    let note = note.filter(|_| !told && card.kind != CardKind::Answer);
+    (title.is_some() || note.is_some()).then(|| {
+        let [title, note] = [title, note].map(|text| text.map(format::typeset));
+        view! {
+            <header class="caption" data-grain>
+                {title.map(|title| view! { <h3 class="small">{title}</h3> })}
+                {note.map(|note| view! { <p class="caption-note">{note}</p> })}
+            </header>
+        }
+    })
+}
+
 #[component]
-pub fn CardView(card: Card) -> impl IntoView {
+pub fn CardView(card: Card, around: Around) -> impl IntoView {
     let kind = card.kind;
     let name = format!("{kind:?}").to_lowercase();
     let variant = card.variant.clone();
     let emphasis = format!("{:?}", card.emphasis).to_lowercase();
+    let caption = caption(&card, &around);
     view! {
         <article
             class="card"
@@ -56,9 +102,12 @@ pub fn CardView(card: Card) -> impl IntoView {
             data-variant=variant
             data-emphasis=emphasis
         >
+            {caption}
             {match kind {
                 CardKind::Agenda => agenda::draw(card).into_any(),
-                CardKind::Email => email::draw(card).into_any(),
+                CardKind::Chart => chart::draw(card, &around).into_any(),
+                CardKind::Email => email::draw(card, &around).into_any(),
+                CardKind::Metric => metric::draw(card, &around).into_any(),
                 CardKind::Note => note::draw(card).into_any(),
                 CardKind::Todo => todo::draw(card).into_any(),
                 _ => plain(card).into_any(),
@@ -69,7 +118,11 @@ pub fn CardView(card: Card) -> impl IntoView {
 
 /// Until a kind has a format of its own, at least nothing in it is left out.
 fn plain(card: Card) -> impl IntoView {
-    let said = card.note.as_deref().map(format::typeset);
+    let said = card
+        .note
+        .as_deref()
+        .filter(|_| card.kind == CardKind::Answer);
+    let said = said.map(format::typeset);
     view! {
         <div class="sheet plain">
             <Ground />

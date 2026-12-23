@@ -184,6 +184,7 @@
 mod across;
 mod agenda;
 mod bars;
+mod calendar;
 mod compare;
 mod curve;
 mod frame;

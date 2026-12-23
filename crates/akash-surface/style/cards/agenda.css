@@ -1,7 +1,9 @@
 /* Grain that stands for something. `grain.rs` draws it, lit like the room. */
-.grain {
+.card {
   --grain: var(--hue);
   --picked: var(--hue);
+}
+.grain {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -101,7 +103,8 @@
   height: 1.5px;
   margin-left: -0.35rem;
   border-radius: 1px;
-  background: linear-gradient(90deg, var(--hue) 40%, transparent);
+  background: var(--hue);
+  opacity: 0.6;
 }
 
 /* A week: a strip of paper for each day, hung side by side and slim when nothing is on.
@@ -180,11 +183,12 @@
     grid-template-columns: 1fr;
   }
   .day {
-    grid-template-columns: 6rem 1fr;
+    grid-template-columns: 5rem 1fr;
     min-height: 0;
     padding-left: var(--pad);
   }
   .day h3 {
+    grid-template-columns: 1fr;
     align-content: start;
   }
 }
@@ -202,11 +206,13 @@
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 0 var(--s5);
-  width: 100%;
-  max-width: 21rem;
+  width: max-content;
+  min-width: min(100%, 21rem);
   margin-bottom: var(--s4);
   font-family: var(--voice);
   font-size: var(--t-name);
+  font-variant-numeric: lining-nums;
+  white-space: nowrap;
 }
 .date .figure {
   font-size: 6.5rem;
@@ -257,4 +263,15 @@
 }
 [data-pinned="true"] .printed {
   opacity: 1;
+}
+@container (max-width: 30rem) {
+  .occasion {
+    padding-inline: var(--s4);
+  }
+  .occasion .date {
+    column-gap: var(--s4);
+  }
+  .date .figure {
+    font-size: 4.75rem;
+  }
 }

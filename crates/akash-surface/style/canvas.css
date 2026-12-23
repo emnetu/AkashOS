@@ -30,7 +30,6 @@
   > .card:not(:only-child):is([data-kind="note"], [data-kind="todo"])
   .sheet {
   background: var(--laid);
-  background-blend-mode: normal, soft-light;
 }
 
 /* The one sheet everything becomes. */
@@ -38,40 +37,36 @@
   position: absolute;
   inset: 0;
   z-index: -3;
-  filter: var(--drop-rest);
   opacity: 0;
-  transform: scale(1.012);
-  transition:
-    opacity var(--release) ease-out,
-    transform var(--bloom) var(--settle);
+  transition: opacity var(--release) ease-out;
+}
+.paper::before {
+  content: "";
+  position: absolute;
+  --bleed: 16px;
+  inset: calc(-1 * var(--bleed));
+  border: 24px solid transparent;
+  border-image: url("/textures/rest.png") 48;
+  translate: calc(var(--fall) * 2) 0;
+  opacity: 0.53;
+}
+[data-mode="dark"] .paper::before {
+  opacity: 1;
 }
 .paper i {
   position: absolute;
   inset: 0;
   border-radius: var(--r-cut);
-  background: var(--laid);
-  background-blend-mode: normal, soft-light;
+  background: var(--paper);
 }
-.paper i::before,
-.paper i::after {
+.paper i::before {
   content: "";
   position: absolute;
   inset: 0;
-}
-.paper i::before {
-  background: radial-gradient(farthest-side, var(--paper) 60%, transparent);
-  opacity: var(--smoothed);
-}
-.paper i::after {
-  background: radial-gradient(
-    110% 90% at calc(50% + var(--lean) * 80%) 104%,
-    color-mix(in srgb, var(--light) var(--lit), transparent),
-    transparent
-  );
+  background: var(--fibre) 0 0 / 256px;
 }
 .view[data-pinned="true"] .paper {
   opacity: 1;
-  transform: none;
 }
 
 .view-head {
@@ -138,9 +133,16 @@
   margin-left: 0.6rem;
   border-radius: 50%;
   background: currentColor;
-  transition:
-    background var(--calm),
-    transform var(--bloom) var(--land);
+  transition: transform var(--bloom) var(--land);
+}
+.pin i::after {
+  content: "";
+  position: absolute;
+  inset: -150%;
+  background: url("/textures/brass.png") center / contain no-repeat;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--calm);
 }
 .pin i::before {
   content: "";
@@ -163,18 +165,11 @@
   top: 0.6rem;
 }
 .pin[aria-pressed="true"] i {
-  background:
-    radial-gradient(circle at calc(50% + var(--lean) * 26%) 30%, #fff3d6 0 7%, transparent 36%),
-    radial-gradient(
-      circle at 50% 42%,
-      color-mix(in srgb, var(--brass) 84%, #fff),
-      var(--brass) 48%,
-      #6d4a17
-    );
-  box-shadow:
-    calc(var(--fall) * 1) 1px 1px color-mix(in srgb, var(--shade) 50%, transparent),
-    calc(var(--fall) * 4) 5px 5px color-mix(in srgb, var(--shade) 42%, transparent);
+  background: var(--brass);
   transform: scale(1.55);
+}
+.pin[aria-pressed="true"] i::after {
+  opacity: 1;
 }
 .pin[aria-pressed="true"] i::before {
   transform: rotate(128deg) scaleX(0);
