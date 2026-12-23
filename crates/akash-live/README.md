@@ -164,13 +164,20 @@ also below a folder; null means unknown, **not** clean. Decorations yield to
 an active repository request and skip scans over 1,024 entries.
 Names, including dotfiles, are untrusted display text. Do not turn them into
 markup or commands. `blocked` entries (including `.git` and unsupported names)
-cannot be opened. Private-looking names such as `.env.example`, private keys
-and descendants of `.ssh` require an explicit choice **for that path**. A
-name is a hint, not proof that a file contains no secrets. No editor action
-sends files to a model. No absolute paths, traversal, links or alternate data
+cannot be opened. No absolute paths, traversal, links or alternate data
 streams. Linux also requires `openat2` without symlinks or mount crossings.
 Limit: 32,768 names or 2 MiB of names per directory. A regular file over
 256 KiB returns 413; binary (NUL) and non-UTF-8 data return distinct 422s.
+
+Names that stand for secrets, such as `.env.example`, `id_rsa`, `*.pem`,
+`credentials.json` or anything below `.ssh`, require an explicit choice **for
+that path**. Source code is not private because of its name: `src/token.rs`
+opens like any other file, also in a folder called `secrets`. If Git is told
+to leave such a file out, `read` and a comparison with the working copy ask
+as well. Saving, watching and moving a file go by its name alone, so whoever
+has it open when it is added to `.gitignore` loses nothing. What is private
+here never reaches an agent, and no editor action sends files to a model. A
+name is a hint, not proof that a file contains no secrets.
 
 ## Find
 
@@ -182,9 +189,12 @@ scalar offsets in the full path. `text` is literal, `regex` is a
 Rust regex, both line by line. `line` and `column` are one-based Unicode
 scalar positions. `length` is the full match; `highlight` is a zero-based,
 half-open scalar range inside the clipped `snippet`. Only names, never
-contents, are searched for private files. No descent into private folders
-or Git metadata. Default ignores include nested `.gitignore` and the local
-repository's `info/exclude`.
+contents, are searched for private files. No descent into Git metadata or
+folders such as `.ssh`, where everything is private. Default ignores include
+nested `.gitignore` and the local repository's `info/exclude`. If a rule file
+exceeds 64 KiB or a `.gitignore` exceeds the remaining rules budget, search,
+status and comparisons continue without that file's rules and report `partial`.
+Other rules still apply.
 
 Responses have `{matches, partial, cursor}`. Append pages with
 `POST /api/live/search/more {project_id, cursor}` until the cursor is null,
@@ -235,9 +245,14 @@ marks would exceed the remaining span budget also sets `words_omitted`.
 
 `POST /api/live/repository` with `{project_id}` returns `branch` (null for a
 detached HEAD), `changes` (path, staged and unstaged states), `commits` (up
-to ten first-parent IDs and subjects, newest first) and `partial`. Display
-everything as text. If `partial` is true, some tracked files could not be
-compared; do not label the checkout clean. No repository returns 404.
+to ten first-parent IDs and subjects, newest first), `skipped` and `partial`.
+Display everything as text. No repository returns 404.
+
+Both status and `diff` report how many working files Git was told to leave
+out (`assume-unchanged` or `skip-worktree`) as `skipped`, zero if absent.
+The count respects a requested path. Staged changes remain visible; comparisons
+between stored versions skip nothing. If `skipped` is nonzero or `partial`
+is true, do not label the checkout clean.
 
 `POST /api/live/branches {project_id}` lists up to 4,096 local `branches`
 as `{name, id}`, plus `current` (null if detached). A new, unborn branch

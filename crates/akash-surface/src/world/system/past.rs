@@ -25,14 +25,18 @@ pub fn day(clock: &Clock, ms: i64) -> String {
     }
 }
 
-/// The changes of each day, both the newest first.
-pub fn days(changes: &[PastChange], clock: &Clock) -> Vec<(String, Vec<PastChange>)> {
-    let mut days: Vec<(String, Vec<PastChange>)> = Vec::new();
-    for change in changes {
-        let day = day(clock, change.at_ms);
+/// What each day has of a list. The days stay in its order.
+pub fn days<T: Clone>(
+    list: &[T],
+    at_ms: impl Fn(&T) -> i64,
+    clock: &Clock,
+) -> Vec<(String, Vec<T>)> {
+    let mut days: Vec<(String, Vec<T>)> = Vec::new();
+    for one in list {
+        let day = day(clock, at_ms(one));
         match days.last_mut() {
-            Some((last, changes)) if *last == day => changes.push(change.clone()),
-            _ => days.push((day, vec![change.clone()])),
+            Some((last, its)) if *last == day => its.push(one.clone()),
+            _ => days.push((day, vec![one.clone()])),
         }
     }
     days
@@ -121,7 +125,7 @@ pub fn end(complete_after_ms: Option<i64>, clock: &Clock) -> String {
             let since = since.strip_prefix("on ").unwrap_or(&since);
             format!("That's everything since {since}. Older changes had to go, to make room.")
         }
-        None => format!("That's everything from the last {HISTORY_DAYS} days."),
+        None => format!("That's everything from the last {HISTORY_DAYS} days, except files."),
     }
 }
 
@@ -129,8 +133,8 @@ pub fn end(complete_after_ms: Option<i64>, clock: &Clock) -> String {
 pub fn nothing(bin: bool, words: &str) -> String {
     match (words.trim(), bin) {
         ("", true) => "Nothing is deleted.".into(),
-        ("", false) => "Nothing has changed yet. Whatever changes will be listed here, and you \
-                        can put it back."
+        ("", false) => "Nothing has changed yet. Whatever changes will be listed here, except \
+                        files, and you can put it back."
             .into(),
         (words, true) => format!("Nothing called “{words}” is deleted."),
         (words, false) => format!("No change says “{words}”."),
@@ -192,7 +196,7 @@ mod tests {
             change(2, DAY),
             change(1, 9 * DAY),
         ];
-        let days = days(&changes, &CLOCK);
+        let days = days(&changes, |change| change.at_ms, &CLOCK);
         let found = days.iter().map(|(day, changes)| {
             let numbers: Vec<_> = changes.iter().map(|change| change.seq).collect();
             (day.as_str(), numbers)
@@ -310,7 +314,7 @@ mod tests {
     fn the_end_of_the_list_admits_what_had_to_go() {
         assert_eq!(
             end(None, &CLOCK),
-            "That's everything from the last 30 days."
+            "That's everything from the last 30 days, except files."
         );
         assert_eq!(
             end(Some(CLOCK.now_ms - 9 * DAY), &CLOCK),

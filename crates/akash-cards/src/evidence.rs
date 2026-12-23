@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use akash_proto::{
-    Deed, Evidence, Field, MAX_FIELDS, MAX_NAME, MAX_PARTS, MAX_RECORDS, MAX_ROWS, MAX_SENTENCE,
-    MAX_TEXT, MAX_VALUE, Record, Value, ViewSpec,
+    Deed, Evidence, Field, FieldName, MAX_FIELDS, MAX_NAME, MAX_PARTS, MAX_RECORDS, MAX_ROWS,
+    MAX_SENTENCE, MAX_TEXT, MAX_VALUE, Record, RecordId, Value, ViewSpec,
 };
 
 use crate::{
@@ -35,9 +35,19 @@ struct Labels(HashSet<String>);
 
 impl Labels {
     fn of(view: &ViewSpec, evidence: &Evidence) -> Self {
+        // In somebody else's answer the title is the question, and the names are those of
+        // files. They may use the words of both.
+        if evidence.reply.is_empty() {
+            Self::new(labels(view, evidence))
+        } else {
+            Self::new(sentences(view, evidence).skip(1).chain(&view.summary))
+        }
+    }
+
+    fn new<T: AsRef<str>>(labels: impl IntoIterator<Item = T>) -> Self {
         let mut runs = HashSet::new();
-        for label in labels(view, evidence) {
-            let words = words(label);
+        for label in labels {
+            let words = words(label.as_ref());
             for size in 2..=RUN {
                 runs.extend(words.windows(size).map(|run| run.join(" ")));
             }
@@ -60,23 +70,58 @@ fn words(text: &str) -> Vec<String> {
     words.map(str::to_lowercase).collect()
 }
 
-/// Whatever a view says in AkashOS's own name.
-fn labels<'a>(view: &'a ViewSpec, evidence: &'a Evidence) -> impl Iterator<Item = &'a str> {
-    let around = [&view.title].into_iter().chain(&view.summary);
-    let around = around.chain(&view.followups);
+/// The title, then the other sentences around the answer.
+fn sentences<'a>(view: &'a ViewSpec, evidence: &'a Evidence) -> impl Iterator<Item = &'a String> {
     let parts = evidence.parts.iter().filter_map(|part| part.says.as_ref());
+    ([&view.title].into_iter())
+        .chain(&view.followups)
+        .chain(parts)
+}
+
+/// Whatever a view says in AkashOS's own name.
+fn labels<'a>(view: &'a ViewSpec, evidence: &'a Evidence) -> impl Iterator<Item = &'a String> {
     let from = evidence.from.iter().map(|from| &from.says);
     let names = evidence.records.iter().map(|record| &record.name);
-    let labels = around.chain(parts).chain(from).chain(names);
-    labels.map(String::as_str)
+    let labels = sentences(view, evidence).chain(&view.summary);
+    labels.chain(from).chain(names)
+}
+
+/// Whether the title is what the person asked, as far as it fits.
+fn asks(view: &ViewSpec) -> bool {
+    let start = view.title.strip_suffix('…');
+    view.title == view.request || start.is_some_and(|start| view.request.starts_with(start))
+}
+
+/// Takes out what AkashOS says around somebody else's answer when they use the same words.
+fn give_way(view: &mut ViewSpec, evidence: &mut Evidence) {
+    let fields = evidence
+        .records
+        .iter()
+        .flat_map(|record| record.fields.values());
+    let said: Vec<&str> = fields.filter_map(quoted).collect();
+    let stays = |own: &String| {
+        let own = Labels::new([own]);
+        !said.iter().any(|said| own.repeat(said))
+    };
+    view.summary = view.summary.take().filter(stays);
+    view.followups.retain(stays);
+    for part in &mut evidence.parts {
+        part.says = part.says.take().filter(stays);
+    }
 }
 
 /// Takes out every quotation that also stands in a title or a label. Then nobody can read
-/// words of a file or of an agent as AkashOS's own, and the answer still arrives.
+/// words of a file or of an agent as AkashOS's own, and the answer still arrives. If the
+/// quotations are the answer, the labels go instead.
 pub fn set_quotations_apart(view: &mut ViewSpec) {
     let Some(mut evidence) = view.evidence.take() else {
         return;
     };
+    if !evidence.reply.is_empty() {
+        give_way(view, &mut evidence);
+        view.evidence = Some(evidence);
+        return;
+    }
     let labels = Labels::of(view, &evidence);
     let fields = evidence.records.iter_mut();
     for field in fields.flat_map(|record| record.fields.values_mut()) {
@@ -118,7 +163,7 @@ fn sound(field: &Field) -> bool {
                     })
             }
             Value::Person(person) => line(&person.name, MAX_NAME),
-            Value::Bytes { .. } | Value::Time { .. } | Value::State(_) => true,
+            Value::Bytes { .. } | Value::Time { .. } | Value::Span { .. } | Value::State(_) => true,
         },
     }
 }
@@ -148,9 +193,8 @@ pub(crate) fn faults(view: &ViewSpec, evidence: &Evidence) -> Vec<Fault> {
     for text in labels(view, evidence).filter(|text| !line(text, MAX_NAME)) {
         fault(format!("{text:?}"), "Expected plain text in one line.");
     }
-    let sentences = [&view.title].into_iter().chain(&view.followups);
-    let sentences = sentences.chain(evidence.parts.iter().filter_map(|part| part.says.as_ref()));
-    for text in sentences.filter(|text| text.chars().count() > MAX_SENTENCE) {
+    let long = |text: &&String| text.chars().count() > MAX_SENTENCE;
+    for text in sentences(view, evidence).filter(long) {
         fault(format!("{text:?}"), "Too long for a sentence.");
     }
     let by_id: BTreeMap<_, _> = records.iter().map(|record| (&record.id, record)).collect();
@@ -189,6 +233,25 @@ pub(crate) fn faults(view: &ViewSpec, evidence: &Evidence) -> Vec<Fault> {
         let mut each = part.rows.iter();
         if !each.all(|row| by_id.contains_key(row) && rows.insert(row)) {
             fault(format!("{at}.rows"), "Unknown or repeated record.");
+        }
+    }
+    if !evidence.reply.is_empty() {
+        let mut said = BTreeSet::new();
+        let mut each = evidence.reply.iter();
+        let speaks = |id: &RecordId| {
+            let says = by_id
+                .get(id)
+                .and_then(|record| record.known(FieldName::Says));
+            matches!(says, Some(Value::Said { .. }))
+        };
+        if evidence.reply.len() > MAX_ROWS || !each.all(|id| speaks(id) && said.insert(id)) {
+            fault(
+                "evidence.reply".into(),
+                "Expected somebody's words, each once.",
+            );
+        }
+        if !asks(view) || !evidence.mentions.is_empty() {
+            fault("title".into(), "Expected the question, without links.");
         }
     }
     for mention in &evidence.mentions {

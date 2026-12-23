@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Deed, Person, ProjectId, Unit};
+use crate::{Deed, Person, ProjectId, RunId, Unit};
 
 /// The most an answer can hold. The service checks it before it sends one, and the window
 /// before it draws one. Whatever is beyond is counted, not listed.
@@ -40,6 +40,11 @@ pub struct Evidence {
     /// What was read for it, and when. Nothing only when there are no records either.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub from: Vec<Source>,
+    /// Somebody else gave the answer, such as an agent. These are their words, paragraph by
+    /// paragraph. The first stands as a quotation where the title would. The title is only
+    /// the question then, and nothing in it leads anywhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reply: Vec<RecordId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -128,6 +133,12 @@ pub enum RecordKind {
     Run,
     /// Something that takes the computer's time and memory, or all of it together.
     Load,
+    /// A paragraph of what somebody else answered.
+    Reply,
+    /// Something they found out, with the line that shows it. Without one it's a guess.
+    Finding,
+    /// Something they couldn't find out.
+    Unanswered,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -147,6 +158,10 @@ pub enum FieldName {
     Files,
     Processor,
     Memory,
+    /// Somebody else's own words, and in `Why` the reason they give.
+    Says,
+    Why,
+    Took,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -190,6 +205,10 @@ pub enum Value {
     },
     Time {
         at_ms: i64,
+    },
+    /// How long something took.
+    Span {
+        ms: u64,
     },
     Person(Person),
     State(Mark),
@@ -242,6 +261,8 @@ pub struct Part {
 pub enum Shows {
     /// Rows with columns.
     Table,
+    /// Somebody else's words, one below the other, each with the line of code that shows it.
+    Quotes,
 }
 
 /// "line 12 of src/board.rs", exactly as these words stand in the sentence.
@@ -270,4 +291,10 @@ pub enum Beside {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+}
+
+/// The name of the view with what an agent answered when it finished with this step. It's the
+/// same however often somebody asks for it.
+pub fn reply_id(run: &RunId, step: u32) -> String {
+    format!("reply-{}-{step}", run.0)
 }

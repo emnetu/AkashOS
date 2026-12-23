@@ -28,6 +28,7 @@ struct Snapshot {
     files: Tree,
     // Changed working bytes only. Never reopen a path after comparing its hash.
     working: BTreeMap<String, Vec<u8>>,
+    skipped: BTreeSet<String>,
     problems: BTreeMap<String, DiffIssue>,
     reasons: BTreeSet<DiffIssue>,
 }
@@ -65,15 +66,17 @@ pub(super) fn compare(
         kind => {
             let (_, head) = head(project)?;
             let mut index = Tree::new();
-            let mut skipped = BTreeSet::new();
+            let staged = matches!(kind, Comparison::Staged);
             if let Some(bytes) = optional(project.git_file("index", INDEX))? {
                 for entry in index::read(&bytes)? {
                     if entry.stage != 0 {
                         after.problems.insert(entry.path, DiffIssue::Conflict);
-                    } else if !entry.intent {
-                        if entry.skip {
-                            skipped.insert(entry.path.clone());
-                        }
+                        continue;
+                    }
+                    if entry.skip && !staged {
+                        after.skipped.insert(entry.path.clone());
+                    }
+                    if !entry.intent {
                         index.insert(entry.path, (entry.id, entry.mode));
                     }
                 }
@@ -83,10 +86,16 @@ pub(super) fn compare(
             } else {
                 committed(objects, head)?
             };
-            if matches!(kind, Comparison::Staged) {
+            if staged {
                 after.files = index;
             } else {
-                after.worktree(project, &before, index, &skipped, path)?;
+                if let Some(path) = path
+                    && !allow_private
+                    && project.is_private(path)
+                {
+                    return Err(Error::Private);
+                }
+                after.worktree(project, &before, index, path)?;
             }
             before
         }
@@ -100,7 +109,6 @@ impl Snapshot {
         project: &dyn Project,
         before: &Tree,
         index: Tree,
-        skipped: &BTreeSet<String>,
         requested: Option<&str>,
     ) -> Result<()> {
         let mut reader = project.reader();
@@ -110,6 +118,7 @@ impl Snapshot {
         if let Some(path) = requested
             && let Some(&(_, mode)) = before.get(path)
             && mode.is_blob()
+            && !self.skipped.contains(path)
             && !self.problems.contains_key(path)
         {
             self.working_file(
@@ -126,7 +135,7 @@ impl Snapshot {
         }
         for (path, entry) in &index {
             let (id, mode) = *entry;
-            if skipped.contains(path) {
+            if self.skipped.contains(path) {
                 self.files.insert(path.clone(), (id, mode));
             } else if !mode.is_blob() {
                 self.problems.insert(path.clone(), non_file(mode));
@@ -144,7 +153,7 @@ impl Snapshot {
         let mut walk = Walk::start(project, false, FILES)?;
         loop {
             match walk.step(&mut reader, |p| {
-                index.contains_key(p) || self.problems.contains_key(p)
+                index.contains_key(p) || self.skipped.contains(p) || self.problems.contains_key(p)
             }) {
                 Ok(Step::Done) => break,
                 Ok(Step::Continue) => {}
@@ -174,16 +183,11 @@ impl Snapshot {
         requested: Option<&str>,
     ) -> Result<()> {
         let limit = (*remaining).min(8 << 20);
-        let read = if private_project_path(path) {
-            if requested != Some(path) {
-                self.problems.insert(path.into(), DiffIssue::Private);
-                return Ok(());
-            }
-            reader.read_private(path, limit)
-        } else {
-            reader.read_tracked(path, limit)
-        };
-        let (bytes, executable) = match read {
+        if requested != Some(path) && reader.is_private(path) {
+            self.problems.insert(path.into(), DiffIssue::Private);
+            return Ok(());
+        }
+        let (bytes, executable) = match reader.read_private(path, limit) {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
             Err(e) => {
@@ -330,6 +334,9 @@ fn render(
     }
     Ok(ProjectDiff {
         files,
+        skipped: requested.map_or(after.skipped.len(), |p| {
+            usize::from(after.skipped.contains(p))
+        }),
         partial: !after.reasons.is_empty(),
         reasons: after.reasons.into_iter().collect(),
     })

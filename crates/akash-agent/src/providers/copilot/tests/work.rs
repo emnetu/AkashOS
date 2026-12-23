@@ -28,6 +28,10 @@ struct Shop {
 
 impl Shop {
     fn new() -> Self {
+        Self::with_agent(agent())
+    }
+
+    fn with_agent(agent: Agent) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let project = folder.path().join("shop");
         fs::create_dir(&project).unwrap();
@@ -39,7 +43,7 @@ impl Shop {
             id: ProjectId("shop".into()),
             project: kernel.projects()[0].clone(),
         };
-        let agent = Arc::new(agent());
+        let agent = Arc::new(agent);
         let workers = Arc::new(Workers::new(agent.clone()));
         let checkpoints = Arc::new(Checkpoints::new(kernel.clone()));
         let runs = Runs::open(kernel, vec![place], workers, checkpoints).unwrap();
@@ -89,6 +93,64 @@ impl Shop {
             next.expect("Nothing happens any more").unwrap();
         }
     }
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test]
+async fn the_local_project_answer_needs_its_line_and_no_sign_in() {
+    use akash_proto::{MayChange, ProviderState};
+
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+    let mut agent = Agent::new(fs, kernel).unwrap();
+    let provider = ProviderId::Copilot;
+    assert_eq!(
+        agent.state(provider).await.unwrap(),
+        ProviderState::Disconnected
+    );
+    agent.providers.project_test = true;
+    let ProviderState::Connected {
+        model,
+        account: None,
+        ..
+    } = agent.state(provider).await.unwrap()
+    else {
+        panic!("Expected the stand-in without an account");
+    };
+    let shop = Shop::with_agent(agent);
+    let path = "crates/akash-figures/src/timetable.rs";
+    let file = shop.folder.path().join("shop").join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let source = "const WORKDAY: (i64, i64) = (9, 17);";
+    fs::write(&file, format!("\n\n{source}\n")).unwrap();
+    let ask = || {
+        shop.runs
+            .start(RunStart {
+                project_id: ProjectId("shop".into()),
+                task: "What hours are always on the timetable?".into(),
+                about: None,
+                may_change: MayChange::Nothing,
+                with: RunWith::Model { provider },
+            })
+            .unwrap()
+            .run_id
+    };
+
+    let run = ask();
+    let done = shop.until(&run, RunState::Ready).await;
+    assert_eq!(done.run.by, RunAgent::Model { provider, model });
+    assert_eq!(done.read.len(), 1);
+    assert_eq!(done.read[0].path, path);
+    assert!(done.changed.is_empty());
+    let review = shop.runs.review(&run).unwrap().handed.unwrap();
+    let place = review.found[0].place.as_ref().unwrap();
+    assert_eq!(place.path, path);
+    assert_eq!(place.line, 3);
+    assert_eq!(place.lines, [source]);
+
+    fs::write(file, source.replace("17", "18")).unwrap();
+    let stale = shop.until(&ask(), RunState::Failed).await;
+    assert!(stale.run.report.is_none());
 }
 
 /// One run, until the program has ended too.

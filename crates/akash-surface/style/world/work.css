@@ -48,7 +48,9 @@
   font-size: var(--size-control);
 }
 
+.w-work > footer.line > button,
 .w-work-ways button {
+  flex: none;
   min-height: var(--height-quiet);
 }
 
@@ -87,6 +89,10 @@
 
 .w-work-brief > h3 {
   margin-top: var(--space-8);
+}
+
+.w-work-head:empty + h3 {
+  margin-top: 0;
 }
 
 .w-work-head {
@@ -228,9 +234,19 @@
   font-size: var(--size-control);
 }
 
-.w-work-told .link {
+.w-work-told .line > .link {
   flex: none;
   margin-left: auto;
+}
+
+/* Someone comes back */
+.w-work-returned {
+  color: var(--quiet);
+}
+
+.w-work-returned .link {
+  font: inherit;
+  vertical-align: baseline;
 }
 
 .w-work-file > .notice {
@@ -329,6 +345,14 @@
 
 .w-work-line[data-here] {
   background: var(--wash);
+}
+
+/* What someone changed before they went away. A sign wider than one letter reaches into the
+   gap before the text and moves nothing. */
+.w-work-line[data-last]::before {
+  content: "▸" counter(w-line);
+  color: var(--ink);
+  font-weight: bold;
 }
 
 /* Where the keyboard is */

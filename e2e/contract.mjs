@@ -10,12 +10,16 @@ export class ProtocolError extends Error {}
 const windows = new AsyncLocalStorage();
 const isWindowValue = value => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 
-export function withWindows(readTicket, run) {
-  return windows.run({ readTicket }, run);
+export function withWindows(readTicket, run, { lab = false } = {}) {
+  return windows.run({ readTicket, lab }, run);
 }
 
+// Only the explicitly selected, emulated Docker day uses the lab's forwarded port.
+export const windowOrigin = () => windows.getStore()?.lab ? "http://127.0.0.1:7803" : origin;
+export const windowTimeout = ms => windows.getStore()?.lab ? ms * 10 : ms;
+
 // Each page exchanges its own ticket. The runner is a separate window, renewed on restart.
-export async function enterWindow(page, base = origin) {
+export async function enterWindow(page, base = windowOrigin()) {
   const session = windows.getStore();
   if (!session) throw new ProtocolError("No active Quality service");
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) throw new ProtocolError("Expected a loopback window");
@@ -49,9 +53,10 @@ export async function enterWindow(page, base = origin) {
 
 export function send(path, method = "GET", body) {
   if (!path.startsWith("/api/")) throw new ProtocolError("Expected an AkashOS API path");
+  const base = windowOrigin();
   const headers = body ? { "Content-Type": "application/json" } : {};
   if (path.startsWith("/api/live/") || path.startsWith("/api/run/") || path === "/api/stream") {
-    headers.Origin = origin;
+    headers.Origin = base;
   }
   const health = path === "/api/health" && (method === "GET" || method === "HEAD");
   if (!health && !(path === "/api/enter" && method === "POST")) {
@@ -59,10 +64,10 @@ export function send(path, method = "GET", body) {
     if (!proof) throw new ProtocolError("No admitted API window");
     headers["X-Akash-Window"] = proof;
   }
-  return fetch(origin + path, {
+  return fetch(base + path, {
     method,
     redirect: "error",
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(windowTimeout(20_000)),
     headers,
     body: JSON.stringify(body),
   });

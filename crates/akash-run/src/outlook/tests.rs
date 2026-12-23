@@ -32,16 +32,17 @@ async fn what_stays_out_is_known_before_anything_starts() {
         ("same.txt", Unsafe),
         ("way-out", Unsafe),
         ("web/backup.txt", HoldsKey),
+        ("web/local_secrets.py", Private),
         ("web/server.pem", Private),
     ];
     assert_eq!(left_out.collect::<Vec<_>>(), expected);
-    assert_eq!((preview.left_out_count, preview.whole), (6, true));
+    assert_eq!((preview.left_out_count, preview.whole), (7, true));
     assert_eq!(preview.hurdles, []);
     assert_eq!(runs.since(0).runs, []);
 
     let run = start(&runs, vec![finish()]);
     let run = until_it(&runs, &run, RunState::Ready).await;
-    assert_eq!(run.left_out, 6);
+    assert_eq!(run.left_out, 7);
     assert_eq!(runs.get(&run.run_id).unwrap().left_out, preview.left_out);
 }
 

@@ -9,6 +9,8 @@
 //! An offer does nothing by itself. Its label says exactly what will happen.
 
 mod files;
+mod kept;
+mod project;
 mod said;
 mod task;
 
@@ -17,8 +19,12 @@ use akash_proto::{
     ProjectId, ProviderId, Setting, SettingName, Settings, WhyNot,
 };
 pub use files::Files;
+pub(crate) use files::is_name;
+pub(crate) use kept::offers as kept;
+pub use project::Reader;
+pub(crate) use project::offers as questions;
 use said::*;
-pub(crate) use task::{Told, offers as tasks};
+pub(crate) use task::{Told, is_software, offers as tasks};
 
 /// Nobody reads more than this while writing.
 const MOST_OFFERS: usize = 3;
@@ -562,7 +568,10 @@ impl Heard<'_> {
         let projects = self.has(PROJECT) && self.has(ALL | AFAR)
             || self.says("projects") && self.has(SHOW | GO);
         let shows = self.has(SHOW | GO) && (self.says("everything") || self.says("overview"));
-        if !steps && !projects && !shows {
+        let at = |word: &str| self.said.iter().position(|w| w.text == word);
+        // "An overview of this project" is about what is in it.
+        let inside = at("overview").is_some_and(|over| Some(over) < at("project"));
+        if inside || !steps && !projects && !shows {
             return None;
         }
         let effect = "All projects from far away.";

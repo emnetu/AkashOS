@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { withChrome, withPage } from "../browser.mjs";
 import { openReview, practiceReceipt, readChanges, reviewChoice, startPractice } from "../day-practice.mjs";
-import { file, halfName, word } from "../day-project.mjs";
-import { openNote, terminal, whySlow } from "../day-system.mjs";
+import { file, halfName, projectName, word } from "../day-project.mjs";
+import { bringBack, openNote, restartWindow, terminal, whySlow } from "../day-system.mjs";
 import { textInSight, use } from "../day-ui.mjs";
 import { compare, edits, find, pauseLine } from "../day-work.mjs";
 import { checkStep } from "../day.mjs";
@@ -123,6 +123,43 @@ test("the standing must be readable, not the empty middle of its wide paragraph"
     assert(await textInSight(line, sentence));
     await page.getByRole("button").evaluate(button => { button.style.left = "0"; });
     assert(!await textInSight(line, sentence));
+    const changed = "2 files changed on day.";
+    await page.setContent(`<p><button>2 files changed on day</button>. <time>Since 08:00</time></p>`);
+    const standing = page.getByText(changed);
+    assert(await textInSight(standing, changed));
+    await page.getByRole("paragraph").evaluate(p => { p.style.transform = "translateX(-3000px)"; });
+    assert(!await textInSight(standing, changed));
+  }), { checkGraphics: false }));
+
+test("a visible project breadcrumb, not an off-camera heading or a mention, locates the person before restart", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent(`
+      <nav aria-label="Where you are"><button>${projectName}</button></nav>
+      <section aria-label="${projectName}" style="transform:translateY(-3000px)"><h2>${projectName}</h2></section>
+      <p>${projectName}</p>`);
+    const before = () => restartWindow({
+      page, photo: async name => assert.equal(name, "before"),
+      probe: () => { throw new Error("Ready for service checks"); },
+    }, {});
+    await assert.rejects(before(), /Ready for service checks/);
+    await page.getByRole("navigation").evaluate(el => { el.style.transform = "translateX(-3000px)"; });
+    await assert.rejects(before(), /out of sight before restart/);
+  }), { checkGraphics: false }));
+
+test("two ways to restore a note are not ambiguous, and Undo save is not one of them", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent(`<p hidden>Practice undone</p><p>Brought back a different note.</p>
+      <button>Undo save</button><button onclick="notice.hidden=false">Undo Ctrl Z</button>
+      <button onclick="notice.hidden=false">Put it back</button><p id="notice" hidden>Brought back Packing.</p>`);
+    const putBack = page.getByRole("button", { name: "Put it back" });
+    const undo = page.getByRole("button", { name: "Undo Ctrl Z" });
+    await bringBack(page, "Packing");
+    assert(await putBack.evaluate(el => el === document.activeElement));
+    await putBack.evaluate(el => el.remove());
+    await bringBack(page, "Packing");
+    assert(await undo.evaluate(el => el === document.activeElement));
+    await undo.evaluate(el => el.remove());
+    await assert.rejects(bringBack(page, "Packing"), /No visible Bring the note back/);
   }), { checkGraphics: false }));
 
 test("a list note is already open, and its Close action is not a search result", () =>

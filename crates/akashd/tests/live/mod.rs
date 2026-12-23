@@ -214,6 +214,52 @@ async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
 }
 
 #[tokio::test]
+async fn code_about_secrets_opens_like_any_other_and_what_git_leaves_out_is_asked_for() {
+    let (tmp, kernel) = projects();
+    let root = tmp.path().join("river");
+    fs::write(root.join(".gitignore"), "/secrets/\nlocal_*\n").unwrap();
+    for path in [
+        "src/token.rs",
+        "local_secrets.py",
+        "secrets/mail.txt",
+        ".npmrc",
+    ] {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), "first").unwrap();
+    }
+    let app = granted(kernel, tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    let list = json!({"project_id":id, "path":""});
+    let entries = post(&app, "/api/live/list", list).await;
+    let private = entries.json::<Vec<akash_proto::ProjectEntry>>();
+    let private = private.iter().filter(|entry| entry.private);
+    assert_eq!(
+        private.map(|entry| &*entry.name).collect::<Vec<_>>(),
+        [".npmrc", "local_secrets.py"]
+    );
+    let read = |path: &str, allow_private: bool| {
+        let file = json!({"project_id":id, "path":path, "allow_private":allow_private});
+        post(&app, "/api/live/read", file)
+    };
+    for path in ["local_secrets.py", "secrets/mail.txt", ".npmrc"] {
+        assert_eq!(read(path, false).await.status, StatusCode::FORBIDDEN);
+        assert_eq!(read(path, true).await.status, StatusCode::OK);
+    }
+    let open = read("src/token.rs", false).await;
+    assert_eq!(open.status, StatusCode::OK);
+
+    // Git is told to leave it out while it is open. Nobody loses what they typed.
+    fs::write(root.join(".gitignore"), "token.rs\n").unwrap();
+    let mut file = json!({"project_id":id, "path":"src/token.rs", "text":"second"});
+    file["revision"] = open.json::<Value>()["revision"].clone();
+    let saved = post(&app, "/api/live/save", file.clone()).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    file.as_object_mut().unwrap().remove("text");
+    let event = next_file_change(&app, file).await;
+    assert_eq!(event["revision"], saved.json::<Value>()["revision"]);
+}
+
+#[tokio::test]
 async fn file_streams_reject_duplicate_or_private_cursors_and_end_stale_grants_alone() {
     let (tmp, kernel) = projects();
     let app = granted(kernel, tmp.path()).await;
@@ -945,6 +991,7 @@ async fn two_places_with_the_same_name_say_where_they_lie() {
 #[tokio::test(start_paused = true)]
 async fn a_window_that_follows_the_world_hears_when_a_place_changes() {
     use futures_util::StreamExt;
+    use tokio::time::{Duration, timeout};
 
     let (tmp, kernel) = projects();
     let app = granted(kernel, tmp.path()).await;
@@ -969,6 +1016,17 @@ async fn a_window_that_follows_the_world_hears_when_a_place_changes() {
     while river().await != "One file changed on main." {
         assert_eq!(next().await, json!({"source": "world"}));
     }
+
+    // The same sentence, but about another file.
+    let soon = Duration::from_secs(30);
+    while timeout(soon, next()).await.is_ok() {}
+    fs::rename(
+        tmp.path().join("river/boat.txt"),
+        tmp.path().join("river/oar.txt"),
+    )
+    .unwrap();
+    assert!(timeout(soon, next()).await.is_ok());
+    assert_eq!(river().await, "One file changed on main.");
 }
 
 /// What is offered comes from the service's own records: its settings, places and history.
@@ -1015,7 +1073,15 @@ async fn words_in_the_asking_field_become_offers() {
 
     let question = "what does dark mode do in this project?";
     let asked = ask(json!({"seq":5,"query":question,"at":river.id})).await;
-    assert!(asked.offers.is_empty());
+    // No setting. Nobody who could read the project is connected, so there is a search instead.
+    let project = river.project.clone();
+    let words = "find dark".into();
+    let provider = ProviderId::Copilot;
+    let deeds: Vec<Deed> = asked.offers.into_iter().map(|offer| offer.deed).collect();
+    assert_eq!(
+        deeds,
+        [Deed::Find { project, words }, Deed::Connect { provider }]
+    );
 
     // Nobody waits for a disk while writing, so a file is known a moment later.
     fs::create_dir(tmp.path().join("river/src")).unwrap();

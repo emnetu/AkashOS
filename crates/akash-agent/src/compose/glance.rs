@@ -17,7 +17,7 @@ use crate::{
         lexicon::{Sense, lexicon},
         words::{Word, stem},
     },
-    offer::{Told, not_possible, opens, verb_of},
+    offer::{Told, is_software, not_possible, opens, verb_of},
 };
 
 use super::text::{quoted, short, spoken};
@@ -87,6 +87,8 @@ impl Answer {
                 let missing = other.and_then(|found| found.missing());
                 let mut glance =
                     Self::read(world, "What needs me today?", day, None).into_glance("", seq);
+                // It is worth knowing, but it isn't what the words are about.
+                glance.hits.iter_mut().for_each(|hit| hit.score = 0.0);
                 if let Some(words) = missing {
                     glance.detail = Some(format!("Nothing here mentions {words} so far."));
                 } else if query.split_whitespace().count() > 3 {
@@ -124,11 +126,28 @@ impl Answer {
             let mut parts = clauses().flat_map(|clause| &clause.parts);
             parts.any(|part| what(&part.need))
         };
+        // A word that neither their things nor the lexicon know says that it's about something else.
+        let parts = || clauses().flat_map(|clause| &clause.parts);
+        let strange = |part: &&Part| {
+            let known = lexicon().writes(&part.said) && !is_software(&part.said);
+            part.need == Need::Topic && part.echoes.is_empty() && !known
+        };
+        let unknown = parts().filter(strange).count();
+        let subjects = || clauses().flat_map(|clause| clause.topics());
+        let weighing = subjects().filter(|part| !strange(part)).count();
+        let everywhere = |part: &Part| part.echoes.iter().any(|(word, _)| world.everywhere(word));
+        let used = |part: &Part| first.is_some_and(|i| world.uses(i, &part.echoes) >= 0.35);
+        let known = subjects().filter(|part| used(part) || everywhere(part));
+        let all = weighing + unknown;
+        let explained = (all > 0).then(|| known.count() as f32 / all as f32);
+        let counts = |i: usize| subjects().any(|part| world.counts(i, &part.echoes));
         Told {
             refused,
-            item: refused.is_some() && first.is_some()
-                || !topics.is_empty() && whole
-                || clauses().any(|clause| clause.when().is_some()),
+            item: refused.is_some() && first.is_some() || !topics.is_empty() && whole,
+            time: clauses().any(|clause| clause.when().is_some()),
+            explained,
+            counted: unknown == 0 && first.is_some_and(counts),
+            day: matches!(read.intent.scope, Scope::Briefing | Scope::Missed),
             person: says(|need| matches!(need, Need::Who(..))),
             kinds: clauses()
                 .flat_map(|clause| &clause.parts)
@@ -138,6 +157,7 @@ impl Answer {
                 })
                 .map(|part| part.said.clone())
                 .collect(),
+            state: clauses().any(|clause| clause.states().next().is_some()),
         }
     }
 
@@ -153,12 +173,17 @@ impl Answer {
             Some(Gap::Cannot(what)) => vec![not_possible(what, WhyNot::Yet)],
             _ => self.opened(query).into_iter().collect(),
         };
+        let mut hits = self.best_hits();
+        // The nearest things, when a word fits none of them, are no match for the words.
+        if matches!(&self.gap, Some(gap) if !matches!(gap, Gap::Cannot(_))) {
+            hits.iter_mut().for_each(|hit| hit.score = 0.0);
+        }
         Glance {
             seq,
             offers,
             headline,
             detail: said.detail.filter(|line| self.plain(line, 4 * MAX_TITLE)),
-            hits: self.best_hits(),
+            hits,
             suggestions,
             took_us: 0,
         }

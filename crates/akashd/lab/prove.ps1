@@ -110,10 +110,13 @@ try {
     $null = Send GET '/api/boot?utc_offset_min=0'
     $photo = (Send GET '/api/item/media-moth-01').Body
     $blob = [regex]::Match($photo, '"blob":"([^"]+)"').Groups[1].Value
-    $kind = & curl.exe -s -o NUL -w '%{http_code} %{content_type} %{size_download}' "$url/media/$blob"
-    Check 'a picture loads' ($kind -like '200 image/webp *') $kind
-    $tag = [regex]::Match((& curl.exe -s -I "$url/media/$blob"), 'etag: (\S+)').Groups[1].Value.Replace('"', '\"')
-    $again = & curl.exe -s -o NUL -w '%{http_code} %{size_download}' -H "If-None-Match: $tag" "$url/media/$blob"
+    $kind = & curl.exe -s -o NUL -w '%{http_code}' "$url/media/$blob"
+    Check 'a picture needs a window' ($kind -eq '401') $kind
+    $window = "x-akash-window: $proof"
+    $kind = & curl.exe -s -o NUL -w '%{http_code} %{content_type} %{size_download}' -H $window "$url/media/$blob"
+    Check 'and loads in one' ($kind -like '200 image/webp *') $kind
+    $tag = [regex]::Match((& curl.exe -s -I -H $window "$url/media/$blob"), 'etag: (\S+)').Groups[1].Value.Replace('"', '\"')
+    $again = & curl.exe -s -o NUL -w '%{http_code} %{size_download}' -H $window -H "If-None-Match: $tag" "$url/media/$blob"
     Check 'and is not sent twice' ($again -eq '304 0') $again
     foreach ($request in 'My photos', 'What needs me today?') {
         $answer = Send POST '/api/ask' "{`"ask`":{`"type`":`"request`",`"request`":`"$request`"}}"

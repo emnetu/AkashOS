@@ -4,17 +4,20 @@
 mod agents;
 mod computer;
 mod kept;
+mod project;
 mod stopped;
 
 use std::sync::Arc;
 
-use akash_answers::{Answer, Clock, Question, read, unseen, uses};
+use akash_agent::about;
+use akash_answers::{Answer, Clock, Question, unseen, uses};
 use akash_proto::{AgentEvent, Ask, AskRequest, DrillTarget, Stage, ViewSpec};
 use tokio::{sync::mpsc, task::spawn_blocking};
 
 use crate::Services;
 
 pub use kept::renew;
+pub use project::reply;
 
 /// `false` when the question is about something else. Nothing was sent then.
 pub async fn answer(
@@ -29,7 +32,7 @@ pub async fn answer(
     else {
         return false;
     };
-    let Some(question) = read(asked) else {
+    let Some(question) = about(asked, request.beside.as_ref()) else {
         return false;
     };
     let clock = Clock {
@@ -60,16 +63,17 @@ fn finish(services: &Services, answer: Answer, asked: &str, clock: Clock) -> Opt
     services.kernel.fill_random(&mut entropy).ok()?;
     let id = format!("v-{:032x}", u128::from_be_bytes(entropy));
     let view = answer.view(id, asked.into(), clock);
-    if let Err(faults) = akash_cards::check_view(&view) {
-        // Only what is wrong. Where it is can be a name out of somebody's project.
-        let problems: Vec<_> = faults.into_iter().map(|fault| fault.problem).collect();
-        tracing::error!(
-            ?problems,
-            "an answer from AkashOS's own records was refused"
-        );
-        return None;
-    }
-    Some(view)
+    passes(&view).then_some(view)
+}
+
+fn passes(view: &ViewSpec) -> bool {
+    let Err(faults) = akash_cards::check_view(view) else {
+        return true;
+    };
+    // Only what is wrong. Where it is can be a name out of somebody's project.
+    let problems: Vec<_> = faults.into_iter().map(|fault| fault.problem).collect();
+    tracing::error!(?problems, "an answer from records was refused");
+    false
 }
 
 /// Reading files and stores waits, so it runs where waiting is allowed.

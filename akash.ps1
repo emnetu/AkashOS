@@ -13,6 +13,10 @@ akash.cmd         build AkashOS, start it and open its window
 akash.cmd stop    stop it, keeping everything you pinned
 $(if ($folders) { "akash.cmd FOLDER  the same, and let AkashOS work in that folder until you stop it`n" })
 Set AKASH_PORT to use another port, and AKASH_NO_WINDOW to start without a window.
+$(if ($folders) { @(
+    "Programs in the folder share Docker's memory and every processor but one. Set AKASH_MEMORY"
+    'to give them so many gigabytes instead, and AKASH_CPUS for so many processors.'
+) -join "`n" })
 "@
 
 function Stop-Because([string]$Words) {
@@ -105,6 +109,22 @@ function Confirm-Folder {
     }
 }
 
+# The most that programs in the folder may use together. AkashOS keeps the 2 GB it may need.
+function Find-Limits {
+    foreach ($wish in $env:AKASH_MEMORY, $env:AKASH_CPUS) {
+        if ($wish -and $wish -notmatch '^[1-9]\d{0,5}$') {
+            Stop-Because 'AKASH_MEMORY is a number of gigabytes and AKASH_CPUS a number of processors, like 6 and 2.'
+        }
+    }
+    # Docker Desktop only has a part of this computer's memory. All of that counts.
+    [long]$has, [int]$all = (Invoke-Docker info --format '{{.MemTotal}} {{.NCPU}}') -split ' '
+    $has = [math]::Floor($has / 1MB)
+    $most = if ($env:AKASH_MEMORY) { [int]$env:AKASH_MEMORY * 1024 } else { $has }
+    $script:memory = '{0}m' -f [math]::Max(1024, [math]::Min($most, $has - 2048))
+    $script:cpus = if ($env:AKASH_CPUS) { [int]$env:AKASH_CPUS } else { $all - 1 }
+    if ($cpus -lt 1 -or $cpus -gt $all) { $script:cpus = $all }
+}
+
 # What belongs to a folder is kept under this, because two folders can have the same name.
 # Windows doesn't mind upper and lower case, so this doesn't either.
 function Get-Id {
@@ -156,8 +176,10 @@ Tools here can change every file in this folder and reach the internet and other
 programs on this computer, just like programs you run yourself.
 
 "@
-    if ((Read-Host 'Type yes to go on') -notmatch '^(y|yes)$') { Stop-Because 'Nothing was changed.' }
+    if (-not (Test-Yes 'Type yes to go on')) { Stop-Because 'Nothing was changed.' }
 }
+
+function Test-Yes([string]$Question) { (Read-Host $Question) -match '^(y|yes)$' }
 
 function Get-Image([string]$Name = 'akashos') {
     $id = Invoke-Docker image inspect --format '{{.Id}}' $Name
@@ -202,10 +224,49 @@ function Get-RunningPort {
     if ($at -and (-not $env:AKASH_PORT -or $env:AKASH_PORT -eq $at)) { $at }
 }
 
+# Whether no new terminal opens and the person wants AkashOS to start again for one.
+function Confirm-NewStart {
+    if (-not $folder) { return $false }
+    $null = Invoke-Docker exec akashos /akashd terminal-check
+    if ($LASTEXITCODE -eq 0) { return $false }
+    Write-Host @"
+
+No new terminal opens in this folder:
+$folder
+
+Starting AkashOS again brings the terminal back. It ends every program that still runs
+in there. Your files stay as they are, and so does everything you pinned.
+
+"@
+    Test-Yes 'Type yes to start it again'
+}
+
+# Ends every program in the tools' container from outside. A container next to it shares only
+# its list of programs, and there root may end them all, however busy they keep the processor.
+function Stop-Tools {
+    $null = Invoke-Docker run --rm --pull never --network none --read-only `
+        --pid container:akashos-tools --user 0:0 --entrypoint bash `
+        --cap-drop ALL --cap-add KILL --security-opt no-new-privileges `
+        akashos-tools -c 'kill -9 -1'
+}
+
 function Remove-Containers {
     # Asks nicely first, so the last change is safely on disk.
     $null = Invoke-Docker stop akashos
     $null = Invoke-Docker rm --force akashos akashos-tools
+    foreach ($container in 'akashos', 'akashos-tools') {
+        $null = Invoke-Docker container inspect $container
+        if ($LASTEXITCODE -ne 0) { continue }
+        if ($container -ne 'akashos') { Stop-Tools }
+        $problem = Invoke-Docker rm --force $container
+        if ($LASTEXITCODE -ne 0) {
+            Stop-Because @"
+Docker couldn't stop AkashOS. It said:
+$problem
+Wait a minute and try again. If that doesn't help, restart the computer.
+"@
+        }
+    }
     foreach ($bridge in (Invoke-Docker volume ls --quiet --filter name=akashos-bridge-) -split "`n") {
         if ($bridge) { $null = Invoke-Docker volume rm $bridge }
     }
@@ -229,15 +290,26 @@ function Start-Tools {
     Confirm-Network akashos-tools
     $problem = Invoke-Docker volume create --label "akashos.folder=$folder" "akashos-home-$id"
     if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
-    $cpus = [math]::Min(2, [int](Invoke-Docker info --format '{{.NCPU}}'))
     $problem = Invoke-Docker run --detach --name akashos-tools --pull never `
         --network akashos-tools --volume "${folder}:/work" --volume "akashos-home-${id}:/home/workspace" `
         --volume "akashos-bridge-${id}:/bridge" --tmpfs '/tmp:rw,nosuid,nodev,mode=1777,size=128m' `
         --read-only --cap-drop ALL --security-opt no-new-privileges `
-        --memory 1g --memory-swap 1g --pids-limit 256 --cpus $cpus akashos-tools
+        --memory $memory --memory-swap $memory --pids-limit 256 --cpus $cpus akashos-tools
     if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
     Wait-UntilReady akashos-tools "AkashOS can't work in that folder. To start it without, run akash.cmd." {
         Invoke-Docker exec akashos-tools test -S /bridge/pty.sock
+    }
+}
+
+# Gives the running tools other limits, if somebody asked for that. Nothing in there ends.
+function Set-Limits {
+    if (-not $folder -or -not "$env:AKASH_MEMORY$env:AKASH_CPUS") { return }
+    $problem = Invoke-Docker update --memory $memory --memory-swap $memory --cpus $cpus akashos-tools
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Because @"
+AkashOS is running, but Docker couldn't change what programs in the folder may use. It said:
+$problem
+"@
     }
 }
 
@@ -297,22 +369,39 @@ $(Invoke-Docker logs --tail 5 $Container)
 "@
 }
 
+$windowData = "$env:LOCALAPPDATA\AkashOS\Window"
+
 # AkashOS only answers windows opened from here. This ticket lets one in. It works once and
-# not for long, so it is asked for at the last moment and never shown.
+# not for long, so it is asked for at the last moment and never shown. The browser isn't
+# started with it either. It opens a page that only this person can read, and the page goes
+# on to AkashOS.
 function Get-Entry([string]$Url) {
     $ticket = Invoke-Docker exec akashos /akashd window-ticket
-    if ($LASTEXITCODE -eq 0 -and $ticket -match '^[A-Za-z0-9_-]+$') { return "$Url/#enter=$ticket" }
-    Stop-Because @"
+    if ($LASTEXITCODE -ne 0 -or $ticket -notmatch '^[A-Za-z0-9_-]+$') {
+        Stop-Because @"
 AkashOS is running, but it didn't let this window in.
 Run akash.cmd stop, then akash.cmd again. Everything you pinned is kept.
 "@
+    }
+    $page = "$windowData\AkashOS.html"
+    try {
+        $null = [IO.Directory]::CreateDirectory($windowData)
+        [IO.File]::WriteAllText($page, "<!doctype html><title>AkashOS</title><script>location.replace(`"$Url/#enter=$ticket`")</script>")
+    } catch {
+        Stop-Because @"
+AkashOS is running, but its window needs this file, and it couldn't be saved:
+$page
+Check that there is room and that you may write there. Then run akash.cmd again.
+"@
+    }
+    ([Uri]$page).AbsoluteUri
 }
 
 # A window without tabs or an address bar. Chrome and its relatives can do that. It gets
 # a profile of its own, so browser extensions can't read along. The other settings keep
 # it that way: Edge would sign in by itself and bring them back, and all of them would
 # download things that this window never uses.
-$window = '--start-maximized', "--user-data-dir=`"$env:LOCALAPPDATA\AkashOS\Window`"",
+$window = '--start-maximized', "--user-data-dir=`"$windowData`"",
     '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-sync', '--disable-background-networking',
     '--disable-component-update', '--disable-features=msImplicitSignin,OptimizationHints'
@@ -352,6 +441,7 @@ switch ($Do) {
             if (-not $folder -or $folder -eq $inUse) { $folder = $inUse }
             if ($folder) {
                 Confirm-Folder
+                Find-Limits
                 $id = Get-Id
                 $repository = Find-Repository
             }
@@ -361,7 +451,7 @@ switch ($Do) {
         Build-Image
         if ($folder) { Build-Tools }
         $port = Get-RunningPort
-        if (-not $port) { $port = Start-Container }
+        if (-not $port -or (Confirm-NewStart)) { $port = Start-Container } else { Set-Limits }
         $url = "http://127.0.0.1:$port"
         Wait-UntilReady akashos "AkashOS started but isn't answering." {
             & curl.exe --silent --fail --noproxy '*' --max-time 2 --output NUL "$url/api/health"

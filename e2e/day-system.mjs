@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { api, bootPath, ProtocolError, send } from "./contract.mjs";
-import { file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, enterNext, onScreen, show, textInSight, use } from "./day-ui.mjs";
+import { api, bootPath, ProtocolError, send, windowTimeout } from "./contract.mjs";
+import { currentStanding, file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
+import { action, answer, ask, enterNext, onScreen, show, textInSight, undoKey, use } from "./day-ui.mjs";
 
 const notePath = "/api/item/note-packing";
 const history = async () => (await route("/api/history")).entries;
@@ -28,15 +28,17 @@ export async function terminalRefusal(boot) {
   return `${message} HTTP 503, no session.`;
 }
 
+export async function openTerminal(page) {
+  const open = action(page, /^(?:(?:open|start|show) (?:a )?)?terminal\b/i);
+  if (await onScreen(open) && await open.isEnabled()) await open.click();
+  else await ask(page, "Open a terminal");
+}
+
 export async function terminal({ page, confirm, photo }) {
   const unavailable = responseText(page, /\b(?:terminal|shell)s?\b/i).filter({
     hasText: /\bunavailable|(?:not|isn['’]t|aren['’]t) (?:available|supported)|(?:can['’]t|cannot) (?:open|start|run)|(?:only|needs?|requires?) .*\b(?:linux|docker)\b|no (?:terminal|shell)s? on windows/i,
   });
-  if (!await unavailable.count()) {
-    const open = action(page, /^(?:(?:open|start|show) (?:a )?)?terminal\b/i);
-    if (await open.isVisible() && await open.isEnabled()) await open.click();
-    else await ask(page, "Open a terminal");
-  }
+  if (!await unavailable.count()) await openTerminal(page);
   await confirm();
   await answer(page, unavailable, "why this project cannot open a terminal");
   assert(await onScreen(unavailable.first()), "The terminal explanation is outside the window.");
@@ -63,10 +65,14 @@ async function savedWork(boot) {
   };
 }
 
-export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids }) {
+export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids, containers }) {
   const opened = page.getByRole("region", { name: projectName, exact: true });
   const location = opened.getByRole("heading", { name: projectName, exact: true });
-  await show(location, "the open project before restart");
+  // At the end of a long answer the heading can be above the camera.
+  const breadcrumb = page.getByRole("navigation", { name: "Where you are" })
+    .getByRole("button", { name: projectName, exact: true });
+  assert(await textInSight(location, projectName) || await textInSight(breadcrumb, projectName),
+    "The open project's name is out of sight before restart.");
   await photo("before");
   const before = await probe(() => route(bootPath()));
   const saved = await probe(() => savedWork(before));
@@ -74,34 +80,40 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   await page.goto("about:blank");
   const after = await probe(restart);
   await confirm(async () => {
-    assert(servicePids.length === 2 && servicePids[0] !== servicePids[1], "The service did not restart.");
+    let source;
+    if (containers) {
+      assert(containers.length === 2 && containers[0].service !== containers[1].service &&
+        containers[0].tools !== containers[1].tools, "Both lab containers must restart.");
+      source = `New service and tools containers (${containers.map(c => c.service.slice(0, 12)).join(" to ")})`;
+    } else {
+      assert(servicePids.length === 2 && servicePids[0] !== servicePids[1], "The service did not restart.");
+      source = `PID ${servicePids.join(" to ")}`;
+    }
     assert.notEqual(grant(before).project_id, grant(after).project_id, "The old grant survived a restart.");
     const restored = await savedWork(after);
     for (const key of Object.keys(saved)) {
       assert.deepEqual(restored[key], saved[key], `Restart changed the saved ${key}.`);
     }
-    return `PID ${servicePids.join(" to ")}, new grant. Same place, view, saved file, settings, note and history. ` +
+    return `${source}, new grant. Same place, view, saved file, settings, note and history. ` +
       `Practice runs and questions retained: ${restored.runs.length}.`;
   });
   await enterNext(page);
   await show(location, "the previous project without selecting it again");
-  const { places } = await probe(() => route("/api/world"));
-  const line = places.find(p => p.id === saved.place)?.standing.line;
-  assert(line, "The restarted service did not report the project's standing.");
+  const { line } = await probe(() => currentStanding(grant(after)));
   const standing = opened.getByText(line);
   await show(standing, "the restored project's current standing");
   // Let the camera finish returning without scrolling or moving it ourselves.
-  const deadline = performance.now() + 5_000;
-  while (!await textInSight(standing, line)) {
-    assert(performance.now() < deadline, "The restored standing is outside the window.");
+  const deadline = performance.now() + windowTimeout(5_000);
+  while (!await textInSight(location, projectName) || !await textInSight(standing, line)) {
+    assert(performance.now() < deadline, "The restored project name or standing is outside the window.");
     await delay(50);
   }
   await photo("returned");
   return `Reopened at ${projectName} without choosing it again: ${line}`;
 }
 
-async function dark() {
-  assert((await settings()).appearance === "dark", "The service did not save dark appearance.");
+async function changedAppearance(value) {
+  assert((await settings()).appearance === value, `The service did not save ${value} appearance.`);
   const change = (await history()).find(entry => entry.target?.setting === "appearance");
   assert(change?.target.what === "setting" && change.by.who === "person" && change.can_undo,
     "The appearance change is missing from undo history.");
@@ -145,7 +157,7 @@ export async function serviceHistory() {
   assert(original.appearance !== "dark", "The setting already changed; not replaying the action.");
   await history();
   await (await api("/api/settings", "PUT", { ...original, appearance: "dark" })).arrayBuffer();
-  const change = await dark();
+  const change = await changedAppearance("dark");
   await undo(change);
   await appearanceBack(change, original.appearance);
   const { item } = await route(notePath);
@@ -171,17 +183,27 @@ export async function openNote(page, note) {
   return card;
 }
 
+const undoButton = page => action(page, /^undo(?:\s+ctrl\s*\+?\s*z)?$/i);
+
+export async function bringBack(page, title) {
+  const restore = action(page, /^(?:bring it back|put it back|restore)(?:\s+ctrl\s*\+?\s*z)?$/i);
+  await use(page, await onScreen(restore) ? restore : undoButton(page), "Bring the note back", undoKey);
+  const receipt = responseText(page, `Brought back ${title}.`);
+  await show(receipt, "the note restored");
+  assert(await textInSight(receipt, title), "The note's recovery notice is out of sight.");
+}
+
 export async function undoAndRestore({ page, photo, confirm, probe }) {
   const original = await settings();
-  assert(original.appearance !== "dark", "This fresh window already uses dark appearance.");
-  await ask(page, "Make it dark");
-  await answer(page, page.getByText(/(?:AkashOS|appearance) is (?:now )?dark\b|changed (?:appearance )?to dark/i),
-    "a sentence confirming dark appearance");
-  const change = await dark();
-  await photo("dark");
-  const shortcut = { key: "Control+z", hint: /\bundo\b.*ctrl\s*\+?\s*z\b/i };
-  await use(page, action(page, /^undo(?:\s+ctrl\s*\+?\s*z)?$/i), "Undo appearance", shortcut);
-  await show(page.getByText(/as before:.*(?:light|computer)|appearance (?:restored|undone)/i),
+  assert(original.appearance === "auto", "This fresh window is not following the computer's appearance.");
+  const target = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark";
+  await ask(page, `Make it ${target}`);
+  const changed = new RegExp(`(?:AkashOS|appearance) is (?:now )?${target}\\b|changed (?:appearance )?to ${target}`, "i");
+  await answer(page, responseText(page, changed), `a sentence confirming ${target} appearance`);
+  const change = await changedAppearance(target);
+  await photo(target);
+  await use(page, undoButton(page), "Undo appearance", undoKey);
+  await show(page.getByText(/as before:.*(?:light|dark|computer)|appearance (?:restored|undone)/i),
     "the original appearance restored");
   await appearanceBack(change, original.appearance);
   await photo("appearance-back");
@@ -206,29 +228,28 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
     const reason = (await refusal.innerText()).trim();
     const current = await probe(() => route(notePath));
     assert.deepEqual(current.item, item, "The note changed despite the refusal.");
-    throw new NotBuilt(`Asked for dark, undid it and opened "${item.title}". ${reason}`);
+    throw new NotBuilt(`Asked for ${target}, undid it and opened "${item.title}". ${reason}`);
   }
   const seq = await deleted(item);
   await photo("deleted");
-  await use(page, action(page, /^(?:undo|bring it back|put it back|restore)(?:\s+ctrl\s*\+?\s*z)?$/i),
-    "Bring the note back", shortcut);
-  await show(page.getByText(/\b(?:restored|brought back|back again|is back|as before|undone)\b/i), "the note restored");
+  await bringBack(page, item.title);
   await openNote(page, item);
   await confirm(() => restored(seq, item));
   await photo("restored");
-  return `Asked for dark, undid it, deleted "${item.title}" and opened the recovered note.`;
+  return `Asked for ${target}, undid it, deleted "${item.title}" and opened the recovered note.`;
 }
 
 // The runner has its own admitted window. Read just its first update, then
 // close the subscription; never add a second stream to the person's page.
-export async function serviceExplanation() {
-  const response = await send("/api/stream", "POST", { machine: true });
+export async function firstUpdate(subscription) {
+  const response = await send("/api/stream", "POST", subscription);
   if (!response.ok) {
     const unsupported = response.status === 422 &&
       (await response.json()).message === "AkashOS did not understand that request.";
     if (!response.bodyUsed) await response.body?.cancel();
     if (response.status === 404 || unsupported) {
-      throw new NotBuilt(`The stream does not accept machine readings in this build (${response.status}).`);
+      const source = subscription.machine ? "machine readings" : "terminal screens";
+      throw new NotBuilt(`The stream does not accept ${source} in this build (${response.status}).`);
     }
     throw new ProtocolError(`/api/stream: HTTP ${response.status}`);
   }
@@ -237,12 +258,16 @@ export async function serviceExplanation() {
     buffer += chunk;
     const end = buffer.indexOf("\n");
     if (end === -1) continue;
-    const { source, current, why_slow } = JSON.parse(buffer.slice(0, end));
-    assert(source === "machine" && current?.scope && Number.isSafeInteger(current.at_ms) &&
-      typeof why_slow === "string" && why_slow.trim(), "The service sent no dated machine explanation.");
-    return why_slow;
+    return JSON.parse(buffer.slice(0, end));
   }
-  assert.fail("The stream ended without a machine reading.");
+  assert.fail("The stream ended without an update.");
+}
+
+export async function serviceExplanation() {
+  const { source, current, why_slow } = await firstUpdate({ machine: true });
+  assert(source === "machine" && current?.scope && Number.isSafeInteger(current.at_ms) &&
+    typeof why_slow === "string" && why_slow.trim(), "The service sent no dated machine explanation.");
+  return why_slow;
 }
 
 export async function whySlow({ page, photo, confirm }) {

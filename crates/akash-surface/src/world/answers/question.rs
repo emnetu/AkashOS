@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
-use akash_proto::{Ask, Deed, DrillTarget, ItemAction, ItemId, Offer, ProviderId};
+use akash_proto::{Ask, Deed, DrillTarget, Item, ItemAction, ItemId, Offer, ProviderId};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::Body;
+use super::{Asks, Body, project, rows, said};
 use crate::{
-    canvas::cards::format::{capital, typeset},
+    canvas::cards::format::{Clock, capital, typeset},
     live,
     world::{
         areas,
@@ -24,7 +24,7 @@ const SOON: Duration = Duration::from_millis(150);
 pub struct Question {
     pub id: String,
     pub title: String,
-    pub ask: Ask,
+    pub asks: Asks,
     pub about: Option<Key>,
     pub place: Option<Place>,
 }
@@ -35,7 +35,7 @@ impl Question {
         let Self {
             id,
             title,
-            ask,
+            asks,
             about,
             place,
         } = self;
@@ -58,7 +58,7 @@ impl Question {
             return;
         }
         coming.update_value(|coming| coming.push(id.clone()));
-        let body = world.lasting(|| Body::new(world, ask));
+        let body = world.lasting(|| Body::new(world, asks));
         // Whichever is first: the answer, or the time one waits without a word.
         let stand = move || {
             let first = coming.try_update_value(|coming| {
@@ -93,26 +93,33 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         Deed::ShowItem { id } => Question {
             id: format!("item-{id}"),
             title: "Opening\u{2026}".into(),
-            ask: Ask::Drill {
+            asks: Ask::Drill {
                 target: DrillTarget::Item { id },
-            },
+            }
+            .into(),
             about: None,
             place: None,
         }
         .put(world),
+        Deed::AskProject { project, question } => project::ask(world, project, question),
         Deed::ActOnItem { id, action } => act(world, id, action),
         deed => return Some(deed),
     }
     None
 }
 
-/// The answer stands in the project that the question names, or else beside what someone is
-/// at.
-fn ask(world: World, request: String) {
+/// Every question has an answer of its own, also one that was asked before.
+pub fn next(world: World) -> String {
     let number = world.answers.asked.try_update_value(|asked| {
         *asked += 1;
         *asked
     });
+    format!("ask-{}", number.unwrap_or_default())
+}
+
+/// The answer stands in the project that the question names, or else beside what someone is
+/// at.
+fn ask(world: World, request: String) {
     let here = world.here();
     let named = world.places.with_untracked(|places| {
         let named = places
@@ -125,9 +132,9 @@ fn ask(world: World, request: String) {
     });
     let named = named.filter(|named| Some(*named) != here);
     Question {
-        id: format!("ask-{}", number.unwrap_or_default()),
+        id: next(world),
         title: capital(&typeset(&request)),
-        ask: Ask::Request { request },
+        asks: Ask::Request { request }.into(),
         about: match named {
             Some(_) => None,
             None => world.at.get_untracked().thing,
@@ -169,6 +176,37 @@ pub fn offer(world: World, words: &Words) -> Option<Offer> {
             request: words.text.clone(),
         },
     })
+}
+
+/// One thing as a line of the asking field: what it is, who it is from, and when. Anybody can
+/// write under any name, so a message has its address as well.
+pub fn found(item: &Item, clock: Clock) -> Offer {
+    let kind = capital(rows::noun(Some(item.kind()), 1));
+    let facts = said::facts(item, clock).into_iter().map(|(_, fact)| fact);
+    let effect: Vec<String> = std::iter::once(kind).chain(facts).collect();
+    Offer {
+        label: typeset(&item.title),
+        effect: effect.join(" \u{b7} "),
+        way_back: true,
+        deed: Deed::ShowItem {
+            id: item.id.clone(),
+        },
+    }
+}
+
+/// Everything that belongs to one of those lines.
+pub fn related(world: World, id: ItemId, title: &str) {
+    Question {
+        id: format!("with-{id}"),
+        title: format!("What goes with {title}"),
+        asks: Ask::Drill {
+            target: DrillTarget::Related { id },
+        }
+        .into(),
+        about: None,
+        place: None,
+    }
+    .put(world);
 }
 
 /// Ticks something off or marks it as read. Every answer that shows it knows at once.

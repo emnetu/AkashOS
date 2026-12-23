@@ -1,4 +1,4 @@
-//! One saved file at a time. Only the visible page of paths needs buttons.
+//! An unsaved file opens against its saved text. A project opens against the last commit.
 
 use std::sync::Arc;
 
@@ -7,7 +7,11 @@ use leptos::prelude::*;
 use web_sys::KeyboardEvent;
 
 use super::{
-    super::{super::focus, Thing, state::Work},
+    super::{
+        super::focus,
+        Thing,
+        state::{File, State, Work},
+    },
     FIELD, changes, grouped,
 };
 
@@ -24,6 +28,64 @@ struct Files {
 }
 
 pub(super) fn draw(work: Work, thing: Thing, wanted: RwSignal<Option<String>>) -> AnyView {
+    (move || {
+        let path = wanted.get();
+        if let Some(file) = path.as_deref().and_then(|path| draft(work, path)) {
+            return versions(work, thing, file);
+        }
+        project(work, thing, path)
+    })
+    .into_any()
+}
+
+// Choose the baseline once, not whenever the last unsaved change disappears.
+fn draft(work: Work, path: &str) -> Option<File> {
+    let file = work.known(path)?;
+    if file.state.get_untracked() == State::Ready {
+        return file.draft.is_open().then_some(file);
+    }
+    work.kept(file)?;
+    if !file.was_asked() {
+        work.read(file);
+    }
+    Some(file)
+}
+
+fn versions(work: Work, thing: Thing, file: File) -> AnyView {
+    let git = RwSignal::new(false);
+    let switch = move |_| {
+        focus::to_field(work.area.world, thing, FIELD.into());
+        git.update(|on| *on = !*on);
+    };
+    let read = move || {
+        if git.get() {
+            changes::saved(work, file)
+        } else {
+            changes::draft(work, file)
+        }
+    };
+    const LAST: &str = "Comparison with the last commit";
+    view! {
+        <div class="w-work w-work-diff" data-first data-field=FIELD tabindex="0"
+            hidden=move || work.current.with(Option::is_some)
+            style="contain:inline-size"
+            aria-label=move || if git.get() { LAST } else { "My draft compared with the saved file" }>
+            <article class="w-work-file" data-current>{read}</article>
+            <footer class="change" style="padding-block:var(--space-2)">
+                <small>{move || if git.get() { LAST } else { "My draft: - saved, + draft" }}</small>
+                <Show when=move || git.get() || work.start.has_commits()>
+                    <button class="link tail" on:click=switch>
+                        {move || if git.get() { "My draft" } else { LAST }}
+                    </button>
+                </Show>
+            </footer>
+        </div>
+    }
+    .into_any()
+}
+
+fn project(work: Work, thing: Thing, path: Option<String>) -> AnyView {
+    let wanted = RwSignal::new(path);
     let current = RwSignal::new(None::<Files>);
     let press = move |key: KeyboardEvent| {
         if !key.alt_key() || key.shift_key() || key.meta_key() || key.ctrl_key() {
@@ -54,7 +116,9 @@ pub(super) fn draw(work: Work, thing: Thing, wanted: RwSignal<Option<String>>) -
             let count = project.files.len();
             let warning = changes::incomplete(&project);
             if count == 0 {
-                let why = warning.unwrap_or("Nothing differs from the last commit.");
+                let why = warning
+                    .as_deref()
+                    .unwrap_or("Nothing differs from the last commit.");
                 return changes::status(work, None, why);
             }
             let index = path.as_deref().and_then(|path| {

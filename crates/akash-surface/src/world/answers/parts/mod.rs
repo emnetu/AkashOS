@@ -6,6 +6,7 @@
 //! | --- | --- | --- |
 //! | `number` | How much? | its sentence |
 //! | `change` | Since when? | one number, or a table |
+//! | `several` | How do these go together? | a table |
 //! | `compare` | Which is most? | a table |
 //! | `moments` | What happened when? | a table |
 //! | `table` | Which ones? | one line for each |
@@ -21,12 +22,16 @@ mod compare;
 mod moments;
 mod number;
 mod plot;
+mod several;
 mod table;
 mod text;
 
 use leptos::{either::EitherOf3, prelude::*};
 
 pub use cell::{Cell, Column, Row, Voice};
+pub use change::{Change, Day, Form, Mark, Named, Picture, Told, WIDE, beside};
+pub use number::{Figure, Number};
+pub use several::{Series, Several, Shared};
 pub use table::Table;
 pub use text::Text;
 

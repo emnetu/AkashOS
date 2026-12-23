@@ -153,6 +153,93 @@
   font: inherit;
 }
 
+/* Somebody else's words are set like a letter, so nobody takes them for AkashOS's own. */
+
+.w-answer-body q {
+  font-family: var(--letter);
+  overflow-wrap: anywhere;
+  quotes: "\201c" "\201d" "\2018" "\2019";
+}
+
+.w-answer-body :is(q, .w-answer-more) code {
+  font-size: 0.9em;
+}
+
+.w-answer-more {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-3);
+  max-width: var(--measure);
+  color: var(--body);
+  font: var(--weight-text) var(--read-size) / var(--leading-text) var(--letter);
+  overflow-wrap: anywhere;
+}
+
+.w-answer-quotes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  .w-answer-body header + & {
+    margin-top: var(--space-3);
+  }
+
+  & > li {
+    display: grid;
+    gap: var(--space-1) var(--space-6);
+    padding: var(--space-3) 0;
+    color: var(--ink);
+    font-size: var(--read-size);
+
+    &:first-child {
+      padding-top: 0;
+    }
+
+    &:last-child {
+      padding-bottom: 0;
+    }
+
+    & + li {
+      border-top: var(--hairline) solid var(--rule);
+    }
+  }
+
+  /* Beside what somebody says stands the line that shows it. */
+  @container (min-width: 50em) {
+    & > li {
+      grid-template-columns: minmax(0, 0.46fr) minmax(0, 0.54fr);
+      align-items: baseline;
+    }
+  }
+}
+
+.w-answer-place {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  min-width: 0;
+  color: var(--body);
+  font-size: var(--size-body);
+
+  & small {
+    color: var(--quiet);
+  }
+
+  & .link {
+    min-height: 0;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  & code {
+    font: var(--size-control) / var(--leading-code) var(--code);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* What is small follows its words where there is room for both. */
 
 .w-answer-body .part.table {
@@ -162,13 +249,6 @@
 
   & td small {
     font-weight: var(--weight-body);
-  }
-
-  /* Somebody's own words are set like a letter, so nobody takes them for the answer. */
-  & td q {
-    font-family: var(--letter);
-    overflow-wrap: anywhere;
-    quotes: "\201c" "\201d" "\2018" "\2019";
   }
 
   & td .needs {
@@ -193,16 +273,49 @@
 
 /* While it is being made, and when there is no answer. */
 
-.w-answer-body:has(> .w-answer-doing) {
+.w-answer-body:has(> [data-reading]) {
   /* The room of an answer with a few rows. */
-  min-height: 480px;
+  min-height: 600px;
 }
 
-.w-answer-doing,
-.w-answer-nothing {
-  display: grid;
-  gap: var(--space-3);
-  justify-items: start;
+/* What is read stands where the sentence will stand, and stays quiet until it's there. */
+
+.w-answer-head[data-reading="on"] h1 {
+  color: var(--quiet);
+}
+
+.w-answer-far {
+  grid-column: 2;
+  color: var(--quiet);
+  white-space: nowrap;
+
+  & [data-soon] {
+    visibility: hidden;
+  }
+}
+
+/* The sentence first, then what shows it, then where it's from. */
+
+@keyframes w-answer-comes {
+  from {
+    opacity: var(--from, 0);
+  }
+}
+
+.w-answer-view[data-fresh] {
+  & > * {
+    animation: w-answer-comes var(--reveal) var(--settle) var(--quick) backwards;
+  }
+
+  & > .w-answer-head {
+    --from: 0.45;
+    animation-duration: var(--quick);
+    animation-delay: 0s;
+  }
+
+  & > .w-answer-foot {
+    animation-delay: calc(var(--quick) * 1.5);
+  }
 }
 
 /* Text at the length it was written, and a very long one in a window of its own. */

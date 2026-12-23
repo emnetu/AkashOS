@@ -56,6 +56,7 @@ pub fn Code(work: Work) -> impl IntoView {
             <Show when=move || work.reading.open.get()>
                 {work.thing().map(|thing| work.reading.draw(work.area.world, thing))}
             </Show>
+            <super::page::Address work />
         </div>
     }
 }
@@ -75,6 +76,7 @@ pub fn Ways(work: Work) -> impl IntoView {
             <button class="link" on:mousedown=stay on:click=move |_| work.ask(FILE)>
                 "Find a file " <kbd>"Ctrl P"</kbd>
             </button>
+            <super::page::Way work />
             <button class="link" on:mousedown=stay on:click=move |_| work.ask(FIND)>
                 "Find in files " <kbd>"Ctrl Shift F"</kbd>
             </button>

@@ -19,6 +19,10 @@ END
 
 AKASH_PORT=8080 uses that port. AKASH_NO_WINDOW=1 starts without opening a window.
 END
+  [ -z "$folders" ] || cat <<'END'
+Programs in the folder share half of the memory and every processor but one.
+AKASH_MEMORY=6 gives them 6 GB instead, and AKASH_CPUS=2 two processors.
+END
 }
 
 give_up() {
@@ -108,6 +112,7 @@ Docker is set up to give programs other user numbers than yours (rootless or
 userns-remap), so AkashOS can't work in your folders here.
 END
   esac
+  share=2
   owner=$(stat -c %u:%g "$folder" 2>/dev/null)
   worker=$owner
   case ${engine:+$owner} in
@@ -120,6 +125,24 @@ AkashOS couldn't find out who owns that folder or how Docker runs programs here,
 so it can't work in it.
 END
   esac
+}
+
+# The most that programs in the folder may use together. AkashOS keeps the 2 GB it may need.
+find_limits() {
+  case ${AKASH_MEMORY:-1}:${AKASH_CPUS:-1} in 0* | *:0* | *[!0-9:]*) give_up <<'END' ;;
+AKASH_MEMORY is a number of gigabytes and AKASH_CPUS a number of processors, like 6 and 2.
+END
+  esac
+  read -r has all <<END
+$(docker info --format '{{.MemTotal}} {{.NCPU}}' 2>/dev/null || echo 0 1)
+END
+  has=$((has / 1048576))
+  memory=$((has / share))
+  [ -z "${AKASH_MEMORY:-}" ] || memory=$((AKASH_MEMORY * 1024))
+  [ "$memory" -le $((has - 2048)) ] || memory=$((has - 2048))
+  [ "$memory" -ge 1024 ] || memory=1024
+  cpus=${AKASH_CPUS:-$((all - 1))}
+  [ "$cpus" -ge 1 ] && [ "$cpus" -le "$all" ] || cpus=$all
 }
 
 # A second working copy of a repository, and a submodule, keep their history in another
@@ -142,6 +165,12 @@ find_repository() {
   [ "$back" != "$folder" ] || repository=$at
 }
 
+said_yes() {
+  printf %s "$1"
+  read -r answer
+  case $answer in [Yy] | [Yy][Ee][Ss]) ;; *) return 1 ;; esac
+}
+
 ask() {
   cat <<END
 
@@ -155,12 +184,9 @@ Tools here can change every file in this folder and reach the internet and other
 programs on this computer, just like programs you run yourself.
 
 END
-  printf 'Type yes to go on: '
-  read -r answer
-  case $answer in [Yy] | [Yy][Ee][Ss]) ;; *) give_up <<'END' ;;
+  said_yes 'Type yes to go on: ' || give_up <<'END'
 Nothing was changed.
 END
-  esac
 }
 
 image() {
@@ -209,10 +235,43 @@ already_running() {
   port=$at
 }
 
+# Succeeds if no new terminal opens and the person wants AkashOS to start again for one.
+wants_new_start() {
+  [ -n "$folder" ] || return 1
+  ! docker exec akashos /akashd terminal-check >/dev/null 2>&1 || return 1
+  cat <<END
+
+No new terminal opens in this folder:
+$folder
+
+Starting AkashOS again brings the terminal back. It ends every program that still runs
+in there. Your files stay as they are, and so does everything you pinned.
+
+END
+  said_yes 'Type yes to start it again: '
+}
+
+# Ends every program in the tools' container from outside. A container next to it shares only
+# its list of programs, and there root may end them all, however busy they keep the processor.
+end_tools() {
+  docker run --rm --pull never --network none --read-only --pid container:akashos-tools \
+    --user 0:0 --entrypoint bash --cap-drop ALL --cap-add KILL --security-opt no-new-privileges \
+    akashos-tools -c 'kill -9 -1' >/dev/null 2>&1
+}
+
 remove_containers() {
   # Asks nicely first, so the last change is safely on disk.
   docker stop akashos >/dev/null 2>&1
   docker rm --force akashos akashos-tools >/dev/null 2>&1
+  for container in akashos akashos-tools; do
+    docker container inspect "$container" >/dev/null 2>&1 || continue
+    [ "$container" = akashos ] || end_tools
+    problem=$(docker rm --force "$container" 2>&1 >/dev/null) || give_up <<END
+Docker couldn't stop AkashOS. It said:
+$problem
+Wait a minute and try again. If that doesn't help, restart the computer.
+END
+  done
   for bridge in $(docker volume ls --quiet --filter name=akashos-bridge-); do
     docker volume rm "$bridge" >/dev/null 2>&1
   done
@@ -246,8 +305,6 @@ quote() {
 # They meet AkashOS only in the folder and at a socket.
 start_tools() {
   make_network akashos-tools
-  cpus=$(docker info --format '{{.NCPU}}')
-  [ "$cpus" -lt 2 ] || cpus=2
   problem=$(docker run --detach --name akashos-tools --pull never \
     --network akashos-tools --user "$worker" \
     --mount "$(bind "$folder" /work)" --volume "akashos-home-$id:/home/workspace" \
@@ -255,10 +312,20 @@ start_tools() {
     --env "AKASH_SERVICE_UID=${owner%:*}" --env "AKASH_WORKER_UID=${worker%:*}" \
     --env "AKASH_WORKSPACE_GID=${worker#*:}" \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --memory 1g --memory-swap 1g --pids-limit 256 --cpus "$cpus" \
+    --memory "${memory}m" --memory-swap "${memory}m" --pids-limit 256 --cpus "$cpus" \
     akashos-tools 2>&1 >/dev/null) || could_not_start
   wait_until_ready akashos-tools "AkashOS can't work in that folder. To start it without, run ./akash." \
     docker exec akashos-tools test -S /bridge/pty.sock
+}
+
+# Gives the running tools other limits, if somebody asked for that. Nothing in there ends.
+change_limits() {
+  [ -n "$folder" ] && [ -n "${AKASH_MEMORY:-}${AKASH_CPUS:-}" ] || return 0
+  problem=$(docker update --memory "${memory}m" --memory-swap "${memory}m" --cpus "$cpus" \
+    akashos-tools 2>&1 >/dev/null) || give_up <<END
+AkashOS is running, but Docker couldn't change what programs in the folder may use. It said:
+$problem
+END
 }
 
 # What AkashOS remembers belongs to whoever it runs as. This may only change owners.
@@ -350,7 +417,9 @@ END
 }
 
 # AkashOS only answers windows opened from here. This ticket lets one in. It works once and
-# not for long, so it is asked for at the last moment and never shown.
+# not for long, so it is asked for at the last moment and never shown. The browser isn't
+# started with it either, because every account can read what a program was started with.
+# It opens a page that only this person can read, and the page goes on to AkashOS.
 get_entry() {
   ticket=$(docker exec akashos /akashd window-ticket 2>/dev/null) || ticket=
   case $ticket in
@@ -359,7 +428,20 @@ AkashOS is running, but it didn't let this window in.
 Run ./akash stop, then ./akash again. Everything you pinned is kept.
 END
   esac
-  entry="$url/#enter=$ticket"
+  page="$1/AkashOS.html"
+  (umask 077 && mkdir -p "$1" && rm -f "$page" && cat >"$page") <<END || give_up <<OTHER
+<!doctype html><title>AkashOS</title><script>location.replace("$url/#enter=$ticket")</script>
+END
+AkashOS is running, but its window needs this file, and it couldn't be saved:
+$page
+Check that there is room and that you may write there. Then run ./akash again.
+OTHER
+}
+
+# A path as an address. Every byte but the slashes goes in by its number.
+address() {
+  printf 'file://'
+  printf %s "$1" | od -An -v -tx1 | tr -d ' \n' | sed 's/../%&/g; s/%2f/\//g'
 }
 
 # A window without tabs or an address bar. Chrome and its relatives can do that. It gets
@@ -367,7 +449,7 @@ END
 # it that way: Edge would sign in by itself and bring them back, and all of them would
 # download things that this window never uses.
 as_window() {
-  "$@" --app="$entry" --start-maximized --user-data-dir="$profile" \
+  "$@" --app="$(address "$page")" --start-maximized --user-data-dir="$profile" \
     --no-first-run --no-default-browser-check \
     --disable-extensions --disable-sync --disable-background-networking \
     --disable-component-update --disable-features=msImplicitSignin,OptimizationHints
@@ -376,28 +458,33 @@ as_window() {
 open_window() {
   case $(uname) in
     Darwin)
-      get_entry
       profile="$HOME/Library/Application Support/AkashOS/Window"
+      get_entry "$profile"
       for app in "Google Chrome" "Microsoft Edge" "Brave Browser" Chromium; do
         [ -d "/Applications/$app.app" ] || [ -d "$HOME/Applications/$app.app" ] || continue
         as_window open -na "$app" --args
         return
       done
-      open "$entry"
+      open "$page"
       ;;
     *)
       [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return
-      get_entry
+      profile="${XDG_DATA_HOME:-$HOME/.local/share}/akashos/window"
+      # A browser installed as a snap may only use a folder of its own.
       for app in google-chrome google-chrome-stable chromium chromium-browser \
         microsoft-edge microsoft-edge-stable brave-browser; do
         at=$(command -v "$app" 2>/dev/null) || continue
-        profile="${XDG_DATA_HOME:-$HOME/.local/share}/akashos/window"
-        # A browser installed as a snap may only write to a folder of its own.
         case $at in /snap/*) profile="$HOME/snap/$app/common/akashos" ;; esac
+        get_entry "$profile"
         as_window nohup "$app" >/dev/null 2>&1 &
         return
       done
-      command -v xdg-open >/dev/null 2>&1 && xdg-open "$entry" >/dev/null 2>&1
+      command -v xdg-open >/dev/null 2>&1 || return
+      app=$(xdg-settings get default-web-browser 2>/dev/null)
+      snap=${app%%_*}
+      [ "$snap" = "$app" ] || [ ! -d "/snap/$snap" ] || profile="$HOME/snap/$snap/common/akashos"
+      get_entry "$profile"
+      xdg-open "$page" >/dev/null 2>&1
       ;;
   esac
 }
@@ -406,6 +493,7 @@ folder=
 repository=
 owner=65532:65532
 worker=65531:65532
+share=1   # Docker Desktop only has a part of this computer's memory. All of that counts.
 wish=${1:-start}
 case $wish in
   start | stop) ;;
@@ -428,12 +516,12 @@ case $wish in
     if [ -n "$folders" ]; then
       using=$(given folder)
       folder=${folder:-$using}
-      [ -z "$folder" ] || check_folder
+      [ -z "$folder" ] || { check_folder; find_limits; }
       [ "$folder" = "$using" ] && [ "$repository" = "$(given repository)" ] || ask
     fi
     build
     [ -z "$folder" ] || build_tools
-    already_running || start
+    if ! already_running || wants_new_start; then start; else change_limits; fi
     url="http://127.0.0.1:$port"
     wait_until_ready akashos "AkashOS started but isn't answering." answers
     [ -z "$before" ] || [ "$before" = "$(image)" ] || docker image rm "$before" >/dev/null 2>&1
