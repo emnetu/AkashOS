@@ -216,7 +216,9 @@ pub(super) fn Review(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     };
     desk.load();
     let key = move |event: KeyboardEvent| {
-        if question::plain(&event) && event.key() == "Escape" {
+        if crew.shift_f9(&event) {
+            event.prevent_default();
+        } else if question::plain(&event) && event.key() == "Escape" {
             event.prevent_default();
             crew.world.close(thing);
         } else if event.alt_key()
