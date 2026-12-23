@@ -3,7 +3,7 @@
 use akash_figures::{Bars, Frame, Line, Tick, Written};
 use akash_proto::{Metric, Rollup, Unit};
 
-use super::every;
+use super::{by_night, every};
 use crate::{
     canvas::cards::{
         format::{capital, count, typeset},
@@ -44,8 +44,8 @@ struct Spot {
 
 pub struct Drawn {
     pub picture: Picture,
-    /// "The most was 55, on Thursday 11 December."
-    pub most: String,
+    /// "The most was 55, on Friday 11 December.", then the same about the least.
+    pub ends: Vec<(String, String)>,
     /// Whether every day has its value below it.
     pub roomy: bool,
 }
@@ -129,12 +129,15 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     let slot = (spots[last].x - spots[0].x) / last as f64;
     let highest = highest(&spots);
     let every = every(spots.len());
-    let most = most(asked, &spots[highest]);
+    let ends = ends(asked, &spots, highest);
     // Counted from the end, because that is what somebody looks for first.
     let named = spots.iter().enumerate();
     let named = named.filter(|(at, _)| (last - at).is_multiple_of(every));
     let named = named.map(|(_, spot)| {
-        let name = asked.below(spot.from);
+        let name = match asked.below(spot.from) {
+            today if by_night(asked) => today.replace("Today", "Last night"),
+            name => name,
+        };
         Named {
             x: spot.x,
             text: if spot.open {
@@ -198,30 +201,41 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     };
     Some(Drawn {
         picture,
-        most,
+        ends,
         roomy,
     })
 }
 
-fn most(asked: &Asked, spot: &Spot) -> String {
-    let much = most_of(asked);
-    if spot.from == spot.to {
-        let day = asked.when((spot.from, spot.to), spot.open);
-        format!("The {much} was {}, {day}.", spot.text)
-    } else {
-        let week = asked.clock.span(spot.from, spot.to);
-        format!("The {much} was {}, from {week}.", spot.text)
-    }
+/// The highest and the lowest value, each with a sentence about it.
+fn ends(asked: &Asked, spots: &[Spot], highest: usize) -> Vec<(String, String)> {
+    let [most, least] = ends_of(asked);
+    // A day that is still counting says nothing about the least.
+    let over = spots.iter().filter(|spot| !spot.open);
+    let over = over.filter_map(|spot| Some((spot, spot.value?)));
+    let lowest = over.min_by(|(_, a), (_, b)| a.total_cmp(b));
+    let lowest = lowest.map(|(spot, _)| (spot, least));
+    let ends = [Some((&spots[highest], most)), lowest];
+    let ends = ends.into_iter().flatten().map(|(spot, end)| {
+        let when = if spot.from != spot.to {
+            format!("from {}", asked.clock.span(spot.from, spot.to))
+        } else if by_night(asked) && asked.clock.days_away(spot.from) == 0 {
+            "last night".into()
+        } else {
+            asked.when((spot.from, spot.to), spot.open)
+        };
+        let said = format!("The {end} was {}, {when}.", spot.text);
+        (spot.text.clone(), said)
+    });
+    ends.collect()
 }
 
 /// There are more preorders on one day than on another, but a rating is higher.
-fn most_of(asked: &Asked) -> &'static str {
+fn ends_of(asked: &Asked) -> [&'static str; 2] {
     match (asked.metric.rollup, &asked.metric.unit) {
-        (Rollup::Sum, _) | (_, Unit::Hours | Unit::Minutes) => "most",
-        _ => "highest",
+        (Rollup::Sum, _) | (_, Unit::Hours | Unit::Minutes) => ["most", "least"],
+        _ => ["highest", "lowest"],
     }
 }
-
 /// Things that were counted, if each of them has room for a grain of its own.
 fn piles(metric: &Metric, bars: &Bars) -> Option<Form> {
     let whole = |value: f64| value >= 0.0 && value.fract() == 0.0;
@@ -334,7 +348,7 @@ fn says(asked: &Asked, spot: &Spot, highest_of: Option<&Vec<Spot>>) -> String {
         says.push_str(" so far");
     }
     if let Some(all) = highest_of {
-        let (most, all) = (most_of(asked), count(all.len() as i64));
+        let ([most, _], all) = (ends_of(asked), count(all.len() as i64));
         says = format!("{says}, the {most} of all {all}");
     }
     if spot.met {
