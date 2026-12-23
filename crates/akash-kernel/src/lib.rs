@@ -14,6 +14,8 @@ mod pty;
 mod window;
 
 pub use linux::{LinuxKernel, PrivateScratch};
+#[cfg(all(target_os = "linux", feature = "pty-worker"))]
+pub use machine::SessionMeter;
 pub use machine::{MachineSubscription, Workload, Workloads};
 pub use memory::MemoryKernel;
 pub use project::{Entry, Project, Terminal, check_project_path};

@@ -9,6 +9,7 @@ use std::{
         unix::fs::{FileTypeExt, MetadataExt},
     },
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use rustix::{
@@ -66,7 +67,8 @@ pub(super) fn check_bridge(path: &Path) -> crate::Result<PathBuf> {
 
 struct Pty {
     master: AsyncFd<OwnedFd>,
-    _lease: UnixStream,
+    lease: Arc<UnixStream>,
+    usage: Option<crate::Workload>,
 }
 
 async fn endpoint(dir: &Path) -> io::Result<UnixStream> {
@@ -114,7 +116,8 @@ async fn attach(socket: UnixStream) -> io::Result<Box<dyn Terminal>> {
     Ok(Box::new(Pty {
         // SAFETY: OwnedFd stays open and is never replaced while registered.
         master: unsafe { AsyncFd::register(fd) }?,
-        _lease: socket,
+        lease: Arc::new(socket),
+        usage: None,
     }))
 }
 
@@ -144,6 +147,14 @@ fn receive(socket: &UnixStream) -> io::Result<OwnedFd> {
 
 #[async_trait::async_trait]
 impl Terminal for Pty {
+    fn report_usage(&mut self, jobs: &crate::Workloads, owner: akash_proto::MachineOwner) -> bool {
+        if self.usage.is_some() {
+            return false;
+        }
+        self.usage = jobs.track_workspace(owner, &self.lease);
+        self.usage.is_some()
+    }
+
     async fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
         self.master
             .async_io(Interest::READABLE, |fd| {

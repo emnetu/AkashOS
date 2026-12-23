@@ -7,9 +7,15 @@ mod counters;
 mod monitor;
 #[cfg(any(target_os = "linux", test))]
 mod process;
+#[cfg(any(target_os = "linux", test))]
+mod report;
+#[cfg(any(all(target_os = "linux", feature = "pty-worker"), test))]
+mod session;
 mod work;
 #[cfg(target_os = "linux")]
 pub(crate) use monitor::Monitor;
+#[cfg(all(target_os = "linux", feature = "pty-worker"))]
+pub use session::SessionMeter;
 pub use work::{Workload, Workloads};
 
 use std::{collections::VecDeque, time::Duration};
@@ -168,6 +174,25 @@ mod tests {
         assert_eq!(reading.current, empty(MachineScope::Unavailable, 4500));
         assert!(reading.why_slow.contains("not available"));
         assert!(reading.workloads.is_empty());
+        assert!(sub.next().await.is_none());
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[tokio::test]
+    async fn a_native_development_store_does_not_imply_access_to_linux_measurements() {
+        let root = tempfile::tempdir().unwrap();
+        let kernel = crate::LinuxKernel::new(
+            root.path().join("data"),
+            root.path().join("keys"),
+            "127.0.0.1:0",
+        )
+        .unwrap()
+        .at_fixed_time(1200);
+        let mut sub = kernel.subscribe_machine().unwrap();
+        assert_eq!(
+            sub.next().await.unwrap().current,
+            empty(MachineScope::Unavailable, 1200)
+        );
         assert!(sub.next().await.is_none());
     }
 

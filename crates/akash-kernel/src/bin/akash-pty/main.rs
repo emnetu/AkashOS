@@ -168,7 +168,8 @@ mod worker {
         }
         drop(master);
 
-        // Only the lease stays open. The worker never parses PTY traffic.
+        // Only the lease stays open. A lost reading must not cost a shell.
+        let mut meter = Some(akash_kernel::SessionMeter::start());
         socket.set_read_timeout(Some(Duration::from_millis(250)))?;
         loop {
             // Collect orphans as they exit, not just at the end of a long session.
@@ -181,8 +182,21 @@ mod worker {
                     return Ok(());
                 }
             }
+            if let Some(readings) = &mut meter
+                && let Err(error) = readings.update(&socket)
+            {
+                if !matches!(
+                    error.kind(),
+                    ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+                ) {
+                    eprintln!("Usage readings stopped for a workspace session.");
+                }
+                meter = None;
+            }
             match socket.read(&mut [0]) {
                 Ok(_) => return Ok(()),
+                // A closed lease with an unread report can reset the socket.
+                Err(e) if e.kind() == ErrorKind::ConnectionReset => return Ok(()),
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
                 Err(e) => return Err(e),
             }
