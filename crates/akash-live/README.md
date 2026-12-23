@@ -11,9 +11,16 @@ is a JSON array of up to 16 disjoint grants, for example:
 [{"path":"/projects/river","bridge":"/bridges/river"},{"path":"/projects/lake"}]
 ```
 
-Keep projects separate from the data, key and sign-in volumes. Use dedicated
-local directories, not home directories, system files or checkouts holding
-secrets. Nothing identifies secrets embedded in ordinary source text.
+Before enabling a workspace the launcher must say once:
+
+> Tools here can change every file in this folder and reach the internet and
+> other programs on this computer, just like programs you run yourself.
+
+Grant a dedicated local checkout, not a home directory or a parent of other
+projects. A terminal can read and change **everything in its grant**, including
+`.git`, hidden files and any sign-ins you placed there. The editor's file
+filters do not apply to commands. Keep credentials, private state, runtime
+sockets, hard links to outside files and nested mounts out of that folder.
 
 Use the same launcher and ticket exchange as the rest of AkashOS. Every live
 request needs the `X-Akash-Window` proof and a matching `Origin`, including
@@ -47,10 +54,13 @@ initial command. The service drains each PTY even with no listeners.
 `stream` emits `resized` (including the initial size), `output`, `gap` or
 `ended`, each with `seq`. Reconnect after the last processed sequence or
 replay from zero. Base64-decode each `bytes_b64` as bytes and feed the result
-to **one persistent** UTF-8/VT parser. Boundaries can split characters and
-escape sequences. Reset both on a gap. Treat output as untrusted: no HTML,
-automatic input, clipboard actions or link launches. Scrollback is not a
-screen snapshot; after a gap a full-screen program may need to redraw.
+to **one persistent** UTF-8/VT parser. Reset it on a gap. The service filters
+the byte stream before buffering it: it keeps screen drawing, colors, the
+alternate screen and cursor movement, not terminal queries, window operations
+or control strings (including titles, OSC 8 links and OSC 52 clipboard).
+Treat the result as untrusted: no HTML, automatic input, clipboard actions
+or link launches. Scrollback is not a screen snapshot; after a gap a
+full-screen program may need to redraw.
 
 The service supports 16 terminals and 32 stream readers. Each PTY keeps at
 most 1,024 events and 256 KiB of encoded output in memory. Closing a stream
@@ -60,8 +70,8 @@ and its private lease. The worker reaps that shell and its descendants.
 ## Project files
 
 The same POST guard applies to these routes. All take `project_id` and
-`path`, a slash-separated path below the granted root. The editor operates on
-the **actual project**, not the terminal's disposable workspace.
+`path`, a slash-separated path below the granted root. The terminal, editor
+and local repository all use the same files. There is no export or copy step.
 
 | Endpoint under `/api/live/` | Additional fields | Response |
 |---|---|---|
@@ -104,77 +114,111 @@ One scan at a time. Limits: 16,384 entries each for the tree, index and
 worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
 32 MiB decoded objects (2 MiB each), and 64 MiB of working files (8 MiB each).
 Over-limit metadata returns 413, malformed or unsupported data 422. Only
-the integration test uses a Git executable, to make disposable checkouts.
+the test fixtures and commands explicitly run in the terminal use Git itself.
 
 ## Linux worker
 
-One isolated worker **per terminal-enabled project**, up to eight sessions
-each. The regular scratch image has no shell, container-runtime access or
-worker executable. The kernel opens a private Unix socket, checks the peer,
-and identifies the granted directory by device and inode. A worker for a
-different directory refuses. The worker creates a controlling Linux PTY,
-starts a fixed interactive `/bin/sh`, and transfers only the PTY master with
-`SCM_RIGHTS`. Resize uses `TIOCSWINSZ`. This needs Linux `openat2`, devpts
-and `/proc/thread-self/children` in the supervisor, not in the shell.
+Build the optional Debian image only when a person enables a workspace.
+The normal scratch image still has no shell, Docker access or worker binary.
+Each terminal-enabled project gets **its own worker, network, home and socket volume**.
+Up to eight terminals in one project share its files, processes and home.
+Bash starts in `/work` without inherited environment, startup scripts or
+saved history. Git trusts `/work` in this image only. Git, curl, Vim, less,
+htop, Python 3 and the SSH client are installed. Put additional tools in
+`~/.local/bin` or `~/.cargo/bin`. Keep the home private to this project:
+tools and their own sign-ins survive container replacement. Never copy in
+the person's home, keys, agent socket or tokens.
 
-The worker sees a **read-only** mount of the project. The unprivileged shell
-does not. It sees the immutable BusyBox tools, `/dev/null`, `/dev/tty`, a
-temporary home and `/work` on private tmpfs. At worker startup, an optional
-`AKASH_WORKSPACE_FILES` JSON list selects exactly which reviewed, non-secret
-relative text files to copy into `/work`. Default `[]`. At most 1,024 files,
-256 KiB each, 16 MiB total. No `.git`, hidden secrets, links or binary files.
-Sessions on the same worker share this scratch copy; changes there **do not
-write back** and go away when the worker stops. Restart to refresh the copy.
-Do not enter credentials or mount keys, sign-in state, a runtime socket,
-the host home, or a writable checkout into the worker.
+Use a fresh, ordinary user-defined Docker bridge for each worker. It has
+normal outbound DNS and TCP (including SSH), no required proxy and **no
+published ports**. The launcher must keep `akashd` and other containers
+off that network; only the launcher can check membership and port mappings.
+Reaching the host, including the AkashOS page and health check, is expected.
+The window proof, not network isolation, protects the data APIs.
 
-Example for a Linux Docker host. Use a fresh disposable `PROJECT` readable
-by UIDs 65531 and 65532, and a separate empty absolute `BRIDGE` directory
-owned by `0:65532` with mode `2750`. Both containers must see the same file
-identities and UID mapping. Build from the repository root:
+The service connects to `pty.sock` on its **read-only** bridge mount. The
+peers check Linux credentials and require separate PID namespaces. The
+worker matches the project device and inode before starting Bash on a
+controlling PTY. Only the master crosses the socket (`SCM_RIGHTS`); the
+connection then serves as a lease. Resize uses `TIOCSWINSZ`.
+
+Use Linux with cgroup v2, devpts, `openat2` and `/proc/thread-self/children`.
+The worker must be PID 1, with a read-only root, one virtual network link,
+no capabilities and finite memory and process limits. Never use `--init`,
+`--privileged`, shared PID or host networking, a Docker socket, extra mounts,
+`--volumes-from` or `akashd`'s environment. The only shared storage is the
+granted project and its socket volume. No service data, keys or scratch
+volume goes to the worker. Where these protections aren't available, omit
+`bridge` for a files-only grant. Do not run the worker directly on a host.
+
+### Docker check
+
+From the repository root, use **fresh, disposable** names for this network
+and these volumes. Never use a person's project or home for the test.
+Start the worker first: Docker initializes the volumes from the image with
+the required ownership. The smoke image contains tests, not the product.
 
 ```sh
-docker build -f crates/akash-live/Dockerfile -t akash-pty .
+docker build -f crates/akash-live/Dockerfile --target worker -t akash-pty .
 docker build -f crates/akash-live/Dockerfile --target smoke -t akash-pty-smoke .
-docker run --rm --read-only --network none --cap-drop ALL \
-  --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT --cap-add KILL \
-  --security-opt no-new-privileges --pids-limit 64 --cpus 0.5 --memory 128m \
-  --mount "type=bind,src=$BRIDGE,dst=/bridge" \
-  --mount "type=bind,src=$PROJECT,dst=/project,readonly,bind-recursive=disabled" \
-  --device /dev/null:/jail/dev/null:rw --device /dev/tty:/jail/dev/tty:rw \
-  --tmpfs /jail/work:rw,noexec,nosuid,nodev,uid=65531,gid=65531,mode=0700,size=32m \
-  --tmpfs /jail/tmp:rw,noexec,nosuid,nodev,uid=65531,gid=65531,mode=0700,size=8m \
+docker network create --driver bridge live-check-net
+docker run -d --name live-check --read-only --network live-check-net --cap-drop ALL \
+  --security-opt no-new-privileges --pids-limit 256 --cpus 2 --memory 1g --memory-swap 1g \
+  --mount type=volume,src=live-check-bridge,dst=/bridge \
+  --mount type=volume,src=live-check-home,dst=/home/workspace \
+  --mount type=volume,src=live-check-project,dst=/work \
+  --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=128m \
   akash-pty
+docker exec live-check test -S /bridge/pty.sock
+docker network inspect -f '{{len .Containers}}' live-check-net
+docker port live-check
 ```
 
-In another terminal, once `pty.sock` exists, run the opt-in real-PTY HTTP
-test. It checks controlling TTYs, isolation, initial and changed sizes, shell
-state, output with nobody attached, reconnection and explicit termination.
-Look for **one passed test**, not just a process exit code.
+Wait for `test -S` to succeed. Expect one container and no port mappings.
+The test service runs on a different network. It opens the same project
+and gets the socket volume read-only.
 
 ```sh
-docker run --rm --read-only --network none --cap-drop ALL \
-  --mount "type=bind,src=$BRIDGE,dst=/bridge,readonly" \
-  --mount "type=bind,src=$PROJECT,dst=/project,readonly,bind-recursive=disabled" \
+docker run --rm --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --mount type=volume,src=live-check-bridge,dst=/bridge,readonly \
+  --mount type=volume,src=live-check-project,dst=/project \
   --tmpfs /state:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=128m \
   akash-pty-smoke
 ```
 
-For the product, keep its normal private volumes, mount the same project
-at its grant path (writable for editor saves) and the bridge read-only.
-Keep the service on its own network. Never give host networking to either
-container. The caps and resource limits above
-are deployment requirements, not properties supplied by a chroot.
+Require **one passed test**, not just exit code zero. It exchanges a ticket,
+starts Bash through the real router, checks isolation, `git status`, editor
+filters, bidirectional edits and filtered terminal output. It leaves Vim
+with an unsaved edit, htop and `python3 -m http.server` running, disconnects
+every reader, resizes, boots again and reattaches. It then saves from Vim,
+stops htop, suspends and resumes Python, reads the edit over workspace
+loopback and interrupts the server. It checks replay after 100,000 lines,
+close and child cleanup. Finally it runs `ssh -T git@github.com` with no
+identity or agent. An SSH `Permission denied (publickey)` is success; a
+network timeout is not. This requires outgoing DNS and TCP port 22.
 
-The VM needs no Docker daemon. Machine can start the same static worker
-inside a private mount, PID and empty network namespace per grant with the
-same mounts, UID/GID split, capability drops and cgroup ceilings. Reuse
-the guest's static BusyBox inside the read-only jail. Never run the worker
-in the browser/service namespaces. Until that isolation is provisioned,
-omit `bridge`. Budget one worker process per project, a supervisor and
-shell per session, plus programs; the limits above are ceilings, not
-measured idle use. Only BusyBox applets are included, not an agent CLI,
-toolchain, remote access or provider sign-in.
+Recreate the worker with the same home and project volumes and a new bridge:
+`cat /work/shared.txt` should say `done` and `cat /home/workspace/smoke`
+should say `kept`. Remove only these test containers, volumes and the
+test network afterwards.
+
+Repeat with one protection missing at a time: drop `--read-only`,
+`--security-opt`, `--pids-limit` or both memory limits, disconnect the network,
+add a capability, omit a required mount, mount `/work` read-only or add an
+unrelated empty mount at `/keys`. The worker must exit before accepting a
+lease. A writable bridge in the service must fail startup. Wiring a different
+project to the same bridge must fail `open`, never open the wrong project.
+
+For a real grant, replace **both** test project mounts with
+`--mount "type=bind,src=$PROJECT,dst=...,bind-recursive=disabled"` using
+the same absolute host path, at `/work` in the worker and the grant path
+in `akashd`. Both UIDs (65531 worker, 65532 service, shared group 65532)
+need access to read and write there. Check access before starting; never
+silently change ownership or permissions on a person's files. Use a new
+bridge (65531:65532, 0750) for each pair and retain only that project's
+home (65531:65532, 0700) across runs. Only `akashd` has its usual private
+volumes, separate network and loopback-published browser port.
 
 For a bare, non-shipping browser harness, build `akashd` with
 `AKASH_EMBED_SURFACE` set to the absolute `crates/akashd/lab/live` folder.

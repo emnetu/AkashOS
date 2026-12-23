@@ -99,6 +99,12 @@ async fn a_real_checkout_before_and_after_packing() {
     git(&["reset", "-q", "HEAD", "--", "extra"]);
     git(&["update-index", "--index-version=4"]);
     assert_eq!(status().await.unwrap(), snapshot);
+    let disguised = "file\u{202e}txt";
+    fs::write(work.join(disguised), "new").unwrap();
+    git(&["add", "--", disguised]);
+    fs::remove_file(work.join(disguised)).unwrap();
+    assert!(matches!(status().await, Err(Error::Repository)));
+    git(&["reset", "-q", "HEAD", "--", disguised]);
     git(&["pack-refs", "--all"]);
     git(&["repack", "-adq"]);
     git(&["prune-packed", "-q"]);

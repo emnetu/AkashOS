@@ -95,8 +95,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Vec<Entry>> {
         }
         let path = std::str::from_utf8(&name).map_err(|_| Error::Repository)?;
         let stage = (flags >> 12) & 3;
-        if path.contains(['\0', '\\'])
-            || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        if akash_kernel::check_project_path(path).is_err()
             || entries
                 .last()
                 .is_some_and(|prev| (prev.path.as_str(), prev.stage) >= (path, stage))

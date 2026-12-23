@@ -4,13 +4,16 @@
 use std::{
     io::{self, ErrorKind, IoSliceMut},
     mem::MaybeUninit,
-    os::{fd::OwnedFd, unix::fs::MetadataExt},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::fs::{FileTypeExt, MetadataExt},
+    },
     path::{Path, PathBuf},
 };
 
 use rustix::{
-    fs::{OFlags, fcntl_getfl, fcntl_setfl},
-    net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg},
+    fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open},
+    net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg},
     termios::{Winsize, tcsetwinsize},
 };
 use tokio::{
@@ -19,6 +22,9 @@ use tokio::{
 };
 
 use crate::{KernelError, Terminal};
+
+pub const SERVICE_UID: u32 = 65532;
+pub const WORKER_UID: u32 = 65531;
 
 #[cfg(any(test, feature = "pty-worker"))]
 pub fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
@@ -40,12 +46,18 @@ pub fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
 }
 
 pub(super) fn check_bridge(path: &Path) -> crate::Result<PathBuf> {
+    use nix::sys::statvfs::{FsFlags, statvfs};
+
     let meta = path.symlink_metadata()?;
     if !path.is_absolute()
         || !meta.is_dir()
-        || meta.uid() != 0
-        || meta.gid() != 65532
+        || meta.uid() != WORKER_UID
+        || meta.gid() != SERVICE_UID
         || meta.mode() & 0o777 != 0o750
+        || !statvfs(path)
+            .map_err(io::Error::from)?
+            .flags()
+            .contains(FsFlags::ST_RDONLY)
     {
         return Err(KernelError::UnsafeProject);
     }
@@ -57,6 +69,20 @@ struct Pty {
     _lease: UnixStream,
 }
 
+async fn endpoint(dir: &Path) -> io::Result<UnixStream> {
+    // The other side can replace the socket entry. Pin that exact inode;
+    // never resolve a worker-supplied link in the service's namespace.
+    let entry = std::fs::File::from(open(
+        dir.join("pty.sock"),
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    if !entry.metadata()?.file_type().is_socket() {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    UnixStream::connect(format!("/proc/self/fd/{}", entry.as_raw_fd())).await
+}
+
 pub(super) async fn connect(
     dir: &Path,
     device: u64,
@@ -64,8 +90,10 @@ pub(super) async fn connect(
     cols: u16,
     rows: u16,
 ) -> io::Result<Box<dyn Terminal>> {
-    let mut socket = UnixStream::connect(dir.join("pty.sock")).await?;
-    if socket.peer_cred()?.uid() != 0 {
+    let mut socket = endpoint(dir).await?;
+    let peer = socket.peer_cred()?;
+    // A peer in a sibling PID namespace has no PID in ours.
+    if peer.uid() != WORKER_UID || peer.gid() != SERVICE_UID || peer.pid() != Some(0) {
         return Err(ErrorKind::PermissionDenied.into());
     }
     // A bridge wired to another grant must not start a shell in that project.
@@ -80,7 +108,7 @@ async fn attach(socket: UnixStream) -> io::Result<Box<dyn Terminal>> {
     let fd = socket
         .async_io(Interest::READABLE, || receive(&socket))
         .await?;
-    // Refuse anything but a PTY master, even from the trusted worker.
+    // Refuse anything but a PTY master, even from the expected worker.
     rustix::pty::ptsname(&fd, Vec::new())?;
     fcntl_setfl(&fd, fcntl_getfl(&fd)? | OFlags::NONBLOCK)?;
     Ok(Box::new(Pty {
@@ -101,6 +129,9 @@ fn receive(socket: &UnixStream) -> io::Result<OwnedFd> {
         RecvFlags::CMSG_CLOEXEC,
     )?;
     if message.bytes == 1
+        && !message
+            .flags
+            .intersects(ReturnFlags::TRUNC | ReturnFlags::CTRUNC)
         && byte == [1]
         && let Some(RecvAncillaryMessage::ScmRights(mut fds)) = control.drain().next()
         && let Some(master) = fds.next()
@@ -163,6 +194,21 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+
+    #[tokio::test]
+    async fn the_bridge_accepts_a_socket_not_a_link_to_one() {
+        let bridge = tempfile::tempdir().unwrap();
+        let socket = bridge.path().join("pty.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        endpoint(bridge.path()).await.unwrap();
+        let other = bridge.path().join("other");
+        std::fs::rename(&socket, &other).unwrap();
+        std::os::unix::fs::symlink(other, socket).unwrap();
+        assert_eq!(
+            endpoint(bridge.path()).await.unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+    }
 
     #[tokio::test]
     async fn transfer_a_real_pty_resize_and_round_trip_raw_bytes() {

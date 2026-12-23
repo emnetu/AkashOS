@@ -169,12 +169,12 @@ fn history(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<Rec
             budget = budget.checked_sub(1).ok_or(Error::Limit)?;
             let entry = entry.map_err(|_| Error::Repository)?;
             let name = entry.filename.to_str().map_err(|_| Error::Repository)?;
-            if name.contains(['/', '\\']) || matches!(name, "" | "." | "..") {
-                return Err(Error::Repository);
-            }
             let path = format!("{prefix}{name}");
             if path.len() > 1024 {
                 return Err(Error::Limit);
+            }
+            if name.contains('/') || akash_kernel::check_project_path(&path).is_err() {
+                return Err(Error::Repository);
             }
             if entry.mode.is_tree() {
                 pending.push((format!("{path}/"), entry.oid.to_owned()));
@@ -259,6 +259,10 @@ fn untracked(
     }
     for file in files {
         let path = path(&file.name);
+        if akash_kernel::check_project_path(&path).is_err() {
+            budget.partial = true;
+            continue;
+        }
         if tracked.contains(&path)
             || ignore
                 .pattern_matching_relative_path(

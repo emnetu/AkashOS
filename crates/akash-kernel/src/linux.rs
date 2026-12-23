@@ -231,7 +231,7 @@ impl Kernel for LinuxKernel {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn verify_scratch(root: &Path) -> Result<PathBuf> {
+fn verify_scratch(root: &Path) -> Result<PathBuf> {
     use nix::sys::statfs::{TMPFS_MAGIC, statfs};
     use std::os::unix::fs::MetadataExt;
 

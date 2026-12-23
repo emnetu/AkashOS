@@ -1,38 +1,44 @@
 # Optional, separate image. Build with the repository root as context.
-FROM rust:1.100.1-slim-trixie AS build
+FROM rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS build
 ENV RUSTUP_TOOLCHAIN=1.100.1 CARGO_BUILD_JOBS=3 CC_aarch64_unknown_linux_musl=musl-gcc
 RUN apt-get update -q \
- && apt-get install -yq --no-install-recommends musl-tools busybox-static \
+ && apt-get install -yq --no-install-recommends musl-tools \
  && rustup target add "$(uname -m)-unknown-linux-musl"
 WORKDIR /src
 COPY . .
 RUN set -eu; target="$(uname -m)-unknown-linux-musl"; \
     cargo build --locked --release --target "$target" -p akash-kernel --features pty-worker --bin akash-pty; \
-    install -D "target/$target/release/akash-pty" /image/akash-pty; \
-    install -d -m 2750 -o 0 -g 65532 /image/bridge; \
-    mkdir -p /image/project /image/jail/bin /image/jail/tmp /image/jail/work /image/jail/dev; \
-    touch /image/jail/dev/null /image/jail/dev/tty; \
-    install -m 755 /usr/bin/busybox /image/jail/bin/busybox; \
-    for name in sh cat clear cp cut date echo env grep head id ls mkdir mv printf pwd rm sed sleep sort stty tail touch uname vi wc; do \
-      ln -s busybox "/image/jail/bin/$name"; \
-    done
+    install -D "target/$target/release/akash-pty" /out/akash-pty
 
 # Exercise the real HTTP router, bridge and PTY. No test code in either product.
 FROM build AS tests
 ENV CARGO_PROFILE_TEST_DEBUG=0
 RUN set -eu; target="$(uname -m)-unknown-linux-musl"; \
+    cargo test --locked --target "$target" -p akash-kernel --features pty-worker \
+        --lib --bin akash-pty -- pty::tests sandbox::tests; \
     cargo test --locked --target "$target" -p akashd --test service --no-run; \
     find "target/$target/debug" -type f -name 'service-*' -executable -exec install '{}' /service-test ';'; \
     test -x /service-test
 
 FROM scratch AS smoke
 COPY --from=tests /service-test /service-test
-ENV AKASH_ADDR=127.0.0.1:7777 AKASH_DATA=/state/data AKASH_KEYS=/state/keys
+ENV AKASH_ADDR=0.0.0.0:7777 AKASH_VESSEL=docker AKASH_DATA=/state/data AKASH_KEYS=/state/keys
 ENV AKASH_PROJECTS="[{\"path\":\"/project\",\"bridge\":\"/bridge\"}]"
 USER 65532:65532
 ENTRYPOINT ["/service-test", "--ignored", "--exact", "live::isolated::real_pty_through_the_service"]
 
-FROM scratch AS worker
-COPY --from=build /image/ /
-USER 0:65532
+FROM debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea AS worker
+RUN apt-get update -q \
+ && apt-get install -yq --no-install-recommends \
+      bash ca-certificates curl git htop less openssh-client procps python3 vim \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory /work \
+ && groupadd --gid 65532 workspace \
+ && useradd --uid 65531 --gid 65532 --no-create-home --no-log-init --shell /bin/bash workspace \
+ && install -d -o 65531 -g 65532 -m 0700 /home/workspace \
+ && install -d -o 65531 -g 65532 -m 0770 /work \
+ && install -d -o 65531 -g 65532 -m 0750 /bridge
+COPY --from=build /out/akash-pty /akash-pty
+WORKDIR /work
+USER 65531:65532
 ENTRYPOINT ["/akash-pty"]

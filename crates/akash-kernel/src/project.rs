@@ -82,21 +82,29 @@ impl ProjectDir {
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
+            .filter(|s| plain(s))
             .ok_or(KernelError::UnsafeProject)?
             .to_owned();
         #[cfg(target_os = "linux")]
         let bridge = bridge
             .map(|dir| crate::pty::check_bridge(&dir))
             .transpose()?;
+        #[cfg(target_os = "linux")]
+        if bridge.is_some() {
+            use nix::unistd::{AccessFlags, access};
+            access(
+                &path,
+                AccessFlags::R_OK | AccessFlags::W_OK | AccessFlags::X_OK,
+            )
+            .map_err(|_| KernelError::UnsafeProject)?;
+        }
         #[cfg(not(target_os = "linux"))]
         if bridge.is_some() {
             return Err(KernelError::UnsafeProject);
         }
         let root = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
-        if let Some(dir) = &bridge
-            && overlaps(&path, dir)
-        {
-            return Err(KernelError::UnsafeProject);
+        if let Some(dir) = &bridge {
+            separate(&path, dir)?;
         }
         Ok(Self {
             path,
@@ -111,7 +119,7 @@ impl ProjectDir {
         if path.is_empty() {
             return self.root.try_clone();
         }
-        validate(path)?;
+        check_project_path(path)?;
         if !path.split('/').all(visible) {
             return Err(DENIED.into());
         }
@@ -119,7 +127,7 @@ impl ProjectDir {
     }
 
     fn parent<'a>(&self, path: &'a str) -> io::Result<(Dir, &'a str)> {
-        validate(path)?;
+        check_project_path(path)?;
         let (parent, name) = split(path);
         if !visible(name) {
             return Err(DENIED.into());
@@ -128,47 +136,17 @@ impl ProjectDir {
     }
 }
 
-fn overlaps(first: &Path, second: &Path) -> bool {
-    first.starts_with(second) || second.starts_with(first)
-}
-
-/// A terminal gets a disposable copy, not a bind mount of a checkout which
-/// might contain credentials, hooks, sockets or aliases to other files.
-#[cfg(all(target_os = "linux", feature = "pty-worker"))]
-pub fn seed_workspace(files: &[String]) -> Result<()> {
-    use nix::sys::statvfs::{FsFlags, statvfs};
-
-    let path = Path::new("/project");
-    let source = ProjectDir::open(path, None)?;
-    let flags = statvfs(path).map_err(io::Error::from)?.flags();
-    let work = crate::linux::verify_scratch(Path::new("/jail/work"))?;
-    crate::linux::verify_scratch(Path::new("/jail/tmp"))?;
-    let target = Dir::open_ambient_dir(work, cap_std::ambient_authority())?;
-    if !flags.contains(FsFlags::ST_RDONLY) || target.entries()?.next().is_some() {
+fn separate(first: &Path, second: &Path) -> Result<()> {
+    if first.starts_with(second) || second.starts_with(first) {
         return Err(KernelError::UnsafeProject);
     }
-    copy_selection(&source, &target, files)
-}
-
-#[cfg(any(test, all(target_os = "linux", feature = "pty-worker")))]
-fn copy_selection(source: &dyn Project, target: &Dir, files: &[String]) -> Result<()> {
-    let mut remaining = 16 * 1024 * 1024;
-    if files.len() > 1024 {
-        return Err(KernelError::UnsafeProject);
-    }
-    for path in files {
-        let data = source.read(path, remaining.min(256 * 1024))?;
-        if data.contains(&0) || std::str::from_utf8(&data).is_err() {
+    // Two bind mounts of the same volume have different canonical paths.
+    #[cfg(target_os = "linux")]
+    {
+        let (a, b) = (first.metadata()?, second.metadata()?);
+        if (a.dev(), a.ino()) == (b.dev(), b.ino()) {
             return Err(KernelError::UnsafeProject);
         }
-        remaining -= data.len();
-        let (parent, _) = split(path);
-        if !parent.is_empty() {
-            target.create_dir_all(parent)?;
-        }
-        let mut options = cap_std::fs::OpenOptions::new();
-        options.create_new(true).write(true);
-        target.open_with(path, &options)?.write_all(&data)?;
     }
     Ok(())
 }
@@ -191,13 +169,9 @@ impl Project for ProjectDir {
 
     fn require_separate(&self, private: &Path) -> Result<()> {
         let private = private.canonicalize()?;
-        if overlaps(&self.path, &private)
-            || self
-                .bridge
-                .as_ref()
-                .is_some_and(|dir| overlaps(dir, &private))
-        {
-            return Err(KernelError::UnsafeProject);
+        separate(&self.path, &private)?;
+        if let Some(bridge) = &self.bridge {
+            separate(bridge, &private)?;
         }
         Ok(())
     }
@@ -257,7 +231,7 @@ impl Project for ProjectDir {
     }
 
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
-        validate(path)?;
+        check_project_path(path)?;
         let (parent, name) = split(path);
         let allowed = matches!(
             path,
@@ -302,7 +276,9 @@ fn pack_name(name: &str) -> bool {
         .is_some_and(|(hash, ext)| hex(hash, 40) && matches!(ext, "idx" | "pack"))
 }
 
-fn validate(path: &str) -> io::Result<()> {
+/// Check a relative name, including names found only in Git metadata. This
+/// is not permission to read it: the editor also filters private files.
+pub fn check_project_path(path: &str) -> io::Result<()> {
     if path.len() > 1024 || path.split('/').count() > 32 || !path.split('/').all(plain) {
         return Err(DENIED.into());
     }
@@ -320,7 +296,10 @@ fn plain(name: &str) -> bool {
         && name.len() <= 255
         && !name.ends_with(['.', ' '])
         && !name.contains(['\\', ':', '~'])
-        && !name.chars().any(char::is_control)
+        && !name.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{200b}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+        })
         && !matches!(
             stem.as_str(),
             "con" | "nul" | "aux" | "prn" | "conin$" | "conout$"
@@ -456,30 +435,4 @@ fn descend(dir: &Dir, path: &str) -> io::Result<Dir> {
         }
     }
     Ok(current)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn workspace_starts_with_only_the_selected_plain_files() {
-        let src = tempfile::tempdir().unwrap();
-        let dest = tempfile::tempdir().unwrap();
-        let project = ProjectDir::open(src.path(), None).unwrap();
-        let work = Dir::open_ambient_dir(dest.path(), cap_std::ambient_authority()).unwrap();
-        project.root.create_dir("src").unwrap();
-        project.root.write("src/main.rs", "first").unwrap();
-        project.root.write("src/other.rs", "second").unwrap();
-        project.root.write(".env", "").unwrap();
-        project.root.write("binary", [0xff]).unwrap();
-        copy_selection(&project, &work, &["src/main.rs".into()]).unwrap();
-        assert_eq!(work.read("src/main.rs").unwrap(), b"first");
-        assert!(!work.exists("src/other.rs"));
-        for refused in [".env", "../file", "binary", "src/main.rs"] {
-            assert!(copy_selection(&project, &work, &[refused.into()]).is_err());
-        }
-        work.write("src/main.rs", "scratch").unwrap();
-        assert_eq!(project.root.read("src/main.rs").unwrap(), b"first");
-    }
 }

@@ -55,6 +55,7 @@ fn only_project_files_can_be_read_or_replaced() {
     fs::write(root.join("other"), "outside").unwrap();
     fs::hard_link(root.join("other"), dir.join("alias")).unwrap();
     fs::write(dir.join("src/run.rs"), "hello").unwrap();
+    fs::write(dir.join("src/wrong\u{202e}txt"), "outside").unwrap();
     for bad in [
         "../other",
         "src/../../other",
@@ -65,6 +66,7 @@ fn only_project_files_can_be_read_or_replaced() {
         "src//run.rs",
         "src/run.rs:stream",
         "src/run.rs.",
+        "src/wrong\u{202e}txt",
         "alias",
         ".git/config",
         ".git/HEAD",
@@ -82,7 +84,9 @@ fn only_project_files_can_be_read_or_replaced() {
         grant.git_file("HEAD", 100).unwrap(),
         b"ref: refs/heads/main"
     );
-    assert_eq!(grant.list("src").unwrap()[0].name, "run.rs");
+    let listed = grant.list("src").unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "run.rs");
     assert_eq!(grant.read("src/run.rs", 5).unwrap(), b"hello");
     assert_eq!(
         grant.read("src/run.rs", 4).unwrap_err().kind(),
@@ -97,7 +101,7 @@ fn only_project_files_can_be_read_or_replaced() {
         ErrorKind::AlreadyExists
     );
     assert_eq!(fs::read(dir.join("src/run.rs")).unwrap(), b"new");
-    assert_eq!(fs::read_dir(dir.join("src")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(dir.join("src")).unwrap().count(), 2);
 }
 
 #[test]
