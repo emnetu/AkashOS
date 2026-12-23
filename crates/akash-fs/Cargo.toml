@@ -23,6 +23,7 @@ image-webp.workspace = true
 
 [dev-dependencies]
 akash-cards.workspace = true
+tracing-subscriber.workspace = true
 
 [[bench]]
 name = "find"

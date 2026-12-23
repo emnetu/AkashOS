@@ -214,6 +214,7 @@ fn a_pasted_key_is_answered_as_fast_as_anything_else() {
         assert!(took < Duration::from_secs(1), "{took:?}");
     }
 }
+
 #[test]
 fn links_reach_what_the_words_do_not() {
     let hits = ask(&world(), "photos for Saoirse", &[ItemKind::Media]);
@@ -248,6 +249,24 @@ fn reasons_are_short_plain_text() {
         seen += usize::from(hit.item.id.as_str() == "note-hostile");
     }
     assert!(seen > 0);
+}
+
+#[test]
+fn reasons_carry_no_address() {
+    let fs = empty();
+    for (tag, shown) in [
+        ("lamp.shop", "lamp shop"),
+        ("lamp．zip", "lamp zip"),
+        ("lamp\u{2060}.\u{e0041}xyz now.", "lamp xyz now."),
+        ("lamp https://moth.example", "lamp"),
+        ("lamp No.5, 2.50 at 3 a.m.", "lamp No.5, 2.50 at 3 a.m."),
+    ] {
+        let mut tagged = note("tagged", "Untitled", "");
+        tagged.tags.push(tag.into());
+        fs.put(tagged).unwrap();
+        let hits = ask(&fs, "lamp", &[]);
+        assert_eq!(hits[0].why, Some(format!("Tagged “{shown}”")));
+    }
 }
 
 #[test]

@@ -33,7 +33,7 @@ impl LinuxKernel {
         address: impl Into<String>,
     ) -> Result<Self> {
         let (data, keys) = (data.into(), keys.into());
-        fs::create_dir_all(&data)?;
+        create_private_dir(&data)?;
         create_private_dir(&keys)?;
         Ok(Self {
             data,
@@ -145,9 +145,8 @@ impl Kernel for LinuxKernel {
 
     fn volume(&self, name: &str) -> Result<Box<dyn Volume>> {
         check_volume_name(name)?;
-        let file = OpenOptions::new()
+        let file = private_file()
             .read(true)
-            .write(true)
             .create(true)
             .truncate(false)
             .open(self.data.join(format!("{name}.akv")))?;
@@ -344,16 +343,21 @@ fn place_new(draft: &Path, path: &Path) -> io::Result<()> {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = private_file().create_new(true).open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// For writing. A file it creates is closed to other users.
+fn private_file() -> OpenOptions {
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    options
 }
 
 fn create_private_dir(path: &Path) -> io::Result<()> {
