@@ -184,7 +184,9 @@ scalar positions. `length` is the full match; `highlight` is a zero-based,
 half-open scalar range inside the clipped `snippet`. Only names, never
 contents, are searched for private files. No descent into private folders
 or Git metadata. Default ignores include nested `.gitignore` and the local
-repository's `info/exclude`.
+repository's `info/exclude`. If a rule file exceeds 64 KiB or a `.gitignore`
+exceeds the remaining rules budget, search, status and comparisons continue
+without that file's rules and report `partial`. Other rules still apply.
 
 Responses have `{matches, partial, cursor}`. Append pages with
 `POST /api/live/search/more {project_id, cursor}` until the cursor is null,
