@@ -105,6 +105,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-diff"
+version = "0.1.0"
+dependencies = [
+ "akash-proto",
+ "imara-diff",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "akash-figures"
 version = "0.1.0"
 dependencies = [
@@ -143,7 +152,9 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "cap-tempfile",
+ "flate2",
  "getrandom 0.3.4",
+ "gix-hash",
  "junction",
  "nix",
  "redb",
@@ -161,6 +172,8 @@ dependencies = [
 name = "akash-live"
 version = "0.1.0"
 dependencies = [
+ "akash-checkpoints",
+ "akash-diff",
  "akash-kernel",
  "akash-proto",
  "async-trait",
@@ -173,7 +186,6 @@ dependencies = [
  "gix-pack",
  "gix-utils",
  "gix-zlib",
- "imara-diff",
  "junction",
  "regex",
  "reqwest",
@@ -183,7 +195,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "unicode-segmentation",
  "vt100",
 ]
 
@@ -198,6 +209,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-run"
+version = "0.1.0"
+dependencies = [
+ "akash-kernel",
+ "akash-proto",
+ "async-trait",
+ "base64 0.22.1",
+ "bstr",
+ "gix-glob",
+ "gix-ignore",
+ "junction",
+ "redb",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "akash-space"
 version = "0.1.0"
 
@@ -208,6 +242,7 @@ dependencies = [
  "akash-cards",
  "akash-figures",
  "akash-proto",
+ "akash-space",
  "console_error_panic_hook",
  "futures-util",
  "gloo-net 0.8.0",

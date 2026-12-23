@@ -1,0 +1,11 @@
+[package]
+name = "akash-diff"
+description = "Bounded line and word comparisons for the service and the window."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+akash-proto.workspace = true
+imara-diff = { version = "0.2", default-features = false }
+unicode-segmentation = "1"

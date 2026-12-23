@@ -102,13 +102,17 @@ impl ProjectReader<'_> {
     }
 }
 
-/// The master side of a terminal. Dropping it ends the workspace lease.
+/// The worker stops writing at this deadline, then reports the accepted prefix.
+pub const TERMINAL_INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Dropping the terminal ends the workspace lease.
 #[async_trait::async_trait]
 pub trait Terminal: Send + Sync + 'static {
     async fn read(&self, buffer: &mut [u8]) -> io::Result<usize>;
-    /// One write, returning the number of input bytes accepted by the PTY.
+    /// One input request. A short count is final, including zero on a stall.
+    /// An error means the accepted count is unknown. Never replay the input.
     async fn write(&self, bytes: &[u8]) -> io::Result<usize>;
-    fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
+    async fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
 }
 
 #[async_trait::async_trait]
@@ -117,6 +121,8 @@ pub trait Project: Send + Sync + 'static {
     /// The same for this folder after every restart, and never its path. What AkashOS keeps
     /// about a project is kept under this.
     fn identity(&self) -> &str;
+    /// The name of the folder it lies in, to tell two projects with the same name apart.
+    fn inside(&self) -> Option<&str>;
     /// No host shell fallback. A project without an isolated worker is code-only.
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>>;
     /// Keep writable project files separate from trusted application files.
@@ -161,46 +167,119 @@ pub trait Project: Send + Sync + 'static {
     /// Read-only repository metadata. No discovery, config, hooks or alternates.
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
     fn git_packs(&self) -> io::Result<Vec<String>>;
+    fn git_heads(&self) -> io::Result<Vec<String>>;
 }
 
 pub(crate) struct ProjectDir {
     path: PathBuf,
     name: String,
     identity: String,
-    bridge: Option<PathBuf>,
+    inside: Option<String>,
+    #[cfg(target_os = "linux")]
+    bridge: Option<crate::pty::Bridge>,
     root: Dir,
+    git: Option<GrantedGit>,
     writing: Mutex<()>,
+}
+
+struct GrantedGit {
+    path: PathBuf,
+    common: Dir,
+    worktree: Option<Dir>,
+}
+
+impl GrantedGit {
+    fn open(root: &Dir, path: &Path) -> Result<Self> {
+        let path = local_root(path)?;
+        let common = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
+        // The launcher's mount is the authority, not this host path. At most
+        // select one validated worktrees/<name> inside the granted directory.
+        let pointer = git_pointer(root)?;
+        let mut parts = pointer.rsplit(['/', '\\']);
+        let worktree = match (parts.next(), parts.next()) {
+            (Some(name), Some("worktrees")) => {
+                if !project_name(name) {
+                    return Err(KernelError::UnsafeProject);
+                }
+                let dir = descend(&common, format!("worktrees/{name}"))?;
+                let back = contents(ordinary(&dir, "commondir")?, 32)?;
+                if !matches!(back.trim_ascii(), b"../.." | b"..\\..") {
+                    return Err(KernelError::UnsafeProject);
+                }
+                Some(dir)
+            }
+            _ => None,
+        };
+        Ok(Self {
+            path,
+            common,
+            worktree,
+        })
+    }
+}
+
+fn git_pointer(root: &Dir) -> io::Result<String> {
+    let data = contents(ordinary(root, ".git")?, 4096)?;
+    let pointer = std::str::from_utf8(&data)
+        .ok()
+        .and_then(|text| text.trim_end_matches(['\r', '\n']).strip_prefix("gitdir: "))
+        .filter(|p| !p.is_empty() && !p.contains(['\r', '\n', '\0']))
+        .ok_or(DENIED)?;
+    Ok(pointer.to_owned())
 }
 
 const MAX_ENTRIES: usize = 32_768;
 pub(crate) const DENIED: ErrorKind = ErrorKind::PermissionDenied;
 
+fn local_root(path: &Path) -> Result<PathBuf> {
+    if !path.is_absolute() {
+        return Err(KernelError::UnsafeProject);
+    }
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_dir() {
+        return Err(KernelError::UnsafeProject);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(KernelError::UnsafeProject);
+        }
+    }
+    let path = path.canonicalize()?;
+    if path.parent().is_none() {
+        return Err(KernelError::UnsafeProject);
+    }
+    #[cfg(unix)]
+    if ["/keys", "/dev", "/proc", "/sys"]
+        .iter()
+        .any(|name| path.starts_with(name))
+    {
+        return Err(KernelError::UnsafeProject);
+    }
+    #[cfg(windows)]
+    if !matches!(
+        path.components().next(),
+        Some(std::path::Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_))
+    ) {
+        return Err(KernelError::UnsafeProject);
+    }
+    Ok(path)
+}
+
 impl ProjectDir {
-    /// `id` is the launcher's word for where the folder really is. In a container every
-    /// project has a path like `/projects/name`, which two different folders can share.
-    pub(crate) fn open(path: &Path, bridge: Option<PathBuf>, id: Option<String>) -> Result<Self> {
-        if !path.is_absolute() || !path.symlink_metadata()?.is_dir() {
-            return Err(KernelError::UnsafeProject);
-        }
-        let path = path.canonicalize()?;
-        if path.parent().is_none() {
-            return Err(KernelError::UnsafeProject);
-        }
-        #[cfg(unix)]
-        if ["/keys", "/dev", "/proc", "/sys"]
-            .iter()
-            .any(|name| path.starts_with(name))
-        {
-            return Err(KernelError::UnsafeProject);
-        }
-        #[cfg(windows)]
-        if !matches!(
-            path.components().next(),
-            Some(std::path::Component::Prefix(prefix))
-                if matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_))
-        ) {
-            return Err(KernelError::UnsafeProject);
-        }
+    /// `real` is the launcher's word for which folder it really is, and what that one lies in.
+    /// In a container every project has a path like `/projects/name`, which two different
+    /// folders can share.
+    pub(crate) fn open(
+        path: &Path,
+        bridge: Option<PathBuf>,
+        real: Option<(String, Option<String>)>,
+        git_dir: Option<PathBuf>,
+    ) -> Result<Self> {
+        let path = local_root(path)?;
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -209,7 +288,7 @@ impl ProjectDir {
             .to_owned();
         #[cfg(target_os = "linux")]
         let bridge = bridge
-            .map(|dir| crate::pty::check_bridge(&dir))
+            .map(|dir| crate::pty::check_bridge(&dir, &path))
             .transpose()?;
         #[cfg(target_os = "linux")]
         if bridge.is_some() {
@@ -224,23 +303,63 @@ impl ProjectDir {
         if bridge.is_some() {
             return Err(KernelError::UnsafeProject);
         }
-        let identity = match id {
-            Some(id) if hex(&id, 64) => id.to_ascii_lowercase(),
+        let (identity, inside) = match real {
+            Some((id, inside)) if hex(&id, 64) => (id.to_ascii_lowercase(), inside),
             Some(_) => return Err(KernelError::UnsafeProject),
-            None => identity(&path),
+            None => {
+                let inside = path.parent().and_then(Path::file_name);
+                let inside = inside.and_then(|s| s.to_str()).map(str::to_owned);
+                (identity(&path), inside)
+            }
         };
+        // Only for people to read, so an odd name is left out and nothing is refused.
+        let inside = inside.filter(|s| plain(s) && !s.contains('/'));
         let root = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
-        if let Some(dir) = &bridge {
-            separate(&path, dir)?;
+        let git = git_dir
+            .as_deref()
+            .map(|p| GrantedGit::open(&root, p))
+            .transpose()?;
+        if let Some(git) = &git {
+            separate(&path, &git.path)?;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(bridge) = &bridge {
+            separate(&path, &bridge.path)?;
+            if let Some(git) = &git {
+                separate(&git.path, &bridge.path)?;
+            }
         }
         Ok(Self {
             path,
             name,
             identity,
+            inside,
+            #[cfg(target_os = "linux")]
             bridge,
             root,
+            git,
             writing: Mutex::new(()),
         })
+    }
+
+    fn git_directory(&self, per_worktree: bool) -> io::Result<Dir> {
+        if let Some(git) = &self.git {
+            if per_worktree && let Some(worktree) = &git.worktree {
+                return worktree.try_clone();
+            }
+            return git.common.try_clone();
+        }
+        match descend(&self.root, ".git") {
+            Err(_)
+                if self
+                    .root
+                    .symlink_metadata(".git")
+                    .is_ok_and(|m| m.is_file()) =>
+            {
+                Err(ErrorKind::Unsupported.into())
+            }
+            result => result,
+        }
     }
 
     pub(crate) fn root(&self) -> io::Result<Dir> {
@@ -301,11 +420,15 @@ impl Project for ProjectDir {
         &self.identity
     }
 
+    fn inside(&self) -> Option<&str> {
+        self.inside.as_deref()
+    }
+
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>> {
         #[cfg(target_os = "linux")]
-        if let Some(dir) = &self.bridge {
+        if let Some(bridge) = &self.bridge {
             let root = self.root.dir_metadata()?;
-            return crate::pty::connect(dir, root.dev(), root.ino(), cols, rows).await;
+            return crate::pty::connect(bridge, root.dev(), root.ino(), cols, rows).await;
         }
         let _ = (cols, rows);
         Err(ErrorKind::Unsupported.into())
@@ -314,8 +437,12 @@ impl Project for ProjectDir {
     fn require_separate(&self, private: &Path) -> Result<()> {
         let private = private.canonicalize()?;
         separate(&self.path, &private)?;
+        if let Some(git) = &self.git {
+            separate(&git.path, &private)?;
+        }
+        #[cfg(target_os = "linux")]
         if let Some(bridge) = &self.bridge {
-            separate(bridge, &private)?;
+            separate(&bridge.path, &private)?;
         }
         Ok(())
     }
@@ -358,25 +485,62 @@ impl Project for ProjectDir {
         if !allowed {
             return Err(DENIED.into());
         }
-        let git = descend(&self.root, ".git")?;
+        let git = self.git_directory(matches!(path, "HEAD" | "index"))?;
         let dir = if parent.is_empty() {
             git
         } else {
             descend(&git, parent)?
         };
+        if parent.starts_with("objects/") {
+            let (file, meta) = plain_file(&dir, name.as_ref())?;
+            let raw = contents(file, limit.min(32 << 20))?;
+            if meta.nlink() != 1 {
+                verify_shared_object(parent, name, &raw)?;
+            }
+            return Ok(raw);
+        }
         contents(ordinary(&dir, name)?, limit)
     }
 
     fn git_packs(&self) -> io::Result<Vec<String>> {
-        Ok(
-            entries(&descend(&self.root, ".git/objects/pack")?, "", false)?
-                .into_iter()
-                .filter(|e| {
-                    !e.blocked && !e.directory && pack_name(&e.name) && e.name.ends_with(".idx")
-                })
-                .map(|e| e.name)
-                .collect(),
-        )
+        Ok(entries(
+            &descend(&self.git_directory(false)?, "objects/pack")?,
+            "",
+            false,
+        )?
+        .into_iter()
+        .filter(|e| !e.blocked && !e.directory && pack_name(&e.name) && e.name.ends_with(".idx"))
+        .map(|e| e.name)
+        .collect())
+    }
+
+    fn git_heads(&self) -> io::Result<Vec<String>> {
+        let git = self.git_directory(false)?;
+        let mut names = Vec::new();
+        let mut pending = vec!["refs/heads".to_owned()];
+        let mut remaining = 4096usize;
+        while let Some(path) = pending.pop() {
+            let dir = match descend(&git, &path) {
+                Err(e) if path == "refs/heads" && e.kind() == ErrorKind::NotFound => break,
+                dir => dir?,
+            };
+            for entry in entries(&dir, &path, false)? {
+                remaining = remaining.checked_sub(1).ok_or(ErrorKind::FileTooLarge)?;
+                if entry.name.ends_with(".lock") {
+                    continue;
+                }
+                if entry.blocked {
+                    return Err(DENIED.into());
+                }
+                let name = format!("{path}/{}", entry.name);
+                if entry.directory {
+                    pending.push(name);
+                } else {
+                    names.push(name);
+                }
+            }
+        }
+        Ok(names)
     }
 }
 
@@ -576,6 +740,63 @@ fn pack_name(name: &str) -> bool {
     name.strip_prefix("pack-")
         .and_then(|s| s.rsplit_once('.'))
         .is_some_and(|(hash, ext)| hex(hash, 40) && matches!(ext, "idx" | "pack"))
+}
+
+// A local clone can share immutable Git objects, not ordinary files, refs
+// or an index. Do not release even their raw bytes on the name alone.
+fn verify_shared_object(parent: &str, name: &str, raw: &[u8]) -> io::Result<()> {
+    let digest = |bytes: &[u8]| {
+        let mut hash = gix_hash::hasher(gix_hash::Kind::Sha1);
+        hash.update(bytes);
+        hash.try_finalize().map_err(|_| DENIED)
+    };
+    if parent == "objects/pack" {
+        let (body, checksum) = raw.split_last_chunk::<20>().ok_or(DENIED)?;
+        let (id, ext) = name
+            .strip_prefix("pack-")
+            .and_then(|s| s.split_once('.'))
+            .ok_or(DENIED)?;
+        let pack = match ext {
+            "pack"
+                if body.len() >= 12
+                    && matches!(&body[..8], b"PACK\0\0\0\x02" | b"PACK\0\0\0\x03") =>
+            {
+                checksum
+            }
+            "idx" if body.len() >= 8 + 256 * 4 + 20 && body.starts_with(b"\xfftOc\0\0\0\x02") => {
+                body.last_chunk::<20>().ok_or(DENIED)?
+            }
+            _ => return Err(DENIED.into()),
+        };
+        if gix_hash::ObjectId::Sha1(*pack) != id || digest(body)?.as_slice() != checksum {
+            return Err(DENIED.into());
+        }
+    } else {
+        let fan = parent.strip_prefix("objects/").ok_or(DENIED)?;
+        let mut decoder = flate2::bufread::ZlibDecoder::new(raw);
+        let mut data = Vec::new();
+        decoder
+            .by_ref()
+            .take((2 << 20) + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| DENIED)?;
+        if data.len() > 2 << 20 {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        let end = data.iter().position(|&b| b == 0).ok_or(DENIED)?;
+        let (kind, size) = std::str::from_utf8(&data[..end])
+            .ok()
+            .and_then(|s| s.split_once(' '))
+            .ok_or(DENIED)?;
+        if decoder.total_in() != raw.len() as u64
+            || !matches!(kind, "commit" | "tree" | "blob" | "tag")
+            || size != (data.len() - end - 1).to_string()
+            || digest(&data)? != format!("{fan}{name}")
+        {
+            return Err(DENIED.into());
+        }
+    }
+    Ok(())
 }
 
 /// Check a relative name, including names found only in Git metadata.
@@ -784,7 +1005,7 @@ pub(crate) fn plain_file(dir: &Dir, name: &OsStr) -> io::Result<(File, Metadata)
     let meta = file.metadata()?;
     #[cfg(windows)]
     reject_reparse(&meta)?;
-    if !meta.is_file() {
+    if !meta.is_file() || meta.nlink() == 0 {
         return Err(DENIED.into());
     }
     Ok((file, meta))

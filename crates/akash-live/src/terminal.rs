@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use akash_kernel::Terminal;
+use akash_kernel::{TERMINAL_INPUT_TIMEOUT, Terminal};
 use akash_proto::{
     SessionId, TerminalClose, TerminalCursor, TerminalEvent, TerminalInput, TerminalOpen,
     TerminalOutput, TerminalResize, TerminalSession, TerminalSize,
@@ -228,27 +228,17 @@ impl Sessions {
 }
 
 async fn write(pty: &dyn Terminal, bytes: &[u8]) -> Result<()> {
-    let mut written = 0;
     let total = bytes.len();
-    let result = timeout(IO_TIMEOUT, async {
-        while written < total {
-            match pty.write(&bytes[written..]).await? {
-                0 => return Err(io::ErrorKind::WriteZero.into()),
-                n if n <= total - written => written += n,
-                _ => return Err(io::ErrorKind::InvalidData.into()),
-            }
-        }
-        io::Result::Ok(())
-    })
-    .await;
-    match result {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(error)) => {
-            tracing::warn!(kind = ?error.kind(), "terminal input was interrupted");
-            Err(Error::PartialInput { written, total })
-        }
-        Err(_) => Err(Error::PartialInput { written, total }),
-    }
+    // Leave time for the worker's final byte count after its write deadline.
+    let kind = match timeout(TERMINAL_INPUT_TIMEOUT + IO_TIMEOUT, pty.write(bytes)).await {
+        Ok(Ok(written)) if written == total => return Ok(()),
+        Ok(Ok(written)) if written < total => return Err(Error::PartialInput { written, total }),
+        Ok(Ok(_)) => io::ErrorKind::InvalidData,
+        Ok(Err(error)) => error.kind(),
+        Err(_) => io::ErrorKind::TimedOut,
+    };
+    tracing::warn!(?kind, "terminal input was not acknowledged");
+    Err(Error::UnconfirmedInput)
 }
 
 fn publish(output: &watch::Sender<Tail>, display: &mut Display) {
@@ -296,12 +286,16 @@ async fn pump(
                 }
                 match change {
                     Change::Size(size) => {
-                        let result = pty.resize(size.cols, size.rows).map(|()| {
+                        let result = timeout(IO_TIMEOUT, pty.resize(size.cols, size.rows)).await;
+                        let result = if let Ok(Ok(())) = result {
                             display.resize(size);
                             publish(output, display);
                             dirty = false;
                             held = 0;
-                        }).map_err(|_| Error::Terminal);
+                            Ok(())
+                        } else {
+                            Err(Error::Terminal)
+                        };
                         let _ = reply.send(result);
                     }
                     Change::Input(input) => {

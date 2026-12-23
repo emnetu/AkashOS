@@ -4,6 +4,7 @@
 //! they involve, how recent they are and what they are connected to.
 
 mod describe;
+mod history;
 mod index;
 mod logins;
 mod meaning;
@@ -22,8 +23,9 @@ use std::{
 };
 
 use akash_kernel::SharedKernel;
-use akash_proto::{Hit, Item, ItemId, ItemKind};
+use akash_proto::{Actor, Hit, Item, ItemId, ItemKind, PastChange};
 use describe::said;
+pub use history::By;
 use index::{Entry, Index};
 use logins::Logins;
 use sample::Today;
@@ -201,6 +203,9 @@ impl AkashFs {
     ///
     /// An item is kept whole. For finding it, only its first 100 KB of text count, and
     /// only the first 200 of its tags and of its people.
+    ///
+    /// In the history this counts as done by AkashOS. What someone else does goes through
+    /// [`AkashFs::by`].
     pub fn put(&self, item: Item) -> Result<()> {
         self.put_all(vec![item])
     }
@@ -209,6 +214,10 @@ impl AkashFs {
     /// more than once, the last item counts. Finding goes on meanwhile, but other
     /// changes wait, so thousands of items are better saved in several parts.
     pub fn put_all(&self, items: Vec<Item>) -> Result<()> {
+        self.put_all_by(&Actor::AkashOs, items)
+    }
+
+    fn put_all_by(&self, actor: &Actor, items: Vec<Item>) -> Result<()> {
         let _changing = self.change();
         // Settled before leaving out what is stored already. Otherwise only the older
         // versions would be left, and one of them would be saved.
@@ -224,12 +233,8 @@ impl AkashFs {
         if items.is_empty() {
             return Ok(());
         }
-        self.store.write(|change| {
-            for item in &items {
-                change.put_item(item)?;
-                change.claim_sample(&item.id)?;
-            }
-            Ok(())
+        self.record_as(actor, |recording| {
+            items.iter().try_for_each(|item| recording.put_item(item))
         })?;
         let entries = self.understand(items);
         self.write().insert(entries);
@@ -238,16 +243,17 @@ impl AkashFs {
 
     /// Returns whether there was such an item.
     pub fn remove(&self, id: &ItemId) -> Result<bool> {
+        Ok(self.remove_by(&Actor::AkashOs, id)?.is_some())
+    }
+
+    fn remove_by(&self, actor: &Actor, id: &ItemId) -> Result<Option<PastChange>> {
         let _changing = self.change();
-        if self.read().get(id).is_none() {
-            return Ok(false);
-        }
-        self.store.write(|change| {
-            change.remove_item(id)?;
-            change.claim_sample(id)
-        })?;
+        let Some(kind) = self.read().get(id).map(Item::kind) else {
+            return Ok(None);
+        };
+        let seq = self.record_as(actor, |recording| recording.remove_item(id, kind))?;
         self.write().remove(id);
-        Ok(true)
+        self.past_change(seq)
     }
 
     /// Meaning, words, near-misses, people, links and recency, blended into one ranking,

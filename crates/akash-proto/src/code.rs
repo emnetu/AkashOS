@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ProjectId;
+use crate::{ProjectFile, ProjectId};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -12,6 +12,70 @@ pub struct OpenFile {
     /// Set only after the person chooses to open this private path.
     #[serde(default)]
     pub allow_private: bool,
+}
+
+/// A 409 from save. Do not discard the proposed editor buffer.
+#[derive(Serialize, Deserialize)]
+pub struct SaveConflict {
+    pub message: String,
+    pub current: ProjectFile,
+    pub proposed: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreatePath {
+    pub project_id: ProjectId,
+    pub path: String,
+    #[serde(default)]
+    pub directory: bool,
+    pub text: Option<String>,
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenamePath {
+    pub project_id: ProjectId,
+    pub path: String,
+    pub to: String,
+    #[serde(default)]
+    pub directory: bool,
+    /// Required for files and forbidden for folders.
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeletePath {
+    pub project_id: ProjectId,
+    pub path: String,
+    #[serde(default)]
+    pub directory: bool,
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+/// A notification is not permission to send the file's text.
+#[derive(Serialize, Deserialize)]
+pub struct FileEvent {
+    pub project_id: ProjectId,
+    pub path: String,
+    #[serde(flatten)]
+    pub state: FileState,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FileState {
+    Changed { revision: String },
+    Missing,
+    Unavailable,
+    Ended,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -180,4 +244,59 @@ pub enum DiffIssue {
     TooLarge,
     Inaccessible,
     ScanLimit,
+}
+
+/// First-parent history, starting at HEAD or an inclusive full commit ID.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectHistory {
+    pub project_id: ProjectId,
+    pub start: Option<String>,
+    pub path: Option<String>,
+    /// One-based in the working file, or in `start` when supplied.
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct HistoryPage {
+    pub commits: Vec<GitCommit>,
+    /// Use all three fields on the next request, even after an empty page.
+    pub next: Option<HistoryCursor>,
+    /// This working line has changes not yet in a commit.
+    pub uncommitted: bool,
+    /// The checkout does not contain the earlier history.
+    pub shallow: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct HistoryCursor {
+    pub start: String,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GitCommit {
+    pub id: String,
+    pub parent: Option<String>,
+    pub author: String,
+    pub authored_ms: i64,
+    pub message: String,
+    /// Location at this commit, before walking further back through edits.
+    pub path: Option<String>,
+    pub line: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct BranchList {
+    pub current: Option<String>,
+    pub branches: Vec<GitBranch>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GitBranch {
+    pub name: String,
+    pub id: String,
 }

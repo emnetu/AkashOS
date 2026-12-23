@@ -1,0 +1,146 @@
+//! One thing in the world: a frame, its contents, and its short form.
+//!
+//! The contents are laid out at their own size and drawn at the scale of their slot. The
+//! short form covers them while they are too small to read.
+
+use leptos::{either::EitherOf3, html, prelude::*};
+use wasm_bindgen::JsCast;
+
+use super::{
+    areas::Body,
+    measure,
+    state::{Thing, World},
+};
+
+#[component]
+pub fn ThingFrame(thing: Thing) -> impl IntoView {
+    let world = World::expect();
+    let size = thing.body.with_value(Body::size);
+    let measured = size.h == 0.0;
+    let full = NodeRef::<html::Div>::new();
+    if measured {
+        measure::size(full, move |size| world.stand(thing, size.h));
+    } else if thing.loose {
+        world.stand(thing, size.h);
+    }
+    let style = move || {
+        let slot = thing.slot.get();
+        let height = if measured && !thing.placed.get() {
+            "auto".to_owned()
+        } else {
+            format!("{}px", slot.rect.h)
+        };
+        format!(
+            "left:{}px;top:{}px;width:{}px;height:{height};--w:{}px;--h:{}px;--s:{:.5}",
+            slot.rect.x,
+            slot.rect.y,
+            slot.rect.w,
+            slot.rect.w / slot.scale,
+            slot.rect.h / slot.scale,
+            slot.scale,
+        )
+    };
+    let chosen = move || world.at.get().thing == Some(thing.key);
+    let near = move || thing.near.get();
+    let contents = move || {
+        thing
+            .filled
+            .get()
+            .then(|| thing.body.get_value().draw(world, thing))
+    };
+    let close = move |event: web_sys::MouseEvent| {
+        event.stop_propagation();
+        world.close(thing);
+    };
+    let bar = move || {
+        if thing.loose {
+            EitherOf3::A(view! {
+                <button
+                    class="w-close"
+                    data-testid="close"
+                    aria-label=move || format!("Close {}", thing.title.get())
+                    on:click=close
+                >
+                    <kbd>"Esc"</kbd>
+                </button>
+            })
+        } else if world.at.get().thing == Some(thing.key) {
+            EitherOf3::B(view! { <kbd class="w-hint">"Esc"</kbd> })
+        } else {
+            EitherOf3::C(())
+        }
+    };
+    view! {
+        <article
+            class="w-thing"
+            id=format!("thing-{}", thing.key)
+            tabindex="-1"
+            data-testid="thing"
+            data-id=thing.id.get_value()
+            data-near=near
+            data-loose=thing.loose
+            data-measured=measured
+            data-placed=move || thing.placed.get()
+            data-chosen=chosen
+            aria-label=move || thing.title.get()
+            style=style
+        >
+            <div class="w-full" node_ref=full inert=move || !near()>
+                <header class="w-bar" data-drag>
+                    <h3 class="w-title">{move || thing.title.get()}</h3>
+                    <span class="w-line">{move || thing.line.get()}</span>
+                    {bar}
+                </header>
+                <div class="w-body">{contents}</div>
+            </div>
+            <button
+                class="w-short"
+                data-drag
+                tabindex=move || if near() { "-1" } else { "0" }
+                aria-hidden=move || near().to_string()
+                on:click=move |_| world.approach(thing)
+            >
+                <strong class="w-title">{move || thing.title.get()}</strong>
+                <span class="w-line">{move || thing.line.get()}</span>
+            </button>
+        </article>
+    }
+}
+
+/// Whether an element belongs to the frame rather than to what is in it, so a hand on it
+/// moves the world.
+pub fn is_ground(element: &web_sys::Element) -> bool {
+    let inside = |selector: &str| element.closest(selector).ok().flatten().is_some();
+    if inside(".w-close, .w-need") {
+        return false;
+    }
+    inside("[data-drag]") || !inside(".w-body")
+}
+
+/// The nearest thing around an element that can scroll in the direction of a wheel.
+pub fn scrolls(element: &web_sys::Element, across: f64, down: f64) -> bool {
+    let mut next = Some(element.clone());
+    while let Some(at) = next {
+        if at.class_list().contains("w-body") {
+            return false;
+        }
+        let html = at.unchecked_ref::<web_sys::HtmlElement>();
+        let style = window().get_computed_style(html).ok().flatten();
+        let allows = |name: &str| {
+            style.as_ref().is_some_and(|style| {
+                style
+                    .get_property_value(name)
+                    .is_ok_and(|value| value == "auto" || value == "scroll")
+            })
+        };
+        let tall = at.scroll_height() > at.client_height() + 1;
+        let wide = at.scroll_width() > at.client_width() + 1;
+        if (down != 0.0 && tall && allows("overflow-y"))
+            || (across != 0.0 && wide && allows("overflow-x"))
+        {
+            return true;
+        }
+        next = at.parent_element();
+    }
+    false
+}

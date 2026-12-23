@@ -48,7 +48,9 @@ async fn until(stream: &mut BodyDataStream, marker: &str) -> TerminalEvent {
         while let Some(chunk) = stream.next().await {
             let line = chunk.unwrap();
             assert!(line.ends_with(b"\n"));
-            let StreamEvent::Terminal { event, .. } = serde_json::from_slice(&line).unwrap();
+            let StreamEvent::Terminal { event, .. } = serde_json::from_slice(&line).unwrap() else {
+                panic!("unexpected source in a terminal-only stream");
+            };
             match &event.event {
                 TerminalOutput::Screen(screen) if !marker.is_empty() => {
                     if screen
@@ -87,6 +89,37 @@ async fn launch(app: &Router, body: &Value, command: &str, marker: &str) -> Sess
     id
 }
 
+async fn shell_home(app: &Router, body: &Value) {
+    let first = launch(
+        app,
+        body,
+        "(set -C; printf 'workspace_test=river\\n' > ~/.bashrc) && printf 'rc-%s\\n' saved\r",
+        "rc-saved",
+    )
+    .await;
+    let mut output = stream(app, &first, 0).await;
+    input(
+        app,
+        &first,
+        "grep -q 'workspace_test=[r]iver' ~/.bash_history && printf 'history-%s\\n' saved\r",
+    )
+    .await;
+    until(&mut output, "history-saved").await;
+    assert_eq!(close(app, &first).await, StatusCode::NO_CONTENT);
+
+    let next = launch(
+        app,
+        body,
+        concat!(
+            "test \"$workspace_test\" = river && history | grep -q 'workspace_test=[r]iver' && ",
+            "printf 'home-%s\\n' restored\r",
+        ),
+        "home-restored",
+    )
+    .await;
+    assert_eq!(close(app, &next).await, StatusCode::NO_CONTENT);
+}
+
 async fn twelve_terminals(app: &Router, body: &Value, shell: &SessionId) {
     let mut ids = vec![shell.clone()];
     for _ in 1..12 {
@@ -105,7 +138,10 @@ async fn twelve_terminals(app: &Router, body: &Value, shell: &SessionId) {
         while !pending.is_empty() {
             let line = window.next().await.unwrap().unwrap();
             let StreamEvent::Terminal { session_id, event } =
-                serde_json::from_slice(&line).unwrap();
+                serde_json::from_slice(&line).unwrap()
+            else {
+                panic!("unexpected source in a terminal-only stream");
+            };
             if pending.contains(&session_id) {
                 assert!(matches!(event.event, TerminalOutput::Screen(screen) if screen.full));
                 pending.retain(|id| *id != session_id);
@@ -216,7 +252,9 @@ async fn real_pty_through_the_service() {
         id,
         concat!(
             "stty -echo; state=here; test -t 0 && test -t 1 && test -t 2 && ",
-            "test \"$(stty size)\" = '24 80' && test \"$(id -u)\" = 65531 && ",
+            "test \"$(stty size)\" = '24 80' && test \"$(id -un)\" = workspace && ",
+            "test \"$(id -u)\" = \"$(stat -c %u .)\" && test \"$(id -g)\" = \"$(stat -c %g .)\" && ",
+            "test \"$(getent passwd \"$(id -u)\" | cut -d: -f6)\" = \"$HOME\" && ",
             "test \"$PWD\" = /work && test \"$HOME\" = /home/workspace && test -w \"$HOME\" && ",
             "test ! -e /keys && test ! -e /data && test ! -e /state && test ! -e /var/run/docker.sock && ",
             "test \"$(cat /proc/1/comm)\" = akash-pty && ! pgrep -x akashd >/dev/null && ",
@@ -258,7 +296,7 @@ async fn real_pty_through_the_service() {
         id,
         concat!(
             "test ! -e .git && git init -q -b main && ",
-            "(set -C; printf 'from bash' > shared.txt) && ",
+            "(set -C; printf 'from bash' > shared.txt) && test -O shared.txt && ",
             "test \"$(git status --porcelain)\" = '?? shared.txt' && ",
             "(set -C; printf 'kept' > \"$HOME/smoke\") && ",
             "touch .env && printf 'workspace-%s\\n' written\r",
@@ -298,9 +336,20 @@ async fn real_pty_through_the_service() {
         post(&app, "/api/live/save", save).await.status,
         StatusCode::OK
     );
-    input(&app, id, "printf 'seen:%s\\n' \"$(cat shared.txt)\"\r").await;
+    let owner: u32 = std::env::var("AKASH_SERVICE_UID")
+        .map(|uid| uid.parse().unwrap())
+        .unwrap_or(65532);
+    input(
+        &app,
+        id,
+        &format!(
+            "test \"$(stat -c %u shared.txt)\" = {owner} && printf 'seen:%s\\n' \"$(cat shared.txt)\"\r"
+        ),
+    )
+    .await;
     until(&mut second, "seen:editor").await;
     drop(second);
+    shell_home(&app, &body).await;
     twelve_terminals(&app, &body, id).await;
     interactive_tools(&app, &body, id).await;
     let saved = post(&app, "/api/live/read", file.clone())
@@ -316,11 +365,13 @@ async fn real_pty_through_the_service() {
         "seq 1 100000 && printf 'burst-%s\\n' finished && printf done > shared.tmp && mv shared.tmp shared.txt\r",
     )
     .await;
-    let mut watch = file;
+    let mut watch = file.clone();
     watch["revision"] = json!(saved.revision);
-    let changed = post(&app, "/api/live/watch", watch)
+    let event = next_file_change(&app, watch).await;
+    let changed = post(&app, "/api/live/read", file)
         .await
         .json::<ProjectFile>();
+    assert_eq!(event["revision"], changed.revision);
     assert_eq!(changed.text, "done");
     let mut replay = stream(&app, id, 0).await;
     let burst = until(&mut replay, "burst-finished").await;

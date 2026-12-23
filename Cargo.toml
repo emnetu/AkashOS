@@ -9,8 +9,10 @@ default-members = [
   "crates/akash-figures",
   "crates/akash-space",
   "crates/akash-checkpoints",
+  "crates/akash-diff",
   "crates/akash-agent",
   "crates/akash-live",
+  "crates/akash-run",
   "crates/akashd",
 ]
 
@@ -25,15 +27,20 @@ akash-proto = { path = "crates/akash-proto" }
 akash-fs = { path = "crates/akash-fs" }
 akash-cards = { path = "crates/akash-cards" }
 akash-figures = { path = "crates/akash-figures" }
+akash-space = { path = "crates/akash-space" }
 akash-agent = { path = "crates/akash-agent" }
+akash-diff = { path = "crates/akash-diff" }
 akash-live = { path = "crates/akash-live" }
 akash-checkpoints = { path = "crates/akash-checkpoints" }
+akash-run = { path = "crates/akash-run" }
 
 anyhow = "1"
 axum = "0.8"
 base64 = "0.22"
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.3"
+gix-hash = { version = "0.29", features = ["sha1"] }
 # Has the hash table that the standard library builds its maps on, but keeps private.
 hashbrown = { version = "0.17", default-features = false }
 image-webp = "0.2"
