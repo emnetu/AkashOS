@@ -89,8 +89,9 @@ If your internet connection dropped, run this again. It carries on where it stop
 
 # The port, if this very version is already running where it was asked to be.
 function Get-RunningPort {
-    $state = Invoke-Docker container inspect --format '{{.State.Running}} {{.Image}}' akashos
-    if ($state -ne "true $(Get-Image)") { return }
+    $state = Invoke-Docker container inspect `
+        --format '{{.State.Running}} {{.HostConfig.NetworkMode}} {{.Image}}' akashos
+    if ($state -ne "true akashos $(Get-Image)") { return }
     $at = (Invoke-Docker port akashos 7777/tcp) -replace '.*:'
     if ($at -and (-not $env:AKASH_PORT -or $env:AKASH_PORT -eq $at)) { $at }
 }
@@ -101,19 +102,30 @@ function Remove-Container {
     $null = Invoke-Docker rm --force akashos
 }
 
+function Stop-Unstarted([string]$Problem) {
+    Stop-Because "Docker couldn't start AkashOS. It said:`n$Problem"
+}
+
 function Start-Container {
     Remove-Container
+    # A network of its own, apart from every other container.
+    $null = Invoke-Docker network inspect akashos
+    if ($LASTEXITCODE -ne 0) {
+        $problem = Invoke-Docker network create akashos
+        if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
+    }
     $ports = if ($env:AKASH_PORT) { $env:AKASH_PORT } else { 7777..7786 }
     foreach ($port in $ports) {
         $problem = Invoke-Docker run --detach --name akashos --pull never `
-            --publish "127.0.0.1:${port}:7777" `
+            --network akashos --publish "127.0.0.1:${port}:7777" `
             --volume akashos-data:/data --volume akashos-keys:/keys `
             --tmpfs '/run/akash:noexec,nosuid,nodev,size=64m,mode=0700,uid=65532,gid=65532' `
-            --read-only --cap-drop ALL --security-opt no-new-privileges akashos
+            --read-only --cap-drop ALL --security-opt no-new-privileges `
+            --memory 2g --memory-swap 2g --pids-limit 512 akashos
         if ($LASTEXITCODE -eq 0) { return $port }
         $null = Invoke-Docker rm --force akashos
         if ($problem -notmatch 'already allocated|already in use|ports are not available') {
-            Stop-Because "Docker couldn't start AkashOS. It said:`n$problem"
+            Stop-Unstarted $problem
         }
     }
     Stop-Because @"
