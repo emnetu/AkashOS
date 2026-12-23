@@ -16,16 +16,35 @@ emerges from.
 
 ## Where it is today
 
-**Early, and being built in the open.** The foundation is in place: the service, the
-shared contract between agent and interface, and the boundary that lets the system
-underneath be swapped later. The interface itself is still being made. This page will
-gain a one-command start once that command has been run and checked.
+**Early, and being built in the open.** You can start it, ask for things, open them, go
+deeper and pin what you want to keep. Some kinds of card are still being designed, and
+the first request and the first pin can make the picture hesitate for a moment.
 
 | Phase | What it means | State |
 | --- | --- | --- |
-| 1. Docker | Start AkashOS with one command on an ordinary computer | In progress |
-| 2. Virtual machine | The same AkashOS on its own small Linux system | In progress. It has started, with an early surface |
+| 1. Docker | Start AkashOS with one command on an ordinary computer | Works, still being polished |
+| 2. Virtual machine | The same AkashOS on its own small Linux system | In progress. It starts, answers and pins, but it is slow without hardware support |
 | 3. Real hardware | AkashOS starts when the computer does | Not started, on purpose |
+
+## Start it
+
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), a free
+   program that keeps AkashOS apart from the rest of your computer. Open it and wait
+   until it says it is running.
+2. On this page, choose **Code**, then **Download ZIP**, and unpack it.
+3. **Windows:** double-click `akash.cmd`. **Mac or Linux:** open a terminal in the
+   folder and type `./akash`.
+
+The first start builds AkashOS on your computer, which takes a while. After that it
+opens in its own window. Just start typing, or press **Ctrl+Space**, and ask *What needs a
+reply?* On a Mac, typing is the sure way: macOS keeps Cmd+Space for its own search.
+
+To stop it, type `akash.cmd stop` or `./akash stop` in that folder. Everything you
+pinned is there the next time.
+
+*What has been tried:* `akash.cmd` on Windows 11, with Docker running on an emulated
+Linux computer. A pinned view came back unchanged after the container was deleted and
+made again. Docker Desktop itself, and `./akash` on a Mac, have not been tried yet.
 
 ## How it stays trustworthy
 

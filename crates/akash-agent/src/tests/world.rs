@@ -21,5 +21,5 @@ pub(crate) fn planted(day: Day) -> Arc<AkashFs> {
 }
 
 pub(crate) fn world(day: Day) -> Arc<World> {
-    Arc::new(World::load(&planted(day)).unwrap())
+    World::load(&planted(day), None).unwrap()
 }

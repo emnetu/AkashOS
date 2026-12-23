@@ -78,7 +78,8 @@
 
 .hanging .view {
   overflow: clip;
-  overflow-clip-margin: var(--side);
+  /* Chrome resolves a clamp() here to zero, cutting off the shadow. */
+  overflow-clip-margin: 4vw;
 }
 
 .retrace {
@@ -105,8 +106,11 @@
   animation: condense var(--release) ease-out;
 }
 
-.canvas:has(.view) .notice-place {
-  background: color-mix(in srgb, var(--ground) 94%, transparent);
+.canvas:has(.notice-place) {
+  overflow: hidden;
+}
+.canvas:has(.notice-place) .hanging {
+  visibility: hidden;
 }
 
 .canvas-notice {

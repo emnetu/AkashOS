@@ -1,14 +1,15 @@
 //! One generated view: its sentence, its pieces and where it came from.
 
-use akash_proto::{DrillTarget, Provenance, ProviderId, ViewSpec};
+use akash_proto::{DrillTarget, ItemBody, Provenance, ProviderId, ViewSpec};
 use leptos::prelude::*;
 
-use super::cards::{CardView, Desk, Drill, format::typeset};
+use super::cards::{
+    Around, CardView, Desk, Drill, TOLD,
+    format::{each, first, typeset},
+};
 
 /// Variants that show one thing in full. The piece is the view, so it needs no caption.
-const WHOLE: [&str; 7] = [
-    "letter", "lightbox", "task", "page", "preview", "event", "goal",
-];
+const WHOLE: [&str; 6] = ["letter", "lightbox", "task", "page", "preview", "event"];
 
 #[component]
 pub fn Frame(
@@ -18,7 +19,10 @@ pub fn Frame(
     on_dismiss: Callback<()>,
 ) -> impl IntoView {
     let desk = Desk::expect();
-    let whole = spec.cards.len() == 1 && WHOLE.contains(&spec.cards[0].variant.as_str());
+    let only = |variants: &[&str]| {
+        spec.cards.len() == 1 && variants.contains(&spec.cards[0].variant.as_str())
+    };
+    let (whole, told) = (only(&WHOLE), only(&TOLD));
     let layout = format!("{:?}", spec.layout).to_lowercase();
     let provenance = match spec.provenance {
         Provenance::Local => "local",
@@ -36,18 +40,52 @@ pub fn Frame(
         }
     };
     let title = typeset(&spec.title);
-    let summary = spec.summary.as_deref().map(typeset);
-    let has_label = whole || summary.is_some();
+    let summary = if whole {
+        added(&spec)
+    } else {
+        spec.summary.clone()
+    };
+    let summary = summary.as_deref().map(typeset);
+    let has_label = whole || told || summary.is_some();
+    let opened = spec.request == format!("Open {}", spec.title);
     let width = format!("{}rem", width(&spec));
+    let around = Around {
+        made_ms,
+        alone: spec.cards.len() == 1,
+        title: spec.title.clone(),
+        said: spec.summary.clone().filter(|_| told),
+        heard: String::new(),
+        compared: spec.cards.len() == 1
+            && spec.summary.is_some()
+            && matches!(spec.provenance, Provenance::Local),
+    };
+    let named = (whole || told) && is_named(&spec);
+    let around = Around {
+        heard: summary.clone().filter(|_| !told).unwrap_or_default(),
+        ..around
+    };
+    let says = summary.is_some() && !told;
     let heading = match summary {
-        _ if whole => view! { <h2 class="unseen">{title}</h2> }.into_any(),
-        Some(said) => view! {
-            <p class="view-title small">{title}</p>
-            <h2 class="say" data-size=size(&said)>
-                {said.clone()}
-            </h2>
+        // What was opened speaks for itself, under what a model has to say about it.
+        Some(said) if whole && opened => view! {
+            <h2 class="unseen">{title}</h2>
+            <p class="say-more gist">{said}</p>
         }
         .into_any(),
+        None if whole => view! { <h2 class="unseen">{title}</h2> }.into_any(),
+        _ if told && named => view! { <h2 class="unseen">{title}</h2> }.into_any(),
+        _ if told => view! { <h2 class="view-title small">{title}</h2> }.into_any(),
+        Some(said) => {
+            let (lead, rest) = first(&said);
+            view! {
+                <p class=if named { "unseen" } else { "view-title small" }>{title}</p>
+                <h2 class="say" data-size=size(lead)>
+                    {lead.to_owned()}
+                </h2>
+                {rest.map(|rest| view! { <p class="say-more gist">{rest.to_owned()}</p> })}
+            }
+            .into_any()
+        }
         None => view! {
             <h2 class="say" data-size=size(&title)>
                 {title.clone()}
@@ -64,6 +102,8 @@ pub fn Frame(
             data-provenance=provenance
             data-layout=layout
             data-whole=whole.to_string()
+            data-says=says.to_string()
+            data-told=told.to_string()
             style=("--w", width)
             aria-label=spec.title
         >
@@ -89,7 +129,11 @@ pub fn Frame(
                 </div>
             </header>
             <div class="pieces">
-                {spec.cards.into_iter().map(|card| view! { <CardView card /> }).collect_view()}
+                {spec
+                    .cards
+                    .into_iter()
+                    .map(|card| view! { <CardView card around=around.clone() /> })
+                    .collect_view()}
             </div>
             <footer class="colophon">
                 <ul>
@@ -116,6 +160,59 @@ pub fn Frame(
             </footer>
         </section>
     }
+}
+
+/// What the view's sentence adds to the one sheet under it. Somebody who opens a letter
+/// reads the letter, so what is on it is not said again.
+fn added(spec: &ViewSpec) -> Option<String> {
+    let said = spec.summary.as_ref()?;
+    let Some(item) = spec.cards.iter().find_map(|card| card.items.first()) else {
+        return Some(said.clone());
+    };
+    let text = match &item.body {
+        ItemBody::Email(email) => Some(&email.text),
+        ItemBody::Note(note) => Some(&note.text),
+        ItemBody::File(file) => Some(&file.summary),
+        ItemBody::Media(media) => Some(&media.caption),
+        ItemBody::Todo(todo) => todo.detail.as_ref(),
+        ItemBody::Event(event) => event.detail.as_ref(),
+        ItemBody::Metric(_) => None,
+    };
+    let quoted = |one: &str| text.is_some_and(|text| text.contains(one));
+    if !matches!(spec.provenance, Provenance::Local) {
+        // Nothing a model wrote is left out, unless all of it is there.
+        return (!each(said).all(quoted)).then(|| said.clone());
+    }
+    // The service names what it found before it says when it is.
+    let there = |one: &str| {
+        let named = one.trim_start_matches('\u{201c}').starts_with(&item.title);
+        named || quoted(one)
+    };
+    let opened = spec.request == format!("Open {}", spec.title);
+    if opened || there(first(said).0) {
+        return None;
+    }
+    // Who wrote and when is in the margin, unless that was the question.
+    let signed = |one: &str| match &item.body {
+        ItemBody::Email(email) => {
+            let name = email.from.name.split(' ').next().unwrap_or_default();
+            one.starts_with(name) && one.contains(" wrote ")
+        }
+        _ => false,
+    };
+    let left = each(said).enumerate();
+    let left = left.filter(|(at, one)| *at == 0 || !there(one) && !signed(one));
+    Some(left.map(|(_, one)| one).collect::<Vec<_>>().join(" "))
+}
+
+/// Whether the title is already in what the card is going to say.
+fn is_named(spec: &ViewSpec) -> bool {
+    let title = spec.title.to_lowercase();
+    let mut names = spec.cards.iter().flat_map(|card| &card.items);
+    spec.summary.as_ref().map_or_else(
+        || names.any(|item| item.title.to_lowercase() == title),
+        |said| said.to_lowercase().contains(&title),
+    )
 }
 
 /// A short answer is set large. A long one has to be read.
@@ -148,6 +245,10 @@ fn width(spec: &ViewSpec) -> f32 {
             ("stack", 1) => 24.0,
             ("stack", 2 | 4) => 44.0,
             ("stack", _) => 62.0,
+            ("stat", _) => 34.0,
+            ("goal", _) => 40.0,
+            ("bars", _) => 52.0,
+            ("line" | "compare", _) => 56.0,
             _ => 48.0,
         });
     widest.fold(0.0, f32::max)
