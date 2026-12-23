@@ -18,7 +18,9 @@ use tokio::time::Instant;
 use crate::{
     Error, Place, Result, Runs,
     copy::{Copy, FILE_BYTES},
-    given, may,
+    given,
+    ignored::{Unknown, given_anyway},
+    may,
     names::holds_a_key,
     walk::{Seen, walk},
 };
@@ -29,10 +31,12 @@ const READING: Duration = Duration::from_secs(3);
 /// A window asks again while someone types, and several agents can start at once.
 const FRESH: Duration = Duration::from_secs(10);
 
-/// What no agent gets from a project. Only for showing it: whoever asks for a file is
+/// What an agent doesn't get from a project. Only for showing it: whoever asks for a file is
 /// checked again.
 pub(crate) struct KeptOut {
     at: Instant,
+    /// Not in the list although Git ignores it, because the person named it.
+    given_anyway: Vec<String>,
     pub listed: Vec<LeftOut>,
     pub count: u32,
     pub whole: bool,
@@ -47,15 +51,17 @@ impl Looks {
         Self(identities.map(|id| (id.into(), Mutex::default())).collect())
     }
 
-    pub fn at(&self, project: &dyn Project, stop: &AtomicBool) -> Arc<KeptOut> {
+    pub fn at(&self, project: &dyn Project, named: &[String], stop: &AtomicBool) -> Arc<KeptOut> {
+        let given_anyway = given_anyway(project, named);
         let last = self.0.get(project.identity());
         let mut last = last.map(|last| last.lock().unwrap_or_else(PoisonError::into_inner));
         if let Some(Some(kept)) = last.as_deref()
             && kept.at.elapsed() < FRESH
+            && kept.given_anyway == given_anyway
         {
             return kept.clone();
         }
-        let kept = Arc::new(look(project, stop));
+        let kept = Arc::new(look(project, given_anyway, stop));
         if let Some(last) = last.as_deref_mut()
             && !stop.load(Ordering::Relaxed)
         {
@@ -65,11 +71,12 @@ impl Looks {
     }
 }
 
-fn look(project: &dyn Project, stop: &AtomicBool) -> KeptOut {
+fn look(project: &dyn Project, given_anyway: Vec<String>, stop: &AtomicBool) -> KeptOut {
     let began = Instant::now();
     let mut reader = project.reader();
-    let (mut listed, mut count, mut all_read) = (Vec::new(), 0, true);
-    let to_the_end = walk(project, "", stop, &mut |seen| {
+    let (mut listed, mut ignored) = (Vec::new(), Vec::new());
+    let (mut count, mut all_read) = (0, true);
+    let to_the_end = walk(project, &given_anyway, "", stop, &mut |seen| {
         let (path, why) = match seen {
             Seen::LeftOut(path, why) => (path, why),
             Seen::File(_) if began.elapsed() > READING => {
@@ -86,17 +93,25 @@ fn look(project: &dyn Project, stop: &AtomicBool) -> KeptOut {
             },
         };
         count += 1;
+        let listed = match why {
+            LeftOutWhy::Ignored => &mut ignored,
+            _ => &mut listed,
+        };
         if listed.len() < LISTED {
             let path = path.to_owned();
             listed.push(LeftOut { path, why });
         }
         ControlFlow::Continue(())
     });
+    // Last, so that a project full of them hides no private file.
+    listed.append(&mut ignored);
+    listed.truncate(LISTED);
     KeptOut {
         at: Instant::now(),
+        given_anyway,
         listed,
         count,
-        whole: to_the_end && all_read,
+        whole: to_the_end.unwrap_or_else(|Unknown| false) && all_read,
     }
 }
 
@@ -107,7 +122,8 @@ impl Runs {
         let place = office.asked_for(&plan.project_id)?;
         // No run has this id, so this is the project as it is.
         let run = RunId("preview".into());
-        let copy = Copy::open(&*place.project, &office.store, &run, &plan.may_change)?;
+        let (may, about) = (&plan.may_change, plan.about.as_ref());
+        let copy = Copy::open(&*place.project, &office.store, &run, may, about)?;
         let mut hurdles = Vec::new();
         let mut unsaved = false;
         if let Some(about) = plan.about {
@@ -131,13 +147,15 @@ impl Runs {
         if let Err(error) = office.room().and_then(|()| self.dispensable()) {
             hurdles.push(hurdle(RunGap::Room, None, error)?);
         }
-        let kept = office.looks.at(&*place.project, &AtomicBool::new(false));
+        let stop = AtomicBool::new(false);
+        let kept = office.looks.at(&*place.project, &copy.named, &stop);
         Ok(RunPreview {
             hurdles,
             unsaved,
             rules,
             left_out: kept.listed.clone(),
             left_out_count: kept.count,
+            given_anyway: kept.given_anyway.clone(),
             whole: kept.whole,
         })
     }

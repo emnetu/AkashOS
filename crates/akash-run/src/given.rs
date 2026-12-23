@@ -1,6 +1,6 @@
 //! What the person gives an agent besides the task.
 
-use akash_proto::{LeftOutWhy, RunAbout};
+use akash_proto::{LeftOutWhy, MayChange, RunAbout};
 
 use crate::{
     Error, Result,
@@ -11,6 +11,20 @@ use crate::{
 
 const LINES: usize = 200;
 const BYTES: usize = 16 << 10;
+
+/// What the person named for this run. An agent gets it even if Git ignores it. The words of
+/// the task don't count: "leave it alone" names a file as well.
+pub(crate) fn named(about: Option<&RunAbout>, may: &MayChange) -> Vec<String> {
+    let only = match may {
+        MayChange::Only { paths } => paths.as_slice(),
+        MayChange::Everything | MayChange::Except { .. } | MayChange::Nothing => &[],
+    };
+    let paths = about.map(|about| &about.path).into_iter().chain(only);
+    let plain = paths.map(|path| path.strip_prefix("./").unwrap_or(path));
+    plain
+        .map(|path| path.trim_end_matches('/').into())
+        .collect()
+}
 
 /// The place a task is about, and whether the project has exactly these lines there. What no
 /// agent may have doesn't reach one this way either.
