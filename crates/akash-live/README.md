@@ -11,6 +11,13 @@ is a JSON array of up to 16 disjoint grants, for example:
 [{"path":"/projects/river","bridge":"/bridges/river"},{"path":"/projects/lake"}]
 ```
 
+`AKASH_GIT_IGNORE` is the path of the person's own list of what Git leaves out
+in every repository (`core.excludesFile`). No agent gets those files. A launcher
+that uses a container asks Git for the list, mounts it read-only and names it
+here, or sets the variable to an empty value if there is none. Without it a
+container can't see the list, and AkashOS says so before an agent starts.
+Outside a container AkashOS finds the list itself.
+
 Before enabling a workspace the launcher must say once:
 
 > Tools here can change every file in this folder and reach the internet and
