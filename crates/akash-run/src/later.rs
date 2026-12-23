@@ -7,6 +7,8 @@ use gix_glob::{wildmatch, wildmatch::Mode};
 struct Rule {
     kind: RunsLaterKind,
     why: &'static str,
+    /// What is different once it is deleted.
+    gone: &'static str,
     /// In small letters, much as in a `.gitignore`: a folder ends with a slash and stands for
     /// everything in it, and a slash at the beginning means the top of the project.
     files: &'static str,
@@ -17,6 +19,7 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Git,
         why: "Git can run it when you commit, check out or push.",
+        gone: "Git could run it when you commit, check out or push. A check may be missing without it.",
         files: "
             .husky/ .githooks/ .git-hooks/ .lefthook/ .lefthook-local/
             .lefthook.* .lefthook-local.* lefthook.* lefthook-local.*
@@ -31,16 +34,19 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Git,
         why: "Git follows it when you commit, check out or push.",
+        gone: "Git followed it when you commit, check out or push. It may treat your files differently now.",
         files: ".gitattributes .gitmodules .lfsconfig",
     },
     Rule {
         kind: RunsLaterKind::Git,
         why: "Git can take its folder for a repository of its own, and run commands named there.",
+        gone: "Git could take its folder for a repository of its own. It no longer does.",
         files: "head",
     },
     Rule {
         kind: RunsLaterKind::Ci,
         why: "A server runs it after a push, often with access to secrets.",
+        gone: "A server ran it after a push. A check may be missing without it.",
         files: "
             .github/workflows/ .github/actions/ .gitlab/ci/ .gitea/workflows/ .gitea/actions/
             .forgejo/workflows/ .forgejo/actions/ .circleci/ .buildkite/ .woodpecker/
@@ -55,11 +61,13 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Ci,
         why: "It decides who has to look at a change before it goes in.",
+        gone: "It decided who has to look at a change before it goes in. Maybe nobody has to now.",
         files: "codeowners",
     },
     Rule {
         kind: RunsLaterKind::Agents,
         why: "Other agents take instructions or tools from it.",
+        gone: "Other agents took instructions and limits from it. They work without them now.",
         files: "
             .claude/ .claude-plugin/ .codex/ .cursor/ .agents/ .agent/ .windsurf/ .gemini/
             .clinerules/ .cline/ .roo/ .kiro/ .amazonq/ .continue/ .junie/ .qwen/ .opencode/
@@ -76,6 +84,7 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Editor,
         why: "An editor can run commands from it when the project is opened.",
+        gone: "An editor took settings and commands from it. It works without them now.",
         files: "
             .vscode/ .idea/ .vs/ .zed/ .fleet/ .run/ .devcontainer/ .gitpod/ .helix/ .nova/
             .theia/ .vim/ .nvim/ .emacs.d/ .settings/ assets/editor/
@@ -88,6 +97,7 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Lockfile,
         why: "It decides which packages are downloaded, and their code runs here.",
+        gone: "It fixed which packages are downloaded. The next install picks them anew, and their code runs here.",
         files: "
             *.lock *.lockb *.lockfile *.lock.json *.lock.hcl *-lock.json *-lock.y*ml
             npm-shrinkwrap.json go.sum go.work.sum gems.locked cartfile.resolved
@@ -97,6 +107,7 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Packages,
         why: "It names packages and commands that run when the project is installed or built.",
+        gone: "It named packages and commands for installing and building. Both may go differently without it.",
         files: "
             package.json package.json5 package.yaml pnpm-workspace.y*ml .pnpmfile.* .pnp.*
             .yarnrc* .yarn/ bunfig.toml deno.json* lerna.json nx.json turbo.json* rush.json
@@ -113,6 +124,7 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Build,
         why: "It runs, or decides what runs, when the project is built or tested.",
+        gone: "It ran, or decided what ran, when the project was built or tested. A check may be missing without it.",
         files: "
             .cargo/ .mvn/ .mise/ .storybook/ buildsrc/
             build.rs rust-toolchain rust-toolchain.toml trunk.toml cross.toml dioxus.toml
@@ -145,6 +157,7 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Script,
         why: "It is a script. Whatever calls it runs what it says now.",
+        gone: "It was a script. Whatever called it finds nothing now.",
         files: "
             *.sh *.bash *.zsh *.fish *.ksh *.csh *.nu *.ps1 *.psm1 *.psd1 *.bat *.cmd *.vbs
             *.wsf *.hta *.reg *.command
@@ -153,6 +166,7 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Program,
         why: "Windows acts on it as soon as its folder is opened.",
+        gone: "Windows acted on it when its folder was opened. It no longer does.",
         files: "
             desktop.ini autorun.inf *.lnk *.scf *.url *.library-ms *.search-ms
             *.searchconnector-ms
@@ -161,6 +175,7 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Program,
         why: "A program that starts here reads it by itself and can run commands from it.",
+        gone: "A program that starts here read it by itself. It may act differently now.",
         files: "
             sitecustomize.py usercustomize.py *.pth ipython_config.py jupyter*config.py
             node.config.json ansible.cfg web.config caddyfile crontab
@@ -169,6 +184,7 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Ci,
         why: "The server that keeps the project follows it after a push.",
+        gone: "The server that keeps the project followed it after a push. A check may be missing without it.",
         files: ".github/ .gitlab/ .gitea/ .forgejo/ .bitbucket/ .azuredevops/",
     },
 ];
@@ -200,18 +216,24 @@ fn stands_for(pattern: &str, path: &str) -> bool {
 const DOTTED: Rule = Rule {
     kind: RunsLaterKind::Program,
     why: "Names that start with a dot are meant for tools, which read such files by themselves.",
+    gone: "Names that start with a dot are meant for tools. One of them may act differently now.",
     files: "",
 };
 
 /// These start with a dot and make nothing happen.
 const HARMLESS: &str = ".gitkeep .keep .changeset/*.md";
 
-/// A file that does something without being opened, once it is in the project. `text` is the
-/// version that would be applied.
-pub(crate) fn runs_later(path: &str, text: Option<&[u8]>) -> Option<RunsLater> {
-    // Some filesystems take "\u{17f}" for an "s". Both together turn it into one.
+/// What a changed file does without being opened, once the change is in the project. The
+/// texts are what the agent found and what it left. `None` is no file.
+pub(crate) fn runs_later(
+    path: &str,
+    start: Option<&[u8]>,
+    agent: Option<&[u8]>,
+) -> Option<RunsLater> {
+    // Some filesystems take "\u{17f}" for an "s". Upper and then lower case makes it one.
     let path = path.to_uppercase().to_lowercase();
-    let script = text.is_some_and(|text| text.starts_with(b"#!"));
+    let mut texts = [start, agent].into_iter().flatten();
+    let script = texts.any(|text| text.starts_with(b"#!"));
     let mut rules = RULES.iter();
     let known = rules.find(|rule| rule.fits(&path) || script && rule.kind == RunsLaterKind::Script);
     let harmless = || HARMLESS.split(' ').any(|file| stands_for(file, &path));
@@ -219,7 +241,12 @@ pub(crate) fn runs_later(path: &str, text: Option<&[u8]>) -> Option<RunsLater> {
     let found = known.or_else(|| dotted().then_some(&DOTTED))?;
     Some(RunsLater {
         kind: found.kind,
-        why: found.why.into(),
+        why: if agent.is_some() {
+            found.why
+        } else {
+            found.gone
+        }
+        .into(),
     })
 }
 
@@ -230,7 +257,7 @@ mod tests {
     #[test]
     fn files_that_act_later_are_pointed_out_wherever_they_are() {
         use RunsLaterKind::*;
-        let kind = |path: &str| runs_later(path, None).map(|later| later.kind);
+        let kind = |path: &str| runs_later(path, None, Some(b"")).map(|later| later.kind);
         for (expected, paths) in [
             (
                 Git,
@@ -296,9 +323,22 @@ mod tests {
         ] {
             assert_eq!(kind(path), None, "{path}");
         }
-        assert_eq!(
-            runs_later("tools/run", Some(b"#!/bin/sh\n")).map(|later| later.kind),
-            Some(Script)
+    }
+
+    #[test]
+    fn a_script_counts_under_any_name_and_a_deleted_file_as_well() {
+        let script = Some(&b"#!/bin/sh\n"[..]);
+        let why = |path, start, agent| runs_later(path, start, agent).map(|later| later.why);
+        let runs = "It is a script. Whatever calls it runs what it says now.";
+        assert_eq!(why("tools/run", None, script).as_deref(), Some(runs));
+        assert_eq!(why("tools/run", script, Some(b"")).as_deref(), Some(runs));
+        let gone = "It was a script. Whatever called it finds nothing now.";
+        assert_eq!(why("tools/run", script, None).as_deref(), Some(gone));
+        assert!(
+            why("lefthook.yml", Some(b"a"), None)
+                .unwrap()
+                .contains("A check may be missing")
         );
+        assert_eq!(why("notes.md", Some(b"a"), None), None);
     }
 }

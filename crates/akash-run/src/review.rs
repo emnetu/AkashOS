@@ -116,7 +116,7 @@ impl Looked {
                     },
                 });
             }
-            let agent = file.versions.agent.as_deref();
+            let (start, agent) = (&file.versions.start, &file.versions.agent);
             let mut unseen = compared.unseen();
             let unseen_count = unseen.len() as u32;
             unseen.truncate(MARKS);
@@ -126,7 +126,7 @@ impl Looked {
                 added,
                 removed,
                 changed_meanwhile: now.is_ok() && compared.others,
-                runs_later: agent.and_then(|text| runs_later(&file.path, Some(text))),
+                runs_later: runs_later(&file.path, start.as_deref(), agent.as_deref()),
                 unseen,
                 unseen_count,
             });
