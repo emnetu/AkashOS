@@ -3,7 +3,8 @@
 use std::{slice::from_ref, time::Duration};
 
 use akash_proto::{
-    Actor, Appearance, Glance, History, HistoryEntry, HistoryVersion, Item, PastChange, UndoOutcome,
+    Actor, Appearance, Glance, History, HistoryEntry, HistoryVersion, Item, PastChange, Since,
+    UndoOutcome,
 };
 use tokio::{sync::Barrier, task::JoinSet, time::sleep};
 
@@ -49,6 +50,10 @@ async fn changes(app: &Router, path: &str) -> Vec<PastChange> {
     let history = call(app, Method::GET, path, "").await.json::<History>();
     let entries = history.entries.into_iter();
     entries.map(|HistoryEntry::Change(change)| change).collect()
+}
+
+async fn next(app: &Router) -> Option<PastChange> {
+    call(app, Method::GET, "/api/history/next", "").await.json()
 }
 
 async fn canvas(app: &Router) -> Vec<Placement> {
@@ -236,6 +241,32 @@ async fn changing_one_setting_keeps_what_another_window_changed() {
         ..Settings::default()
     };
     assert_eq!(settings(&app).await, expected);
+}
+
+#[tokio::test]
+async fn undo_without_saying_more_goes_further_back_each_time() {
+    let app = service_on(with_item(&todo("todo-tickets"))).await;
+    // AkashOS put the item there, and nobody means that.
+    assert_eq!(next(&app).await, None);
+    set_done(&app, true).await;
+    delete(&app, TICKETS).await;
+    for expected in [
+        "Deleted Book the tickets",
+        "Marked Book the tickets as done",
+    ] {
+        let change = next(&app).await.unwrap();
+        assert_eq!(change.sentence, expected);
+        undo(&app, change.seq).await;
+    }
+    assert_eq!(next(&app).await, None);
+
+    let left = changes(
+        &app,
+        "/api/history?by=person&without_undos=true&words=tickets%20del",
+    )
+    .await;
+    let [deleted] = left.try_into().unwrap();
+    assert!(deleted.removed && matches!(deleted.since, Some(Since::Undone { by: None, .. })));
 }
 
 #[tokio::test]

@@ -18,6 +18,7 @@ pub(super) fn routes(api: Routes) -> Routes {
     api.route("/api/setting", post(set).layer(SMALL))
         .route("/api/item/{id}", delete(remove))
         .route("/api/history", get(history))
+        .route("/api/history/next", get(next))
         .route("/api/history/{seq}/undo", post(undo))
 }
 
@@ -51,6 +52,14 @@ async fn history(
 ) -> Reply<Json<History>> {
     wait(services, move |services| {
         Ok(Json(services.fs.history(&query)?))
+    })
+    .await
+}
+
+/// What "undo" means without saying more: the newest change that can be undone.
+async fn next(State(services): Shared) -> Reply<Json<Option<PastChange>>> {
+    wait(services, |services| {
+        Ok(Json(services.fs.newest_undoable()?))
     })
     .await
 }

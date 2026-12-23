@@ -8,7 +8,7 @@ use akash_proto::{
     Actor, Appearance, Email, HistoryEntry, HistoryQuery, HistoryTarget, HistoryVersion,
     Importance, Item, ItemBody, ItemKind, Layout, Live, Media, Metric, MotionPreference, Note,
     PastChange, Person, Placement, PlacementContent, Point, Provenance, ProviderId, Rollup, RunId,
-    SessionId, Setting, Settings, Todo, UndoOutcome, Unit, VIEW_VERSION, ViewSpec, Who,
+    SessionId, Setting, Settings, Since, Todo, UndoOutcome, Unit, VIEW_VERSION, ViewSpec, Who,
 };
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -234,14 +234,14 @@ fn a_deleted_item_does_not_come_back_over_a_new_one_with_its_id() {
 fn undoing_an_undo_brings_the_change_back() {
     let (_, fs) = new();
     let me = fs.by(Actor::Person);
-    let newest = || fs.newest_undoable().unwrap().unwrap();
     let edited = note("Lease draft", "Three months of notice.");
     me.put(lease()).unwrap();
     me.put(edited.clone()).unwrap();
+    let mut seq = 2;
     for _ in 0..3 {
-        undone(&me, newest().seq);
+        seq = undone(&me, seq).seq;
         assert_eq!(fs.get(&lease().id).unwrap(), Some(lease()));
-        undone(&me, newest().seq);
+        seq = undone(&me, seq).seq;
         assert_eq!(fs.get(&lease().id).unwrap(), Some(edited.clone()));
     }
     // The change itself is in effect again, so it can be undone as well.
@@ -449,12 +449,104 @@ fn a_sample_item_is_a_sample_again_once_its_change_is_undone() {
     let outcome = me.undo(2).unwrap();
     assert!(matches!(outcome, Some(UndoOutcome::ChangedSince { .. })));
     assert_eq!(start_of(&fs), first + DAY);
+    // Moving along has no entry, so nobody can say when that was.
+    let since = Some(Since::Changed {
+        at_ms: None,
+        removed: false,
+    });
+    assert_eq!(last(&fs).since, since);
 
     // One that is changed and stays changed is the person's.
     me.put(dentist).unwrap();
     kernel.set_now_ms(NOW + 2 * DAY);
     assert!(fs.prepare_sample_world(0).unwrap());
     assert_eq!(start_of(&fs), first);
+}
+
+#[test]
+fn undoing_again_and_again_goes_further_and_further_back() {
+    let (_, fs) = new();
+    let me = fs.by(Actor::Person);
+    me.pin(&pin(view("This week"))).unwrap();
+    me.put(lease()).unwrap();
+    me.put(note("Lease draft", "Three months of notice."))
+        .unwrap();
+    me.set(Setting::TextSize(18), None).unwrap();
+    for expected in [
+        "Text size is now 18. It was 15",
+        "Changed Lease draft",
+        "Added Lease draft",
+        "Pinned This week",
+    ] {
+        let next = fs.newest_undoable().unwrap().unwrap();
+        assert_eq!(next.sentence, expected);
+        undone(&me, next.seq);
+    }
+    assert_eq!(fs.newest_undoable().unwrap(), None);
+    // What is brought back is next again.
+    let undos = changes(&fs, HistoryQuery::default());
+    undone(&me, undos[0].seq);
+    let next = fs.newest_undoable().unwrap().unwrap();
+    assert_eq!(next.sentence, "Pinned This week");
+}
+
+#[test]
+fn what_cant_be_undone_says_why() {
+    let (kernel, fs) = new();
+    let me = fs.by(Actor::Person);
+    let since = |seq: u64| {
+        let all = changes(&fs, HistoryQuery::default());
+        all.into_iter()
+            .find(|change| change.seq == seq)
+            .unwrap()
+            .since
+    };
+    let changed = |at_ms, removed| Some(Since::Changed { at_ms, removed });
+    me.put(lease()).unwrap();
+    me.put(note("Lease draft", "Three months of notice."))
+        .unwrap();
+    assert_eq!((since(1), since(2)), (changed(Some(NOW), false), None));
+
+    kernel.set_now_ms(NOW + DAY);
+    me.remove(&lease().id).unwrap();
+    assert_eq!(since(2), changed(Some(NOW + DAY), true));
+
+    kernel.set_now_ms(NOW + 2 * DAY);
+    let at_ms = NOW + 2 * DAY;
+    let by = Some(undone(&me, 3).seq);
+    assert_eq!(since(3), Some(Since::Undone { at_ms, by }));
+    // Once there is something newer, the undo can't be taken back either.
+    me.put(lease()).unwrap();
+    assert_eq!(since(3), Some(Since::Undone { at_ms, by: None }));
+    assert_eq!(since(2), changed(Some(at_ms), false));
+}
+
+#[test]
+fn the_history_is_narrowed_down_by_words_and_without_undos() {
+    let (_, fs) = new();
+    let me = fs.by(Actor::Person);
+    me.put(lease()).unwrap();
+    me.put(item("note-copy", "Lease: your copy", lease().body))
+        .unwrap();
+    me.remove(&lease().id).unwrap();
+    let back = undone(&me, 3);
+    undone(&me, back.seq);
+    let found = |words: &str, bin| {
+        let query = HistoryQuery {
+            bin,
+            without_undos: true,
+            words: words.into(),
+            ..HistoryQuery::default()
+        };
+        let all = changes(&fs, query).into_iter();
+        all.map(|change| change.seq).collect::<Vec<_>>()
+    };
+    assert_eq!(found("", false), [3, 2, 1]);
+    assert_eq!(found(" LEASE  dra", false), [3, 1]);
+    assert_eq!(found("copy lease added", false), [2]);
+    assert_eq!(found("lease elsewhere", false), Vec::<u64>::new());
+    // It was deleted, brought back and deleted again, so an undo is what put it here.
+    assert_eq!(found("draft", true), [5]);
 }
 
 #[test]
