@@ -25,19 +25,27 @@ use super::{
     answers,
     areas::{self, Pressed, Words},
     focus,
-    state::{Key, New, Place, Thing, World},
+    state::{At, Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
 use crate::{canvas::cards::format::Clock, live};
 use follow::Following;
 pub use follow::ProjectLine;
 use question::{Draft, Question};
+pub use start::StartWay;
 use together::Group;
 
 const ATTENTION: &str = "agents/question";
 
 fn held_enter(event: &KeyboardEvent) -> bool {
     event.repeat() && event.key() == "Enter"
+}
+
+fn model(agent: &RunAgent) -> Option<impl IntoView + use<>> {
+    let RunAgent::Model { model, .. } = agent else {
+        return None;
+    };
+    Some(view! { <small class="w-agents-quiet">"Model: " <bdi>{model.clone()}</bdi></small> })
 }
 
 /// The first id survives a second look. Only the current id can be sent.
@@ -71,6 +79,7 @@ struct Crew {
     cursor: StoredValue<u64>,
     runs: RwSignal<Vec<Run>>,
     pending: RwSignal<HashSet<RunId>>,
+    started: RwSignal<Option<(RunId, At, String)>>,
     current: RwSignal<Option<Group>>,
     drafts: StoredValue<HashMap<Asked, (QuestionId, Draft)>>,
     send_back: StoredValue<HashMap<RunId, String>>,
@@ -88,6 +97,7 @@ impl Crew {
                 cursor: StoredValue::new(0),
                 runs: RwSignal::new(Vec::new()),
                 pending: RwSignal::new(HashSet::new()),
+                started: RwSignal::new(None),
                 current: RwSignal::new(None),
                 drafts: StoredValue::new(HashMap::new()),
                 send_back: StoredValue::new(HashMap::new()),
@@ -111,9 +121,9 @@ impl Crew {
         if self.sample.is_some() {
             return sample::name(run).into();
         }
-        match &run.by {
-            RunAgent::Practice => "Practice agent".into(),
-            RunAgent::Model { model, .. } => model.clone(),
+        match run.by {
+            RunAgent::Practice => format!("Practice run {}", run.name),
+            RunAgent::Model { .. } => run.name.clone(),
         }
     }
 
@@ -134,6 +144,31 @@ impl Crew {
         } else {
             run.project_id.is_some() && run.project_id == place.project.get_untracked()
         }
+    }
+
+    fn project(self, run: &Run) -> Option<Place> {
+        self.world
+            .places
+            .with_untracked(|all| all.iter().find(|p| self.in_place(run, **p)).copied())
+    }
+
+    fn open(self, project: Option<Place>, new: New) -> Thing {
+        let world = self.world;
+        let Some(place) = project.or_else(|| world.desk()) else {
+            return world.open(new, None);
+        };
+        // There is one question sheet, even when F8 crosses projects.
+        let elsewhere = world.loose.with_untracked(|all| {
+            all.iter()
+                .find(|t| t.place != Some(place.key) && t.id.with_value(|id| *id == new.id))
+                .copied()
+        });
+        if let Some(there) = elsewhere {
+            world.close(there);
+        }
+        let at = world.at.get_untracked();
+        let about = at.thing.filter(|_| at.place == Some(place.key));
+        world.open_in(place, new, about)
     }
 
     fn find(self, id: &RunId) -> Option<Run> {
@@ -182,10 +217,7 @@ impl Crew {
                 return answers::follow(self.world, &run);
             }
             let new = follow::card(self, &run);
-            let place = self
-                .world
-                .places
-                .with_untracked(|all| all.iter().find(|p| self.in_place(&run, **p)).copied());
+            let place = self.project(&run);
             if let Some(place) = place {
                 self.world.draw_place(place);
                 let existing = place.things.with_untracked(|things| {
@@ -202,7 +234,7 @@ impl Crew {
                     return;
                 }
             }
-            self.world.open(new, None);
+            self.open(place, new);
         } else {
             self.world.trouble("That agent isn’t here any more.");
         }
@@ -242,7 +274,7 @@ impl Crew {
             line: run.project.clone(),
             body: areas::Body::Agents(Body::Question),
         };
-        let thing = self.world.open(new, None);
+        let thing = self.open(self.project(&run), new);
         if changed {
             thing.title.set(name);
             thing.line.set(run.project.clone());
@@ -403,13 +435,9 @@ pub enum Body {
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
-            Self::Question => Size { w: 906.0, h: 590.0 },
+            Self::Question | Self::Review(_) => Size { w: 928.0, h: 632.0 },
             Self::All => Size { w: 966.0, h: 622.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
-            Self::Review(_) => Size {
-                w: 1040.0,
-                h: 650.0,
-            },
             Self::Prepare { .. } => Size { w: 534.0, h: 438.0 },
         }
     }
@@ -580,12 +608,19 @@ pub fn open_need(world: World, need: &Need) -> Option<Key> {
 }
 
 pub const KEYS: &[(&str, &str)] = &[
+    ("Ctrl Shift Enter", "Have an agent do something"),
     ("F9", "Stop an agent or let it go on"),
     ("Shift F9", "Everyone who works for you"),
 ];
 
 pub fn press(world: World, key: &Pressed) -> bool {
     let event = key.event;
+    if key.ctrl_shift("Enter") {
+        if !event.repeat() && event.is_trusted() {
+            start::begin(world, world.here());
+        }
+        return true;
+    }
     if event.key() != "F9" || !question::plain(event) {
         return false;
     }
@@ -633,10 +668,10 @@ pub fn Rail() -> impl IntoView {
         });
     }
     follow::furnish(crew);
+    start::watch(crew);
     let label = Memo::new(move |_| {
         crew.runs.with(|runs| match runs.as_slice() {
             [] => String::new(),
-            [run] if run.by == RunAgent::Practice => "Practice agent".into(),
             [run] => crew.label(run),
             all if all.iter().all(|r| r.by == RunAgent::Practice) => {
                 format!("{} practice agents", all.len())

@@ -94,11 +94,6 @@
   grid-column: 2;
   min-height: var(--height-quiet);
   padding: 0 var(--space-2);
-  color: var(--quiet);
-
-  &:is(:hover, :focus-visible, [aria-pressed="true"]) {
-    color: var(--ink);
-  }
 
   &[aria-pressed="true"] svg {
     fill: currentColor;

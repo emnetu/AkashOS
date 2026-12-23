@@ -302,7 +302,7 @@ export async function practice({ page, boot, photo, confirm, probe }, whileWorki
     await practiceReceipt(page, "Put in", includeExtra ? "Put in" : "Left out");
     await photo(includeExtra ? "applied" : "requested-applied");
     await use(page, action(panel, /^(?:Undo: )?Take it out again\b/i), "Undo practice change",
-      { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i });
+      { key: "Control+z", hint: /\bundo\b.*ctrl\s*\+?\s*z\b/i });
     await practiceReceipt(page, "Taken out", includeExtra ? "Taken out" : null);
     await probe(() => undone(project_id, offer.run_id));
     await photo(includeExtra ? "undone" : "requested-undone");

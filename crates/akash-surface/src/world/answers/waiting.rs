@@ -178,6 +178,7 @@ fn named(reason: NoticeReason) -> &'static str {
         NoticeReason::ProviderUnreachable => "provider_unreachable",
         NoticeReason::ProviderRejected => "provider_rejected",
         NoticeReason::UsageLimit => "usage_limit",
+        NoticeReason::Memory => "memory",
         NoticeReason::Internal => "internal",
     }
 }

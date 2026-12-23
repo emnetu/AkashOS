@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-use akash_proto::{Deed, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, RunState};
+use akash_proto::{
+    Deed, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, RunState, RunStepKind,
+};
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -9,11 +11,24 @@ use web_sys::{HtmlElement, KeyboardEvent};
 use super::{Asked, Crew, New, Place, Thing, World, areas, question, things_in, together};
 use crate::live;
 
+fn status(run: &Run) -> &'static str {
+    match run.state {
+        RunState::Working => "Working",
+        RunState::NeedsYou => "Needs you",
+        RunState::Applied if run.last.kind == RunStepKind::Undone => "Partly undone",
+        RunState::Applied => "Applied",
+        _ if run.last.kind == RunStepKind::Undone => "Undone",
+        RunState::Ready => "Finished",
+        RunState::Stopped => "Stopped",
+        RunState::Failed => "Failed",
+    }
+}
+
 pub(super) fn card(crew: Crew, run: &Run) -> New {
     New {
         id: format!("agents/run/{}", run.run_id.0),
         title: crew.label(run),
-        line: run.project.clone(),
+        line: format!("{} · {}", status(run), run.task),
         body: areas::Body::Agents(super::Body::Following(run.run_id.clone())),
     }
 }
@@ -22,22 +37,32 @@ pub(super) fn card(crew: Crew, run: &Run) -> New {
 /// New words and steps mustn't lay the project out again.
 pub(super) fn furnish(crew: Crew) {
     let world = crew.world;
-    let members = Memo::new(move |_| {
+    let cards = Memo::new(move |_| {
         crew.runs.with(|runs| {
             runs.iter()
-                .map(|r| (r.run_id.clone(), r.project_id.clone()))
+                .map(|r| (r.run_id.clone(), r.project_id.clone(), status(r)))
                 .collect::<Vec<_>>()
         })
     });
     Effect::new(move |_| {
-        if members.with(Vec::is_empty) {
+        if cards.with(Vec::is_empty) {
             return;
         }
         for place in world.drawn.get() {
             place.project.track();
             let mut cards = things_in(world, place);
             place.things.with_untracked(|things| {
-                cards.retain(|new| !things.iter().any(|t| t.id.with_value(|id| *id == new.id)));
+                // A short card can be visible before Following has ever been drawn.
+                cards.retain(|new| {
+                    let Some(card) = things.iter().find(|t| t.id.with_value(|id| *id == new.id))
+                    else {
+                        return true;
+                    };
+                    if card.line.with_untracked(|line| *line != new.line) {
+                        card.line.set(new.line.clone());
+                    }
+                    false
+                });
             });
             if !cards.is_empty() {
                 world.furnish(place, cards);
@@ -85,11 +110,7 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
     });
     move || {
         let run = crew.find(&one.get()?)?;
-        let name = if crew.sample.is_none() && run.by == RunAgent::Practice {
-            "the practice agent".to_owned()
-        } else {
-            crew.label(&run)
-        };
+        let name = crew.label(&run);
         let id = StoredValue::new(run.run_id);
         let shortcut = move || {
             let world = crew.world;
@@ -419,6 +440,7 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
         <section class="w-agents-follow" aria-label="Following the agent" on:keydown=back>
             <div class="w-agents-roll w-agents-stack" tabindex="0" data-first>
                 <p>"At " {since} " you said: " <bdi>{run.task}</bdi></p>
+                {super::model(&run.by)}
                 <p role="status"><strong>{now}</strong></p>
                 {said}
                 <p class="w-agents-quiet">{scope}</p>
