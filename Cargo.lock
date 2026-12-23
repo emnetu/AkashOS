@@ -202,6 +202,7 @@ dependencies = [
 name = "akash-memory"
 version = "0.1.0"
 dependencies = [
+ "akash-cards",
  "akash-fs",
  "akash-kernel",
  "akash-proto",
@@ -210,6 +211,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "unicode-normalization",
  "zeroize",
 ]
 

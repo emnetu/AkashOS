@@ -1,5 +1,6 @@
 //! Only what the person deliberately saves. Nothing observes activity or the screen.
 
+mod records;
 mod seal;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -19,6 +20,20 @@ pub enum Error {
     Locked,
     #[error("AkashOS couldn't finish saving your memories. Restart before trying again.")]
     Interrupted,
+    #[error("Memory is off, so I didn't save anything.")]
+    Off,
+    #[error("That looks like a password or a key, so I won't remember it.")]
+    Secret,
+    #[error(
+        "Use one plain line of at most 280 characters, with a valid scope and up to eight connections."
+    )]
+    Invalid,
+    #[error("That memory has already expired.")]
+    Expired,
+    #[error("That memory already exists. Correct it instead.")]
+    Exists,
+    #[error("There's room for 4,096 memories, including those you can still bring back.")]
+    Full,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -90,8 +105,35 @@ impl Memories {
 mod tests {
     use akash_fs::LOGINS;
     use akash_kernel::MemoryKernel;
+    use akash_proto::{MemoryScope, Remember};
 
     use super::*;
+
+    fn fact(sentence: &str) -> Remember {
+        Remember {
+            sentence: sentence.into(),
+            scope: MemoryScope::Everywhere,
+            related: vec![],
+            expires_ms: None,
+        }
+    }
+
+    #[test]
+    fn a_key_in_the_sentence_is_refused_without_echo_or_history() {
+        let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+        let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+        let store = Memories::open(fs.clone(), kernel).unwrap();
+        let request = || store.remember(fact("The API key is [redacted]."));
+        assert!(matches!(request(), Err(Error::Off)));
+        assert!(fs.records(LOGINS).unwrap().is_empty());
+        store.set_consent(MemoryConsent { enabled: true }).unwrap();
+        assert!(matches!(request(), Err(Error::Secret)));
+        assert!(fs.newest_undoable().unwrap().is_none());
+        assert!(store.export().unwrap().is_empty());
+        let saved = store.remember(fact("Use ink for labels.")).unwrap();
+        assert_eq!(saved.message, "Remembered: Use ink for labels.");
+        assert!(store.export().unwrap() == [saved.memory]);
+    }
 
     #[test]
     fn nothing_written_without_a_yes_and_consent_survives_restart() {

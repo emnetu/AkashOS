@@ -6,6 +6,7 @@ edition.workspace = true
 repository.workspace = true
 
 [dependencies]
+akash-cards.workspace = true
 akash-fs.workspace = true
 akash-kernel.workspace = true
 akash-proto.workspace = true
@@ -14,4 +15,5 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+unicode-normalization.workspace = true
 zeroize = { version = "1", features = ["serde"] }
