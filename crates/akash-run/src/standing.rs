@@ -1,17 +1,20 @@
 //! How a project stands because of its agents, and what they need from the person.
 
 use akash_proto::{
-    AskedBy, Deed, Need, NeedFrom, Offer, Pace, ProjectId, QuestionState, RunAgent, RunQuestion,
-    RunState, Standing,
+    AskedBy, Deed, MayChange, Need, NeedFrom, Offer, Pace, ProjectId, QuestionState, RunAgent,
+    RunQuestion, RunState, RunStepKind, Standing,
 };
 
 use crate::{Runs, question::sentence, store::Record};
+
+const ANSWER: usize = 160;
 
 /// What is worth saying about a run, the most urgent first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Stands {
     Asks,
     Finished,
+    Answered,
     Failed,
     CutOff,
     Works,
@@ -22,8 +25,7 @@ impl Runs {
     /// One sentence about the agents in a project, and everything they wait for. `None`
     /// when there is nothing to say about them.
     pub fn standing(&self, project: &ProjectId) -> Option<Standing> {
-        let mut places = self.0.places.iter();
-        let place = places.find(|place| place.id == *project)?;
+        let place = self.0.asked_for(project).ok()?;
         let identity = place.project.identity();
         let mut runs = self.0.records(|record| record.project == identity);
         // Practice comes last, whatever it wants.
@@ -37,29 +39,36 @@ impl Runs {
         if let Some((more, _)) = lines.next() {
             line = format!("{line} {more}");
         }
-        let has = |state| runs.iter().any(|run| run.state == state);
+        let has = |what| runs.iter().any(|run| stands(run) == Some(what));
         Some(Standing {
             line,
             since_ms: Some(since_ms),
-            pace: if has(RunState::Failed) {
+            pace: if has(Stands::Failed) {
                 Pace::Broken
-            } else if has(RunState::Working) {
+            } else if has(Stands::Works) {
                 Pace::Working
             } else {
                 Pace::Quiet
             },
             needs: questions(&runs)
                 .into_iter()
-                .chain(runs.iter().filter_map(review))
+                .chain(runs.iter().filter_map(handed_over))
                 .collect(),
         })
     }
 }
 
 fn stands(run: &Record) -> Option<Stands> {
+    // Whoever undid it knows it. They can still open it themselves.
+    if run.last.kind == RunStepKind::Undone {
+        return None;
+    }
     match run.state {
         RunState::NeedsYou => Some(Stands::Asks),
         RunState::Ready if run.changed > 0 => Some(Stands::Finished),
+        // There is nothing to decide about it.
+        RunState::Ready if run.seen => None,
+        RunState::Ready if run.may_change == MayChange::Nothing => Some(Stands::Answered),
         RunState::Ready => Some(Stands::Idle),
         RunState::Failed => Some(Stands::Failed),
         RunState::Working => Some(Stands::Works),
@@ -79,14 +88,15 @@ fn count(runs: &[Record], what: &str) -> Option<(String, i64)> {
     for group in standing.chunk_by(|a, b| a.0 == b.0) {
         let (stands, _) = group[0];
         let one = group.len() == 1;
-        let (is, waits) = if one {
-            ("is", "waits")
+        let (is, waits, has) = if one {
+            ("is", "waits", "has")
         } else {
-            ("are", "wait")
+            ("are", "wait", "have")
         };
         let does = match stands {
             Stands::Asks => format!("{waits} for your answer"),
             Stands::Finished => format!("{is} finished and {waits} for your review"),
+            Stands::Answered => format!("{has} looked into your question"),
             Stands::Failed => "could not go on".into(),
             Stands::CutOff => "stopped when AkashOS was restarted".into(),
             Stands::Works => format!("{is} at work"),
@@ -144,7 +154,6 @@ fn questions(runs: &[Record]) -> Vec<Need> {
 fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
     asking.sort_by_key(|(_, question)| question.asked_ms);
     let (run, question) = asking[0];
-    let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let practice = asking
         .iter()
         .filter(|(run, _)| run.by == RunAgent::Practice);
@@ -157,7 +166,7 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
     let names: Vec<String> = asking.iter().map(|(run, _)| name(run)).collect();
     let who = match &names[..] {
         [one] => format!("{one} asks"),
-        [others @ .., last] if others.len() < 3 => {
+        [others @ .., last] if others.len() < 4 => {
             format!("{} and {last} ask the same", others.join(", "))
         }
         _ => {
@@ -209,18 +218,50 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
     }
 }
 
-fn review(run: &Record) -> Option<Need> {
-    if stands(run) != Some(Stands::Finished) {
-        return None;
-    }
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The beginning of an answer, up to a whole word.
+fn begins(report: &str) -> String {
+    let text = one_line(report);
+    let Some((end, _)) = text.char_indices().nth(ANSWER) else {
+        return text;
+    };
+    let end = text[..end].rfind(' ').unwrap_or(end);
+    format!("{} …", &text[..end])
+}
+
+/// A result to decide about, or an answer to read.
+fn handed_over(run: &Record) -> Option<Need> {
     let name = at_the_start(&name(run));
-    let files = match run.changed {
-        1 => "1 changed file waits".into(),
-        n => format!("{n} changed files wait"),
+    let (what, asks, label, effect) = match stands(run)? {
+        Stands::Finished => {
+            let files = match run.changed {
+                1 => "1 changed file waits".into(),
+                n => format!("{n} changed files wait"),
+            };
+            (
+                "review",
+                format!("{name} is finished. {files} for your review."),
+                "Review it",
+                "Shows every change. Your project is untouched until you apply them.",
+            )
+        }
+        Stands::Answered => (
+            "answer",
+            match &run.report {
+                Some(report) => format!("{name} has answered: “{}”", begins(&report.0)),
+                None => format!("{name} ended without an answer."),
+            },
+            "Read it",
+            "Shows the whole answer and what it rests on.",
+        ),
+        _ => return None,
     };
     Some(Need {
-        id: format!("run:{}:review", run.run_id.0),
-        asks: format!("{name} is finished. {files} for your review."),
+        id: format!("run:{}:{what}", run.run_id.0),
+        asks,
         since_ms: run.since_ms,
         by_ms: None,
         holds_up: Vec::new(),
@@ -228,8 +269,8 @@ fn review(run: &Record) -> Option<Need> {
             run: run.run_id.clone(),
         },
         offers: vec![Offer {
-            label: "Review it".into(),
-            effect: "Shows every change. Your project is untouched until you apply them.".into(),
+            label: label.into(),
+            effect: effect.into(),
             way_back: true,
             deed: Deed::ReviewRun {
                 run: run.run_id.clone(),

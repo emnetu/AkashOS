@@ -96,19 +96,44 @@ pub(super) fn follow(world: World) {
     }
 }
 
+fn folder_command() -> Option<&'static str> {
+    let search = window().location().search().ok()?;
+    let options = web_sys::UrlSearchParams::new_with_str(&search).ok()?;
+    match options.get("folders")?.as_str() {
+        "sh" => Some("./akash FOLDER"),
+        "cmd" => Some(r".\akash.cmd FOLDER"),
+        _ => None,
+    }
+}
+
 pub fn first_start(world: World) -> impl IntoView {
+    let folder = folder_command();
+    let samples = move |_| {
+        if window().location().set_hash("next/fixture/3").is_err() {
+            world.trouble("Couldn't open the sample projects.");
+        }
+    };
     view! {
-        <header class="w-all">
-            <h1>"No projects yet"</h1>
-            <Show when=move || world.ready.get()>
-                <p>"The start script can't open a folder yet. "
-                    <a class="link word" href="#next/fixture/3">"Try the sample projects"</a>
-                    " without signing in."
-                </p>
-                <p>"You can ask AkashOS to answer on this computer or connect an AI."</p>
+        <Show when=move || world.ready.get()>
+            <header class="w-all">
+                <h1>"Welcome to AkashOS"</h1>
+                {folder.map(|command| view! {
+                    <p>"To open your own folder, run " <code>{command}</code>
+                        " from the AkashOS folder. Replace FOLDER with the path to your project."</p>
+                })}
+                <p>"Try it with sample projects, or connect an AI you already use."</p>
+                <button class="primary" style="margin-top:var(--space-4)" on:click=samples>
+                    "Try the sample projects"
+                </button>
                 {ways(world)}
-            </Show>
-        </header>
+                <p>"Without an AI, AkashOS answers from what's on this computer."</p>
+                {folder.is_none().then(|| view! {
+                    <small style="display:block;margin-top:var(--space-3)">
+                        "Opening your own folder comes with the next version of the start script."
+                    </small>
+                })}
+            </header>
+        </Show>
     }
 }
 

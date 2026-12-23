@@ -13,6 +13,26 @@ use crate::{
 };
 
 const NEWEST: &str = "/api/history/next";
+const UNDONE: &str = "/api/history/next?back=true";
+
+/// The change that can be taken back next, and the one that was undone last.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ahead {
+    pub undo: Option<PastChange>,
+    pub again: Option<PastChange>,
+}
+
+impl Ahead {
+    pub async fn look() -> Result<Self, Refused> {
+        if live::preview() {
+            return Ok(Self::default());
+        }
+        Ok(Self {
+            undo: live::get(NEWEST).await?,
+            again: live::get(UNDONE).await?,
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Which {
@@ -37,10 +57,10 @@ impl Which {
                 return Ok(bin.deletion(id));
             }
             Self::Newest => NEWEST,
-            Self::Undone => "/api/history/next?back=true",
+            Self::Undone => UNDONE,
         };
         let next = live::get::<Option<PastChange>>(path).await?;
-        Ok(next.map(|change| change.seq))
+        Ok(next.and_then(|change| Some(past::way_back(&change)?.1)))
     }
 }
 

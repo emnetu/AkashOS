@@ -233,6 +233,7 @@ impl Sample {
             .with_value(|steps| steps.get(id).cloned())
             .unwrap_or_else(|| vec![run.last.clone()]);
         Ok(RunDetail {
+            rules: Vec::new(),
             run,
             steps,
             read: vec![],
@@ -319,10 +320,12 @@ pub(super) fn review(run: &Run) -> RunReview {
             sentences,
             unsaid,
             not_done: vec![],
+            found: vec![],
         }),
         blocks,
         files: vec![],
         outdated: vec![],
+        wanted: vec![],
     }
 }
 
@@ -455,6 +458,7 @@ pub(super) fn kite() -> Run {
         project: "Skerry".into(),
         task: "People whose boat is cancelled can swap their ticket.".into(),
         about: None,
+        may_change: Default::default(),
         by: RunAgent::Practice,
         state: RunState::NeedsYou,
         since_ms: asked_ms,
@@ -463,6 +467,7 @@ pub(super) fn kite() -> Run {
         question: Some(question),
         saying: None,
         report: None,
+        seen: false,
         last: RunStep {
             seq: 1,
             at_ms: asked_ms,

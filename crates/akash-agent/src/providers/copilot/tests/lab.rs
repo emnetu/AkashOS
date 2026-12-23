@@ -125,6 +125,7 @@ impl Lab {
         self.played.model.play(lines);
         let run = self.runs.start(RunStart {
             about: None,
+            may_change: Default::default(),
             project_id: ProjectId("shop".into()),
             task: "Open later on Saturdays.".into(),
             with: RunWith::Model {
@@ -215,7 +216,8 @@ fn given(request: &Value) -> BTreeSet<String> {
 }
 
 fn finished() -> Vec<model::Line> {
-    let end = json!({"report": "Saturdays start at 9.", "sentences": [], "not_done": []});
+    let end =
+        json!({"report": "Saturdays start at 9.", "sentences": [], "not_done": [], "found": []});
     vec![
         Use(vec![("finish", end.clone())]),
         Use(vec![("finish", end)]),

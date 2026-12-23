@@ -7,6 +7,7 @@ use akash_kernel::RecoveryFolder;
 
 use crate::{
     Result,
+    progress::Amount,
     store::View,
     tree::{self, Folder, Listing, Node, Raw},
 };
@@ -140,13 +141,23 @@ impl Plan<'_> {
         Ok(sum)
     }
 
-    /// How many files come back with this.
-    pub fn coming(&self, node: &Node) -> Result<u64> {
-        let Node::Folder(folder) = node else {
-            return Ok(u64::from(!matches!(node, Node::NotSaved(_))));
-        };
-        let listing = self.view.listing(&folder.listing)?;
-        listing.0.iter().map(|(_, node)| self.coming(node)).sum()
+    /// What comes back with this.
+    pub fn coming(&self, node: &Node) -> Result<Amount> {
+        let mut sum = Amount::default();
+        match node {
+            Node::File(file) => {
+                sum.files = 1;
+                sum.bytes = file.bytes;
+            }
+            Node::Link(_) => sum.files = 1,
+            Node::NotSaved(_) => {}
+            Node::Folder(folder) => {
+                for (_, node) in &self.view.listing(&folder.listing)?.0 {
+                    sum += self.coming(node)?;
+                }
+            }
+        }
+        Ok(sum)
     }
 
     /// Whether one of these Git folders has other commits, branches or stashes. The rest of

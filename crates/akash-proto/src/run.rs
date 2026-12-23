@@ -26,7 +26,25 @@ pub struct RunStart {
     /// Where they were when they wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<RunAbout>,
+    #[serde(default)]
+    pub may_change: MayChange,
     pub with: RunWith,
+}
+
+/// What an agent may change in its copy. Every tool that writes asks AkashOS first, so the
+/// window can say this as a fact. It can read the rest either way.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MayChange {
+    #[default]
+    Everything,
+    /// These files, and all there is or will be in these folders. A folder ends with a slash.
+    /// At most 50, and each of them has to be there.
+    Only { paths: Vec<String> },
+    /// Everything but these.
+    Except { paths: Vec<String> },
+    /// The task is a question, and what comes back is an answer.
+    Nothing,
 }
 
 /// The place a task is about, as it stands on the person's screen. The agent gets it with the
@@ -113,6 +131,7 @@ pub struct Run {
     pub task: String,
     /// Leads back to where the person was. The project can have other lines there by now.
     pub about: Option<RunAbout>,
+    pub may_change: MayChange,
     pub by: RunAgent,
     pub state: RunState,
     pub since_ms: i64,
@@ -123,8 +142,10 @@ pub struct Run {
     pub question: Option<RunQuestion>,
     /// The sentence it is in the middle of.
     pub saying: Option<Said>,
-    /// What it reported at the end.
+    /// What it reported at the end. When it may change nothing, this is the answer.
     pub report: Option<Said>,
+    /// The person has opened what it handed over. An answer doesn't need them any more then.
+    pub seen: bool,
     pub last: RunStep,
     pub steps: u32,
     pub read: u32,
@@ -296,10 +317,13 @@ pub struct RunResume {
     /// What the agent hears first, in the person's words. A finished run needs them.
     #[serde(default)]
     pub words: Option<String>,
+    /// What it may change from now on. Without this, what it may change already.
+    #[serde(default)]
+    pub may_change: Option<MayChange>,
 }
 
-/// `POST /api/run/stop` answers with the [`Run`], `/api/run/get` with [`RunDetail`],
-/// `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
+/// `POST /api/run/stop` and `/api/run/seen` answer with the [`Run`], `/api/run/get` with
+/// [`RunDetail`], `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
 /// `/api/run/remove` deletes a run and its copy. It never touches the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -310,6 +334,8 @@ pub struct RunRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunDetail {
     pub run: Run,
+    /// The person's rules, as this agent got them.
+    pub rules: Vec<String>,
     pub steps: Vec<RunStep>,
     pub read: Vec<RunRead>,
     pub changed: Vec<RunChange>,
@@ -349,14 +375,88 @@ pub struct LeftOut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LeftOutWhy {
-    /// Looks like a key, a password or another secret.
+    /// Its name says that it holds a key, a password or another secret.
     Private,
+    /// A private key stands in it, under an ordinary name.
+    HoldsKey,
     /// The repository's own data.
     Git,
     /// A link, or a name that isn't safe to use.
     Unsafe,
     TooLarge,
     NotText,
+}
+
+/// `POST /api/run/preview`: a run as it could begin, while the person still writes its task.
+/// Nothing starts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunPlan {
+    pub project_id: ProjectId,
+    #[serde(default)]
+    pub about: Option<RunAbout>,
+    #[serde(default)]
+    pub may_change: MayChange,
+    /// `None` as long as nobody is chosen.
+    #[serde(default)]
+    pub with: Option<RunWith>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunPreview {
+    /// What stands in the way of a start. Without any, a task is all that is missing.
+    pub hurdles: Vec<RunHurdle>,
+    /// The project has other lines than those in `about`: the file as it was saved last. The
+    /// copy gets these.
+    pub unsaved: bool,
+    /// The person's rules, which it gets with the task.
+    pub rules: Vec<String>,
+    /// What no agent gets from this project, the first 500 of `left_out_count`.
+    pub left_out: Vec<LeftOut>,
+    pub left_out_count: u32,
+    /// `false` when the project is so large that AkashOS didn't look at all of it. What it
+    /// missed stays out as well, but nobody knows of it before an agent asks for it.
+    pub whole: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunHurdle {
+    pub at: RunGap,
+    /// For the place, and for a name in what it may change: the one that can't be used, as it
+    /// was sent.
+    pub path: Option<String>,
+    /// One sentence for the person.
+    pub says: String,
+}
+
+/// The part of a plan that has to change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunGap {
+    About,
+    MayChange,
+    With,
+    /// Nothing in the plan. There are too many runs.
+    Room,
+}
+
+/// `POST /api/run/rules` with a [`ProjectRef`](crate::ProjectRef): what the person wants of
+/// every agent in a project, a sentence each. Agents get them as the person's own words, and
+/// one that is at work keeps those it has. Nothing in a project's files counts as a rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRules {
+    pub rules: Vec<String>,
+}
+
+/// `POST /api/run/rules/change`: answers with the [`RunRules`] as they are kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeRules {
+    pub project_id: ProjectId,
+    /// The rules as the window had them. If they are others by now, nothing changes.
+    pub was: Vec<String>,
+    /// All of them. Every line of an entry becomes a rule of its own.
+    pub rules: Vec<String>,
 }
 
 /// The whole result of a run against the project as it is now. Project text: untrusted.
@@ -377,6 +477,8 @@ pub struct RunReview {
     pub files: Vec<ReviewFile>,
     /// Files the agent read that have changed since. Its work may rest on the older text.
     pub outdated: Vec<String>,
+    /// Files it wanted to change and may not. Its work can lack something without them.
+    pub wanted: Vec<String>,
 }
 
 /// The agent names the lines behind each of its sentences. AkashOS checks that they are
@@ -386,8 +488,10 @@ pub struct RunHandover {
     pub sentences: Vec<RunSentence>,
     /// Blocks that no sentence names. Nobody asked for them, as far as anyone can tell.
     pub unsaid: Vec<u32>,
-    /// What it was asked to do and didn't.
+    /// What it was asked to do and didn't, or to find out and couldn't.
     pub not_done: Vec<RunNotDone>,
+    /// What it found out, each with the line that shows it. What has no place is a guess.
+    pub found: Vec<RunFinding>,
 }
 
 /// Something that is true once its blocks are in the project.

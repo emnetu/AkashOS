@@ -8,8 +8,10 @@ mod bin;
 mod changes;
 pub(super) mod connect;
 mod list;
+mod missing;
 mod page;
 mod past;
+mod recall;
 mod row;
 mod saving;
 mod sentences;
@@ -18,7 +20,7 @@ mod undo;
 
 use std::collections::HashMap;
 
-use akash_proto::{Deed, Item, ItemId, Offer, ProviderId};
+use akash_proto::{Deed, Item, ItemId, Offer, PastChange, ProviderId};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -29,7 +31,6 @@ use super::{
     stream::{StreamEvent, StreamRequest},
 };
 use bin::Bin;
-pub use bin::Gone;
 use saving::Saving;
 pub use settings::is_at_code;
 use undo::Which;
@@ -64,7 +65,8 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     match deed {
         Deed::Set { to, .. } => Saving::of(world).wish(to),
         Deed::ShowSettings { about } => settings::open(world, about),
-        Deed::ShowHistory => changes::open(world),
+        Deed::ShowHistory => changes::open(world, false),
+        Deed::ShowBin => changes::open(world, true),
         Deed::Connect { provider } => connect::open(world, provider),
         Deed::Disconnect { provider } => connect::remove(world, provider),
         Deed::Undo { change } => {
@@ -77,9 +79,10 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     None
 }
 
-/// What is in the bin, for whoever shows it or lists it.
+/// What is in the bin, each item with the change that deleted it, for whoever shows one.
+/// `bin_until_ms` of the change is how long it is kept.
 #[allow(dead_code)]
-pub fn gone(world: World) -> ReadSignal<HashMap<ItemId, Gone>> {
+pub fn gone(world: World) -> ReadSignal<HashMap<ItemId, PastChange>> {
     let bin = Bin::of(world);
     if bin.is_new() {
         Saving::of(world).look_in_bin();
@@ -109,17 +112,18 @@ pub fn press(world: World, key: &Pressed) -> bool {
     let event = key.event;
     let alt = event.alt_key() && !event.ctrl_key() && !event.meta_key();
     let alt_shift_z = alt && event.shift_key() && event.key().eq_ignore_ascii_case("z");
-    if key.ctrl(",") {
-        settings::turn(world);
+    let act: fn(World) = if key.ctrl(",") {
+        settings::turn
     } else if alt && !event.shift_key() && event.key().eq_ignore_ascii_case("h") {
-        changes::turn(world);
+        changes::turn
     } else if alt_shift_z || (!key.writing && key.ctrl_shift("z")) {
-        // Held down, it would bring back everything there is.
-        if !event.repeat() {
-            Saving::of(world).undo(Which::Undone);
-        }
+        |world| Saving::of(world).undo(Which::Undone)
     } else {
         return false;
+    };
+    // Held down, it would open and close a page, or bring back everything there is.
+    if !event.repeat() {
+        act(world);
     }
     true
 }
@@ -133,6 +137,8 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     asked::asked(&words.text, &now, at_code, last)
         .into_iter()
         .map(|meant| asked::offer(meant, &now, &providers))
+        .chain(recall::offers(world, words))
+        .chain(missing::offers(world, words))
         .chain(connect::offers(words, &providers))
         .collect()
 }
@@ -152,6 +158,8 @@ pub fn Foot() -> impl IntoView {
 #[component]
 pub fn Load() -> impl IntoView {
     let world = World::expect();
+    recall::watch(world);
+    missing::watch(world);
     connect::follow(world);
     view! {
         <button class="w-system-open" on:click=move |_| settings::turn(world)>
@@ -160,6 +168,7 @@ pub fn Load() -> impl IntoView {
             <kbd>"Ctrl ,"</kbd>
         </button>
         <button class="w-system-open" on:click=move |_| changes::turn(world)>
+            <Sign icon=Icon::Clock />
             "What changed "
             <kbd>"Alt H"</kbd>
         </button>

@@ -82,6 +82,9 @@ export async function still(page) {
 export async function where(page) {
   return page.evaluate(() => {
     const at = document.activeElement;
+    // Far away the person sees the sheet. Where it hangs in the world says nothing.
+    const near = document.querySelector("[data-testid=world][data-near]");
+    const sheet = document.querySelector(".w-far")?.getBoundingClientRect();
     const layer = document.querySelector(".w-world");
     return {
       focus: at?.id || at?.dataset?.testid || at?.tagName,
@@ -89,7 +92,7 @@ export async function where(page) {
       caret: at?.selectionStart ?? null,
       end: at?.selectionEnd ?? null,
       scroll: at?.scrollTop ?? null,
-      view: layer?.style.transform ?? null,
+      view: near ? layer.style.transform : [sheet?.left, sheet?.top, sheet?.width].map(Math.round).join(" "),
     };
   });
 }
