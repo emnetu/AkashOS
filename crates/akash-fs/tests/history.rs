@@ -6,9 +6,9 @@ use akash_fs::{AkashFs, By, FsError, Query};
 use akash_kernel::MemoryKernel;
 use akash_proto::{
     Actor, Appearance, Email, HistoryEntry, HistoryQuery, HistoryTarget, HistoryVersion,
-    Importance, Item, ItemBody, ItemKind, Layout, Live, Media, Metric, MotionPreference, Note,
-    PastChange, Person, Placement, PlacementContent, Point, Provenance, ProviderId, Rollup, RunId,
-    SessionId, Settings, Todo, UndoOutcome, Unit, VIEW_VERSION, ViewSpec, Who,
+    Importance, Item, ItemBody, ItemKind, Layout, Live, Media, MemoryId, Metric, MotionPreference,
+    Note, PastChange, Person, Placement, PlacementContent, Point, Provenance, ProviderId, Rollup,
+    RunId, SessionId, Settings, Todo, UndoOutcome, Unit, VIEW_VERSION, ViewSpec, Who,
 };
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -100,6 +100,30 @@ fn undone(by: &By, seq: u64) -> PastChange {
         Some(UndoOutcome::Done { change, .. }) => change,
         refused => panic!("change {seq} could not be undone: {refused:?}"),
     }
+}
+
+#[test]
+fn forgetting_purges_even_undone_revisions_but_not_other_history() {
+    let (_, fs) = new();
+    let me = fs.by(Actor::Person);
+    let id = MemoryId("first".into());
+    let write = |v| fs.save_memories(&[(id.clone(), vec![v; 120])]).unwrap()[0];
+    let saved = write(1);
+    me.put(lease()).unwrap();
+    let kept = last(&fs);
+    let corrected = write(2);
+    assert_eq!(last(&fs).sentence, "Corrected a memory");
+    assert!(fs.by(Actor::AkashOs).undo(corrected).unwrap().is_none());
+    undone(&me, corrected);
+    assert_eq!(fs.sealed_memories().unwrap(), [(id.clone(), vec![1; 120])]);
+    let removed = undone(&me, saved);
+    assert_eq!(bin(&fs), std::slice::from_ref(&removed));
+    fs.forget_memories(&[id]).unwrap();
+    assert!(fs.sealed_memories().unwrap().is_empty());
+    assert!(bin(&fs).is_empty());
+    assert_eq!(changes(&fs, HistoryQuery::default()), [kept]);
+    assert!(me.undo(removed.seq).unwrap().is_none());
+    assert!(me.undo(corrected).unwrap().is_none());
 }
 
 #[test]

@@ -17,8 +17,8 @@ use std::{fmt, slice};
 
 use akash_proto::{
     Actor, HISTORY_BYTES, HISTORY_DAYS, History, HistoryEntry, HistoryQuery, HistoryTarget,
-    HistoryVersion, Item, ItemId, ItemKind, PastChange, Placement, RecordedSetting, Settings,
-    UndoOutcome,
+    HistoryVersion, Item, ItemId, ItemKind, MemoryId, PastChange, Placement, RecordedSetting,
+    Settings, UndoOutcome,
 };
 use redb::{Key, ReadTransaction, ReadableTable, TableDefinition, Value};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -39,6 +39,7 @@ const STATES: TableDefinition<(&str, u64), u64> = TableDefinition::new("history 
 const TOTALS: TableDefinition<(), (u64, u64, Option<i64>)> = TableDefinition::new("history totals");
 
 const CANVAS: &str = "canvas";
+const MEMORIES: &str = "memories";
 const SETTINGS: (&str, &str) = ("settings", "person");
 
 const KEPT_MS: i64 = HISTORY_DAYS * 24 * 60 * 60 * 1_000;
@@ -153,6 +154,9 @@ impl By<'_> {
         let Some(row) = store.row(seq, now_ms)? else {
             return Ok(None);
         };
+        if matches!(row.target, HistoryTarget::Memory { .. }) && self.actor != Actor::Person {
+            return Ok(None);
+        }
         let stored = store.stored(&row.target)?;
         let now = store.version(&row.target, stored.as_deref())?;
         let Some(replaced) = store.replaced(&row, stored, now_ms)? else {
@@ -204,6 +208,71 @@ impl AkashFs {
 
     pub fn settings(&self) -> Result<Settings> {
         self.store.read()?.settings()
+    }
+
+    /// Private, already sealed by the memory service. Never part of item search.
+    pub fn sealed_memories(&self) -> Result<Vec<(MemoryId, Vec<u8>)>> {
+        Ok(self
+            .store
+            .records(MEMORIES)?
+            .into_iter()
+            .map(|(id, bytes)| (MemoryId(id), bytes))
+            .collect())
+    }
+
+    /// Saves the person's changes in one transaction, with an undo number per revision.
+    pub fn save_memories(&self, revisions: &[(MemoryId, Vec<u8>)]) -> Result<Vec<u64>> {
+        let _changing = self.change();
+        let mut numbers = Vec::with_capacity(revisions.len());
+        self.record_as(&Actor::Person, |recording| {
+            for (id, bytes) in revisions {
+                let seq = recording.next;
+                let target = HistoryTarget::Memory { id: id.clone() };
+                recording.watch(&[target], None, |change| {
+                    change.set_record(MEMORIES, &id.0, bytes)
+                })?;
+                if recording.next == seq {
+                    return Err(FsError::Store("expected a new memory revision".into()));
+                }
+                numbers.push(seq);
+            }
+            Ok(())
+        })?;
+        Ok(numbers)
+    }
+
+    /// Also forget a memory that was undone. No undo, bin entry or new history row.
+    /// May be repeated after a power cut while its key was being erased.
+    pub fn forget_memories(&self, ids: &[MemoryId]) -> Result<()> {
+        let _changing = self.change();
+        self.store.write(|change| {
+            let (next, mut used, left_early) = change.totals()?;
+            let mut rows = change.0.open_table(ROWS).map_err(broken)?;
+            let mut replaced = change.0.open_table(REPLACED).map_err(broken)?;
+            let mut states = change.0.open_table(STATES).map_err(broken)?;
+            for id in ids {
+                change.remove_record(MEMORIES, &id.0)?;
+                let address = address(&HistoryTarget::Memory { id: id.clone() });
+                let range = (address.as_str(), 0)..=(address.as_str(), u64::MAX);
+                let entries = states
+                    .range(range)
+                    .map_err(broken)?
+                    .map(|row| Ok(row.map_err(broken)?.0.value().1))
+                    .collect::<Result<Vec<_>>>()?;
+                for seq in entries {
+                    if let Some(row) = rows.remove(seq).map_err(broken)? {
+                        used = used.saturating_sub(row.value().1);
+                    }
+                    replaced.remove(seq).map_err(broken)?;
+                    states.remove((address.as_str(), seq)).map_err(broken)?;
+                }
+            }
+            let mut totals = change.0.open_table(TOTALS).map_err(broken)?;
+            totals
+                .insert((), (next, used, left_early))
+                .map_err(broken)?;
+            Ok(())
+        })
     }
 
     /// Everything pinned, by id. One damaged pin must not keep the others from the person.
@@ -379,6 +448,10 @@ impl Recording<'_> {
                     Some(bytes) => change.set_record(CANVAS, id, bytes),
                     None => change.remove_record(CANVAS, id).map(drop),
                 },
+                HistoryTarget::Memory { id } => match value {
+                    Some(bytes) => change.set_record(MEMORIES, &id.0, bytes),
+                    None => change.remove_record(MEMORIES, &id.0).map(drop),
+                },
                 HistoryTarget::Setting { setting } => {
                     let mut settings = change.settings()?;
                     set(&mut settings, *setting, value.unwrap_or_default())?;
@@ -532,6 +605,11 @@ trait Reads {
                 let pin = records.get((CANVAS, id.as_str())).map_err(broken)?;
                 Ok(pin.map(|bytes| bytes.value().to_vec()))
             }
+            HistoryTarget::Memory { id } => {
+                let records = self.table(RECORDS)?;
+                let memory = records.get((MEMORIES, id.0.as_str())).map_err(broken)?;
+                Ok(memory.map(|bytes| bytes.value().to_vec()))
+            }
             HistoryTarget::Setting { setting } => {
                 let mut settings = recorded(&self.settings()?)?.into_iter();
                 let stored = settings.find(|(recorded, _)| recorded == setting);
@@ -560,6 +638,7 @@ trait Reads {
             }
             HistoryTarget::Pin { id } => readable(format_args!("pin {id}"), stored)
                 .map(|placement| HistoryVersion::Pin { placement }),
+            HistoryTarget::Memory { id } => Some(HistoryVersion::Memory { id: id.clone() }),
             HistoryTarget::Setting { setting } => {
                 let mut settings = self.settings()?;
                 let is_set = set(&mut settings, *setting, stored).is_ok();
@@ -709,6 +788,7 @@ fn address(target: &HistoryTarget) -> String {
     match target {
         HistoryTarget::Item { id, .. } => format!("item/{id}"),
         HistoryTarget::Pin { id } => format!("pin/{id}"),
+        HistoryTarget::Memory { id } => format!("memory/{}", id.0),
         HistoryTarget::Setting { setting } => {
             let setting = match setting {
                 RecordedSetting::Name => "name",
