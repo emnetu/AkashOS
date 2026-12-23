@@ -1,7 +1,6 @@
 //! Serves the surface's own files, and tells the browser what the surface may do.
 
 use std::{
-    borrow::Cow,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -20,13 +19,13 @@ use sha2::{Digest, Sha256};
 use crate::reply::{Fault, file};
 
 const ENTRY: &str = "index.html";
+const DEV_SERVERS: &str = "http://localhost:* http://127.0.0.1:*";
 
 const POLICY: &str = "default-src 'none'; \
     style-src 'self' 'unsafe-inline'; \
     img-src 'self' data: blob:; \
     font-src 'self'; \
     media-src 'self'; \
-    connect-src 'self'; \
     worker-src 'self' blob:; \
     base-uri 'none'; \
     form-action 'none'; \
@@ -105,21 +104,28 @@ async fn serve(
 /// Only scripts from this service run, plus the few lines Trunk writes into the page to
 /// start the surface, recognised by their hash.
 fn policy(name: &str, body: &[u8]) -> HeaderValue {
-    let mut policy = Cow::Borrowed(POLICY);
+    let mut policy = POLICY.to_owned();
     if name.ends_with(".html") {
         for script in inline_scripts(&String::from_utf8_lossy(body)) {
             // Browsers hash the text after parsing, which turns every line ending into \n.
             let hash = Sha256::digest(script.replace("\r\n", "\n"));
-            policy.to_mut().push_str(" 'sha256-");
-            BASE64.encode_string(hash, policy.to_mut());
-            policy.to_mut().push('\'');
+            policy.push_str(" 'sha256-");
+            BASE64.encode_string(hash, &mut policy);
+            policy.push('\'');
         }
     }
+    policy.push_str("; connect-src 'self'");
     if name == ENTRY {
-        policy.to_mut().push_str("; frame-src ");
-        policy.to_mut().push_str(&EMBED_ORIGINS.join(" "));
+        // The browser checks the chosen local server. Its page runs its own
+        // WebSocket client; the surface doesn't need a WebSocket permission.
+        policy.push(' ');
+        policy.push_str(DEV_SERVERS);
+        policy.push_str("; frame-src ");
+        policy.push_str(&EMBED_ORIGINS.join(" "));
+        policy.push(' ');
+        policy.push_str(DEV_SERVERS);
     }
-    HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static(POLICY))
+    HeaderValue::try_from(policy).unwrap_or(HeaderValue::from_static(POLICY))
 }
 
 fn inline_scripts(html: &str) -> impl Iterator<Item = &str> {
