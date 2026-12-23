@@ -1,0 +1,12 @@
+# Only what the build needs. Everything else, including anything private, stays out.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+**/target
+**/dist
+**/.env*
+**/*.key
+**/*.sealed
+crates/akashd/lab
