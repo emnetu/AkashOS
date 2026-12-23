@@ -99,6 +99,10 @@
   margin: var(--w-2) var(--w-3) var(--w-1);
 }
 
+.w-system-filters:not(:has(button)) {
+  display: none;
+}
+
 .w-system-filters {
   display: flex;
   flex-wrap: wrap;
@@ -161,7 +165,7 @@
 /* What going back to a version changes. It has its height before it's known, so that the
    lines below don't move once it is. */
 .w-system-ahead {
-  min-height: calc(var(--height-control) + 2lh + var(--w-3));
+  min-height: calc(var(--height-control) + 1lh + var(--w-3));
 }
 
 .w .w-system-ahead p {

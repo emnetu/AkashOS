@@ -136,6 +136,9 @@ pub(super) fn others(crew: Crew, group: &Group) -> AnyView {
                         QuestionState::Open => format!("since {}", clock.stamp(q.asked_ms)),
                         QuestionState::LookingAgain { .. } => "looking again".into(),
                         QuestionState::Withdrawn { why, .. } => why.clone(),
+                        QuestionState::Found { place, .. } => {
+                            format!("found it itself: {}, line {}", place.path, place.line)
+                        }
                         QuestionState::Answered {
                             used: Some(place), ..
                         } => {
