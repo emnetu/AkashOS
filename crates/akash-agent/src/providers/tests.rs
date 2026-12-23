@@ -73,6 +73,7 @@ pub(super) fn mail() -> Selection {
 #[derive(Clone, Copy)]
 enum Script {
     Correct,
+    Notice,
     Invalid,
     FollowMail,
     Unsupported,
@@ -110,6 +111,19 @@ async fn complete(
     };
     let system = system.as_str().unwrap();
     let input = input.as_str().unwrap();
+    if matches!(s.script, Script::Notice) {
+        assert!(system.contains("zero-based"));
+        assert!(!system.contains("ViewPlan"));
+        assert_eq!(
+            serde_json::from_str::<Value>(input).unwrap(),
+            json!(["I prefer green labels.", "We chose ink because it lasts."])
+        );
+        return (
+            StatusCode::OK,
+            Json(json!({"status":"completed","output":[{"type":"message",
+            "content":[{"type":"output_text","text":"{\"keep\":[1]}"}]}]})),
+        );
+    }
     assert!(system.contains("Card library") && system.contains("ViewPlan"));
     assert!(system.contains("window_ended_days_ago"));
     let data: Value = serde_json::from_str(input).unwrap();
@@ -132,6 +146,7 @@ async fn complete(
         "cards": [{"kind": "email", "variant": "letter", "items": ["mail-one"]}]
     });
     match s.script {
+        Script::Notice => unreachable!(),
         Script::Correct if n == 0 => plan["cards"][0]["items"][0] = json!("unknown"),
         Script::Correct => assert!(system.contains("cards[0].items[0]")),
         Script::Invalid => plan["cards"][0]["variant"] = json!("unlisted"),
@@ -555,6 +570,29 @@ fn open(kernel: Arc<MemoryKernel>, server: &StandIn) -> Agent {
         .endpoint
         .clone_from(&server.api.endpoint);
     agent
+}
+
+#[tokio::test]
+async fn noticing_sends_only_candidate_lines_to_a_connected_provider_once() {
+    let id = ProviderId::Gpt;
+    let server = stand_in(id, Script::Notice).await;
+    let agent = open(Arc::new(MemoryKernel::new(0).unwrap()), &server);
+    agent.fs.put(mail().hits.remove(0).item).unwrap();
+    let lines = &["I prefer green labels.", "We chose ink because it lasts."];
+    assert!(agent.notice(id, lines).await.unwrap().is_none());
+    agent
+        .connect(
+            id,
+            Connect::ApiKey {
+                key: server.input.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(agent.notice(id, lines).await.unwrap(), Some(vec![1]));
+    agent.disconnect(id).await.unwrap();
+    assert!(agent.notice(id, lines).await.unwrap().is_none());
+    assert_eq!(server.calls.load(Ordering::SeqCst), 1);
 }
 
 pub(super) fn drill(compose_locally: bool) -> AskRequest {
