@@ -34,7 +34,7 @@ use crate::live;
 pub const THING: &str = "code";
 /// Its name while no file is open.
 pub const TITLE: &str = "Code";
-/// What the first thing to press is called while no file is open.
+/// What the list of changes is called, which shows while no file is open.
 pub const FIRST: &str = "find";
 /// The service watches this many files for one window.
 const WATCHED: usize = 32;
@@ -286,6 +286,7 @@ impl Area {
             StreamEvent::Terminal { .. }
             | StreamEvent::Runs(_)
             | StreamEvent::Machine { .. }
+            | StreamEvent::Memory { .. }
             | StreamEvent::Checkpoints { .. } => return,
         };
         let Some(place) = self.world.place_of(&event.project_id) else {
@@ -343,6 +344,11 @@ impl Work {
 
     pub fn project(&self) -> Option<ProjectId> {
         self.place.project.get_untracked()
+    }
+
+    /// Neither a file nor a comparison is open.
+    pub fn is_empty(&self) -> bool {
+        self.current.with(Option::is_none) && !self.reading.open.get()
     }
 
     pub fn thing(&self) -> Option<Thing> {
@@ -537,7 +543,7 @@ impl Work {
         let field = match self.current.get_untracked() {
             Some(file) => file.field(),
             None if self.reading.open.get_untracked() => diff::FIELD.to_owned(),
-            None => FIRST.to_owned(),
+            None => return focus::to_part(world, thing, FIRST),
         };
         focus::to_field(world, thing, field);
     }
@@ -549,7 +555,8 @@ impl Work {
         }
     }
 
-    /// After a choice, whoever used the keyboard goes to the next one, or back into the text.
+    /// A button goes away once it was pressed. Whoever did that with the keyboard goes to the
+    /// next choice, or back into the text.
     pub fn go_on(self, file: File) {
         let world = self.area.world;
         let Some(thing) = self.thing() else { return };
@@ -712,7 +719,7 @@ impl Work {
 }
 
 impl File {
-    fn new(key: Key, path: &str) -> Self {
+    pub fn new(key: Key, path: &str) -> Self {
         Self {
             key,
             path: StoredValue::new(path.to_owned()),
@@ -780,7 +787,7 @@ impl File {
         if was_there && self.revision.get_value() == read.revision {
             return;
         }
-        self.revision.set_value(read.revision);
+        self.is_at(read.revision);
         if was_there {
             self.hear(split(&read.text).0);
             return;
@@ -791,7 +798,7 @@ impl File {
                 self.hear(split(&read.text).0);
                 let is_draft = self.draft.standing.get_untracked() == Standing::Draft;
                 if is_draft && self.draft.note.with_untracked(Option::is_none) {
-                    self.draft.say("Draft restored.", None);
+                    self.draft.say("Draft restored.");
                 }
             }
             None => self.begin(Text::new(&read.text)),
@@ -808,6 +815,7 @@ impl File {
 
     fn restore(&self, kept: &Kept) {
         self.resume(Text::new(&kept.mine), split(&kept.base).0);
+        self.draft.typed.set_value((0, kept.at_ms));
         self.kept.set_value(Some((0, 0, Standing::Draft)));
     }
 

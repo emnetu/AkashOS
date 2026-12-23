@@ -9,8 +9,10 @@ use std::ops::Range;
 use akash_diff::{line_diff, mark_words};
 #[cfg(test)]
 use akash_proto::DiffLineKind;
-use akash_proto::{BlockStanding, DiffLine};
+use akash_proto::{BlockStanding, DiffLine, Unseen};
 use serde::Serialize;
+
+use crate::unseen::marks;
 
 /// Blocks in one review. After that, every further file is a single one.
 pub(crate) const BLOCKS: usize = 4000;
@@ -125,6 +127,22 @@ pub(crate) fn lines(data: Data<'_>) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
+/// A version with the line ends the file has now. A checkout changes them, and that is
+/// nobody's change. `None` when it has them already, or when the file has several kinds.
+pub(crate) fn ended_like(version: Data, now: Data) -> Option<Vec<u8>> {
+    let (mine, now) = version.and_then(text).zip(now.and_then(text))?;
+    let ends = |text: &str| {
+        let crlf = text.matches("\r\n").count();
+        (crlf, text.matches('\n').count() - crlf)
+    };
+    let other = match (ends(now), ends(mine)) {
+        ((0, 1..), (1.., _)) => mine.replace("\r\n", "\n"),
+        ((1.., 0), (_, 1..)) => mine.replace("\r\n", "\n").replace('\n', "\r\n"),
+        _ => return None,
+    };
+    Some(other.into_bytes())
+}
+
 impl<'a> Compared<'a> {
     /// `mine` is what the agent changed between `start` and `agent`.
     pub fn new(start: Data<'a>, agent: Data<'a>, now: Data<'a>, mine: Edits) -> Self {
@@ -211,6 +229,12 @@ impl<'a> Compared<'a> {
         Some(Some(
             put(start, 0..start.len(), edits.into_iter()).into_bytes(),
         ))
+    }
+
+    /// What nobody sees in the agent's new lines.
+    pub fn unseen(&self) -> Vec<Unseen> {
+        let new = self.mine.all.iter().map(|edit| edit.new.clone());
+        new.flat_map(|lines| marks(&self.sides[1], lines)).collect()
     }
 
     /// Every block with its lines, as far as there is room.

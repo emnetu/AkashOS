@@ -1,52 +1,73 @@
 //! What leads on from an answer, and what its pieces share.
 
-use akash_proto::{Ask, DrillTarget, Item, ItemAction};
+use akash_proto::{Ask, Deed, DrillTarget, Item, ItemAction};
 use leptos::prelude::*;
 
 use super::question::{Question, act};
 use crate::{
     canvas::cards::format::{Clock, capital, typeset},
-    world::state::{Thing, World},
+    world::{
+        areas,
+        state::{Thing, World},
+    },
 };
-/// Where something in an answer leads. It opens beside the answer.
+
+/// Where something in an answer leads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Way {
-    to: DrillTarget,
+    to: To,
     title: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum To {
+    /// Another answer, which opens beside this one.
+    Answer(DrillTarget),
+    /// Something in the world: a line of code, a terminal, an agent's work.
+    There(Deed),
 }
 
 impl Way {
     pub fn item(item: &Item) -> Self {
         Self {
-            to: DrillTarget::from(&item.id),
+            to: To::Answer(DrillTarget::from(&item.id)),
             title: typeset(&item.title),
         }
     }
 
     pub fn related(item: &Item) -> Self {
         Self {
-            to: DrillTarget::Related {
+            to: To::Answer(DrillTarget::Related {
                 id: item.id.clone(),
-            },
+            }),
             title: format!("What goes with {}", typeset(&item.title)),
         }
     }
 
     pub fn ask(request: &str) -> Self {
         Self {
-            to: DrillTarget::Ask {
+            to: To::Answer(DrillTarget::Ask {
                 request: request.to_owned(),
-            },
+            }),
             title: capital(&typeset(request)),
         }
+    }
+
+    /// To what a record opens. There is none where this window can't show it yet.
+    pub fn there(deed: &Deed) -> Option<Self> {
+        areas::missing(deed).is_none().then(|| Self {
+            to: To::There(deed.clone()),
+            title: String::new(),
+        })
     }
 
     /// What kind of way it is, and to which item, for whoever tests the window.
     pub fn named(&self) -> (&'static str, Option<String>) {
         match &self.to {
-            DrillTarget::Item { id } => ("item", Some(id.to_string())),
-            DrillTarget::Related { id } => ("related", Some(id.to_string())),
-            DrillTarget::Ask { .. } => ("ask", None),
+            To::Answer(DrillTarget::Item { id }) => ("item", Some(id.to_string())),
+            To::Answer(DrillTarget::Related { id }) => ("related", Some(id.to_string())),
+            To::Answer(DrillTarget::Ask { .. }) => ("ask", None),
+            To::There(_) => ("there", None),
         }
     }
 }
@@ -75,6 +96,10 @@ impl Here {
 
     pub fn follow(&self, way: Way) {
         let Way { to, title } = way;
+        let to = match to {
+            To::Answer(to) => to,
+            To::There(deed) => return self.world.run(deed),
+        };
         let key = self.thing.key;
         let id = match &to {
             DrillTarget::Item { id } => format!("item-{id}"),

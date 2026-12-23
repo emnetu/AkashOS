@@ -17,6 +17,7 @@ use super::{
     answers, areas, flag,
     focus::Why,
     icon::{Icon, Sign},
+    keys::{self, Keys},
     state::{Key, Place, World},
 };
 use found::{Found, PAGE};
@@ -326,7 +327,7 @@ pub fn Field() -> impl IntoView {
             return;
         }
         let (count, at) = untrack(|| (count(), chosen.get()));
-        let command = event.ctrl_key() || event.meta_key();
+        let is = |name| keys::pressed(name, &event);
         let long = found.with_untracked(Option::is_some);
         let more = untrack(below) > 0;
         match event.key().as_str() {
@@ -337,12 +338,12 @@ pub fn Field() -> impl IntoView {
             "Enter" if event.repeat() => {}
             _ if count == 0 => return,
             "Enter" => take(at),
+            _ if long && is("Ctrl Home") => turn(isize::MIN),
+            _ if long && is("Ctrl End") => turn(isize::MAX),
             "ArrowDown" if long => turn(1),
             "ArrowUp" if long && !(more && at == 0) => turn(-1),
             "PageDown" if long => turn(PAGE as isize),
             "PageUp" if long => turn(-(PAGE as isize)),
-            "End" if long && command => turn(isize::MAX),
-            "Home" if long && command => turn(isize::MIN),
             "ArrowDown" => asking.choose((at + 1) % count),
             "ArrowUp" => asking.choose((at + count - 1) % count),
             _ => return,
@@ -359,11 +360,6 @@ pub fn Field() -> impl IntoView {
     };
     let asks = move || found.with(|found| found.as_ref()?.asks);
     let shows = move || count() > 0 || found.with(Option::is_some);
-    // In a text a stroke is one, so there it takes two keys.
-    let key = move || match world.at.get().thing {
-        Some(_) => "Ctrl K",
-        None => "/",
-    };
     view! {
         <div class="w-ask" data-open=move || asking.open.get() on:focusout=left>
             <div class="w-ask-more" hidden=move || !asking.open.get() || !shows()>
@@ -422,6 +418,7 @@ pub fn Field() -> impl IntoView {
                     aria-label=move || asks().unwrap_or("Ask AkashOS")
                     aria-autocomplete="list"
                     aria-controls="w-entries"
+                    aria-keyshortcuts=keys::spoken("Ctrl K")
                     aria-expanded=move || (count() > 0).to_string()
                     aria-activedescendant=move || {
                         (count() > 0 && !waits.get()).then(|| format!("w-entry-{}", chosen.get()))
@@ -437,7 +434,7 @@ pub fn Field() -> impl IntoView {
                     on:input=move |event| asking.write(event_target_value(&event))
                     on:keydown=press
                 />
-                <kbd>{key}</kbd>
+                <Keys of="Ctrl K" />
                 <Sign icon=Icon::Return />
             </label>
         </div>

@@ -4,7 +4,7 @@
 use akash_proto::{QuestionState, RunFinding, RunLines, RunPlace, RunQuestion};
 use leptos::prelude::*;
 
-use crate::world::work::diff::{Source, paint};
+use crate::world::work::diff::{Source, paint, source_text};
 
 fn code(path: &str, start: u32, here: Option<u32>, lines: Vec<String>) -> impl IntoView + use<> {
     let source = Source::new(path);
@@ -15,7 +15,7 @@ fn code(path: &str, start: u32, here: Option<u32>, lines: Vec<String>) -> impl I
             let n = start.saturating_add(index as u32);
             view! {
                 <li data-here=here == Some(n)>
-                    <span>{n}</span><code dir="ltr" use:paint=source>{line}</code>
+                    <span>{n}</span><code dir="ltr" use:paint=source>{source_text(&line)}</code>
                 </li>
             }
         })

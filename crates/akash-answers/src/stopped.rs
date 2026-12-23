@@ -50,10 +50,38 @@ pub struct Spot {
     pub code: String,
 }
 
-/// Someone's last night began with the evening before.
-fn evening(day: Day, clock: Clock) -> Range<i64> {
+/// Where somebody looked for traces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Looked<'a> {
+    /// How many projects have their folder open.
+    pub projects: usize,
+    /// Those that could not be read, or not completely.
+    pub missed: &'a [String],
+}
+
+impl Looked<'_> {
+    fn missed(self) -> Option<String> {
+        let (first, more) = self.missed.split_first()?;
+        let first = akash_cards::in_one_line(&name(first, "a project"), ROOM);
+        let rest = match more.len() {
+            0 => String::new(),
+            1 => " and one more project".into(),
+            more => format!(" and {more} more projects"),
+        };
+        Some(format!("Not everything in {first}{rest} could be read"))
+    }
+}
+
+/// Someone's last night began with the evening before. Without a day it is the last one on
+/// which anything got done.
+fn span(traces: &[Trace], day: Day, clock: Clock) -> Range<i64> {
     match day {
         Day::LastNight => clock.span(Day::Yesterday),
+        Day::Last => {
+            let known = traces.iter().map(|trace| trace.at_ms);
+            let newest = known.filter(|at| *at <= clock.now_ms).max();
+            newest.map_or(0..0, |newest| clock.around(newest))
+        }
         day => clock.span(day),
     }
 }
@@ -61,7 +89,7 @@ fn evening(day: Day, clock: Clock) -> Range<i64> {
 /// The trace to tell about, and whether it is of the day that was asked for. What the person
 /// saved comes before any commit, because it is certainly theirs.
 pub fn pick(traces: &[Trace], day: Day, clock: Clock) -> Option<(&Trace, bool)> {
-    let asked = evening(day, clock);
+    let asked = span(traces, day, clock);
     let known = traces.iter().filter(|trace| trace.at_ms <= clock.now_ms);
     let of_the_day = known.clone().filter(|trace| asked.contains(&trace.at_ms));
     let is_saved = |trace: &&Trace| matches!(trace.what, What::Saved { .. });
@@ -136,7 +164,7 @@ impl Trace {
                         line: spot.as_ref().map(|spot| spot.line),
                     });
                 match spot {
-                    None => record.without(FieldName::Line, "The file has changed since."),
+                    None => record.without(FieldName::Line, "The line isn't known any more."),
                     Some(Spot { line, code }) => {
                         let record = record.with(FieldName::Line, Value::count(line as usize));
                         match code.is_empty() {
@@ -166,17 +194,24 @@ impl Trace {
     }
 }
 
-/// `spot` belongs to what [`pick`] picks. Without `open` projects nothing could be read.
-pub fn stopped(day: Day, traces: &[Trace], spot: Option<Spot>, open: bool, clock: Clock) -> Answer {
+/// `spot` belongs to what [`pick`] picks.
+pub fn stopped(
+    day: Day,
+    traces: &[Trace],
+    spot: Option<Spot>,
+    looked: Looked,
+    clock: Clock,
+) -> Answer {
     let Some((trace, is_of_the_day)) = pick(traces, day, clock) else {
-        return match open {
-            true => {
-                let says = "I can't know that. No edit was recorded yet.";
-                Answer::new(says, "your projects", clock)
-            }
-            false => Answer::unread("I can't know that. No project is open."),
-        };
+        if looked.projects == 0 {
+            return Answer::unread("I can't know that. No project is open.");
+        }
+        let why = looked.missed();
+        let why = why.unwrap_or_else(|| "No edit was recorded yet".into());
+        return Answer::new(format!("I can't know that. {why}."), "your projects", clock);
     };
+    let missing = looked.missed();
+    let missing = missing.map(|missed| format!("{missed}, so there may be something later."));
     let project = akash_cards::in_one_line(&name(&trace.project.name, "a project"), ROOM);
     let missed = format!("I know of no edit {}.", day.said());
     let when = clock.when(trace.at_ms);
@@ -208,13 +243,17 @@ pub fn stopped(day: Day, traces: &[Trace], spot: Option<Spot>, open: bool, clock
         };
         answer.evidence.mentions.push(mention);
         answer.evidence.records.extend([project_record, record]);
+        answer.note = missing;
         return answer.then(&["What did the agents do last night?"]);
     }
     let says = match is_of_the_day {
         true => format!("The last thing I know of is a commit in {project}, {asked}."),
         false => format!("{missed} The last thing was a commit in {project}, {when}."),
     };
-    let span = evening(day, clock);
+    let span = match is_of_the_day {
+        true => span(traces, day, clock),
+        false => clock.around(trace.at_ms),
+    };
     let mut commits: Vec<&Trace> = traces.iter().filter(|other| *other != trace).collect();
     commits.retain(|other| {
         let is_commit = matches!(other.what, What::Committed { .. });
@@ -236,5 +275,6 @@ pub fn stopped(day: Day, traces: &[Trace], spot: Option<Spot>, open: bool, clock
     });
     answer.evidence.records.push(project_record);
     answer.evidence.records.extend(rows);
+    answer.note = missing;
     answer.then(&["What did the agents do last night?"])
 }

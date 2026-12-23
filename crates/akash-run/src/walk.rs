@@ -2,19 +2,18 @@
 
 use std::{
     ops::ControlFlow,
-    path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use akash_kernel::{Entry, Project, ProjectReader};
 use akash_proto::LeftOutWhy;
-use bstr::ByteSlice;
-use gix_glob::pattern::Case;
 
-use crate::copy::{below, join};
+use crate::{
+    copy::{below, join},
+    ignored::{Ignored, Unknown},
+};
 
 const ENTRIES: usize = 100_000;
-const RULES_BYTES: usize = 256 << 10;
 
 pub(crate) enum Seen<'a> {
     File(&'a str),
@@ -22,62 +21,55 @@ pub(crate) enum Seen<'a> {
     LeftOut(&'a str, LeftOutWhy),
 }
 
-/// Goes through the project below `under`, without what its ignore rules leave out.
+/// Goes through the project below `under`. Its ignore rules leave out whatever isn't `named`.
 /// Answers `false` when it stopped before the end, because of `visit`, `stop` or its limit.
 ///
 /// The code search for the person has a walk of its own in `akash-live`. That one doesn't
 /// need to say what it skipped, and shows private names to the person.
 pub(crate) fn walk(
     project: &dyn Project,
+    named: &[String],
     under: &str,
     stop: &AtomicBool,
     visit: &mut dyn FnMut(Seen) -> ControlFlow<()>,
-) -> bool {
-    let mut rules = gix_ignore::Search::default();
-    if let Ok(bytes) = project.git_file("info/exclude", RULES_BYTES) {
-        let _ = rules.add_patterns_buffer(&bytes, "info/exclude", None, Default::default());
-    }
+) -> Result<bool, Unknown> {
     let mut walk = Walk {
         reader: project.reader(),
         under,
         stop,
-        rules,
+        ignored: Ignored::new(project, named)?,
         entries: 0,
         visit,
     };
-    walk.folder("").is_continue()
+    Ok(walk.folder("")?.is_continue())
 }
 
 struct Walk<'a> {
     reader: ProjectReader<'a>,
     under: &'a str,
     stop: &'a AtomicBool,
-    rules: gix_ignore::Search,
+    ignored: Ignored<'a>,
     entries: usize,
     visit: &'a mut dyn FnMut(Seen) -> ControlFlow<()>,
 }
 
 impl Walk<'_> {
-    fn folder(&mut self, folder: &str) -> ControlFlow<()> {
+    fn folder(&mut self, folder: &str) -> Result<ControlFlow<()>, Unknown> {
         // It may have gone since its parent was read.
         let Ok(entries) = self.reader.scan(folder) else {
-            return ControlFlow::Continue(());
+            return Ok(ControlFlow::Continue(()));
         };
         // Build output, also where no rule says so.
         let cache = entries.iter().any(|entry| entry.name == "CACHEDIR.TAG");
         if cache && !folder.is_empty() && !(folder == self.under || below(folder, self.under)) {
-            return ControlFlow::Continue(());
+            return Ok(ControlFlow::Continue(()));
         }
-        let before = self.rules.patterns.len();
-        let has_rules =
-            |entry: &Entry| entry.name == ".gitignore" && !entry.directory && !entry.blocked;
-        if entries.iter().any(has_rules) {
-            self.add_rules(&join(folder, ".gitignore"));
-        }
+        let depth = self.ignored.depth();
+        self.ignored.enter(&mut self.reader, folder, &entries)?;
         for entry in &entries {
             self.entries += 1;
             if self.entries > ENTRIES || self.stop.load(Ordering::Relaxed) {
-                return ControlFlow::Break(());
+                return Ok(ControlFlow::Break(()));
             }
             let path = join(folder, &entry.name);
             let on_the_way = entry.directory && (path == self.under || below(&path, self.under));
@@ -91,48 +83,30 @@ impl Walk<'_> {
                 Some(LeftOutWhy::Unsafe)
             } else if entry.private {
                 Some(LeftOutWhy::Private)
+            } else if self.ignored.leaves_out(false, &path, entry.directory) {
+                Some(LeftOutWhy::Ignored)
             } else {
                 None
             };
-            if let Some(why) = why {
-                let shown = if entry.directory {
-                    format!("{path}/")
-                } else {
-                    path
-                };
-                (self.visit)(Seen::LeftOut(&shown, why))?;
-            } else if on_the_way {
-                // Asked for by name, so it counts even if it is ignored.
-                self.folder(&path)?;
-            } else if !self.ignored(&path, entry.directory) {
-                if entry.directory {
-                    self.folder(&path)?;
-                } else {
-                    (self.visit)(Seen::File(&path))?;
-                }
+            let flow = match why {
+                Some(why) => self.leave_out(&path, entry, why),
+                None if entry.directory => match self.folder(&path) {
+                    // Nobody can tell what in there no agent gets.
+                    Err(Unknown) => self.leave_out(&path, entry, LeftOutWhy::Unsafe),
+                    Ok(flow) => flow,
+                },
+                None => (self.visit)(Seen::File(&path)),
+            };
+            if flow.is_break() {
+                return Ok(flow);
             }
         }
-        self.rules.patterns.truncate(before);
-        ControlFlow::Continue(())
+        self.ignored.leave(depth);
+        Ok(ControlFlow::Continue(()))
     }
 
-    fn add_rules(&mut self, path: &str) {
-        let Ok((bytes, _)) = self.reader.read_tracked(path, RULES_BYTES) else {
-            return;
-        };
-        let root = Path::new("project");
-        let _ =
-            self.rules
-                .add_patterns_buffer(&bytes, root.join(path), Some(root), Default::default());
-    }
-
-    fn ignored(&self, path: &str, directory: bool) -> bool {
-        self.rules
-            .pattern_matching_relative_path(
-                path.as_bytes().as_bstr(),
-                Some(directory),
-                Case::Sensitive,
-            )
-            .is_some_and(|found| !found.pattern.is_negative())
+    fn leave_out(&mut self, path: &str, entry: &Entry, why: LeftOutWhy) -> ControlFlow<()> {
+        let slash = if entry.directory { "/" } else { "" };
+        (self.visit)(Seen::LeftOut(&format!("{path}{slash}"), why))
     }
 }

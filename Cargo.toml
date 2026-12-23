@@ -5,6 +5,7 @@ default-members = [
   "crates/akash-kernel",
   "crates/akash-proto",
   "crates/akash-fs",
+  "crates/akash-memory",
   "crates/akash-cards",
   "crates/akash-figures",
   "crates/akash-space",
@@ -20,12 +21,14 @@ default-members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 repository = "https://github.com/emnetu/AkashOS"
 
 [workspace.dependencies]
 akash-kernel = { path = "crates/akash-kernel" }
 akash-proto = { path = "crates/akash-proto" }
 akash-fs = { path = "crates/akash-fs" }
+akash-memory = { path = "crates/akash-memory" }
 akash-cards = { path = "crates/akash-cards" }
 akash-figures = { path = "crates/akash-figures" }
 akash-space = { path = "crates/akash-space" }

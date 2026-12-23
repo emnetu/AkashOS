@@ -2,7 +2,7 @@
 //! what is shown when nothing better is known, so it is never just a list of titles.
 
 use akash_figures::{Now, Reading, Window, Written};
-use akash_proto::{Item, ItemBody, ItemKind, Metric, Person};
+use akash_proto::{Card, Item, ItemBody, ItemKind, Metric, Person};
 use leptos::prelude::*;
 
 use super::{
@@ -21,8 +21,48 @@ struct Told {
     waiting: bool,
 }
 
+/// The days a card's numbers cover. The heading of the column and the value both come from
+/// here, so that neither can speak of other days than the question did.
+#[derive(Debug, Clone, Copy)]
+pub struct Days {
+    pub count: u16,
+    /// 0 when they end today, 1 when they ended yesterday.
+    pub ended: u16,
+}
+
+impl Days {
+    pub fn of(card: &Card) -> Self {
+        Self {
+            count: card.window_days.unwrap_or(30).max(1),
+            ended: card.window_ended_days_ago.unwrap_or(0),
+        }
+    }
+
+    /// What the value stands under, and what the change stands under.
+    fn headings(self) -> [String; 2] {
+        let Self { count, ended } = self;
+        match (count, ended) {
+            (1, 0) => ["Today".into(), "Against yesterday".into()],
+            (1, 1) => ["Yesterday".into(), "Against the day before".into()],
+            (1, ended) => [format!("{ended} days ago"), "Against the day before".into()],
+            (count, 0) => [
+                format!("Last {count} days"),
+                format!("Against the {count} before"),
+            ],
+            (count, 1) => [
+                format!("{count} days until yesterday"),
+                format!("Against the {count} before"),
+            ],
+            (count, ended) => [
+                format!("{count} days until {ended} days ago"),
+                format!("Against the {count} before"),
+            ],
+        }
+    }
+}
+
 #[component]
-pub fn Rows(head: Head, items: Vec<Item>, heard: String) -> impl IntoView {
+pub fn Rows(head: Head, items: Vec<Item>, heard: String, days: Days) -> impl IntoView {
     let here = Here::expect();
     let waits = |item: &Item| matches!(&item.body, ItemBody::Email(mail) if mail.needs_reply);
     let told = Told {
@@ -38,12 +78,12 @@ pub fn Rows(head: Head, items: Vec<Item>, heard: String) -> impl IntoView {
             Row {
                 id: item.id.to_string(),
                 way: Some(Way::item(&item)),
-                cells: cells(&item, kind.is_some(), clock, &told),
+                cells: cells(&item, kind.is_some(), clock, &told, days),
             }
         };
         items.iter().map(row).collect::<Vec<_>>()
     });
-    view! { <Table head columns=columns(kind) rows noun=noun(kind, 2) /> }
+    view! { <Table head columns=columns(kind, days) rows noun=noun(kind, 2) /> }
 }
 
 /// What such things are called.
@@ -61,17 +101,20 @@ pub fn noun(kind: Option<ItemKind>, count: usize) -> &'static str {
     }
 }
 
-fn columns(kind: Option<ItemKind>) -> Vec<Column> {
+fn columns(kind: Option<ItemKind>, days: Days) -> Vec<Column> {
     let words = Column::words;
     match kind {
         Some(ItemKind::Email) => vec![words("From"), words("About"), Column::time("When")],
         Some(ItemKind::Note) => vec![words("Note"), words("Begins"), Column::time("Edited")],
-        Some(ItemKind::Metric) => vec![
-            words("Number"),
-            Column::number("Last 30 days"),
-            words("Against the 30 before"),
-            Column::number("Goal"),
-        ],
+        Some(ItemKind::Metric) => {
+            let [value, change] = days.headings();
+            vec![
+                words("Number"),
+                Column::number(value),
+                Column::words(change),
+                Column::number("Goal"),
+            ]
+        }
         Some(ItemKind::Media) => vec![
             words("Picture"),
             words("Album"),
@@ -92,7 +135,7 @@ fn columns(kind: Option<ItemKind>) -> Vec<Column> {
 }
 
 /// A row has a cell for every column. What isn't known says so.
-fn cells(item: &Item, same: bool, clock: Clock, told: &Told) -> Vec<Cell> {
+fn cells(item: &Item, same: bool, clock: Clock, told: &Told, days: Days) -> Vec<Cell> {
     let title = typeset(&item.title);
     let stamp = |ms: i64| Cell::sorted(clock.stamp(ms), ms as f64);
     if !same {
@@ -128,7 +171,7 @@ fn cells(item: &Item, same: bool, clock: Clock, told: &Told) -> Vec<Cell> {
         }
         ItemBody::Metric(metric) => {
             let mut cells = vec![Cell::text(title)];
-            cells.extend(measured(metric, clock));
+            cells.extend(measured(metric, clock, days));
             cells
         }
         ItemBody::Media(media) => vec![
@@ -182,11 +225,11 @@ fn said(text: Option<&str>, why: &'static str) -> Cell {
     text.map_or_else(|| Cell::missing(why), |text| Cell::text(typeset(text)))
 }
 
-/// The last 30 days of a number, what changed, and the goal it has.
-fn measured(metric: &Metric, clock: Clock) -> [Cell; 3] {
+/// Those days of a number, what changed, and the goal it has.
+fn measured(metric: &Metric, clock: Clock, days: Days) -> [Cell; 3] {
     let window = Window {
-        days: 30,
-        ended_days_ago: 0,
+        days: days.count,
+        ended_days_ago: days.ended,
         now: Now {
             ms: clock.now_ms,
             offset_min: clock.offset_min,
@@ -258,7 +301,16 @@ pub fn size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::size;
+    use super::{Days, size};
+
+    #[test]
+    fn a_number_stands_under_the_days_that_were_asked_for() {
+        let value = |count, ended| Days { count, ended }.headings()[0].clone();
+        assert_eq!(value(7, 0), "Last 7 days");
+        assert_eq!(value(1, 0), "Today");
+        assert_eq!(value(1, 1), "Yesterday");
+        assert_eq!(value(7, 7), "7 days until 7 days ago");
+    }
 
     #[test]
     fn sizes_keep_two_figures_and_never_reach_a_thousand() {

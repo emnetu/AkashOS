@@ -98,13 +98,18 @@ async fn every_gap_says_what_is_wrong_with_it() {
 async fn a_look_is_used_again_only_for_a_moment() {
     let lab = Lab::new();
     let runs = lab.open().await;
-    let left_out = || {
-        let preview = runs.preview(plan(MayChange::Everything));
+    let left_out = |may_change| {
+        let preview = runs.preview(plan(may_change));
         preview.unwrap().left_out_count
     };
-    let before = left_out();
-    std::fs::write(lab.project().join(".env"), "").unwrap();
-    assert_eq!(left_out(), before);
+    let everything = MayChange::Everything;
+    let before = left_out(everything.clone());
+    let ignored = "hours.toml\n";
+    std::fs::write(lab.project().join(".gitignore"), ignored).unwrap();
+    assert_eq!(left_out(everything.clone()), before);
     advance(FRESH).await;
-    assert_eq!(left_out(), before + 1);
+    assert_eq!(left_out(everything), before + 1);
+    // Naming a file changes what stays out, so it needs a look of its own.
+    let paths = vec!["hours.toml".into()];
+    assert_eq!(left_out(MayChange::Only { paths }), before);
 }

@@ -6,6 +6,7 @@ use leptos::prelude::*;
 use super::{
     areas, ask, deeds, flag, help,
     icon::{Icon, Sign},
+    keys::{self, Keys},
     place::Name,
     state::World,
 };
@@ -40,8 +41,12 @@ pub fn Bottom() -> impl IntoView {
             </div>
             <div class="w-foot-end">
                 <areas::FootRight />
-                <button aria-label="Keys" on:click=move |_| help::open(world)>
-                    <kbd>"?"</kbd>
+                <button
+                    aria-label="Keys"
+                    aria-keyshortcuts=keys::spoken("?")
+                    on:click=move |_| help::open(world)
+                >
+                    <Keys of="?" />
                 </button>
             </div>
         </footer>
@@ -51,7 +56,7 @@ pub fn Bottom() -> impl IntoView {
 #[component]
 fn Whereabouts() -> impl IntoView {
     let world = World::expect();
-    // Its own heading says it too, as long as that is in sight.
+    // Its own heading says it too, as long as that is in sight. Otherwise this leads there.
     let unseen = Memo::new(move |_| {
         world.view.rests.track();
         let place = world.place(world.at.get().place?)?;
@@ -78,7 +83,7 @@ fn Whereabouts() -> impl IntoView {
                     <Sign icon=Icon::All />
                     "Everything"
                     <Show when=move || esc_leads_out.get()>
-                        <kbd>"Esc"</kbd>
+                        <Keys of="Esc" />
                     </Show>
                 </button>
             </Show>
@@ -87,10 +92,12 @@ fn Whereabouts() -> impl IntoView {
                     .get()
                     .map(|place| {
                         view! {
-                            <strong class="line w-here">
+                            <span class="line w-here">
                                 <Sign icon=Icon::Right />
-                                <Name place />
-                            </strong>
+                                <button on:click=move |_| world.visit(place)>
+                                    <Name place />
+                                </button>
+                            </span>
                         }
                     })
             }}

@@ -1,6 +1,8 @@
 //! The AkashOS service: one process that serves the surface and answers it.
 
+mod answers;
 mod api;
+mod conversation;
 mod guard;
 mod reply;
 mod runs;
@@ -21,6 +23,7 @@ use akash_agent::Agent;
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_live::Workspace;
+use akash_memory::Memories;
 use akash_run::Runs;
 use axum::{Router, serve::ListenerExt};
 use tokio::{net::TcpListener, sync::oneshot, time::sleep};
@@ -33,6 +36,9 @@ const PATIENCE: Duration = Duration::from_secs(3);
 
 struct Services {
     fs: Arc<AkashFs>,
+    memories: Memories,
+    conversation: conversation::Conversation,
+    memory_saves: tokio::sync::broadcast::Sender<u64>,
     kernel: SharedKernel,
     agent: Arc<Agent>,
     live: Workspace,
@@ -60,6 +66,9 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
     let agent = Arc::new(Agent::new(fs.clone(), kernel.clone())?);
     let services = Services {
+        memories: Memories::open(fs.clone(), kernel.clone())?,
+        conversation: conversation::Conversation::new(),
+        memory_saves: tokio::sync::broadcast::Sender::new(32),
         window: Window::open(kernel.clone())?,
         runs: runs::open(&kernel, &live, &live.checkpoints(), &agent)?,
         fs,

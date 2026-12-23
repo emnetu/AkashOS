@@ -6,12 +6,16 @@
 
 use std::{collections::BTreeMap, io::ErrorKind};
 
+use akash_diff::line_diff;
 use akash_kernel::{Project, check_project_path, private_project_folder, private_project_path};
-use akash_proto::{LeftOutWhy, MayChange, RunId};
+use akash_proto::{LeftOutWhy, MayChange, RunAbout, RunId, Unseen};
 
 use crate::{
-    Error, may, names,
-    store::{Change, Mark, Side, Store},
+    Error, given,
+    ignored::{Ignored, Unknown, is_left_out},
+    may, names,
+    store::{Change, Mark, Side, Store, digest_of_text},
+    unseen::added,
 };
 
 /// Larger files are neither read nor written, and so never applied without a way back.
@@ -57,6 +61,26 @@ impl No {
             "This looks like it holds a secret. No agent gets it, so work without it.",
         )
         .leaving_out(LeftOutWhy::Private)
+    }
+
+    fn ignored(path: &str) -> Self {
+        Self::new(
+            path,
+            "Asked for something your ignore rules leave out, and didn't get it.",
+            "The project's ignore rules leave this out. People keep their own settings and \
+             passwords in such files, so no agent gets them. Work without it. If the task \
+             needs it, say so under not_done: the person can start a task at this file.",
+        )
+        .leaving_out(LeftOutWhy::Ignored)
+    }
+
+    pub fn unknown(path: &str) -> Self {
+        Self::new(
+            path,
+            "Asked for something, but the project's ignore rules can't be read.",
+            "The project's ignore rules can't be read, so nobody can tell whether you may have \
+             this. Go on without it, and say so when you finish.",
+        )
     }
 
     fn link(path: &str) -> Self {
@@ -348,8 +372,6 @@ fn in_project(project: &dyn Project, path: &str) -> Tried<Option<Current>> {
 /// What a change does to the stored copy.
 pub(crate) struct Changed {
     pub path: String,
-    /// The file as it is in the copy after this.
-    pub side: Side,
     /// How many files differ from the project after this.
     pub count: usize,
     /// `None` when the file is again as the agent found it.
@@ -366,6 +388,8 @@ pub(crate) struct Copy<'a> {
     pub store: &'a Store,
     pub run: &'a RunId,
     pub may: &'a MayChange,
+    /// What the person named, and so gave to the agent even if Git ignores it.
+    pub named: Vec<String>,
     pub changes: BTreeMap<String, Change>,
 }
 
@@ -375,18 +399,30 @@ impl<'a> Copy<'a> {
         store: &'a Store,
         run: &'a RunId,
         may: &'a MayChange,
+        about: Option<&RunAbout>,
     ) -> crate::Result<Self> {
         Ok(Self {
             project,
             store,
             run,
             may,
+            named: given::named(about, may),
             changes: store.changes(run)?,
         })
     }
 
     fn look(&self, path: &str) -> Tried<(Found, bool)> {
         Ok(look(self.project, path).map_err(|obstacle| obstacle.no(path))?)
+    }
+
+    /// What the project's ignore rules leave out isn't in the copy.
+    fn unless_ignored(&self, path: &str, directory: bool) -> Tried<()> {
+        let slash = if directory { "/" } else { "" };
+        match is_left_out(self.project, &self.named, path, directory) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(No::ignored(&format!("{path}{slash}")).into()),
+            Err(Unknown) => Err(No::unknown(path).into()),
+        }
     }
 
     fn holds_added(&self, folder: &str) -> bool {
@@ -401,7 +437,7 @@ impl<'a> Copy<'a> {
             return Ok(());
         }
         match self.look(path)?.0 {
-            Found::Folder => Ok(()),
+            Found::Folder => self.unless_ignored(path, true),
             Found::File => Err(No::new(
                 path,
                 "Asked for a file as if it were a folder.",
@@ -417,20 +453,22 @@ impl<'a> Copy<'a> {
         }
     }
 
-    /// The names in one folder as the agent sees them. The project's own private and
-    /// unsafe entries are only counted.
+    /// The names in one folder as the agent sees them. The project's own private, unsafe
+    /// and ignored entries are only counted.
     pub fn list(&self, folder: &str) -> Tried<(BTreeMap<String, bool>, usize)> {
         self.folder(folder)?;
+        let unknown = |Unknown| No::unknown(folder);
+        let mut ignored = Ignored::new(self.project, &self.named).map_err(unknown)?;
+        let mut reader = self.project.reader();
+        let (around, entries) = ignored.go_to(&mut reader, folder).map_err(unknown)?;
         let mut names = BTreeMap::new();
         let mut left_out = 0;
-        let entries = match self.project.reader().scan(folder) {
-            // Only the agent's own files are in it.
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            entries => entries.map_err(|_| No::unreadable(folder))?,
-        };
         for entry in entries {
             let path = join(folder, &entry.name);
-            if entry.blocked || entry.private {
+            if entry.blocked
+                || entry.private
+                || ignored.leaves_out(around, &path, entry.directory)
+            {
                 left_out += 1;
             } else if self
                 .changes
@@ -470,7 +508,10 @@ impl<'a> Copy<'a> {
         match self.look(path)?.0 {
             Found::Folder => Err(No::folder(path).into()),
             Found::Nothing => Ok(None),
-            Found::File => in_project(self.project, path),
+            Found::File => {
+                self.unless_ignored(path, false)?;
+                in_project(self.project, path)
+            }
         }
     }
 
@@ -510,7 +551,7 @@ impl<'a> Copy<'a> {
     /// An agent that replaces or deletes a file has to know what is in it now. Otherwise
     /// something the person wrote a minute ago would be gone without anyone noticing.
     fn knows(&self, path: &str, current: &Current, mark: &Mark) -> Tried<()> {
-        if mark.knows.as_deref() == current.side.digest() {
+        if mark.knows == Some(digest_of_text(&current.data)) {
             return Ok(());
         }
         let was_known = mark.knows.is_some() && current.in_project;
@@ -536,7 +577,6 @@ impl<'a> Copy<'a> {
         let plain = text.replace("\r\n", "\n");
         let Some(current) = self.current(path)? else {
             self.room_for(path)?;
-            turns_no_text(path, "", &plain)?;
             return self.change(path, None, Some(plain.into_bytes()));
         };
         let Some(before) = Text::of(&current.data) else {
@@ -548,8 +588,8 @@ impl<'a> Copy<'a> {
             .into());
         };
         self.knows(path, &current, mark)?;
-        turns_no_text(path, &before.plain, &plain)?;
-        let data = before.styled(&plain, true);
+        let plain = ended_as(&before.plain, plain);
+        let data = before.rewritten(&current.data, &plain);
         self.change(path, Some(current), Some(data))
     }
 
@@ -579,7 +619,6 @@ impl<'a> Copy<'a> {
             )
             .into());
         }
-        turns_no_text(path, &old, &new)?;
         let original = &current.data[if text.bom { BOM.len() } else { 0 }..];
         let from = original_offset(original, at);
         let to = original_offset(original, at + old.len());
@@ -588,7 +627,7 @@ impl<'a> Copy<'a> {
             data.extend(BOM);
         }
         data.extend(&original[..from]);
-        data.extend(text.styled(&new, false));
+        data.extend(text.styled(&new));
         data.extend(&original[to..]);
         self.change(path, Some(current), Some(data))
     }
@@ -614,6 +653,8 @@ impl<'a> Copy<'a> {
     /// the next install or build.
     fn may_change(&self, path: &str) -> Tried<()> {
         if let Some(no) = may::no(self.may, path) {
+            // What it couldn't even read is nothing to ask the person for.
+            self.current(path)?;
             return Err(no.into());
         }
         if self.changes.contains_key(path) || !self.look(path)?.1 {
@@ -681,6 +722,21 @@ impl<'a> Copy<'a> {
             )
             .into());
         }
+        let text = |data| std::str::from_utf8(data).unwrap_or_default();
+        let before = current.as_ref().map_or("", |c| text(&c.data));
+        let unseen = data.as_deref().and_then(|data| added(before, text(data)));
+        if let Some(Unseen { line, char, .. }) = unseen {
+            return Err(No::new(
+                path,
+                "Wanted to write a character that nobody can see.",
+                format!(
+                    "Line {line} of the file would have U+{:04X} in it, which nobody can see. \
+                     Write it as an escape, or leave it out.",
+                    u32::from(char)
+                ),
+            )
+            .into());
+        }
         let executable = matches!(
             current.as_ref().map(|c| &c.side),
             Some(Side::File {
@@ -707,7 +763,6 @@ impl<'a> Copy<'a> {
         if agent.same(&start) {
             return Ok(Changed {
                 path: path.into(),
-                side: agent,
                 count: self.changes.len() - usize::from(!first),
                 change: None,
                 first,
@@ -733,7 +788,6 @@ impl<'a> Copy<'a> {
         }
         Ok(Changed {
             path: path.into(),
-            side: agent.clone(),
             count,
             change: Some(Change { start, agent }),
             first,
@@ -741,26 +795,6 @@ impl<'a> Copy<'a> {
             now: data,
         })
     }
-}
-
-/// Characters that show a line in another order than the one a compiler reads. The person
-/// reviews what they see, so an agent can't add any.
-fn turns_no_text(path: &str, before: &str, after: &str) -> Tried<()> {
-    let count = |text: &str| {
-        text.chars()
-            .filter(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-            .count()
-    };
-    if after.contains('\0') || count(after) > count(before) {
-        return Err(No::new(
-            path,
-            "Wanted to write characters that would hide what the text says.",
-            "The text contains characters that change the reading direction, or a zero byte. \
-             Write them as escapes.",
-        )
-        .into());
-    }
-    Ok(())
 }
 
 const BOM: &[u8] = "\u{feff}".as_bytes();
@@ -790,18 +824,52 @@ impl Text {
     }
 
     /// Plain text in the style of this file.
-    fn styled(&self, plain: &str, whole: bool) -> Vec<u8> {
-        let mut data = Vec::with_capacity(plain.len());
-        if whole && self.bom {
-            data.extend(BOM);
+    fn styled(&self, plain: &str) -> Vec<u8> {
+        match self.crlf {
+            true => plain.replace('\n', "\r\n").into(),
+            false => plain.into(),
         }
-        if self.crlf {
-            data.extend(plain.replace('\n', "\r\n").as_bytes());
-        } else {
-            data.extend(plain.as_bytes());
-        }
-        data
     }
+
+    /// The whole file, which was `data`, with this plain text. Lines that stay end as they
+    /// did, also in a file where some end differently.
+    fn rewritten(&self, data: &[u8], plain: &str) -> Vec<u8> {
+        let mut whole = Vec::with_capacity(data.len() + plain.len());
+        if self.bom {
+            whole.extend(BOM);
+        }
+        let Ok(diff) = line_diff(&self.plain, plain) else {
+            whole.extend(self.styled(plain));
+            return whole;
+        };
+        let original = data[whole.len()..].split_inclusive(|byte| *byte == b'\n');
+        let original: Vec<&[u8]> = original.collect();
+        let lines: Vec<&str> = plain.split_inclusive('\n').collect();
+        let mut at = 0;
+        for edit in diff.hunks() {
+            whole.extend(original[at..edit.before.start as usize].concat());
+            for line in &lines[edit.after.start as usize..edit.after.end as usize] {
+                whole.extend(self.styled(line));
+            }
+            at = edit.before.end as usize;
+        }
+        whole.extend(original[at..].concat());
+        whole
+    }
+}
+
+/// Models forget the line break at the end of a file, or add one. A file that is written
+/// anew ends as it did.
+fn ended_as(before: &str, mut text: String) -> String {
+    match (before.ends_with('\n'), text.ends_with('\n')) {
+        _ if before.is_empty() || text.is_empty() => {}
+        (true, false) => text.push('\n'),
+        (false, true) => {
+            text.pop();
+        }
+        _ => {}
+    }
+    text
 }
 
 /// Where a position in the plain text is in the file itself, whose lines may end differently.
@@ -830,7 +898,12 @@ mod tests {
         let from = original_offset(original, at);
         let to = original_offset(original, at + "three\n".len());
         assert_eq!(&original[from..to], b"three\r\n");
-        assert_eq!(text.styled("a\nb\n", false), b"a\r\nb\r\n");
+        assert_eq!(text.styled("a\nb\n"), b"a\r\nb\r\n");
+
+        let whole = text.rewritten(file, "zero\none\ntwo\nthird\nfour\n");
+        let expected = "\u{feff}zero\r\none\r\ntwo\nthird\r\nfour\r\n";
+        assert_eq!(whole, expected.as_bytes());
+        assert_eq!(text.rewritten(file, &text.plain), file);
     }
 
     #[test]

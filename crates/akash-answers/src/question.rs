@@ -8,8 +8,8 @@ use crate::Day;
 pub enum Question {
     /// "Where did I stop yesterday?"
     Stopped(Day),
-    /// "What did the agents do last night?"
-    Agents(Day),
+    /// "What did the agents do last night?" Without a day: "What are the agents doing?"
+    Agents(Option<Day>),
     /// "Why is my computer slow?"
     Computer,
     /// "Where is this name used?" Without a name it's the one at the caret.
@@ -51,10 +51,11 @@ fn stopped(mut said: Said) -> Option<Question> {
 
 fn agents(mut said: Said) -> Option<Question> {
     let asked = said.take(&["what"]) && said.take(&["agents", "agent"]);
-    let did =
-        said.take(&["did", "have", "has", "are", "is"]) && said.take(&["do", "done", "doing"]);
+    let now = said.take(&["are", "is"]) && said.take(&["doing"]);
+    let did = said.take(&["did", "have", "has"]) && said.take(&["do", "done"]);
     let day = said.day();
-    (asked && did && said.is_done()).then_some(Question::Agents(day))
+    let day = (!now).then_some(day);
+    (asked && (now || did) && said.is_done()).then_some(Question::Agents(day))
 }
 
 fn computer(mut said: Said) -> Option<Question> {
@@ -148,9 +149,13 @@ mod tests {
             ("Where did I stop?", Stopped(Day::Last)),
             ("where did I leave off last time", Stopped(Day::Last)),
             ("Where was I this morning?", Stopped(Day::Today)),
-            ("What did the agents do last night?", Agents(Day::LastNight)),
-            ("what have my agents done today", Agents(Day::Today)),
-            ("What are the agents doing right now?", Agents(Day::Last)),
+            (
+                "What did the agents do last night?",
+                Agents(Some(Day::LastNight)),
+            ),
+            ("what have my agents done today", Agents(Some(Day::Today))),
+            ("What did the agents do?", Agents(Some(Day::Last))),
+            ("What are the agents doing right now?", Agents(None)),
             ("Why is my computer slow?", Computer),
             ("Why's this computer so slow", Computer),
             ("What slows my laptop down?", Computer),

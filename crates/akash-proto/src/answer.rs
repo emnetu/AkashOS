@@ -139,6 +139,8 @@ pub enum FieldName {
     Code,
     When,
     By,
+    /// What someone asked for, in their own words.
+    Task,
     State,
     Did,
     /// How many files it changed.

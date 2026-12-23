@@ -9,6 +9,7 @@ use std::ops::Range;
 use leptos::prelude::*;
 
 use super::{
+    last::Last,
     merge::{Clash, Hunk, Merge, hunks, merge, rebase, waiting},
     state::File,
     text::{How, Line, Moved, Span, Spot, Text, behind, join, same},
@@ -28,21 +29,14 @@ pub enum Standing {
     Two,
 }
 
-/// What just happened to a file, and what takes it back.
+/// What just happened to a file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
-    /// Empty when the header says enough.
     pub text: String,
-    pub undo: Option<Undo>,
+    /// Whether it tells of a choice between two versions, which can be undone.
+    pub is_choice: bool,
     /// When the next letter may take it away.
     until: f64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Undo {
-    /// The save that led to this revision.
-    Save(String),
-    Choice,
 }
 
 /// What a file has besides its text, now that someone can type into it.
@@ -55,8 +49,16 @@ pub struct Draft {
     /// Goes up with every change that was made here.
     pub edits: RwSignal<u32>,
     pub saving: RwSignal<bool>,
+    /// The revision that the last save from here led to, while it is the one on disk.
+    pub wrote: RwSignal<Option<String>>,
     /// Someone pressed save again before the last one was done.
     pub again: StoredValue<bool>,
+    /// The edits that were counted, and when.
+    pub typed: StoredValue<(u32, i64)>,
+    /// What the last save from here changed.
+    pub last: StoredValue<Option<Last>>,
+    /// Lines that show someone who comes back where they were, until they type again.
+    pub marked: RwSignal<Vec<usize>>,
     /// Changes that aren't drawn yet.
     moves: StoredValue<Vec<Moved>>,
     disk: StoredValue<Disk, LocalStorage>,
@@ -85,7 +87,11 @@ impl Draft {
             note: RwSignal::new(None),
             edits: RwSignal::new(0),
             saving: RwSignal::new(false),
+            wrote: RwSignal::new(None),
             again: StoredValue::new(false),
+            typed: StoredValue::new((0, 0)),
+            last: StoredValue::new(None),
+            marked: RwSignal::new(Vec::new()),
             moves: StoredValue::new(Vec::new()),
             disk: StoredValue::new_local(Disk::default()),
             before: StoredValue::new_local(None),
@@ -101,15 +107,23 @@ impl Draft {
         self.disk.with_value(|disk| join(&disk.base, false))
     }
 
-    /// Something new can come while someone types, so it stays long enough to be read. What
-    /// can be undone goes with the next letter, because then it is no longer the last thing.
-    pub fn say(&self, text: impl Into<String>, undo: Option<Undo>) {
-        let until = match undo {
-            Some(_) => 0.0,
-            None => now() + READING_MS,
-        };
-        let text = text.into();
-        self.note.set(Some(Note { text, undo, until }));
+    /// Something new can come while someone types, so it stays long enough to be read.
+    pub fn say(&self, text: impl Into<String>) {
+        self.note.set(Some(Note {
+            text: text.into(),
+            is_choice: false,
+            until: now() + READING_MS,
+        }));
+    }
+
+    /// A choice can be undone until the next letter, because then it is no longer the last
+    /// thing that happened.
+    fn say_chosen(&self, text: impl Into<String>) {
+        self.note.set(Some(Note {
+            text: text.into(),
+            is_choice: true,
+            until: 0.0,
+        }));
     }
 }
 
@@ -126,10 +140,7 @@ impl File {
     }
 
     pub fn undo(&self) {
-        let was_choice = |note: &Option<Note>| {
-            let undo = note.as_ref().and_then(|note| note.undo.as_ref());
-            undo == Some(&Undo::Choice)
-        };
+        let was_choice = |note: &Option<Note>| note.as_ref().is_some_and(|note| note.is_choice);
         if self.draft.note.with_untracked(was_choice) {
             self.undo_choice();
             return;
@@ -149,6 +160,9 @@ impl File {
         self.draft.moves.update_value(|moves| moves.push(moved));
         self.span.set(span);
         self.compare();
+        if self.draft.marked.with_untracked(|lines| !lines.is_empty()) {
+            self.draft.marked.set(Vec::new());
+        }
         let is_over = |note: &Option<Note>| note.as_ref().is_some_and(|note| note.until < now());
         if self.draft.note.with_untracked(is_over) {
             self.draft.note.set(None);
@@ -164,7 +178,41 @@ impl File {
             .unwrap_or_default()
     }
 
+    /// What was changed here last, saved or not.
+    pub fn last_change(&self) -> Option<Last> {
+        let (_, at_ms) = self.draft.typed.get_value();
+        match self.draft.is_open() {
+            true => self
+                .text
+                .with_value(|text| self.changes(text.lines(), at_ms)),
+            false => self.draft.last.get_value(),
+        }
+    }
+
+    /// What someone typed to arrive at this text, without what others saved meanwhile.
+    pub fn changes(&self, text: &[Line], at_ms: i64) -> Option<Last> {
+        self.draft
+            .disk
+            .with_value(|disk| Last::between(&disk.base, text, at_ms))
+    }
+
     // The file on disk.
+
+    /// This revision is on disk now. A save before it can't be undone any more.
+    pub fn is_at(&self, revision: String) {
+        let is_older = |wrote: &Option<String>| wrote.as_ref().is_some_and(|it| *it != revision);
+        if self.draft.wrote.with_untracked(is_older) {
+            self.draft.wrote.set(None);
+        }
+        self.revision.set_value(revision);
+    }
+
+    /// The save that can be undone. While something else was typed it would only be a riddle
+    /// what that does.
+    pub fn last_save(&self) -> Option<String> {
+        let is_there = self.draft.standing.get() == Standing::Saved && !self.gone.get();
+        self.draft.wrote.get().filter(|_| is_there)
+    }
 
     /// The first text of a file, with nothing typed yet.
     pub fn begin(&self, text: Text) {
@@ -212,7 +260,7 @@ impl File {
                 true => format!("{came} Your draft stayed put."),
                 false => came,
             };
-            self.draft.say(told, None);
+            self.draft.say(told);
         }
     }
 
@@ -242,11 +290,17 @@ impl File {
             };
             // The line someone looks at stays where it is, although lines came or went
             // above it.
+            let follow = |line: usize| moved.map(Spot::new(line, 0)).line;
             self.top.update_value(|top| {
                 if let Some(top) = top {
-                    top.line = moved.map(Spot::new(top.line, 0)).line;
+                    top.line = follow(top.line);
                 }
             });
+            if self.draft.marked.with_untracked(|lines| !lines.is_empty()) {
+                let along =
+                    |lines: &mut Vec<usize>| lines.iter_mut().for_each(|it| *it = follow(*it));
+                self.draft.marked.update(along);
+            }
         }
         self.draft.disk.update_value(|disk| {
             disk.base = rebase(&disk.base, &theirs, &found.clashes);
@@ -288,10 +342,9 @@ impl File {
             disk.base.splice(place.base.clone(), lines);
         });
         let which = spoken(&place.theirs);
-        self.draft.say(
-            format!("Saved {which} brought into your draft. Other lines are untouched."),
-            Some(Undo::Choice),
-        );
+        self.draft.say_chosen(format!(
+            "Saved {which} brought into your draft. Other lines are untouched."
+        ));
     }
 
     pub fn keep_mine(&self, place: &Clash) {
@@ -299,10 +352,8 @@ impl File {
             let lines = disk.saved[place.theirs.clone()].to_vec();
             disk.base.splice(place.base.clone(), lines);
         });
-        self.draft.say(
-            "Kept your draft. Saving will replace what the other one wrote.",
-            Some(Undo::Choice),
-        );
+        self.draft
+            .say_chosen("Kept your draft. Saving will replace what the other one wrote.");
     }
 
     pub fn use_all_saved(&self) {
@@ -310,10 +361,8 @@ impl File {
             text.exchange(disk.saved.clone());
             disk.base = disk.saved.clone();
         });
-        self.draft.say(
-            "Using the saved file. Undo brings back your draft.",
-            Some(Undo::Choice),
-        );
+        self.draft
+            .say_chosen("Using the saved file. Undo brings back your draft.");
     }
 
     pub fn undo_choice(&self) {

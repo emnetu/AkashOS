@@ -7,8 +7,7 @@ use akash_proto::{
 };
 
 /// What can be changed, below its heading. Only a setting that does something has a
-/// sentence: the world has one set of colours so far, and no text follows yet how its long
-/// lines are to be shown.
+/// sentence, and the world has one set of colours so far.
 pub const GROUPS: &[(&str, &[SettingName])] = &[
     (
         "What you see",
@@ -18,7 +17,7 @@ pub const GROUPS: &[(&str, &[SettingName])] = &[
             SettingName::Motion,
         ],
     ),
-    ("Code", &[SettingName::CodeSize]),
+    ("Code", &[SettingName::CodeSize, SettingName::WrapLines]),
     ("Agents", &[SettingName::Provider]),
 ];
 
@@ -30,7 +29,6 @@ pub fn all() -> impl Iterator<Item = SettingName> {
 pub fn missing(name: SettingName) -> Option<&'static str> {
     match name {
         SettingName::Theme => Some("change the colours"),
-        SettingName::WrapLines => Some("change how long lines are shown"),
         _ => None,
     }
 }
@@ -82,13 +80,15 @@ pub fn is_changed(name: SettingName, settings: &Settings) -> bool {
 /// The words that find it in the asking field.
 pub fn called(name: SettingName) -> &'static str {
     match name {
-        SettingName::Appearance => "dark light mode theme night bright appearance",
-        SettingName::Theme => "colours colors theme look style",
+        SettingName::Appearance => {
+            "dark light mode theme night bright appearance colours colors look style"
+        }
+        SettingName::Theme => "",
         SettingName::TextSize => "text size font letters bigger smaller zoom scale",
         SettingName::Motion => "movement motion animations transitions calm",
         SettingName::CodeSize => "code size font text bigger smaller zoom",
         SettingName::Provider => "model provider ai answers gpt codex claude copilot",
-        SettingName::WrapLines => "long lines word wrap break one line",
+        SettingName::WrapLines => "long lines word wrap wrapping break",
     }
 }
 

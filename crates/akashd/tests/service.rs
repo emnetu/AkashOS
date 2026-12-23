@@ -17,8 +17,10 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+mod answers;
 mod history;
 mod live;
+mod memory;
 mod run;
 mod window;
 

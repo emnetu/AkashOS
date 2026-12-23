@@ -2,6 +2,7 @@
 
 mod history;
 mod live;
+mod memory;
 mod routes;
 mod run;
 mod subscribe;
@@ -24,7 +25,7 @@ use axum::{
 };
 
 use crate::{
-    Services, Surface,
+    Services, Surface, answers,
     guard::{CALLBACK, ENTER, HEALTH, STREAM, browser_port, guard, reopen},
     reply::{Body, Fault, Reply, file},
     stream, surface, world as places,
@@ -72,7 +73,7 @@ fn routes() -> Routes {
         .route("/media/{*blob}", get(media));
     #[cfg(feature = "test-hooks")]
     let api = api.route("/api/test/item", put(plant).layer(WHOLE_ITEMS));
-    run::routes(live::routes(history::routes(api)))
+    run::routes(live::routes(memory::routes(history::routes(api))))
 }
 
 pub fn router(services: Arc<Services>, surface: Surface) -> Router {
@@ -104,7 +105,7 @@ async fn enter(
 
 /// The filesystem and the launcher's search are synchronous, so they run where waiting
 /// is allowed.
-async fn wait<T: Send + 'static>(
+pub(super) async fn wait<T: Send + 'static>(
     services: Arc<Services>,
     work: impl FnOnce(&Services) -> Reply<T> + Send + 'static,
 ) -> Reply<T> {
@@ -228,14 +229,30 @@ async fn glance(
     .await
 }
 
-async fn ask(State(services): Shared, Body(request): Body<AskRequest>) -> Reply<Response> {
-    let provider = wait(services.clone(), |services| {
-        Ok(services.settings()?.provider)
+async fn ask(
+    State(services): Shared,
+    headers: HeaderMap,
+    Body(request): Body<AskRequest>,
+) -> Reply<Response> {
+    if request.memory.is_some() && !crate::guard::direct_post(&axum::http::Method::POST, &headers) {
+        return Ok(crate::guard::forbidden());
+    }
+    let weak = Arc::downgrade(&services);
+    let (request, provider, answer) = wait(services.clone(), move |s| {
+        let _alone = s.alone();
+        let provider = s.settings()?.provider;
+        let answer = memory::prepare(s, &request, request.compose_locally || provider.is_none())?;
+        let line = s.memories.candidate(&request)?;
+        s.conversation
+            .submit(weak, line, provider.filter(|_| !request.compose_locally));
+        Ok((request, provider, answer))
     })
     .await?;
     let kernel = services.kernel.clone();
     Ok(stream::answer(kernel, |out| async move {
-        services.agent.ask(request, provider, out).await;
+        if !answers::answer(&services, &request, &out).await {
+            answer.send(&services, request, provider, out).await;
+        }
     }))
 }
 

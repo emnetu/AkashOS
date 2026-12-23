@@ -73,7 +73,11 @@ pub(super) fn page(project: &dyn Project, request: ProjectHistory) -> Result<His
         let committed = compare::text(&bytes)?;
         if request.start.is_none() {
             let working = project.read_private(path, 2 << 20)?;
-            let (changed, old) = map_line(committed, compare::text(&working)?, line)?;
+            let (changed, old) = map_line(
+                &akash_diff::as_lf(committed),
+                &akash_diff::as_lf(compare::text(&working)?),
+                line,
+            )?;
             page.uncommitted = changed;
             let Some(old) = old else { return Ok(page) };
             if let Some(at) = &mut first {

@@ -13,8 +13,10 @@ use serde_json::Value;
 use crate::{
     copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, path_of},
     handover::{Finish, Finished, Listed, finish},
+    ignored::Unknown,
     question::{AskPerson, Asked, ask},
-    store::{Mark, Record, Side, Write},
+    store::{Mark, Record, Side, Write, digest_of_text},
+    unseen::readable,
     walk::{Seen, walk},
 };
 
@@ -132,7 +134,7 @@ pub fn tools() -> Vec<Tool> {
         tool::<ListFiles>(
             "list_files",
             "Lists the files and folders in a folder of the project. A folder ends with a \
-             slash. What Git ignores is left out when you list everything below a folder.",
+             slash. What Git ignores is left out.",
         ),
         tool::<Search>(
             "search",
@@ -307,10 +309,7 @@ pub(crate) fn said(text: &str, limit: usize) -> Said {
 }
 
 pub(crate) fn clean(text: &str, limit: usize) -> String {
-    let turns = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let mut chars = text
-        .chars()
-        .filter(|c| *c == '\n' || !c.is_control() && !turns(*c));
+    let mut chars = text.chars().filter(|c| *c == '\n' || readable(*c));
     let mut clean: String = chars.by_ref().take(limit).collect();
     if chars.next().is_some() {
         clean.push('…');
@@ -363,7 +362,17 @@ pub(crate) fn write(copy: &Copy, path: &str, text: &str) -> Tried<Effect> {
         (_, true) => format!("Added this file with {}.", lines_of(lines)),
         (_, false) => format!("Rewrote this file. It has {} now.", lines_of(lines)),
     };
-    Ok(change(changed, mark, true, step, "Written."))
+    let ends = changed.now.as_deref().unwrap_or_default().ends_with(b"\n");
+    let tell = match (ends, text.ends_with('\n')) {
+        (true, false) => {
+            "Written. The last line still has its line break. Only edit_file can take it away."
+        }
+        (false, true) => {
+            "Written. The last line still has no line break. Only edit_file can add one."
+        }
+        _ => "Written.",
+    };
+    Ok(change(changed, mark, true, step, tell))
 }
 
 pub(crate) fn edit(copy: &Copy, path: &str, old: &str, new: &str) -> Tried<Effect> {
@@ -371,7 +380,7 @@ pub(crate) fn edit(copy: &Copy, path: &str, old: &str, new: &str) -> Tried<Effec
     let before = copy.current(path)?;
     let known = before
         .as_ref()
-        .is_some_and(|b| mark.knows.as_deref() == b.side.digest());
+        .is_some_and(|b| mark.knows == Some(digest_of_text(&b.data)));
     let behind = mark.knows.is_some() && !known && before.is_some_and(|b| b.in_project);
     let changed = copy.edit(path, old, new)?;
     let (old, new) = (old.lines().count(), new.lines().count());
@@ -401,7 +410,7 @@ pub(crate) fn lines_of(count: usize) -> String {
 fn change(changed: Changed, mut mark: Mark, known: bool, step: String, tell: &str) -> Effect {
     let path = changed.path.clone();
     if known {
-        mark.knows = changed.side.digest().map(str::to_owned);
+        mark.knows = changed.now.as_deref().map(digest_of_text);
     }
     let mut effect = Effect::new(RunStepKind::Changed, step, tell).at(&path);
     effect.marks = vec![(path, mark)];
@@ -414,7 +423,7 @@ fn list(copy: &Copy, input: ListFiles, stop: &AtomicBool) -> Tried<Effect> {
     let (mut names, mut left_out, mut whole) = (Vec::new(), 0, true);
     if input.below {
         copy.folder(&folder)?;
-        whole = walk(copy.project, &folder, stop, &mut |seen| {
+        let to_the_end = walk(copy.project, &copy.named, &folder, stop, &mut |seen| {
             match seen {
                 Seen::File(path) if !copy.changes.contains_key(path) => names.push(path.into()),
                 Seen::File(_) => {}
@@ -422,6 +431,7 @@ fn list(copy: &Copy, input: ListFiles, stop: &AtomicBool) -> Tried<Effect> {
             }
             ControlFlow::Continue(())
         });
+        whole = to_the_end.map_err(|Unknown| No::unknown(&folder))?;
         let own = copy.changes.iter();
         names.extend(
             own.filter(|(path, change)| change.agent != Side::Missing && below(&folder, path))
@@ -452,7 +462,7 @@ fn list(copy: &Copy, input: ListFiles, stop: &AtomicBool) -> Tried<Effect> {
     }
     if left_out > 0 {
         tell.push_str(&format!(
-            "\n\n{left_out} left out: private files, links and Git's own data."
+            "\n\n{left_out} left out: private files, links, Git's own data and what Git ignores."
         ));
     }
     let what = match (folder.is_empty(), input.below) {
@@ -494,7 +504,7 @@ fn search(copy: &Copy, input: Search, now_ms: i64, stop: &AtomicBool) -> Tried<E
         }
     }
     let mut reader = copy.project.reader();
-    let whole = walk(copy.project, &folder, stop, &mut |seen| {
+    let to_the_end = walk(copy.project, &copy.named, &folder, stop, &mut |seen| {
         let Seen::File(path) = seen else {
             return ControlFlow::Continue(());
         };
@@ -509,7 +519,8 @@ fn search(copy: &Copy, input: Search, now_ms: i64, stop: &AtomicBool) -> Tried<E
             return ControlFlow::Break(());
         }
         ControlFlow::Continue(())
-    }) && hunt.lines.len() < FOUND;
+    });
+    let whole = to_the_end.map_err(|Unknown| No::unknown(&folder))? && hunt.lines.len() < FOUND;
     let mut tell = hunt.lines.join("\n");
     if hunt.lines.is_empty() {
         tell.push_str("Nothing found.");
@@ -644,7 +655,7 @@ fn read(copy: &Copy, input: ReadFile, now_ms: i64) -> Tried<Effect> {
     }
 
     let mut mark = copy.store.mark(copy.run, &path)?;
-    let digest = current.side.digest().unwrap_or_default().to_owned();
+    let digest = digest_of_text(&current.data);
     let so_far = match &mark.so_far {
         Some((of, lines)) if *of == digest => *lines as usize,
         _ => 0,
@@ -702,7 +713,8 @@ mod tests {
 
     #[test]
     fn an_agents_words_can_not_change_how_the_page_reads() {
-        assert_eq!(said(" a\u{202e}b\u{1b}[31m\nc ", 100).0, "ab[31m\nc");
+        let words = " a\u{202e}b\u{1b}[31m\nc\u{3164}\u{e0041} ✔\u{fe0f} ";
+        assert_eq!(said(words, 100).0, "ab[31m\nc ✔\u{fe0f}");
         assert_eq!(said("abcdef", 3).0, "abc…");
     }
 

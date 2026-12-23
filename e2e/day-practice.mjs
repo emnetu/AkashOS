@@ -234,16 +234,26 @@ export async function resumeEditing(context) {
   return `Back at ${line.location} with the same draft, caret and scroll.`;
 }
 
-export async function practice({ page, boot, photo, confirm, probe }, whileWorking) {
-  const { project_id } = grant(boot);
-  const start = action(page, /^(?:start|try|run) (?:a )?practice (?:agent|run)\b/i);
+export async function startPractice(page, photo) {
+  const label = /^(?:start|try|run) (?:a )?practice (?:agent|run)\b/i;
+  const start = page.getByRole("button", { name: label });
   if (!await start.isVisible()) {
-    await ask(page, "Start a practice agent");
+    await ask(page, "Start a practice agent", false);
+    const offer = page.getByRole("option", { name: label });
+    await show(offer, "the practice agent in Ask");
+    await photo("offer");
+    await offer.click();
     await answer(page, start, "a named action to start a practice agent");
   }
   const instructions = named(page, ["textbox"], /task|what should (?:it|the agent) do/i);
   if (await instructions.isVisible()) await type(instructions, task);
+  await photo("start");
   await start.click();
+}
+
+export async function practice({ page, boot, photo, confirm, probe }, whileWorking) {
+  const { project_id } = grant(boot);
+  await startPractice(page, photo);
   await whileWorking();
   const offer = await probe(() => question(project_id));
   const questionPanel = page.getByRole("region", { name: "A question", exact: true });
@@ -292,7 +302,7 @@ export async function practice({ page, boot, photo, confirm, probe }, whileWorki
     await practiceReceipt(page, "Put in", includeExtra ? "Put in" : "Left out");
     await photo(includeExtra ? "applied" : "requested-applied");
     await use(page, action(panel, /^(?:Undo: )?Take it out again\b/i), "Undo practice change",
-      { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i });
+      { key: "Control+z", hint: /\bundo\b.*ctrl\s*\+?\s*z\b/i });
     await practiceReceipt(page, "Taken out", includeExtra ? "Taken out" : null);
     await probe(() => undone(project_id, offer.run_id));
     await photo(includeExtra ? "undone" : "requested-undone");

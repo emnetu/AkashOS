@@ -127,6 +127,27 @@ fn any_choice_of_blocks_brings_exactly_those_and_keeps_what_the_person_changed_e
 }
 
 #[test]
+fn a_version_takes_on_the_line_ends_the_file_has_now() {
+    let like = |version: &str, now: &str| {
+        let other = ended_like(Some(version.as_bytes()), Some(now.as_bytes()));
+        other.map(|other| String::from_utf8(other).unwrap())
+    };
+    assert_eq!(like("a\nb\n", "a\r\nc\r\n").unwrap(), "a\r\nb\r\n");
+    assert_eq!(like("a\r\nb\n", "a\r\n").unwrap(), "a\r\nb\r\n");
+    assert_eq!(like("a\r\nb\n", "a\n").unwrap(), "a\nb\n");
+    for (version, now) in [
+        ("a\nb\n", "c\n"),
+        ("a\r\n", "b\r\n"),
+        // Nobody can say which of the two it should be.
+        ("a\nb\n", "a\r\nb\n"),
+        ("a\r\nb\n", "a"),
+        ("a\r\n", "\0\n"),
+    ] {
+        assert_eq!(like(version, now), None, "{version:?} {now:?}");
+    }
+}
+
+#[test]
 fn a_file_that_cannot_be_compared_goes_in_as_a_whole_or_not_at_all() {
     let whole = |start, agent, now| {
         let compared = Compared::new(start, agent, now, Edits::between(start, agent));

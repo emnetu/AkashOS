@@ -377,10 +377,13 @@ pub struct LeftOut {
 pub enum LeftOutWhy {
     /// Its name says that it holds a key, a password or another secret.
     Private,
-    /// A private key stands in it, under an ordinary name.
+    /// A private key or an access key stands in it, under an ordinary name.
     HoldsKey,
     /// The repository's own data.
     Git,
+    /// The project's ignore rules leave it out. An agent gets it only if the person names it,
+    /// as the place of the task or in what it may change.
+    Ignored,
     /// A link, or a name that isn't safe to use.
     Unsafe,
     TooLarge,
@@ -411,9 +414,12 @@ pub struct RunPreview {
     pub unsaved: bool,
     /// The person's rules, which it gets with the task.
     pub rules: Vec<String>,
-    /// What no agent gets from this project, the first 500 of `left_out_count`.
+    /// What stays out of its copy, the first 500 of `left_out_count`.
     pub left_out: Vec<LeftOut>,
     pub left_out_count: u32,
+    /// What the agent gets although Git ignores it, because the plan names it. Worth a word
+    /// before the start: people keep passwords in such files.
+    pub given_anyway: Vec<String>,
     /// `false` when the project is so large that AkashOS didn't look at all of it. What it
     /// missed stays out as well, but nobody knows of it before an agent asks for it.
     pub whole: bool,
@@ -561,6 +567,20 @@ pub struct ReviewFile {
     /// The project has changes in this file that aren't the agent's.
     pub changed_meanwhile: bool,
     pub runs_later: Option<RunsLater>,
+    /// What to mark in the agent's new lines, the first 100 of `unseen_count`. Persian, Arabic
+    /// and emoji need such characters, so an agent may write them.
+    pub unseen: Vec<Unseen>,
+    pub unseen_count: u32,
+}
+
+/// A character that whoever reads the line doesn't see, or takes for an ordinary space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unseen {
+    /// In the agent's version, as in [`DiffLine::new_line`].
+    pub line: u32,
+    /// How many characters are before it in its line, as in [`TextSpan`](crate::TextSpan).
+    pub at: u32,
+    pub char: char,
 }
 
 /// A file that takes effect without being opened, outside the limits of the run.

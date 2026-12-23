@@ -14,6 +14,7 @@ use crate::{
     copy::{Changed, Copy, No, Text, Tried, Trouble, now_in, path_of},
     store::{digest, digest_of},
     tools::{Effect, LINE_CHARS, Then, around, clean, edit, lines_of, said, write},
+    unseen::blank,
 };
 
 const TEXT: usize = 600;
@@ -117,7 +118,7 @@ pub(crate) fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
              don't know. For example: On Saturdays the shop closes at ___.",
         ));
     };
-    let short = |text: &str| text.chars().count() <= TEXT && !text.trim().is_empty();
+    let short = |text: &str| text.chars().count() <= TEXT && !blank(text);
     if ![&input.doing, &input.sentence, &input.waiting]
         .iter()
         .all(|text| short(text))
@@ -240,7 +241,7 @@ fn unclear(tell: &str) -> Trouble {
 fn gap(sentence: &str) -> Option<(&str, &str)> {
     let (before, after) = sentence.split_once(GAP)?;
     let after = after.trim_start_matches('_');
-    let said_something = !before.trim().is_empty() || !after.trim().is_empty();
+    let said_something = !blank(before) || !blank(after);
     (said_something && !after.contains(GAP)).then_some((before, after))
 }
 
@@ -563,7 +564,6 @@ pub(crate) fn told(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Side;
 
     #[test]
     fn a_sentence_has_exactly_one_gap() {
@@ -578,7 +578,6 @@ mod tests {
     fn changed(was: &str, now: &str) -> Changed {
         Changed {
             path: "hours.toml".into(),
-            side: Side::of(now.as_bytes(), false),
             count: 1,
             change: None,
             first: true,

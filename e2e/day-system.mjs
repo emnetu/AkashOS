@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { api, bootPath, ProtocolError, send } from "./contract.mjs";
 import { file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, enterNext, onScreen, show, use } from "./day-ui.mjs";
+import { action, answer, ask, enterNext, onScreen, show, textInSight, use } from "./day-ui.mjs";
 
 const notePath = "/api/item/note-packing";
 const history = async () => (await route("/api/history")).entries;
@@ -92,7 +92,7 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   await show(standing, "the restored project's current standing");
   // Let the camera finish returning without scrolling or moving it ourselves.
   const deadline = performance.now() + 5_000;
-  while (!await onScreen(standing)) {
+  while (!await textInSight(standing, line)) {
     assert(performance.now() < deadline, "The restored standing is outside the window.");
     await delay(50);
   }
@@ -156,16 +156,22 @@ export async function serviceHistory() {
   return `Setting changed directly, not by asking. ${await restored(seq, item)}`;
 }
 
-async function openNote(page, note) {
+export async function openNote(page, note) {
   await ask(page, `Open my note "${note.title}"`);
-  const result = action(page, new RegExp(RegExp.escape(note.title), "i"));
-  const body = page.getByText(note.body.text.split("\n")[0]);
+  const result = action(page, new RegExp(`^(?:Open )?["“]?${RegExp.escape(note.title)}["”]?$`, "i"));
+  const card = page.getByRole("article").filter({ has: page.getByRole("heading", { name: note.title, exact: true }) }).last();
+  // A leading dash in the saved note becomes a list marker, not part of the text.
+  const first = note.body.text.split(/\r?\n/)[0].replace(/^- /, "");
+  const body = card.getByText(first);
   await show(result.or(body), `the note "${note.title}"`);
   if (!await body.first().isVisible()) await result.click();
   await show(body, `the contents of "${note.title}"`);
+  await body.hover({ trial: true });
+  assert(await textInSight(body), `The contents of "${note.title}" are out of sight.`);
+  return card;
 }
 
-export async function undoAndRestore({ page, photo, confirm }) {
+export async function undoAndRestore({ page, photo, confirm, probe }) {
   const original = await settings();
   assert(original.appearance !== "dark", "This fresh window already uses dark appearance.");
   await ask(page, "Make it dark");
@@ -173,22 +179,40 @@ export async function undoAndRestore({ page, photo, confirm }) {
     "a sentence confirming dark appearance");
   const change = await dark();
   await photo("dark");
-  const shortcut = { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i };
-  await use(page, action(page, /^undo\b/i), "Undo appearance", shortcut);
+  const shortcut = { key: "Control+z", hint: /\bundo\b.*ctrl\s*\+?\s*z\b/i };
+  await use(page, action(page, /^undo(?:\s+ctrl\s*\+?\s*z)?$/i), "Undo appearance", shortcut);
   await show(page.getByText(/as before:.*(?:light|computer)|appearance (?:restored|undone)/i),
     "the original appearance restored");
   await appearanceBack(change, original.appearance);
   await photo("appearance-back");
 
   const { item } = await route(notePath);
-  await openNote(page, item);
-  await use(page, action(page, /^delete(?: (?:this )?note)?$/i), "Delete note");
+  const card = await openNote(page, item);
+  await photo("note");
+  const remove = action(card, /^delete(?: (?:this )?note)?$/i);
+  if (await onScreen(remove)) await remove.click();
+  else await ask(page, `Delete my note "${item.title}"`);
   const title = RegExp.escape(item.title);
-  await show(page.getByText(new RegExp(`deleted .*${title}|${title}.*(?:bin|deleted)`, "i")), "the note's deletion notice");
+  const notice = responseText(page, new RegExp(`deleted .*${title}|${title}.*(?:bin|deleted)`, "i"));
+  const refusalText = /can(?:['’]t|not) delete (?:things|notes?) yet/i;
+  const explanation = card.getByRole("paragraph").filter({ hasText: refusalText });
+  const status = page.getByRole("status").filter({ hasText: refusalText });
+  await show(notice.or(explanation).or(status), "the note's deletion notice");
+  // A card can also announce its message in a one-pixel status box.
+  const refusal = await explanation.isVisible() ? explanation : status;
+  if (await refusal.isVisible()) {
+    await refusal.hover({ trial: true });
+    assert(await textInSight(refusal), "The deletion refusal is outside the window.");
+    const reason = (await refusal.innerText()).trim();
+    const current = await probe(() => route(notePath));
+    assert.deepEqual(current.item, item, "The note changed despite the refusal.");
+    throw new NotBuilt(`Asked for dark, undid it and opened "${item.title}". ${reason}`);
+  }
   const seq = await deleted(item);
   await photo("deleted");
-  await use(page, action(page, /^(?:undo|bring it back|restore)\b/i), "Bring the note back", shortcut);
-  await show(page.getByText(/\b(?:restored|brought back|back again|as before|undone)\b/i), "the note restored");
+  await use(page, action(page, /^(?:undo|bring it back|put it back|restore)(?:\s+ctrl\s*\+?\s*z)?$/i),
+    "Bring the note back", shortcut);
+  await show(page.getByText(/\b(?:restored|brought back|back again|is back|as before|undone)\b/i), "the note restored");
   await openNote(page, item);
   await confirm(() => restored(seq, item));
   await photo("restored");

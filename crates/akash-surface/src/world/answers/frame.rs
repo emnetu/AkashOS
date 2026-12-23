@@ -2,23 +2,30 @@
 
 use std::sync::Arc;
 
-use akash_proto::{Card, CardKind, Emphasis, Layout, Provenance, ViewSpec};
+use akash_proto::{
+    Card, CardKind, Deed, Emphasis, Layout, Provenance, ProviderId, ProviderState, ViewSpec,
+};
 use leptos::prelude::*;
 
 use super::{
     Drill, Here, Way, kept, mail, note,
     parts::{Head, Heading},
+    proof,
+    question::name as called,
     room::{columns, height},
-    rows::Rows,
+    rows::{Days, Rows},
     said::{Top, facts, invented, is_opened, maker, only, read, size, title},
 };
-use crate::canvas::{
-    cards::{
-        Around, TOLD,
-        format::{each, typeset},
-        note::share_out,
+use crate::{
+    canvas::{
+        cards::{
+            Around, TOLD,
+            format::{each, typeset},
+            note::share_out,
+        },
+        frame::WHOLE,
     },
-    frame::WHOLE,
+    world::system::Deletion,
 };
 
 #[component]
@@ -35,6 +42,9 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
     let asked = (!is_opened(&view)).then(|| title(&view));
     let item = view.cards.first().and_then(|card| card.items.first());
     let item = item.filter(|_| whole).cloned();
+    let deletion = item
+        .as_ref()
+        .map(|item| view! { <Deletion id=item.id.clone() /> });
     let about = move || {
         let mut said: Vec<(bool, String)> = Vec::new();
         said.extend(asked.clone().map(|asked| (false, asked)));
@@ -66,11 +76,43 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
                 .join(" \u{b7} ")
         }
     };
+    // A model may say more about what people wrote. What AkashOS keeps itself needs none.
+    let better = view.evidence.is_none() && matches!(view.provenance, Provenance::Local);
+    let connect = better.then(|| {
+        let provider = ProviderId::Copilot;
+        let alone = move || {
+            let connected =
+                |state: &ProviderState| matches!(state, ProviderState::Connected { .. });
+            let providers = here.world.shell.providers;
+            !here.thing.kept.get()
+                && providers.with(|all| !all.iter().any(|one| connected(&one.state)))
+        };
+        view! {
+            <Show when=alone>
+                " \u{b7} "
+                <button
+                    type="button"
+                    class="link"
+                    on:click=move |_| here.world.run(Deed::Connect { provider })
+                >
+                    "Connect "
+                    {called(provider)}
+                </button>
+            </Show>
+        }
+    });
     let next = view.followups.clone().into_iter().map(|request| {
         view! { <Drill way=Way::ask(&request)>{typeset(&request)}</Drill> }
     });
     let next = next.collect_view();
-    let heading = heading.map(|text| view! { <h1 data-size=size(&text)>{text.clone()}</h1> });
+    let heading = heading.map(|text| match &view.evidence {
+        Some(evidence) => proof::sentence(&view.title, evidence).into_any(),
+        None => view! { <h1 data-size=size(&text)>{text.clone()}</h1> }.into_any(),
+    });
+    let proof = match &view.evidence {
+        Some(evidence) => proof::parts(evidence).into_any(),
+        None => pieces(&view).into_any(),
+    };
     let provenance = match view.provenance {
         Provenance::Local => "local",
         Provenance::Model { .. } => "model",
@@ -92,9 +134,9 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
                 <kept::Keep view=view.clone() />
                 {rest.map(|text| view! { <p class="w-answer-says">{text}</p> })}
             </header>
-            {pieces(&view)}
+            {proof}
             <footer class="w-answer-foot line">
-                {next} <small class="tail">{made}</small>
+                {deletion} {next} <small class="tail">{made} {connect}</small>
             </footer>
         </section>
     }
@@ -185,6 +227,7 @@ fn piece(card: Card, around: &Around, main: bool) -> AnyView {
         "grid" | "filmstrip" | "covers" | "headline" | "brief" => true,
         variant => WHOLE.contains(&variant),
     };
+    let days = Days::of(&card);
     let Card { items, note, .. } = card;
     let drawn = match variant.as_str() {
         "letter" => mail::letter(items),
@@ -198,7 +241,7 @@ fn piece(card: Card, around: &Around, main: bool) -> AnyView {
             }
             .into_any()
         }
-        _ => view! { <Rows head items heard=around.heard.clone() /> }.into_any(),
+        _ => view! { <Rows head items heard=around.heard.clone() days /> }.into_any(),
     };
     view! {
         <div

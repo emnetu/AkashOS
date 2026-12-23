@@ -76,17 +76,24 @@
     line-height: 1.28;
     letter-spacing: 0;
   }
+
+  /* Words that lead somewhere stay words of the sentence. */
+  & .link {
+    display: inline;
+    min-height: 0;
+    padding: 0;
+    color: var(--pressable);
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: left;
+    white-space: normal;
+  }
 }
 
 .w-answer-keep {
   grid-column: 2;
   min-height: var(--height-quiet);
   padding: 0 var(--space-2);
-  color: var(--quiet);
-
-  &:is(:hover, :focus-visible, [aria-pressed="true"]) {
-    color: var(--ink);
-  }
 
   &[aria-pressed="true"] svg {
     fill: currentColor;
@@ -139,6 +146,13 @@
   gap: var(--space-2) var(--space-5);
 }
 
+.w-answer-foot .tail .link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  font: inherit;
+}
+
 /* What is small follows its words where there is room for both. */
 
 .w-answer-body .part.table {
@@ -148,6 +162,17 @@
 
   & td small {
     font-weight: var(--weight-body);
+  }
+
+  /* Somebody's own words are set like a letter, so nobody takes them for the answer. */
+  & td q {
+    font-family: var(--letter);
+    overflow-wrap: anywhere;
+    quotes: "\201c" "\201d" "\2018" "\2019";
+  }
+
+  & td .needs {
+    white-space: nowrap;
   }
 
   @container (min-width: 50em) {

@@ -9,7 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Appearance, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId, ProviderId, SessionId,
+    Appearance, Forget, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId, ProviderId,
+    SessionId,
 };
 
 /// Something the person can press, with what it will do said beforehand.
@@ -57,6 +58,12 @@ pub enum Deed {
     ShowHistory,
     /// What was deleted and can still come back.
     ShowBin,
+    EnableMemory,
+    /// Only after showing the effect and getting a yes.
+    ForgetMemories {
+        target: Forget,
+        seen: String,
+    },
 
     /// Everything, from far away.
     ShowWorld,
@@ -119,6 +126,13 @@ pub enum Deed {
     /// Answers in the window, beside what the person is at.
     Ask {
         request: String,
+    },
+    /// A question about the project itself. It starts a run that may change nothing, and the
+    /// answer forms in place, with the lines that show it. The offer's `effect` names who gets
+    /// to read the files. Never offered while no agent is connected.
+    AskProject {
+        project: ProjectId,
+        question: String,
     },
     ShowItem {
         id: ItemId,
