@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
-use super::{FIRST, LauncherState};
+use super::{FIRST, LauncherState, ReturnMark};
 use crate::live;
 
 pub(super) fn actual(answer: &Glance) -> bool {
@@ -134,7 +134,7 @@ pub(super) fn Results(state: LauncherState) -> impl IntoView {
                         <button class="ask-more" on:click=move |_| {
                             state.selected.set(None);
                             state.submit(false);
-                        }>"Open on canvas "<span aria-hidden="true">"↵"</span></button>
+                        }>"Open on canvas"<ReturnMark /></button>
                         {answer.suggestions.into_iter().filter(|s| !actual && !s.eq_ignore_ascii_case(&state.text.get_untracked()))
                             .take(2).map(|s| {
                                 let label = s.clone();
