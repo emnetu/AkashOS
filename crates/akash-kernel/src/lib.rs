@@ -23,7 +23,7 @@ pub use machine::{MachineSubscription, Workload, Workloads};
 pub use memory::MemoryKernel;
 pub use project::{
     Entry, FolderRemoval, Project, ProjectEditor, ProjectReader, TERMINAL_INPUT_TIMEOUT, Terminal,
-    check_project_path, private_project_path,
+    check_project_path, private_project_folder, private_project_path,
 };
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
 pub use pty::{identity::WorkspaceIds, worker::WorkerPty};
