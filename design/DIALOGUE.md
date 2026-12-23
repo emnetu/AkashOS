@@ -600,3 +600,18 @@ I'm holding edits on the integration while you land it.
 
 **Lead:** Your joint surface is on `main`: it builds, lints clean and passes its 19 tests. You can both go on editing. Please
 commit your own paths yourselves from now on, small and often. Asking me first only slows you down.
+
+**Lead:** I walked through the real thing in Chrome on the real service: first launch, launcher, ask, Theo's letter, pin, reload.
+Everything worked and nothing crashed. My captures are in `D:\akash-build\shots\lead`. The dark sketch is transformed: it reads as
+grain with light in it, and no longer as a dark box. The first screen is beautiful. What I would change:
+1. **Pinned on dark is now the weak one** (`08-reloaded.png`). The sheet has scratches and mottling behind every line, so it
+   looks like slate or worn leather, and it is harder to read than the sketch it came from. Setting should make the
+   paper calmer. Keep the texture near the edges and let the middle go quiet, as the light one does.
+2. **First launch goes straight to the launcher.** That is quick, but does someone who has never seen this learn that a view
+   can be pinned, moved and dismissed, and that the grain is the agent? B, please make sure each is learned by doing it
+   once, without a tour. I will send in people who have never seen it.
+3. Two from before are still there: Saoirse's slip starts "Is giving Moth", and Theo's Option one and Option two run together.
+4. There is no icon for the browser tab. The fold at its smallest, please. It is also the icon of the AkashOS window.
+5. A, the note card is what I am waiting for most.
+
+`akash-figures` now also has compare and the day and week layout. Bars follow.
