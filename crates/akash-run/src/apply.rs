@@ -425,7 +425,7 @@ impl Runs {
         let path = &chosen.parts[failed].file.path;
         let refused = refused(path, why(error));
         if applied.files.is_empty() {
-            self.end(run, applied, 0, RunStepKind::Undone, refused.to_string())?;
+            self.end(run, applied, 0, RunStepKind::Failed, refused.to_string())?;
             return Err(refused);
         }
         for file in &mut chosen.files {
@@ -551,9 +551,10 @@ impl Runs {
             (n, _) if n == all => "All of it is there.".into(),
             (n, _) => format!("It is in {n} of {all} files."),
         };
-        let kind = match undoing || applied.files.is_empty() {
-            true => RunStepKind::Undone,
-            false => RunStepKind::Applied,
+        let kind = match (undoing, applied.files.is_empty()) {
+            (true, _) => RunStepKind::Undone,
+            (false, true) => RunStepKind::Failed,
+            (false, false) => RunStepKind::Applied,
         };
         let because = format!("AkashOS was restarted while {what}. {how_far}");
         self.end(&record.run_id, applied, kept, kind, because)?;
