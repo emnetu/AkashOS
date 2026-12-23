@@ -105,7 +105,8 @@ impl Runs {
         let run_id = RunId(random_id(&*office.kernel)?);
         let (may_change, about, saved) = {
             // Its copy, before it has one.
-            let copy = Copy::open(&*place.project, &office.store, &run_id, &request.may_change)?;
+            let (may, about) = (&request.may_change, request.about.as_ref());
+            let copy = Copy::open(&*place.project, &office.store, &run_id, may, about)?;
             let may_change = may::checked(&copy, request.may_change.clone(), &[]);
             let may_change = may_change.map_err(Error::unstarted)?;
             match request.about {
@@ -276,8 +277,8 @@ impl Runs {
         let edits = choice_of(&answer).and_then(|choice| asking?.edits.get(choice));
         let (mut effects, mut made) = (Vec::new(), None);
         if let Some(edits) = edits.filter(|edits| !edits.is_empty()) {
-            let may = &before.may_change;
-            let mut copy = Copy::open(&*project, &office.store, run, may)?;
+            let (may, about) = (&before.may_change, before.about.as_ref());
+            let mut copy = Copy::open(&*project, &office.store, run, may, about)?;
             made = Some(match make(&mut copy, edits) {
                 Ok(done) => {
                     effects = done;
@@ -362,7 +363,8 @@ impl Runs {
         let agent = office.agent_of(&before)?;
         let may_change = match request.may_change {
             Some(may) => {
-                let copy = Copy::open(&*project, &office.store, run, &before.may_change)?;
+                let (now, about) = (&before.may_change, before.about.as_ref());
+                let copy = Copy::open(&*project, &office.store, run, now, about)?;
                 let may = may::checked(&copy, may, &before.wanted);
                 Some(may.map_err(Error::unstarted)?)
             }
@@ -580,7 +582,8 @@ impl Office {
             let (Some(question), Some(asking)) = (&record.question, &record.asking) else {
                 continue;
             };
-            let looked = Copy::open(&*place.project, &self.store, run, &record.may_change)
+            let (may, about) = (&record.may_change, record.about.as_ref());
+            let looked = Copy::open(&*place.project, &self.store, run, may, about)
                 .map(|copy| look_again(&copy, question, asking))
                 .and_then(|look| {
                     let missing = matches!(look, Look::Gone(_));

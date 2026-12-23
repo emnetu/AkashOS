@@ -21,10 +21,6 @@
   flex: none;
 }
 
-.w-agents-project-line q {
-  font-family: var(--voice);
-}
-
 .w-agents-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -104,8 +100,29 @@
   padding: var(--w-4) var(--w-5);
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+  scroll-padding-block: var(--w-2);
+  container-type: scroll-state;
   overflow-wrap: anywhere;
   line-height: var(--w-loose);
+}
+
+/* The scroll bar can be hidden by the system. Keep a cue in the gutter until the last line. */
+@container scroll-state(scrollable: bottom) {
+  .w-agents-roll::after {
+    content: "";
+    display: block;
+    position: sticky;
+    bottom: var(--w-3);
+    width: var(--w-2);
+    height: var(--w-2);
+    margin: calc(-1 * var(--w-2)) calc(-1 * var(--w-3)) 0 auto;
+    border: solid var(--quiet);
+    border-width: 0 var(--step) var(--step) 0;
+    rotate: 45deg;
+    pointer-events: none;
+  }
 }
 
 .w .w-agents-stack > * + * {
@@ -120,7 +137,6 @@
 
 .w-agents-pair q,
 .w-agents-follow q {
-  font-family: var(--voice);
   quotes: none;
   unicode-bidi: isolate;
 }
@@ -145,9 +161,13 @@
   border: 0;
 }
 
+.w-agents-pair .choices {
+  margin-inline: calc(-1 * var(--w-3));
+}
+
 .w .w-agents-option {
   align-items: baseline;
-  padding: var(--w-2) 0;
+  padding-block: var(--w-2);
 }
 
 .w .w-agents-option[aria-checked="true"] {
@@ -270,9 +290,12 @@
 
 .w-thing:not([data-chosen]) :is(.w-agents-pair, .w-agents-follow) kbd,
 .w :is(.w-agents-project-line, .w-agents-follow) button:not([aria-keyshortcuts]) > kbd:not(.w-agents-enter),
-.w :is(.w-agents-pair, .w-agents-follow):not(:has(input[type="text"]:focus)) button:not(:focus) .w-agents-enter,
-.w .w-agents-actions :is(:disabled, [aria-disabled="true"]) kbd {
+.w :is(.w-agents-pair, .w-agents-follow):not(:has(input[type="text"]:focus)) button:not(:focus, :disabled, [aria-disabled="true"]) .w-agents-enter {
   visibility: hidden;
+}
+
+.w-agents-actions :is(:disabled, [aria-disabled="true"]) kbd {
+  opacity: 0.6;
 }
 
 .w .w-agents-actions .primary:not(:disabled, [aria-disabled="true"]) {
@@ -285,6 +308,11 @@
 
 .w-agents-review > .w-agents-roll:only-of-type {
   grid-column: 1 / -1;
+}
+
+.w-full:has(.w-agents-receipt) {
+  height: auto;
+  max-height: var(--h);
 }
 
 .w .w-agents-part {
@@ -313,26 +341,64 @@
 }
 
 .w-agents-reason,
+.w-agents-permissions,
 .w-agents-return {
   flex-basis: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
+.w-agents-permissions {
+  display: grid;
+  gap: var(--w-1);
+  max-height: 5lh;
+  overflow: auto;
+}
+
 .w label.w-agents-reason {
   max-height: 4lh;
   overflow: auto;
+}
+
+.w label.w-agents-reason:has(:enabled) {
+  color: var(--pressable);
   cursor: pointer;
 }
 
 .w .w-agents-reason input[type="checkbox"] {
-  accent-color: var(--action);
-  cursor: pointer;
+  margin: var(--w-1);
+  vertical-align: middle;
+  cursor: inherit;
+}
+
+@media (forced-colors: none) {
+  .w-agents-reason input[type="checkbox"] {
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    width: 1.2em;
+    height: 1.2em;
+    border: var(--hairline) solid currentColor;
+    border-radius: var(--radius-mark);
+  }
+
+  .w-agents-reason input:checked {
+    background: currentColor;
+  }
+
+  .w-agents-reason input:checked::before {
+    content: "";
+    width: 0.55em;
+    height: 0.3em;
+    border: solid var(--on-action);
+    border-width: 0 0 var(--step) var(--step);
+    transform: translateY(-0.06em) rotate(-45deg);
+  }
 }
 
 .w .w-agents-reason input:focus-visible {
   outline: var(--outline);
-  outline-offset: var(--focus-offset);
+  outline-offset: var(--step);
 }
 
 .w-agents-return {

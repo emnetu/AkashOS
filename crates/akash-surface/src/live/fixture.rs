@@ -68,6 +68,7 @@ pub(super) async fn ask(
     stream.event(event, &mut stage)?;
     stream.event(
         AgentEvent::Done {
+            memory: None,
             timing: Timing {
                 gather_ms: 148.0,
                 compose_ms: 190.0,

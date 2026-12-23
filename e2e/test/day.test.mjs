@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
+import { checkLabCopy, labContainers, terminalScreen } from "../day-lab.mjs";
 import { servicePractice } from "../day-practice.mjs";
 import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
 import { serviceExplanation, serviceHistory, terminalRefusal } from "../day-system.mjs";
@@ -128,6 +129,44 @@ test("Windows requires the specific worker refusal and no terminal session", asy
     await assert.rejects(terminalRefusal(boot), /started despite/);
     message = "The workspace is busy. Try again in a moment.";
     await assert.rejects(terminalRefusal(boot), /did not explain/);
+  });
+});
+
+test("the Linux day refuses an unexpected copy, remote or container bind", () => {
+  const revision = "f".repeat(40);
+  const copy = `/home/person/${projectName}`;
+  const details = ["1000", copy, copy, "true", revision, "day"].join("\n");
+  checkLabCopy(revision, details);
+  assert.throws(() => checkLabCopy("a".repeat(40), details), /day copy/);
+  assert.throws(() => checkLabCopy(revision, `${details}\norigin`), /day copy/);
+  assert.throws(() => checkLabCopy(revision, `${details}\n M README.md`), /day copy/);
+  const row = (id, dest) => `${id.repeat(64)} sha256:${"a".repeat(64)} true ${copy}:${dest}`;
+  const containers = [row("1", `/projects/${projectName}`), row("2", "/work")].join("\n");
+  assert.equal(labContainers(containers).tools, "2".repeat(64));
+  assert.throws(() => labContainers(containers.replace(copy, "/home/person")), /bound only/);
+  assert.throws(() => labContainers(`${containers}${copy}:/other`), /bound only/);
+});
+
+test("a terminal reload must return the very same session and full alternate screen, not scrollback", async t => {
+  const terminal = { project_id: project.project_id, session_id: "first" };
+  const event = { source: "terminal", session_id: terminal.session_id, type: "screen", full: true,
+    alternate: true, rows: [{ runs: [{ text: "pub struct " }, { text: "HourTick {" }] }] };
+  await service(t, (path, body) => {
+    if (path === "/api/boot") return Response.json({ live: { terminals: [terminal] } });
+    assert.equal(path, "/api/stream");
+    assert.deepEqual(body, { terminals: [{ session_id: "first", after: 0 }] });
+    return new Response(`${JSON.stringify(event)}\n`);
+  }, async () => {
+    const check = () => terminalScreen(project.project_id, "first", "pub struct HourTick {", true);
+    await check();
+    event.alternate = false;
+    await assert.rejects(check(), /full screen/);
+    event.alternate = true;
+    event.scrollback = event.rows;
+    event.rows = [];
+    await assert.rejects(check(), /current rows/);
+    terminal.session_id = "second";
+    await assert.rejects(check(), /session changed/);
   });
 });
 

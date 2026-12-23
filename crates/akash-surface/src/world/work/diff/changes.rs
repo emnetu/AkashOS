@@ -88,8 +88,8 @@ pub(super) fn load(
 
 /// A file can speak for its own problem. Don't put a warning about another file
 /// over every comparison, or mistake a deferred preview for an incomplete scan.
-pub(super) fn incomplete(project: &ProjectDiff) -> Option<&'static str> {
-    if project.reasons.contains(&DiffIssue::ScanLimit) {
+pub(super) fn incomplete(project: &ProjectDiff) -> Option<String> {
+    let issue = if project.reasons.contains(&DiffIssue::ScanLimit) {
         Some("The project was too large to check every file. There may be more changes.")
     } else if project.reasons.contains(&DiffIssue::Inaccessible) {
         Some("Some paths couldn't be read. There may be more changes.")
@@ -97,6 +97,11 @@ pub(super) fn incomplete(project: &ProjectDiff) -> Option<&'static str> {
         Some("The project couldn't be compared in full.")
     } else {
         None
+    };
+    match (issue, akash_proto::git_skipped(project.skipped)) {
+        (Some(issue), Some(note)) => Some(format!("{issue} {note}.")),
+        (None, Some(note)) => Some(format!("{note}.")),
+        (issue, None) => issue.map(str::to_owned),
     }
 }
 
@@ -111,7 +116,7 @@ pub(super) fn show(work: Work, file: &FileDiff) -> AnyView {
             None => status(
                 work,
                 Some(&path),
-                incomplete(&project).unwrap_or(
+                incomplete(&project).as_deref().unwrap_or(
                     "This file no longer has the same changes. Compare again to update the list.",
                 ),
             ),

@@ -24,6 +24,7 @@ use super::{
     draft::{Draft, Standing},
     find::{FILE, Find},
     kept::{Kept, Mark},
+    page::Page,
     service,
     spot::{Refusal, quantity},
     start::{Start, Turns},
@@ -69,6 +70,7 @@ pub struct Work {
     /// Without a current file, the comparison or the project itself shows.
     pub current: RwSignal<Option<File>>,
     pub reading: diff::Reading,
+    pub page: Page,
     pub start: Start,
     /// Every file that was ever opened here.
     all: StoredValue<Vec<File>>,
@@ -291,6 +293,7 @@ impl Area {
             StreamEvent::Terminal { .. }
             | StreamEvent::Runs(_)
             | StreamEvent::Machine { .. }
+            | StreamEvent::Memory { .. }
             | StreamEvent::Checkpoints { .. } => return,
         };
         let Some(place) = self.world.place_of(&event.project_id) else {
@@ -323,6 +326,7 @@ impl Work {
             files: RwSignal::new(Vec::new()),
             current: RwSignal::new(None),
             reading: diff::Reading::new(),
+            page: Page::new(),
             start: Start::new(),
             all: StoredValue::new(Vec::new()),
             tall: RwSignal::new(false),

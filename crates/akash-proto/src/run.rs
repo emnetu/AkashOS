@@ -381,6 +381,9 @@ pub enum LeftOutWhy {
     HoldsKey,
     /// The repository's own data.
     Git,
+    /// The project's ignore rules leave it out. An agent gets it only if the person names it,
+    /// as the place of the task or in what it may change.
+    Ignored,
     /// A link, or a name that isn't safe to use.
     Unsafe,
     TooLarge,
@@ -411,9 +414,12 @@ pub struct RunPreview {
     pub unsaved: bool,
     /// The person's rules, which it gets with the task.
     pub rules: Vec<String>,
-    /// What no agent gets from this project, the first 500 of `left_out_count`.
+    /// What stays out of its copy, the first 500 of `left_out_count`.
     pub left_out: Vec<LeftOut>,
     pub left_out_count: u32,
+    /// What the agent gets although Git ignores it, because the plan names it. Worth a word
+    /// before the start: people keep passwords in such files.
+    pub given_anyway: Vec<String>,
     /// `false` when the project is so large that AkashOS didn't look at all of it. What it
     /// missed stays out as well, but nobody knows of it before an agent asks for it.
     pub whole: bool,
@@ -577,11 +583,12 @@ pub struct Unseen {
     pub char: char,
 }
 
-/// A file that takes effect without being opened, outside the limits of the run.
+/// A file that takes effect without being opened, outside the limits of the run. A deleted
+/// one can be a check that is missing from then on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunsLater {
     pub kind: RunsLaterKind,
-    /// One sentence: "Cargo runs this file when it builds."
+    /// One or two sentences: "Git can run it when you commit, check out or push."
     pub why: String,
 }
 
@@ -598,6 +605,11 @@ pub enum RunsLaterKind {
     Script,
     /// Other agents take instructions or tools from it.
     Agents,
+    /// Another program reads or runs it by itself. Names that start with a dot are meant for
+    /// that, so each of them counts.
+    Program,
+    /// It keeps files out of Git, of a release or of an agent's reach, and may let some in now.
+    Ignore,
 }
 
 /// `POST /api/run/file`: answers with [`RunFile`].

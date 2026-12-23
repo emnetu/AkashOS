@@ -54,7 +54,9 @@ pub(super) fn draw(work: Work, thing: Thing, wanted: RwSignal<Option<String>>) -
             let count = project.files.len();
             let warning = changes::incomplete(&project);
             if count == 0 {
-                let why = warning.unwrap_or("Nothing differs from the last commit.");
+                let why = warning
+                    .as_deref()
+                    .unwrap_or("Nothing differs from the last commit.");
                 return changes::status(work, None, why);
             }
             let index = path.as_deref().and_then(|path| {

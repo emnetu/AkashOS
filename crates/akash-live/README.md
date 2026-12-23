@@ -184,7 +184,9 @@ scalar positions. `length` is the full match; `highlight` is a zero-based,
 half-open scalar range inside the clipped `snippet`. Only names, never
 contents, are searched for private files. No descent into private folders
 or Git metadata. Default ignores include nested `.gitignore` and the local
-repository's `info/exclude`.
+repository's `info/exclude`. If a rule file exceeds 64 KiB or a `.gitignore`
+exceeds the remaining rules budget, search, status and comparisons continue
+without that file's rules and report `partial`. Other rules still apply.
 
 Responses have `{matches, partial, cursor}`. Append pages with
 `POST /api/live/search/more {project_id, cursor}` until the cursor is null,
@@ -235,9 +237,14 @@ marks would exceed the remaining span budget also sets `words_omitted`.
 
 `POST /api/live/repository` with `{project_id}` returns `branch` (null for a
 detached HEAD), `changes` (path, staged and unstaged states), `commits` (up
-to ten first-parent IDs and subjects, newest first) and `partial`. Display
-everything as text. If `partial` is true, some tracked files could not be
-compared; do not label the checkout clean. No repository returns 404.
+to ten first-parent IDs and subjects, newest first), `skipped` and `partial`.
+Display everything as text. No repository returns 404.
+
+Both status and `diff` report how many working files Git was told to leave
+out (`assume-unchanged` or `skip-worktree`) as `skipped`, zero if absent.
+The count respects a requested path. Staged changes remain visible; comparisons
+between stored versions skip nothing. If `skipped` is nonzero or `partial`
+is true, do not label the checkout clean.
 
 `POST /api/live/branches {project_id}` lists up to 4,096 local `branches`
 as `{name, id}`, plus `current` (null if detached). A new, unborn branch
@@ -291,6 +298,10 @@ inspection, network requests, issues or pull requests.
 One scan at a time. Limits: 16,384 entries each for the tree, index and
 worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
 32 MiB decoded objects (2 MiB each), and 64 MiB of working files (8 MiB each).
+Packed delta chains share a further 32 MiB work allowance per inspection.
+Each resolution counts its base and instructions at their inflated sizes,
+plus 32 KiB per delta, including repeated work. Reaching that limit makes
+status and comparisons partial (`scan_limit`), not clean.
 Over-limit metadata returns 413, malformed or unsupported data 422. Only
 the test fixtures and commands explicitly run in the terminal use Git itself.
 
