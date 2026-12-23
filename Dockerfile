@@ -37,6 +37,8 @@ FROM tools AS service
 # Optimising across crates made the program no faster and slightly larger, and every
 # rebuild six times slower. Sixteen parts per crate cut the first build by a third.
 ENV CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+# On arm64, Apple's included, the build looks for a C compiler that Debian names this.
+ENV CC_aarch64_unknown_linux_musl=musl-gcc
 # All but the last step, while the surface is being built.
 RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     --mount=type=cache,id=akash-service,target=/src/target \
