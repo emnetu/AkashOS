@@ -561,6 +561,20 @@ pub struct ReviewFile {
     /// The project has changes in this file that aren't the agent's.
     pub changed_meanwhile: bool,
     pub runs_later: Option<RunsLater>,
+    /// What to mark in the agent's new lines, the first 100 of `unseen_count`. Persian, Arabic
+    /// and emoji need such characters, so an agent may write them.
+    pub unseen: Vec<Unseen>,
+    pub unseen_count: u32,
+}
+
+/// A character that whoever reads the line doesn't see, or takes for an ordinary space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unseen {
+    /// In the agent's version, as in [`DiffLine::new_line`].
+    pub line: u32,
+    /// How many characters are before it in its line, as in [`TextSpan`](crate::TextSpan).
+    pub at: u32,
+    pub char: char,
 }
 
 /// A file that takes effect without being opened, outside the limits of the run.
