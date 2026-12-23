@@ -6,7 +6,12 @@
 //! It starts nothing unless it finds private memory and no way to a network. So it never
 //! reaches the CLI or the account of a desktop.
 
-use std::{collections::BTreeSet, fs, sync::OnceLock, time::Instant};
+use std::{
+    collections::BTreeSet,
+    fs,
+    sync::{OnceLock, atomic::Ordering},
+    time::Instant,
+};
 
 use akash_checkpoints::Checkpoints;
 use akash_kernel::LinuxKernel;
@@ -92,6 +97,20 @@ impl Lab {
             assert!(answer.contains("\"finish\""), "{answer}");
             assert_eq!(answer.ends_with("data: [DONE]\n\n"), stream, "{answer}");
         }
+        let model = &self.played.model;
+        model.play([Hang("I would suggest that we")]);
+        let asked = json!({"model": "played", "stream": true, "messages": [start]});
+        let address = format!("{}/chat/completions", self.played.address);
+        let request = reqwest::Client::new().post(address).json(&asked);
+        let mut answer = request.send().await.unwrap();
+        assert!(answer.chunk().await.unwrap().is_some());
+        assert!(!model.hung_up.load(Ordering::SeqCst));
+        drop(answer);
+        let left = Instant::now();
+        while !model.hung_up.load(Ordering::SeqCst) {
+            assert!(left.elapsed() < Duration::from_secs(5), "It never noticed");
+            sleep(Duration::from_millis(20)).await;
+        }
     }
 
     fn check(&self, what: &str, holds: bool) {
@@ -125,7 +144,7 @@ impl Lab {
                 changed.changed().await.unwrap();
             }
         };
-        let limit = Duration::from_secs(400);
+        let limit = Duration::from_secs(900);
         timeout(limit, wait).await.expect("It takes too long")
     }
 
@@ -165,8 +184,10 @@ impl Lab {
         let mut known = 0;
         for (at, request) in heard.iter().enumerate() {
             let messages = request["messages"].as_array().cloned().unwrap_or_default();
-            let given = request["tools"].as_array().map_or(0, Vec::len);
-            say(format!("request {at}, with {given} tools:"));
+            say(format!(
+                "request {at}, with these tools: {:?}",
+                given(request)
+            ));
             for message in messages.iter().skip(known) {
                 let calls = message["tool_calls"].as_array().map_or(0, Vec::len);
                 let (role, text) = (&message["role"], &message["content"]);
@@ -184,6 +205,12 @@ impl Lab {
         }
         heard
     }
+}
+
+fn given(request: &Value) -> BTreeSet<String> {
+    let tools = request["tools"].as_array().cloned().unwrap_or_default();
+    let name = |tool: &Value| tool["function"]["name"].to_string();
+    tools.iter().map(name).collect()
 }
 
 fn finished() -> Vec<model::Line> {

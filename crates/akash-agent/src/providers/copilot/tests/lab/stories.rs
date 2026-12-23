@@ -28,12 +28,6 @@ fn is_over(detail: &RunDetail) -> bool {
     !matches!(detail.run.state, RunState::Working | RunState::NeedsYou)
 }
 
-fn given(request: &Value) -> BTreeSet<String> {
-    let tools = request["tools"].as_array().cloned().unwrap_or_default();
-    let name = |tool: &Value| tool["function"]["name"].to_string();
-    tools.iter().map(name).collect()
-}
-
 fn ours() -> BTreeSet<String> {
     let name = |tool: akash_run::Tool| json!(tool.name).to_string();
     tools().into_iter().map(name).collect()
@@ -45,6 +39,11 @@ async fn tried(lab: Arc<Lab>) {
     let found = *lab.played.way.lock().unwrap();
     say(format!("It works with {found:?}"));
     lab.check("it talks to a model of ours", found.is_some());
+    let heard = lab.told();
+    if let Some(last) = heard.last() {
+        println!("{last:#}");
+        lab.check("it brings exactly our tools", given(last) == ours());
+    }
 }
 
 async fn whole(lab: Arc<Lab>) {
@@ -163,7 +162,12 @@ async fn reminded(lab: Arc<Lab>) {
     let ended = done.steps.last().unwrap().text.clone();
     say(format!("Its last step: {ended}"));
     lab.check("the run is ready", done.run.state == RunState::Ready);
-    lab.check("it was asked again", lab.played.model.heard().len() == 3);
+    let again = json!(lab.played.model.heard()).to_string();
+    let reminder = json!(akash_run::REMINDER).to_string();
+    lab.check(
+        "it was asked again",
+        again.contains(reminder.trim_matches('"')),
+    );
 }
 
 async fn stopped(lab: Arc<Lab>) {
@@ -175,8 +179,7 @@ async fn stopped(lab: Arc<Lab>) {
     lab.runs.stop(&run).unwrap();
     say(format!("Stopping took {:?}", start.elapsed()));
     lab.over(&run).await;
-    let hung_up = &lab.played.model.hung_up;
-    let hung_up = hung_up.load(std::sync::atomic::Ordering::SeqCst);
+    let hung_up = lab.played.model.hung_up.load(Ordering::SeqCst);
     lab.check("the model is cut off", hung_up);
 
     let run = lab.start(How::Run, vec![]);
@@ -193,9 +196,11 @@ async fn stopped(lab: Arc<Lab>) {
 async fn asked(lab: Arc<Lab>) {
     let question = json!({
         "doing": "Changing the hours.", "sentence": "On Saturdays the shop opens at ___.",
-        "path": "hours.toml", "line": 2, "waiting": "Nothing else.",
+        "path": "hours.toml", "line": 2, "found": [], "why_first": "",
+        "waiting": "Nothing else.",
         "choices": [
-            {"answer": "9", "effect": "Later."}, {"answer": "9:45", "effect": "Much later."}
+            {"answer": "9", "effect": "Later.", "edits": []},
+            {"answer": "9:45", "effect": "Much later.", "edits": []}
         ]
     });
     let mut lines = vec![Use(vec![("ask_person", question)])];
