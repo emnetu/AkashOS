@@ -25,7 +25,7 @@ const DAY: i64 = 86_400_000;
 /// Up to this many days, each has room for its value.
 const ROOMY: usize = 8;
 /// How wide all days are together: on a plane of their own, and beside somebody's work.
-const WIDTHS: [f64; 2] = [832.0, 372.0];
+const WIDTHS: [f64; 2] = [872.0, 372.0];
 /// How much of its room a pile takes. The style has the same number.
 const PILE: f64 = 0.74;
 
