@@ -189,6 +189,7 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
                 run,
                 question,
                 choice,
+                also: Vec::new(),
             }),
             _ => crew.answer(RunAnswer {
                 run_id: run,

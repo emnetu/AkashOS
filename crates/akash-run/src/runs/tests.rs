@@ -1,7 +1,7 @@
 use std::{fs, time::Duration};
 
 use akash_proto::{
-    Deed, Pace, ProviderId, QuestionState, Run, RunAgent, RunReply, RunResume, RunState,
+    AskedBy, Deed, Pace, ProviderId, QuestionState, Run, RunAgent, RunReply, RunResume, RunState,
     RunStepKind, RunWith,
 };
 use serde_json::json;
@@ -83,6 +83,7 @@ async fn an_answer_brings_its_lines_and_is_seen_to_be_read() {
         run: run.run_id.clone(),
         question: question.question_id.clone(),
         choice: 0,
+        also: Vec::new(),
     };
     assert_eq!(need.offers[0].deed, deed);
 
@@ -140,15 +141,27 @@ async fn agents_that_ask_the_same_are_one_need() {
         both.asks,
         "2 practice runs ask the same: “On Saturdays the shop opens at ….”"
     );
-    assert_eq!((both.holds_up.len(), both.offers.len()), (2, 0));
+    assert_eq!((both.holds_up.len(), both.offers.len()), (2, 2));
+    assert!(both.offers[1].effect.starts_with("Answers all 2."));
     let first = asking[0].question.as_ref().unwrap();
+    let last = asking[2].question.as_ref().unwrap();
+    let deed = Deed::AnswerRun {
+        run: asking[0].run_id.clone(),
+        question: first.question_id.clone(),
+        choice: 1,
+        also: vec![AskedBy {
+            run: asking[2].run_id.clone(),
+            question: last.question_id.clone(),
+        }],
+    };
+    assert_eq!(both.offers[1].deed, deed);
     assert_eq!(both.since_ms, first.asked_ms);
     assert!(sunday.asks.starts_with("A practice run asks: “On Sundays"));
 
     answer(&runs, &asking[0], RunReply::Choice { choice: 1 }).unwrap();
     let mut left = needs();
     left.retain(|need| need.asks.contains("Saturdays"));
-    assert_eq!((left.len(), left[0].offers.len()), (1, 2));
+    assert_eq!((left.len(), left[0].holds_up.len()), (1, 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]
