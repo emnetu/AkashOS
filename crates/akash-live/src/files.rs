@@ -318,7 +318,7 @@ fn keep_endings(previous: &str, proposed: String) -> Result<String> {
         .collect::<Vec<_>>();
     let mut endings = Vec::new();
     let mut last = 0;
-    for edit in crate::diff::line_diff(&normalized, &text)?.hunks() {
+    for edit in akash_diff::line_diff(&normalized, &text)?.hunks() {
         let start = edit.before.start as usize;
         endings.extend_from_slice(&original[last..start]);
         for offset in 0..edit.after.len() {

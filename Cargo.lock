@@ -105,6 +105,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-diff"
+version = "0.1.0"
+dependencies = [
+ "akash-proto",
+ "imara-diff",
+ "thiserror 2.0.21",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "akash-figures"
 version = "0.1.0"
 dependencies = [
@@ -164,6 +174,7 @@ name = "akash-live"
 version = "0.1.0"
 dependencies = [
  "akash-checkpoints",
+ "akash-diff",
  "akash-kernel",
  "akash-proto",
  "async-trait",
@@ -176,7 +187,6 @@ dependencies = [
  "gix-pack",
  "gix-utils",
  "gix-zlib",
- "imara-diff",
  "junction",
  "regex",
  "reqwest",
@@ -186,7 +196,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "unicode-segmentation",
  "vt100",
 ]
 

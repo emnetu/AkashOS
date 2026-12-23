@@ -9,6 +9,7 @@ default-members = [
   "crates/akash-figures",
   "crates/akash-space",
   "crates/akash-checkpoints",
+  "crates/akash-diff",
   "crates/akash-agent",
   "crates/akash-live",
   "crates/akash-run",
@@ -28,6 +29,7 @@ akash-cards = { path = "crates/akash-cards" }
 akash-figures = { path = "crates/akash-figures" }
 akash-space = { path = "crates/akash-space" }
 akash-agent = { path = "crates/akash-agent" }
+akash-diff = { path = "crates/akash-diff" }
 akash-live = { path = "crates/akash-live" }
 akash-checkpoints = { path = "crates/akash-checkpoints" }
 akash-run = { path = "crates/akash-run" }

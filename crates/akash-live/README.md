@@ -172,7 +172,9 @@ complete search, not that another page is available.
 ## Local repository
 
 For two texts outside a repository, use
-`akash_live::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash_diff::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash-diff` builds for WebAssembly without the service or kernel.
+`akash_live::diff_text` keeps the same result with the workspace error type.
 Each hunk has three lines of context per side. `old_line` and `new_line`
 are one-based; `changed` marks half-open Unicode scalar ranges within a
 line's `text`. `ending` records `lf`, `cr_lf` or `none` separately. Limits:

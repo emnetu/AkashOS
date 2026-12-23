@@ -4,13 +4,22 @@ use akash_proto::{DiffHunk, DiffLine, DiffLineKind, LineEnding, TextSpan};
 use imara_diff::{Algorithm, Diff, InternedInput, Token};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{Error, Result};
-
 const CONTEXT: u32 = 3;
 const MAX_LINES: usize = 65_536;
 const MAX_OUTPUT: usize = 16_384;
 
-pub(crate) fn line_diff(before: &str, after: &str) -> Result<Diff> {
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Binary data cannot be compared as text.")]
+    Binary,
+    #[error("This comparison is too large.")]
+    Limit,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Zero-based edits without context, for tracing a line across versions.
+pub fn line_diff(before: &str, after: &str) -> Result<Diff> {
     for text in [before, after] {
         if text.len() > 2 << 20 || text.lines().take(MAX_LINES + 1).count() > MAX_LINES {
             return Err(Error::Limit);
@@ -146,6 +155,23 @@ fn words(old: &mut DiffLine, new: &mut DiffLine) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Percentage of words in common, in order. For rename detection, require
+/// two shared words and consider at most 8,192 words per side.
+pub fn word_similarity(old: &str, new: &str) -> u32 {
+    let mut input = InternedInput::default();
+    input.update_before(old.unicode_words().take(8193));
+    input.update_after(new.unicode_words().take(8193));
+    if input.before.len().max(input.after.len()) > 8192 || input.before.is_empty() {
+        return 0;
+    }
+    let diff = Diff::compute(Algorithm::Histogram, &input);
+    let shared = input.before.len() as u32 - diff.count_removals();
+    if shared < 2 {
+        return 0;
+    }
+    200 * shared / (input.before.len() + input.after.len()) as u32
 }
 
 #[cfg(test)]
