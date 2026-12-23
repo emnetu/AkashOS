@@ -1,0 +1,60 @@
+# AkashOS in QEMU
+
+The VM takes the x86-64 **product image** as input. It copies `/akashd` (including
+the WebAssembly surface) and its CA bundle, never the source tree. There is no
+second build of either Rust program and no Docker daemon inside the VM.
+
+## Make a bundle
+
+From the repository root, with Docker BuildKit:
+
+```sh
+docker build --platform linux/amd64 --provenance=false -t akashos .
+docker build --platform linux/amd64 --output type=local,dest=../akash-machine vm
+```
+
+Skip the first command if `akash` or `akash.cmd` already built `akashos` for
+Linux/amd64. To use another tag or digest, add `--build-arg AKASH_IMAGE=...`
+to the second command. Use the same image ID for repeat builds. Keep the
+output outside your source tree.
+
+The builder uses a pinned Debian base, signed snapshot indexes and the package
+hashes in those indexes. It needs no privileged container, loop device or disk
+mount. `SHA256SUMS` covers the kernel, initramfs, read-only SquashFS system and
+empty 2 GiB ext4 disk in a sparse qcow2 file.
+
+## Start and stop
+
+Use a writable bundle folder, with `qemu-system-x86_64` on `PATH`. The host
+needs a graphical build of QEMU with user networking, not Docker or Rust.
+From that folder, run **`.\start.ps1`** on Windows or **`./start`** on
+Linux/macOS. For unpacked QEMU, pass `-Qemu 'D:\path\qemu-system-x86_64.exe'`
+on Windows or set `QEMU` to the executable on Unix.
+
+The guest uses four virtual CPUs, 4 GiB of RAM and a 1280 x 800 display.
+The launchers prefer WHPX, KVM or Intel HVF when available and allow QEMU to
+fall back to TCG. Software emulation can take a while. QEMU may say the display
+is inactive until the Linux graphics driver loads. The serial log is `boot.log`.
+
+To turn it off, leave fullscreen (Ctrl+Alt+F in SDL), type `system_powerdown`
+at the `(qemu)` prompt in the launching terminal, and wait for the command to
+return. Don't use `quit`, Ctrl+C or a forced window close: that's a power cut.
+
+On the first start, `empty.qcow2` is copied to **`state.qcow2`**. Later boots
+use that same file. Back it up only while powered off and keep it private:
+it holds both the data and the sealing key. To upgrade, copy it to the new
+bundle before starting. Never share a live disk between two machines.
+
+## Inside the machine
+
+QEMU loads Linux and a small initramfs directly. Only the needed VirtIO,
+filesystem, input and power drivers come along. BusyBox switches to the
+read-only system, mounts a separate writable disk at `/state` and starts
+`akashd` as UID 65532. Its data and keys live on that disk; the browser's home
+is temporary. The service listens only on **guest** loopback, port 7804. The
+guest has outbound user-mode networking and no port forwarded to the host.
+
+After `/api/health` answers, Cage gives the whole display to Cog (WPE WebKit)
+under a separate unprivileged account. No display manager, login, desktop or
+browser toolbar runs. Software rendering works without a host GPU passthrough.
+ACPI power-off closes Cog, sends the service SIGTERM, syncs and unmounts state.

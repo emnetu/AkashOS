@@ -73,7 +73,7 @@ fn plant(entry: Value) -> Item {
         let daily = daily.as_array().unwrap();
         let points: Vec<Value> = (1 - daily.len() as i64..)
             .zip(daily)
-            .map(|(day, value)| json!({ "at_ms": at(day, "12:00"), "value": value }))
+            .map(|(day, value)| json!({ "at_ms": at(day, "00:00"), "value": value }))
             .collect();
         body.insert("points".into(), points.into());
         body.insert("step_ms".into(), DAY.into());
@@ -496,16 +496,16 @@ fn links_resolve_and_could_have_happened() {
         neighbours.entry(id).or_default().insert(to);
         neighbours.entry(to).or_default().insert(id);
 
-        let kinds = (from.kind(), target.kind());
+        let kind = target.kind();
         match link.relation {
-            Relation::Attachment => assert_eq!(kinds.1, ItemKind::File, "{id} attaches {to}"),
+            Relation::Attachment => assert_eq!(kind, ItemKind::File, "{id} attaches {to}"),
             Relation::PartOf => assert!(
-                matches!(kinds.1, ItemKind::Event | ItemKind::File),
+                matches!(kind, ItemKind::Event | ItemKind::File),
                 "{id} is part of {to}"
             ),
             Relation::About | Relation::Mentions | Relation::FollowsUp => {}
         }
-        // An email cannot mention, attach or answer something that did not exist yet.
+        // Nothing can mention, attach or follow up something that did not exist yet.
         if matches!(
             link.relation,
             Relation::Attachment | Relation::Mentions | Relation::FollowsUp
@@ -592,6 +592,8 @@ fn the_story_is_visible_in_the_daily_values() {
         let next = month.start() + 30..=month.end() + 30;
         assert!(orders.mean(next) > 1.3 * orders.mean(month), "climbing");
     }
+    // Asked how this week is going, nobody should hear that a growing business shrank.
+    assert!(orders.mean(-6..=0) > orders.mean(-13..=-7));
     let busiest_before = (-89..=-13).map(|d| visits.on(d)).fold(0.0, f64::max);
     assert!((-11..=0).all(|day| visits.on(day) > 1.3 * busiest_before));
 
@@ -661,20 +663,20 @@ fn quoted_numbers_match_the_series() {
     assert_eq!(sent, -6);
     world.assert_says(
         "email-checkout-broken",
-        &format!("{} orders today, there should be about 30", orders.on(sent)),
+        &format!("{} orders today, there should be about 25", orders.on(sent)),
     );
-    assert!((28.0..=33.0).contains(&orders.on(-7)) && (28.0..=33.0).contains(&orders.on(-4)));
-    let missing = 60.0 - orders.on(-6) - orders.on(-5);
-    world.assert_says("todo-white-page", "the 41 people");
-    assert!(41.0 <= missing);
+    assert!((orders.mean(-9..=-7) - 25.0).abs() < 1.0);
+    let missing = 2.0 * orders.on(-7) - orders.on(-6) - orders.on(-5);
+    world.assert_says("todo-white-page", "the 34 people");
+    assert!(34.0 <= missing);
 
     world.assert_says("metric-preorders", &format!("{} orders", orders.on(-12)));
     world.assert_says(
         "metric-visits",
         &format!("{} visits", commas(visits.on(-12))),
     );
-    world.assert_says("email-slow-objects-letter", "nearly 4,000 people");
-    assert!((3_600.0..4_000.0).contains(&(visits.on(-12) - visits.on(-13))));
+    world.assert_says("email-slow-objects-letter", "more than 2,000 people");
+    assert!((2_000.0..2_500.0).contains(&(visits.on(-12) - visits.on(-13))));
     world.assert_says("metric-conversion", "About 3 in 100");
     assert!((world.series("metric-conversion").mean(-4..=0) - 3.0).abs() < 0.3);
     let sleep = world.series("metric-sleep");
@@ -710,7 +712,7 @@ fn guests_money_and_times_add_up() {
     world.assert_says("file-launch-budget", "$2,000 reserve");
     world.assert_says(
         "note-pricing",
-        "To make one: 97\nTo post one: 22\nCard fees: 7\nLeft over: 114",
+        "- To make one: 97\n- To post one: 22\n- Card fees: 7\n- Left over: 114",
     );
     assert_eq!(97 + 22 + 7 + 114, 240);
     for id in ["email-ines-invoice", "todo-invoice-ines"] {
@@ -776,8 +778,14 @@ fn the_writing_stays_true_and_short_enough_to_show() {
         for word in lower.split(|c: char| !c.is_alphabetic()) {
             assert!(!DATED.contains(&word), "{} says {word}", item.id);
         }
-        for clue in ["http", "www.", "@", ".com"] {
-            assert!(!lower.contains(clue), "{} has {clue}", item.id);
+        for slip in ["http", "www.", "@", ".com", "  ", " \n", "\n ", "\n\n\n"] {
+            assert!(!lower.contains(slip), "{} has {slip:?}", item.id);
+        }
+        // `Note::text` promises paragraphs and "- " lists. Other line breaks may be lost.
+        if let ItemBody::Note(note) = &item.body {
+            for block in note.text.split("\n\n").filter(|block| block.contains('\n')) {
+                assert!(block.lines().all(|l| l.starts_with("- ")), "{block}");
+            }
         }
         let line = match &item.body {
             ItemBody::Email(email) => &email.gist,

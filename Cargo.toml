@@ -6,6 +6,7 @@ default-members = [
   "crates/akash-proto",
   "crates/akash-fs",
   "crates/akash-cards",
+  "crates/akash-figures",
   "crates/akash-agent",
   "crates/akashd",
 ]
@@ -20,6 +21,7 @@ akash-kernel = { path = "crates/akash-kernel" }
 akash-proto = { path = "crates/akash-proto" }
 akash-fs = { path = "crates/akash-fs" }
 akash-cards = { path = "crates/akash-cards" }
+akash-figures = { path = "crates/akash-figures" }
 akash-agent = { path = "crates/akash-agent" }
 
 anyhow = "1"
@@ -28,16 +30,20 @@ base64 = "0.22"
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.3"
 image-webp = "0.2"
+# Of its tokenizer backends, "wasm" is the one that needs no C or C++ compiler.
+model2vec-rs = { version = "0.6", default-features = false, features = ["wasm"] }
 redb = "5"
+rust-stemmers = "1"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+strsim = "0.11"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "net"] }
-tower-http = { version = "0.7", features = ["fs", "compression-gzip", "set-header"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
 
 [profile.release]
 lto = "thin"

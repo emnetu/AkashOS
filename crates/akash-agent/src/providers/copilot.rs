@@ -1,5 +1,12 @@
-use std::{env, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
 
+use akash_kernel::{Kernel, KernelError, PrivateScratch, SharedKernel};
 use akash_proto::{ProviderId, ProviderState};
 use copilot_sdk::{
     Client, ClientMode, CreateSessionOptions, Error, ErrorKind, SessionErrorKind,
@@ -16,21 +23,106 @@ use tokio::{
     task::JoinHandle,
     time::timeout,
 };
+use zeroize::Zeroizing;
 
 use super::{
     Call, Problem, model,
-    vault::{Access, Identity},
+    vault::{Access, Identity, Profile, Record},
 };
+
+impl Profile {
+    fn collect(home: PrivateScratch) -> Call<Self> {
+        let read = |name| {
+            home.read(name)
+                .map(|value| value.map(Zeroizing::new))
+                .map_err(|_| Problem::Scratch)
+        };
+        let config = read("config.json")?
+            .filter(|c| !c.is_empty())
+            .ok_or(Problem::SignIn)?;
+        let settings = read("settings.json")?;
+        home.close().map_err(|_| Problem::Scratch)?;
+        Ok(Self { config, settings })
+    }
+
+    fn restore(&self, kernel: &dyn Kernel) -> Call<PrivateScratch> {
+        let home = PrivateScratch::new(kernel).map_err(|_| Problem::Scratch)?;
+        home.write("config.json", self.config.as_bytes())
+            .map_err(|_| Problem::Scratch)?;
+        if let Some(settings) = &self.settings {
+            home.write("settings.json", settings.as_bytes())
+                .map_err(|_| Problem::Scratch)?;
+        }
+        Ok(home)
+    }
+}
+
+fn fresh_home(kernel: &dyn Kernel) -> Call<Option<PrivateScratch>> {
+    match PrivateScratch::new(kernel) {
+        Ok(dir) => Ok(Some(dir)),
+        Err(KernelError::ScratchUnavailable)
+            if matches!(kernel.info().vessel.as_str(), "host" | "memory") =>
+        {
+            Ok(None)
+        }
+        Err(_) => Err(Problem::Scratch),
+    }
+}
+
+fn cli_command(home: Option<&Path>) -> Command {
+    let mut command = Command::new("copilot");
+    command.env_clear();
+    let inherit = |key| env::var_os(key).map(|value| (key, value));
+    command.envs(["PATH", "LANG"].into_iter().filter_map(inherit));
+    if let Some(dir) = home {
+        // No inherited desktop session bus, keychain, cache or home.
+        for key in [
+            "COPILOT_HOME",
+            "HOME",
+            "TMPDIR",
+            "TMP",
+            "TEMP",
+            "XDG_CONFIG_HOME",
+            "XDG_STATE_HOME",
+            "XDG_RUNTIME_DIR",
+        ] {
+            command.env(key, dir);
+        }
+        command
+            .env("COPILOT_CACHE_HOME", dir.join("cache"))
+            .env("XDG_CACHE_HOME", dir.join("cache"));
+    } else {
+        command.envs(
+            [
+                "SystemRoot",
+                "LOCALAPPDATA",
+                "APPDATA",
+                "USERPROFILE",
+                "HOME",
+                "TMPDIR",
+                "TEMP",
+                "TMP",
+                "XDG_CONFIG_HOME",
+                "XDG_RUNTIME_DIR",
+                "DBUS_SESSION_BUS_ADDRESS",
+            ]
+            .into_iter()
+            .filter_map(inherit),
+        );
+    }
+    command
+}
 
 // Use the installed CLI over the SDK's stream transport. Each request owns its
 // child; cancelling or timing out drops it along with the in-flight session.
 struct Runtime {
     client: Client,
-    _child: Child,
+    child: Child,
+    home: Option<PrivateScratch>,
 }
 
 impl Runtime {
-    async fn start() -> Call<Self> {
+    async fn start(home: Option<PrivateScratch>) -> Call<Self> {
         // Never launch in the user's project or inherit unrelated service secrets.
         #[cfg(windows)]
         let cwd = env::var_os("SystemRoot")
@@ -38,29 +130,8 @@ impl Runtime {
             .ok_or(Problem::Cli)?;
         #[cfg(not(windows))]
         let cwd = PathBuf::from("/");
-        let runtime_env = [
-            "PATH",
-            "SystemRoot",
-            "LOCALAPPDATA",
-            "APPDATA",
-            "USERPROFILE",
-            "HOME",
-            "TMPDIR",
-            "TEMP",
-            "TMP",
-            "LANG",
-            "XDG_CONFIG_HOME",
-            "XDG_RUNTIME_DIR",
-            "DBUS_SESSION_BUS_ADDRESS",
-        ];
-        let mut child = Command::new("copilot")
+        let mut child = cli_command(home.as_ref().map(PrivateScratch::path))
             .current_dir(&cwd)
-            .env_clear()
-            .envs(
-                runtime_env
-                    .into_iter()
-                    .filter_map(|k| env::var_os(k).map(|v| (k, v))),
-            )
             .args([
                 "--server",
                 "--stdio",
@@ -87,8 +158,16 @@ impl Runtime {
             .map_err(|_| Problem::Cli)?;
         Ok(Self {
             client,
-            _child: child,
+            child,
+            home,
         })
+    }
+
+    async fn into_home(mut self) -> Call<Option<PrivateScratch>> {
+        if self.home.is_some() {
+            self.child.kill().await.map_err(|_| Problem::Cli)?;
+        }
+        Ok(self.home.take())
     }
 
     async fn signed_in(&self) -> Call<Option<Access>> {
@@ -103,28 +182,30 @@ impl Runtime {
             .into_iter()
             .find(|a| a.kind == AccountKind::GitHub && a.login == login)
             .ok_or(Problem::SignIn)?;
-        identity(selected).map(Some)
+        identity(selected, None).map(Some)
     }
 
-    async fn finish_login(
-        self,
-        next: AccountAuthenticateAdvanceRequest,
-        wait: Duration,
-    ) -> Call<Access> {
+    async fn finish_login(self, mut next: AccountAuthenticateAdvanceRequest) -> Call<Access> {
         let auth = self.client.rpc().account().authenticate();
-        let step = timeout(wait, auth.advance(next))
-            .await
-            .map_err(|_| Problem::Timeout)?
-            .map_err(failure)?;
-        // Never consent to plaintext storage on behalf of the person.
-        match step {
-            AccountAuthenticateStep::Completed(done) => identity(done.account),
-            _ => Err(Problem::SignIn),
+        let mut step = auth.advance(next.clone()).await.map_err(failure)?;
+        if matches!(step, AccountAuthenticateStep::PlaintextConsentRequired(_)) {
+            // Only this flow's verified tmpfs home can receive an unsealed
+            // login. Never authorize a write to an existing desktop profile.
+            if self.home.is_none() {
+                return Err(Problem::SignIn);
+            }
+            next.allow_plaintext = Some(true);
+            step = auth.advance(next).await.map_err(failure)?;
         }
+        let AccountAuthenticateStep::Completed(done) = step else {
+            return Err(Problem::SignIn);
+        };
+        let profile = self.into_home().await?.map(Profile::collect).transpose()?;
+        identity(done.account, profile)
     }
 }
 
-fn identity(account: Account) -> Call<Access> {
+fn identity(account: Account, profile: Option<Profile>) -> Call<Access> {
     if account.kind != AccountKind::GitHub
         || !account.supports_inference
         || account.account_id.is_empty()
@@ -135,6 +216,7 @@ fn identity(account: Account) -> Call<Access> {
     Ok(Access::Copilot(Identity {
         id: account.account_id,
         login: account.login,
+        profile,
     }))
 }
 
@@ -162,7 +244,7 @@ pub(super) enum Connection {
 
 pub(super) struct Pending {
     pub state: ProviderState,
-    pub task: JoinHandle<Call<Access>>,
+    pub task: JoinHandle<Call<Record>>,
 }
 
 impl Drop for Pending {
@@ -171,9 +253,12 @@ impl Drop for Pending {
     }
 }
 
-pub(super) async fn connect(now: i64) -> Call<Connection> {
-    let runtime = Runtime::start().await?;
-    if let Some(access) = runtime.signed_in().await? {
+pub(super) async fn connect(kernel: SharedKernel) -> Call<Connection> {
+    let home = fresh_home(kernel.as_ref())?;
+    let runtime = Runtime::start(home).await?;
+    if runtime.home.is_none()
+        && let Some(access) = runtime.signed_in().await?
+    {
         return Ok(Connection::Ready(access));
     }
     let auth = runtime.client.rpc().account().authenticate();
@@ -203,15 +288,31 @@ pub(super) async fn connect(now: i64) -> Call<Connection> {
     let state = ProviderState::AwaitingSignIn {
         url: challenge.verification_uri,
         code: Some(challenge.user_code),
-        expires_ms: now.saturating_add(challenge.expires_in * 1000),
+        expires_ms: kernel.now_ms().saturating_add(challenge.expires_in * 1000),
     };
     let wait = Duration::from_secs(challenge.expires_in as u64);
-    let task = tokio::spawn(runtime.finish_login(next, wait));
+    let task = tokio::spawn(async move {
+        let access = timeout(wait, runtime.finish_login(next))
+            .await
+            .map_err(|_| Problem::Timeout)??;
+        access.protect(kernel.as_ref(), ProviderId::Copilot)
+    });
     Ok(Connection::Waiting(Pending { state, task }))
 }
 
-pub(super) async fn complete(account: &Identity, system: &str, input: &str) -> Call<String> {
-    let runtime = Runtime::start().await?;
+pub(super) async fn complete(
+    kernel: &dyn Kernel,
+    account: &Identity,
+    system: &str,
+    input: &str,
+) -> Call<String> {
+    let home = match &account.profile {
+        Some(profile) => Some(profile.restore(kernel)?),
+        // A desktop reference carried into a headless install cannot authorize it.
+        None if fresh_home(kernel)?.is_some() => return Err(Problem::SignIn),
+        None => None,
+    };
+    let runtime = Runtime::start(home).await?;
     let session = runtime
         .client
         .create_session(config(system))
@@ -236,6 +337,9 @@ pub(super) async fn complete(account: &Identity, system: &str, input: &str) -> C
         .delete_session(session.id())
         .await
         .map_err(failure)?;
+    if let Some(home) = runtime.into_home().await? {
+        home.close().map_err(|_| Problem::Scratch)?;
+    }
     let event = reply.map_err(failure)?.ok_or(Problem::InvalidOutput)?;
     event.data["content"]
         .as_str()
@@ -264,9 +368,22 @@ fn failure(error: Error) -> Problem {
 
 #[cfg(test)]
 pub(super) async fn existing_account() -> Call<Access> {
-    Runtime::start()
+    Runtime::start(None)
         .await?
         .signed_in()
         .await?
         .ok_or(Problem::SignIn)
+}
+
+#[test]
+fn scratch_commands_have_no_route_to_the_desktop_session() {
+    let dir = Path::new("private-home");
+    let command = cli_command(Some(dir));
+    let vars: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
+    for name in ["COPILOT_HOME", "HOME", "TMPDIR", "XDG_RUNTIME_DIR"] {
+        assert_eq!(vars[std::ffi::OsStr::new(name)], Some(dir.as_os_str()));
+    }
+    for name in ["DBUS_SESSION_BUS_ADDRESS", "USERPROFILE", "APPDATA"] {
+        assert!(!vars.contains_key(std::ffi::OsStr::new(name)));
+    }
 }

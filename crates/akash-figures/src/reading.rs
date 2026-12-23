@@ -1,0 +1,312 @@
+use std::fmt;
+
+use akash_proto::{Metric, Rollup, Unit};
+
+use crate::{
+    moment::{self, Moment},
+    number::Written,
+    series::{Series, View, roll},
+    window::Window,
+};
+
+/// What a metric says over a window. The service writes its sentence from this and
+/// the surface draws its card from it, so the two cannot disagree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    pub value: f64,
+    /// "1,284", "$308,160", "7 h 10 min", "4.8/5".
+    pub text: Written,
+    /// "1.3k", "$308k", "7.2 h", "4.8".
+    pub short: Written,
+    /// The total can still grow, because today is not over.
+    pub unfinished: bool,
+    /// Against the same number of days just before the window, or why there is nothing
+    /// fair to say.
+    pub change: Result<Change, NoChange>,
+    pub goal: Option<Goal>,
+    /// The best and the worst day, by whether higher is better. `None` when there is
+    /// only one, or they all read the same.
+    pub best: Option<Mark>,
+    pub worst: Option<Mark>,
+    /// A sudden spike or dip, only when it stands well clear of the usual ups and downs.
+    pub moment: Option<Moment>,
+    /// The first and the last recording in the window.
+    pub from_ms: i64,
+    pub to_ms: i64,
+    /// Days with a recording, out of the days asked for. Weeks or hours when that is how
+    /// often the metric is recorded. "Last 90 days" is only true when these are equal.
+    pub recorded: usize,
+    pub asked: usize,
+}
+
+impl Reading {
+    /// `None` when nothing was recorded in the window.
+    pub fn of(metric: &Metric, window: Window) -> Option<Self> {
+        let series = Series::new(metric, window.now)?;
+        let view = series.view(window)?;
+        let unit = &metric.unit;
+        let value = roll(metric.rollup, view.cells.iter().map(|c| c.value));
+        let mark = |i: usize| Mark {
+            at_ms: view.cells[i].at_ms,
+            value: view.cells[i].value,
+            text: Written::full(view.cells[i].value, unit),
+        };
+        let (best, worst) = extremes(&series, view.values()).unzip();
+        Some(Self {
+            value,
+            text: Written::full(value, unit),
+            short: Written::short(value, unit),
+            unfinished: series.unfinished(view.cells[view.cells.len() - 1].slot),
+            change: Change::of(&view),
+            goal: metric
+                .goal
+                .filter(|goal| goal.is_finite())
+                .map(|goal| Goal::of(&view, value, goal)),
+            best: best.map(mark),
+            worst: worst.map(mark),
+            moment: moment::find(&view).map(|found| Moment::of(&view, found)),
+            from_ms: view.cells[0].at_ms,
+            to_ms: view.cells[view.cells.len() - 1].at_ms,
+            recorded: view.cells.len(),
+            asked: (view.last - view.first + 1) as usize,
+        })
+    }
+}
+
+/// One day worth pointing at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub at_ms: i64,
+    pub value: f64,
+    pub text: Written,
+}
+
+/// Where the best and the worst of some values are, if they can be told apart in writing.
+/// Each comes with whether it is a total that is short of days. It may already be the
+/// highest if it can only grow, but it cannot be called the lowest.
+pub(crate) fn extremes(
+    series: &Series,
+    values: impl Iterator<Item = (f64, bool)>,
+) -> Option<(usize, usize)> {
+    let falls = series.falls();
+    let mut high: Option<(usize, f64)> = None;
+    let mut low: Option<(usize, f64)> = None;
+    for (i, (value, short)) in values.enumerate() {
+        if !(short && falls) && high.is_none_or(|(_, most)| value >= most) {
+            high = Some((i, value));
+        }
+        if !short && low.is_none_or(|(_, least)| value <= least) {
+            low = Some((i, value));
+        }
+    }
+    let ((high, most), (low, least)) = (high?, low?);
+    let text = |value: f64| Written::full(value, &series.metric.unit);
+    (text(least) != text(most)).then_some(if series.metric.higher_is_better {
+        (high, low)
+    } else {
+        (low, high)
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Up,
+    Down,
+    /// Any difference is too small to show.
+    Level,
+}
+
+/// Two like-for-like values. `to_string` gives "up 12%", "down 25 min" or "level".
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    /// The part of this window that was compared, and the same part of the one before.
+    /// A day that is not over is left out of both, so `now` can differ from the reading.
+    pub now: f64,
+    pub before: f64,
+    /// How many days were compared.
+    pub days: usize,
+    pub direction: Direction,
+    /// Whether it is good news. `None` when level.
+    pub better: Option<bool>,
+    /// The size alone: "12%", "25 min", "0.4 points".
+    pub text: Written,
+}
+
+impl fmt::Display for Change {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.direction {
+            Direction::Up => write!(f, "up {}", self.text),
+            Direction::Down => write!(f, "down {}", self.text),
+            Direction::Level => f.write_str("level"),
+        }
+    }
+}
+
+/// Why there is no fair comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoChange {
+    /// The history does not cover the period before.
+    TooShort,
+    /// Today is all there is to compare, and it is not over.
+    TooEarly,
+    /// Too many days are missing on one side.
+    Gaps,
+}
+
+impl fmt::Display for NoChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooShort => "Not enough history to compare",
+            Self::TooEarly => "Too early to compare",
+            Self::Gaps => "Too many gaps to compare",
+        })
+    }
+}
+
+impl Change {
+    fn of(view: &View) -> Result<Self, NoChange> {
+        let series = view.series;
+        let metric = series.metric;
+        let oldest = series.cells[0].slot;
+        let last = view.last.min(series.newest_settled());
+        if last < view.first {
+            return Err(NoChange::TooEarly);
+        }
+        let (now, before, days) = if metric.rollup == Rollup::Last {
+            let newest = view.cells[view.cells.len() - 1];
+            let then = newest.slot - view.length;
+            if oldest > then {
+                return Err(NoChange::TooShort);
+            }
+            let before = series.between(view.first - view.length, then).last();
+            (newest.value, before.ok_or(NoChange::Gaps)?.value, 1)
+        } else {
+            if oldest > view.first - view.length {
+                return Err(NoChange::TooShort);
+            }
+            let pairs: Vec<(f64, f64)> = series
+                .between(view.first, last)
+                .iter()
+                .filter_map(|c| Some((c.value, series.at(c.slot - view.length)?.value)))
+                .collect();
+            if (pairs.len() as i64) * 4 < (last - view.first + 1) * 3 {
+                return Err(NoChange::Gaps);
+            }
+            (
+                roll(metric.rollup, pairs.iter().map(|p| p.0)),
+                roll(metric.rollup, pairs.iter().map(|p| p.1)),
+                pairs.len(),
+            )
+        };
+        let text = size(now, before, &metric.unit);
+        let direction = match &text {
+            None => Direction::Level,
+            Some(_) if now > before => Direction::Up,
+            Some(_) => Direction::Down,
+        };
+        Ok(Self {
+            now,
+            before,
+            days,
+            direction,
+            better: (direction != Direction::Level)
+                .then_some((direction == Direction::Up) == metric.higher_is_better),
+            text: text.unwrap_or_else(|| Written::full(0.0, &metric.unit)),
+        })
+    }
+}
+
+/// How to say the size of a change. Percent of a percentage is ambiguous, and a share
+/// of nothing or of a handful says little, so those are given as plain differences.
+fn size(now: f64, before: f64, unit: &Unit) -> Option<Written> {
+    let share = now / before - 1.0;
+    let enough = match unit {
+        Unit::Count => before >= 10.0,
+        Unit::Currency { .. } => before > 0.0,
+        _ => false,
+    };
+    let difference = Written::between(now, before, unit)?;
+    if enough && share.abs() < 10.0 {
+        Written::percent(share)
+    } else {
+        Some(difference)
+    }
+}
+
+/// A value against its target.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Goal {
+    /// A goal is for one recording, such as hours of sleep a night. For a total it is
+    /// multiplied by the days counted, so that both sides cover the same time.
+    pub target: f64,
+    pub text: Written,
+    pub met: bool,
+    /// How far the value is from the target, on either side. `None` when it is there.
+    pub apart: Option<Written>,
+    /// Days that met the goal, out of those whose result is known.
+    pub days_met: usize,
+    pub days: usize,
+    value: f64,
+}
+
+/// Lengths along a goal's track.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Track {
+    pub value: f64,
+    pub target: f64,
+}
+
+impl Goal {
+    fn of(view: &View, value: f64, goal: f64) -> Self {
+        let metric = view.series.metric;
+        let target = if metric.rollup == Rollup::Sum {
+            let days = view.last - view.begins() + 1;
+            (goal * days as f64).clamp(f64::MIN, f64::MAX)
+        } else {
+            goal
+        };
+        let reaches = |value: f64, target: f64| {
+            let there = if metric.higher_is_better {
+                value >= target
+            } else {
+                value <= target
+            };
+            there || Written::between(value, target, &metric.unit).is_none()
+        };
+        // A day that is not over counts once more of it cannot change the outcome.
+        let settled = |met: bool| met == metric.higher_is_better && !view.series.falls();
+        let known: Vec<bool> = view
+            .cells
+            .iter()
+            .map(|c| (reaches(c.value, goal), view.series.unfinished(c.slot)))
+            .filter(|(met, unfinished)| !unfinished || settled(*met))
+            .map(|(met, _)| met)
+            .collect();
+        Self {
+            target,
+            text: Written::full(target, &metric.unit),
+            met: reaches(value, target),
+            apart: Written::between(value, target, &metric.unit),
+            days_met: known.iter().filter(|met| **met).count(),
+            days: known.len(),
+            value,
+        }
+    }
+
+    /// How far along a track of this length to fill, and where the target sits on it.
+    /// Past the target the whole track is filled and the target moves inwards.
+    pub fn track(&self, length: f64) -> Track {
+        let most = self.value.max(self.target).max(0.0);
+        let along = |value: f64| {
+            if most > 0.0 {
+                value.max(0.0) / most * length
+            } else {
+                0.0
+            }
+        };
+        Track {
+            value: along(self.value),
+            target: along(self.target),
+        }
+    }
+}

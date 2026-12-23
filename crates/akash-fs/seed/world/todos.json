@@ -38,7 +38,7 @@
     "id": "todo-press-images",
     "title": "Send Saoirse three images and a quote",
     "created": { "day": -1, "time": "16:45" },
-    "updated": { "day": -1, "time": "16:45" },
+    "updated": { "day": -1, "time": "17:12" },
     "tags": ["press", "slow objects"],
     "links": [
       { "to": "email-press-embargo", "relation": "follows_up" },
@@ -109,7 +109,7 @@
   },
   {
     "id": "todo-white-page",
-    "title": "Write to the 41 people who got the white page",
+    "title": "Write to the 34 people who got the white page",
     "created": { "day": -6, "time": "23:20" },
     "updated": { "day": -5, "time": "21:30" },
     "tags": ["checkout", "customers"],

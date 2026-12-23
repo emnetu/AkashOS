@@ -3,8 +3,22 @@
 //! After a change here, write them into the file with
 //! `cargo test -p akash-fs --test world -- --ignored write_daily_numbers`.
 
-/// Ordinary unevenness from a fixed seed. The seeds were picked so that the thousandth
-/// preorder falls on day -3, which people in the sample mail mention.
+/// The day *Slow Objects* linked to the lamp.
+const LINK: i32 = -12;
+/// From the link to today. The dip is the two days checkout was broken. The week that
+/// ends today still beats the one before it, although that one had the spike.
+const ORDERS: [f64; 13] = [
+    55.0, 31.0, 26.0, 23.0, 26.0, 27.0, 7.0, 9.0, 35.0, 37.0, 36.0, 42.0, 45.0,
+];
+const VISITS: [f64; 13] = [
+    2790.0, 1412.0, 1130.0, 1004.0, 1018.0, 1007.0, 1036.0, 1058.0, 1172.0, 1143.0, 1106.0, 1287.0,
+    1438.0,
+];
+/// The last ten nights.
+const SLEEP: [f64; 10] = [7.2, 7.0, 7.1, 6.4, 6.2, 6.6, 6.3, 6.0, 6.1, 5.6];
+
+/// Ordinary unevenness from a fixed seed. The seeds for orders and visits were picked so
+/// that the thousandth order falls on day -3, which people in the sample mail mention.
 struct Dice(u32);
 
 impl Dice {
@@ -18,8 +32,15 @@ impl Dice {
     }
 }
 
-fn days() -> impl Iterator<Item = i32> {
-    -89..=0
+/// One value a day, with `lately` in place of the last ones.
+fn series(seed: u32, lately: &[f64], mut usual: impl FnMut(i32, f64) -> f64) -> Vec<f64> {
+    let mut dice = Dice(seed);
+    let quiet = 90 - lately.len() as i32;
+    let mut days: Vec<f64> = (-89..quiet - 89)
+        .map(|day| usual(day, dice.wobble()))
+        .collect();
+    days.extend(lately);
+    days
 }
 
 /// Position in a repeating seven days. Today is always 0, whatever day it really is.
@@ -27,119 +48,69 @@ fn weekday(day: i32) -> usize {
     day.rem_euclid(7) as usize
 }
 
-fn round(value: f64, steps: f64) -> f64 {
-    (value * steps).round() / steps
-}
-
 /// How far through the quiet months before the link: 0 on day -89, 1 on day -13.
 fn progress(day: i32) -> f64 {
     f64::from(day + 89) / 76.0
 }
 
-fn visits() -> Vec<f64> {
-    const WEEK: [f64; 7] = [0.02, 0.05, 0.06, 0.03, -0.05, -0.16, -0.06];
-    let mut dice = Dice(47);
-    days()
-        .map(|day| {
-            let (level, week) = match day {
-                -89 => (610.0, WEEK[weekday(day)]),
-                -88 => (420.0, WEEK[weekday(day)]),
-                -87 => (320.0, WEEK[weekday(day)]),
-                -12 => (4_350.0, 0.0),
-                -11 => (2_310.0, 0.0),
-                -10 => (1_540.0, 0.0),
-                -9 => (1_230.0, 0.0),
-                -8 => (1_090.0, 0.0),
-                -7.. => (1_000.0 + 6.0 * f64::from(day + 7), WEEK[weekday(day)]),
-                _ => (235.0 + 290.0 * progress(day), WEEK[weekday(day)]),
-            };
-            (level * (1.0 + week + 0.10 * dice.wobble())).round()
-        })
-        .collect()
-}
-
-fn preorders(visits: &[f64]) -> Vec<f64> {
-    let mut dice = Dice(999);
-    days()
-        .zip(visits)
-        .map(|(day, visits)| {
-            let wobble = dice.wobble();
-            let rate = match day {
-                -12 => 0.0215,
-                -6 => 0.0070,
-                -5 => 0.0089,
-                -11.. => 0.0290 * (1.0 + 0.22 * wobble),
-                _ => ((0.0148 + 0.0112 * progress(day)) * (1.0 + 0.55 * wobble)).max(0.0125),
-            };
-            (visits * rate).round()
-        })
-        .collect()
-}
-
-fn subscribers() -> Vec<f64> {
-    let mut dice = Dice(3);
-    let mut total = 1_904.0;
-    days()
-        .map(|day| {
-            let gain = match day {
-                -12 => 96.0,
-                -11 => 58.0,
-                -10 => 39.0,
-                -9.. => 27.0,
-                _ => 11.0 + 6.0 * progress(day),
-            };
-            total += (gain * (1.0 + 0.6 * dice.wobble())).round();
-            total
-        })
-        .collect()
-}
-
-fn sleep() -> Vec<f64> {
-    const LATELY: [f64; 10] = [7.2, 7.0, 7.1, 6.4, 6.2, 6.6, 6.3, 6.0, 6.1, 5.6];
-    const WEEK: [f64; 7] = [-0.1, 0.0, -0.1, 0.0, 0.1, 0.5, 0.3];
-    let mut dice = Dice(11);
-    days()
-        .map(|day| {
-            let usual = 7.45 + WEEK[weekday(day)] + 0.45 * dice.wobble();
-            let night = LATELY.get((day + 9) as usize).copied().unwrap_or(usual);
-            round(night, 10.0)
-        })
-        .collect()
-}
-
-fn focus() -> Vec<f64> {
-    // One thin day, three good ones, then it tails off.
-    const WEEK: [f64; 7] = [1.4, 4.6, 5.4, 4.9, 3.3, 2.6, 2.2];
-    let mut dice = Dice(5);
-    days()
-        .map(|day| round(WEEK[weekday(day)] * (1.0 + 0.13 * dice.wobble()), 10.0))
-        .collect()
-}
-
-fn rating() -> Vec<f64> {
-    let mut dice = Dice(17);
-    days()
-        .map(|_| round(4.8 + 0.07 * dice.wobble(), 100.0))
-        .collect()
+fn round(value: f64, steps: f64) -> f64 {
+    (value * steps).round() / steps
 }
 
 pub fn daily() -> Vec<(&'static str, Vec<f64>)> {
-    let visits = visits();
-    let preorders = preorders(&visits);
+    const VISITS_WEEK: [f64; 7] = [0.02, 0.05, 0.06, 0.03, -0.05, -0.16, -0.06];
+    const SLEEP_WEEK: [f64; 7] = [-0.1, 0.0, -0.1, 0.0, 0.1, 0.5, 0.3];
+    // One thin day, three good ones, then it tails off.
+    const FOCUS_WEEK: [f64; 7] = [1.4, 4.6, 5.4, 4.9, 3.3, 2.6, 2.2];
+
+    let visits = series(114, &VISITS, |day, wobble| {
+        let level = match day {
+            -89 => 610.0,
+            -88 => 420.0,
+            -87 => 320.0,
+            _ => 235.0 + 290.0 * progress(day),
+        };
+        (level * (1.0 + VISITS_WEEK[weekday(day)] + 0.10 * wobble)).round()
+    });
+    let preorders = series(357, &ORDERS, |day, wobble| {
+        let rate = (0.0185 + 0.0100 * progress(day)) * (1.0 + 0.55 * wobble);
+        (visits[(day + 89) as usize] * rate.max(0.0165)).round()
+    });
     let revenue = preorders.iter().map(|orders| orders * 240.0).collect();
     let conversion = preorders
         .iter()
         .zip(&visits)
         .map(|(orders, visits)| round(100.0 * orders / visits, 100.0))
         .collect();
+
+    let mut readers = 1_904.0;
+    let subscribers = series(3, &[], |day, wobble| {
+        let gain = match day - LINK {
+            0 => 96.0,
+            1 => 58.0,
+            2 => 39.0,
+            3.. => 27.0,
+            _ => 11.0 + 6.0 * progress(day),
+        };
+        readers += (gain * (1.0 + 0.6 * wobble)).round();
+        readers
+    });
+    let sleep = series(11, &SLEEP, |day, wobble| {
+        round(7.45 + SLEEP_WEEK[weekday(day)] + 0.45 * wobble, 10.0)
+    });
+    let focus = series(5, &[], |day, wobble| {
+        round(FOCUS_WEEK[weekday(day)] * (1.0 + 0.13 * wobble), 10.0)
+    });
+    let rating = series(17, &[], |_, wobble| round(4.8 + 0.07 * wobble, 100.0));
+
     vec![
         ("metric-preorders", preorders),
         ("metric-revenue", revenue),
         ("metric-visits", visits),
         ("metric-conversion", conversion),
-        ("metric-subscribers", subscribers()),
-        ("metric-sleep", sleep()),
-        ("metric-focus", focus()),
-        ("metric-rating", rating()),
+        ("metric-subscribers", subscribers),
+        ("metric-sleep", sleep),
+        ("metric-focus", focus),
+        ("metric-rating", rating),
     ]
 }

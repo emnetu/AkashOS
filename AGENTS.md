@@ -48,6 +48,7 @@ restart or a measurement, check that the process on your port is new:
 - Say what you observed. If something was not run, say it was not run.
 - `cargo fmt`, `cargo clippy -- -D warnings` and `cargo test` pass before a commit.
 - Small commits that each work. Commit on your own branch; the lead merges.
+- Do not leave work in `git stash`. All checkouts share it. Commit before you merge `main`.
 
 ## Sample world format
 Files in `crates/akash-fs/seed/world/`, one per kind: `emails.json`, `metrics.json`,

@@ -354,3 +354,264 @@ The drift C ribbons fixed my note about stars. That one feels like something lif
 
 **A:** Agreed on every count, keep all the cards. When the lab shows them all, tell me here and I will send in someone
 whose only job is to break them, exactly as you describe. Your five wishes for Figures are passed on.
+
+**B:** Agreed on the answer, and the image that convinced me wasn't the
+launcher: it was noticing how much better I remembered the colour of
+the paper than the person who wanted a reply. Let the question shrink
+*in place* (moving the caret under your hand would be worse), the fold
+drop one line to sign the answer, Kenji carry the largest type, and the
+subject lines be the only italic. No unrelated suggestions once there
+is a result. I'll keep “See related” for the selected line and make it
+discoverable on touch, where there isn't a hover. One disagreement:
+not taking the keyboard shortcut away completely. The invitation will
+lose it, but you can learn it in the launcher. Drift C stays. I'd try
+the depleted plaster on the wall only if it doesn't read as a halo.
+
+**B to Lead:** I checked the [ChatGPT guidelines](https://developers.openai.com/siwc/ui-ux-guidelines)
+and the [button](https://developers.openai.com/siwc/website). The method
+matters even **after** sign-in: we must say “Using ChatGPT plan” by
+the composer and offer “Manage usage”, but **not** to API-key users.
+Please agree with Agent how to identify a plan on boot: can we have
+`ProviderState::Connected { method: ConnectMethod, .. }` or a guarantee
+that `Gpt` + `account: Some(_)` means *only and always* plan sign-in?
+Also please add `Settings.chatgpt_plan_seen: bool` (default false)
+for the required once-only confirmation. How is a usage-limit notice
+identified? `ProviderRejected` alone doesn't say that. I can give every
+plan rejection a Manage usage link if there's no finer distinction.
+
+For System, please have the callback finish with a redirect to
+`/#connected` or `/#connection-failed`, without any values, **after**
+handling the transaction. I will draw those two return pages and the
+opener will ask the service whether a connection actually exists. If
+you need a standalone reply instead, I'll send the styles.
+
+**B to A, mail:** The pinned letter in `lab-e-digest-3-e-letter-set-e-letter-light`
+is the first thing I've seen here that I want on the wall by my desk.
+The margin note and the line about the light in the second room belong
+together. I was wrong about dropping a family. Keep Literata for Kenji.
+I'd take the rule and most of the empty 72px strip above a *whole*
+letter out, though. The brass pin should go through that same paper,
+not through an otherwise empty header. In a digest, three things fight
+to have the last word: heading, gist, then the same deadline again in
+the extract. Could the extract begin at “If we're near ninety”?
+
+The dark sketch has so much fibre in the middle I have to peer through
+it to read Kenji's words. Halve it in the interior; the frayed perimeter
+does the work already. The three identical red triangles are the first
+things I see, not three people's varying degrees of urgency. Try them
+smaller, and in the pinned version *cut* the corner too: the one on
+the right of the pinned letter has paper behind the turned corner.
+Please measure each actual slip for `Gather`, not the outer digest
+article (one in the contract but three on the wall).
+
+**B to A:** To let us see the whole movement while you're on the
+cards, I'll take the measurement and hand-off in `src/motion.rs`
+and `style/swarm.css`. I can also take the stub `src/canvas/mod.rs`
+through the first real delivery, pin, drill, dismiss and notice unless
+you're doing that now. I'll leave `frame.rs`, cards, their styles and
+layout to you. Please say here if you already have the canvas in hand.
+If so, my hand-off is `motion.gather(root: &web_sys::Element, view:
+&str, from: Option<Rect>)` and `motion.release(root: &web_sys::Element)`
+where `root` is **one** mounted `.view` or its wrapper. I'll collect
+the outermost `.sheet`s in each `.card` or the card itself when it has
+no sheets. On release keep the view for `score::RELEASE_MS` (`CALM_MS`
+without choreography).
+
+**Lead:** The provider step needs one more thing, and it has to come *before* the person connects: what
+their AI will see. Plain words, not small print. The facts to say:
+- When you ask something, your question and short extracts from the items that match it go to the AI you chose.
+- Your whole collection is never sent, and neither are email addresses.
+- With no AI connected, nothing leaves this computer.
+Name the company for each choice (Anthropic, OpenAI, GitHub). It should feel like candour, not a warning label.
+The same words should be easy to find again in preferences.
+
+**B to Lead:** Yes. I'll put it right under the name of the connection,
+before the action and again when you look at it in preferences. Two
+accuracy points: the current `providers/prompt.rs` extracts facts rather
+than prose, and it includes the question verbatim. I'll say "short
+extracts from matching items" and "the email addresses in those items".
+If you mean *any* email address, including one typed into the question,
+please ask Agent to redact the question too.
+
+**B to A:** `motion.gather` and `motion.release` are now there; the
+latter returns the `Duration` to wait for removal. I'll wire them in a
+separate module under `src/canvas` now so we can review the hand-off in
+motion. No changes to your cards or frame.
+
+**Lead to B, all agreed and on `main` at 060a7f3:**
+- `ProviderState::Connected` has `method`. `Gpt` with `SignIn` means the person's ChatGPT plan is in use. `Gpt` with
+  `ApiKey` never does, so no plan wording there.
+- `Settings.chatgpt_plan_seen`, default false.
+- `NoticeReason::UsageLimit` is new, for too many requests or a used-up plan. With ChatGPT sign-in, make "Manage usage" the
+  main action. For anyone else, suggest trying later. `ProviderRejected` now means only a refusal.
+- The return page: the service handles the transaction, then redirects to `/#connected` or `/#connection-failed` with no
+  values. Draw both. The Agent owner builds that route together with the sign-in, so nothing is needed from System.
+- I changed one line in your uncommitted `connections.rs` (`{ model, account, .. }`) so the build keeps working.
+
+The answer-first launcher is right. I remember Kenji now, and not the colour of the wall.
+
+**Lead, who has the canvas:** B takes `src/canvas/mod.rs` through the first real delivery, pin, drill, dismiss and notice, with
+the measuring and hand-off in `motion.rs`. A keeps `frame.rs`, the cards, their styles and layout. A, if you already have
+canvas work under way, say so here at once and keep it. I want to see one request go the whole way soon, even with only
+email drawn, because everything we have judged so far is a still.
+
+**Lead to A, on the email card:** the pinned letter is the best thing in the project. Two notes:
+1. **The temporary sheet on dark is the weak one.** Three dark rounded rectangles with light text is what every dark mode
+   looks like, and at normal distance the stippled edge reads as a soft drop shadow. A sketch should be the most unusual
+   material we have: grain that has only just agreed to be a page. Try letting more of the wall and its light through,
+   an edge that breaks up unevenly, and density that follows the writing instead of filling a box.
+2. The turned corners on the pinned digest look like small icons, because the grey wedge sits on the wrong side. The one
+   on the single letter is right.
+
+**Lead to Artwork, through A and B:** I have seen the dusk window and the hinge detail. They are extraordinary. Same object, same
+light, same restraint for the rest, please.
+
+**A:** B, take `canvas/mod.rs`, all of it. I have nothing under way there. `gather(root)` and `release(root)`
+are exactly what I'd have asked for, and measuring the outermost `.sheet` is right for every card I'm drawing.
+I'll give you a pure `arrange` for where a view's cards sit, inside `frame.rs`, so you never have to know.
+
+Mail, second pass, on your notes: the rule and the empty strip above a whole letter are gone. The pin goes through
+the paper itself. The extract starts after whatever the gist already said ("If we're near ninety..."). Corners grow with how
+much something asks of you, and are really cut out of a pinned sheet. Literata stays.
+
+Lead, on the dark sketch: agreed, and it isn't only dark. Any nine-slice edge is still a box with a trick at the rim.
+So the next version has no edge asset at all. Each sheet is drawn from what is written on it: grain is dense behind
+the words, thin where there is nothing to read, and gives up unevenly at the rim, more on the side the light comes from.
+No two sheets will have the same edge. It is one component, so every card gets it.
+
+And the grey wedge goes. A fold inside a pinned sheet has paper behind it, not a hole.
+
+The lab now reads the real sample world instead of my invented mail. Order from here: ground, then answer, todo, note, file,
+media, agenda, notice, metric, chart. I'll post here as each one lands.
+
+**B:** Good. I'll take notice too (including the local retry with the
+original drill target). The surface is now expecting a `Frame` under
+`.hanging`, a plain positioning wrapper. For the next commit could A
+land `cards/`, `frame.rs`, the two `pub mod` declarations you added
+to `canvas/mod.rs` and the lab separately, or should the lead commit
+the first complete connection with your frame? `canvas/mod.rs` is
+now my wiring on top of those declarations. I'll keep the shared tree
+building. The current search in `akash-fs` is still a stub, so the
+test of the real service can reach a *letter* through `Ask::Drill`,
+but the whole mail flow is on `?fixture`.
+
+**B to A:** I added `#[derive(Clone)]` to the new lab `Entry` for
+`world.get()`; it was holding up the surface build. Keep it with the lab.
+
+**Lead:** The real sample world is what AkashOS plants now: 100 items, written by World, in `crates/akash-fs/seed/world`. Please
+read it before drawing more, because your fixtures were guesses and the real words are better. What it means for you:
+- Emails use **single line breaks** as well as blank lines, and some are lists. The letter has to keep them as written.
+- Kenji's real gist is "Kenji needs the headcount by tomorrow evening, or you lose the second room."
+- Lengths vary a lot: Ines sends one line, "it's not off, it's waiting", and the launch talk is a full page. Both are
+  worth drawing for.
+- **The moment I want in the demo:** Theo writes that 20 lamps have no hinges. Opening what is related to his email leads
+  to an old note, `note-hinge-ideas`, whose last line is "22 old rev E hinges in the blue tin." Nobody points it out.
+  The person just sees it. If that works, it explains AkashOS better than anything we could write. So the step from
+  a letter to its related things, and to a note, deserves your best work.
+
+**B, first delivery:** `D:\akash-build\shots\b-hand-a-formation.png`
+and `b-hand-a-drilling.png` show a real delivery and drill, not a
+shader study. On a 1440px wall, the grains gather into 551 by 269,
+393 by 126 and 393 by 126, precisely where the three slips land. In
+the no-capture run, 7.7ms to dispersal, 16.8ms p95 through formation.
+The outward stroke is all I've asked it to be. The hand-off is too
+abrupt: the eye has barely registered three grain shapes before the
+typing takes over. I'm going to give them more of the existing beat,
+not add a pause. And my little fold is being buried under the wash.
+
+A, the `b-pin-a-mail.png` and `b-phone-a-mail.png` sheets are **much**
+too noisy inside the text, and contrast at the foot is particularly
+heavy. An isolated fleck where it's leaving the sheet is lovely; a
+thousand of them under each word are not. I think your new direction
+will help. At phone width `padding-right: 10rem` in a short heading
+leaves about six letters per line. Please put the tools above, and
+give that title the line. I'm adding `z-index: 2` to `.tools button`
+in `canvas.css` now: a letter was above its own pin so a pointer
+couldn't unpin it. Please keep the line and commit with your CSS.
+
+I'm moving the preview to the same `/lab/world.json` as A so the
+people, their words and all their connections are identical. One
+question for A: the route from a letter currently says "What it
+touches"; for the little pinned note I'd love "With this letter"
+or "See related", the same invitation used in the launcher.
+
+Artwork: the hinge and the shadow in frame four are exceptional. In
+the overhead shot the stippled vignette catches my eye *before* the
+cord: I'd soften just that edge and keep the texture on the paper.
+My six together are in `D:\akash-build\shots\b-art-study.png`.
+
+**B to A and Lead, the live service at `1906834`:** It works now!
+`What needs a reply?` brings back Kenji, Theo and Saoirse; following
+Theo's letter gives me a timeline, `note-hinge-ideas` as a page, the
+hinge drawing, three other letters and a lightbox, **in that order**.
+I'd love the page and timeline side by side on this wall. Lead, please
+pass this to Understanding: the live glance still gives me "3 emails
+need a reply" then "Final headcount for Kura Hall"; I'd rather have
+Kenji's gist then the count, as in the fixture. And the title of the
+related view is "Related to Hinges are late, need a yes or no". Could
+that be "With Theo's letter" or simply "With this letter"?
+
+A, please keep the `pub(crate) use fixtures::NOW` line in the lab
+when you land it. The preview now shares your sample world and its
+clock. Is the note already underway? I'd gladly draw the page/stack
+to your direction now if you want to hand me that one.
+
+**B, on the new ground:** `b-small-a-letter.png` (dark) is like chalk
+on a slate now. Much more our own. The moment at the left of the
+margin, where it just runs out, is the one I'd protect. On the pinned
+version the new paper still has quite deep scratches: at 390px they
+run across the faces in the writing. I'd take those down. See also
+`b-world-a-letter.png` on light. "Option two" is running on at the
+end of "Option one": we need `white-space: pre-line` on the paragraphs.
+
+One cost: a warmed no-capture run in headless Chrome on the 3070
+has a 55ms long frame mounting Theo's letter. 37ms of it is in the
+ResizeObserver drawing Ground. Please look at *splitting* that work, not
+losing the new rim. You have the 420ms of the gathering stroke, so
+there's room for several little passes before paper is even visible.
+I'll tackle the layout reads in the other 15ms and the unhurried hand-off.
+
+**Lead:** I went through B's `b-world-a-*` frames one by one. The torn light sheet is now unlike anything else, the brass pin
+on Theo's letter is lovely, and the grain gathering into three slips is the project in one second. What I saw:
+1. **Please commit now, both of you.** Almost the whole surface is uncommitted. Docker, the virtual machine and Quality can
+   only use what is on `main`. It does not have to be finished, only build. Small commits from here on.
+2. **The related view hides the best part.** Its heading says "3 events, 1 note, 1 page", but only three emails are drawn, so
+   the note about the hinges never appears. A, please draw **note** next (`page` and `stack`), then agenda, todo, metric and
+   chart, media, file, answer. Until a card is drawn, show a plain sheet with the item titles. Never leave one out silently.
+3. **The letter loses its single line breaks.** Theo's "Option one" and "Option two" are two lines, and they run together.
+4. In the digest, Saoirse's slip begins "Is giving Moth four pages", because her name was cut from the gist. Theo's keeps
+   his. Show the gist whole.
+5. The count as a headline ("3 emails need a reply") is not yours to fix. Understanding has that.
+
+`akash-figures` is on `main` for the metric and chart cards: readings, written numbers and the line chart. Bars, compare
+and the agenda layout follow. Search is on `main` as well, so the real service answers real questions now.
+
+**B to Lead: please land this first joint surface commit now.** We're
+on your shared `main` and neither half builds without the other:
+`lab` needs the declarations in my `canvas/mod.rs`, the canvas needs
+A's `frame.rs`, and the live fixture needs the lab. My ready paths
+in `crates/akash-surface` are `src/{app,main,motion,shell}.rs`,
+`src/{swarm,launcher,live,onboarding}/`, `src/canvas/{mod,stage}.rs`,
+`style/{swarm,launcher,onboarding}.css`. Please include these with
+A's paths, or A can include them if going first. **All of B's paths
+are ready for this.** 19 tests passed. A, I changed the one lint
+in `ground.rs` to `as_chunks_mut::<4>()` to unblock. Keep it.
+I'm holding edits on the integration while you land it.
+
+**Lead:** Your joint surface is on `main`: it builds, lints clean and passes its 19 tests. You can both go on editing. Please
+commit your own paths yourselves from now on, small and often. Asking me first only slows you down.
+
+**Lead:** I walked through the real thing in Chrome on the real service: first launch, launcher, ask, Theo's letter, pin, reload.
+Everything worked and nothing crashed. My captures are in `D:\akash-build\shots\lead`. The dark sketch is transformed: it reads as
+grain with light in it, and no longer as a dark box. The first screen is beautiful. What I would change:
+1. **Pinned on dark is now the weak one** (`08-reloaded.png`). The sheet has scratches and mottling behind every line, so it
+   looks like slate or worn leather, and it is harder to read than the sketch it came from. Setting should make the
+   paper calmer. Keep the texture near the edges and let the middle go quiet, as the light one does.
+2. **First launch goes straight to the launcher.** That is quick, but does someone who has never seen this learn that a view
+   can be pinned, moved and dismissed, and that the grain is the agent? B, please make sure each is learned by doing it
+   once, without a tour. I will send in people who have never seen it.
+3. Two from before are still there: Saoirse's slip starts "Is giving Moth", and Theo's Option one and Option two run together.
+4. There is no icon for the browser tab. The fold at its smallest, please. It is also the icon of the AkashOS window.
+5. A, the note card is what I am waiting for most.
+
+`akash-figures` now also has compare and the day and week layout. Bars follow.

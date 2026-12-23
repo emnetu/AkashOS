@@ -140,7 +140,12 @@ impl Agent {
             )
         })?;
         timing.gather_ms = self.elapsed(start);
-        let Some(selection) = selection.filter(|s| !s.hits.is_empty()) else {
+        // One item that can't be drawn must not keep the person from the others.
+        let drawable = selection.map(|mut s| {
+            s.hits.retain(|hit| akash_cards::valid_item(&hit.item));
+            s
+        });
+        let Some(selection) = drawable.filter(|s| !s.hits.is_empty()) else {
             return Err(notice(
                 NoticeReason::NothingFound,
                 "Try another name, subject or date.",
@@ -187,6 +192,7 @@ fn notice(reason: NoticeReason, detail: &str, can_compose_locally: bool) -> Noti
         NoticeReason::NothingFound => "Nothing found",
         NoticeReason::ProviderUnreachable => "Couldn't reach the provider",
         NoticeReason::ProviderRejected => "The provider declined the request",
+        NoticeReason::UsageLimit => "You've reached a usage limit",
         NoticeReason::Internal => "Couldn't build the view",
     };
     Notice {

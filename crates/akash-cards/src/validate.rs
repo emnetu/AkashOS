@@ -12,9 +12,10 @@ pub const MAX_TITLE: usize = 80;
 pub const MAX_REQUEST: usize = 512;
 pub const MAX_WINDOW_DAYS: u16 = 366;
 
+// Joiners and direction marks are allowed: family emoji, Persian and Arabic need them.
 fn control(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+        || matches!(c, '\u{200b}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
 /// Generated copy is one line of plain text, never a navigation mechanism.
@@ -94,13 +95,13 @@ fn media_path(path: &str) -> bool {
     path.len() <= 256 && path.split('/').all(id)
 }
 
-// Source text is data, not generated copy. A real letter or note may contain
-// paragraphs, addresses and literal URLs. Only typed media paths are resources.
-fn valid_item(item: &Item) -> bool {
+/// Source text is data, not generated copy. A real letter or note may contain
+/// paragraphs, addresses and literal URLs. Only typed media paths are resources.
+pub fn valid_item(item: &Item) -> bool {
     if !id(item.id.as_str())
         || item.title.trim().is_empty()
         || item.title.len() > 1024
-        || item.title.chars().any(control)
+        || item.title.chars().any(|c| c != '\t' && control(c))
         || item.links.iter().any(|link| !id(link.to.as_str()))
     {
         return false;

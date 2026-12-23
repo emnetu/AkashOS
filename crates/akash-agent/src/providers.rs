@@ -1,7 +1,8 @@
 use std::time::Duration;
 
+use akash_kernel::Kernel;
 use akash_proto::{
-    AgentEvent, Connect, ConnectMethod, Notice, NoticeReason, Provenance, ProviderId,
+    AgentEvent, CardKind, Connect, ConnectMethod, Notice, NoticeReason, Provenance, ProviderId,
     ProviderState, ProviderStatus, Stage, Timing, ViewPlan, ViewSpec,
 };
 use tokio::{
@@ -13,6 +14,7 @@ use crate::{Agent, AgentError, Result, gather::Selection, notice, thinking};
 
 mod api;
 mod copilot;
+mod numbers;
 mod prompt;
 #[cfg(test)]
 mod tests;
@@ -48,6 +50,8 @@ enum Problem {
     Missing,
     #[error("Install a compatible GitHub Copilot CLI and make it available on PATH.")]
     Cli,
+    #[error("Copilot needs a private memory filesystem. Check AKASH_SCRATCH.")]
+    Scratch,
     #[error(
         "Sign in with the GitHub Copilot CLI and reconnect. Secure credential storage is required."
     )]
@@ -62,6 +66,8 @@ enum Problem {
     RateLimit,
     #[error("Check your credentials and access to this model.")]
     Rejected,
+    #[error("The matching items could not be sent safely.")]
+    InvalidInput,
     #[error("The provider returned an invalid view twice. Try the local composer.")]
     InvalidOutput,
 }
@@ -78,8 +84,9 @@ impl From<Problem> for Notice {
             Problem::Offline | Problem::Outage | Problem::Timeout | Problem::Cli => {
                 NoticeReason::ProviderUnreachable
             }
-            Problem::InvalidOutput => NoticeReason::InvalidView,
+            Problem::InvalidInput | Problem::InvalidOutput => NoticeReason::InvalidView,
             Problem::Storage => NoticeReason::Internal,
+            Problem::RateLimit => NoticeReason::UsageLimit,
             _ => NoticeReason::ProviderRejected,
         };
         notice(reason, &problem.to_string(), true)
@@ -105,6 +112,10 @@ fn connected(id: ProviderId, access: &Access) -> ProviderState {
     ProviderState::Connected {
         model: model(id).into(),
         account: access.account(),
+        method: match access {
+            Access::ApiKey(_) => ConnectMethod::ApiKey,
+            Access::Copilot(_) => ConnectMethod::SignIn,
+        },
     }
 }
 
@@ -133,8 +144,8 @@ impl Agent {
         }
         let result = (&mut login.task).await;
         *guard = None;
-        let access = result.map_err(|_| Problem::SignIn)??;
-        access.save(&self.fs, self.kernel.as_ref(), ProviderId::Copilot)?;
+        let record = result.map_err(|_| Problem::SignIn)??;
+        record.save(&self.fs)?;
         Ok(None)
     }
 
@@ -178,7 +189,7 @@ impl Agent {
             (ProviderId::Copilot, Connect::SignIn) => {
                 let mut guard = self.providers.login.lock().await;
                 *guard = None;
-                match timeout(CONNECT_TIMEOUT, copilot::connect(self.kernel.now_ms()))
+                match timeout(CONNECT_TIMEOUT, copilot::connect(self.kernel.clone()))
                     .await
                     .map_err(|_| Problem::Timeout)??
                 {
@@ -192,7 +203,7 @@ impl Agent {
             }
             _ => return Err(Problem::Method.into()),
         };
-        access.save(&self.fs, self.kernel.as_ref(), id)?;
+        access.protect(self.kernel.as_ref(), id)?.save(&self.fs)?;
         Ok(status(id, connected(id, &access)))
     }
 
@@ -207,7 +218,7 @@ impl Agent {
     pub(super) async fn model_view(
         &self,
         provider: ProviderId,
-        mut selection: Selection,
+        selection: Selection,
         id: String,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
@@ -217,14 +228,14 @@ impl Agent {
         }
         let access =
             Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)?;
-        selection.hits.truncate(48);
         let model = Model {
             provider,
             access,
             api: &self.providers.api,
+            kernel: self.kernel.as_ref(),
         };
         model
-            .compose(&selection, id, || self.kernel.uptime_us(), out, timing)
+            .compose(selection, id, || self.kernel.uptime_us(), out, timing)
             .await
     }
 }
@@ -233,13 +244,16 @@ struct Model<'a> {
     provider: ProviderId,
     access: Access,
     api: &'a Api,
+    kernel: &'a dyn Kernel,
 }
 
 impl Model<'_> {
     async fn request(&self, system: &str, input: &str) -> Call<ViewPlan> {
         let text = match &self.access {
             Access::ApiKey(key) => self.api.complete(self.provider, key, system, input).await?,
-            Access::Copilot(account) => copilot::complete(account, system, input).await?,
+            Access::Copilot(account) => {
+                copilot::complete(self.kernel, account, system, input).await?
+            }
         };
         let plan: ViewPlan = serde_json::from_str(&text).map_err(|_| Problem::InvalidOutput)?;
         if plan.cards.iter().all(|card| card.items.is_empty()) {
@@ -257,22 +271,23 @@ impl Model<'_> {
 
     async fn compose(
         &self,
-        selection: &Selection,
+        mut selection: Selection,
         id: String,
         uptime_us: impl Fn() -> u64,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
     ) -> std::result::Result<ViewSpec, Notice> {
         let mut system = prompt::system();
-        let input = prompt::input(selection);
+        let input = prompt::input(&mut selection)?;
+        let wire = input.to_string();
         for attempt in 0..2 {
             if attempt > 0 {
                 thinking(out, Stage::Composing).await?;
             }
             let start = uptime_us();
-            let result = timeout(TURN_TIMEOUT, self.request(&system, &input)).await;
+            let result = timeout(TURN_TIMEOUT, self.request(&system, &wire)).await;
             timing.compose_ms += uptime_us().saturating_sub(start) as f64 / 1000.0;
-            let plan = match result.map_err(|_| Problem::Timeout)? {
+            let mut plan = match result.map_err(|_| Problem::Timeout)? {
                 Ok(plan) => plan,
                 Err(Problem::InvalidOutput) => {
                     system.push_str("\nCorrect the previous invalid output. Provide a single complete ViewPlan JSON object with real items and no extra fields.");
@@ -282,11 +297,23 @@ impl Model<'_> {
             };
             thinking(out, Stage::Checking).await?;
             let start = uptime_us();
+            // The surface otherwise defaults an omitted window to 30 days,
+            // even when the supplied reading was for a week.
+            for card in &mut plan.cards {
+                if matches!(card.kind, CardKind::Metric | CardKind::Chart)
+                    && card.window_days.is_none()
+                    && card.window_ended_days_ago.is_none()
+                {
+                    card.window_days = Some(selection.intent.days);
+                }
+            }
             let provenance = Provenance::Model {
                 provider: self.provider,
                 model: model(self.provider).into(),
             };
-            let checked = selection.resolve(plan, id.clone(), provenance);
+            let checked = selection
+                .resolve(plan, id.clone(), provenance)
+                .and_then(|view| numbers::check(view, &selection, &input, attempt == 1));
             timing.check_ms += uptime_us().saturating_sub(start) as f64 / 1000.0;
             match checked {
                 Ok(view) => return Ok(view),

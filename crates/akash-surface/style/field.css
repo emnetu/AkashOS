@@ -55,9 +55,9 @@
   inset: 0;
 }
 .wall-plaster {
-  background: url("/textures/plaster.webp") 0 0 / 1100px;
+  background: url("/textures/plaster.webp") 0 0 / 880px;
   mix-blend-mode: soft-light;
-  opacity: 0.4;
+  opacity: 0.3;
 }
 .wall-grain {
   background: url("/textures/grain.png") 0 0 / 96px;
@@ -71,7 +71,7 @@
   left: calc(50% + var(--lean) * 58%);
   width: 150vmax;
   height: 130vmax;
-  opacity: 0.8;
+  opacity: 0.72;
   background: radial-gradient(
     50% 50% at 50% 48%,
     var(--light) 0%,
@@ -83,7 +83,7 @@
   mask-image: none;
 }
 [data-mode="dark"] .wall-plaster {
-  opacity: 0.3;
+  opacity: 0.24;
 }
 [data-mode="dark"] .wall-grain {
   opacity: 0.26;
