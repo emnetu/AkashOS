@@ -118,6 +118,7 @@
 //!         Row::Event(entry) => {
 //!             let event = events[entry.event];
 //!             let faded = entry.when == When::Past;
+//!             let same_time = entry.clashes_with.map(|i| events[i]);
 //!         }
 //!         Row::Free { from_ms, to_ms } => {
 //!             let free = Written::length(to_ms - from_ms); // "4 h"
