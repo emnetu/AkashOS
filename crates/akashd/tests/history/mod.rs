@@ -171,7 +171,9 @@ async fn an_unpinned_view_comes_back_and_shows_its_items_as_they_are_now() {
     done(&app, Method::PUT, one, pin("one", 1, &todo)).await;
     let unpinned = unpin().await;
     assert_eq!(unpinned.sentence, "Unpinned Left to do");
-    assert_eq!(changes(&app, BIN).await, from_ref(&unpinned));
+    // It is kept as long as something deleted, but nobody deleted it.
+    assert!(unpinned.bin_until_ms.is_some());
+    assert_eq!(changes(&app, BIN).await, []);
     set_done(&app, true).await;
     let UndoOutcome::Done { now, .. } = undo(&app, unpinned.seq).await else {
         panic!("nothing stands in the way")

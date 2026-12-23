@@ -228,7 +228,7 @@ impl AkashFs {
         Ok(pins.iter().filter_map(readable).collect())
     }
 
-    /// What changed, the newest first. With `bin`, only what is gone since.
+    /// What changed, the newest first. With `bin`, only what was deleted and is still gone.
     pub fn history(&self, query: &HistoryQuery) -> Result<History> {
         const USUAL: usize = 50;
         const MOST: usize = 200;
@@ -252,11 +252,9 @@ impl AkashFs {
             let row = row?;
             let is_someone_else = query.by.is_some_and(|who| who != row.by.who());
             let is_told_elsewhere = query.without_undos && !query.bin && row.undoes.is_some();
-            if is_someone_else
-                || is_told_elsewhere
-                || query.bin && row.after.is_some()
-                || !says(&row)
-            {
+            let is_item = matches!(row.target, HistoryTarget::Item { .. });
+            let is_deletion = is_item && row.after.is_none();
+            if is_someone_else || is_told_elsewhere || query.bin && !is_deletion || !says(&row) {
                 continue;
             }
             let change = store.past(&row, now_ms)?;
