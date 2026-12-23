@@ -286,6 +286,9 @@ impl Saving {
     /// only the one it put back: any other may already be something else here.
     pub fn take_over(self, change: &PastChange, now: Option<HistoryVersion>) {
         self.bin().follow(change, now.as_ref());
+        if let HistoryTarget::Memory { .. } = &change.target {
+            crate::world::memory::follow(self.world);
+        }
         let (HistoryTarget::Setting { setting }, Some(HistoryVersion::Settings { settings: now })) =
             (&change.target, now)
         else {

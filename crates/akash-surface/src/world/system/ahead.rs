@@ -61,7 +61,8 @@ pub fn draw(page: Page, version: &Checkpoint, name: String, clock: Clock) -> imp
     let compared = Memo::new(move |_| versions.compared.with(|all| all.get(&id).cloned()));
     let id = version.id.clone();
     let is_going = Memo::new(move |_| back.to.with(|to| to.as_ref() == Some(&id)));
-    let is_late = late(move || is_going.get() || compared.with(Option::is_none));
+    let is_late =
+        late(move || is_going.get() || versions.is_old.get() || compared.with(Option::is_none));
     let at_ms = version.at_ms;
     let going = format!("Putting {name} back…");
     let progress = move || {

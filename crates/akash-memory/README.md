@@ -1,20 +1,28 @@
 # What the person would otherwise have to repeat
 
-Memory starts off. One yes covers explicit saves, noticing useful things the
-person types, and sending selected lines or memories to a connected provider.
-There is no screen capture, draft, activity log or memory-writing model tool.
-Turning memory off discards pending lines and stops saving and recall. The
-person can still inspect, export and forget what is already there.
+Memory starts off. In the new window (`#next`), type `Remember this: ...`
+in the asking field. The first time there is something to save, **Only when
+I say so** is the default. **Remember automatically** also lets AkashOS
+notice useful things the person types. Relevant memories may accompany a
+question to a connected AI in either mode. Only automatic mode lets that AI
+see candidate lines after a pause. There is no screen capture, saved draft,
+activity log or memory-writing model tool.
+
+Ask **What do you remember?** or open Memory in Settings. The page lists
+the words, source, date and project. The person can confirm a guess, correct
+a sentence, undo a save or correction, or permanently forget a memory after
+confirmation. Pausing discards pending lines and stops saving and recall.
+Inspection, export and forgetting remain available while paused.
 
 ## Service
 
 All paths below are JSON `POST`s under `/api/memory/`, directly from the
-authenticated window. The window does not present these actions yet.
+authenticated window. Import and export are service actions only.
 
 | Path | Request | Answer |
 | --- | --- | --- |
 | `status` | `{}` | State, message and any offer |
-| `consent` | `{"enabled":true}` or `{"enabled":false}` | New state; when turning off, an offer to forget everything kept |
+| `consent` | `{"enabled":true,"automatic":false}` or `{"enabled":false}` | New state; pausing preserves the choice and offers to forget everything kept |
 | `remember` | `Remember` | `Remembered`, with an undo number |
 | `confirm-guess` | `{"id":"..."}` | Same words and scope, no longer a guess, with undo |
 | `correct/{id}` | Replacement `Remember` | Same id, new undo number |
@@ -52,8 +60,10 @@ The service cannot prove keystrokes. Missing context, pastes, drills and
 model answers never count. `Remember this: ...` gets a local answer at once;
 when off, it gets an offer to turn memory on, never a saved draft.
 
-Up to twelve eligible lines wait in RAM until `leave` or 90 seconds after
-the last ask. Local rules look for clear preferences, decisions, relationships
+Only `enabled` and `automatic` together permit noticing. Missing `automatic`
+means explicit saves only. Up to twelve eligible lines wait in RAM until
+`leave` (the window sends this on `pagehide`) or 90 seconds after the last
+ask. Local rules look for clear preferences, decisions, relationships
 and habits. They try to exclude quotations, one-off requests and sensitive
 topics such as health, money, beliefs and job searches. These are English
 heuristics, not a guarantee. A connected provider can select at most three
@@ -67,8 +77,9 @@ Recall considers the named project and explicitly shared memories only.
 It uses local words and connections, asks when close matches compete, and
 sends at most three sentences (560 characters total) with a model question.
 The optional `memory` on the ask's `done` event cites the ids used locally
-or given to the provider, not proof the provider relied on them. Provider
-tests use controlled replies, not a live model.
+or given to the provider, not proof the provider relied on them. The link
+on an answer opens just those entries. These ids are not saved in a kept
+answer. Provider tests use controlled replies, not a live model.
 
 ## Undo, forget and key changes
 

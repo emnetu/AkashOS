@@ -125,7 +125,11 @@ pub fn show(world: World, place: Place, need: &Need) {
     world.trail.interrupt(world, Why::Needs);
     world.flag.at.set_value(Some((need.id.clone(), Why::Needs)));
     world.visit(place);
-    world.show(world.needs(place));
+    // In a place nobody has been near yet, the view follows once its questions are measured.
+    let needs = world.needs(place);
+    if needs.h > 0.0 {
+        world.show(needs);
+    }
     focus::to_offer(world, place, need.id.clone());
 }
 

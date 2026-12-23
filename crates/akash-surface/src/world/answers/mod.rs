@@ -8,7 +8,7 @@
 //! | `said`, `room` | what stands above and below the pieces, and how much room it all takes |
 //! | `way` | what leads on from it |
 //! | `proof` | an answer from what AkashOS keeps itself: its sentence and its records |
-//! | `mail`, `note`, `numbers` | the pieces, one file for each kind of thing |
+//! | `mail`, `note`, `numbers`, `pictures` | the pieces, one file for each kind of thing |
 //! | `rows` | anything as a table, for what has no piece of its own |
 //! | `parts` | what the pieces are drawn with |
 //! | `waiting` | before there is an answer, and when there is none |
@@ -25,6 +25,7 @@ mod mail;
 mod note;
 mod numbers;
 mod parts;
+mod pictures;
 mod project;
 mod proof;
 mod question;
@@ -46,8 +47,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
 use super::{
-    focus,
-    layout::GAP,
+    focus, memory,
     state::{Key, Thing, World},
 };
 use crate::{
@@ -144,7 +144,7 @@ impl State {
 /// A question, and what came of it.
 #[derive(Clone, Copy)]
 pub struct Body {
-    /// No wider than the window it was asked in, so that its text keeps its size.
+    /// No wider than there is room where it was asked, so that its text keeps its size.
     most: f64,
     asks: StoredValue<Asks>,
     state: RwSignal<State>,
@@ -154,7 +154,7 @@ pub struct Body {
 impl Body {
     fn new(world: World, asks: Asks) -> Self {
         Self {
-            most: (world.view.screen().w - 2.0 * GAP).max(NARROW),
+            most: world.widest().max(NARROW),
             asks: StoredValue::new(asks),
             state: RwSignal::new(State::Asking {
                 stage: Stage::Listening,
@@ -199,11 +199,11 @@ impl Body {
             Asks::Reader(asked) => return project::begin(self, world, asked, arrived),
         };
         let request = AskRequest {
+            memory: memory::context(world, &ask),
             ask,
             utc_offset_min: world.shell.offset_min,
             compose_locally: locally,
             beside: None,
-            memory: None,
         };
         let Ok(controller) = AbortController::new() else {
             self.state.set(State::Nothing(live::not_started()));
@@ -230,9 +230,10 @@ impl Body {
                 return;
             }
             self.asking.set_value(None);
+            memory::came(world, self.asking, &request, &answer);
             self.state.set(match answer {
-                Answer::View(view) => State::There(Arc::new(view)),
-                Answer::Notice(notice) => State::Nothing(notice),
+                Answer::View(view, _) => State::There(Arc::new(view)),
+                Answer::Notice(notice, _) => State::Nothing(notice),
             });
             arrived();
         });
@@ -287,12 +288,16 @@ impl Body {
             match self.state.get_untracked() {
                 State::Asking { .. } => view! { <waiting::Asking body=self /> }.into_any(),
                 State::Reading(_) => view! { <reading::Reading body=self /> }.into_any(),
-                State::Nothing(notice) => {
-                    view! { <waiting::Nothing body=self notice /> }.into_any()
+                State::Nothing(notice) => view! {
+                    <waiting::Nothing body=self notice /> {memory::cited(world, self.asking)}
                 }
-                State::There(view) => {
-                    view! { <frame::Frame view fresh=waited.get_value() /> }.into_any()
+                .into_any(),
+                State::There(view) => view! {
+                    <frame::Frame view fresh=waited.get_value()>
+                        {memory::cited(world, self.asking)}
+                    </frame::Frame>
                 }
+                .into_any(),
                 State::Gone => ().into_any(),
             }
         };

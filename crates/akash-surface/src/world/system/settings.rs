@@ -188,5 +188,10 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
             </section>
         }
     };
-    view! { <div class="w-system-page">{GROUPS.iter().map(group).collect_view()}</div> }.into_any()
+    view! {
+        <div class="w-system-page">
+            {GROUPS.iter().map(group).collect_view()} <crate::world::memory::SettingLine />
+        </div>
+    }
+    .into_any()
 }

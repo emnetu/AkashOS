@@ -2,14 +2,14 @@
 //! scroll a page move the view along it, and stop where it begins and where it ends. What a
 //! key leads to in it is in sight.
 
-use akash_space::{Camera, Rect};
+use akash_space::{Camera, Rect, Size};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, KeyboardEvent, WheelEvent};
 
 use super::slide::Slide;
 use crate::world::{
-    layout::GAP,
+    layout::Room,
     state::{Thing, World},
     thing::scrolls,
 };
@@ -27,12 +27,12 @@ enum Step {
     End,
 }
 
-/// Where what is seen begins after a step, and never beyond the two ends. A hand may have
-/// left it beyond one: then it comes back step by step, and not in one leap. Nothing if all
-/// of it can be seen at once.
-fn after(step: Step, seen: Rect, whole: Rect) -> Option<f64> {
-    let first = whole.y - GAP;
-    let last = whole.y + whole.h + GAP - seen.h;
+/// Where what is seen begins after a step, and never beyond the two ends, where a little
+/// stays `clear`. A hand may have left it beyond one: then it comes back step by step, and
+/// not in one leap. Nothing if all of it can be seen at once.
+fn after(step: Step, seen: Rect, whole: Rect, clear: f64) -> Option<f64> {
+    let first = whole.y - clear;
+    let last = whole.y + whole.h + clear - seen.h;
     (last > first).then(|| match step {
         Step::Start => first,
         Step::End => last,
@@ -75,6 +75,11 @@ impl Along {
         goal.unwrap_or_else(|| self.world.view.goal())
     }
 
+    /// What the frame keeps clear around whatever it shows, on the screen.
+    fn clear(self) -> Size {
+        self.world.room.with_untracked(Room::margin)
+    }
+
     /// A picture that can be read, and text that scrolls by itself, keep their keys.
     pub fn key(self, event: &KeyboardEvent) {
         let view = self.world.view;
@@ -97,7 +102,8 @@ impl Along {
         if with || kept || event.default_prevented() {
             return;
         }
-        if let Some(top) = after(step, seen, self.world.rect(self.thing)) {
+        let clear = self.clear().h / goal.zoom;
+        if let Some(top) = after(step, seen, self.world.rect(self.thing), clear) {
             event.prevent_default();
             self.slide.go(beginning_at(top, seen, goal));
         }
@@ -131,7 +137,8 @@ impl Along {
         let camera = view.camera();
         let seen = camera.eye(screen);
         let step = Step::By(down / camera.zoom);
-        let top = after(step, seen, self.world.rect(self.thing)).unwrap_or(seen.y);
+        let clear = self.clear().h / camera.zoom;
+        let top = after(step, seen, self.world.rect(self.thing), clear).unwrap_or(seen.y);
         if top != seen.y {
             view.nudge(|camera| beginning_at(top, seen, camera));
         }
@@ -144,8 +151,8 @@ impl Along {
         let view = self.world.view;
         let by_itself = view.is_flying() || self.slide.goal().is_some();
         let in_hand = view.moving.get_untracked() && !by_itself;
-        let room = view.screen().h / view.goal().zoom.min(1.0);
-        let is_long = self.world.rect(self.thing).h + 2.0 * GAP > room;
+        let room = view.screen().h - 2.0 * self.clear().h;
+        let is_long = self.world.rect(self.thing).h > room / view.goal().zoom.min(1.0);
         let scrolls = element(event).is_some_and(|at| scrolls(&at, across, down));
         is_long && !in_hand && !scrolls && down.abs() > across.abs()
     }
@@ -177,9 +184,9 @@ impl Along {
             let from = if inside {
                 was
             } else {
-                was.showing(whole, screen, GAP, was.zoom)
+                was.showing(whole, screen, self.clear(), was.zoom)
             };
-            let to = from.showing(part, screen, GAP, was.zoom);
+            let to = from.showing(part, screen, self.clear(), was.zoom);
             if inside {
                 self.slide.go(to);
             } else if !world.view.is_at(to) {
@@ -217,14 +224,15 @@ mod tests {
         w: 900.0,
         h: 2000.0,
     };
+    const CLEAR: f64 = 16.0;
 
     fn top(step: Step, seen: f64) -> Option<f64> {
-        after(step, Rect::new(0.0, seen, 1440.0, 700.0), WHOLE)
+        after(step, Rect::new(0.0, seen, 1440.0, 700.0), WHOLE, CLEAR)
     }
 
     #[test]
     fn a_step_ends_where_the_answer_does() {
-        let (first, last) = (WHOLE.y - GAP, 3000.0 + GAP - 700.0);
+        let (first, last) = (WHOLE.y - CLEAR, 3000.0 + CLEAR - 700.0);
         assert_eq!(top(Step::By(595.0), first), Some(first + 595.0));
         assert_eq!(top(Step::By(595.0), last - 80.0), Some(last));
         assert_eq!(top(Step::By(-595.0), first + 80.0), Some(first));
@@ -243,6 +251,6 @@ mod tests {
     fn what_can_be_seen_at_once_moves_nothing() {
         let small = Rect { h: 600.0, ..WHOLE };
         let seen = Rect::new(0.0, 900.0, 1440.0, 700.0);
-        assert_eq!(after(Step::End, seen, small), None);
+        assert_eq!(after(Step::End, seen, small, CLEAR), None);
     }
 }

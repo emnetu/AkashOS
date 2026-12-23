@@ -1,5 +1,5 @@
-//! Off until the person opts in, including to automatic noticing. No screen
-//! capture or activity log. The trusted window distinguishes typed submissions
+//! Off until the person opts in. Noticing is a separate choice in that same
+//! question. No screen capture or activity log. The trusted window distinguishes typed submissions
 //! from pastes; the service cannot prove physical keystrokes. A provider can
 //! select a submitted line, never write a memory or supply its words.
 //! Secret detection can miss things. Forgetting removes the record and its undo
@@ -20,12 +20,23 @@ pub struct MemoryId(pub String);
 #[serde(deny_unknown_fields)]
 pub struct MemoryConsent {
     pub enabled: bool,
+    /// Without an explicit yes, save only when asked. Remember the choice while paused.
+    #[serde(default)]
+    pub automatic: bool,
+}
+
+impl MemoryConsent {
+    pub fn notices(self) -> bool {
+        self.enabled && self.automatic
+    }
 }
 
 /// Also the response to an attempt to save without consent. It carries no draft.
 #[derive(Serialize, Deserialize)]
 pub struct MemoryStatus {
     pub enabled: bool,
+    #[serde(default)]
+    pub automatic: bool,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offer: Option<Offer>,

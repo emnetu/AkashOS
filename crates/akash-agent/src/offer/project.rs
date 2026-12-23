@@ -188,23 +188,33 @@ fn asked(
             return None;
         }
         let there = files(&project).unwrap_or_default();
-        // "In this project" says where to look, and "page" is in every other file.
+        // "In this project" and its name say where to look, and "page" is in every other file.
+        let where_ = |word: &str| {
+            let said = &said::read(&[word.to_owned()], &[])[0];
+            said.roles.meets(PROJECT) || said::names(word, std::slice::from_ref(&place.name))
+        };
+        let verbs =
+            "work works working keep keeps decide decides happen happens get gets come comes";
         let rank = |word: &&&String| match () {
             _ if files::is_name(word) => 0,
-            _ if said::read(&[word.to_string()], &[])[0].roles.meets(PROJECT) => 4,
-            _ if is_software(word) => 3,
-            _ if files::holds(&there, word) => 1,
+            _ if files::holds(&there, word) && !is_software(word) => 1,
+            _ if is_software(word) => 4,
+            _ if word.ends_with("ed") => 3,
             _ => 2,
         };
-        let word = telling.iter().min_by_key(rank)?;
-        let search = offer(
-            format!("Find “{word}” in {}", called(place)),
-            "Every line with this word.",
-            Deed::Find {
-                project: Some(project),
-                words: format!("find {word}"),
-            },
-        );
+        let sought = telling
+            .iter()
+            .filter(|word| !where_(word) && !verbs.split_whitespace().any(|verb| verb == **word));
+        let search = sought.min_by_key(rank).map(|word| {
+            offer(
+                format!("Find “{word}” in {}", called(place)),
+                "Every line with this word.",
+                Deed::Find {
+                    project: Some(project),
+                    words: format!("find {word}"),
+                },
+            )
+        });
         let connect = offer(
             "Connect an AI to ask about the code",
             "Copilot can read a project, once you sign in with GitHub. It changes nothing.",
@@ -212,7 +222,7 @@ fn asked(
                 provider: ProviderId::Copilot,
             },
         );
-        return Some(vec![search, connect]);
+        return Some(search.into_iter().chain([connect]).collect());
     };
     let question = text.trim().to_owned();
     let read = offer(
@@ -235,7 +245,7 @@ fn tells(word: &str) -> bool {
     let said = &said::read(&[word.to_owned()], &[])[0];
     let small = TINY | SMALL | I | IS | WHAT | WHERE | HOW | WHY | WHEN | NOT | DONE;
     let asking = "who whom whose do does did can could should would will has have been any anything
-        about if than but happens happen happened happening";
+        may might must about if than but happens happen happened happening";
     word.len() > 2 && !said.roles.meets(small) && !asking.split_whitespace().any(|w| w == word)
 }
 

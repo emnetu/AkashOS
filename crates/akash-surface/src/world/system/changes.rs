@@ -288,7 +288,7 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
             versions.begin(None, None);
         }
     });
-    earlier::follow(page);
+    earlier::follow(page, thing);
     Effect::new(move |_| {
         saving.follow();
         page.typed.set_value(false);
