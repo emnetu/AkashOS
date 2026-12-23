@@ -8,10 +8,9 @@ use akash_proto::{DiffHunk, DiffLine, DiffLineKind, PlaceId};
 use leptos::prelude::*;
 
 use super::{
-    super::state::World,
     last::stopped,
     merge::Hunk,
-    state::{Area, File, Work},
+    state::{Area, File, State, Work},
     text::{Line, Span, Spot, Text, join, split},
 };
 
@@ -26,12 +25,12 @@ pub struct Unsaved {
     pub changed_ms: i64,
 }
 
-/// Every draft in every open project. A file whose name looks private isn't among them.
-pub fn unsaved(world: World) -> Vec<Unsaved> {
-    let area = Area::of(world);
-    let places = world.places.get_untracked().into_iter();
-    let open = places.filter(|place| place.project.with_untracked(Option::is_some));
-    open.flat_map(|place| area.work(place).unsaved()).collect()
+impl Area {
+    pub fn unsaved(&self) -> Vec<Unsaved> {
+        let places = self.world.places.get_untracked().into_iter();
+        let open = places.filter(|place| place.project.with_untracked(Option::is_some));
+        open.flat_map(|place| self.work(place).unsaved()).collect()
+    }
 }
 
 impl Work {
@@ -44,23 +43,21 @@ impl Work {
                 changed_ms,
             })
         };
-        let here = self.all().into_iter().filter(File::is_known);
-        let mut all: Vec<Unsaved> = here
-            .filter(|file| file.draft.is_open() && !file.private.get_value())
-            .filter_map(|file| {
-                let saved = file.draft.on_disk();
-                let line = file.text.with_value(|text| stopped(&saved, text.lines()));
-                told(file.path.get_value(), line, file.typed_ms())
-            })
-            .collect();
-        // What this window hasn't read yet is still in the store.
+        let is_there = |file: &File| file.state.get_untracked() == State::Ready;
+        let here = self.all().into_iter().filter(is_there);
+        let here = here.filter(|file| file.draft.is_open() && !file.private.get_value());
+        let here = here.filter_map(|file| {
+            let (_, typed_ms) = file.draft.typed.get_value();
+            told(file.path.get_value(), file.stopped(), typed_ms)
+        });
+        // What this window hasn't read yet is only in the store.
         let kept = self.kept_files().into_iter();
-        let kept = kept.filter(|(path, _)| !self.known(path).is_some_and(|file| file.is_known()));
-        all.extend(kept.filter_map(|(path, kept)| {
+        let kept = kept.filter(|(path, _)| !self.known(path).as_ref().is_some_and(is_there));
+        let kept = kept.filter_map(|(path, kept)| {
             let line = stopped(&split(&kept.base).0, &split(&kept.mine).0);
             told(path, line, kept.at_ms)
-        }));
-        all
+        });
+        here.chain(kept).collect()
     }
 }
 

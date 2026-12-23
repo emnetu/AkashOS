@@ -28,6 +28,7 @@ mod syntax;
 mod text;
 mod told;
 mod typing;
+mod unsaved;
 
 use akash_proto::{Deed, Offer, ProjectId};
 use akash_space::Size;
@@ -44,6 +45,7 @@ use find::{FILE, FIND};
 use query::Query;
 use state::{Area, THING, TITLE};
 use text::Target;
+use unsaved::Unsaved;
 
 #[derive(Clone)]
 pub enum Body {
@@ -89,6 +91,12 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
         body: areas::Body::Work(Body::Code(place.key)),
     };
     vec![code, page::thing(world, place)]
+}
+
+/// Everything that was typed in any project and isn't saved. A file whose name looks private
+/// isn't among it.
+pub fn unsaved(world: World) -> Vec<Unsaved> {
+    Area::of(world).unsaved()
 }
 
 /// What changed in a project and its latest commits, for the sheet with all of them.

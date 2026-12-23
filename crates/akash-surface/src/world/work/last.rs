@@ -3,6 +3,8 @@
 //! The browser keeps the numbers of the lines and a mark for each, never what they say: a
 //! saved text has its one place on disk.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use super::{merge::hunks, text::Line};
@@ -33,6 +35,12 @@ pub struct Found {
     pub at_ms: i64,
 }
 
+/// The line where someone stopped who made `after` out of `before`.
+pub fn stopped(before: &[Line], after: &[Line]) -> Option<usize> {
+    let last = hunks(before, after).pop()?;
+    last_said(after, there(last.new, after.len()))
+}
+
 impl Found {
     /// Lines came or went, and each of these stands somewhere else now.
     pub fn follow(&mut self, now: impl Fn(usize) -> usize) {
@@ -43,20 +51,17 @@ impl Found {
 }
 
 impl Last {
-    /// What stands in `after` and didn't in `before`. Where something was only taken out, it
-    /// is the line that follows.
+    /// What stands in `after` and didn't in `before`.
     pub fn between(before: &[Line], after: &[Line], at_ms: i64) -> Option<Self> {
-        let end = after.len().checked_sub(1)?;
-        let stretch = |new: std::ops::Range<usize>| {
-            let from = new.start.min(end);
-            let marks = after[from..new.end.max(from + 1)].iter().map(mark);
-            Stretch {
-                from,
-                marks: marks.collect(),
-            }
+        let stretch = |new: Range<usize>| {
+            let lines = there(new, after.len());
+            Some(Stretch {
+                from: lines.start,
+                marks: after.get(lines)?.iter().map(mark).collect(),
+            })
         };
         let hunks = hunks(before, after).into_iter();
-        let stretches: Vec<_> = hunks.map(|hunk| stretch(hunk.new)).collect();
+        let stretches: Vec<_> = hunks.filter_map(|hunk| stretch(hunk.new)).collect();
         let count: usize = stretches.iter().map(|it| it.marks.len()).sum();
         (1..=MOST)
             .contains(&count)
@@ -68,9 +73,7 @@ impl Last {
         let marks: Vec<u32> = lines.iter().map(mark).collect();
         let found = self.stretches.iter().map(|it| it.find(lines, &marks));
         let found: Vec<_> = found.filter(|lines| !lines.is_empty()).collect();
-        let last = found.last()?;
-        let mut said = last.iter().rev().filter(|line| has_words(&lines[**line]));
-        let stopped = *said.next().or(last.last())?;
+        let stopped = last_said(lines, found.last()?.iter().copied())?;
         let mut lines = found.concat();
         lines.sort_unstable();
         lines.dedup();
@@ -103,6 +106,23 @@ impl Stretch {
             .map(|(line, _)| line)
             .collect()
     }
+}
+
+/// The lines where something changed. If it was only taken out, the one that follows.
+fn there(new: Range<usize>, count: usize) -> Range<usize> {
+    let from = new.start.min(count.saturating_sub(1));
+    from..new.end.max(from + 1)
+}
+
+/// Where someone stopped who changed these lines: in the last one with a word in it.
+fn last_said(
+    lines: &[Line],
+    mut changed: impl DoubleEndedIterator<Item = usize> + Clone,
+) -> Option<usize> {
+    let end = changed.clone().next_back();
+    changed
+        .rfind(|line| lines.get(*line).is_some_and(has_words))
+        .or(end)
 }
 
 fn has_words(line: &Line) -> bool {
@@ -173,5 +193,16 @@ mod tests {
     fn nothing_and_everything_are_no_place() {
         assert_eq!(last(AFTER, AFTER), None);
         assert_eq!(last("", &"a line\n".repeat(MOST + 1)), None);
+    }
+
+    #[test]
+    fn someone_stopped_in_the_last_line_with_a_word() {
+        let stopped = |before: &str, after: &str| stopped(&lines(before), &lines(after));
+        assert_eq!(stopped(BEFORE, AFTER), Some(7));
+        assert_eq!(stopped("one\n", "one\ntwo {\n}\n"), Some(1));
+        assert_eq!(stopped("one\n", "one\n}\n"), Some(1));
+        assert_eq!(stopped("", &"a line\n".repeat(MOST + 1)), Some(MOST));
+        assert_eq!(stopped("one\n", ""), Some(0));
+        assert_eq!(stopped(AFTER, AFTER), None);
     }
 }

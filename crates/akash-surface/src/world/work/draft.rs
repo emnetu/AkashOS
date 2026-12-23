@@ -9,7 +9,7 @@ use std::ops::Range;
 use leptos::prelude::*;
 
 use super::{
-    last::{Found, Last},
+    last::{Found, Last, stopped},
     merge::{Clash, Hunk, Merge, hunks, merge, rebase, waiting},
     state::File,
     text::{How, Line, Moved, Span, Spot, Text, behind, join, same},
@@ -107,6 +107,11 @@ impl Draft {
         self.disk.with_value(|disk| join(&disk.base, false))
     }
 
+    /// The file on disk, as far as this window knows.
+    pub fn on_disk(&self) -> Vec<Line> {
+        self.disk.with_value(|disk| disk.saved.clone())
+    }
+
     /// Something new can come while someone types, so it stays long enough to be read.
     pub fn say(&self, text: impl Into<String>) {
         self.note.set(Some(Note {
@@ -156,7 +161,7 @@ impl File {
         }
     }
 
-    fn changed(&self, moved: Moved, span: Span) {
+    pub(super) fn changed(&self, moved: Moved, span: Span) {
         self.draft.moves.update_value(|moves| moves.push(moved));
         self.span.set(span);
         self.compare();
@@ -187,6 +192,15 @@ impl File {
                 .with_value(|text| self.changes(text.lines(), at_ms)),
             false => self.draft.last.get_value(),
         }
+    }
+
+    /// The line of the last thing that was typed here and isn't saved.
+    pub fn stopped(&self) -> Option<usize> {
+        let find = |disk: &Disk| {
+            self.text
+                .with_value(|text| stopped(&disk.base, text.lines()))
+        };
+        self.draft.disk.with_value(find)
     }
 
     /// Marks what was changed here last, until someone types again.
