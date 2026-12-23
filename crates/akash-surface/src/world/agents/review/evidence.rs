@@ -82,6 +82,7 @@ pub(super) fn show(
     let selected = RwSignal::new(0_usize);
     let sentences = NodeRef::<html::Div>::new();
     let lines = NodeRef::<html::Div>::new();
+    let lines_id = format!("lines-{}", desk.thing.key);
     let count = read.parts.len();
     let pick = move |at: usize| {
         if selected.get_untracked() == at {
@@ -159,15 +160,18 @@ pub(super) fn show(
                 format!("Show the lines for change {n}")
             };
             view! {
-                <li class="w-agents-part" data-chosen=chosen>
-                    <button class="link" data-sentence=at data-first=at == 0
+                <li>
+                    <button class="w-agents-part" data-sentence=at data-first=at == 0
                         data-field=format!("part-{n}") aria-label=label aria-describedby=id.clone()
-                        aria-pressed=move || chosen().to_string()
+                        aria-controls=lines_id.clone() aria-pressed=move || chosen().to_string()
                         tabindex=move || if chosen() { 0 } else { -1 }
                         on:focus=move |_| pick(at) on:click=move |_| pick(at)>
-                        <kbd>{n}</kbd> "Lines"
+                        <span class="link">
+                            {if n < 10 { view! { <kbd>{n}</kbd> }.into_any() } else { n.into_any() }}
+                            " Lines"
+                        </span>
+                        <span id=id.clone()>{words(part, read)}</span>
                     </button>
-                    <span id=id>{words(part, read)}</span>
                 </li>
             }
         })
@@ -210,7 +214,7 @@ pub(super) fn show(
             </p>
             {run.report.as_ref().map(|report| view! { <p class="w-agents-said"><q dir="auto">{report.0.clone()}</q></p> })}
             {(count > 0).then(|| view! {
-                <ol>{rows}</ol>
+                <ol class="choices">{rows}</ol>
             })}
             {not_done}
             <p class="w-agents-quiet">"Nobody has tried it yet: agents can’t run anything."</p>
@@ -219,7 +223,7 @@ pub(super) fn show(
 
     let read = read.clone();
     let right = view! {
-        <div class="w-agents-roll w-agents-lines" node_ref=lines tabindex="0" data-field="lines"
+        <div class="w-agents-roll w-agents-lines" node_ref=lines id=lines_id tabindex="0" data-field="lines"
             role="region" aria-label="The lines" on:keydown=back>
             {move || {
                 let Some(part) = read.parts.get(selected.get()) else {
