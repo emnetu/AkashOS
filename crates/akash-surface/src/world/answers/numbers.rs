@@ -2,6 +2,8 @@
 //! other. The figure is in the sentence, so a picture never has to say how much it is.
 
 mod days;
+#[cfg(test)]
+mod tests;
 mod together;
 
 use akash_figures::Reading;
