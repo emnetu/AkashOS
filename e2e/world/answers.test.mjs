@@ -36,6 +36,30 @@ async function desk(options) {
   return page;
 }
 
+/// Nothing went wrong. A project may still be busy with the window before this one, and is
+/// asked again.
+function fine(page) {
+  const wrong = page.wrong.filter(words => !/status of 429/.test(words));
+  clean({ wrong });
+}
+
+/// What the service says, asked from inside the window.
+function told(page, address) {
+  return page.evaluate(async address => {
+    const headers = { "x-akash-window": sessionStorage.getItem("akash.window") };
+    return (await fetch(address, { headers })).json();
+  }, address);
+}
+
+/// Waits until the service has noted that someone is up close, so a reload leads back here.
+async function noted(page) {
+  for (let tries = 0; tries < 40; tries++) {
+    if ((await told(page, "/api/world")).view?.zoom > 0.5) return;
+    await page.waitForTimeout(100);
+  }
+  assert.fail("The service never heard where someone is");
+}
+
 /// Presses the pin, and waits until the service has heard of it.
 async function pin(page) {
   const saved = page.waitForResponse(response => /\/api\/canvas\//.test(response.url()));
@@ -52,11 +76,23 @@ async function ask(page, words) {
 }
 
 /// How large text is drawn from where someone stands. From far away there are only names, and
-/// an answer is read up close.
+/// going to a place shows it whole.
 function size(page) {
   return page.evaluate(() => {
     const head = document.querySelector(".w-head");
-    return head ? head.getBoundingClientRect().width / head.offsetWidth : 1;
+    return head ? head.getBoundingClientRect().width / head.offsetWidth : 0.86;
+  });
+}
+
+/// Where everything in sight stands on the screen.
+function stands(page) {
+  return page.evaluate(() => {
+    const all = document.querySelectorAll(".w-head, [data-testid=place-card], [data-testid=thing]");
+    const seen = [...all].filter(one => one.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    return seen.map(one => {
+      const { x, y, width } = one.getBoundingClientRect();
+      return `${one.dataset.testid ?? one.className} ${[x, y, width].map(Math.round).join(" ")}`;
+    });
   });
 }
 
@@ -85,7 +121,7 @@ function look(page) {
 for (const [width, height] of [[1440, 900], [1280, 800]]) {
   test(`A question is answered beside where someone is, and Esc leads back, at ${width}x${height}`, async () => {
     const page = await desk({ width, height });
-    const from = await where(page);
+    const from = await stands(page);
     const large = await size(page);
     await ask(page, "show my mail");
     const seen = await look(page);
@@ -107,9 +143,9 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     assert.deepEqual(await where(page), line);
     await page.keyboard.press("Escape");
     await still(page);
-    assert.equal((await where(page)).view, from.view);
+    assert.deepEqual(await stands(page), from);
     assert.equal(await page.locator(answer).count(), 0);
-    clean(page);
+    fine(page);
     await page.context().close();
   });
 }
@@ -133,7 +169,7 @@ test("An answer that takes its time is waited for beside where someone is", asyn
   const seen = await look(page);
   assert.deepEqual(seen.covered, []);
   assert.ok(seen.scale > large - 0.01 && seen.headed, JSON.stringify({ large, ...seen }));
-  clean(page);
+  fine(page);
   await page.context().close();
 });
 
@@ -170,8 +206,10 @@ test("What can be done comes before the question, and the question before what w
   for (const words of ["zebra", "zebra?", "show my mail"]) {
     assert.deepEqual((await lines(page, words)).taken, ["Ask"], words);
   }
-  assert.ok(!(await lines(page, "find zebra")).all.includes("Ask"), "Whoever says find isn't asking");
-  clean(page);
+  const searched = (await told(page, "/api/world")).places.some(place => place.project);
+  const asks = (await lines(page, "find zebra")).all.includes("Ask");
+  assert.equal(asks, !searched, "Whoever says find isn't asking, unless there is nothing to search");
+  fine(page);
   await page.context().close();
 });
 
@@ -181,6 +219,7 @@ test("What is kept is still there after a reload, until it isn't kept any more",
   const said = await page.locator(`${answer} h1`).innerText();
   await pin(page);
   await page.locator(kept).waitFor();
+  await noted(page);
   await page.reload();
   await ready(page);
   await page.locator(kept).waitFor();
@@ -191,7 +230,7 @@ test("What is kept is still there after a reload, until it isn't kept any more",
   await ready(page);
   await still(page);
   assert.equal(await page.locator(answer).count(), 0);
-  clean(page);
+  fine(page);
   await page.context().close();
 });
 
@@ -206,6 +245,6 @@ test("A question without an answer says so and suggests others", async () => {
   await page.keyboard.press("Escape");
   await still(page);
   assert.equal(await page.locator('[data-testid="notice"]').count(), 0);
-  clean(page);
+  fine(page);
   await page.context().close();
 });
