@@ -9,6 +9,7 @@ mod surface;
 
 use std::{
     future::Future,
+    net::IpAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -45,6 +46,11 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
     Ok(api::router(Arc::new(services), surface))
 }
 
+/// A container has an address of its own, and the start script decides who reaches it.
+fn may_listen_on(address: IpAddr, vessel: &str) -> bool {
+    address.is_loopback() || vessel == "docker"
+}
+
 /// Runs until `stop` finishes.
 pub async fn serve(
     kernel: SharedKernel,
@@ -53,7 +59,14 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     let app = app(kernel.clone(), surface)?;
     let listener = TcpListener::from_std(kernel.surface_listener()?)?;
-    tracing::info!("AkashOS is listening on {}", listener.local_addr()?);
+    let address = listener.local_addr()?;
+    if !may_listen_on(address.ip(), &kernel.info().vessel) {
+        anyhow::bail!(
+            "AkashOS only answers the computer it runs on, so it can't listen on {address}. \
+             Leave AKASH_ADDR out, or set it to 127.0.0.1 and a port."
+        );
+    }
+    tracing::info!("AkashOS is listening on {address}");
 
     // An answer is many small writes, each of which should leave at once.
     let listener = listener.tap_io(|tcp| {
@@ -69,4 +82,28 @@ pub async fn serve(
         () = async { let _ = stopped.await; sleep(PATIENCE).await } => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_container_may_listen_beyond_this_computer() {
+        for (address, vessel, allowed) in [
+            ("127.0.0.1", "host", true),
+            ("::1", "vm", true),
+            ("0.0.0.0", "docker", true),
+            ("0.0.0.0", "host", false),
+            ("::", "vm", false),
+            ("192.168.1.20", "host", false),
+        ] {
+            let address = address.parse().unwrap();
+            assert_eq!(
+                may_listen_on(address, vessel),
+                allowed,
+                "{address} in {vessel}"
+            );
+        }
+    }
 }

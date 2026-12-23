@@ -109,7 +109,7 @@ revocation, model discovery and streaming also use local stand-ins and fresh
 test signing keys, **not a live ChatGPT account**.
 
 Normal builds ignore `AKASH_TEST_PROVIDER_URL`. For Quality, build with
-`cargo build -p akashd --features akash-agent/test-hooks` and set
+`cargo build -p akashd --features test-hooks` and set
 `AKASH_TEST_PROVIDER_URL=http://127.0.0.1:<port>` (no path). Both API-key
 adapters check `GET /v1/models/{model}` there, then use `POST /v1/messages`
 for Claude or `POST /v1/responses` for GPT. This does not redirect ChatGPT
