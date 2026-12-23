@@ -39,9 +39,10 @@ export async function generated(page, drill) {
     askResponse(page),
     drill ? drill.click() : page.keyboard.press("Enter"),
   ]);
-  assert.equal(response.request().postDataJSON().ask.type, drill ? "drill" : "request");
+  const { ask } = response.request().postDataJSON();
+  assert.equal(ask.type, drill ? "drill" : "request");
   assert.equal(response.status(), 200);
-  const { view, notice } = events(await response.text());
+  const { view, notice, timing } = events(await response.text());
   assert(view, `Expected a generated view, got ${notice?.reason}`);
   assert.equal(view.provenance.by, "local");
   const root = viewRoot(page, view.id);
@@ -49,7 +50,7 @@ export async function generated(page, drill) {
   await root.getByTestId("card").first().waitFor();
   assert.equal(await root.getAttribute("data-provenance"), "local");
   assert.equal(await root.getAttribute("data-pinned"), "false");
-  return { view, root };
+  return { view, root, ask, timing };
 }
 
 export async function canvas() {

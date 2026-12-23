@@ -17,8 +17,12 @@ Copy-Item "$env:CARGO_TARGET_DIR\release\akashd.exe" $exe
 node e2e\run.mjs score $exe
 node e2e\run.mjs lookup $exe
 
-# Browser runs: point to the Quality copy of the compiled surface.
+# Build the surface at the same revision as the service.
+$env:PATH = "D:\akash-build\tools;$env:PATH"
 $env:AKASH_SURFACE = 'D:\akash-build\quality\surface'
+Push-Location crates\akash-surface
+trunk build --release --locked --dist $env:AKASH_SURFACE
+Pop-Location
 node e2e\run.mjs proof
 node e2e\run.mjs measure $exe
 node e2e\run.mjs persistence $exe
@@ -40,6 +44,14 @@ starts the compiled binary directly and verifies the listening PID with
 test item route must return 404/405. Only `hostile` uses `test-hooks`. Runs
 fail on protocol/infrastructure errors and return nonzero on missed gates.
 Do not publish stores, provider exchanges or raw request logs.
+
+`measure`, `persistence` and `demo` also write `load.json`. One `nvidia-smi`
+process samples GPU 0 (the RTX 3070) every 500 ms; CPU usage is the busy share
+of elapsed OS CPU ticks across all logical cores. Both are system-wide, not
+attributions to Chrome. The report includes samples before Chrome launches,
+during its lifetime and after exit. Match Unix millisecond timestamps to trial
+or recording intervals. Repeat contested runs in full rather than removing
+individual bad frames or substituting the best trial.
 
 ## Pre-rewrite baseline, 2026-12-22
 
@@ -167,10 +179,11 @@ drop. Don't interpret a fast average as smoothness.
 
 ## Persistence
 
-`persistence` uses the real launcher, pins the result of a Tokyo deck request,
-then generates a different, temporary mail view. It checks the saved placement,
+`persistence` asks "What needs a reply?", opens and pins Theo's letter, then
+opens Kenji's headcount email as a temporary view. It checks the saved placement,
 closes that browser context, stops the child and starts a new PID on the same
-data and keys. Boot, `GET /api/canvas` and a fresh browser must agree: same
+data and keys. Both verified listener PIDs are in the report. Boot,
+`GET /api/canvas` and a fresh browser context must agree: same
 placement geometry, same cards and hydrated ids, no temporary view. This checks
 restart durability, not recovery from a power failure or simultaneous writes.
 
@@ -201,10 +214,13 @@ browser animation times across a fixed four-second interval after warmup.
 The product gets no test pattern. This proves the recording path can sustain
 60 fps on that scene, not that any other scene or machine will.
 
-`demo` uses the [surface hooks](../e2e/HOOKS.md) from first contentful paint
-through real onboarding, **continue locally**, launcher, current mail glance,
-reply list, drill and pin. It requires both swarm phases on submit and drill,
-real local provenance and a saved placement. Dwell time is real elapsed time.
+`demo` is the email-only dry run. It uses the [surface hooks](../e2e/HOOKS.md)
+from first contentful paint through the combined onboarding/provider screen,
+**continue locally**, launcher, "What needs a reply?", current glance, reply
+list, Theo's letter and pin. It verifies the item drill target, both swarm
+phases on submit and drill, local provenance and a saved placement. The longer
+related-items and `note-hinge-ideas` sequence needs a drawn note card.
+Dwell time is real elapsed time.
 `demo\akash.mp4` and timestamp-selected stills are from one uninterrupted take.
 Review the stills and the actual movie before publication: hook timing alone
 cannot guarantee legibility or the exact pixels displayed at each transition.

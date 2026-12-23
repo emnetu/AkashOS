@@ -4,6 +4,7 @@ import { withChrome } from "./browser.mjs";
 import { proof } from "./capture.mjs";
 import { demo, persistence } from "./flows.mjs";
 import { hostile } from "./hostile.mjs";
+import { withLoad } from "./load.mjs";
 import { lookups, measure } from "./performance.mjs";
 import { score } from "./score.mjs";
 import { withService } from "./service.mjs";
@@ -27,7 +28,8 @@ async function run() {
   if (Object.hasOwn(apiFlows, command)) {
     return withService(executable, dir, apiFlows[command], { apiOnly: true });
   }
-  return withService(executable, dir, state => withChrome(browser => flows[command](browser, state, dir)));
+  return withService(executable, dir, state =>
+    withLoad(dir, () => withChrome(browser => flows[command](browser, state, dir))));
 }
 const result = await run();
 await writeFile(join(dir, "report.json"), JSON.stringify(result, null, 2));

@@ -7,10 +7,10 @@ import {
   emailId, emailText, interrupted, invalidViews, plans, supportedSentence, unsupportedNumberPlan,
 } from "./faults.mjs";
 import { standIn } from "./provider.mjs";
+import { headcountQuery as query } from "./requests.mjs";
 import { skipOnboarding, withService } from "./service.mjs";
 import { askResponse, launch, workspace } from "./surface.mjs";
 
-const query = "Pull up Kenji's email about the final headcount.";
 const rejected = ["provider_rejected"];
 const unreachable = ["provider_unreachable"];
 const wireFailure = [...rejected, ...unreachable];

@@ -13,12 +13,14 @@ export const studies = album("study", 5);
 export const weekend = album("kamakura", 3);
 
 export const mailQuery = "Which emails need a reply?";
+export const demoQuery = "What needs a reply?";
+export const headcountQuery = "Pull up Kenji's email about the final headcount.";
 export const deckQuery = "Find the deck we made for the Tokyo launch.";
 
 export const scripted = [
   ["Show me the important emails.", { email: important }],
   [mailQuery, { email: replies }],
-  ["Pull up Kenji's email about the final headcount.", { email: ["email-venue-headcount"] }],
+  [headcountQuery, { email: ["email-venue-headcount"] }],
   ["What did Theo email me about the late brass hinges?", { email: ["email-brass-delay"] }],
   ["Find Priya's email offering an introduction in Kyoto.", { email: ["email-investor-note"] }],
 

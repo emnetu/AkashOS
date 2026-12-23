@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { address, api, bootPath, origin, send } from "./contract.mjs";
 
 async function ready(child) {
@@ -37,6 +38,7 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
   const keys = join(dir, "keys");
   await mkdir(data);
   await mkdir(keys);
+  const servicePids = [];
   let child;
   async function stop() {
     if (!child || child.exitCode !== null || child.signalCode !== null) return;
@@ -63,10 +65,12 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
     });
     await once(child, "spawn");
     const boot = await ready(child);
-    const owner = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       `(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ${port} -State Listen).OwningProcess`],
     { windowsHide: true, encoding: "utf8", timeout: 15_000 });
-    assert.equal(Number(owner.trim()), child.pid, "Unexpected process listening on the Quality port");
+    assert.equal(Number(stdout.trim()), child.pid, "Unexpected process listening on the Quality port");
+    assert(!servicePids.includes(child.pid), "Expected a new PID after restart");
+    servicePids.push(child.pid);
     console.log(`Verified akashd PID ${child.pid} on ${address}`);
     return boot;
   }
@@ -84,7 +88,7 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
       await stop();
       return start();
     };
-    const result = await run({ boot, restart });
+    const result = await run({ boot, restart, servicePids });
     assert(child.exitCode === null && child.signalCode === null, "Service crashed");
     return result;
   } finally {
