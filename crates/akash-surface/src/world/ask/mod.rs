@@ -307,11 +307,13 @@ pub fn Field() -> impl IntoView {
         let last = untrack(count).saturating_sub(1);
         asking.choose(chosen.get_untracked().saturating_add_signed(by).min(last));
     };
-    // `Enter` was quicker than the answer.
+    // Until it's known whether anything was found, `Enter` waits and no line is marked.
+    let waits = Memo::new(move |_| {
+        let looks = found.with(|found| found.as_ref().is_some_and(|found| found.looking));
+        looks && fits() == 0
+    });
     Effect::new(move |_| {
-        let looking = found.with(|found| found.as_ref().is_some_and(|found| found.looking));
-        let any = fits() > 0;
-        if (any || !looking) && asking.soon.get_value() {
+        if !waits.get() && asking.soon.get_value() {
             asking.soon.set_value(false);
             if untrack(count) > 0 {
                 untrack(|| take(0));
@@ -327,12 +329,7 @@ pub fn Field() -> impl IntoView {
         let long = found.with_untracked(Option::is_some);
         let asks = last.with_untracked(Option::is_some);
         match event.key().as_str() {
-            "Enter"
-                if untrack(fits) == 0
-                    && found.with_untracked(|f| f.as_ref().is_some_and(|f| f.looking)) =>
-            {
-                asking.soon.set_value(true);
-            }
+            "Enter" if waits.get_untracked() => asking.soon.set_value(true),
             // A key held down doesn't mean it twice.
             "Enter" if event.repeat() => {}
             _ if count == 0 => return,
@@ -400,7 +397,7 @@ pub fn Field() -> impl IntoView {
                     }}
                     {move || {
                         let at = fits();
-                        let chosen = Signal::derive(move || chosen.get() == at);
+                        let chosen = Signal::derive(move || chosen.get() == at && !waits.get());
                         last.get().map(|offer| view! { <Entry at offer chosen /> })
                     }}
                 </div>
@@ -415,7 +412,9 @@ pub fn Field() -> impl IntoView {
                     aria-autocomplete="list"
                     aria-controls="w-entries"
                     aria-expanded=move || (count() > 0).to_string()
-                    aria-activedescendant=move || (count() > 0).then(|| format!("w-entry-{}", chosen.get()))
+                    aria-activedescendant=move || {
+                        (count() > 0 && !waits.get()).then(|| format!("w-entry-{}", chosen.get()))
+                    }
                     placeholder=move || {
                         if asking.open.get() { "A project, or what to do" } else { "Type to ask" }
                     }
