@@ -1,11 +1,10 @@
-//! Opt-in moments for `#next/fixture`: `?fixture=agent`, `?fixture=agents`
-//! and `?fixture=withdrawn`. Never a fallback for a service error.
+//! Opt-in moments for `#next/fixture`. Never a fallback for a service error.
 
 use std::{collections::HashMap, time::Duration};
 
 use akash_proto::{
     QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunChoice, RunDetail, RunFinding, RunId,
-    RunLines, RunPlace, RunQuestion, RunReply, RunState, RunStep, RunStepKind, Said,
+    RunLines, RunPlace, RunQuestion, RunReply, RunStart, RunState, RunStep, RunStepKind, Said,
 };
 use leptos::prelude::*;
 use web_sys::UrlSearchParams;
@@ -22,6 +21,7 @@ pub(super) const SWAP: &str = "sample-swap";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Moment {
+    Start,
     Following,
     Question,
     Withdrawn,
@@ -41,6 +41,7 @@ impl Sample {
         let search = window().location().search().ok()?;
         let options = UrlSearchParams::new_with_str(&search).ok()?;
         let moment = match options.get("fixture")?.as_str() {
+            "start-agent" => Moment::Start,
             "agent" => Moment::Following,
             "agents" => Moment::Question,
             "withdrawn" => Moment::Withdrawn,
@@ -79,12 +80,95 @@ impl Sample {
             ));
             run.read = 1;
             crew.runs.set(vec![run]);
-        } else {
+        } else if self.moment != Moment::Start {
             set_timeout(
-                move || crew.runs.set(vec![kite()]),
+                move || crew.runs.update(|runs| runs.push(kite())),
                 Duration::from_millis(2600),
             );
         }
+    }
+
+    pub(super) fn start(self, crew: Crew, name: String, request: RunStart) -> Run {
+        let mut run = Run {
+            run_id: RunId(format!("practice-{}", crew.world.key())),
+            project: name,
+            project_id: Some(request.project_id),
+            task: request.task,
+            question: None,
+            started_ms: LATER,
+            steps: 0,
+            ..kite()
+        };
+        self.step(
+            &mut run,
+            RunState::Working,
+            RunStepKind::Started,
+            "Started a practice run on a copy of the project. No model takes part.",
+        );
+        self.ask_later(crew, run.run_id.clone());
+        run
+    }
+
+    fn ask_later(self, crew: Crew, id: RunId) {
+        set_timeout(
+            move || {
+                crew.runs.update(|runs| {
+                    let Some(run) = runs.iter_mut().find(|r| {
+                        r.run_id == id && r.state == RunState::Working && r.question.is_none()
+                    }) else {
+                        return;
+                    };
+                    self.step(
+                        run,
+                        RunState::NeedsYou,
+                        RunStepKind::Asked,
+                        "Waiting for your answer.",
+                    );
+                    let first = QuestionId(format!("{}-question", id.0));
+                    run.question = Some(RunQuestion {
+                        question_id: first.clone(),
+                        first,
+                        asked_ms: LATER,
+                        doing: Said(
+                            "Showing what a run looks like. This is practice, not real work."
+                                .into(),
+                        ),
+                        before: Said("This practice run ".into()),
+                        after: Said(".".into()),
+                        place: None,
+                        found: vec![],
+                        choices: vec![
+                            choice(
+                                "adds a small file to its copy",
+                                "Then there is something to review, apply and undo.",
+                                vec![RunLines {
+                                    path: "practice-run.md".into(),
+                                    line: 1,
+                                    was: vec![],
+                                    becomes: vec![
+                                        "# Practice run".into(),
+                                        "No model took part.".into(),
+                                    ],
+                                }],
+                            ),
+                            choice(
+                                "changes nothing",
+                                "It ends right after your answer.",
+                                vec![],
+                            ),
+                        ],
+                        suggestion: Some(Said("you see more that way".into())),
+                        waiting: Said(
+                            "Only the end of this practice run. Nothing happens if you leave it."
+                                .into(),
+                        ),
+                        outdated: vec![],
+                        state: QuestionState::Open,
+                    });
+                });
+            },
+            Duration::from_millis(2600),
+        );
     }
 
     pub(super) fn opened(self, crew: Crew, run: &Run) {
@@ -151,8 +235,12 @@ impl Sample {
     }
 }
 
-pub(super) fn name(_run: &Run) -> &'static str {
-    "Kite"
+pub(super) fn name(run: &Run) -> &'static str {
+    if run.run_id.0.starts_with("practice-") {
+        "Practice agent"
+    } else {
+        "Kite"
+    }
 }
 
 fn finding(path: &str, line: u32, says: &str) -> RunFinding {
@@ -339,6 +427,9 @@ impl Sample {
                     RunStepKind::Resumed,
                     "It goes on from where it was.",
                 );
+                if id.0.starts_with("practice-") && run.question.is_none() {
+                    self.ask_later(crew, id.clone());
+                }
             }
         });
     }
@@ -380,8 +471,10 @@ impl Sample {
                             && let QuestionState::Answered { read_ms, used, .. } = &mut q.state
                         {
                             *read_ms = Some(LATER);
-                            if write && let Some(i) = picked {
-                                let lines = &q.choices[i].writes[0];
+                            if write
+                                && let Some(i) = picked
+                                && let Some(lines) = q.choices[i].writes.first()
+                            {
                                 *used = Some(RunPlace {
                                     path: lines.path.clone(),
                                     line: lines.line,
@@ -394,6 +487,14 @@ impl Sample {
                                     RunState::Working,
                                     RunStepKind::Changed,
                                     "Used your answer in its copy.",
+                                );
+                            }
+                            if write && id.0.starts_with("practice-") {
+                                self.step(
+                                    run,
+                                    RunState::Ready,
+                                    RunStepKind::Finished,
+                                    "The practice run is finished.",
                                 );
                             }
                         }

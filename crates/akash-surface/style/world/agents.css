@@ -23,6 +23,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+.w-agents-field {
+  display: grid;
+  gap: var(--w-1);
+  font-weight: 540;
+}
+
+.w-agents-field :is(input, select) {
+  min-width: 0;
+  min-height: 2.5rem;
+  padding-inline: var(--w-3);
+  border: 1px solid var(--w-edge);
+  border-radius: var(--w-corner-button);
+  color: var(--w-ink);
+  background: var(--w-sheet);
+  font: 420 var(--w-read) / var(--w-tight) var(--w-face);
+}
+
 .w-agents-roll {
   min-width: 0;
   min-height: 0;

@@ -5,6 +5,7 @@ mod follow;
 mod lines;
 mod question;
 mod sample;
+mod start;
 
 use std::collections::{HashMap, HashSet};
 
@@ -103,7 +104,9 @@ impl Crew {
 
     fn label(self, run: &Run) -> String {
         let name = self.name(run);
-        if self.sample.is_some() {
+        if self.sample.is_some() && name == "Practice agent" {
+            format!("{name} · Sample data")
+        } else if self.sample.is_some() {
             format!("{name} · Practice · Sample data")
         } else {
             name
@@ -261,6 +264,7 @@ impl Crew {
 pub enum Body {
     Question,
     Following(RunId),
+    Prepare { project: Option<Key>, task: String },
 }
 
 impl Body {
@@ -268,6 +272,7 @@ impl Body {
         match *self {
             Self::Question => Size { w: 906.0, h: 590.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
+            Self::Prepare { .. } => Size { w: 534.0, h: 438.0 },
         }
     }
 
@@ -276,6 +281,9 @@ impl Body {
         match self {
             Self::Question => view! { <Question crew thing /> }.into_any(),
             Self::Following(id) => view! { <Following crew thing id /> }.into_any(),
+            Self::Prepare { project, task } => {
+                view! { <start::Prepare crew thing project task /> }.into_any()
+            }
         }
     }
 }
@@ -294,6 +302,7 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
     let crew = Crew::of(world);
     match deed {
+        Deed::PrepareRun { project, task } => start::prepare(crew, project, task),
         Deed::AnswerRun {
             run,
             question,
@@ -344,6 +353,18 @@ pub fn needs(world: World) -> Vec<(Need, Key)> {
             })
             .collect()
     })
+}
+
+pub fn open_need(world: World, need: &Need) -> bool {
+    let NeedFrom::Run { run } = &need.from else {
+        return false;
+    };
+    let crew = Crew::of(world);
+    if let Some(asked) = crew.find(run).as_ref().and_then(Asked::of) {
+        crew.show(asked);
+        return true;
+    }
+    false
 }
 
 pub fn next(world: World, backwards: bool) -> bool {
@@ -407,8 +428,8 @@ pub fn press(world: World, key: &Pressed) -> bool {
 }
 
 /// What can be done here and fits the words, for the asking field.
-pub fn offers(_world: World, _words: &Words) -> Vec<Offer> {
-    Vec::new()
+pub fn offers(world: World, words: &Words) -> Vec<Offer> {
+    start::offer(Crew::of(world), words).into_iter().collect()
 }
 
 #[component]
