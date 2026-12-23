@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 
+use akash_proto::EMBED_ORIGINS;
 use axum::{
     Router,
     body::Bytes,
@@ -114,6 +115,10 @@ fn policy(name: &str, body: &[u8]) -> HeaderValue {
             policy.to_mut().push('\'');
         }
     }
+    if name == ENTRY {
+        policy.to_mut().push_str("; frame-src ");
+        policy.to_mut().push_str(&EMBED_ORIGINS.join(" "));
+    }
     HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static(POLICY))
 }
 
@@ -161,7 +166,12 @@ mod tests {
         let page = "<script src=\"/a.js\"></script>\r\n<script type=\"module\">\r\n\
             import init from '/akash-surface-1f2e3d4c5b6a7988.js';\r\ninit();\r\n</script>";
         let policy = policy("index.html", page.as_bytes());
-        let scripts = policy.to_str().unwrap().split("script-src").nth(1).unwrap();
+        let scripts = policy
+            .to_str()
+            .unwrap()
+            .split("; ")
+            .find_map(|part| part.strip_prefix("script-src"))
+            .unwrap();
         assert_eq!(
             scripts,
             " 'self' 'wasm-unsafe-eval' 'sha256-wN9nxLyi8VoA6DVSQRqD2x0hSXhWXBQh6BXDnC8XneI='"

@@ -223,6 +223,18 @@ async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
     assert_eq!(page.status, StatusCode::OK);
     let policy = page.header(header::CONTENT_SECURITY_POLICY);
     assert!(policy.contains("'wasm-unsafe-eval' 'sha256-"), "{policy}");
+    let frames: Vec<_> = policy
+        .split("; ")
+        .filter(|directive| directive.starts_with("frame-src "))
+        .collect();
+    assert_eq!(
+        frames,
+        [
+            "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://open.spotify.com"
+        ]
+    );
+    assert!(policy.contains("frame-ancestors 'none'"));
+    assert_eq!(page.header(header::REFERRER_POLICY), "no-referrer");
     assert_eq!(page.header(header::CACHE_CONTROL), "no-cache");
     let inside = call(&app, Method::GET, "/lab", "").await;
     assert_eq!(inside.body, page.body);
@@ -246,6 +258,11 @@ async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
 
     let boot = call(&app, Method::GET, "/api/boot?utc_offset_min=-480", "").await;
     assert_eq!(boot.header(header::CACHE_CONTROL), "no-store");
+    assert!(
+        !boot
+            .header(header::CONTENT_SECURITY_POLICY)
+            .contains("frame-src")
+    );
     let boot = boot.json::<Boot>();
     assert_eq!((boot.now_ms, boot.vessel.as_str()), (NOW, "memory"));
 }

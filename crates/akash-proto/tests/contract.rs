@@ -83,6 +83,92 @@ fn a_live_pin_is_only_a_rectangle_and_a_reference() {
 }
 
 #[test]
+fn web_pins_keep_only_the_provider_and_resource_id() {
+    for (address, reference, src, sandbox, referrer) in [
+        (
+            "https://www.youtube.com/watch?list=ignored&v=aB3-d_5FgH9&t=60",
+            json!({"kind":"video","provider":"youtube","id":"aB3-d_5FgH9"}),
+            "https://www.youtube-nocookie.com/embed/aB3-d_5FgH9",
+            "allow-scripts allow-same-origin",
+            "strict-origin",
+        ),
+        (
+            "https://vimeo.com/123456789?autoplay=1",
+            json!({"kind":"video","provider":"vimeo","id":"123456789"}),
+            "https://player.vimeo.com/video/123456789?dnt=1",
+            "allow-scripts allow-same-origin",
+            "no-referrer",
+        ),
+        (
+            "https://open.spotify.com/track/0123456789abcdefghijkl?si=ignored",
+            json!({"kind":"web_page","provider":"spotify","id":"track:0123456789abcdefghijkl"}),
+            "https://open.spotify.com/embed/track/0123456789abcdefghijkl",
+            "allow-scripts",
+            "no-referrer",
+        ),
+    ] {
+        let live = WebAddress::parse(address).unwrap().live().unwrap();
+        assert_eq!(to_value(&live).unwrap(), reference);
+        let saved: Live = from_value(reference).unwrap();
+        let frame = saved.web_frame().unwrap();
+        assert_eq!(frame.src, src);
+        assert_eq!((frame.sandbox, frame.referrer_policy), (sandbox, referrer));
+        assert_eq!(WebAddress::parse(src).unwrap().live(), Some(live));
+    }
+    let video = WebAddress::parse("https://youtu.be/aB3-d_5FgH9?si=ignored").unwrap();
+    let short = WebAddress::parse("https://m.youtube.com/shorts/aB3-d_5FgH9").unwrap();
+    assert_eq!(video.live().unwrap(), short.live().unwrap());
+}
+
+#[test]
+fn an_address_is_not_permission_to_embed_it() {
+    for text in [
+        "javascript:void(0)",
+        "data:text/html,hello",
+        "file:///home",
+        "//www.youtube.com/watch?v=aB3-d_5FgH9",
+        "https:youtu.be/aB3-d_5FgH9?next=https://example.org",
+        "https://example.org@www.youtube.com/watch?v=aB3-d_5FgH9",
+        "https://www.you\ttube.com/watch?v=aB3-d_5FgH9",
+        "https://example.org\\@www.youtube.com",
+    ] {
+        assert!(WebAddress::parse(text).is_err(), "{text}");
+    }
+    for text in [
+        "https://www.youtube.com.example.org/watch?v=aB3-d_5FgH9",
+        "http://youtu.be/aB3-d_5FgH9",
+        "https://youtu.be:444/aB3-d_5FgH9",
+        "https://youtu.be/aB3-d_5FgH9/extra",
+        "https://www.youtube.com/watch?v=aB3-d_5FgH9&v=xxxxxxxxxxx",
+        "https://www.youtube.com/watch?v=aB3-d_5FgH9%2F",
+        "https://open.spotify.com/other/0123456789abcdefghijkl",
+        "https://vimeo.com/1234/extra",
+    ] {
+        assert!(WebAddress::parse(text).unwrap().live().is_none(), "{text}");
+    }
+    let page = WebAddress::parse(" https://Site.Example:8080/notes?one=2#three ").unwrap();
+    assert!(page.live().is_none());
+    assert_eq!(page.site(), "site.example:8080");
+    assert_eq!(page.href(), "https://site.example:8080/notes?one=2#three");
+}
+
+#[test]
+fn a_saved_reference_cannot_choose_a_frame_url_or_policy() {
+    for live in [
+        json!({"kind":"video","provider":"other","id":"aB3-d_5FgH9"}),
+        json!({"kind":"web_page","provider":"youtube","id":"aB3-d_5FgH9"}),
+        json!({"kind":"video","provider":"youtube","id":"aB3-d_5FgH9","src":"https://example.org"}),
+        json!({"kind":"video","provider":"youtube","id":"aB3-d_5FgH9","sandbox":""}),
+        json!({"kind":"video","provider":"youtube","id":"aB3-d_5FgH/"}),
+        json!({"kind":"video","provider":"vimeo","id":"123?autoplay=1"}),
+        json!({"kind":"web_page","provider":"spotify","id":"track:0123456789abcdefghijk/"}),
+        json!({"kind":"web_page","url":"https://example.org/"}),
+    ] {
+        assert!(from_value::<Live>(live.clone()).is_err(), "{live}");
+    }
+}
+
+#[test]
 fn items_and_events_survive_the_wire() {
     let item = json!({
         "id": "metric-revenue",
