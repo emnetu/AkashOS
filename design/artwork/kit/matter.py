@@ -15,7 +15,7 @@ def washi(
     name="Washi",
     fibres="wide",
     through=(0.52, 0.475, 0.39),
-    back=(0.555, 0.55, 0.51),
+    back=(0.565, 0.545, 0.505),
     body=1.0,
     cloudiness=1.0,
     crease=0.0,
@@ -131,7 +131,7 @@ def timber(
     light=(0.30, 0.185, 0.105),
     dark=(0.115, 0.062, 0.033),
     along="X",
-    rings=95.0,
+    rings=170.0,
     rough=0.42,
     gloss=0.35,
     contrast=1.0,
@@ -142,16 +142,16 @@ def timber(
     """Solid wood. Growth rings are cut by the board, so each face shows the grain it should."""
     made, g = material(name)
     spot = g.coords().outputs["Object"]
-    if per_board:
-        shift = g.vector("SCALE", g.white(noise_dimensions="1D", W=g.object().outputs["Random"]).outputs["Color"])
-        g.feed(shift.node.inputs["Scale"], 3.7)
-        spot = g.vector("ADD", spot, shift)
     turn = {"X": (0, 0, 0), "Y": (0, 0, math.pi / 2), "Z": (0, math.pi / 2, 0)}[along]
-    spot = g.mapping(Vector=spot, Rotation=turn, Scale=(scale,) * 3)
+    spot = g.mapping(Vector=spot, Rotation=turn, Scale=(scale,) * 3).outputs["Vector"]
+    if per_board:
+        # Every board comes from its own place in a trunk, never far from the heart.
+        luck = g.split(Vector=g.white(noise_dimensions="1D", W=g.object().outputs["Random"]).outputs["Color"])
+        spot = g.vector("ADD", spot, g.join(X=g.times(luck.outputs["X"], 40.0), Y=g.fit(luck.outputs["Y"], 0, 1, -0.10, 0.10), Z=g.fit(luck.outputs["Z"], 0, 1, -0.06, 0.08)))
     # A trunk is long and nearly straight, so noise is stretched far along it.
     bend = g.noise(Vector=g.mapping(Vector=spot, Scale=(0.55, 2.4, 2.4)), Scale=1.0, Detail=2, Roughness=0.42).outputs["Color"]
     waver = g.vector("SCALE", g.vector("SUBTRACT", bend, (0.5, 0.5, 0.5)))
-    g.feed(waver.node.inputs["Scale"], 0.075)
+    g.feed(waver.node.inputs["Scale"], 0.050)
     parts = g.split(Vector=g.vector("ADD", spot, waver))
     y, z = g.plus(parts.outputs["Y"], 0.03), g.plus(parts.outputs["Z"], 0.11)
     radius = g.math("SQRT", g.plus(g.times(y, y), g.times(z, z)))
@@ -165,7 +165,7 @@ def timber(
     if per_board:
         varied = g.hsv(Color=tone, Saturation=g.fit(g.object().outputs["Random"], 0, 1, 0.86, 1.06), Value=g.fit(g.white(noise_dimensions="1D", W=g.plus(g.object().outputs["Random"], 7.3)).outputs["Value"], 0, 1, 0.78, 1.18))
         tone = varied.outputs["Color"]
-    height = g.plus(g.times(pores, -0.00022), g.times(ring, 0.00012))
+    height = g.plus(g.times(pores, -0.00020), g.times(ring, 0.00005))
     bump = g.bump(Strength=min(1, 0.6 * relief), Distance=1.0, Height=height)
     roughness = g.plus(rough, g.plus(g.fit(streak, 0.3, 0.7, -0.05, 0.07), g.fit(pores, 0.4, 0.7, 0, 0.10)))
     g.surface(g.principled(**{"Base Color": tone, "Roughness": roughness, "Specular IOR Level": gloss, "Normal": bump}))
