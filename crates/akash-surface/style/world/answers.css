@@ -20,6 +20,9 @@
   & > .w-full > .w-bar > :is(.w-title, .w-line) {
     display: none;
   }
+  &:focus-visible > .w-full {
+    outline-offset: var(--space-4);
+  }
 }
 
 .w-answer {
@@ -124,6 +127,10 @@
 
   &.plane {
     padding: var(--inset);
+  }
+
+  & table:first-child {
+    margin-top: 0;
   }
 }
 

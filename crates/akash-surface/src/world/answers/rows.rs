@@ -9,11 +9,26 @@ use super::{
     Here, Way,
     parts::{Cell, Column, Head, Row, Table},
 };
-use crate::canvas::cards::format::{Clock, first, typeset};
+use crate::canvas::cards::{
+    email::is_heard,
+    format::{Clock, first, typeset},
+};
+
+/// What stands above the rows already, so that no row says it again.
+struct Told {
+    heard: String,
+    /// All of them need a reply.
+    waiting: bool,
+}
 
 #[component]
-pub fn Rows(head: Head, items: Vec<Item>) -> impl IntoView {
+pub fn Rows(head: Head, items: Vec<Item>, heard: String) -> impl IntoView {
     let here = Here::expect();
+    let waits = |item: &Item| matches!(&item.body, ItemBody::Email(mail) if mail.needs_reply);
+    let told = Told {
+        heard,
+        waiting: items.iter().all(waits),
+    };
     let kind = items.first().map(Item::kind);
     let kind = kind.filter(|kind| items.iter().all(|item| item.kind() == *kind));
     let rows = Signal::derive(move || {
@@ -23,7 +38,7 @@ pub fn Rows(head: Head, items: Vec<Item>) -> impl IntoView {
             Row {
                 id: item.id.to_string(),
                 way: Some(Way::item(&item)),
-                cells: cells(&item, kind.is_some(), clock),
+                cells: cells(&item, kind.is_some(), clock, &told),
             }
         };
         items.iter().map(row).collect::<Vec<_>>()
@@ -77,7 +92,7 @@ fn columns(kind: Option<ItemKind>) -> Vec<Column> {
 }
 
 /// A row has a cell for every column. What isn't known says so.
-fn cells(item: &Item, same: bool, clock: Clock) -> Vec<Cell> {
+fn cells(item: &Item, same: bool, clock: Clock, told: &Told) -> Vec<Cell> {
     let title = typeset(&item.title);
     let stamp = |ms: i64| Cell::sorted(clock.stamp(ms), ms as f64);
     if !same {
@@ -87,9 +102,13 @@ fn cells(item: &Item, same: bool, clock: Clock) -> Vec<Cell> {
     match &item.body {
         ItemBody::Email(mail) => vec![
             Cell::text(mail.from.name.clone()).small(mail.from.address.clone()),
-            Cell::text(typeset(&mail.gist))
-                .strong(mail.unread)
-                .small(mail.needs_reply.then(|| "Needs a reply".into())),
+            Cell::text(if is_heard(&mail.gist, &told.heard) {
+                title
+            } else {
+                typeset(&mail.gist)
+            })
+            .strong(mail.unread)
+            .small((mail.needs_reply && !told.waiting).then(|| "Needs a reply".into())),
             stamp(mail.sent_ms),
         ],
         ItemBody::Note(note) => {

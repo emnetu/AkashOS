@@ -49,7 +49,9 @@ use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
-    agents, answers, help, sample,
+    agents, answers, help,
+    layout::READABLE,
+    sample,
     state::{New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
     system, work,
@@ -81,6 +83,15 @@ impl Body {
             Body::Answer(body) => body.size(),
             Body::Help(body) => body.size(),
             Body::Sample(body) => body.size(),
+        }
+    }
+
+    /// How far the view may step back to have all of it in sight. An answer is read from
+    /// its top, so it keeps the size it is meant to be read at.
+    pub fn least(&self) -> f64 {
+        match self {
+            Body::Answer(_) => 1.0,
+            _ => READABLE,
         }
     }
 

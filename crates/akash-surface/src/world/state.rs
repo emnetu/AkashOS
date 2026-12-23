@@ -756,7 +756,7 @@ impl World {
                 thing: Some(thing.key),
             });
             let from = self.vantage(thing.place);
-            let least = layout::READABLE.min(from.zoom);
+            let least = thing.body.with_value(Body::least).min(from.zoom);
             let view = self.view;
             view.fly(from.showing(self.rect(thing), view.screen(), GAP, least));
             focus::into(*self, thing);
@@ -855,13 +855,18 @@ impl World {
                 .map(|about| self.rect(about))
                 .or_else(|| Some(heading(self.place(thing.place?)?)));
             let view = self.view;
-            view.fly(self.vantage(thing.place).making_room(
-                rect,
-                about,
-                view.screen(),
-                GAP,
-                layout::READABLE + 0.08,
-            ));
+            view.fly(
+                self.vantage(thing.place).making_room(
+                    rect,
+                    about,
+                    view.screen(),
+                    GAP,
+                    thing
+                        .body
+                        .with_value(Body::least)
+                        .max(layout::READABLE + 0.08),
+                ),
+            );
         }
     }
 

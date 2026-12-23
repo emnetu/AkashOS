@@ -291,6 +291,7 @@
     flex: none; height: var(--icon-small); fill: none; stroke: currentColor;
     stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round;
   }
+  .find input:focus-visible { outline: none; }
   .table td.strong { color: var(--ink); font-weight: var(--weight-action); }
   .table td.missing { color: var(--quiet); font-weight: var(--weight-body); }
 

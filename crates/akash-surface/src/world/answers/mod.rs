@@ -33,7 +33,10 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
-use super::state::{Thing, World};
+use super::{
+    layout::GAP,
+    state::{Thing, World},
+};
 use crate::{
     canvas::cards::format::Clock,
     live::{self, Answer},
@@ -99,14 +102,17 @@ impl State {
 /// A question, and what came of it.
 #[derive(Clone, Copy)]
 pub struct Body {
+    /// No wider than the window it was asked in, so that its text keeps its size.
+    most: f64,
     ask: StoredValue<Ask>,
     state: RwSignal<State>,
     asking: StoredValue<Option<AbortController>, LocalStorage>,
 }
 
 impl Body {
-    fn new(ask: Ask) -> Self {
+    fn new(world: World, ask: Ask) -> Self {
         Self {
+            most: (world.view.screen().w - 2.0 * GAP).max(NARROW),
             ask: StoredValue::new(ask),
             state: RwSignal::new(State::Asking {
                 stage: Stage::Listening,
@@ -116,10 +122,11 @@ impl Body {
         }
     }
 
-    fn there(view: ViewSpec) -> Self {
-        let body = Self::new(Ask::Request {
+    fn there(world: World, view: ViewSpec) -> Self {
+        let ask = Ask::Request {
             request: view.request.clone(),
-        });
+        };
+        let body = Self::new(world, ask);
         body.state.set(State::There(Arc::new(view)));
         body
     }
@@ -129,7 +136,8 @@ impl Body {
             w: self
                 .state
                 .try_with_untracked(State::width)
-                .unwrap_or(NARROW),
+                .unwrap_or(NARROW)
+                .min(self.most),
             h: 0.0,
         }
     }
@@ -219,7 +227,7 @@ impl Body {
         };
         let told = move || self.state.with(State::line);
         view! {
-            <div class="w-answer">
+            <div class="w-answer" data-first tabindex="-1">
                 <p class="unseen" role="status">
                     {told}
                 </p>
@@ -237,7 +245,7 @@ impl Body {
                 State::There(view) if opened => Some(said::title(view)),
                 _ => None,
             };
-            (state.width(), state.line(), title)
+            (state.width().min(self.most), state.line(), title)
         });
         if thing.line.with_untracked(|was| *was != line) {
             thing.line.set(line);

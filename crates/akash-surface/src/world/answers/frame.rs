@@ -198,7 +198,7 @@ fn piece(card: Card, around: &Around, main: bool) -> AnyView {
             }
             .into_any()
         }
-        _ => view! { <Rows head items /> }.into_any(),
+        _ => view! { <Rows head items heard=around.heard.clone() /> }.into_any(),
     };
     view! {
         <div

@@ -58,7 +58,7 @@ impl Question {
             return;
         }
         coming.update_value(|coming| coming.push(id.clone()));
-        let body = world.lasting(|| Body::new(ask));
+        let body = world.lasting(|| Body::new(world, ask));
         // Whichever is first: the answer, or the time one waits without a word.
         let stand = move || {
             let first = coming.try_update_value(|coming| {

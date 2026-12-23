@@ -44,7 +44,7 @@ pub fn restore(world: World) {
             id: format!("kept-{}", view.id),
             title: said::title(&view),
             line: said::line(&view),
-            body: areas::Body::Answer(world.lasting(|| Body::there(view))),
+            body: areas::Body::Answer(world.lasting(|| Body::there(world, view))),
         };
         world.stand_again(new, corner, height);
     }
