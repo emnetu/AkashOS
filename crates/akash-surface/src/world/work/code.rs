@@ -87,7 +87,7 @@ fn Opened(work: Work, file: File) -> impl IntoView {
         move || match is_current.get() {
             true => Either::Left(view! { <h3><code>{path.clone()}</code></h3> }),
             false => Either::Right(view! {
-                <button data-field=file.field() on:click=move |_| work.turn_to(file)>
+                <button data-field=format!("turn-{}", file.key) on:click=move |_| work.turn_to(file)>
                     <code class="link">{path.clone()}</code>
                 </button>
             }),
