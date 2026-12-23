@@ -1,6 +1,7 @@
 //! What is using the computer, as a page beside the work: who takes how much of it, and what
 //! someone can do about the one they are at.
 
+mod asked;
 mod draw;
 mod lines;
 
@@ -25,6 +26,7 @@ use crate::world::{
     areas,
     state::{Thing, World},
 };
+pub use asked::offers;
 use lines::{Line, Lines};
 
 /// How many lines a page key goes.

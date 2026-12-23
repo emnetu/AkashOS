@@ -13,9 +13,7 @@ mod deletion;
 mod earlier;
 mod effect;
 mod list;
-#[allow(dead_code)]
 mod load;
-#[allow(dead_code)]
 mod machine;
 mod missing;
 mod page;
@@ -195,6 +193,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
         .map(|meant| asked::offer(meant, &now, &providers))
         .chain(recall::offers(world, words))
         .chain(missing::offers(world, words))
+        .chain(running::offers(world, words))
         .chain(connect::offers(words, &providers))
         .collect()
 }
