@@ -23,6 +23,7 @@ fn main() -> std::io::Result<()> {
 #[cfg(target_os = "linux")]
 mod worker {
     use std::{
+        cell::Cell,
         collections::HashSet,
         fs::{self, File},
         io::{self, ErrorKind},
@@ -47,6 +48,7 @@ mod worker {
         process::{
             Pid, Signal, WaitId, WaitIdOptions, WaitOptions, WaitStatus, kill_process, wait, waitid,
         },
+        termios::{OptionalActions, tcgetattr, tcsetattr},
     };
     use tokio::{
         net::UnixListener,
@@ -254,12 +256,33 @@ mod worker {
             WorkerPty::open(socket, root.dev(), root.ino()),
         )
         .await??;
-        let shell_pid = shell(slave)?;
-        let relay = terminal.relay();
+        let mode = tcgetattr(&slave)?;
+        let shell_pid = shell(slave.try_clone()?, false)?;
+        // Keep the same PTY open through an early exit, but never carry input to a new shell.
+        let spare = Cell::new(Some(slave));
+        let relay = terminal.relay_with_first_command(|| drop(spare.take()));
         tokio::pin!(relay);
+        let shells = async {
+            let first = reap(shell_pid);
+            tokio::pin!(first);
+            match timeout(Duration::from_secs(2), &mut first).await {
+                Ok(exited) => exited?,
+                Err(_) => {
+                    drop(spare.take());
+                    return first.await;
+                }
+            }
+            if let Some(slave) = spare.take() {
+                stop_children()?;
+                tcsetattr(&slave, OptionalActions::Flush, &mode)?;
+                reap(shell(slave, true)?).await?;
+            }
+            Ok(())
+        };
         tokio::select! {
+            biased;
             result = &mut relay => result,
-            exited = reap(shell_pid) => {
+            exited = shells => {
                 exited?;
                 // Close inherited slave handles, then drain the shell's final output.
                 stop_children()?;
@@ -280,8 +303,14 @@ mod worker {
         }
     }
 
-    fn shell(slave: OwnedFd) -> io::Result<Pid> {
+    fn shell(slave: OwnedFd, skip_startup: bool) -> io::Result<Pid> {
         let mut command = Command::new("/bin/bash");
+        let prompt = if skip_startup {
+            command.arg("--norc");
+            "echo 'Bash closed during startup. This shell skipped ~/.bashrc.'; PROMPT_COMMAND='history -a'"
+        } else {
+            "history -a"
+        };
         command
             .args(["--noprofile", "-O", "histappend", "-i"])
             .current_dir(PROJECT)
@@ -292,7 +321,7 @@ mod worker {
             .env("HISTCONTROL", "ignoreboth")
             // A lease can end without an orderly Bash exit. Append at the
             // prompt so concurrent shells don't replace each other's history.
-            .env("PROMPT_COMMAND", "history -a")
+            .env("PROMPT_COMMAND", prompt)
             .env("PATH", "/home/workspace/.local/bin:/home/workspace/.cargo/bin:/usr/local/bin:/usr/bin:/bin")
             .env("TERM", "xterm-256color")
             .env("LANG", "C.UTF-8")
