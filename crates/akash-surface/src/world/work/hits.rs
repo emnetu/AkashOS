@@ -45,6 +45,9 @@ pub struct Hunt {
     pub names: Vec<Name>,
     pub hits: Vec<Hit>,
     earlier: (Vec<Name>, Vec<Hit>),
+    /// It has only just begun. Rows that came in one by one would move under the eye, so
+    /// new ones wait until they fill the list or all are there.
+    early: bool,
     names_done: bool,
     done: bool,
     /// The service couldn't look everywhere, or stopped at its limit.
@@ -77,8 +80,18 @@ impl Hunt {
         *self = Self {
             earlier: (self.names_for(&words), self.hits_for(&words)),
             words: Some(words),
+            early: true,
             ..Self::default()
         };
+    }
+
+    /// It takes longer than anyone should wait without seeing something.
+    pub fn show_so_far(&mut self) {
+        self.early = false;
+    }
+
+    pub fn is_early(&self) -> bool {
+        self.early && !self.done
     }
 
     /// Every name is there, so what was found earlier doesn't count any more.
@@ -115,9 +128,14 @@ impl Hunt {
                 ..name.clone()
             })
         };
-        let own = self.is_for(words);
-        let mut names: Vec<Name> = if own {
-            self.names.clone()
+        // A better name can still come, and it would push the others down.
+        let waits = self.early && !self.names_done;
+        let mut names: Vec<Name> = if self.is_for(words) {
+            if waits {
+                Vec::new()
+            } else {
+                self.names.clone()
+            }
         } else {
             self.names.iter().filter_map(still).collect()
         };
@@ -138,9 +156,9 @@ impl Hunt {
             return Vec::new();
         }
         let still = |hit: &Hit| again(hit, words);
-        let own = self.is_for(words);
-        let mut hits: Vec<Hit> = if own {
-            self.hits.clone()
+        let waits = self.is_early() && self.hits.len() < FEW;
+        let mut hits: Vec<Hit> = if self.is_for(words) {
+            if waits { Vec::new() } else { self.hits.clone() }
         } else {
             self.hits.iter().filter_map(still).collect()
         };
@@ -464,13 +482,34 @@ mod tests {
         hunt.start(next.clone());
         assert_eq!(titles(&hunt, &next), ["board.rs", "main.rs:3:9"]);
         hunt.names.push(name("web/board.js", 95));
-        assert_eq!(titles(&hunt, &next).len(), 3);
+        assert_eq!(titles(&hunt, &next), ["board.rs", "main.rs:3:9"]);
         hunt.end_names();
         assert_eq!(titles(&hunt, &next), ["board.js", "main.rs:3:9"]);
         hunt.end();
         assert_eq!(titles(&hunt, &next), ["board.js"]);
         // Letters taken away again: what is known still fits.
         assert_eq!(titles(&hunt, &words("bo")), ["board.js"]);
+    }
+
+    #[test]
+    fn rows_come_together_unless_it_takes_long() {
+        let words = words("board");
+        let line = |line| hit("src/main.rs", line, "show(board)", "board");
+        let begun = |lines: std::ops::Range<u32>| {
+            let mut hunt = Hunt::default();
+            hunt.start(words.clone());
+            hunt.end_names();
+            hunt.hits.extend(lines.map(line));
+            hunt
+        };
+        assert!(titles(&begun(1..5), &words).is_empty());
+        assert_eq!(titles(&begun(1..6), &words).len(), 5);
+        let mut slow = begun(1..3);
+        slow.show_so_far();
+        assert_eq!(titles(&slow, &words).len(), 2);
+        let mut all = begun(1..3);
+        all.end();
+        assert_eq!(titles(&all, &words).len(), 2);
     }
 
     #[test]
