@@ -1,9 +1,7 @@
 //! Evidence for a question. Proposals come from the checked `writes`, not from
 //! interpolating the answer into a project file.
 
-use akash_proto::{
-    DiffLine, DiffLineKind, QuestionState, RunFinding, RunLines, RunPlace, RunQuestion,
-};
+use akash_proto::{QuestionState, RunFinding, RunLines, RunPlace, RunQuestion};
 use leptos::prelude::*;
 
 fn code(start: u32, here: Option<u32>, lines: Vec<String>) -> impl IntoView {
@@ -12,38 +10,14 @@ fn code(start: u32, here: Option<u32>, lines: Vec<String>) -> impl IntoView {
         .enumerate()
         .map(|(index, line)| {
             let n = start.saturating_add(index as u32);
-            row(Some(n), here == Some(n), line)
+            view! {
+                <li data-here=here == Some(n)>
+                    <span>{n}</span><code dir="ltr">{line}</code>
+                </li>
+            }
         })
         .collect_view();
     view! { <ol>{rows}</ol> }
-}
-
-fn row(n: Option<u32>, here: bool, line: String) -> impl IntoView {
-    view! {
-        <li data-here=here>
-            <span>{n}</span><code dir="ltr">{line}</code>
-        </li>
-    }
-}
-
-// Runs supplies akash-diff lines, including unchanged context and skips.
-pub(super) fn excerpt(lines: &[DiffLine]) -> AnyView {
-    lines
-        .chunk_by(|a, b| a.kind == b.kind)
-        .map(|group| {
-            let rows = group
-                .iter()
-                .map(|line| row(line.new_line.or(line.old_line), false, line.text.clone()))
-                .collect_view();
-            let text = view! { <ol>{rows}</ol> };
-            match group[0].kind {
-                DiffLineKind::Context => text.into_any(),
-                DiffLineKind::Removal => view! { <del aria-label="Before">{text}</del> }.into_any(),
-                DiffLineKind::Addition => view! { <ins aria-label="After">{text}</ins> }.into_any(),
-            }
-        })
-        .collect_view()
-        .into_any()
 }
 
 fn location(place: &RunPlace) -> String {

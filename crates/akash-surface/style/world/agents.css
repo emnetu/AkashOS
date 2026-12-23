@@ -212,7 +212,7 @@
   text-align: right;
 }
 
-.w-agents-lines code {
+.w-agents-lines ol code {
   color: var(--w-ink);
   font: inherit;
   white-space: pre-wrap;
@@ -274,10 +274,6 @@
 
 .w-agents-review .needs {
   display: block;
-}
-
-.w-agents-review .w-agents-block ol {
-  margin-block: 0;
 }
 
 .w .w-agents-review .primary:disabled {
