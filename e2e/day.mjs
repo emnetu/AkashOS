@@ -2,19 +2,20 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withChrome, withPage } from "./browser.mjs";
 import { enterWindow, origin, ProtocolError } from "./contract.mjs";
-import { copyProject, file, findInProject, halfName, NotBuilt, projectName, standing, word } from "./day-project.mjs";
+import { copyProject, NotBuilt, projectName, standing } from "./day-project.mjs";
+import { compare, edit, find, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
 import { withService } from "./service.mjs";
 
 function itinerary() {
   return [
     ["Project and standing", "No project window opened."],
     ["Find file and word", "No project search opened."],
-    ["Save and conflict", "Needs an editor, a save and a competing disk edit."],
-    ["Read the diff", "Needs the old and new lines from that edit."],
+    ["Save and conflict", "No file was edited."],
+    ["Read the diff", "No difference was opened."],
     ["Terminal and reload", process.platform === "win32" ? "Windows: the terminal needs Linux." :
       "Needs a shell, a full-screen program and reattachment on reload."],
     ["Local preview", "Needs the developer's server beside the editor and a visible page update."],
@@ -36,17 +37,8 @@ function failure(error) {
   return `Could not complete this step (${error.name}).`;
 }
 
-async function photo(page, dir, row, name) {
-  const image = `${name}.png`;
-  await page.screenshot({ path: join(dir, image) });
-  row.pictures.push(image);
-}
-
-function named(page, roles, name) {
-  return roles.map(role => page.getByRole(role, { name })).reduce((a, b) => a.or(b));
-}
-
-async function openPlace(page, dir, row, line) {
+async function openPlace({ page, photo, boot: initial, confirm }) {
+  const line = await confirm(() => standing(initial));
   // The ticket and #next both use the fragment. Enter first, then boot #next in the same tab.
   const [boot] = await Promise.all([
     page.waitForResponse(r => r.url().startsWith(`${origin}/api/boot`)),
@@ -67,96 +59,91 @@ async function openPlace(page, dir, row, line) {
     await place.or(desk).or(lab).or(alert).first().waitFor();
   } catch (error) {
     if (error.name !== "TimeoutError" || !await welcome.isVisible()) throw error;
-    await photo(page, dir, row, "01-welcome");
+    await photo("welcome");
     await welcome.click();
     await sample.waitFor();
   }
   assert.equal(page.url(), `${origin}/#next`, "Did not reach the #next window");
   if (await lab.isVisible()) {
-    await photo(page, dir, row, "01-lab");
     throw new NotBuilt('Only the "Workspace test" lab appeared, not the product.');
   }
   assert(!await alert.isVisible(), "The window showed an alert instead of the project.");
   if (!await place.isVisible()) {
-    await photo(page, dir, row, "01-place");
     const label = await sample.isVisible() ? (await sample.innerText()).trim() : "Projects";
     throw new NotBuilt(`${label}. No ${projectName} button in Projects.`);
   }
   assert(line, "No service standing to compare with the place");
   await place.getByText(line, { exact: true }).waitFor();
-  await photo(page, dir, row, "01-place");
+  await photo("place");
   await place.click();
   await page.getByRole("navigation", { name: "Where you are" }).getByText(projectName, { exact: true }).waitFor();
   const opened = page.getByRole("region", { name: projectName, exact: true });
-  await opened.getByRole("heading", { name: projectName, exact: true }).waitFor();
-  await photo(page, dir, row, "01-open");
+  // Wait for the heading to settle in the viewport, not just to exist mid-zoom.
+  await opened.getByRole("heading", { name: projectName, exact: true }).click({ trial: true });
+  await photo("open");
   return `Opened ${projectName}: ${line}`;
 }
 
-async function typeSearch(page, name, description, query) {
-  const field = named(page, ["searchbox", "textbox", "combobox"], name);
-  if (!await field.isVisible()) {
-    const button = page.getByRole("button", { name });
-    if (!await button.isVisible()) throw new NotBuilt(`No named ${description} button or search field.`);
-    await button.click();
+export async function checkStep(row, interact, serviceOnly) {
+  let confirmed = false;
+  async function confirm(probe = serviceOnly) {
+    const start = performance.now();
+    try {
+      const detail = await probe();
+      assert(typeof detail === "string" && detail.length, "The service gave no evidence.");
+      row.service = detail;
+      confirmed = true;
+      return detail;
+    } catch (error) {
+      row.service = failure(error);
+      throw error;
+    } finally {
+      row.serviceMs = Math.round(performance.now() - start);
+    }
   }
-  await field.click();
-  await field.press("Control+a");
-  await field.pressSequentially(query);
-}
-
-async function findOnScreen(page, dir, row, lines) {
-  await typeSearch(page, /find (a )?file|file name|go to file|open file/i, "Find file", halfName);
-  const hit = named(page, ["option", "button", "link", "treeitem"], /timetable\.rs/i);
-  await hit.waitFor();
-  await photo(page, dir, row, "02-file");
-  await hit.click();
-  await named(page, ["tab", "heading", "region", "textbox"], /timetable\.rs/i).first().waitFor();
-  await typeSearch(page, /find in files|search (all files|project|in files)|project search/i, "Search project", word);
-  for (const path of new Set(lines.map(line => line.slice(0, line.lastIndexOf(":"))))) {
-    const name = basename(path).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const results = named(page, ["option", "button", "link", "treeitem", "row", "group"], new RegExp(name, "i"));
-    await results.filter({ hasText: word }).first().waitFor();
-  }
-  await photo(page, dir, row, "02-word");
-  return `Opened ${basename(file)} from "${halfName}" and saw "${word}" across the project.`;
-}
-
-export async function checkStep(row, service, interact, start = performance.now()) {
-  const serviceStart = performance.now();
-  let result;
   try {
-    result = await service();
-    row.service = result;
-  } catch (error) {
-    row.service = failure(error);
-    if (!(error instanceof NotBuilt)) row.status = "fails";
-  }
-  row.serviceMs = Math.round(performance.now() - serviceStart);
-  try {
-    row.seen = await interact(result);
-    if (row.status !== "fails") row.status = "works";
+    const seen = await interact(confirm);
+    assert(typeof seen === "string" && seen.length, "No visible result.");
+    assert(confirmed, "The visible result was not confirmed by the service.");
+    row.seen = seen;
+    row.status = "works";
   } catch (error) {
     row.seen = failure(error);
-    if (!(error instanceof NotBuilt)) row.status = "fails";
-    else if (result) row.status = "service only";
+    row.status = "fails";
+    if (!(error instanceof NotBuilt)) return;
+    if (!row.service && serviceOnly) {
+      try {
+        await confirm();
+      } catch (probeError) {
+        if (!(probeError instanceof NotBuilt)) return;
+      }
+    }
+    row.status = confirmed ? "service only" : "not built yet";
   }
-  row.ms = Math.round(performance.now() - start);
 }
 
 async function visit(page, dir, steps, boot, repo, started) {
-  const [place, search] = steps;
-  await checkStep(place, () => standing(boot), line => openPlace(page, dir, place, line), started);
-  if (place.status === "fails" && page.url() === `${origin}/#next`) await photo(page, dir, place, "01-error");
-  await checkStep(search, async () => {
-    const { matches, files, partial } = await findInProject(boot, repo.lines);
-    return `"${halfName}" found ${basename(file)}. "${word}": ${matches} matches in ${files} files, ` +
-      `as in git grep.${partial ? " Scan marked partial." : ""}`;
-  }, () => {
-    if (place.status !== "works") throw new NotBuilt("No open project to search in #next.");
-    return findOnScreen(page, dir, search, repo.lines);
-  });
-  if (search.status === "fails" && place.status === "works") await photo(page, dir, search, "02-error");
+  async function step(number, interact, serviceOnly) {
+    const row = steps[number - 1];
+    const start = number === 1 ? started : performance.now();
+    const photo = async name => {
+      const image = `${String(number).padStart(2, "0")}-${name}.png`;
+      await page.screenshot({ path: join(dir, image) });
+      row.pictures.push(image);
+    };
+    await checkStep(row, async confirm => {
+      if (number !== 1 && steps[0].status !== "works") throw new NotBuilt("No open project in #next.");
+      return interact({ page, boot, repo, photo, confirm });
+    }, serviceOnly);
+    if ((row.status !== "works" || !row.pictures.length) && page.url() === `${origin}/#next`) {
+      await photo(row.status === "fails" ? "error" : "window");
+    }
+    row.ms = Math.round(performance.now() - start);
+  }
+  await step(1, openPlace);
+  await step(2, find, () => serviceSearch(boot, repo));
+  await step(3, edit, () => serviceConflict(boot, repo));
+  await step(4, compare, () => serviceDiff(boot, repo));
 }
 
 function escape(text) {

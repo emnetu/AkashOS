@@ -4,6 +4,8 @@ import test from "node:test";
 import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
 import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
 import { checkStep, dayHtml } from "../day.mjs";
+import { checkDiff, edits, serviceConflict } from "../day-work.mjs";
+import { use } from "../day-ui.mjs";
 
 const project = { name: projectName, place: "the-place", project_id: "the-project" };
 const boot = { live: { projects: [project] } };
@@ -67,29 +69,76 @@ test("missing routes are different from failed service calls", async t => {
   });
 });
 
-test("a service answer cannot earn an interface pass or hide a failed interaction", async () => {
+test("a step needs both proofs and never retries a broken interaction as service only", async () => {
   const missing = () => { throw new NotBuilt("No named control."); };
-  const service = () => "Found the file.";
-  const click = () => "Opened the file.";
-  for (const [probe, interact, expected] of [
+  const found = () => "Found the file.";
+  const broken = () => { throw new ProtocolError("HTTP 500"); };
+  for (const [interact, fallback, expected] of [
     [missing, missing, "not built yet"],
-    [service, missing, "service only"],
-    [service, click, "works"],
-    [service, () => { throw new Error("The click failed"); }, "fails"],
-    [() => { throw new ProtocolError("HTTP 500"); }, click, "fails"],
+    [missing, found, "service only"],
+    [missing, broken, "fails"],
+    [async confirm => { await confirm(found); return "Opened the file."; }, null, "works"],
+    [async confirm => { await confirm(found); return missing(); }, null, "service only"],
+    [async confirm => { await confirm(found); throw new Error("The click failed"); }, found, "fails"],
+    [() => "Opened the file.", found, "fails"],
   ]) {
     const row = { status: "not built yet" };
-    await checkStep(row, probe, interact);
+    await checkStep(row, interact, fallback);
     assert.equal(row.status, expected);
-    assert(row.ms >= row.serviceMs && row.serviceMs >= 0);
-    assert(row.seen && row.service);
+    assert(row.seen);
+    if (expected !== "fails") assert(row.service && row.serviceMs >= 0);
   }
+});
+
+test("no hidden save shortcut substitutes for a missing control", async () => {
+  let pressed;
+  const page = { getByText: () => ({ filter: () => ({ count: () => 0 }) }),
+    keyboard: { press: key => { pressed = key; } } };
+  await assert.rejects(use(page, { isVisible: () => false }, "Save", { key: "Control+s", hint: /Ctrl S/ }),
+    /No visible Save/);
+  assert.equal(pressed, undefined);
+});
+
+const repo = { original: "use crate::Clock;\n/// One column.\npub struct Day;\n" };
+
+test("a conflict must return the exact unsaved text and leave the other writer's version intact", async t => {
+  let disk = { text: repo.original, revision: "0" };
+  let loseDraft = false;
+  await service(t, (path, body) => {
+    assert.equal(body.path, file);
+    if (path === "/api/live/read") return Response.json(disk);
+    assert.equal(path, "/api/live/save");
+    if (body.revision !== disk.revision) {
+      return Response.json({ current: disk, proposed: loseDraft ? "" : body.text }, { status: 409 });
+    }
+    disk = { text: body.text, revision: String(Number(disk.revision) + 1) };
+    return Response.json(disk);
+  }, async () => {
+    await serviceConflict(boot, repo);
+    assert.equal(disk.text, edits(repo.original).incoming.text);
+    disk = { text: repo.original, revision: "0" };
+    loseDraft = true;
+    await assert.rejects(serviceConflict(boot, repo), /preserve both versions/);
+  });
+});
+
+test("a diff of the draft rather than the version on disk cannot pass", () => {
+  const versions = edits(repo.original);
+  const addition = { kind: "addition", new_line: 2, text: versions.incoming.line };
+  const lines = [{ kind: "removal", old_line: 2, text: versions.original }, addition];
+  const diff = { files: [{ path: file, kind: "modified", hunks: [{ lines }] }], partial: false };
+  assert.doesNotThrow(() => checkDiff(diff, versions));
+  addition.text = versions.draft.line;
+  assert.throws(() => checkDiff(diff, versions), /working diff/);
 });
 
 test("a failed navigation preserves safe observations, not driver URLs, in both reports", async () => {
   const marker = randomBytes(32).toString("base64url");
   const row = { step: 1, task: "Project", pictures: ["01-place.png"] };
-  await checkStep(row, () => "A < B", () => { throw new Error(`${origin}/#enter=${marker}`); });
+  await checkStep(row, async confirm => {
+    await confirm(() => "A < B");
+    throw new Error(`${origin}/#enter=${marker}`);
+  });
   const report = { revision: "revision", binarySha256: "build", steps: [row] };
   const html = dayHtml(report, import.meta.dirname);
   assert.equal(row.status, "fails");

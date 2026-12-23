@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -34,14 +34,15 @@ export async function copyProject(dir) {
     .map(hit => hit.slice(0, hit.lastIndexOf(":"))).sort();
   assert(lines.some(hit => hit.startsWith(`${file}:`)) && lines.some(hit => !hit.startsWith(`${file}:`)),
     "Expected a word in the selected file and at least one other file");
-  return { path, revision, lines };
+  return { path, revision, lines, original: await readFile(join(path, file), "utf8") };
 }
 
 export class NotBuilt extends Error {}
 
-async function route(path, body) {
-  const response = await send(path, body ? "POST" : "GET", body);
-  if (response.status === 404 && (path === "/api/world" || path === "/api/live/search")) {
+export async function route(path, body, method = body ? "POST" : "GET") {
+  const response = await send(path, method, body);
+  if (response.status === 404 && ["/api/world", "/api/live/search", "/api/live/diff",
+    "/api/history", "/api/run/updates", "/api/run/start"].includes(path)) {
     await response.body?.cancel();
     throw new NotBuilt(`${path} is not available in this build.`);
   }
@@ -52,7 +53,7 @@ async function route(path, body) {
   return response.json();
 }
 
-function grant(boot) {
+export function grant(boot) {
   const projects = boot.live?.projects;
   assert(projects?.length === 1 && projects[0].name === projectName && projects[0].project_id,
     "Boot did not grant just the disposable project");

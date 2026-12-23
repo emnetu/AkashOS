@@ -83,14 +83,21 @@ clone, executable, keys and store are removed after the run. Keep `day.html`,
 the PNGs and `report.json` together. The revision identifies the project copy;
 the SHA-256 identifies the executable, not a claim about its source revision.
 
-Steps 1 and 2 check the place against repository status and compare a partial
-filename and a paged text search with Git on the copy. The report keeps any
-partial-scan warning. Only visible results reached by real clicks and keys
-count as **works**. A verified response without the corresponding controls is
-**service only**. Missing routes or controls are **not built yet**; a broken
-response or interaction **fails**. Neither the sample studio nor the workspace
-lab counts as a project. Steps 3–11 are not exercised yet; the terminal needs
-Linux. A dash means not run, not a zero-time success.
+Steps 1–4 check the place against repository status, compare file and word
+searches with Git (including every page and any partial-scan warning), then
+edit a real line. The runner plays the other writer while a second edit is
+unsaved. The window must warn without dropping the draft, the competing
+version must survive on disk, and the comparison must show the original
+and replacement lines. Without an editor, a separate service check requires
+a stale save to return both versions and HTTP 409.
+
+Only visible results reached by clicks and keys **and** confirmed by the
+service count as **works**. A successful probe without a working window is
+**service only**. A missing feature is **not built yet**; a broken response,
+interaction or unadvertised shortcut as the only way forward **fails**.
+Neither the sample studio nor the workspace lab counts as a project.
+Steps 5–11 are not exercised yet; the terminal needs Linux. A dash means
+not run, not a zero-time success.
 
 Times include the check and pictures; step 1 includes service and browser
 startup. Service times measure just the probes. Exit 0 requires every step to
