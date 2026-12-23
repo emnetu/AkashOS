@@ -8,6 +8,8 @@ use gix_object::bstr::ByteSlice;
 
 use crate::{Error, Result};
 
+const RULE_FILE: usize = 64 * 1024;
+
 pub(crate) struct Walk {
     stack: Vec<Directory>,
     ignore: Option<gix_ignore::Search>,
@@ -40,7 +42,7 @@ impl Walk {
             partial: false,
         };
         if let Some(ignore) = &mut walk.ignore {
-            match project.git_file("info/exclude", 64 * 1024) {
+            match project.git_file("info/exclude", RULE_FILE) {
                 Ok(bytes) => {
                     ignore.add_patterns_buffer(&bytes, "info/exclude", None, Default::default())?;
                 }
@@ -49,7 +51,14 @@ impl Walk {
                         e.kind(),
                         ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::Unsupported
                     ) => {}
-                Err(e) if e.kind() == ErrorKind::PermissionDenied => walk.partial = true,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::PermissionDenied | ErrorKind::FileTooLarge
+                    ) =>
+                {
+                    walk.partial = true;
+                }
                 Err(e) => return Err(e.into()),
             }
         }
@@ -70,15 +79,21 @@ impl Walk {
                 .any(|f| f.name == ".gitignore" && !f.directory && !f.blocked)
             {
                 let rules = join(&path, ".gitignore");
-                let (bytes, _) = reader.read_tracked(&rules, self.rules.min(64 * 1024))?;
-                self.rules -= bytes.len();
-                let base = Path::new("project");
-                ignore.add_patterns_buffer(
-                    &bytes,
-                    base.join(rules),
-                    Some(base),
-                    Default::default(),
-                )?;
+                match reader.read_tracked(&rules, self.rules.min(RULE_FILE)) {
+                    Ok((bytes, _)) => {
+                        self.rules -= bytes.len();
+                        let base = Path::new("project");
+                        ignore.add_patterns_buffer(
+                            &bytes,
+                            base.join(rules),
+                            Some(base),
+                            Default::default(),
+                        )?;
+                    }
+                    // A later rule can undo an earlier one. Never use just a prefix.
+                    Err(e) if e.kind() == ErrorKind::FileTooLarge => self.partial = true,
+                    Err(e) => return Err(e.into()),
+                }
             }
         }
         self.stack.push(Directory {

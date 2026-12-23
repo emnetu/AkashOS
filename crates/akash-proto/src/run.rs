@@ -583,11 +583,12 @@ pub struct Unseen {
     pub char: char,
 }
 
-/// A file that takes effect without being opened, outside the limits of the run.
+/// A file that takes effect without being opened, outside the limits of the run. A deleted
+/// one can be a check that is missing from then on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunsLater {
     pub kind: RunsLaterKind,
-    /// One sentence: "Cargo runs this file when it builds."
+    /// One or two sentences: "Git can run it when you commit, check out or push."
     pub why: String,
 }
 
@@ -604,6 +605,11 @@ pub enum RunsLaterKind {
     Script,
     /// Other agents take instructions or tools from it.
     Agents,
+    /// Another program reads or runs it by itself. Names that start with a dot are meant for
+    /// that, so each of them counts.
+    Program,
+    /// It keeps files out of Git, of a release or of an agent's reach, and may let some in now.
+    Ignore,
 }
 
 /// `POST /api/run/file`: answers with [`RunFile`].

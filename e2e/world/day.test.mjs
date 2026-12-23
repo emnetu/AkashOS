@@ -123,6 +123,12 @@ test("the standing must be readable, not the empty middle of its wide paragraph"
     assert(await textInSight(line, sentence));
     await page.getByRole("button").evaluate(button => { button.style.left = "0"; });
     assert(!await textInSight(line, sentence));
+    const changed = "2 files changed on day.";
+    await page.setContent(`<p><button>2 files changed on day</button>. <time>Since 08:00</time></p>`);
+    const standing = page.getByText(changed);
+    assert(await textInSight(standing, changed));
+    await page.getByRole("paragraph").evaluate(p => { p.style.transform = "translateX(-3000px)"; });
+    assert(!await textInSight(standing, changed));
   }), { checkGraphics: false }));
 
 test("a list note is already open, and its Close action is not a search result", () =>

@@ -341,10 +341,18 @@
 }
 
 .w-agents-reason,
+.w-agents-permissions,
 .w-agents-return {
   flex-basis: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.w-agents-permissions {
+  display: grid;
+  gap: var(--w-1);
+  max-height: 5lh;
+  overflow: auto;
 }
 
 .w label.w-agents-reason {

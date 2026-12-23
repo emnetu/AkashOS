@@ -12,7 +12,7 @@ use std::{
 use akash_live::Error;
 use akash_proto::{
     ChangeKind, GrantedProject, Pace, Place, PlaceId, ProjectRef, Repository, Spot, Standing,
-    Viewpoint, World,
+    Viewpoint, World, git_skipped,
 };
 use axum::http::StatusCode;
 use futures_util::stream::{self, Stream};
@@ -173,6 +173,16 @@ async fn standing(services: &Services, project: &GrantedProject) -> Standing {
 }
 
 fn git(repository: &Repository) -> (String, Pace) {
+    let (line, pace) = changes(repository);
+    let line = match git_skipped(repository.skipped) {
+        Some(note) if repository.changes.is_empty() && !repository.partial => format!("{note}."),
+        Some(note) => format!("{line} {note}."),
+        None => line,
+    };
+    (line, pace)
+}
+
+fn changes(repository: &Repository) -> (String, Pace) {
     let on = match &repository.branch {
         Some(branch) => format!(" on {branch}"),
         None => " on no branch".into(),
@@ -189,7 +199,8 @@ fn git(repository: &Repository) -> (String, Pace) {
         };
         return (line, Pace::Broken);
     }
-    let line = match (repository.changes.len(), repository.partial) {
+    let incomplete = repository.partial || repository.skipped > 0;
+    let line = match (repository.changes.len(), incomplete) {
         (0, false) => format!("Everything is committed{on}."),
         (0, true) => "Some files couldn't be compared.".into(),
         (1, false) => format!("One file changed{on}."),
@@ -342,12 +353,13 @@ mod tests {
             staged: None,
             unstaged: Some(unstaged),
         };
-        let line = |changes: Vec<Change>, partial| {
+        let line = |changes: Vec<Change>, partial, skipped| {
             git(&Repository {
                 branch: Some("main".into()),
                 changes,
                 commits: Vec::new(),
                 partial,
+                skipped,
             })
         };
         let modified = || change(ChangeKind::Modified);
@@ -357,11 +369,23 @@ mod tests {
             (vec![modified()], false, "One file changed on main."),
             (vec![modified()], true, "At least one file changed on main."),
         ] {
-            assert_eq!(line(changes, partial), (expected.into(), Pace::Quiet));
+            assert_eq!(line(changes, partial, 0), (expected.into(), Pace::Quiet));
         }
         assert_eq!(
-            line(vec![modified(), change(ChangeKind::Conflict)], true),
+            line(vec![modified(), change(ChangeKind::Conflict)], true, 0),
             ("One file has a conflict on main.".into(), Pace::Broken)
+        );
+        assert_eq!(
+            line(vec![], false, 1).0,
+            "Git was told to leave out 1 file."
+        );
+        assert_eq!(
+            line(vec![modified()], false, 2).0,
+            "At least one file changed on main. Git was told to leave out 2 files."
+        );
+        assert_eq!(
+            line(vec![], true, 1).0,
+            "Some files couldn't be compared. Git was told to leave out 1 file."
         );
     }
 }
