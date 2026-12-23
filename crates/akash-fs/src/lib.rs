@@ -3,17 +3,20 @@
 //! There are no paths and no folders. Things are found by what they mean, who
 //! they involve, how recent they are and what they are connected to.
 
+mod describe;
+mod index;
+mod meaning;
 mod media;
 mod sample;
 mod store;
+mod vocabulary;
+mod words;
 
-use std::{
-    collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
-};
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use akash_kernel::SharedKernel;
 use akash_proto::{Hit, Item, ItemId, ItemKind};
+use index::Index;
 use sample::Today;
 use store::Store;
 
@@ -31,11 +34,16 @@ pub type Result<T> = std::result::Result<T, FsError>;
 
 #[derive(Debug, Clone, Default)]
 pub struct Query {
-    /// Natural language. Empty means "everything that passes the filters".
+    /// Natural language. Blank, or without a telling word as in "show me everything",
+    /// means all that passes the filters, what is closest to now first.
     pub text: String,
     /// Empty means any kind.
     pub kinds: Vec<ItemKind>,
+    /// Leaves out what only mattered before this moment. An email matters when it was
+    /// sent, an event while it lasts, an open todo when it is due, media when it was
+    /// made, a metric over all its points, and anything else when it last changed.
     pub since_ms: Option<i64>,
+    /// Leaves out what only matters from this moment on.
     pub until_ms: Option<i64>,
     /// 0 means the default of 12.
     pub limit: usize,
@@ -50,7 +58,7 @@ pub struct Blob {
 pub struct AkashFs {
     kernel: SharedKernel,
     store: Store,
-    items: RwLock<HashMap<ItemId, Item>>,
+    index: RwLock<Index>,
     /// Held for a whole change, so memory follows the disk in the same order.
     changing: Mutex<()>,
 }
@@ -60,18 +68,16 @@ impl AkashFs {
     /// the store at a time.
     pub fn open(kernel: SharedKernel) -> Result<Self> {
         let store = Store::open(kernel.volume("akash")?)?;
-        let mut items = HashMap::new();
+        let mut items = Vec::new();
         store.for_each_item(|id, bytes| match serde_json::from_slice::<Item>(bytes) {
-            Ok(item) => {
-                items.insert(item.id.clone(), item);
-            }
+            Ok(item) => items.push(item),
             // One unreadable item must not keep the person from everything else.
             Err(error) => tracing::error!(id, %error, "left out an item that cannot be read"),
         })?;
         Ok(Self {
             kernel,
             store,
-            items: RwLock::new(items),
+            index: RwLock::new(Index::new(items)?),
             changing: Mutex::default(),
         })
     }
@@ -100,7 +106,7 @@ impl AkashFs {
                 .collect();
             let is_ours = |id: &ItemId| match planted.get(id) {
                 Some(theirs) => !theirs,
-                None => !known.contains_key(id),
+                None => known.get(id).is_none(),
             };
             let changed: Vec<Item> = world
                 .into_iter()
@@ -117,10 +123,10 @@ impl AkashFs {
                 .try_for_each(|item| change.plant_sample(item))?;
             retired.iter().try_for_each(|id| change.uproot_sample(id))
         })?;
-        let mut items = self.write();
-        items.extend(changed.into_iter().map(|item| (item.id.clone(), item)));
+        let mut index = self.write();
+        index.insert(changed);
         for id in &retired {
-            items.remove(id);
+            index.remove(id);
         }
         Ok(true)
     }
@@ -153,15 +159,14 @@ impl AkashFs {
             }
             Ok(())
         })?;
-        let named = items.into_iter().map(|item| (item.id.clone(), item));
-        self.write().extend(named);
+        self.write().insert(items);
         Ok(())
     }
 
     /// Returns whether there was such an item.
     pub fn remove(&self, id: &ItemId) -> Result<bool> {
         let _changing = self.change();
-        if !self.read().contains_key(id) {
+        if self.read().get(id).is_none() {
             return Ok(false);
         }
         self.store.write(|change| {
@@ -172,14 +177,21 @@ impl AkashFs {
         Ok(true)
     }
 
-    /// Meaning, words, near-misses and recency, blended into one ranking.
-    pub fn find(&self, _query: &Query) -> Result<Vec<Hit>> {
-        Ok(Vec::new())
+    /// Meaning, words, near-misses, people, links and recency, blended into one ranking,
+    /// best first. Finding nothing is an answer too.
+    ///
+    /// A score near 1 says every word of the request. Around 0.5, about half of it is
+    /// there, or all of it in other words. Nothing under 0.3 is returned. Each hit says
+    /// why it was found, except when the request has no telling word.
+    pub fn find(&self, query: &Query) -> Result<Vec<Hit>> {
+        Ok(self.read().find(query, self.kernel.now_ms()))
     }
 
-    /// Explicit links first, then close neighbours in meaning.
-    pub fn related(&self, _id: &ItemId, _limit: usize) -> Result<Vec<Hit>> {
-        Ok(Vec::new())
+    /// What belongs with an item: its links in both directions, then the rest of its
+    /// conversation, album, project and people, then what is much like it. A limit of 0
+    /// means 12. Nothing is related to an unknown id.
+    pub fn related(&self, id: &ItemId, limit: usize) -> Result<Vec<Hit>> {
+        Ok(self.read().related(id, limit, self.kernel.now_ms()))
     }
 
     /// The bytes behind [`akash_proto::Media::blob`], by that name.
@@ -215,11 +227,11 @@ impl AkashFs {
         self.changing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn read(&self) -> RwLockReadGuard<'_, HashMap<ItemId, Item>> {
-        self.items.read().unwrap_or_else(PoisonError::into_inner)
+    fn read(&self) -> RwLockReadGuard<'_, Index> {
+        self.index.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write(&self) -> RwLockWriteGuard<'_, HashMap<ItemId, Item>> {
-        self.items.write().unwrap_or_else(PoisonError::into_inner)
+    fn write(&self) -> RwLockWriteGuard<'_, Index> {
+        self.index.write().unwrap_or_else(PoisonError::into_inner)
     }
 }
