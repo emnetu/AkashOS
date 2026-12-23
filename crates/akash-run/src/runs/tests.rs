@@ -1,13 +1,17 @@
-use std::{collections::BTreeSet, fs, time::Duration};
+use std::{collections::BTreeSet, fs, sync::Arc, time::Duration};
 
 use akash_proto::{
     AskedBy, Deed, Pace, ProviderId, QuestionState, Run, RunAgent, RunReply, RunResume, RunState,
     RunStepKind, RunWith,
 };
 use serde_json::json;
-use tokio::time::sleep;
+use tokio::{sync::Notify, time::sleep};
 
-use crate::{Error, lab::*};
+use crate::{
+    Agent, Brief, Desk, Error,
+    hostile::{let_loose, stand_in},
+    lab::*,
+};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stopping_ends_an_agent_in_the_middle_of_a_sentence() {
@@ -34,6 +38,36 @@ async fn stopping_ends_an_agent_in_the_middle_of_a_sentence() {
     sleep(Duration::from_millis(300)).await;
     assert!(runs.since(cursor).runs.is_empty());
     assert_eq!(runs.stop(&run.run_id).unwrap(), stopped);
+}
+
+/// Begins a sentence and takes it back when it is told to.
+struct Hesitant(Arc<Notify>);
+
+#[async_trait::async_trait]
+impl Agent for Hesitant {
+    fn by(&self) -> RunAgent {
+        stand_in()
+    }
+
+    async fn work(&self, _: Brief, desk: Desk) -> Result<(), String> {
+        desk.saying("The shop opens ");
+        self.0.notified().await;
+        desk.unsaid().await;
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_that_an_agent_takes_back_are_nowhere() {
+    let lab = Lab::new();
+    let take_back = Arc::new(Notify::new());
+    let (runs, run) = let_loose(&lab, Hesitant(take_back.clone()));
+    until(&runs, &run.run_id, |run| run.saying.is_some()).await;
+    take_back.notify_one();
+    until(&runs, &run.run_id, |run| run.saying.is_none()).await;
+    let stopped = runs.stop(&run.run_id).unwrap();
+    use RunStepKind::*;
+    assert_eq!(kinds(&runs, &stopped), [Started, Looked, Stopped]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

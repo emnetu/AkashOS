@@ -87,6 +87,15 @@ impl Desk {
         .await;
     }
 
+    /// What it was saying broke off and will be said again. Nobody keeps these words.
+    pub async fn unsaid(&self) {
+        self.blocking(|desk| {
+            let _alone = desk.office.alone();
+            desk.office.unsaid(&desk.run, &desk.stop);
+        })
+        .await;
+    }
+
     /// Something about this run that the person has to know, also when it is over by now.
     pub async fn note(&self, what: &'static str) {
         self.blocking(move |desk| {

@@ -532,6 +532,13 @@ impl Office {
         });
     }
 
+    /// Forgets the sentence. Only for who works alone, since a step may be taking its words.
+    pub fn unsaid(&self, run: &RunId, stop: &Arc<AtomicBool>) {
+        self.touch(run, stop, |live| {
+            !std::mem::take(&mut live.saying).is_empty()
+        });
+    }
+
     /// The agent has shown that it knows the latest answer.
     pub fn heard(&self, run: &RunId, stop: &Arc<AtomicBool>) {
         let now = self.kernel.now_ms();
