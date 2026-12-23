@@ -213,6 +213,32 @@
   margin-top: var(--w-2);
 }
 
+/* What is running: its share, who it is, its memory. What someone can do stands below. */
+.w-system-running .w-system-lines {
+  max-height: 26em;
+}
+
+.w-system-load {
+  grid-template-columns: 2.9em 1fr auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.w-system-load > :first-child {
+  text-align: right;
+}
+
+.w-system-load > :nth-child(3) {
+  color: var(--w-ink-2);
+}
+
+.w-system-rest {
+  grid-column: 2 / -1;
+}
+
+.w .w-system-rest p {
+  margin: var(--w-1) 0 0;
+}
+
 .w-system-note {
   margin: 0;
   padding: var(--w-2);

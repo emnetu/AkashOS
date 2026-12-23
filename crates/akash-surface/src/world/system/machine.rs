@@ -138,10 +138,19 @@ impl Machine {
         });
     }
 
-    fn measured(self) -> Vec<Load> {
+    /// Everything that is in the newest reading.
+    pub fn measured(self) -> Vec<Load> {
         self.now.with(|now| match now {
             Now::Measured(loads) => loads.clone(),
             _ => Vec::new(),
+        })
+    }
+
+    /// What one of them uses in the newest reading.
+    pub fn load(self, owner: &MachineOwner) -> Option<Load> {
+        self.now.with(|now| match now {
+            Now::Measured(loads) => loads.iter().find(|load| load.owner == *owner).cloned(),
+            _ => None,
         })
     }
 

@@ -22,6 +22,7 @@ mod page;
 mod past;
 mod recall;
 mod row;
+mod running;
 mod saving;
 mod sentences;
 mod settings;
@@ -30,7 +31,9 @@ mod versions;
 
 use std::collections::HashMap;
 
-use akash_proto::{Deed, Item, ItemId, Offer, PastChange, ProviderId, RestoreProject};
+use akash_proto::{
+    Deed, Item, ItemId, MachineQuestion, Offer, PastChange, ProviderId, RestoreProject,
+};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -54,13 +57,14 @@ use versions::Versions;
 pub enum Body {
     Settings,
     Changes,
+    Running,
     Connect(ProviderId),
 }
 
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
-            Self::Settings => Size { w: 440.0, h: 0.0 },
+            Self::Settings | Self::Running => Size { w: 440.0, h: 0.0 },
             Self::Changes => Size { w: 440.0, h: 560.0 },
             Self::Connect(_) => Size { w: 410.0, h: 0.0 },
         }
@@ -70,6 +74,7 @@ impl Body {
         match self {
             Self::Settings => settings::draw(world, thing),
             Self::Changes => changes::draw(world, thing),
+            Self::Running => running::draw(world, thing),
             Self::Connect(id) => connect::draw(world, id),
         }
     }
@@ -82,6 +87,9 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         Deed::ShowSettings { about } => settings::open(world, about),
         Deed::ShowHistory => changes::open(world, false),
         Deed::ShowBin => changes::open(world, true),
+        Deed::ShowMachine {
+            about: MachineQuestion::WhySlow | MachineQuestion::Processor | MachineQuestion::Memory,
+        } => running::open(world),
         Deed::Connect { provider } => connect::open(world, provider),
         Deed::Disconnect { provider } => connect::remove(world, provider),
         // Which one is the newest is only certain once a project is back.
