@@ -88,9 +88,9 @@ def contact_sheet(path, width=2400, gap=26, small=140):
             draw.text((x, top + height + 8), name, fill=INK, font=font)
             x += copy.width + gap
     x = gap
-    for image in pictures.values():
+    for i, image in enumerate(pictures.values()):
         image.thumbnail((small, small), Image.LANCZOS)
-        if x + image.width > width - gap:
+        if i == (len(pictures) + 1) // 2:
             x, y = gap, y + small + 10
         sheet.paste(image, (x, y))
         x += image.width + 10
