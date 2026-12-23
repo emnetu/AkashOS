@@ -46,7 +46,7 @@ fn a_new_day_moves_only_what_the_person_left_alone() {
         todo.done = true;
     }
     fs.put(done.clone()).unwrap();
-    let letter = ItemId::from("email-letter-two-desks");
+    let letter = ItemId::from("email-library-loans");
     assert!(fs.remove(&letter).unwrap());
     fs.put(own_note()).unwrap();
     // Saving something exactly as it was is not a change.
