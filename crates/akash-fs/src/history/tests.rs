@@ -273,8 +273,10 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
     for change in changes(&fs) {
         let (thing, _, after) = &past[change.seq as usize - 1];
         assert_eq!(change.can_undo, now[*thing] == *after, "{change:?}");
-        let is_gone = change.can_undo && after.pin.is_none();
-        assert!(is_gone || change.bin_until_ms.is_none(), "{change:?}");
+        // The bin shows what is gone once, by the change that did it last.
+        let is_last = past[change.seq as usize..].iter().all(|(t, ..)| t != thing);
+        let is_in_bin = is_last && after.pin.is_none();
+        assert_eq!(change.bin_until_ms.is_some(), is_in_bin, "{change:?}");
     }
     assert!(all(&fs.store, REPLACED).len() > 100);
 }
@@ -390,6 +392,37 @@ fn an_entry_that_cannot_be_read_is_left_out() {
     assert_eq!(fs.get(&"a".into()).unwrap(), None);
     by.put(note("b", "Second")).unwrap();
     assert_eq!(numbers(&fs), [7, 6, 4, 3, 1]);
+}
+
+#[test]
+fn nothing_damaged_or_made_up_comes_back() {
+    let (_, fs) = new();
+    let by = fs.by(Actor::Person);
+    let lamp = |x| pin("p", x, &long("lamp"));
+
+    // What nobody could read wasn't there for anyone.
+    fs.set_record(CANVAS, "p", b"\0").unwrap();
+    by.pin(&lamp(1.0)).unwrap();
+    undo_last(&by);
+    assert_eq!(fs.records(CANVAS).unwrap(), []);
+
+    by.pin(&pin("p", 2.0, "Short")).unwrap();
+    by.pin(&lamp(3.0)).unwrap();
+    let damage = |change: &Change| {
+        let mut replaced = change.0.open_table(REPLACED).map_err(broken)?;
+        replaced.insert(4, &b"\0"[..]).map(drop).map_err(broken)
+    };
+    fs.store.write(damage).unwrap();
+    assert_eq!(by.undo(4).unwrap(), None);
+    assert_eq!(fs.pins().unwrap(), [lamp(3.0)]);
+
+    // Only where it stood before was kept, and that says nothing about another view.
+    by.pin(&lamp(4.0)).unwrap();
+    let other = pin("p", 4.0, &long("hinge"));
+    let bytes = serde_json::to_vec(&other).unwrap();
+    fs.set_record(CANVAS, "p", &bytes).unwrap();
+    assert_eq!(by.undo(5).unwrap(), None);
+    assert_eq!(fs.pins().unwrap(), [other]);
 }
 
 #[test]

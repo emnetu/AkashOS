@@ -83,13 +83,14 @@ impl Table {
 }
 
 /// How many columns make `count` equal cells look largest when all of them are in sight.
-pub fn columns(count: usize, cell: Size, screen: Size) -> usize {
+/// None is drawn larger than at `most`, so a few of them share one row.
+pub fn columns(count: usize, cell: Size, screen: Size, most: f64) -> usize {
     let zoom = |columns: usize| {
         let rows = count.div_ceil(columns).max(1);
-        (screen.w / (columns as f64 * cell.w)).min(screen.h / (rows as f64 * cell.h))
+        let fits = (screen.w / (columns as f64 * cell.w)).min(screen.h / (rows as f64 * cell.h));
+        fits.min(most)
     };
     (1..=count.max(1))
-        .rev()
         .max_by(|a, b| zoom(*a).total_cmp(&zoom(*b)))
         .unwrap_or(1)
 }

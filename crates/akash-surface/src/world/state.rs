@@ -345,13 +345,42 @@ impl World {
             thing.slot.set(slot);
         }
         place.things.set(things);
+        self.make_way(place);
+    }
+
+    /// What was opened in a place before its things came gives way to them. The view goes
+    /// along with the one someone is in, so for them it stays where it is.
+    fn make_way(&self, place: Place) {
+        let ground = self.ground(place);
+        for thing in self.loose.get_untracked() {
+            let was = self.rect(thing);
+            if !thing.placed.get_untracked() || !was.touches(&ground) {
+                continue;
+            }
+            let taken = self.taken(Some(thing.key));
+            let size = Size { w: was.w, h: was.h };
+            let rect = self.clear(&taken, size, thing.about, thing.place);
+            thing.slot.update(|slot| slot.rect = rect);
+            if self.at.get_untracked().thing == Some(thing.key) {
+                let goal = self.view.goal();
+                self.view.jump(Camera {
+                    x: goal.x + rect.x - was.x,
+                    y: goal.y + rect.y - was.y,
+                    ..goal
+                });
+            }
+        }
     }
 
     // Going somewhere on purpose.
 
     pub fn everything(&self) {
         focus::remember(*self);
-        let last = self.at.get_untracked().place;
+        let last = self
+            .at
+            .get_untracked()
+            .place
+            .or_else(|| focus::on_card(*self));
         self.at.set(At::default());
         self.view.fly(self.camera_for(At::default()));
         focus::to_card(*self, last);
@@ -444,7 +473,9 @@ impl World {
                 .iter()
                 .map(|place| layout::cell(place.spot.get_untracked()))
                 .collect();
-            let from = place.and_then(|key| self.place(key));
+            let from = place
+                .or_else(|| focus::on_card(*self))
+                .and_then(|key| self.place(key));
             let next = match from {
                 Some(place) => {
                     toward(place.spot.get_untracked(), direction, &rects).map(|index| places[index])
@@ -542,7 +573,12 @@ impl World {
     /// The window onto the world has another size. A view that showed exactly one level
     /// still does, unless only the line at the bottom has grown.
     pub fn fit(&self, sky: Size) {
-        let at = self.at.get_untracked();
+        // From far away one card may be chosen, and still everything is in view.
+        let at = if self.inside.get_untracked() {
+            self.at.get_untracked()
+        } else {
+            At::default()
+        };
         let framed = self.view.is_at(self.camera_for(at));
         let window = self.view.resized(sky);
         if framed && self.view.is_flying() {
@@ -588,7 +624,10 @@ impl World {
                 place: thing.place,
                 thing: Some(thing.key),
             });
-            self.show(self.rect(thing));
+            let from = self.vantage(thing.place);
+            let least = layout::READABLE.min(from.zoom);
+            let view = self.view;
+            view.fly(from.showing(self.rect(thing), view.screen(), GAP, least));
             focus::into(*self, thing);
             return thing;
         }
@@ -602,7 +641,7 @@ impl World {
         let mut size = thing.body.with_value(Body::size);
         size.h = size.h.max(1.0);
         thing.slot.set(Slot {
-            rect: self.clear(size, about, place),
+            rect: self.clear(&self.taken(None), size, about, place),
             scale: 1.0,
         });
         self.loose.update(|loose| loose.push(thing));
@@ -631,7 +670,7 @@ impl World {
         {
             same
         } else {
-            self.clear_among(&taken, size, thing.about, thing.place)
+            self.clear(&taken, size, thing.about, thing.place)
         };
         thing.slot.set(Slot { rect, scale: 1.0 });
         thing.placed.set(true);
@@ -639,9 +678,10 @@ impl World {
             let about = thing
                 .about
                 .and_then(|key| self.thing(key))
-                .map(|about| self.rect(about));
+                .map(|about| self.rect(about))
+                .or_else(|| Some(self.head(self.place(thing.place?)?)));
             let view = self.view;
-            view.fly(view.goal().making_room(
+            view.fly(self.vantage(thing.place).making_room(
                 rect,
                 about,
                 view.screen(),
@@ -651,52 +691,75 @@ impl World {
         }
     }
 
-    fn clear(&self, size: Size, about: Option<Key>, place: Option<Key>) -> Rect {
-        self.clear_among(&self.taken(None), size, about, place)
+    /// Where to look from when something opens in a place: the view someone has, unless
+    /// they are far away or somewhere else.
+    fn vantage(&self, place: Option<Key>) -> Camera {
+        let goal = self.view.goal();
+        let sky = self.view.screen();
+        let Some(place) = place.and_then(|key| self.place(key)) else {
+            return goal;
+        };
+        let spot = place.spot.get_untracked();
+        if self.inside.get_untracked() && layout::frame(spot).touches(&goal.eye(sky)) {
+            goal
+        } else {
+            layout::place(spot, sky)
+        }
     }
 
-    fn clear_among(
-        &self,
-        taken: &[Rect],
-        size: Size,
-        about: Option<Key>,
-        place: Option<Key>,
-    ) -> Rect {
+    fn clear(&self, taken: &[Rect], size: Size, about: Option<Key>, place: Option<Key>) -> Rect {
         let beside = about
             .and_then(|key| self.thing(key))
-            .map(|about| self.rect(about));
-        let ground = place
-            .and_then(|key| self.place(key))
-            .map(|place| layout::frame(place.spot.get_untracked()));
-        let near = self.inside.get_untracked();
-        let eye = self.view.goal().eye(self.view.screen());
+            .map(|about| self.rect(about))
+            .or_else(|| Some(self.ground(self.place(place?)?)));
+        let eye = self.vantage(place).eye(self.view.screen());
         clear_spot(
             Wanted {
                 size,
-                beside: beside.or(ground.filter(|_| !taken.is_empty())),
-                eye: ground
-                    .filter(|ground| !near || !ground.touches(&eye))
-                    .unwrap_or(eye),
+                beside,
+                eye,
                 gap: GAP,
             },
             taken,
         )
     }
 
+    fn head(&self, place: Place) -> Rect {
+        let needs = place
+            .standing
+            .with_untracked(|standing| standing.needs.len());
+        layout::head(place.spot.get_untracked(), needs)
+    }
+
+    /// What a place covers now: its heading and its things. One that nobody has been near
+    /// yet can still fill its whole frame.
+    fn ground(&self, place: Place) -> Rect {
+        if !self.drawn.with_untracked(|drawn| drawn.contains(&place)) {
+            return layout::frame(place.spot.get_untracked());
+        }
+        let head = self.head(place);
+        let things = place.things.get_untracked();
+        Rect::around(
+            things
+                .into_iter()
+                .map(|thing| self.rect(thing))
+                .chain([head]),
+        )
+        .unwrap_or(head)
+    }
+
     /// Everything that a new thing may not cover.
     fn taken(&self, except: Option<Key>) -> Vec<Rect> {
-        let things = self.around().into_iter();
-        let heads = self.places.with_untracked(|places| {
-            places
-                .iter()
-                .filter(|place| !place.desk)
-                .map(|place| layout::frame(place.spot.get_untracked()))
-                .collect::<Vec<_>>()
-        });
-        things
-            .filter(|thing| Some(thing.key) != except && thing.placed.get_untracked())
-            .map(|thing| self.rect(thing))
-            .chain(heads)
+        let places = self.places.get_untracked();
+        let open = self.loose.get_untracked();
+        places
+            .into_iter()
+            .map(|place| self.ground(place))
+            .chain(
+                open.into_iter()
+                    .filter(|thing| Some(thing.key) != except && thing.placed.get_untracked())
+                    .map(|thing| self.rect(thing)),
+            )
             .collect()
     }
 

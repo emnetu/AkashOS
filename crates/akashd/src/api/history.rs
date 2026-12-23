@@ -45,7 +45,7 @@ async fn undo(State(services): Shared, Path(seq): Path<u64>) -> Reply<Json<UndoO
             services.fs.by(Actor::Person).undo(seq)?
         };
         let mut outcome = outcome.ok_or_else(|| {
-            let words = "This change is no longer in the history.";
+            let words = "This change can no longer be undone.";
             Fault::new(StatusCode::NOT_FOUND, words)
         })?;
         // As on the canvas, a pin shows its items as they are now.
