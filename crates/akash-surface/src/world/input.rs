@@ -13,10 +13,10 @@ use web_sys::{
 };
 
 use super::{
-    flag, focus,
+    areas, flag, focus,
     focus::Why,
     layout,
-    state::{At, World},
+    state::{At, Thing, World},
     thing::{is_ground, scrolls},
 };
 
@@ -27,6 +27,36 @@ const WHEEL: f64 = 0.0023;
 const PINCH: f64 = 0.008;
 /// A turn of the wheel that began in a text stays there this long after its last step.
 const SAME_TURN_MS: f64 = 300.0;
+
+/// A key for the areas: one with Ctrl or Alt, or a function key, that the frame doesn't
+/// want itself. Plain letters are never here, because they begin a question.
+pub struct Pressed<'a> {
+    pub event: &'a KeyboardEvent,
+    /// The caret is in a text. What people expect there, like `Ctrl+C`, should stay.
+    pub writing: bool,
+    /// The thing someone is at.
+    pub thing: Option<Thing>,
+}
+
+impl Pressed<'_> {
+    /// Whether it is this key with Ctrl (or Command) and nothing else: `key.ctrl("p")`.
+    pub fn ctrl(&self, key: &str) -> bool {
+        let event = self.event;
+        (event.ctrl_key() || event.meta_key())
+            && !event.alt_key()
+            && !event.shift_key()
+            && event.key().eq_ignore_ascii_case(key)
+    }
+
+    /// The same with Shift as well.
+    pub fn ctrl_shift(&self, key: &str) -> bool {
+        let event = self.event;
+        (event.ctrl_key() || event.meta_key())
+            && !event.alt_key()
+            && event.shift_key()
+            && event.key().eq_ignore_ascii_case(key)
+    }
+}
 
 #[derive(Default)]
 struct Hands {
@@ -358,7 +388,22 @@ fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &Keyboard
     if let Some(element) = &element {
         works(world, element, writing && changes && !command);
     }
-    if writing || command || event.alt_key() || inside("[data-keys='own']") {
+    if inside("[data-keys='own']") {
+        return false;
+    }
+    let function = key
+        .strip_prefix('F')
+        .is_some_and(|number| number.parse::<u8>().is_ok());
+    if command || event.alt_key() || function {
+        let thing = world.at.get_untracked().thing;
+        let pressed = Pressed {
+            event,
+            writing,
+            thing: thing.and_then(|key| world.thing(key)),
+        };
+        return areas::press(world, &pressed);
+    }
+    if writing {
         return false;
     }
     let pressable = inside("button, a, summary, [role='button']");

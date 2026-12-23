@@ -9,6 +9,7 @@
 //! | `place.rs`, `thing.rs` | a project and a thing, from far and from near |
 //! | `ask/`, `answers.rs` | the asking field, and what comes of it |
 //! | `deeds.rs`, `flag.rs` | doing something with a way back, and what needs the person |
+//! | `help.rs` | the page about keys |
 //! | `source.rs`, `stream.rs` | the service: how everything stands, and what changes by itself |
 //! | `areas.rs` | the only file that knows the areas |
 //! | `system/`, `agents/`, `work/` | the areas |
@@ -21,6 +22,7 @@ mod camera;
 mod deeds;
 mod flag;
 mod focus;
+mod help;
 mod input;
 mod layout;
 mod look;
@@ -106,9 +108,11 @@ fn Window() -> impl IntoView {
                 </div>
             </header>
             <div class="w-sky" node_ref=sky>
-                <div class="w-world" node_ref=layer style=move || {
-                    format!("--k:{:.5}", 1.0 / world.view.drawn.get().zoom)
-                }>
+                <div
+                    class="w-world"
+                    node_ref=layer
+                    style=("--k", move || format!("{:.5}", 1.0 / world.view.drawn.get().zoom))
+                >
                     <place::Cards />
                     <div class="w-near" inert=move || !world.inside.get()>
                         <For

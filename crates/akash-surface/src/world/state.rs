@@ -9,7 +9,7 @@ use akash_space::{Camera, Direction, Point, Rect, Size, Slot, Wanted, clear_spot
 use leptos::prelude::*;
 
 use super::{
-    areas::Body,
+    areas::{self, Body},
     ask::Asking,
     camera::View,
     deeds::Said,
@@ -76,7 +76,7 @@ pub struct Place {
     pub things: RwSignal<Vec<Thing>>,
     pub desk: bool,
     pub in_sight: RwSignal<bool>,
-    /// What will stand here once somebody comes near.
+    /// What the sample stands here once somebody comes near.
     waiting: StoredValue<Vec<New>, LocalStorage>,
     /// The thing that was used here last.
     pub last: StoredValue<Option<Key>>,
@@ -94,13 +94,6 @@ pub struct NewPlace {
 impl PartialEq for Place {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
-    }
-}
-
-impl Place {
-    /// What will stand here once somebody comes near.
-    pub fn fill_with(&self, things: Vec<New>) {
-        self.waiting.set_value(things);
     }
 }
 
@@ -191,6 +184,17 @@ impl World {
     pub fn place(&self, key: Key) -> Option<Place> {
         self.places
             .with_untracked(|places| places.iter().find(|place| place.key == key).copied())
+    }
+
+    /// Where a project stands, if its folder is open.
+    pub fn place_of(&self, project: &ProjectId) -> Option<Place> {
+        let is_its = |place: &&Place| {
+            place
+                .project
+                .with_untracked(|own| own.as_ref() == Some(project))
+        };
+        self.places
+            .with_untracked(|places| places.iter().find(is_its).copied())
     }
 
     /// The place someone is in, or the one an open thing belongs to.
@@ -295,14 +299,21 @@ impl World {
         if self.drawn.with_untracked(|drawn| drawn.contains(&place)) {
             return;
         }
-        self.furnish(
-            place,
+        let things = if self.sample {
             place
                 .waiting
                 .try_update_value(std::mem::take)
-                .unwrap_or_default(),
-        );
+                .unwrap_or_default()
+        } else {
+            self.things_in(place)
+        };
+        self.furnish(place, things);
         self.drawn.update(|drawn| drawn.push(place));
+    }
+
+    /// What the areas stand in a place.
+    pub fn things_in(&self, place: Place) -> Vec<New> {
+        self.lasting(|| untrack(|| areas::things_in(*self, place)))
     }
 
     /// Adds things to a place. What already stands there stays as it is.
@@ -543,8 +554,28 @@ impl World {
 
     // Opening something beside what it is about.
 
-    /// Stands something new beside what it is about. If it is open already, goes to it.
+    /// Stands something new beside what it is about: a thing, or else the one someone is
+    /// at. If it is open already, goes to it.
     pub fn open(&self, new: New, about: Option<Key>) -> Thing {
+        let about = about.or(self.at.get_untracked().thing);
+        let place = about
+            .and_then(|key| self.thing(key)?.place)
+            .and_then(|key| self.place(key))
+            .or_else(|| self.here())
+            .or_else(|| self.desk());
+        self.open_at(place, new, about)
+    }
+
+    /// The same in a place that nobody has to be in. The view goes there, and `Esc` leads
+    /// back.
+    pub fn open_in(&self, place: Place, new: New, about: Option<Key>) -> Thing {
+        self.open_at(Some(place), new, about)
+    }
+
+    fn open_at(&self, place: Option<Place>, new: New, about: Option<Key>) -> Thing {
+        if let Some(place) = place {
+            self.draw_place(place);
+        }
         let open = self.loose.with_untracked(|loose| {
             loose
                 .iter()
@@ -561,8 +592,7 @@ impl World {
             focus::into(*self, thing);
             return thing;
         }
-        let about = about.or(self.at.get_untracked().thing);
-        let place = self.here().or_else(|| self.desk()).map(|place| place.key);
+        let place = place.map(|place| place.key);
         let thing = self.new_thing(new, place, about, true);
         self.trail.interrupt(*self, Why::Opened(thing.key));
         self.at.set(At {
@@ -639,13 +669,14 @@ impl World {
             .and_then(|key| self.place(key))
             .map(|place| layout::frame(place.spot.get_untracked()));
         let near = self.inside.get_untracked();
+        let eye = self.view.goal().eye(self.view.screen());
         clear_spot(
             Wanted {
                 size,
                 beside: beside.or(ground.filter(|_| !taken.is_empty())),
                 eye: ground
-                    .filter(|_| !near)
-                    .unwrap_or_else(|| self.view.goal().eye(self.view.screen())),
+                    .filter(|ground| !near || !ground.touches(&eye))
+                    .unwrap_or(eye),
                 gap: GAP,
             },
             taken,

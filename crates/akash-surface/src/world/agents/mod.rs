@@ -7,13 +7,14 @@ mod sample;
 use std::collections::HashMap;
 
 use akash_proto::{
-    Deed, Need, NeedFrom, QuestionId, Run, RunAgent, RunAnswer, RunId, RunQuestion, RunReply,
+    Deed, Need, NeedFrom, Offer, QuestionId, Run, RunAgent, RunAnswer, RunId, RunQuestion, RunReply,
 };
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
-    areas, focus,
+    areas::{self, Pressed, Words},
+    focus,
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -273,6 +274,18 @@ pub fn next(world: World, backwards: bool) -> bool {
         .map_or(0, |i| (i + 1) % open.len());
     crew.show(open.swap_remove(at).1);
     true
+}
+
+pub const KEYS: &[(&str, &str)] = &[];
+
+/// Whether this area took the key.
+pub fn press(_world: World, _key: &Pressed) -> bool {
+    false
+}
+
+/// What can be done here and fits the words, for the asking field.
+pub fn offers(_world: World, _words: &Words) -> Vec<Offer> {
+    Vec::new()
 }
 
 #[component]

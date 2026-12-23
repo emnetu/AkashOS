@@ -38,7 +38,9 @@ pub fn follow(world: World) {
     Effect::new(move |_| {
         let camera = view.drawn.get();
         world.places.track();
-        world.drawn.track();
+        for place in world.drawn.get() {
+            place.things.track();
+        }
         world.loose.track();
         draw_for(world, camera);
     });
