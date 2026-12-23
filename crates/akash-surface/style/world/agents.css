@@ -1,1 +1,185 @@
-/* Agents: runs, their questions and their changes. Class names begin with `w-agents`. */
+/* The sentence and the place it refers to share a thing, not the editor's space. */
+.w-agents-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+.w-agents-roll {
+  min-width: 0;
+  min-height: 0;
+  padding: var(--w-4) var(--w-5);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  line-height: var(--w-loose);
+}
+
+.w-agents-stack > * + * {
+  margin-top: var(--w-3);
+}
+
+.w .w-agents-link {
+  text-decoration: underline;
+  text-decoration-color: var(--w-edge);
+  text-underline-offset: 0.3em;
+}
+
+.w .w-agents-sentence {
+  margin-block: var(--w-4);
+  color: var(--w-ink);
+  font: 480 1.625rem / 1.32 var(--voice);
+}
+
+.w-agents-pair q {
+  quotes: "“" "”" "‘" "’";
+  unicode-bidi: isolate;
+}
+
+.w-agents-said {
+  padding-inline-start: var(--w-3);
+  border-inline-start: 2px solid var(--w-edge);
+}
+
+.w-agents-gap,
+.w-agents-sentence mark {
+  display: inline-block;
+  field-sizing: content;
+  min-width: 5ch;
+  max-width: 100%;
+  padding: 0 var(--w-2);
+  border: 0;
+  border-bottom: 2px solid currentColor;
+  border-radius: var(--w-corner-small);
+  color: var(--w-needs-text);
+  background: color-mix(in srgb, var(--w-needs) 12%, transparent);
+  font: inherit;
+}
+
+.w-agents-option {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--w-2);
+  padding: var(--w-2) var(--w-3);
+  border: 1px solid var(--w-edge);
+  border-radius: var(--w-corner);
+  cursor: pointer;
+}
+
+.w-agents-option + .w-agents-option {
+  margin-top: var(--w-2);
+}
+
+.w-agents-option label {
+  display: flex;
+  gap: var(--w-2);
+}
+
+.w-agents-option label::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  cursor: pointer;
+}
+
+.w-agents-option input {
+  accent-color: var(--w-needs-text);
+}
+
+.w-agents-option:hover,
+.w .w-agents-link:hover {
+  color: var(--w-accent);
+  border-color: var(--w-accent);
+}
+
+.w-agents-option[data-picked] {
+  border-color: var(--w-needs);
+  background: color-mix(in srgb, var(--w-needs) 10%, transparent);
+}
+
+.w-agents-quiet,
+.w-agents-cost {
+  color: var(--w-ink-2);
+}
+
+.w-agents-cost {
+  display: block;
+}
+
+.w-agents-lines {
+  border-inline-start: 1px solid var(--w-line);
+}
+
+.w-agents-lines ol {
+  margin-block: var(--w-3);
+  font: 400 0.875rem / 1.6 var(--w-mono);
+}
+
+.w-agents-lines li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--w-3);
+}
+
+.w-agents-lines li span {
+  min-width: 3ch;
+  color: var(--w-ink-2);
+  text-align: right;
+}
+
+.w-agents-lines code {
+  font: inherit;
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+}
+
+.w-agents-lines [data-here] {
+  color: var(--w-needs-text);
+  background: color-mix(in srgb, var(--w-needs) 10%, transparent);
+}
+
+.w-agents-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--w-2);
+  padding: var(--w-3) var(--w-4);
+  border-top: 1px solid var(--w-line);
+}
+
+.w .w-agents-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--w-2);
+  min-height: 2.375rem;
+  padding: var(--w-1) var(--w-3);
+  border: 1px solid var(--w-edge);
+  border-radius: var(--w-corner);
+}
+
+.w .w-agents-actions .w-agents-go {
+  color: var(--w-needs-ink);
+  background: var(--w-needs);
+  font-weight: 540;
+}
+
+.w-agents-go kbd {
+  color: inherit;
+  border-color: currentColor;
+}
+
+.w-agents-actions button:hover {
+  border-color: currentColor;
+}
+
+.w-agents-actions [aria-disabled="true"] {
+  opacity: 0.72;
+}
+
+.w-agents-back {
+  margin-inline-start: auto;
+}
