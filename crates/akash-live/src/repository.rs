@@ -181,6 +181,7 @@ fn optional<T>(value: io::Result<T>) -> Result<Option<T>> {
     match value {
         Ok(value) => Ok(Some(value)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == ErrorKind::Unsupported => Err(Error::GitGrant),
         Err(e) => Err(e.into()),
     }
 }
@@ -190,7 +191,7 @@ fn oid(bytes: &[u8]) -> Result<ObjectId> {
 }
 
 fn head(project: &dyn Project) -> Result<(Option<String>, Option<ObjectId>)> {
-    let head = project.git_file("HEAD", 4096)?;
+    let head = optional(project.git_file("HEAD", 4096))?.ok_or(Error::Missing)?;
     let head = std::str::from_utf8(&head)
         .map_err(|_| Error::Repository)?
         .trim();
