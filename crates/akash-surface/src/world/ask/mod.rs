@@ -8,7 +8,7 @@ pub mod found;
 pub mod meant;
 pub mod words;
 
-use akash_proto::{Deed, Offer};
+use akash_proto::{Deed, ItemId, Offer};
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
@@ -24,10 +24,6 @@ use found::{Found, PAGE};
 use meant::{Lines, Meant};
 use words::Words;
 
-/// Nobody reads more than this while writing.
-const MOST: usize = 8;
-/// The same above what was found.
-const FEW: usize = 3;
 const PROJECTS: usize = 4;
 /// Fewer letters than this are in nearly every sentence.
 const SAID_LEAST: usize = 3;
@@ -158,6 +154,13 @@ impl Asking {
         world.run(offer.deed);
     }
 
+    /// Opens everything that belongs to one of their things.
+    fn take_related(&self, world: World, id: ItemId, title: &str) {
+        self.close();
+        world.trail.back_to(world, Why::Asked);
+        answers::related(world, id, title);
+    }
+
     /// Opens a row that an area found, from where the person was before they asked.
     fn take_found(&self, world: World, row: usize) {
         self.last.set_value(self.text.get_untracked());
@@ -176,12 +179,8 @@ fn lines(world: World, found: Option<&Found>) -> Lines {
     // Whoever says "find" isn't asking.
     let looks = found.is_some_and(|found| found.asks.is_some());
     let question = (!looks).then(|| answers::offer(world, &words)).flatten();
-    let understood = world.asking.meant.offers(found);
-    let mut lines = meant::ordered(&words, understood, named, question, found);
-    lines
-        .above
-        .truncate(if found.is_some() { FEW } else { MOST });
-    lines
+    let understood = world.asking.meant.now(found);
+    meant::ordered(&words, understood, named, question, found)
 }
 
 /// The projects with this name. If there is none, those that say something with these words.
@@ -292,16 +291,24 @@ pub fn Field() -> impl IntoView {
             })
             .unwrap_or_default()
     });
-    let take = move |at: usize| {
-        let (above, fits) = untrack(|| (above(), fits()));
-        let offer = lines.with_untracked(|lines| match at.checked_sub(fits) {
+    let offer = move |at: usize| {
+        let fits = untrack(fits);
+        lines.with_untracked(|lines| match at.checked_sub(fits) {
             Some(at) => lines.below.get(at).cloned(),
             None => lines.above.get(at).cloned(),
-        });
-        match offer {
-            Some(offer) => asking.take(world, offer),
-            None => asking.take_found(world, at - above),
-        }
+        })
+    };
+    let take = move |at: usize| match offer(at) {
+        Some(offer) => asking.take(world, offer),
+        None => asking.take_found(world, at - untrack(above)),
+    };
+    let take_related = move |at: usize| match offer(at) {
+        Some(Offer {
+            deed: Deed::ShowItem { id },
+            label,
+            ..
+        }) => asking.take_related(world, id, &label),
+        _ => take(at),
     };
     let turn = move |by: isize| {
         let last = untrack(count).saturating_sub(1);
@@ -337,6 +344,7 @@ pub fn Field() -> impl IntoView {
             // A key held down doesn't mean it twice.
             "Enter" if event.repeat() => {}
             _ if count == 0 => return,
+            "Enter" if event.shift_key() => take_related(at),
             "Enter" => take(at),
             _ if long && is("Ctrl Home") => turn(isize::MIN),
             _ if long && is("Ctrl End") => turn(isize::MAX),
@@ -370,7 +378,7 @@ pub fn Field() -> impl IntoView {
                     role="listbox"
                     aria-label=move || match found.with(Option::is_some) {
                         true => "Files, lines and actions",
-                        false => "What you can do",
+                        false => "What you can do, and what you have",
                     }
                 >
                     {move || {

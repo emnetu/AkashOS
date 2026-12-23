@@ -21,7 +21,9 @@ use tokio::{
 };
 
 use crate::{
-    Agent, Agents, Brief, Desk, Error, Result, called,
+    Agent, Agents, Brief, Desk, Error, Result,
+    answers::Told,
+    called,
     outlook::Looks,
     practice::Practice,
     question::{Asked, cause, choice_of, same, sentence, told, written},
@@ -89,7 +91,7 @@ struct Worker {
 pub(crate) struct Draft {
     pub record: Record,
     steps: Vec<RunStep>,
-    now_ms: i64,
+    pub now_ms: i64,
     /// How much of what it was saying became a step.
     taken: usize,
 }
@@ -133,6 +135,7 @@ impl Draft {
         };
         if again.is_none() {
             self.settle();
+            self.put_aside();
         }
         question.cause = cause(&self.record.project, &question);
         self.record.question = Some(question);
@@ -166,7 +169,7 @@ impl Draft {
             return String::new();
         };
         let choice = choice_of(&answer);
-        let told = told(&question, &answer, made);
+        let mut told = told(&question, &answer, made);
         let step = match &answer {
             RunReply::Choice { .. } => "You chose this answer.".into(),
             RunReply::Agent => "You left it to the agent, so its first answer counts.".into(),
@@ -192,10 +195,16 @@ impl Draft {
             read_ms: None,
             used: written(&question, effects),
         };
-        self.record.told = Some((sentence(&question), told.clone()));
+        self.keep(Told {
+            question: question.question_id.clone(),
+            asked: sentence(&question),
+            answer: told.clone(),
+            sent: true,
+        });
         self.record.question = Some(question);
         self.record.asking = None;
         self.state(RunState::Working, "It has your answer and goes on.");
+        self.add_unheard(&mut told);
         told
     }
 
@@ -212,11 +221,14 @@ impl Draft {
             let because = "What it asked about has changed, so it looks again.";
             self.state(RunState::Working, because);
         }
-        format!(
+        let mut tell = format!(
             "There is no answer yet. The project has changed in what you asked about: {}. Look \
-             again. Ask again if you still need the answer, and otherwise go on.",
+             again. If the project answers your question now, say so with found_answer. Ask \
+             again if you still need the answer, and otherwise go on.",
             gone.join(", ")
-        )
+        );
+        self.add_unheard(&mut tell);
+        tell
     }
 
     /// Takes back a question that is still open. `why` is about `path`, if there is one.
@@ -228,7 +240,9 @@ impl Draft {
             // This call never got its answer, so an agent that goes on makes it again.
             QuestionState::Open => self.record.calls = self.record.calls.saturating_sub(1),
             QuestionState::LookingAgain { .. } => {}
-            QuestionState::Answered { .. } | QuestionState::Withdrawn { .. } => return,
+            QuestionState::Answered { .. }
+            | QuestionState::Found { .. }
+            | QuestionState::Withdrawn { .. } => return,
         }
         question.state = QuestionState::Withdrawn {
             at_ms: self.now_ms,
@@ -388,6 +402,7 @@ impl Office {
             because: record.because.clone(),
             started_ms: record.started_ms,
             question: record.question.clone(),
+            earlier: record.earlier.clone(),
             saying: (!saying.0.is_empty()).then_some(saying),
             report: record.report.clone(),
             last: record.last.clone(),
@@ -521,13 +536,13 @@ impl Office {
     pub fn heard(&self, run: &RunId, stop: &Arc<AtomicBool>) {
         let now = self.kernel.now_ms();
         self.touch(run, stop, |live| {
-            let question = live.record.question.as_mut();
-            let Some(QuestionState::Answered { read_ms, .. }) = question.map(|q| &mut q.state)
-            else {
-                return false;
-            };
-            let news = read_ms.is_none();
-            read_ms.get_or_insert(now);
+            let mut news = false;
+            for question in live.record.heard() {
+                if let QuestionState::Answered { read_ms, .. } = &mut question.state {
+                    news |= read_ms.is_none();
+                    read_ms.get_or_insert(now);
+                }
+            }
             news
         });
     }

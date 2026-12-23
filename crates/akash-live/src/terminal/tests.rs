@@ -441,6 +441,24 @@ async fn an_invalid_open_never_contacts_the_worker() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_second_terminal_opens_beside_the_first() {
+    let workspace = workspace();
+    let _first = start(&workspace, "one").await;
+    let second = info("two");
+    let (pty, _second) = transport(second.session_id.clone());
+    let sessions = &workspace.terminals;
+    let place = sessions.place(&second.project_id, second.size).unwrap();
+    sessions
+        .start(second, place, async {
+            tokio::time::sleep(Duration::from_secs(9)).await;
+            Ok(pty)
+        })
+        .await
+        .unwrap();
+    assert_eq!(sessions.catalog().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn opening_distinguishes_a_files_only_project_from_an_unresponsive_worker() {
     let sessions = Sessions::new();
     let place = || sessions.place(&ProjectId("a".into()), SIZE).unwrap();
@@ -454,12 +472,14 @@ async fn opening_distinguishes_a_files_only_project_from_an_unresponsive_worker(
         failed(io::ErrorKind::ConnectionRefused).await,
         Err(Error::TerminalBlocked)
     ));
+    let began = Instant::now();
     assert!(matches!(
         sessions
             .start(info("one"), place(), std::future::pending())
             .await,
         Err(Error::TerminalBlocked)
     ));
+    assert_eq!(began.elapsed(), Duration::from_secs(10));
     assert!(sessions.catalog().is_empty());
 }
 

@@ -291,14 +291,20 @@ impl Change<'_> {
         // Starting from the time also keeps it unique when someone deletes the volume.
         let number = next.max(row.at_ms.try_into().unwrap_or(0));
         about.insert(NEXT, (number + 1).to_le_bytes().as_slice())?;
-        let bytes = serde_json::to_vec(row).map_err(|_| Error::Damaged)?;
-        let sealed = self.keys.seal_row(kernel, number, &bytes)?;
-        let mut rows = self.write.open_table(CHECKPOINTS)?;
-        rows.insert(number, sealed.as_slice())?;
+        self.describe(kernel, number, row)?;
         if let Some(name) = row.became {
             self.write.open_table(BECAME)?.insert(&name.0, number)?;
         }
         Ok(number)
+    }
+
+    /// Also instead of what stood there about this checkpoint.
+    pub fn describe(&self, kernel: &dyn Kernel, number: u64, row: &Row) -> Result<()> {
+        let bytes = serde_json::to_vec(row).map_err(|_| Error::Damaged)?;
+        let sealed = self.keys.seal_row(kernel, number, &bytes)?;
+        let mut rows = self.write.open_table(CHECKPOINTS)?;
+        rows.insert(number, sealed.as_slice())?;
+        Ok(())
     }
 
     /// Notes that a project is on its way back, or with `None` that it isn't any more.
