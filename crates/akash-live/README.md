@@ -197,6 +197,26 @@ to ten first-parent IDs and subjects, newest first) and `partial`. Display
 everything as text. If `partial` is true, some tracked files could not be
 compared; do not label the checkout clean. No repository returns 404.
 
+`POST /api/live/branches {project_id}` lists up to 4,096 local `branches`
+as `{name, id}`, plus `current` (null if detached). A new, unborn branch
+has a name but not yet a commit. Loose heads take priority over packed refs.
+
+`POST /api/live/history {project_id, start?, path?, line?, allow_private?}`
+walks first parents, newest first. `start` is an inclusive full commit ID,
+default HEAD. Add a path for file history, and a one-based line for just
+the edits to that line. Private paths require the same consent as `read`.
+Without `start`, a line number refers to the working file; `uncommitted`
+flags a local edit. With `start`, it refers to that commit. History follows
+renames as in `diff`, maps unchanged lines across insertions and pairs
+replacements by position. It stops at an addition without an earlier line.
+
+`commits` contain `id`, first `parent`, `author` (name only, up to 256
+characters), `authored_ms` (Unix time), `message` (up to 1,024 characters)
+and the historical `path` and `line` when requested. Each page scans at most
+128 commits and returns up to 32. Pass the `start`, `path` and `line` from
+`next` to continue, even after an empty page. `shallow` means earlier
+history is missing locally, not that the boundary author wrote every line.
+
 Only a local `.git` directory in the grant is used. Rust reads Git data via
 the kernel, never runs Git, never discovers parents or follows a gitdir
 pointer, and does not load config, hooks, alternates, remotes or accounts.

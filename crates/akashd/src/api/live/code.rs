@@ -1,7 +1,8 @@
 use akash_live::SaveOutcome;
 use akash_proto::{
-    CompareProject, CreatePath, DeletePath, FileRevision, ProjectDiff, ProjectFile, ProjectSearch,
-    RenamePath, SaveFile, SearchMore, SearchPage,
+    BranchList, CompareProject, CreatePath, DeletePath, FileRevision, HistoryPage, ProjectDiff,
+    ProjectFile, ProjectHistory, ProjectRef, ProjectSearch, RenamePath, SaveFile, SearchMore,
+    SearchPage,
 };
 use axum::{
     Json,
@@ -19,6 +20,8 @@ pub(super) fn routes(api: Routes) -> Routes {
     api.route("/api/live/search", post(search).layer(SMALL))
         .route("/api/live/search/more", post(more).layer(SMALL))
         .route("/api/live/diff", post(diff).layer(SMALL))
+        .route("/api/live/history", post(history).layer(SMALL))
+        .route("/api/live/branches", post(branches).layer(SMALL))
         .route("/api/live/save", post(save).layer(FILE))
         .route("/api/live/undo", post(undo).layer(SMALL))
         .route("/api/live/create", post(create).layer(FILE))
@@ -36,6 +39,17 @@ async fn more(State(s): Shared, Body(request): Body<SearchMore>) -> Reply<Json<S
 
 async fn diff(State(s): Shared, Body(request): Body<CompareProject>) -> Reply<Json<ProjectDiff>> {
     Ok(Json(s.live.diff(request).await?))
+}
+
+async fn history(
+    State(s): Shared,
+    Body(request): Body<ProjectHistory>,
+) -> Reply<Json<HistoryPage>> {
+    Ok(Json(s.live.history(request).await?))
+}
+
+async fn branches(State(s): Shared, Body(request): Body<ProjectRef>) -> Reply<Json<BranchList>> {
+    Ok(Json(s.live.branches(request).await?))
 }
 
 fn outcome(result: SaveOutcome) -> Response {

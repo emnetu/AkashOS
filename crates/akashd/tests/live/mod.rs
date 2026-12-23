@@ -512,6 +512,26 @@ async fn repository_inspection_is_local_to_one_id_even_for_a_new_branch() {
     let snapshot = inspect(0).await.json::<akash_proto::Repository>();
     assert_eq!(snapshot.branch.as_deref(), Some("trunk"));
     assert_eq!(snapshot.changes[0].path, "new.rs");
+    let project = json!({"project_id":projects[0].project_id});
+    let branches = post(&app, "/api/live/branches", project.clone())
+        .await
+        .json::<akash_proto::BranchList>();
+    assert_eq!(branches.current.as_deref(), Some("trunk"));
+    assert!(branches.branches.is_empty());
+    let history = post(&app, "/api/live/history", project)
+        .await
+        .json::<akash_proto::HistoryPage>();
+    assert!(history.commits.is_empty() && history.next.is_none());
+    assert_eq!(
+        post(
+            &app,
+            "/api/live/history",
+            json!({"project_id":projects[0].project_id, "line":1})
+        )
+        .await
+        .status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     let listing = post(
         &app,
         "/api/live/list",

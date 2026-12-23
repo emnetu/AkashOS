@@ -64,6 +64,8 @@ pub enum Error {
     Storage,
     #[error("The local repository is damaged or uses an unsupported format.")]
     Repository,
+    #[error("Choose a line in a text file to see its history.")]
+    HistoryLine,
     #[error("Use a nonempty search of at most 256 bytes and a valid, simple pattern.")]
     Query,
     #[error("This search was replaced or its page has already been read.")]

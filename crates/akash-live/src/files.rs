@@ -286,7 +286,7 @@ fn destination(error: io::Error) -> Error {
     }
 }
 
-fn require_consent(path: &str, allow_private: bool) -> Result<()> {
+pub(super) fn require_consent(path: &str, allow_private: bool) -> Result<()> {
     akash_kernel::check_project_path(path)?;
     if !allow_private && private_project_path(path) {
         return Err(Error::Private);

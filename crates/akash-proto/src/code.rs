@@ -245,3 +245,58 @@ pub enum DiffIssue {
     Inaccessible,
     ScanLimit,
 }
+
+/// First-parent history, starting at HEAD or an inclusive full commit ID.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectHistory {
+    pub project_id: ProjectId,
+    pub start: Option<String>,
+    pub path: Option<String>,
+    /// One-based in the working file, or in `start` when supplied.
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct HistoryPage {
+    pub commits: Vec<GitCommit>,
+    /// Use all three fields on the next request, even after an empty page.
+    pub next: Option<HistoryCursor>,
+    /// This working line has changes not yet in a commit.
+    pub uncommitted: bool,
+    /// The checkout does not contain the earlier history.
+    pub shallow: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct HistoryCursor {
+    pub start: String,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GitCommit {
+    pub id: String,
+    pub parent: Option<String>,
+    pub author: String,
+    pub authored_ms: i64,
+    pub message: String,
+    /// Location at this commit, before walking further back through edits.
+    pub path: Option<String>,
+    pub line: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct BranchList {
+    pub current: Option<String>,
+    pub branches: Vec<GitBranch>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GitBranch {
+    pub name: String,
+    pub id: String,
+}

@@ -353,6 +353,11 @@ async fn developer_round() {
         .post("repository", json!({"project_id":project}))
         .await;
     assert_eq!(status["changes"], json!([]));
+    let heads = window.post("branches", json!({"project_id":project})).await;
+    assert_eq!(heads["current"], status["branch"]);
+    let history = window.post("history", json!({"project_id":project})).await;
+    assert!(history["commits"].as_array().unwrap().len() > 10);
+    assert_eq!(history["commits"][0]["id"], status["commits"][0]["id"]);
     let comparison = window
         .post(
             "diff",
