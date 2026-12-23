@@ -75,8 +75,8 @@ and local repository all use the same files. There is no export or copy step.
 
 | Endpoint under `/api/live/` | Additional fields | Response |
 |---|---|---|
-| `list` | None; `path: ""` for root | Array of `{name, directory}` |
-| `read` | None | `{text, revision}` |
+| `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked}` |
+| `read` | `allow_private` (default false) | `{text, revision}` |
 | `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
 | `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
 
@@ -87,11 +87,15 @@ editor buffer on conflicts. Saves recheck the current bytes after flushing
 the draft, then atomically replace the original. An external editor is not
 locked out between the final check and the rename.
 
-Only existing regular UTF-8 text files up to 256 KiB can be edited. No NULs,
-absolute paths, traversal, links, private filenames, `.git`, alternate data
-streams, or hidden paths except `.gitignore` and `.gitattributes`. Linux
-also requires `openat2` without symlinks or mount crossings. Limit: 4,096
-directory entries, three concurrent blocking jobs and eight file watches.
+Names, including dotfiles, are untrusted display text. Do not turn them into
+markup or commands. `blocked` entries (including `.git` and unsupported names)
+cannot be opened. Private-looking names such as `.env.example`, private keys
+and descendants of `.ssh` require an explicit choice **for that path**. A
+name is a hint, not proof that a file contains no secrets. No editor action
+sends files to a model. No absolute paths, traversal, links or alternate data
+streams. Linux also requires `openat2` without symlinks or mount crossings.
+Limit: 32,768 names or 2 MiB of names per directory. A regular file over
+256 KiB returns 413; binary (NUL) and non-UTF-8 data return distinct 422s.
 
 ## Local repository
 
