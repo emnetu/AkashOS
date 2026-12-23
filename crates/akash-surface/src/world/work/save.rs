@@ -162,7 +162,7 @@ impl File {
             self.draft.note.set(None);
         } else {
             let undo = (!is_back).then_some(Undo::Save(saved.revision));
-            self.draft.say("Saved", undo);
+            self.draft.say("", undo);
         }
     }
 
@@ -181,7 +181,7 @@ impl File {
         match (self.draft.standing.get_untracked(), came) {
             // The two versions speak for themselves.
             (Standing::Two, _) => self.draft.note.set(None),
-            (Standing::Saved, _) => self.draft.say("Saved", None),
+            (Standing::Saved, _) => self.draft.note.set(None),
             (Standing::Draft, Some(came)) => {
                 self.draft.say(format!("{came} Ctrl S saves both."), None);
             }

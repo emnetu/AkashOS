@@ -28,9 +28,10 @@ pub enum Standing {
     Two,
 }
 
-/// One sentence about what just happened to a file, and what takes it back.
+/// What just happened to a file, and what takes it back.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
+    /// Empty when the header says enough.
     pub text: String,
     pub undo: Option<Undo>,
     /// When the next letter may take it away.

@@ -22,6 +22,7 @@ mod spot;
 mod start;
 mod state;
 mod text;
+mod told;
 mod typing;
 
 use akash_proto::{Deed, Offer, ProjectId};

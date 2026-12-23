@@ -20,28 +20,29 @@ pub fn Head(work: Work, file: File, current: Memo<bool>) -> impl IntoView {
     let name = {
         let path = path.clone();
         move || match current.get() {
-            true => Either::Left(view! { <h3><code>{path.clone()}</code></h3> }),
+            true => Either::Left(view! {
+                <h3 class="w-work-path" aria-label=path.clone()>{parts(&path)}</h3>
+            }),
             false => Either::Right(view! {
                 <button
+                    class="w-work-path link"
+                    aria-label=path.clone()
                     data-field=format!("turn-{}", file.key)
                     on:mousedown=stay
                     on:click=move |_| work.turn_to(file)
                 >
-                    <code class="link">{path.clone()}</code>
+                    {parts(&path)}
                 </button>
             }),
         }
     };
     let said = Memo::new(move |_| said(file, current.get()));
-    let waits = move || {
-        let told = file.draft.note.with(Option::is_some) && current.get();
-        file.draft.standing.get() == Standing::Two && !told
-    };
+    let waits = move || file.draft.standing.get() == Standing::Two;
     view! {
         <header class="line">
             {name}
             <small>{move || file.long()}</small>
-            <p class="w-work-said" class:needs=waits role="status">{said}</p>
+            <small class="w-work-said" class:needs=waits role="status">{said}</small>
             <span class="line tail">
                 <Show when=move || current.get()>
                     <Acts work file />
@@ -67,22 +68,22 @@ pub fn Head(work: Work, file: File, current: Memo<bool>) -> impl IntoView {
     }
 }
 
-/// What just happened to the file, or else how it stands. The files below only say what
-/// isn't saved.
-fn said(file: File, is_current: bool) -> String {
-    let draft = file.draft;
-    let note = draft.note.with(|note| Some(note.as_ref()?.text.clone()));
-    if let Some(note) = note.filter(|_| is_current) {
-        return note;
-    }
+/// The folder gives way where there is little room, and the name of the file stays.
+fn parts(path: &str) -> impl IntoView + use<> {
+    let name = path.rfind('/').map_or(0, |slash| slash + 1);
+    let (folder, name) = path.split_at(name);
+    view! { <code>{folder.to_owned()}</code> <code>{name.to_owned()}</code> }
+}
+
+/// How the file stands. The files below only say what isn't saved.
+fn said(file: File, is_current: bool) -> &'static str {
     let is_there = file.state.get() == State::Ready && !file.gone.get();
-    match draft.standing.get() {
+    match file.draft.standing.get() {
         Standing::Two => "Two versions",
         Standing::Draft => "Draft · not saved",
         Standing::Saved if is_current && is_there => "Saved",
         Standing::Saved => "",
     }
-    .to_owned()
 }
 
 #[component]
@@ -90,18 +91,14 @@ fn Acts(work: Work, file: File) -> impl IntoView {
     let draft = file.draft;
     let undo = Memo::new(move |_| draft.note.with(|note| note.as_ref()?.undo.clone()));
     let undo = move || {
-        let undo = undo.get()?;
-        let label = match undo {
-            Undo::Save(_) => "Undo save",
-            Undo::Choice => "Undo choice",
-        };
+        let undo = undo.get().filter(|undo| *undo != Undo::Choice)?;
         Some(view! {
             <button
                 class="link"
                 on:mousedown=stay
                 on:click=move |_| work.take_back(file, undo.clone())
             >
-                {label}
+                "Undo save"
             </button>
         })
     };

@@ -11,6 +11,7 @@ use super::{
     start::Brief,
     state::{FIRST, File, State, Work},
     text::{Text, characters},
+    told::Told,
 };
 
 /// How many changed files show before the rest is counted.
@@ -108,13 +109,8 @@ fn Opened(work: Work, file: File) -> impl IntoView {
                 {move || match refusal.get() {
                     Some(refusal) => Either::Left(view! { <Refused work file refusal /> }),
                     None => Either::Right(view! {
-                        <Show when=move || file.gone.get()>
-                            <p class="notice" role="status">
-                                "This file isn't in the project any more. What you see is its last text. "
-                                "Saving writes it again."
-                            </p>
-                        </Show>
                         <Lines work file />
+                        <Told work file />
                         <Choice work file />
                         <Show when=move || file.state.get() == State::Loading>
                             <p class="w-work-opening w-work-late">"Opening"</p>
