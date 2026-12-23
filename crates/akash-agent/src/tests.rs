@@ -179,6 +179,64 @@ fn metric_windows_use_sum_mean_and_last_instead_of_retyping_values() {
     assert_eq!(view.cards[0].variant, "compare");
 }
 
+/// A goal is for one day. Over a week a total is held against seven times that, and nobody set
+/// a goal of 210 a day.
+#[test]
+fn the_goal_of_a_total_is_what_one_day_has_to_reach() {
+    let with_goal = |rollup: Rollup, title: &str, goal: f64| {
+        let mut hit = metric("a", title, Unit::Count, rollup);
+        if let ItemBody::Metric(metric) = &mut hit.item.body {
+            metric.goal = Some(goal);
+        }
+        hit
+    };
+    let orders = with_goal(Rollup::Sum, "Preorders", 30.0);
+    let said = |request: &str| {
+        let summary = compose(request, vec![orders.clone()]).summary;
+        summary.expect(request)
+    };
+    let goal = said("What is our goal for preorders?");
+    assert!(
+        goal.starts_with("Your preorders goal is 30 a day."),
+        "{goal}"
+    );
+    // The last seven days came to 189, and seven times 30 is 210.
+    for request in [
+        "What is our goal for preorders?",
+        "How far are we from our preorders goal?",
+        "Are we on track for our preorders goal?",
+    ] {
+        let said = said(request);
+        assert!(said.contains("189 preorders in the last 7 days"), "{said}");
+        assert!(said.contains("21 short"), "{said}");
+        assert!(!said.contains("210"), "{said}");
+    }
+    // An average is held against the goal itself, and a level is not something per day.
+    let score = with_goal(Rollup::Mean, "Focus score", 30.0);
+    let far = compose("How far am I from my focus goal?", vec![score]).summary;
+    let far = far.unwrap();
+    assert!(far.contains("3 short of your 30 goal"), "{far}");
+    let readers = with_goal(Rollup::Last, "Newsletter readers", 40.0);
+    let level = compose("What is our goal for newsletter readers?", vec![readers]).summary;
+    let level = level.unwrap();
+    assert!(
+        level.starts_with("Your newsletter readers goal is 40. 30 newsletter readers now"),
+        "{level}"
+    );
+}
+
+/// Today can still pass 31, so it is not yet one of the days that stayed below.
+#[test]
+fn a_day_that_is_not_over_is_not_counted_as_one_that_fell_short() {
+    let orders = metric("a", "Preorders", Unit::Count, Rollup::Sum);
+    let request = "How many days had less than 31 preorders in the last 7 days?";
+    let summary = compose(request, vec![orders]).summary.unwrap();
+    assert!(
+        summary.starts_with("6 of 6 days were below 31."),
+        "{summary}"
+    );
+}
+
 #[test]
 fn hydration_is_limited_to_the_selection() {
     let selection = select(

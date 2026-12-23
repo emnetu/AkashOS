@@ -18,7 +18,10 @@ pub use linux::{LinuxKernel, PrivateScratch};
 pub use machine::SessionMeter;
 pub use machine::{MachineSubscription, Workload, Workloads};
 pub use memory::MemoryKernel;
-pub use project::{Entry, Project, Terminal, check_project_path};
+pub use project::{
+    Entry, Project, ProjectEditor, ProjectReader, Terminal, check_project_path,
+    private_project_path,
+};
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
 pub use pty::{SERVICE_UID, WORKER_UID, open_pty};
 

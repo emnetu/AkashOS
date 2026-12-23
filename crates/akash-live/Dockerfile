@@ -33,12 +33,8 @@ ENTRYPOINT ["/service-test", "--ignored", "--exact", "live::isolated::real_pty_t
 # this empty stage with --build-context live-page=crates/akashd/lab/live.
 FROM scratch AS live-page
 FROM tests AS lab-build
-COPY --from=live-page /index.html /lab/index.html
-ADD --checksum=sha256:908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6 \
-    https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz /tmp/xterm.tgz
+COPY --from=live-page /index.html /screen.js /lab/
 RUN set -eu; target="$(uname -m)-unknown-linux-musl"; \
-    tar -xzf /tmp/xterm.tgz -C /lab --transform='s|.*/||' \
-        package/lib/xterm.js package/css/xterm.css package/LICENSE; \
     CARGO_PROFILE_DEV_DEBUG=0 AKASH_EMBED_SURFACE=/lab cargo build --locked --target "$target" -p akashd; \
     install "target/$target/debug/akashd" /lab-service
 

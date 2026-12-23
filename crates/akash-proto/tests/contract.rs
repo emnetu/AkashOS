@@ -283,3 +283,59 @@ fn a_deed_says_exactly_what_it_does() {
         assert!(from_value::<Deed>(unclear.clone()).is_err(), "{unclear}");
     }
 }
+
+#[test]
+fn the_history_says_who_did_what_and_whether_it_can_be_undone() {
+    let deleted = json!({
+        "kind": "change",
+        "seq": 7,
+        "at_ms": 1,
+        "by": { "who": "agent", "run": "run-1" },
+        "sentence": "Deleted Lease draft",
+        "name": "Lease draft",
+        "target": { "what": "item", "id": "file-lease", "kind": "file" },
+        "can_undo": true,
+        "undoes": null,
+        "bin_until_ms": 2,
+    });
+    let HistoryEntry::Change(change) = from_value(deleted.clone()).unwrap();
+    assert_eq!(change.by.who(), Who::Agent);
+    assert_eq!(to_value(HistoryEntry::Change(change)).unwrap(), deleted);
+
+    for (by, who) in [
+        (Actor::Person, "person"),
+        (Actor::Terminal, "terminal"),
+        (Actor::AkashOs, "akash_os"),
+    ] {
+        assert_eq!(to_value(by.who()).unwrap(), who);
+        assert_eq!(to_value(by).unwrap(), json!({ "who": who }));
+    }
+}
+
+#[test]
+fn only_four_settings_have_a_history() {
+    for recorded in ["name", "appearance", "theme", "motion"] {
+        assert!(from_value::<RecordedSetting>(recorded.into()).is_ok());
+    }
+    for left_out in ["provider", "onboarded", "chatgpt_plan_seen"] {
+        assert!(
+            from_value::<RecordedSetting>(left_out.into()).is_err(),
+            "{left_out}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_undo_shows_both_versions() {
+    let refused = UndoOutcome::ChangedSince {
+        now: Some(HistoryVersion::Settings {
+            settings: Settings::default(),
+        }),
+        before: None,
+    };
+    let sent = to_value(&refused).unwrap();
+    assert_eq!(sent["outcome"], "changed_since");
+    assert_eq!(sent["now"]["what"], "settings");
+    assert_eq!(sent["before"], Value::Null);
+    assert_eq!(from_value::<UndoOutcome>(sent).unwrap(), refused);
+}

@@ -4,21 +4,21 @@
 use std::time::Duration;
 
 use akash_proto::{
-    ChangeKind, ProjectFile, Repository, SessionId, TerminalEvent, TerminalOutput, TerminalSession,
-    TerminalSize,
+    ChangeKind, ProjectFile, Repository, SessionId, StreamEvent, TerminalColor, TerminalEvent,
+    TerminalOutput, TerminalSession, TerminalSize,
 };
 use axum::body::BodyDataStream;
-use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
 use tokio::time::{sleep, timeout};
 
 use super::*;
 
 async fn stream(app: &Router, id: &SessionId, after: u64) -> BodyDataStream {
-    let req = request(
-        "/api/live/terminal/stream",
-        json!({"session_id":id,"after":after}),
-    );
+    subscribe(app, json!([{"session_id":id,"after":after}])).await
+}
+
+async fn subscribe(app: &Router, cursors: Value) -> BodyDataStream {
+    let req = request("/api/stream", json!({"terminals":cursors}));
     let response = app.clone().oneshot(req).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-type"], "application/x-ndjson");
@@ -43,38 +43,41 @@ async fn close(app: &Router, id: &SessionId) -> StatusCode {
         .status
 }
 
-async fn until(stream: &mut BodyDataStream, marker: &[u8]) -> u64 {
+async fn until(stream: &mut BodyDataStream, marker: &str) -> TerminalEvent {
     timeout(Duration::from_secs(15), async {
-        let mut output = Vec::new();
         while let Some(chunk) = stream.next().await {
             let line = chunk.unwrap();
             assert!(line.ends_with(b"\n"));
-            let event: TerminalEvent = serde_json::from_slice(&line).unwrap();
-            match event.event {
-                TerminalOutput::Output { bytes_b64 } => {
-                    output.extend(STANDARD.decode(bytes_b64).unwrap())
+            let StreamEvent::Terminal { event, .. } = serde_json::from_slice(&line).unwrap();
+            match &event.event {
+                TerminalOutput::Screen(screen) if !marker.is_empty() => {
+                    if screen
+                        .scrollback
+                        .iter()
+                        .chain(screen.rows.iter().map(|r| &r.line))
+                        .any(|line| {
+                            line.runs
+                                .iter()
+                                .map(|run| run.text.as_str())
+                                .collect::<String>()
+                                .contains(marker)
+                        })
+                    {
+                        return event;
+                    }
                 }
-                TerminalOutput::Resized { .. } => continue,
-                TerminalOutput::Ended if marker.is_empty() => return event.seq,
-                _ => panic!("unexpected gap or early exit"),
+                TerminalOutput::Screen(_) => {}
+                TerminalOutput::Ended if marker.is_empty() => return event,
+                TerminalOutput::Ended => panic!("shell exited before {marker}"),
             }
-            if !marker.is_empty() && output.windows(marker.len()).any(|bytes| bytes == marker) {
-                return event.seq;
-            }
-            output.drain(..output.len().saturating_sub(marker.len().saturating_sub(1)));
         }
         panic!("the terminal stream ended too soon")
     })
     .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "timed out waiting for {:?}",
-            String::from_utf8_lossy(marker)
-        )
-    })
+    .unwrap_or_else(|_| panic!("timed out waiting for {marker}"))
 }
 
-async fn launch(app: &Router, body: &Value, command: &str, marker: &[u8]) -> SessionId {
+async fn launch(app: &Router, body: &Value, command: &str, marker: &str) -> SessionId {
     let response = post(app, OPEN, body.clone()).await;
     assert_eq!(response.status, StatusCode::OK);
     let id = response.json::<TerminalSession>().session_id;
@@ -82,6 +85,41 @@ async fn launch(app: &Router, body: &Value, command: &str, marker: &[u8]) -> Ses
     input(app, &id, command).await;
     until(&mut output, marker).await;
     id
+}
+
+async fn twelve_terminals(app: &Router, body: &Value, shell: &SessionId) {
+    let mut ids = vec![shell.clone()];
+    for _ in 1..12 {
+        let session = post(app, OPEN, body.clone())
+            .await
+            .json::<TerminalSession>();
+        ids.push(session.session_id);
+    }
+    let cursors = ids
+        .iter()
+        .map(|id| json!({"session_id":id}))
+        .collect::<Vec<_>>();
+    let mut window = subscribe(app, json!(cursors)).await;
+    let mut pending = ids.clone();
+    timeout(Duration::from_secs(5), async {
+        while !pending.is_empty() {
+            let line = window.next().await.unwrap().unwrap();
+            let StreamEvent::Terminal { session_id, event } =
+                serde_json::from_slice(&line).unwrap();
+            if pending.contains(&session_id) {
+                assert!(matches!(event.event, TerminalOutput::Screen(screen) if screen.full));
+                pending.retain(|id| *id != session_id);
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let glance = post(app, "/api/glance", json!({"seq":7,"query":"mail"}));
+    let answer = timeout(Duration::from_millis(100), glance).await.unwrap();
+    assert_eq!(answer.json::<akash_proto::Glance>().seq, 7);
+    for id in &ids[1..] {
+        assert_eq!(close(app, id).await, StatusCode::NO_CONTENT);
+    }
 }
 
 async fn interactive_tools(app: &Router, body: &Value, shell: &SessionId) {
@@ -94,15 +132,15 @@ async fn interactive_tools(app: &Router, body: &Value, shell: &SessionId) {
             "vim -Nu NONE -i NONE -n -c 'call setline(1,\"vim-\".getline(1))' shared.txt && ",
             "test \"$(stty size)\" = '36 120' && printf 'vim-%s\\n' saved\r",
         ),
-        b"vim-editor",
+        "vim-editor",
     )
     .await;
-    let htop = launch(app, body, "htop && printf 'htop-%s\\n' stopped\r", b"Help").await;
+    let htop = launch(app, body, "htop && printf 'htop-%s\\n' stopped\r", "Help").await;
     let server = launch(
         app,
         body,
         "python3 -m http.server 8000 --bind 127.0.0.1\r",
-        b"Serving HTTP on 127.0.0.1",
+        "Serving HTTP on 127.0.0.1",
     )
     .await;
     for id in [&vim, &htop, &server] {
@@ -122,19 +160,23 @@ async fn interactive_tools(app: &Router, body: &Value, shell: &SessionId) {
     }
 
     let mut editor = stream(app, &vim, 0).await;
-    until(&mut editor, b"vim-editor").await;
+    let resumed = until(&mut editor, "vim-editor").await;
+    assert!(matches!(resumed.event, TerminalOutput::Screen(screen) if screen.alternate));
     input(app, &vim, ":wq\r").await;
-    until(&mut editor, b"vim-saved").await;
+    until(&mut editor, "vim-saved").await;
+    drop(editor);
     let mut monitor = stream(app, &htop, 0).await;
-    until(&mut monitor, b"Help").await;
+    until(&mut monitor, "Help").await;
     input(app, &htop, "q").await;
-    until(&mut monitor, b"htop-stopped").await;
+    until(&mut monitor, "htop-stopped").await;
+    drop(monitor);
 
     let mut http = stream(app, &server, 0).await;
-    until(&mut http, b"Serving HTTP on 127.0.0.1").await;
+    until(&mut http, "Serving HTTP on 127.0.0.1").await;
     input(app, &server, "\u{1a}").await;
-    until(&mut http, b"Stopped").await;
+    until(&mut http, "Stopped").await;
     input(app, &server, "fg\r").await;
+    drop(http);
     let mut output = stream(app, shell, 0).await;
     input(
         app,
@@ -145,9 +187,12 @@ async fn interactive_tools(app: &Router, body: &Value, shell: &SessionId) {
         ),
     )
     .await;
-    until(&mut output, b"server-responded").await;
+    until(&mut output, "server-responded").await;
+    drop(output);
+    let mut http = stream(app, &server, 0).await;
     input(app, &server, "\u{3}").await;
-    until(&mut http, b"Keyboard interrupt received").await;
+    until(&mut http, "Keyboard interrupt received").await;
+    drop(http);
     for id in [&vim, &htop, &server] {
         assert_eq!(close(app, id).await, StatusCode::NO_CONTENT);
     }
@@ -181,7 +226,20 @@ async fn real_pty_through_the_service() {
         ),
     )
     .await;
-    let cursor = until(&mut first, b"\x1b[32mready-\xc3\xa9\x1b[0m").await;
+    let ready = until(&mut first, "ready-\u{e9}").await;
+    let cursor = ready.seq;
+    let TerminalOutput::Screen(screen) = ready.event else {
+        panic!()
+    };
+    assert!(
+        screen
+            .rows
+            .iter()
+            .flat_map(|row| &row.line.runs)
+            .any(|run| {
+                run.text.contains("ready-\u{e9}") && run.style.fg == Some(TerminalColor::Index(2))
+            })
+    );
     drop(first);
     input(&app, id, "sleep 1; printf 'still %s\\n' \"$state\"\r").await;
     sleep(Duration::from_millis(1200)).await;
@@ -190,10 +248,10 @@ async fn real_pty_through_the_service() {
         std::slice::from_ref(&session)
     );
     let mut second = stream(&app, id, cursor).await;
-    until(&mut second, b"still here").await;
+    until(&mut second, "still here").await;
     resize(&app, id, 132, 45).await;
     input(&app, id, "stty size\r").await;
-    until(&mut second, b"45 132").await;
+    until(&mut second, "45 132").await;
 
     input(
         &app,
@@ -207,7 +265,7 @@ async fn real_pty_through_the_service() {
         ),
     )
     .await;
-    until(&mut second, b"workspace-written").await;
+    until(&mut second, "workspace-written").await;
     for path in [".env", ".git/HEAD"] {
         let body = json!({"project_id":project.project_id, "path":path});
         assert_eq!(
@@ -241,8 +299,9 @@ async fn real_pty_through_the_service() {
         StatusCode::OK
     );
     input(&app, id, "printf 'seen:%s\\n' \"$(cat shared.txt)\"\r").await;
-    until(&mut second, b"seen:editor").await;
+    until(&mut second, "seen:editor").await;
     drop(second);
+    twelve_terminals(&app, &body, id).await;
     interactive_tools(&app, &body, id).await;
     let saved = post(&app, "/api/live/read", file.clone())
         .await
@@ -264,19 +323,17 @@ async fn real_pty_through_the_service() {
         .json::<ProjectFile>();
     assert_eq!(changed.text, "done");
     let mut replay = stream(&app, id, 0).await;
-    let first_line = replay.next().await.unwrap().unwrap();
-    let gap = serde_json::from_slice::<TerminalEvent>(&first_line).unwrap();
-    assert!(matches!(gap.event, TerminalOutput::Gap));
-    until(&mut replay, b"burst-finished").await;
+    let burst = until(&mut replay, "burst-finished").await;
+    assert!(matches!(burst.event, TerminalOutput::Screen(screen) if screen.scrollback_len == 512));
     input(
         &app,
         id,
         "(trap '' HUP; exec sleep 60) </dev/null >/dev/null 2>&1 & echo $! > \"$HOME/job\"; printf 'job-%s\\n' started\r",
     )
     .await;
-    until(&mut replay, b"job-started").await;
+    until(&mut replay, "job-started").await;
     assert_eq!(close(&app, id).await, StatusCode::NO_CONTENT);
-    until(&mut replay, b"").await;
+    until(&mut replay, "").await;
     assert_eq!(close(&app, id).await, StatusCode::GONE);
 
     let next = post(&app, OPEN, body).await.json::<TerminalSession>();
@@ -290,7 +347,7 @@ async fn real_pty_through_the_service() {
         ),
     )
     .await;
-    until(&mut output, b"saved:kept:done").await;
+    until(&mut output, "saved:kept:done").await;
 
     // No user key, SSH agent or interactive prompt. A refusal after the
     // SSH handshake is success; a DNS failure or TCP timeout is not.
@@ -305,6 +362,6 @@ async fn real_pty_through_the_service() {
         ),
     )
     .await;
-    until(&mut output, b"Permission denied (publickey)").await;
+    until(&mut output, "Permission denied (publickey)").await;
     assert_eq!(close(&app, &next.session_id).await, StatusCode::NO_CONTENT);
 }
