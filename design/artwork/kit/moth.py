@@ -76,6 +76,7 @@ def shoulder(part, width):
     points = [(0, 0.05), (0.06, 0.22), (0.2, 0.50), (0.4, 0.80), (0.6, 0.99), (0.75, 1.02), (0.88, 0.86), (0.96, 0.55), (1, 0.28)]
     return width * along_curve(part, points)
 
+
 def on_wing(shape, side, run, out, lift=0.0):
     """A point `run` along the spine and `out` along the bent paper, `lift` off its face."""
     tail, along, up = spine(shape)
@@ -313,5 +314,6 @@ def build(shape=Shape(), at=(0, 0), turn=0.0, lit=30.0, cord_path=None, warm=(1.
         spin = np.array([[math.cos(math.radians(turn)), -math.sin(math.radians(turn))], [math.sin(math.radians(turn)), math.cos(math.radians(turn))]])
         start = np.array(at) + spin @ np.array([0, base[1] + shape.foot_back - shape.foot + 0.004])
         cord(start, spin @ np.array([0, -1.0]), cord_path, cord_material or matter.cloth())
+
 
 __all__ = ["FOLDED", "Shape", "build", "fuzz", "leaf_frame", "on_wing", "replace", "spine"]

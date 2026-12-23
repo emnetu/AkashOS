@@ -3,10 +3,7 @@
 
 .view,
 .card {
-  /* Paper with fibre in it. A lamp rakes across the fibre, so after dark it is held back. */
-  --laid:
-    linear-gradient(color-mix(in srgb, var(--paper) var(--held-back), transparent) 0 0),
-    url("/textures/paper.webp") 0 0 / 256px, var(--paper);
+  --laid: var(--fibre) 0 0 / 256px, var(--paper);
 }
 .card {
   container-type: inline-size;
@@ -48,21 +45,21 @@
 .turned i {
   position: absolute;
   inset: 0;
-}
-.turned i {
-  background: linear-gradient(
-    225deg,
-    color-mix(in srgb, var(--call) 78%, #fff) 50%,
-    var(--call) 60%,
-    color-mix(in srgb, var(--call) 90%, var(--shade))
-  );
+  background: var(--call);
   clip-path: polygon(0 0, 100% 100%, 12% 100%, 4% 97%, 1% 92%, 0 85%);
 }
-.turned {
-  filter: drop-shadow(-1px 1.5px 1.5px color-mix(in srgb, var(--shade) 40%, transparent));
+.turned::after {
+  content: "";
+  position: absolute;
+  inset: -25%;
+  background: url("/textures/crease.png") center / contain no-repeat;
+  pointer-events: none;
 }
-.view[data-whole="true"]:has(.sheet[data-call="true"]) .paper i {
-  clip-path: polygon(0 0, calc(100% - 2.25rem) 0, 100% 2.25rem, 100% 100%, 0 100%);
+.view[data-whole="true"]:has(.sheet[data-call="true"]) .paper i,
+.view[data-whole="true"]:has(.sheet[data-call="true"]) .paper::before {
+  /* The shadow extends past both edges meeting at the fold. */
+  --cut: calc(2.25rem + 2 * var(--bleed, 0px));
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
 }
 
 .plain {
