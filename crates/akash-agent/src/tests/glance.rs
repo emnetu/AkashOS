@@ -266,3 +266,29 @@ fn only_what_fits_the_words_has_a_score() {
         assert_eq!(scored, if fits { glance.hits.len() } else { 0 }, "{typed}");
     }
 }
+
+/// It looks through what somebody keeps, and not into their projects. So it says where there is
+/// nothing.
+#[test]
+fn nothing_is_only_said_about_where_it_looked() {
+    let world = world(TODAY);
+    for (asked, title) in [
+        (
+            "How does the board decide which ferries to show?",
+            "Nothing in your mail, notes or plans matches “board decide which ferries”",
+        ),
+        (
+            "anything about zebras",
+            "Nothing about zebras in your mail, notes or plans",
+        ),
+    ] {
+        let answer = Answer::read(&world, asked, TODAY, None);
+        let notice = answer.notice();
+        assert_eq!(notice.title, title);
+        assert!(
+            notice.detail.ends_with("Projects weren't searched."),
+            "{}",
+            notice.detail
+        );
+    }
+}
