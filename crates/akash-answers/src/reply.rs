@@ -127,6 +127,7 @@ pub fn reply(told: &RunDetail, review: &RunReview, place: Option<&PlaceId>) -> O
         cards: Vec::new(),
         evidence: Some(Box::new(evidence)),
         followups: Vec::new(),
+        words: None,
         provenance: match run.by.clone() {
             RunAgent::Practice => Provenance::Local,
             RunAgent::Model { provider, model } => Provenance::Model { provider, model },

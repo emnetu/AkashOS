@@ -84,6 +84,7 @@ impl Answer {
             cards: Vec::new(),
             evidence: Some(Box::new(self.evidence)),
             followups: self.next,
+            words: None,
             provenance: Provenance::Local,
             created_ms: clock.now_ms,
         };

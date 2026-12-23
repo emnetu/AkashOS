@@ -366,6 +366,7 @@ impl World {
                 cards,
                 evidence: None,
                 followups: vec![TODAY.into(), DECK.into()],
+                words: None,
                 provenance: Provenance::Local,
                 created_ms: NOW,
             },
