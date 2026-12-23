@@ -286,6 +286,7 @@ dependencies = [
  "akash-fs",
  "akash-kernel",
  "akash-live",
+ "akash-memory",
  "akash-proto",
  "akash-run",
  "anyhow",

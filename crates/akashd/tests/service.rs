@@ -19,6 +19,7 @@ use tower::ServiceExt;
 
 mod history;
 mod live;
+mod memory;
 mod run;
 mod window;
 

@@ -26,6 +26,7 @@ repository = "https://github.com/emnetu/AkashOS"
 akash-kernel = { path = "crates/akash-kernel" }
 akash-proto = { path = "crates/akash-proto" }
 akash-fs = { path = "crates/akash-fs" }
+akash-memory = { path = "crates/akash-memory" }
 akash-cards = { path = "crates/akash-cards" }
 akash-figures = { path = "crates/akash-figures" }
 akash-space = { path = "crates/akash-space" }

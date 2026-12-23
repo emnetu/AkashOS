@@ -1,0 +1,131 @@
+//! Only explicit requests from the authenticated window. Never a model tool.
+
+use std::sync::Arc;
+
+use akash_memory::{Error, Memories};
+use akash_proto::{ConfirmForget, Forget, Memory, MemoryConsent, MemoryId, MemoryQuery, Remember};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+
+use super::{Routes, SMALL, Shared, WHOLE_ITEMS, wait};
+use crate::{
+    Services,
+    reply::{Body, Fault, Reply},
+};
+
+pub(super) fn routes(api: Routes) -> Routes {
+    api.route("/api/memory/status", post(status).layer(SMALL))
+        .route("/api/memory/consent", post(consent).layer(SMALL))
+        .route("/api/memory/remember", post(remember).layer(SMALL))
+        .route("/api/memory/confirm-guess", post(guess).layer(SMALL))
+        .route("/api/memory/correct/{id}", post(correct).layer(SMALL))
+        .route("/api/memory/search", post(search).layer(SMALL))
+        .route("/api/memory/export", post(export).layer(SMALL))
+        .route("/api/memory/import", post(import).layer(WHOLE_ITEMS))
+        .route("/api/memory/forget/preview", post(preview).layer(SMALL))
+        .route("/api/memory/forget", post(forget).layer(SMALL))
+}
+
+impl From<Error> for Fault {
+    fn from(error: Error) -> Self {
+        let status = match error {
+            Error::Missing => StatusCode::NOT_FOUND,
+            Error::Exists | Error::Changed | Error::Off => StatusCode::CONFLICT,
+            Error::Secret | Error::Invalid | Error::Expired | Error::Full => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+            Error::Storage(_) | Error::Kernel(_) => {
+                tracing::error!(%error, "could not access memories");
+                return Self::internal();
+            }
+            Error::Locked | Error::Interrupted => StatusCode::SERVICE_UNAVAILABLE,
+        };
+        Self::new(status, error.to_string())
+    }
+}
+
+async fn access<T: IntoResponse>(
+    s: Arc<Services>,
+    work: impl FnOnce(&Memories) -> akash_memory::Result<T> + Send + 'static,
+) -> Reply<Response> {
+    wait(s, move |s| {
+        // The history route holds the same lock over an undo.
+        let _alone = s.alone();
+        match work(&s.memories) {
+            Ok(answer) => Ok(answer.into_response()),
+            Err(Error::Off) => {
+                Ok((StatusCode::CONFLICT, Json(Memories::not_saved())).into_response())
+            }
+            Err(error) => Err(error.into()),
+        }
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+async fn status(State(s): Shared, _: Body<Empty>) -> Reply<Response> {
+    access(s, |m| m.status().map(Json)).await
+}
+
+async fn consent(State(s): Shared, Body(choice): Body<MemoryConsent>) -> Reply<Response> {
+    access(s, move |m| {
+        m.set_consent(choice)?;
+        m.status().map(Json)
+    })
+    .await
+}
+
+async fn remember(State(s): Shared, Body(fact): Body<Remember>) -> Reply<Response> {
+    access(s, move |m| m.remember(fact).map(Json)).await
+}
+
+async fn guess(State(s): Shared, Body(fact): Body<Remember>) -> Reply<Response> {
+    access(s, move |m| m.confirm_guess(fact).map(Json)).await
+}
+
+async fn correct(
+    State(s): Shared,
+    Path(id): Path<MemoryId>,
+    Body(fact): Body<Remember>,
+) -> Reply<Response> {
+    access(s, move |m| m.correct(id, fact).map(Json)).await
+}
+
+async fn search(State(s): Shared, Body(query): Body<MemoryQuery>) -> Reply<Response> {
+    access(s, move |m| m.search(&query).map(Json)).await
+}
+
+async fn export(State(s): Shared, _: Body<Empty>) -> Reply<Response> {
+    access(s, |m| {
+        let file = [(
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"akash-memories.json\"",
+        )];
+        Ok((file, Json(m.export()?)))
+    })
+    .await
+}
+
+async fn import(State(s): Shared, Body(file): Body<Vec<Memory>>) -> Reply<Response> {
+    access(s, move |m| m.import(file).map(Json)).await
+}
+
+async fn preview(State(s): Shared, Body(target): Body<Forget>) -> Reply<Response> {
+    access(s, move |m| m.preview_forget(target).map(Json)).await
+}
+
+async fn forget(State(s): Shared, Body(yes): Body<ConfirmForget>) -> Reply<Response> {
+    access(s, move |m| {
+        m.forget(&yes.target, &yes.seen)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}

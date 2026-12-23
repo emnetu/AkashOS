@@ -30,8 +30,8 @@ pub const CALLBACK: &str = "/auth/callback";
 pub const HEALTH: &str = "/api/health";
 pub const ENTER: &str = "/api/enter";
 pub const STREAM: &str = "/api/stream";
-/// What acts on the person's projects.
-const DIRECT: [&str; 2] = ["/api/live/", "/api/run/"];
+/// What acts on the person's projects or memories.
+const DIRECT: [&str; 3] = ["/api/live/", "/api/run/", "/api/memory/"];
 
 const FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");

@@ -16,6 +16,7 @@ akash-checkpoints.workspace = true
 akash-fs.workspace = true
 akash-kernel.workspace = true
 akash-live.workspace = true
+akash-memory.workspace = true
 akash-proto.workspace = true
 akash-run.workspace = true
 anyhow.workspace = true
