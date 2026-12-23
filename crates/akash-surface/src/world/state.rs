@@ -62,6 +62,8 @@ pub struct World {
     pub drawn: RwSignal<Vec<Place>>,
     /// What was just done, and the way back.
     pub said: RwSignal<Option<Said>>,
+    /// The caret is in a terminal, where keys belong to the program.
+    pub in_terminal: RwSignal<bool>,
     /// The places are there.
     pub ready: RwSignal<bool>,
     /// Places and things come from the sample, and the window says so.
@@ -215,6 +217,7 @@ impl World {
             near: RwSignal::new(false),
             drawn: RwSignal::new(Vec::new()),
             said: RwSignal::new(None),
+            in_terminal: RwSignal::new(false),
             ready: RwSignal::new(false),
             sample,
             owner: StoredValue::new(Owner::current().expect("the world is made by its root")),

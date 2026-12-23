@@ -18,9 +18,13 @@
 //!
 //! **A key.** What has the focus gets a key first. A thing takes one in what it draws, with
 //! `on:keydown` and `prevent_default()`, and then the world leaves it alone: digits, arrows,
-//! `Space`, even `Esc`. Around a terminal, `data-keys="own"` keeps all of them. Only `F8`,
-//! `Ctrl+K` and `Shift+Esc` always lead out. A key that works anywhere goes into your
-//! `press`, which says whether it took it, and into your `KEYS`, so that people can find it.
+//! `Space`, even `Esc`. `data-keys="own"` around something keeps all of them, and only `F8`,
+//! `Ctrl K` and `Shift Esc` still lead out. Around a terminal, `data-terminal` keeps those too.
+//! A key that works anywhere goes into your `press`, which says whether it took it, and into
+//! your `KEYS`, so that people can find it. You always call it by its name on Windows, and
+//! [`keys`](super::keys) knows what it is on a Mac: `key.is("Ctrl P")` asks whether it was
+//! pressed, `<Keys of="Ctrl P" />` shows it, and `keys::spoken("Ctrl P")` is for
+//! `aria-keyshortcuts`.
 //!
 //! **An entry in the asking field.** Return an [`Offer`] from your `offers` when the words
 //! [`fit`](Words::fit) its label. Its deed arrives in your `run`, exactly as if a button had

@@ -13,6 +13,7 @@ use super::{
     deeds::Offers,
     focus::{self, Why},
     icon::{Icon, Sign},
+    keys::{self, Keys},
     state::{Key, Place, World},
 };
 use crate::canvas::cards::format::{Clock, capital};
@@ -148,6 +149,7 @@ pub fn Mark() -> impl IntoView {
                 class="flag w-flag"
                 data-testid="flag"
                 data-count=move || all.with(Vec::len)
+                aria-keyshortcuts=keys::spoken("F8")
                 on:mousedown=|event| event.prevent_default()
                 on:click=move |_| next(world, false)
             >
@@ -158,7 +160,7 @@ pub fn Mark() -> impl IntoView {
                         n => format!("{n} need you"),
                     }}
                 </span>
-                <kbd>"F8"</kbd>
+                <Keys of="F8" />
             </button>
         </Show>
     }
