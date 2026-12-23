@@ -13,12 +13,14 @@ use crate::{
 };
 
 impl Answer {
+    /// Its time has passed, if only by a minute.
     pub(super) fn late(&self, t: &Todo) -> bool {
-        !t.done && t.due_ms.is_some_and(|ms| self.day.distance(ms) < 0)
+        !t.done && t.due_ms.is_some_and(|ms| ms < self.day.now)
     }
 
+    /// Still to be done before the day is over.
     pub(super) fn today(&self, t: &Todo) -> bool {
-        !t.done && t.due_ms.is_some_and(|ms| self.day.distance(ms) == 0)
+        !t.done && !self.late(t) && t.due_ms.is_some_and(|ms| self.day.distance(ms) == 0)
     }
 
     /// "“Pay Ines's invoice” is 4 days late", "Call Dad by 19:30 today"
@@ -33,6 +35,7 @@ impl Answer {
         match self.day.distance(ms) {
             -1 => format!("{title} was due yesterday"),
             n if n < 0 => format!("{title} is {} days late", -n),
+            0 if self.late(t) => format!("{title} was due today at {}", self.day.time(ms)),
             // Tasks are written as something to do, so they read as one.
             0 => format!("{} by {} today", unstopped(&item.title), self.day.time(ms)),
             n => format!("{title} is due {}", self.day.name(n)),
@@ -155,7 +158,14 @@ impl Answer {
             return self.event(&group.clause, item, lead);
         }
         let next = events.iter().find(|(_, e)| e.end_ms > self.day.now);
-        let next = next.map(|(item, e)| (unstopped(&item.title), self.starts(e)));
+        let next = next.map(|(item, e)| {
+            let starts = if e.start_ms <= self.day.now {
+                format!("on now, until {}", self.day.time(e.end_ms))
+            } else {
+                self.starts(e)
+            };
+            (unstopped(&item.title), starts)
+        });
         let Some((title, starts)) = next else {
             return Said::new(total, hours);
         };
@@ -184,6 +194,12 @@ impl Answer {
             format!("{starts}, {}", away(days))
         } else {
             starts.clone()
+        };
+        let running = e.start_ms <= self.day.now && !past;
+        let time = if running {
+            format!("on now, until {}", self.day.time(e.end_ms))
+        } else {
+            time
         };
         let when = format!("{title} {is} {time}");
         // Once it has been named, "it" will do.

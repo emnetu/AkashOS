@@ -762,3 +762,134 @@ the contract >> how many pages is it => file:#kura-contract | 9
 call with theo >> what did he write => email:#brass-delay || ~ email:from=theo
 ? what needs a reply >> start with the most urgent => email:#venue-headcount
 my notes >> the one about names => note:#moth-names
+
+## mail and tasks
+kenji's mail and what i still owe him => email:from=kenji + todo:#headcount
+the email from ines and the thing i have to do about it => email:#ines-invoice + todo:#invoice-ines
+messages and to-dos about the press => email:#press-embargo + todo:#press-images || ~ email:#press-embargo + todo:#press-images
+the library email and the errand that goes with it => email:#library-loans + todo:#library-books
+
+## mail and events
+theo's last mail and when we're talking => email:#brass-delay + agenda:#theo-call
+flight confirmation and the flight itself => email:#flight-confirmation + agenda:#flight-tokyo
+show me what noor wrote and when i see her next => email:from=noor + agenda:#noor-checkin || email:#noor-checkin + agenda:#noor-checkin
+
+## mail and files
+kenji's loading email and the floor plan => email:#kura-loading + file:#kura-floorplan
+the quote from the freight company and our launch budget => email:#freight-quote + file:#launch-budget
+
+## mail and photos
+ines's email about the picks and the final shots => email:#ines-picks + media:album=final
+saoirse's message and the picture of the lamp switched off => email:#press-embargo + media:#moth-04
+
+## mail and notes
+what did saoirse ask for and what quote did i draft => email:#press-embargo + note:#press-quote
+the hinge samples mail and my ideas for it => email:#hinge-samples + note:#hinge-ideas
+
+## mail and numbers
+priya's email and the preorder numbers she liked => email:#investor-note + metric:#preorders
+noor's checkout email and the conversion rate => email:#checkout-broken + metric:#conversion
+
+## tasks and events
+everything i have to do and be at tomorrow => todo:day=1 + agenda:day=1
+tasks and appointments on day+2 => todo:day=2 + agenda:day=2
+the care card task and the printer visit => todo:#care-card-proof + agenda:#care-card-proof
+
+## tasks and files
+? the slide i have to fix and the deck it's in => todo:#dusk-slide + file:#tokyo-deck
+the headcount task plus the contract => todo:#headcount + file:#kura-contract
+
+## tasks and photos
+the dusk photo and the task about the slide => media:#moth-05 + todo:#dusk-slide
+
+## tasks and notes
+packing for tokyo, the task and the list => todo:#pack + note:#packing
+dad's present, the task and my ideas => todo:#dad-present + note:#dad-birthday
+
+## tasks and numbers
+overdue tasks and how i've been sleeping => todo:overdue + metric:#sleep || todo:overdue + chart:#sleep
+what's due today and today's preorders => todo:today + metric:#preorders
+
+## events and files
+launch day and the floor plan => agenda:#moth-launch + file:#kura-floorplan
+? the rehearsal and the deck => agenda:#talk-rehearsal + file:#tokyo-deck
+
+## events and photos
+the photo shoot and the photos from it => agenda:#moth-shoot + media:album=final
+our first visit to kura hall and the pictures from it => agenda:#kura-visit + media:album=kura || note:#kura-visit + media:album=kura
+
+## events and notes
+dad's birthday lunch and my notes for it => agenda:#dad-birthday + note:#dad-birthday
+when is the launch and what am i saying => agenda:#moth-launch + note:#launch-talk
+
+## events and numbers
+today's meetings and how focused i've been this week => agenda:day=0 + metric:#focus || agenda:day=0 + chart:#focus
+launch date and preorders so far => agenda:#moth-launch + metric:#preorders
+
+## files and photos
+press kit and the photo of the hinge => file:#press-kit + media:#moth-02
+floor plan and photos of the hall => file:#kura-floorplan + media:album=kura
+
+## files and notes
+the brand document and the pricing note => file:#brand-notes + note:#pricing
+the hinge drawing and what i wrote about hinges => file:#hinge-drawing + note:#hinge-ideas
+
+## files and numbers
+the preorder list and the preorder count => file:#preorder-list + metric:#preorders
+our budget next to revenue => file:#launch-budget + metric:#revenue
+
+## notes and photos
+names we rejected and the lamp photos => note:#moth-names + media:album=final
+notes and photos from the kura visit => note:#kura-visit + media:album=kura
+
+## notes and numbers
+how am i sleeping and what did i write about 3am => metric:#sleep + note:#three-am || chart:#sleep + note:#three-am
+
+## photos and numbers
+final shots and the owner rating => media:album=final + metric:#rating
+
+## a number and a chart
+this week's revenue and a chart of visits => metric:#revenue + chart:#visits
+sleep last night and a graph of the last month => chart:#sleep
+revenue today and its trend => chart:#revenue
+
+## three kinds
+theo's email, the hinge drawing and my ideas => email:#brass-delay + file:#hinge-drawing + note:#hinge-ideas
+kura hall contract, floor plan and photos => file:#kura-contract,#kura-floorplan + media:album=kura
+the launch, its budget and my talk => ~ agenda:#moth-launch + file:#launch-budget
+
+## one kind is enough
+just the drawing, not the email => file:#hinge-drawing
+only my own notes about tokyo => note:#packing,#kura-visit
+is there a photo of the doorway => media:#kura-03
+what's on the packing list => note:#packing
+who takes the photos => ~ email:from=ines | Ines
+what did i jot down about names => note:#moth-names
+the appointment at the printer => agenda:#care-card-proof
+what do i owe ines => ~ todo:#invoice-ines || ~ email:#ines-invoice | 1,800
+latest on the hinges => email:#brass-delay || ~ email:#brass-delay
+what's new with the press => ~ email:#press-embargo
+show the email, not the task, about the headcount => email:#venue-headcount
+did the parcel ship and what's in it => email:#millrace-parcel
+the photo ines kept => media:#moth-04
+how many people are coming => ~ email:#noor-checkin || ~ todo:#headcount | 96
+
+## numbers
+preorders and how they've changed => chart:#preorders || metric:#preorders
+newsletter readers now versus a month ago => chart:#subscribers || metric:#subscribers
+show me revenue, visits and conversion => metric:#revenue,#visits,#conversion
+compare this week's sleep with last week's => chart:#sleep || metric:#sleep
+how has revenue been trending since november => chart:#revenue
+sleep, please => metric:#sleep
+rating right now => metric:#rating
+daily visits this month => chart:#visits
+visits by day in december => chart:#visits
+
+## what goes with something
+what goes with the hinge email from theo => ~ note:#hinge-ideas + file:#hinge-drawing
+anything related to the care card => ~ todo:#care-card-proof || ~ agenda:#care-card-proof
+what else is there on the press piece => ~ email:#press-embargo || ~ todo:#press-images
+
+## doing
+book me a flight to tokyo => agenda:#flight-tokyo | can't book
+what do i still have to do before the launch => ~ todo:#press-images,#headcount

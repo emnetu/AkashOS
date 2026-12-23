@@ -132,7 +132,7 @@ fn mixed_briefing_observes_local_midnight_completion_and_meeting_times() {
     let hits = vec![
         task("yesterday", NOW - DAY, false),
         task("done", NOW, true),
-        task("today", NOW - 3_600_000 * 5, false),
+        task("today", NOW + 1_800_000, false),
         task("tomorrow", NOW + 3_600_000 * 3, false),
         email("mail", "Flo", true),
         hit(
