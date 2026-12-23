@@ -104,6 +104,18 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     things
 }
 
+/// What is going on in a project, for the sheet while few projects share it: what has
+/// changed, the latest commits, what runs. `room` is how many rows a list may have there.
+/// Without it a project has its name, its sentence and its question.
+pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
+    world.sample.then(|| sample::brief(world, place, room))
+}
+
+/// The way to any file, at the right end of a heading: of one project, or of all of them.
+pub fn find_file(_world: World, _place: Option<Place>) -> Option<AnyView> {
+    None
+}
+
 /// Carries out a deed that belongs to an area. Gives it back if none of them knows it.
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
     system::run(world, deed)

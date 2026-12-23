@@ -10,6 +10,7 @@
 
 mod activity;
 mod rows;
+mod sheet;
 mod tile;
 
 use akash_space::{Camera, Direction, Point, Rect, toward};
@@ -18,6 +19,7 @@ use wasm_bindgen::JsCast;
 use web_sys::HtmlElement;
 
 pub use rows::Rows;
+pub use sheet::Everything;
 
 use super::{
     camera::Corner,

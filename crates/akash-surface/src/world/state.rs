@@ -121,6 +121,22 @@ impl Place {
         }
     }
 
+    /// The id, the name and the line of everything that stands in it, whether or not anybody
+    /// has been near it yet.
+    pub fn contents(&self) -> Vec<(String, String, String)> {
+        let stands = self.things.with(|things| {
+            let told = |thing: &Thing| (thing.id.get_value(), thing.title.get(), thing.line.get());
+            things.iter().map(told).collect::<Vec<_>>()
+        });
+        if !stands.is_empty() {
+            return stands;
+        }
+        self.waiting.with_value(|waiting| {
+            let told = |new: &New| (new.id.clone(), new.title.clone(), new.line.clone());
+            waiting.iter().map(told).collect()
+        })
+    }
+
     /// Where its questions begin, from its top: right below the work, where room was made
     /// for them, or else below everything.
     pub fn foot(&self) -> f64 {
@@ -545,6 +561,20 @@ impl World {
         self.fill(thing);
         self.view.fly(self.camera_for(at));
         focus::into(*self, thing);
+    }
+
+    /// Straight to something in a place.
+    pub fn go_to(&self, place: Place, id: &str) {
+        self.go(place);
+        let thing = place.things.with_untracked(|things| {
+            things
+                .iter()
+                .find(|thing| thing.id.with_value(|own| own == id))
+                .copied()
+        });
+        if let Some(thing) = thing {
+            self.approach(thing);
+        }
     }
 
     /// In: to the place whose short form is chosen, or into the thing.

@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use super::{
     areas,
-    state::{New, NewPlace, Thing, World},
+    state::{self, New, NewPlace, Thing, World},
 };
 
 const SAMPLE: &str = "/lab/next.json";
@@ -108,6 +108,23 @@ pub async fn read() -> Result<(i64, Vec<NewPlace>), String> {
         })
         .collect();
     Ok((sample.now_ms, places))
+}
+
+/// What stands in a project, from far away. A press leads there.
+pub fn brief(world: World, place: state::Place, room: Signal<usize>) -> AnyView {
+    let row = move |(id, title, line): (String, String, String)| {
+        view! {
+            <div class="line">
+                <button class="link" on:click=move |_| world.go_to(place, &id)>{title}</button>
+                <span>{line}</span>
+            </div>
+        }
+    };
+    let rows = move || {
+        let contents = place.contents().into_iter();
+        contents.take(room.get()).map(row).collect_view()
+    };
+    view! { <section class="w-brief">{rows}</section> }.into_any()
 }
 
 impl Body {
