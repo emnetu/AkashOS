@@ -101,7 +101,7 @@ impl Away {
         if world.sample {
             return;
         }
-        let last_ms = read(SLOT).unwrap_or(i64::MAX).min(now());
+        let last_ms = read::<i64>(SLOT).unwrap_or(i64::MAX).min(now());
         self.watch.set_value(Watch {
             last_ms,
             gone: None,
@@ -155,7 +155,7 @@ impl Away {
             self.noted.set_value(now);
         }
         let ends = self.watch.try_update_value(|watch| watch.sign(now)) == Some(true);
-        if ends && self.gone.get_untracked().is_none() {
+        if ends && !untrack(|| self.is_away()) {
             self.from.set(untrack(|| left_in(area)));
         }
         self.tell();
@@ -164,7 +164,7 @@ impl Away {
 
     /// Another window of this browser may have been used since.
     fn ask_others(&self, now: i64) {
-        let last = read(SLOT).unwrap_or_default().min(now);
+        let last = read::<i64>(SLOT).unwrap_or_default().min(now);
         self.watch
             .update_value(|watch| watch.last_ms = watch.last_ms.max(last));
     }
