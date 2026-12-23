@@ -22,6 +22,7 @@ const OWN_PORT: &str = "AkashOS can't preview its own port. Choose another port.
 #[derive(Clone, Copy)]
 pub struct Page {
     server: RwSignal<Option<DevServer>>,
+    state: RwSignal<WebState>,
 }
 
 pub fn thing(_world: World, _place: Place) -> New {
@@ -29,18 +30,33 @@ pub fn thing(_world: World, _place: Place) -> New {
         id: "page".into(),
         title: "Page".into(),
         line: "Your local server".into(),
-        body: areas::Body::Work(Body::Page(Page {
-            server: RwSignal::new(None),
-        })),
+        body: areas::Body::Work(Body::Page(Page::new())),
     }
 }
 
 impl Page {
+    pub(super) fn new() -> Self {
+        Self {
+            server: RwSignal::new(None),
+            state: RwSignal::new(WebState::Waiting),
+        }
+    }
+
+    fn watch(self, server: Option<DevServer>) {
+        if self.server.get_untracked() != server {
+            self.state.set(match server {
+                Some(_) => WebState::Loading,
+                None => WebState::Waiting,
+            });
+            self.server.set(server);
+        }
+    }
+
     fn show(self, world: World, thing: Thing, server: Option<DevServer>) {
         thing
             .line
             .set(server.map_or_else(|| "Your local server".into(), DevServer::url));
-        self.server.set(server);
+        self.watch(server);
         leptos::task::spawn_local(async move {
             leptos::task::tick().await;
             if world.at.get_untracked().thing == Some(thing.key) && !world.asking.is_open() {
@@ -162,6 +178,7 @@ pub fn draw(page: Page, thing: Thing) -> AnyView {
                 </p>
             </div>
             <For each=move || page.server.get() key=|server| server.url() let:server>
+                <ServerCheck server state=page.state />
                 <Preview server page thing />
             </For>
         </section>
@@ -171,7 +188,7 @@ pub fn draw(page: Page, thing: Thing) -> AnyView {
 #[component]
 fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
     let world = World::expect();
-    let state = RwSignal::new(WebState::Loading);
+    let state = page.state;
     let frame = NodeRef::<html::Iframe>::new();
     let reload = move |_| {
         if let Some(frame) = frame.get_untracked() {
@@ -194,7 +211,6 @@ fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
                 "Back to AkashOS"
             </button>
         </div>
-        <ServerCheck server state />
         <Show when=move || state.get() == WebState::Answered fallback=move || view! {
             <p class="notice" role="status">{move || match state.get() {
                 WebState::Retrying => "The server isn't answering. The page will return when it starts.",
@@ -216,6 +232,23 @@ fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_only_counts_for_the_server_still_open() {
+        let owner = Owner::new();
+        owner.set();
+        let page = Page::new();
+        let server = |port| address(port, "http://127.0.0.1:7777").unwrap();
+        page.watch(Some(server("4173")));
+        page.state.set(WebState::Answered);
+        page.watch(Some(server("4173")));
+        assert_eq!(page.state.get_untracked(), WebState::Answered);
+        page.watch(Some(server("4174")));
+        assert_eq!(page.state.get_untracked(), WebState::Loading);
+        page.watch(None);
+        assert_eq!(page.state.get_untracked(), WebState::Waiting);
+        assert!(page.server.get_untracked().is_none());
+    }
 
     #[test]
     fn a_number_alone_is_not_a_request_to_open_a_port() {
