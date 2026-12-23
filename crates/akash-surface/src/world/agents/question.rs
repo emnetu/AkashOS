@@ -258,8 +258,8 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
             let label = format!("Let {who} decide");
             view! {
                 <strong>{label}</strong>
-                <span class="w-agents-cost">"It would take " <q dir="auto">{choice.word}</q>
-                    ": " <q dir="auto">{choice.effect}</q>
+                <span class="w-agents-cost">"It would take " <q class="w-agents-inline" dir="auto">{choice.word}</q>
+                    ": " <q class="w-agents-inline" dir="auto">{choice.effect}</q>
                 </span>
             }.into_any()
         } else {
@@ -298,7 +298,11 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
     });
     let (asks, stop_whom, scope) = if n == 1 {
         (
-            format!("{who} asks"),
+            if who == "Practice agent" {
+                "The practice agent asks".into()
+            } else {
+                format!("{who} asks")
+            },
             who.clone(),
             "It can only change its copy.",
         )
@@ -309,11 +313,12 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
             "They can only change their copies.",
         )
     };
+    let shared = n > 1 && crew.sample.is_none();
     view! {
         <section class="w-agents-pair" aria-label="A question" data-keys="own" on:keydown=key>
             <div class="w-agents-roll w-agents-stack">
-                <p><strong>{run.project}</strong> " " {asks}</p>
-                <p>"At " {began} " you said: " <q dir="auto">{run.task}</q></p>
+                <p><strong>{asks}</strong></p>
+                {(!shared).then(|| view! { <p>"At " {began} " you said: " <bdi>{run.task}</bdi></p> })}
                 {if n == 1 {
                     view! { <p class="w-agents-said"><q dir="auto">{q.doing.0}</q></p> }.into_any()
                 } else if crew.sample.is_some() {
@@ -332,7 +337,9 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
                 </h2>
                 <div class="choices" role="radiogroup" aria-label="Answers">{rows}</div>
                 <p class="w-agents-quiet">{instructions}</p>
-                <p>{who.clone()} " has waited since " {when} {duration} ". " <q dir="auto">{q.waiting.0}</q></p>
+                <p>{if n == 1 { who } else { "The first".into() }} " has waited since " {when} {duration} ". "
+                    {(!shared).then(|| view! { <q dir="auto">{q.waiting.0}</q> })}
+                </p>
             </div>
             {context}
             <footer class="w-agents-actions">
@@ -387,6 +394,28 @@ fn outcome(
         Signal::stored(None),
         together::others(crew, &group),
     );
+    // The answer can be used before the result is ready. Follow that run
+    // without replacing the receipt or moving the person's focus.
+    let review =
+        (group.count() == 1 && matches!(q.state, QuestionState::Answered { .. })).then(|| {
+            let id = StoredValue::new(run.run_id);
+            let ready = move || {
+                crew.runs.with(|runs| {
+                    id.with_value(|id| {
+                        runs.iter()
+                            .any(|run| run.run_id == *id && super::review::available(run))
+                    })
+                })
+            };
+            view! {
+                <Show when=ready>
+                    <button class="secondary" on:click=move |_| {
+                        crew.world.close(thing);
+                        crew.world.run(Deed::ReviewRun { run: id.get_value() });
+                    }>"Review the result"</button>
+                </Show>
+            }
+        });
     let (text, told) = match q.state {
         QuestionState::Open => unreachable!(),
         QuestionState::LookingAgain { path, .. } => (
@@ -436,7 +465,7 @@ fn outcome(
         QuestionState::Withdrawn { why, path, .. } => {
             let unsent = draft.reply().map(|_| {
                 let action = if draft.picked.is_some() { "picked" } else { "written" };
-                view! { <p>"You had " {action} " " <q dir="auto">{draft.text}</q> ". That was never sent."</p> }
+                view! { <p>"You had " {action} " " <q class="w-agents-inline" dir="auto">{draft.text}</q> ". That was never sent."</p> }
             });
             let path = path.filter(|path| !why.contains(path));
             (String::new(), view! {
@@ -461,6 +490,7 @@ fn outcome(
                     <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
                 </button>
                 {resume}
+                {review}
             </footer>
         </section>
     }.into_any()

@@ -27,13 +27,14 @@ mod worker {
         fs::{self, File},
         io::{self, ErrorKind},
         os::{
-            fd::{AsFd, OwnedFd},
+            fd::{AsFd, AsRawFd, OwnedFd},
             unix::{
                 fs::{FileTypeExt, MetadataExt, PermissionsExt},
                 net::UnixStream,
                 process::CommandExt,
             },
         },
+        path::Path,
         process::Command,
         time::Duration,
     };
@@ -41,6 +42,7 @@ mod worker {
     use akash_kernel::{WorkerPty, WorkspaceIds};
     use nix::sys::stat::{Mode, umask};
     use rustix::{
+        fs::{OFlags, open},
         io::{Errno, retry_on_intr},
         process::{
             Pid, Signal, WaitId, WaitIdOptions, WaitOptions, WaitStatus, kill_process, wait, waitid,
@@ -49,7 +51,7 @@ mod worker {
     use tokio::{
         net::UnixListener,
         signal::unix::{SignalKind, signal},
-        time::{sleep, timeout},
+        time::{MissedTickBehavior, interval, sleep, timeout},
     };
 
     use super::sandbox::{HOME, PROJECT};
@@ -57,6 +59,55 @@ mod worker {
     const SOCKET: &str = "/bridge/pty.sock";
     const MAX_SESSIONS: usize = 16;
     const ALL_CHILDREN: u32 = nix::libc::__WALL as u32;
+
+    struct Endpoint {
+        listener: UnixListener,
+        address: (u64, u64),
+    }
+
+    impl Endpoint {
+        fn bind(path: &Path, worker: u32) -> io::Result<Self> {
+            let listener = UnixListener::bind(path)?;
+            let entry = File::from(open(
+                path,
+                OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                rustix::fs::Mode::empty(),
+            )?);
+            let meta = entry.metadata()?;
+            if !meta.file_type().is_socket() || meta.uid() != worker {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+            fs::set_permissions(
+                format!("/proc/self/fd/{}", entry.as_raw_fd()),
+                fs::Permissions::from_mode(0o660),
+            )?;
+            Ok(Self {
+                listener,
+                address: (meta.dev(), meta.ino()),
+            })
+        }
+
+        fn maintain(&mut self, bridge: &File, path: &Path, worker: u32) -> io::Result<()> {
+            if bridge.metadata()?.mode() & 0o7777 != 0o750 {
+                bridge.set_permissions(fs::Permissions::from_mode(0o750))?;
+            }
+            match fs::symlink_metadata(path) {
+                Ok(m) if (m.dev(), m.ino()) == self.address && m.mode() & 0o7777 == 0o660 => {
+                    return Ok(());
+                }
+                Ok(m) if m.is_dir() => {
+                    let parent = path.parent().ok_or(ErrorKind::InvalidInput)?;
+                    let aside = tempfile::tempdir_in(parent)?.keep();
+                    fs::rename(path, aside)?;
+                }
+                Ok(_) => fs::remove_file(path)?,
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+            *self = Self::bind(path, worker)?;
+            Ok(())
+        }
+    }
 
     #[tokio::main(flavor = "current_thread")]
     pub async fn serve(ids: WorkspaceIds) -> io::Result<()> {
@@ -68,21 +119,27 @@ mod worker {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
-        let listener = UnixListener::bind(SOCKET)?;
-        fs::set_permissions(SOCKET, fs::Permissions::from_mode(0o660))?;
+        let path = Path::new(SOCKET);
+        let mut endpoint = Endpoint::bind(path, ids.worker)?;
         let mut sessions = HashSet::new();
         let mut exited = signal(SignalKind::child())?;
-        let mut stop = signal(SignalKind::terminate())?;
+        let mut check = interval(Duration::from_secs(1));
+        check.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             let retry = match collect_children(&mut sessions)? {
                 Some(_) => Duration::from_millis(25),
                 None => Duration::from_secs(1),
             };
             let (socket, _) = tokio::select! {
-                _ = stop.recv() => return Ok(()),
+                _ = check.tick() => {
+                    if let Err(error) = endpoint.maintain(&bridge, path, ids.worker) {
+                        eprintln!("The workspace will retry its terminal address: {error}");
+                    }
+                    continue;
+                }
                 _ = exited.recv() => continue,
                 _ = sleep(retry) => continue,
-                incoming = listener.accept() => incoming?,
+                incoming = endpoint.listener.accept() => incoming?,
             };
             if sessions.len() >= MAX_SESSIONS || !ids.peer(socket.peer_cred()?, ids.service) {
                 continue;
@@ -260,6 +317,40 @@ mod worker {
         use std::process::Stdio;
 
         use super::*;
+
+        #[tokio::test]
+        async fn renew_the_address_without_interrupting_an_open_session() {
+            use std::io::Write;
+            use tokio::io::AsyncReadExt;
+
+            let root = tempfile::tempdir().unwrap();
+            let dir = File::open(root.path()).unwrap();
+            let path = root.path().join("service");
+            let uid = dir.metadata().unwrap().uid();
+            let mut endpoint = Endpoint::bind(&path, uid).unwrap();
+            let first = endpoint.address;
+            let mut client = UnixStream::connect(&path).unwrap();
+            let (mut session, _) = endpoint.listener.accept().await.unwrap();
+
+            endpoint.maintain(&dir, &path, uid).unwrap();
+            assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o750);
+            assert_eq!(first, endpoint.address);
+            fs::rename(&path, root.path().join("old")).unwrap();
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("note"), "kept").unwrap();
+            endpoint.maintain(&dir, &path, uid).unwrap();
+            assert_ne!(first, endpoint.address);
+            assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o660);
+            let _next = UnixStream::connect(&path).unwrap();
+            timeout(Duration::from_secs(1), endpoint.listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            client.write_all(b"a").unwrap();
+            let mut byte = [0];
+            session.read_exact(&mut byte).await.unwrap();
+            assert_eq!(byte, *b"a");
+        }
 
         #[test]
         fn collect_finished_work_and_keep_the_other_terminal_running() {

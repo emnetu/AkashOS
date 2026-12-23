@@ -1,5 +1,8 @@
 /* Settings: sentences to read, of which the one in use is open and can be changed. */
 .w-system-page {
+  /* As tall as with its tallest sentence open, at any text size. Otherwise the page would
+     grow and shrink from one sentence to the next, and the work beside it would move. */
+  min-height: 25em;
   padding: var(--w-1) var(--w-3) var(--w-3);
 }
 

@@ -86,19 +86,48 @@ pub struct PastChange {
     pub target: HistoryTarget,
     /// Whether an undo would go through now. It won't after a newer change to the same thing.
     pub can_undo: bool,
+    /// Why it can't be undone. `None` exactly when it can.
+    pub since: Option<Since>,
+    /// Whether it took its thing away: deleted an item or unpinned something.
+    pub removed: bool,
     /// The change that this one took back.
     pub undoes: Option<u64>,
     /// Set for everything in the bin: the moment it leaves, unless the history is full before.
     pub bin_until_ms: Option<i64>,
 }
 
-/// `GET /api/history?bin=true&by=agent&before=120&limit=20`, all of them optional.
+/// What became of a thing after a change to it, so that the change can't be undone any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Since {
+    /// The change was taken back.
+    Undone {
+        at_ms: i64,
+        /// The undo, for as long as that can be undone itself: then the change is in effect
+        /// again.
+        by: Option<u64>,
+    },
+    /// Something newer happened to the thing.
+    Changed {
+        /// `None` if that has no entry in the history.
+        at_ms: Option<i64>,
+        /// Whether that took the thing away.
+        removed: bool,
+    },
+}
+
+/// `GET /api/history?bin=true&by=agent&words=lease&before=120&limit=20`, all of them optional.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HistoryQuery {
     /// Only what was deleted or unpinned and is still gone.
     pub bin: bool,
+    /// Leaves out undos, because the changes they took back say so themselves. In the bin
+    /// they stay: what was deleted, brought back and deleted again is in there by an undo.
+    pub without_undos: bool,
     pub by: Option<Who>,
+    /// Only changes whose sentence contains each of these words. A part of a word is enough.
+    pub words: String,
     /// [`History::next`] of the page before this one.
     pub before: Option<u64>,
     /// 0 means the default of 50. At most 200.
