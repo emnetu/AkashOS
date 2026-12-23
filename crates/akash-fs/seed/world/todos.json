@@ -1,0 +1,270 @@
+[
+  {
+    "id": "todo-invoice-ines",
+    "title": "Pay Ines's invoice",
+    "created": { "day": -18, "time": "10:00" },
+    "updated": { "day": -3, "time": "11:40" },
+    "tags": ["money", "invoice"],
+    "links": [{ "to": "event-moth-shoot", "relation": "about" }],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": -4, "time": "17:00" },
+      "priority": "high",
+      "project": "Studio",
+      "detail": "$1,800 for the shoot day. Her washing machine died."
+    }
+  },
+  {
+    "id": "todo-passport-photo",
+    "title": "Get a passport photo for the Kura Hall pass",
+    "created": { "day": -15, "time": "09:24" },
+    "updated": { "day": -15, "time": "09:24" },
+    "tags": ["errand", "kura hall"],
+    "links": [
+      { "to": "email-kura-loading", "relation": "follows_up" },
+      { "to": "event-kura-setup", "relation": "part_of" }
+    ],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": -2, "time": "17:00" },
+      "priority": "normal",
+      "project": "Tokyo launch",
+      "detail": "Not a holiday picture. The guard is a serious man."
+    }
+  },
+  {
+    "id": "todo-press-images",
+    "title": "Send Saoirse three images and a quote",
+    "created": { "day": -1, "time": "16:45" },
+    "updated": { "day": -1, "time": "17:12" },
+    "tags": ["press", "slow objects"],
+    "links": [
+      { "to": "email-press-embargo", "relation": "follows_up" },
+      { "to": "file-press-kit", "relation": "about" },
+      { "to": "note-press-quote", "relation": "about" },
+      { "to": "media-moth-04", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 0, "time": "17:00" },
+      "priority": "high",
+      "project": "Tokyo launch",
+      "detail": "One of them switched off. Number 4, obviously."
+    }
+  },
+  {
+    "id": "todo-headcount",
+    "title": "Give Kenji the final headcount",
+    "created": { "day": -1, "time": "21:55" },
+    "updated": { "day": -1, "time": "21:55" },
+    "tags": ["guests", "kura hall"],
+    "links": [
+      { "to": "email-venue-headcount", "relation": "about" },
+      { "to": "email-noor-checkin", "relation": "follows_up" },
+      { "to": "event-moth-launch", "relation": "part_of" }
+    ],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 0, "time": "18:00" },
+      "priority": "high",
+      "project": "Tokyo launch",
+      "detail": "96 yes and 14 maybe. Say 110 and keep the second room."
+    }
+  },
+  {
+    "id": "todo-call-dad",
+    "title": "Call Dad",
+    "created": { "day": -4, "time": "11:25" },
+    "updated": { "day": -4, "time": "11:25" },
+    "tags": ["family"],
+    "links": [{ "to": "email-dad-garden-again", "relation": "follows_up" }],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 0, "time": "19:30" },
+      "priority": "normal",
+      "project": "Home",
+      "detail": "He said nothing is wrong, so find out what's wrong."
+    }
+  },
+  {
+    "id": "todo-care-card-proof",
+    "title": "Approve the care card proof",
+    "created": { "day": -4, "time": "15:22" },
+    "updated": { "day": -4, "time": "15:22" },
+    "tags": ["print", "moth"],
+    "links": [{ "to": "event-care-card-proof", "relation": "part_of" }, { "to": "file-care-card", "relation": "about" }],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 1, "time": "12:00" },
+      "priority": "normal",
+      "project": "Studio",
+      "detail": "Check the grey on paper, not on the screen."
+    }
+  },
+  {
+    "id": "todo-white-page",
+    "title": "Write to the 34 people who got the white page",
+    "created": { "day": -6, "time": "23:20" },
+    "updated": { "day": -5, "time": "21:30" },
+    "tags": ["checkout", "customers"],
+    "links": [{ "to": "email-checkout-broken", "relation": "follows_up" }],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 1, "time": "17:00" },
+      "priority": "normal",
+      "project": "Studio",
+      "detail": "Say sorry and send the link again. No discount code."
+    }
+  },
+  {
+    "id": "todo-library-books",
+    "title": "Take the library books back",
+    "created": { "day": -2, "time": "07:32" },
+    "updated": { "day": -2, "time": "07:32" },
+    "tags": ["books", "errand"],
+    "links": [
+      { "to": "email-library-loans", "relation": "follows_up" },
+      { "to": "event-dentist", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 2, "time": "18:00" },
+      "priority": "low",
+      "project": "Home",
+      "detail": "It's next to the dentist. Somebody is waiting for the one about waiting rooms."
+    }
+  },
+  {
+    "id": "todo-dusk-slide",
+    "title": "Put the dusk photo on slide 17",
+    "created": { "day": -2, "time": "23:33" },
+    "updated": { "day": -2, "time": "23:33" },
+    "tags": ["deck", "photos"],
+    "links": [{ "to": "file-tokyo-deck", "relation": "part_of" }, { "to": "media-moth-05", "relation": "mentions" }],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 3, "time": "18:00" },
+      "priority": "normal",
+      "project": "Tokyo launch",
+      "detail": "Number 5. Then stop editing the deck."
+    }
+  },
+  {
+    "id": "todo-talk-aloud",
+    "title": "Read the talk out loud, twice",
+    "created": { "day": -5, "time": "17:46" },
+    "updated": { "day": -5, "time": "17:46" },
+    "tags": ["talk"],
+    "links": [{ "to": "note-launch-talk", "relation": "about" }],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 4, "time": "12:00" },
+      "priority": "normal",
+      "project": "Tokyo launch",
+      "detail": "Alone, before Noor hears it. Slower than feels right."
+    }
+  },
+  {
+    "id": "todo-dad-present",
+    "title": "Order Dad's present",
+    "created": { "day": -17, "time": "20:12" },
+    "updated": { "day": -17, "time": "20:12" },
+    "tags": ["family", "birthday"],
+    "links": [{ "to": "event-dad-birthday", "relation": "part_of" }, { "to": "note-dad-birthday", "relation": "about" }],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 5, "time": "12:00" },
+      "priority": "normal",
+      "project": "Home",
+      "detail": "Before Tokyo. After Tokyo is too late."
+    }
+  },
+  {
+    "id": "todo-pack",
+    "title": "Pack for Tokyo",
+    "created": { "day": -6, "time": "12:20" },
+    "updated": { "day": -6, "time": "12:20" },
+    "tags": ["travel"],
+    "links": [{ "to": "event-flight-tokyo", "relation": "part_of" }, { "to": "note-packing", "relation": "about" }],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "due": { "day": 5, "time": "21:00" },
+      "priority": "normal",
+      "project": "Tokyo launch",
+      "detail": "The list is in the packing note. Adapter, adapter, adapter."
+    }
+  },
+  {
+    "id": "todo-desk-leg",
+    "title": "Fix the short leg on the big table",
+    "created": { "day": -140, "time": "11:00" },
+    "updated": { "day": -140, "time": "11:00" },
+    "tags": ["studio", "repair"],
+    "links": [],
+    "body": {
+      "kind": "todo",
+      "done": false,
+      "priority": "low",
+      "project": "Studio",
+      "detail": "It has been standing on a paint chart for so long that it looks like a decision."
+    }
+  },
+  {
+    "id": "todo-final-six",
+    "title": "Choose the final six with Ines",
+    "created": { "day": -8, "time": "18:40" },
+    "updated": { "day": -7, "time": "09:10" },
+    "tags": ["photos", "moth"],
+    "links": [{ "to": "email-ines-picks", "relation": "follows_up" }],
+    "body": {
+      "kind": "todo",
+      "done": true,
+      "due": { "day": -7, "time": "18:00" },
+      "priority": "normal",
+      "project": "Studio",
+      "detail": "Kept number 4."
+    }
+  },
+  {
+    "id": "todo-book-flights",
+    "title": "Book flights for both of us",
+    "created": { "day": -24, "time": "19:00" },
+    "updated": { "day": -20, "time": "19:45" },
+    "tags": ["travel", "tokyo"],
+    "links": [{ "to": "event-flight-tokyo", "relation": "about" }],
+    "body": {
+      "kind": "todo",
+      "done": true,
+      "due": { "day": -20, "time": "20:00" },
+      "priority": "normal",
+      "project": "Tokyo launch"
+    }
+  },
+  {
+    "id": "todo-sign-contract",
+    "title": "Sign the Kura Hall contract",
+    "created": { "day": -34, "time": "09:00" },
+    "updated": { "day": -33, "time": "10:52" },
+    "tags": ["kura hall", "venue"],
+    "links": [{ "to": "file-kura-contract", "relation": "about" }],
+    "body": {
+      "kind": "todo",
+      "done": true,
+      "due": { "day": -33, "time": "17:00" },
+      "priority": "high",
+      "project": "Tokyo launch"
+    }
+  }
+]

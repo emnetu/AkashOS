@@ -1,1 +1,119 @@
-/* Faces and the type scale. */
+/* Three faces, each with one job.
+
+   Ysabeau       the surface speaking: headlines, names, numbers. Old-style figures in
+                 a sentence, lining figures when the number is the point.
+   Commissioner  labels, times and anything small.
+   Literata      words a person wrote. */
+
+@font-face {
+  font-family: "Ysabeau";
+  src: url("/fonts/ysabeau.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: block;
+}
+@font-face {
+  font-family: "Commissioner";
+  src: url("/fonts/commissioner.woff2") format("woff2");
+  font-weight: 350 700;
+  font-display: block;
+}
+@font-face {
+  font-family: "Literata";
+  src: url("/fonts/literata.woff2") format("woff2");
+  font-weight: 400 650;
+  font-display: block;
+}
+@font-face {
+  font-family: "Literata";
+  src: url("/fonts/literata-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: block;
+}
+
+:root {
+  --voice: "Ysabeau", "Gill Sans", "Optima", sans-serif;
+  --plain: "Commissioner", "Segoe UI", system-ui, sans-serif;
+  --written: "Literata", "Georgia", serif;
+
+  --t-micro: 0.75rem;
+  --t-small: 0.8125rem;
+  --t-body: 0.9375rem;
+  --t-read: 1.0625rem;
+  --t-name: 1.1875rem;
+  --t-title: 1.5rem;
+  --t-head: 2.125rem;
+  --t-say: 3.125rem;
+  --t-cry: 4.5rem;
+}
+
+html {
+  font: 400 clamp(15px, 12px + 0.28vw, 18px) / 1.45 var(--plain);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The surface speaking. */
+.say {
+  font-family: var(--voice);
+  font-size: var(--t-say);
+  font-weight: 370;
+  line-height: 1.03;
+  letter-spacing: -0.017em;
+  text-wrap: balance;
+}
+.say[data-size="cry"] {
+  font-size: var(--t-cry);
+  line-height: 0.97;
+  letter-spacing: -0.023em;
+}
+.say[data-size="head"] {
+  font-size: var(--t-head);
+  font-weight: 390;
+  line-height: 1.1;
+  letter-spacing: -0.011em;
+}
+.say[data-size="title"] {
+  font-size: var(--t-title);
+  font-weight: 430;
+  line-height: 1.2;
+  letter-spacing: -0.004em;
+}
+
+.name {
+  font-family: var(--voice);
+  font-size: var(--t-name);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.small {
+  font-size: var(--t-small);
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.quiet {
+  color: var(--ink-3);
+}
+
+/* Words a person wrote. */
+.written {
+  font-family: var(--written);
+  font-size: var(--t-read);
+  line-height: 1.58;
+  font-feature-settings: "onum";
+  hanging-punctuation: first;
+  text-wrap: pretty;
+}
+
+.figure {
+  font-family: var(--voice);
+  font-weight: 330;
+  line-height: 0.9;
+  letter-spacing: -0.028em;
+  font-feature-settings: "lnum", "pnum";
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,26 @@
+#!/bin/sh
+export PATH=/bin:/usr/bin:/usr/sbin
+: >/run/stopping
+for name in kiosk akashd; do
+    if [ -f "/run/$name.pid" ]; then
+        pid=$(cat "/run/$name.pid")
+        echo "AkashOS: stopping $name"
+        if [ "$name" = kiosk ]; then
+            DBUS_SESSION_BUS_ADDRESS=unix:path=/run/kiosk/bus \
+                /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+                cogctl quit || kill -TERM "$pid"
+        else
+            kill -TERM "$pid" 2>/dev/null || continue
+        fi
+        for i in $(seq 1 60); do
+            [ -r "/proc/$pid/stat" ] || break
+            read -r _ _ status _ <"/proc/$pid/stat"
+            [ "$status" != Z ] || break
+            sleep 0.1
+        done
+    fi
+done
+sync
+if umount /state; then
+    echo "AkashOS: state unmounted, powering off"
+fi

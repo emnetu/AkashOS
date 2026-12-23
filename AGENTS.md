@@ -5,13 +5,18 @@ Read `docs/ARCHITECTURE.md` first, then `crates/akash-proto`: it is the contract
 ## Ownership
 | Area | Paths |
 | --- | --- |
-| Core | `crates/akash-kernel`, `crates/akash-fs` |
-| Agent | `crates/akash-cards`, `crates/akash-agent` |
-| System | `crates/akashd`, `Dockerfile`, `akash`, `akash.ps1`, `vm/` |
-| Design | `crates/akash-surface`, `design/` |
+| Core | `crates/akash-kernel`, `crates/akash-fs` except `seed/world` and `seed/media` |
+| World | `crates/akash-fs/seed/world`, `crates/akash-fs/tests/world.rs` |
+| Artwork | `crates/akash-fs/seed/media`, `design/artwork` |
+| Agent | `crates/akash-cards`, and `crates/akash-agent` except the files below: providers, credentials, prompts |
+| Understanding | `intent.rs`, `gather.rs`, `compose.rs` and their tests in `crates/akash-agent` |
+| System | `crates/akashd`, `Dockerfile`, `akash`, `akash.ps1` |
+| Machine | `vm/` |
+| Design | `crates/akash-surface`, and the rest of `design/` |
+| Figures | `crates/akash-figures`: readings, scales and shapes for metric, chart and agenda cards. No styling |
 | Quality | `e2e/`, `docs/METRICS.md` |
+| Safety | Reviews everything, owns nothing. Findings go to the lead |
 | Lead | `crates/akash-proto`, root `Cargo.toml`, `README.md`, `docs/ARCHITECTURE.md`, merges to `main` |
-
 Stay inside your paths. If you need a change elsewhere, ask the lead with the exact
 change you want. Adding a dependency to the root `Cargo.toml` is fine.
 
@@ -25,8 +30,14 @@ cargo run -p akashd                                      # http://127.0.0.1:7777
 cd crates\akash-surface; trunk build --release
 ```
 
+Many agents share 24 threads and 32 GB of memory, so also set
+`CARGO_BUILD_JOBS=4`.
+
 Use your own port (`AKASH_ADDR`) and data folder (`AKASH_DATA`, `AKASH_KEYS`), so
 two agents never share a store. Stop processes by PID, never by name.
+Closing the shell that started `akashd` can leave it running on Windows. Before you trust a
+restart or a measurement, check that the process on your port is new:
+`Get-NetTCPConnection -LocalPort <port> -State Listen`.
 
 ## Rules
 - Rust for everything that ships. Test and capture scripts under `e2e/` may use Node.
@@ -37,3 +48,14 @@ two agents never share a store. Stop processes by PID, never by name.
 - Say what you observed. If something was not run, say it was not run.
 - `cargo fmt`, `cargo clippy -- -D warnings` and `cargo test` pass before a commit.
 - Small commits that each work. Commit on your own branch; the lead merges.
+- Do not leave work in `git stash`. All checkouts share it. Commit before you merge `main`.
+
+## Sample world format
+Files in `crates/akash-fs/seed/world/`, one per kind: `emails.json`, `metrics.json`,
+`media.json`, `todos.json`, `files.json`, `notes.json`, `events.json`. Each is a list of
+items shaped like `akash_proto::Item`, with three differences:
+- A time field drops `_ms` and becomes local and relative: `"sent": { "day": -1, "time": "09:12" }`.
+- A metric has `"daily"`, 90 numbers ending on day 0, in place of `points` and `step_ms`.
+- Media leaves out `width`, `height` and `palette`. They are read from the image.
+
+World writes these files. Core loads them.

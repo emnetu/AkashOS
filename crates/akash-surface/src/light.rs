@@ -5,6 +5,16 @@ use leptos::prelude::*;
 
 use crate::shell::{Shell, media_query};
 
+/// Palette ids and what to call them. The colours are in `design/palette/build.py`.
+#[allow(dead_code)]
+pub const THEMES: [(&str, &str); 5] = [
+    ("akasha", "Akasha"),
+    ("tidal", "Tidal"),
+    ("persimmon", "Persimmon"),
+    ("lichen", "Lichen"),
+    ("selenium", "Selenium"),
+];
+
 const DAY_MS: i64 = 86_400_000;
 
 /// Keeps the root element in step with the settings and the hour.

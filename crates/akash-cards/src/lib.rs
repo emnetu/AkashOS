@@ -3,12 +3,19 @@
 //! Runs in two places: in the service, on what an agent wrote, and again in the
 //! surface, on what arrived. Must stay free of I/O so it compiles to WebAssembly.
 
-use akash_proto::{CardKind, ItemKind, ViewPlan, ViewSpec};
+use akash_proto::{CardKind, ItemKind};
 use serde::Serialize;
 
 mod library;
+mod search;
+mod validate;
 
 pub use library::library;
+pub use search::{search, word_score};
+pub use validate::{
+    MAX_CARDS, MAX_REQUEST, MAX_TITLE, MAX_WINDOW_DAYS, check_plan, check_view, plain_text,
+    valid_item,
+};
 
 #[derive(Serialize)]
 pub struct CardDef {
@@ -58,19 +65,4 @@ pub fn variant(kind: CardKind, id: Option<&str>, count: usize) -> Option<&'stati
         .variants
         .iter()
         .find(|v| id.is_none_or(|id| v.id == id) && v.accepts.count(count))
-}
-
-/// Fuzzy search over tags, names and purposes, best first.
-pub fn search(_request: &str) -> Vec<(&'static CardDef, f32)> {
-    Vec::new()
-}
-
-/// Checks what an agent wrote, before any item is read.
-pub fn check_plan(_plan: &ViewPlan) -> Result<(), Vec<Fault>> {
-    Ok(())
-}
-
-/// Checks a finished view, including that each item suits its card.
-pub fn check_view(_view: &ViewSpec) -> Result<(), Vec<Fault>> {
-    Ok(())
 }
