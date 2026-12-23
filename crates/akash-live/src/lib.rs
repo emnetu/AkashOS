@@ -3,6 +3,7 @@
 
 mod checkpoints;
 mod files;
+mod names;
 mod repository;
 mod search;
 mod terminal;
@@ -123,6 +124,7 @@ pub struct Workspace {
     watches: Arc<Semaphore>,
     inspecting: Arc<Semaphore>,
     searches: search::Searches,
+    names: names::Seen,
 }
 
 impl Workspace {
@@ -152,6 +154,7 @@ impl Workspace {
             watches: Arc::new(Semaphore::new(8)),
             inspecting: Arc::new(Semaphore::new(1)),
             searches: search::Searches::new(),
+            names: names::Seen::new(),
         })
     }
 

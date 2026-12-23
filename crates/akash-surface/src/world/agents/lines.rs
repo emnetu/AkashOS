@@ -11,7 +11,7 @@ fn code(start: u32, here: Option<u32>, lines: Vec<String>) -> impl IntoView {
         .map(|(index, line)| {
             let n = start.saturating_add(index as u32);
             view! {
-                <li data-here=move || here == Some(n)>
+                <li data-here=here == Some(n)>
                     <span>{n}</span><code dir="ltr">{line}</code>
                 </li>
             }
@@ -44,17 +44,19 @@ fn change(lines: RunLines) -> impl IntoView {
 }
 
 fn finding(found: RunFinding) -> impl IntoView {
-    let said = view! { <q dir="auto">{found.says.0}</q> };
     match found.place {
         Some(place) => view! {
             <details>
                 <summary><bdi>{location(&place)}</bdi></summary>
                 {code(place.first_line, Some(place.line), place.lines)}
             </details>
-            {said}
+            <q dir="auto">{found.says.0}</q>
         }
         .into_any(),
-        None => view! { <p>"A guess: " {said}</p> }.into_any(),
+        None => {
+            view! { <p>"A guess: " <q class="w-agents-inline" dir="auto">{found.says.0}</q></p> }
+                .into_any()
+        }
     }
 }
 

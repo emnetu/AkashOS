@@ -71,8 +71,16 @@ fn long(word: &str) -> String {
 }
 
 fn undo_last(by: &By) {
-    let last = by.fs.newest_undoable().unwrap().unwrap();
-    let outcome = by.undo(last.seq).unwrap();
+    undo(by, by.fs.newest_undoable().unwrap().unwrap().seq);
+}
+
+/// For an undo that has only just happened.
+fn undo_that_undo(by: &By) {
+    undo(by, changes(by.fs)[0].seq);
+}
+
+fn undo(by: &By, seq: u64) {
+    let outcome = by.undo(seq).unwrap();
     assert!(matches!(outcome, Some(UndoOutcome::Done { .. })));
 }
 
@@ -145,7 +153,7 @@ fn a_change_and_its_entry_survive_a_power_cut_together() {
         },
         &|by| assert!(by.remove(&"a".into()).unwrap().is_some()),
         &undo_last,
-        &undo_last,
+        &undo_that_undo,
         &|by| by.put(note("sample", "Theirs")).unwrap(),
         &undo_last,
         &|by| by.pin(&pin("p", 0.0, &long("lamp"))).unwrap(),
@@ -233,7 +241,7 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
         (luck >> 33) as usize % below
     };
 
-    let (_, fs) = new();
+    let (kernel, fs) = new();
     let by = fs.by(Actor::Person);
     let ids = ["a", "b"];
     let texts = ["short".into(), long("lamp"), long("hinge")];
@@ -243,6 +251,7 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
     let (mut done, mut refused) = (0, 0);
     for _ in 0..600 {
         let number = past.len() as u64 + 1;
+        kernel.set_now_ms(number as i64);
         if random(3) == 0 && !past.is_empty() {
             let undone = past.len() - 1 - random(past.len().min(6));
             let (thing, before, after) = past[undone].clone();
@@ -287,8 +296,27 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
     assert!(done > 50 && refused > 50, "{done} done, {refused} refused");
 
     for change in changes(&fs) {
-        let (thing, _, after) = &past[change.seq as usize - 1];
+        let (thing, before, after) = &past[change.seq as usize - 1];
         assert_eq!(change.can_undo, now[*thing] == *after, "{change:?}");
+        assert_eq!(change.removed, after.pin.is_none(), "{change:?}");
+        // If it can't be undone, it says what led away from it, for the last time.
+        let newer: Vec<_> = (past.iter().zip(1..).skip(change.seq as usize))
+            .filter(|((t, ..), _)| t == thing)
+            .collect();
+        let back = newer.iter().rposition(|((.., then), _)| then == after);
+        let led_away = newer.get(back.map_or(0, |back| back + 1));
+        let since = led_away.map(|&((.., then), at_ms)| {
+            if then == before {
+                let by = (now[*thing] == *then).then_some(at_ms as u64);
+                Since::Undone { at_ms, by }
+            } else {
+                Since::Changed {
+                    at_ms: Some(at_ms),
+                    removed: then.pin.is_none(),
+                }
+            }
+        });
+        assert_eq!(change.since, since, "{change:?}");
         // The bin shows what is gone once, by the change that did it last.
         let is_last = past[change.seq as usize..].iter().all(|(t, ..)| t != thing);
         let is_in_bin = is_last && after.pin.is_none();

@@ -35,6 +35,8 @@ fn deleted() -> Option<PastChange> {
         name: None,
         target: HistoryTarget::Pin { id: "pin".into() },
         can_undo: true,
+        since: None,
+        removed: true,
         undoes: None,
         bin_until_ms: None,
     })

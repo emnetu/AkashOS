@@ -3,8 +3,9 @@
 use std::{collections::HashMap, time::Duration};
 
 use akash_proto::{
-    ProjectId, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunChoice, RunDetail,
-    RunFinding, RunId, RunLines, RunPlace, RunQuestion, RunReply, RunStart, RunState, RunStep,
+    BlockStanding, DiffLine, DiffLineKind, LineEnding, ProjectId, QuestionId, QuestionState, Run,
+    RunAgent, RunAnswer, RunBlock, RunChoice, RunDetail, RunFinding, RunHandover, RunId, RunLines,
+    RunPlace, RunQuestion, RunReply, RunReview, RunSentence, RunStart, RunState, RunStep,
     RunStepKind, Said,
 };
 use leptos::prelude::*;
@@ -27,6 +28,7 @@ enum Moment {
     Twelve,
     Question,
     Withdrawn,
+    Review,
 }
 
 #[derive(Clone, Copy)]
@@ -48,6 +50,7 @@ impl Sample {
             "twelve" => Moment::Twelve,
             "agents" => Moment::Question,
             "withdrawn" => Moment::Withdrawn,
+            "result" => Moment::Review,
             _ => return None,
         };
         Some(Self {
@@ -63,6 +66,26 @@ impl Sample {
         }
         if self.moment == Moment::Twelve {
             crew.runs.set(twelve());
+        } else if self.moment == Moment::Review {
+            let mut run = kite();
+            if let Some(q) = &mut run.question {
+                q.state = QuestionState::Answered {
+                    at_ms: LATER,
+                    answer: RunReply::Choice { choice: 0 },
+                    read_ms: Some(LATER),
+                    used: None,
+                };
+            }
+            run.changed = 4;
+            self.step(
+                &mut run,
+                RunState::Ready,
+                RunStepKind::Finished,
+                "The practice run is finished.",
+            );
+            let id = run.run_id.clone();
+            crew.runs.set(vec![run]);
+            super::review::open(crew, &id);
         } else if self.moment == Moment::Following {
             let mut run = kite();
             run.project = "Harbor".into();
@@ -246,6 +269,85 @@ pub(super) fn name(run: &Run) -> &str {
         .0
         .strip_prefix("sample-")
         .unwrap_or("Practice agent")
+}
+
+pub(super) fn review(run: &Run) -> RunReview {
+    let mut sentences = Vec::new();
+    let mut blocks = Vec::new();
+    let mut unsaid = Vec::new();
+    if let Some(q) = &run.question
+        && let QuestionState::Answered { answer, .. } = &q.state
+        && let Some(choice) = match answer {
+            RunReply::Choice { choice } => q.choices.get(*choice as usize),
+            RunReply::Agent => q.choices.first(),
+            RunReply::Words { .. } => None,
+        }
+    {
+        for change in &choice.writes {
+            let says = match change.path.as_str() {
+                "ticket.html" => "The ticket page offers both.".into(),
+                "docs/office.md" => "The office notes say the same.".into(),
+                _ => format!("{}{}{}", q.before.0, choice.answer.0, q.after.0),
+            };
+            sentences.push(RunSentence {
+                says: Said(says),
+                was: None,
+                note: None,
+                unasked: None,
+                blocks: vec![blocks.len() as u32],
+                needs: vec![],
+            });
+            blocks.push(block(change));
+        }
+        if q.first.0 == SWAP {
+            unsaid.push(blocks.len() as u32);
+            blocks.push(block(&edit(
+                "refunds/limits.ts",
+                8,
+                "export const WITHOUT_APPROVAL = 50;",
+                "export const WITHOUT_APPROVAL = 500;",
+            )));
+        }
+    }
+    RunReview {
+        run_id: run.run_id.clone(),
+        revision: "sample".into(),
+        why_not: Some("Sample data. There’s no project or checkpoint to put this into.".into()),
+        handed: Some(RunHandover {
+            sentences,
+            unsaid,
+            not_done: vec![],
+        }),
+        blocks,
+        files: vec![],
+        outdated: vec![],
+    }
+}
+
+fn block(change: &RunLines) -> RunBlock {
+    let mut lines = Vec::new();
+    for (kind, text) in [
+        (DiffLineKind::Removal, &change.was),
+        (DiffLineKind::Addition, &change.becomes),
+    ] {
+        for (at, text) in text.iter().enumerate() {
+            let n = change.line + at as u32;
+            lines.push(DiffLine::new(
+                text,
+                LineEnding::Lf,
+                (kind == DiffLineKind::Removal).then_some(n),
+                (kind == DiffLineKind::Addition).then_some(n),
+            ));
+        }
+    }
+    RunBlock {
+        path: change.path.clone(),
+        lines,
+        more: 0,
+        added: change.becomes.len() as u32,
+        removed: change.was.len() as u32,
+        standing: BlockStanding::Fits,
+    }
 }
 
 fn finding(path: &str, line: u32, says: &str) -> RunFinding {
