@@ -12,6 +12,8 @@ npm test --prefix e2e
 node e2e\run.mjs proof
 $exe = 'D:\akash-build\target-quality\release\akashd.exe'
 node e2e\run.mjs score $exe
+node e2e\run.mjs persistence $exe
+node e2e\run.mjs demo $exe
 ```
 
 Each invocation creates a new directory under `D:\akash-build\quality` for
@@ -34,6 +36,15 @@ hydrated with the right body kind. The Tokyo launch deck must also rank first
 in the public glance probe. A notice, malformed stream, missing/duplicate
 `Done` or wrong provenance is not a successful answer. This measures selection,
 not summary quality, numeric rollups, visual quality or live provider behavior.
+
+## Persistence
+
+`persistence` uses the real launcher, pins the result of a Tokyo deck request,
+then generates a different, temporary mail view. It checks the saved placement, closes that
+browser context, stops the child process and starts a new PID on the same
+data and keys. Boot, `GET /api/canvas` and a fresh browser must agree: same
+placement geometry, same cards and hydrated ids, no temporary view. This checks
+restart durability, not recovery from a power failure or simultaneous writes.
 
 ## Capture acceptance
 
@@ -61,3 +72,11 @@ counter on **each** movie frame and checks consecutive draw ids and their
 browser animation times across a fixed four-second interval after warmup.
 The product gets no test pattern. This proves the recording path can sustain
 60 fps on that scene, not that any other scene or machine will.
+
+`demo` uses the [surface hooks](../e2e/HOOKS.md) from first contentful paint
+through real onboarding, **continue locally**, launcher, current mail glance,
+reply list, drill and pin. It requires both swarm phases on submit and drill,
+real local provenance and a saved placement. Dwell time is real elapsed time.
+`demo\akash.mp4` and timestamp-selected stills are from one uninterrupted take.
+Review the stills and the actual movie before publication: hook timing alone
+cannot guarantee legibility or the exact pixels displayed at each transition.
