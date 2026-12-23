@@ -114,8 +114,20 @@ pub struct Repository {
     pub branch: Option<String>,
     pub changes: Vec<Change>,
     pub commits: Vec<RecentCommit>,
-    /// Some tracked files were not safe or small enough to compare.
+    /// Working files excluded by Git's assume-unchanged or skip-worktree flags.
+    #[serde(default)]
+    pub skipped: usize,
+    /// The inspection was incomplete for reasons other than Git's exclusions.
     pub partial: bool,
+}
+
+/// Shared by the project heading, its standing and the comparison.
+pub fn git_skipped(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("Git was told to leave out 1 file".into()),
+        n => Some(format!("Git was told to leave out {n} files")),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

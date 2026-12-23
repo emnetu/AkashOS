@@ -19,10 +19,12 @@ use super::{
         state::{At, Key, Place, Thing, World},
         stream::{StreamEvent, StreamRequest},
     },
+    away::Away,
     diff,
     draft::{Draft, Standing},
     find::{FILE, Find},
     kept::{Kept, Mark},
+    page::Page,
     service,
     spot::{Refusal, quantity},
     start::{Start, Turns},
@@ -55,6 +57,7 @@ pub struct Area {
     pub turns: Turns,
     /// The window onto the world, as large as it is while nobody asks.
     room: RwSignal<Size>,
+    pub away: Away,
 }
 
 /// The files of one project.
@@ -67,6 +70,7 @@ pub struct Work {
     /// Without a current file, the comparison or the project itself shows.
     pub current: RwSignal<Option<File>>,
     pub reading: diff::Reading,
+    pub page: Page,
     pub start: Start,
     /// Every file that was ever opened here.
     all: StoredValue<Vec<File>>,
@@ -163,6 +167,7 @@ impl Area {
             keeping: StoredValue::new(false),
             turns: Turns::new(),
             room: RwSignal::new(world.view.screen()),
+            away: Away::new(),
         };
         // The list of the asking field takes a part of the window, and gives it back.
         Effect::new(move |_| {
@@ -173,6 +178,7 @@ impl Area {
         });
         area.find.follow(area);
         area.keep_all();
+        area.away.begin(area);
         area
     }
 
@@ -319,6 +325,7 @@ impl Work {
             files: RwSignal::new(Vec::new()),
             current: RwSignal::new(None),
             reading: diff::Reading::new(),
+            page: Page::new(),
             start: Start::new(),
             all: StoredValue::new(Vec::new()),
             tall: RwSignal::new(false),

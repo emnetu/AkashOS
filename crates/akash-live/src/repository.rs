@@ -71,6 +71,7 @@ impl Workspace {
             ) {
                 Err(Error::Limit) if objects.exhausted() => Ok(ProjectDiff {
                     files: Vec::new(),
+                    skipped: 0,
                     partial: true,
                     reasons: vec![DiffIssue::ScanLimit],
                 }),
@@ -115,7 +116,7 @@ pub(super) fn mark_changes(
         }
         if changed.contains(entry.name.as_str()) {
             entry.changed = Some(true);
-        } else if !status.partial {
+        } else if !status.partial && status.skipped == 0 {
             entry.changed = Some(false);
         }
     }
@@ -134,6 +135,7 @@ fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
                     branch,
                     commits,
                     changes: Vec::new(),
+                    skipped: 0,
                     partial: true,
                 });
             }
@@ -142,6 +144,7 @@ fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
     };
     let mut changes = BTreeMap::new();
     let mut tracked = BTreeSet::new();
+    let mut skipped = 0;
     let mut budget = Budget {
         bytes: WORKTREE,
         partial: false,
@@ -153,6 +156,7 @@ fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
             return Err(Error::Limit);
         }
         for entry in index {
+            skipped += usize::from(entry.stage == 0 && entry.skip);
             let staged = match tree.remove(&entry.path) {
                 _ if entry.stage != 0 => Some(ChangeKind::Conflict),
                 _ if entry.intent => None,
@@ -207,6 +211,7 @@ fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
         branch,
         changes: changes.into_values().collect(),
         commits,
+        skipped,
         partial: budget.partial || walk.partial,
     })
 }

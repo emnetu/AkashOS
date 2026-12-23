@@ -52,30 +52,23 @@ impl Span {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
     pub line: u32,
-    /// Without one, the whole line is meant.
+    /// Without one, the start of the line is meant.
     pub column: Option<u32>,
     /// How many characters are meant, from the column on.
     pub length: u32,
 }
 
 impl Target {
-    /// The caret stands before what is meant, so that the start is what one sees.
+    /// The caret stands before what is meant, so that the start is what one sees. A line is
+    /// never selected as a whole, because the next letter would take its place.
     pub fn span(&self, text: &Text) -> Span {
         let line = (self.line.max(1) as usize).min(text.lines.len()) - 1;
         let own = text.line(line);
         let spot = |character: u32| Spot::new(line, unit(own, character as usize));
-        match self.column {
-            Some(column) => {
-                let from = column.saturating_sub(1);
-                Span {
-                    anchor: spot(from.saturating_add(self.length)),
-                    head: spot(from),
-                }
-            }
-            None => Span {
-                anchor: Spot::new(line, units(own)),
-                head: Spot::new(line, 0),
-            },
+        let from = self.column.unwrap_or_default().saturating_sub(1);
+        Span {
+            anchor: spot(from.saturating_add(self.length)),
+            head: spot(from),
         }
     }
 }
@@ -365,6 +358,38 @@ impl Text {
         }
     }
 
+    /// Puts lines back in place of others, each with its own ending. This is a step like one
+    /// that was typed, so it can be taken back.
+    pub fn put_back(&mut self, lines: Range<usize>, new: &[Line], before: Span) -> Moved {
+        let from = Spot::new(lines.start, 0);
+        let to = match lines.end < self.lines.len() {
+            true => Spot::new(lines.end, 0),
+            false => self.end(),
+        };
+        let mut piece = new.to_vec();
+        let is_whole = piece.last().is_none_or(|last| last.ending != Ending::None);
+        if is_whole {
+            piece.push(Line::last(""));
+        }
+        let old = self.cut(from, to);
+        let mut moved = self.put(from, &old, &piece);
+        if is_whole && to.line == lines.end {
+            // The line behind them only took part in it.
+            moved.old -= 1;
+            moved.new -= 1;
+        }
+        self.future.clear();
+        self.growing = false;
+        self.past.push(Edit {
+            from,
+            old,
+            new: piece,
+            before,
+            how: How::Whole,
+        });
+        moved
+    }
+
     /// Ends the text with a line break, or without one, as those lines do. This is a step like
     /// one that was typed, so that the way back through the typing stays. True if it changed.
     pub fn end_like(&mut self, lines: &[Line], before: Span) -> bool {
@@ -608,6 +633,27 @@ mod tests {
     }
 
     #[test]
+    fn a_line_someone_goes_to_is_not_selected() {
+        let text = Text::new("one\n    é😀 two\n");
+        let span = |line, column, length| {
+            let target = Target {
+                line,
+                column,
+                length,
+            };
+            target.span(&text)
+        };
+        assert_eq!(span(2, None, 0), Span::caret(Spot::new(1, 0)));
+        assert_eq!(span(2, Some(8), 0), Span::caret(Spot::new(1, 8)));
+        let words = Span {
+            anchor: Spot::new(1, 11),
+            head: Spot::new(1, 8),
+        };
+        assert_eq!(span(2, Some(8), 3), words);
+        assert_eq!(span(99, None, 0), Span::caret(Spot::new(2, 0)));
+    }
+
+    #[test]
     fn the_caret_stands_behind_what_was_written() {
         let from = Spot::new(3, 5);
         assert_eq!(behind(from, "ab"), Spot::new(3, 7));
@@ -760,6 +806,36 @@ mod tests {
         );
         text.undo().unwrap();
         assert_eq!(text.whole(), "a\nB\nBB\nc\nd\ne\n");
+    }
+
+    #[test]
+    fn lines_that_are_put_back_keep_their_endings() {
+        for (mine, lines, saved, whole) in [
+            ("a\nB\nc\n", 1..2, "b\r\n", "a\nb\r\nc\n"),
+            ("a\r\nx\ny\nc\n", 1..3, "", "a\r\nc\n"),
+            ("a\nc\n", 1..1, "b\r\nbb\n", "a\nb\r\nbb\nc\n"),
+            // At the end, with and without a last line break.
+            ("a\nb\nc\n", 1..3, "b", "a\nb"),
+            ("a\nx", 1..2, "b\n", "a\nb\n"),
+            ("a\n", 1..1, "b\n", "a\nb\n"),
+            ("", 0..0, "a\nb\n", "a\nb\n"),
+            ("a", 0..1, "", ""),
+        ] {
+            let mut text = Text::new(mine);
+            let (mut old, _) = split(saved);
+            old.retain(|line| line.ending != Ending::None || !line.text.is_empty());
+            let mut drawn = text.lines().to_vec();
+            let moved = text.put_back(lines.clone(), &old, caret(0, 1));
+            assert_eq!(text.whole(), whole, "{mine:?}");
+            let fresh = text.lines()[moved.line..moved.line + moved.new].to_vec();
+            drawn.splice(moved.line..moved.line + moved.old, fresh);
+            assert_eq!(drawn, text.lines(), "{mine:?}");
+
+            let (_, span) = text.undo().unwrap();
+            assert_eq!((text.whole().as_str(), span), (mine, caret(0, 1)));
+            text.redo().unwrap();
+            assert_eq!(text.whole(), whole);
+        }
     }
 
     #[test]

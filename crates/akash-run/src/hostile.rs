@@ -408,6 +408,38 @@ async fn what_git_ignores_is_given_only_where_the_person_named_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_reads_code_about_secrets() {
+    let lab = Lab::new();
+    let paths = [
+        "src/token.rs",
+        "src/api_key.rs",
+        "auth/secrets.ts",
+        "password_test.go",
+        "secrets/rotate.py",
+    ];
+    put(&lab, &paths.map(|path| (path, "Lines about secrets.\n")));
+    assert_eq!(given(&lab, anywhere(), &paths).await, paths);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_never_gets_a_file_for_secrets_or_what_git_leaves_out() {
+    let lab = Lab::new();
+    let paths = [
+        ".envrc",
+        ".env.local",
+        "credentials.json",
+        "web/credentials.json",
+        "secrets/shop.yml",
+        // Only Git says about these that they aren't meant for others.
+        "local/port.txt",
+        "src/token.rs",
+    ];
+    put(&lab, &paths.map(|path| (path, SECRET)));
+    put(&lab, &[(".gitignore", "/local/\n/src/token.rs\n")]);
+    assert_eq!(given(&lab, anywhere(), &paths).await, [""; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rules_that_cant_be_read_let_nothing_through() {
     let endless = "# Nothing.\n".repeat(30_000);
     let files = ["hours.toml", "web/page.html"];

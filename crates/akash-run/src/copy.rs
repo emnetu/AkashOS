@@ -465,9 +465,7 @@ impl<'a> Copy<'a> {
         let mut left_out = 0;
         for entry in entries {
             let path = join(folder, &entry.name);
-            if entry.blocked
-                || entry.private
-                || ignored.leaves_out(around, &path, entry.directory)
+            if entry.blocked || entry.private || ignored.leaves_out(around, &path, entry.directory)
             {
                 left_out += 1;
             } else if self
