@@ -116,8 +116,10 @@ impl Draft {
         let at_ms = self.now_ms;
         let open = self.record.question.as_mut();
         if let Some(question) = open.filter(|question| question.outcome.is_none()) {
-            let why = why.to_owned();
-            question.outcome = Some(QuestionOutcome::Withdrawn { at_ms, why });
+            question.outcome = Some(QuestionOutcome::Withdrawn {
+                at_ms,
+                why: why.into(),
+            });
             let step = format!("Took its question back. {why}");
             self.step(RunStepKind::Withdrawn, step);
         }
@@ -203,7 +205,11 @@ impl Office {
 
     pub fn records(&self) -> Vec<Record> {
         let shown = self.shown();
-        shown.runs.values().map(|live| live.record.clone()).collect()
+        shown
+            .runs
+            .values()
+            .map(|live| live.record.clone())
+            .collect()
     }
 
     pub fn record(&self, run: &RunId) -> Result<Record> {
@@ -327,10 +333,11 @@ impl Office {
     /// run then counts as stopped by it.
     pub fn close(&self, mut draft: Draft) -> Run {
         draft.finish_steps();
-        self.save(draft.clone(), |_, _| Ok(())).unwrap_or_else(|error| {
-            tracing::error!(%error, "the end of a run could not be stored");
-            self.publish(draft)
-        })
+        self.save(draft.clone(), |_, _| Ok(()))
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "the end of a run could not be stored");
+                self.publish(draft)
+            })
     }
 
     fn publish(&self, draft: Draft) -> Run {
@@ -492,7 +499,10 @@ impl Office {
 
     pub fn works(&self, run: &RunId) -> bool {
         let shown = self.shown();
-        shown.runs.get(run).is_some_and(|live| live.worker.is_some())
+        shown
+            .runs
+            .get(run)
+            .is_some_and(|live| live.worker.is_some())
     }
 
     pub fn tell(&self, run: &RunId, answer: String) {

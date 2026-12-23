@@ -85,7 +85,9 @@ impl Desk {
     pub async fn call(&self, name: &str, input: Value) -> Answer {
         let _turn = self.turn.lock().await;
         let name = name.to_owned();
-        let done = self.blocking(move |desk| desk.call_now(&name, &input)).await;
+        let done = self
+            .blocking(move |desk| desk.call_now(&name, &input))
+            .await;
         match done {
             Some(Done::Answer(answer)) => answer,
             Some(Done::Asked(answer)) => match answer.await {

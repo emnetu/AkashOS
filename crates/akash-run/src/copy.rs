@@ -265,10 +265,7 @@ pub(crate) fn look(project: &dyn Project, path: &str) -> Result<(Found, bool), O
 
 /// What the project has under exactly this name now, and whether it can be executed.
 /// The error is one sentence for the person.
-pub(crate) fn now_in(
-    project: &dyn Project,
-    path: &str,
-) -> Result<Option<(Vec<u8>, bool)>, String> {
+pub(crate) fn now_in(project: &dyn Project, path: &str) -> Result<Option<(Vec<u8>, bool)>, String> {
     match look(project, path) {
         Ok((Found::File, _)) => {}
         Ok((Found::Nothing, _)) => return Ok(None),

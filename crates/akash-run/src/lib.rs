@@ -10,12 +10,24 @@
 // Until the runs themselves use it, in the next commits.
 #![allow(dead_code)]
 
+mod agent;
+mod checkpoint;
 mod copy;
+mod desk;
 mod names;
+mod office;
+mod practice;
 mod store;
 mod tools;
 mod walk;
 
+use akash_kernel::Kernel;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+pub use agent::{Agent, Agents, Answer, Before, Brief, INSTRUCTIONS};
+pub use checkpoint::Checkpoints;
+pub use desk::Desk;
+pub use office::Place;
 pub use tools::{Tool, tools};
 
 /// What went wrong, as a sentence for the person.
@@ -36,3 +48,10 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+pub(crate) fn random_id(kernel: &dyn Kernel) -> Result<String> {
+    let mut id = [0; 16];
+    let filled = kernel.fill_random(&mut id);
+    filled.map_err(|error| Error::Store(error.to_string()))?;
+    Ok(URL_SAFE_NO_PAD.encode(id))
+}

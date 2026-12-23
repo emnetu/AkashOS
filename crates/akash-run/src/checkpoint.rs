@@ -4,11 +4,7 @@ use std::sync::Arc;
 
 use akash_kernel::{Project, SharedKernel};
 
-use crate::{
-    copy::now_in,
-    random_id,
-    store::Store,
-};
+use crate::{copy::now_in, random_id, store::Store};
 
 /// Keeps earlier versions of a project's files. The errors are one sentence for the person.
 pub trait Checkpoints: Send + Sync + 'static {
