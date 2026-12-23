@@ -40,11 +40,6 @@ fn the_grant_is_explicit_local_and_separate_from_private_state() {
         .unwrap();
     assert_eq!(grants.projects().len(), 2);
     assert!(grants.with_project(root.join("other")).is_err());
-    assert!(
-        kernel(root, "0.0.0.0:7777")
-            .with_project(root.join("work"))
-            .is_err()
-    );
 }
 
 #[test]

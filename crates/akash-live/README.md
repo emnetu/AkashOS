@@ -1,8 +1,9 @@
 # Live workspaces
 
 Off by default. Only the person starting `akashd` can grant directories.
-Use a trusted **embedded** surface and a numeric loopback `AKASH_ADDR`. A
-development folder or a wildcard listener makes startup with grants fail.
+Use a trusted **embedded** surface. A development folder makes startup with
+grants fail. The service's usual address policy applies: loopback on the
+host or in a VM, and a loopback-published port in Docker.
 `AKASH_PROJECT` grants one absolute path without a terminal. `AKASH_PROJECTS`
 is a JSON array of up to 16 disjoint grants, for example:
 
@@ -161,9 +162,8 @@ docker run --rm --read-only --network none --cap-drop ALL \
 
 For the product, keep its normal private volumes, mount the same project
 at its grant path (writable for editor saves) and the bridge read-only.
-On a Linux host use host networking **only for the service**, overriding
-the product's wildcard address with `AKASH_ADDR=127.0.0.1:7777`. Never
-give host networking to the worker. The caps and resource limits above
+Keep the service on its own network. Never give host networking to either
+container. The caps and resource limits above
 are deployment requirements, not properties supplied by a chroot.
 
 The VM needs no Docker daemon. Machine can start the same static worker

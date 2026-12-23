@@ -32,7 +32,7 @@ pub enum KernelError {
     ScratchUnavailable,
     #[error("AKASH_SCRATCH must be a private, user-owned directory on tmpfs")]
     UnsafeScratch,
-    #[error("Each project needs a dedicated local directory and a loopback listener")]
+    #[error("Each project needs a dedicated local directory separate from private state")]
     UnsafeProject,
     #[error("invalid volume name: {0}")]
     VolumeName(String),

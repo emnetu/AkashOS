@@ -118,12 +118,7 @@ impl LinuxKernel {
     }
 
     fn grant(mut self, path: &Path, bridge: Option<PathBuf>) -> Result<Self> {
-        if self.projects.len() >= 16
-            || !self
-                .address
-                .parse::<std::net::SocketAddr>()
-                .is_ok_and(|address| address.ip().is_loopback())
-        {
+        if self.projects.len() >= 16 {
             return Err(KernelError::UnsafeProject);
         }
         for existing in &self.projects {
@@ -514,6 +509,21 @@ mod tests {
         drop(a);
         assert!(!path.exists());
         b.close().unwrap();
+    }
+
+    #[test]
+    fn a_project_grant_does_not_decide_where_the_service_listens() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        fs::create_dir(root.join("work")).unwrap();
+        let kernel = LinuxKernel::from_settings(|name| match name {
+            "AKASH_ADDR" => Some("0.0.0.0:7777".into()),
+            "AKASH_PROJECT" => Some(root.join("work").into()),
+            "AKASH_DATA" | "AKASH_KEYS" => Some(root.join(name).into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(kernel.projects()[0].name(), "work");
     }
 
     #[test]
