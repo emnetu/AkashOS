@@ -9,6 +9,7 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use super::{
+    answers,
     layout::{self, CELL},
     sample,
     state::{At, NewPlace, Place, World},
@@ -74,6 +75,7 @@ async fn begin(world: World) {
         Told::default()
     });
     settle(world, told.places);
+    answers::restore(world);
     match told.view {
         Some(Viewpoint { x, y, zoom }) => world.arrive(Camera { x, y, zoom }),
         None => world.view.jump(world.camera_for(At::default())),

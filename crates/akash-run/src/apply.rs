@@ -11,7 +11,7 @@ use std::{
 
 use akash_kernel::Project;
 use akash_proto::{
-    FileOutcome, FileResult, Run, RunAgent, RunApply, RunId, RunResult, RunState, RunStepKind,
+    FileOutcome, FileResult, Run, RunApply, RunId, RunResult, RunState, RunStepKind,
 };
 
 use crate::{
@@ -21,6 +21,7 @@ use crate::{
     handover::Places,
     office::Draft,
     review::{Looked, not_now},
+    standing::name,
     store::{Applied, AppliedFile, Record, Side},
     tools::clean,
 };
@@ -28,7 +29,7 @@ use crate::{
 /// How much of a task the name of a checkpoint shows.
 const NOTE: usize = 80;
 
-const STALE: &str = "The result or the project has changed since you looked at it. Nothing was \
+const STALE: &str = "The result or your project has changed since you looked at it. Nothing was \
                      applied. Look at it again.";
 
 /// What an agent has, or is about to have, in one file of the project.
@@ -208,7 +209,7 @@ impl Chosen {
             } else {
                 let before = now.clone().map_err(|why| refused(&file.path, &why))?;
                 if blocks.iter().any(unclear) {
-                    let why = "The project has something else in the same place now. Decide \
+                    let why = "Your project has something else in the same place now. Decide \
                                which of the two stays.";
                     return Err(refused(&file.path, why));
                 }
@@ -275,7 +276,7 @@ impl Runs {
         }
         let run = if asked.blocks.is_empty() {
             self.done(run, |draft| {
-                let because = "You put nothing of it into the project.";
+                let because = "You put nothing of it into your project.";
                 draft.step(RunStepKind::Stopped, because);
                 let because = format!("{because} Its copy is still here.");
                 draft.state(RunState::Stopped, because);
@@ -297,12 +298,9 @@ impl Runs {
     fn begin(&self, record: &Record, project: &dyn Project, parts: &[Part]) -> Result<Applied> {
         let checkpoints = &self.0.checkpoints;
         let paths: Vec<String> = parts.iter().map(|part| part.file.path.clone()).collect();
-        let who = match record.by {
-            RunAgent::Practice => "Before a practice run went in",
-            RunAgent::Model { .. } => "Before an agent's work went in",
-        };
         let task = record.task.split_whitespace().collect::<Vec<_>>().join(" ");
-        let note = format!("{who}: {}", clean(&task, NOTE));
+        let who = name(record);
+        let note = format!("Before the work of {who} went in: {}", clean(&task, NOTE));
         let checkpoint = checkpoints.keep(project, &paths, &note).map_err(|error| {
             let why = "Nothing was applied, because there would be no way back.";
             Error::Conflict(format!("{why} {error}"))
@@ -390,8 +388,8 @@ impl Runs {
             return self.take_back(run, project, applied, chosen, at, &error);
         }
         let how = match chosen.all {
-            true => "You put it into the project.",
-            false => "You put a part of it into the project.",
+            true => "You put it into your project.",
+            false => "You put a part of it into your project.",
         };
         let because = format!("{how} {} changed.", files_of(chosen.parts.len()));
         let run = self.end(run, applied, 0, RunStepKind::Applied, because)?;
@@ -488,7 +486,7 @@ impl Runs {
         }
         remove_folders(project, &applied.folders);
         let because = match (applied.files.len(), kept) {
-            (0, 0) => "You undid it. Nothing of it is in the project any more.".into(),
+            (0, 0) => "You undid it. Nothing of it is in your project any more.".into(),
             (0, n) => format!("You undid it. Your own version stayed in {}.", files_of(n)),
             (n, _) => format!("You undid it, but {} could not be changed.", files_of(n)),
         };
@@ -545,7 +543,7 @@ impl Runs {
         let undoing = record.state == RunState::Applied;
         let what = match undoing {
             true => "you undid it",
-            false => "it went into the project",
+            false => "it went into your project",
         };
         let how_far = match (applied.files.len(), kept) {
             (0, 0) => "Nothing of it is there.".into(),

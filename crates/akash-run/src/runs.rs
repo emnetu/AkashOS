@@ -15,16 +15,18 @@ use akash_proto::{
 use tokio::{sync::watch, task::spawn_blocking, time::sleep};
 
 use crate::{
-    Agents, Before, Brief, Error, Place, Result,
+    Agents, Before, Brief, Error, Place, Result, called,
     copy::{Copy, Trouble},
+    given,
+    handover::in_its_copy,
     office::{Draft, Office, active},
     question::{Look, cause, choice_of, look_again, make},
     random_id,
-    store::{Record, Store},
+    store::{Mark, Record, Store},
 };
 
 /// Runs that are kept, finished ones included.
-const KEPT: usize = 100;
+pub(crate) const KEPT: usize = 100;
 const TASK: usize = 8000;
 const WORDS: usize = 4000;
 /// How often the lines of open questions are looked at.
@@ -77,7 +79,7 @@ impl Runs {
             );
             let why = "AkashOS was restarted while it worked.";
             draft.step(RunStepKind::Stopped, why);
-            let what = "Let it go on, or look at what it has so far.";
+            let what = in_its_copy(draft.record.changed as usize);
             draft.state(RunState::Stopped, format!("{why} {what}"));
             draft.record.cut_off = true;
             self.0.close(draft);
@@ -101,29 +103,40 @@ impl Runs {
         let place = place.ok_or(Error::Missing("This project isn't there any more."))?;
         let agent = office.agent(request.with.clone())?;
         let by = agent.by();
+        let run_id = RunId(random_id(&*office.kernel)?);
+        let (about, saved) = match request.about {
+            Some(about) => {
+                let copy = Copy::open(&*place.project, &office.store, &run_id)?;
+                let (about, saved) = given::about(&copy, about)?;
+                (Some(about), saved)
+            }
+            None => (None, true),
+        };
 
         // An old run may have to go, and not while it is being undone.
         let _applying = (office.records(|_| true).len() >= KEPT).then(|| self.applying());
         let _alone = office.alone();
         office.room()?;
         let old = self.dispensable()?;
-        let run_id = RunId(random_id(&*office.kernel)?);
         let now_ms = office.kernel.now_ms();
         let (because, first) = match by {
             RunAgent::Practice => (
-                "It follows a script. No model takes part.",
-                "Started a practice run on a copy of the project. No model takes part.",
+                "It follows a script on a copy of your project. No model takes part.",
+                "Started a practice run on a copy of your project. No model takes part.",
             ),
             RunAgent::Model { .. } => (
-                "It works on a copy. The project changes only when you apply the result.",
-                "Started on a copy of the project.",
+                "It works on a copy. Your project changes only when you apply the result.",
+                "Started on a copy of your project.",
             ),
         };
         let mut draft = office.draft_new(Record {
             run_id: run_id.clone(),
+            name: called::name(&office.records(|_| true)),
             project: place.project.identity().into(),
             project_name: place.project.name().into(),
             task: task.clone(),
+            about: about.clone(),
+            unsaved: !saved,
             by,
             script: match request.with {
                 RunWith::Practice { script } => script,
@@ -158,7 +171,20 @@ impl Runs {
             applied: None,
         });
         draft.step(RunStepKind::Started, first);
-        let run = office.save(draft, |write, _| {
+        if let Some(about) = about.as_ref().filter(|_| !saved) {
+            let step = "Its copy has other lines there than you: the file as it was saved last.";
+            draft.step(RunStepKind::Started, step).path = Some(about.path.clone());
+        }
+        let run = office.save(draft, |write, record| {
+            // The lines go to the agent with the task.
+            if let Some(about) = about.as_ref().filter(|about| !about.lines.is_empty()) {
+                let mark = Mark {
+                    at_ms: now_ms,
+                    found: true,
+                    ..Mark::default()
+                };
+                record.read += u32::from(write.mark(&run_id, &about.path, &mark)?);
+            }
             old.iter().try_for_each(|old| write.remove(&old.run_id))
         })?;
         for old in &old {
@@ -167,6 +193,8 @@ impl Runs {
         let brief = Brief {
             project: place.project.name().into(),
             task,
+            about,
+            unsaved: !saved,
             before: None,
         };
         office.employ(&run_id, place.project.clone(), agent, brief);
@@ -285,11 +313,8 @@ impl Runs {
         draft.cut_off();
         draft.withdraw("You stopped the agent.", None);
         draft.step(RunStepKind::Stopped, "You stopped it.");
-        let because = match draft.record.changed {
-            0 => "You stopped it. It had changed nothing.",
-            _ => "You stopped it. What it had changed is still in its copy.",
-        };
-        draft.state(RunState::Stopped, because);
+        let what = in_its_copy(draft.record.changed as usize);
+        draft.state(RunState::Stopped, format!("You stopped it. {what}"));
         Ok(office.close(draft))
     }
 
@@ -313,7 +338,7 @@ impl Runs {
             RunState::NeedsYou => Some("It waits for an answer to its question."),
             RunState::Working => Some("It is at work already."),
             RunState::Applied if draft.record.applied.is_some() => {
-                Some("Its result is in the project. Undo that first.")
+                Some("Its result is in your project. Undo that first.")
             }
             RunState::Ready | RunState::Applied if words.is_some() => None,
             RunState::Ready | RunState::Applied | RunState::Stopped | RunState::Failed => {
@@ -347,6 +372,8 @@ impl Runs {
         Ok(Brief {
             project: record.project_name.clone(),
             task: record.task.clone(),
+            about: record.about.clone(),
+            unsaved: record.unsaved,
             before: Some(Before {
                 steps: self.0.store.steps(&record.run_id)?,
                 calls: record.calls,

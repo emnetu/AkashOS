@@ -105,6 +105,10 @@ pub(crate) struct Handed {
 pub(crate) struct Listed {
     of: String,
     report: Said,
+    #[serde(default)]
+    files: usize,
+    #[serde(default)]
+    places: usize,
 }
 
 /// The end of its work.
@@ -123,7 +127,7 @@ impl Listed {
             not_done: Vec::new(),
         };
         Finished {
-            because: because(&handed, 1),
+            because: because(&handed, self.files, self.places),
             report: self.report,
             handed,
         }
@@ -159,6 +163,8 @@ pub(crate) fn finish(copy: &Copy, input: Finish, listed: bool) -> Tried<Effect> 
             places.list(),
         );
         effect.then = Then::Listed(Listed {
+            files: places.files.len(),
+            places: places.count(),
             of: places.digest,
             report,
         });
@@ -177,25 +183,33 @@ pub(crate) fn finish(copy: &Copy, input: Finish, listed: bool) -> Tried<Effect> 
     );
     effect.said = Some(report.clone());
     effect.then = Then::Finish(Box::new(Finished {
-        because: because(&handed, places.count()),
+        because: because(&handed, places.files.len(), places.count()),
         report,
         handed,
     }));
     Ok(effect)
 }
 
-fn because(handed: &Handed, places: usize) -> String {
-    let mut text = String::from(match places {
-        0 => "It is finished and changed nothing.",
-        _ => "It is finished. Nothing in the project has changed yet.",
-    });
+/// What a run did that isn't in the project, and where it is.
+pub(crate) fn in_its_copy(files: usize) -> String {
+    let changed = match files {
+        0 => return "It changed nothing. Your project is untouched.".into(),
+        1 => "1 file".into(),
+        n => format!("{n} files"),
+    };
+    format!("It changed {changed} in its copy. Your project is untouched.")
+}
+
+fn because(handed: &Handed, files: usize, places: usize) -> String {
+    let mut text = in_its_copy(files);
     let unsaid = handed.unsaid(places).len();
     let _ = match (handed.sentences.len(), unsaid) {
         (_, 0) => Ok(()),
-        (0, _) => write!(text, " It doesn't say what each change is for."),
+        (0, 1) => write!(text, " Its report doesn't say what that change is for."),
+        (0, _) => write!(text, " Its report doesn't say what each change is for."),
         _ => write!(
             text,
-            " It doesn't mention {unsaid} of the places it changed."
+            " Its report leaves out {unsaid} of its {places} changes."
         ),
     };
     let _ = match handed.not_done.len() {

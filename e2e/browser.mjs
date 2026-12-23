@@ -35,7 +35,7 @@ export async function withChrome(run, { checkGraphics = true } = {}) {
   const browser = await chromium.launch({
     executablePath: String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
     headless: true,
-    args: ["--enable-gpu", "--use-angle=d3d11", "--force-high-performance-gpu"],
+    args: ["--enable-automation", "--enable-gpu", "--use-angle=d3d11", "--force-high-performance-gpu"],
   });
   try {
     // The WebGL probe must not warm the profile before its first product frame.
