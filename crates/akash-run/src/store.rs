@@ -131,6 +131,8 @@ impl Mark {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Record {
     pub run_id: RunId,
+    #[serde(default)]
+    pub name: String,
     /// The project's own lasting name. Its [`ProjectId`](akash_proto::ProjectId) is new after every start.
     pub project: String,
     pub project_name: String,

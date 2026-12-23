@@ -15,7 +15,7 @@ use akash_proto::{
 use tokio::{sync::watch, task::spawn_blocking, time::sleep};
 
 use crate::{
-    Agents, Before, Brief, Error, Place, Result,
+    Agents, Before, Brief, Error, Place, Result, called,
     copy::{Copy, Trouble},
     handover::in_its_copy,
     office::{Draft, Office, active},
@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// Runs that are kept, finished ones included.
-const KEPT: usize = 100;
+pub(crate) const KEPT: usize = 100;
 const TASK: usize = 8000;
 const WORDS: usize = 4000;
 /// How often the lines of open questions are looked at.
@@ -122,6 +122,7 @@ impl Runs {
         };
         let mut draft = office.draft_new(Record {
             run_id: run_id.clone(),
+            name: called::name(&office.records(|_| true)),
             project: place.project.identity().into(),
             project_name: place.project.name().into(),
             task: task.clone(),

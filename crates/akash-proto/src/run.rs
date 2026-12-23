@@ -86,6 +86,8 @@ pub enum RunState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub run_id: RunId,
+    /// What the agent is called. AkashOS gives it, and no other run in the list has the same.
+    pub name: String,
     /// `None` when the project isn't granted any more. The run can still be read.
     pub project_id: Option<ProjectId>,
     pub project: String,

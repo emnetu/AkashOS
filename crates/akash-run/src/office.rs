@@ -21,7 +21,7 @@ use tokio::{
 };
 
 use crate::{
-    Agent, Agents, Brief, Desk, Error, Result,
+    Agent, Agents, Brief, Desk, Error, Result, called,
     practice::Practice,
     question::{Asked, cause, choice_of, same, sentence, told, written},
     store::{Record, Store, Write},
@@ -282,7 +282,12 @@ impl Office {
             };
             (live.record.run_id.clone(), live)
         };
-        let runs = store.runs()?.into_iter().map(live).collect();
+        let mut runs = store.runs()?;
+        // They are from before agents had names.
+        while let Some(at) = runs.iter().position(|run| run.name.is_empty()) {
+            runs[at].name = called::name(&runs);
+        }
+        let runs = runs.into_iter().map(live).collect();
         Ok(Self {
             kernel,
             store,
@@ -360,6 +365,7 @@ impl Office {
         let saying = said(&live.saying, SAID);
         Run {
             run_id: record.run_id.clone(),
+            name: record.name.clone(),
             project_id: place.map(|place| place.id.clone()),
             project: record.project_name.clone(),
             task: record.task.clone(),
