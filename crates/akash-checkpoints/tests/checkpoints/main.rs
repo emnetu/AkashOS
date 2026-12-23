@@ -3,13 +3,24 @@ mod machine;
 mod project;
 mod restore;
 
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use akash_checkpoints::{Checkpoints, Result, Version};
 use akash_kernel::{Kernel, LinuxKernel, Project};
 use akash_proto::CheckpointId;
 use machine::Machine;
 use tempfile::TempDir;
+
+fn open(dir: &Path) -> (Arc<LinuxKernel>, Arc<dyn Project>) {
+    let kernel = LinuxKernel::new(dir.join("data"), dir.join("keys"), "127.0.0.1:0");
+    let kernel = Arc::new(kernel.unwrap().with_project(dir.join("work")).unwrap());
+    let project = kernel.projects()[0].clone();
+    (kernel, project)
+}
 
 /// A real folder as a project, gone at the end of the test.
 struct Folder {
@@ -22,14 +33,7 @@ impl Folder {
     fn new() -> Self {
         let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         fs::create_dir(dir.path().join("work")).unwrap();
-        let kernel = LinuxKernel::new(
-            dir.path().join("data"),
-            dir.path().join("keys"),
-            "127.0.0.1:0",
-        );
-        let kernel = kernel.unwrap().with_project(dir.path().join("work"));
-        let kernel = Arc::new(kernel.unwrap());
-        let project = kernel.projects()[0].clone();
+        let (kernel, project) = open(dir.path());
         Self {
             dir,
             kernel,

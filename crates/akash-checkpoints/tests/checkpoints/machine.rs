@@ -30,8 +30,8 @@ struct State {
     /// How many more steps the disk takes before it says that it is full.
     fails_after: Option<usize>,
     most_bytes: Option<u64>,
-    /// How many more steps until the power fails.
-    power_until: Option<usize>,
+    /// Whether the power fails now.
+    power_fails: Option<Box<dyn FnMut() -> bool + Send>>,
     survivors: Vec<Arc<Machine>>,
 }
 
@@ -66,7 +66,13 @@ impl Machine {
 
     /// What follows happens as if the power stayed on. See [`Self::survivors`].
     pub fn cut_the_power_at(&self, step: usize) {
-        self.0.state.lock().unwrap().power_until = Some(step);
+        let mut steps = 0..step;
+        self.cut_the_power_when(move || steps.next().is_none());
+    }
+
+    /// The same before the first step at which this is true.
+    pub fn cut_the_power_when(&self, now: impl FnMut() -> bool + Send + 'static) {
+        self.0.state.lock().unwrap().power_fails = Some(Box::new(now));
     }
 
     /// What the power failing at that step could have left. Empty when it wasn't reached.
@@ -108,11 +114,9 @@ impl Inner {
     /// Asked before every step that changes the disk. `end` is how far it reaches.
     fn step(&self, end: u64) -> Result<()> {
         let mut state = self.state.lock().unwrap();
-        if let Some(left) = state.power_until {
-            state.power_until = left.checked_sub(1);
-            if left == 0 {
-                state.survivors = self.without_power();
-            }
+        if state.power_fails.as_mut().is_some_and(|now| now()) {
+            state.power_fails = None;
+            state.survivors = self.without_power();
         }
         let broken = match &mut state.fails_after {
             Some(0) => true,

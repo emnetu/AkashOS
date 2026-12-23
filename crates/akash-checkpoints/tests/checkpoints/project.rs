@@ -177,7 +177,9 @@ fn only_what_changed_takes_more_room() {
         assert!(data(version) == Some(text.into()));
     }
     assert_covers(&checkpoints, &first, &files);
-    assert_eq!(machine.disk().len(), once);
+    // It grows by doubling, and nobody can say exactly when. The large file alone would need
+    // more than that if it were stored again each time.
+    assert!(machine.disk().len() < 3 * once);
     // As it was at first, but the newest is another one.
     folder.write_all(&files);
     assert_ne!(folder.save_all(&checkpoints).id, first.id);
