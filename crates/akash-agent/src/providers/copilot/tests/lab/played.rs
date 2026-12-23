@@ -138,6 +138,7 @@ impl akash_run::Agent for Played {
         done.map_err(|halt| match halt {
             Halt::Problem(problem) => format!("{problem:?}: {problem}"),
             Halt::Because(why) => why,
+            other => format!("{other:?}"),
         })
     }
 }

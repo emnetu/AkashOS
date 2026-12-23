@@ -18,6 +18,7 @@ mod copilot;
 mod notice;
 mod numbers;
 mod prompt;
+mod talk;
 #[cfg(test)]
 mod tests;
 mod vault;

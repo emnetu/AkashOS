@@ -445,7 +445,7 @@ async fn stopping_and_signing_out_end_a_copilot_agent_in_mid_sentence() {
         let ended = if sign_out {
             shop.agent.disconnect(ProviderId::Copilot).await.unwrap();
             let failed = shop.until(&run, RunState::Failed).await;
-            assert!(why(&failed).starts_with("You signed out of Copilot"));
+            assert!(why(&failed).starts_with("You disconnected Copilot"));
             failed
         } else {
             shop.runs.stop(&run).unwrap();
