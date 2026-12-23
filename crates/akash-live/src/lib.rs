@@ -149,6 +149,11 @@ impl Workspace {
         }
     }
 
+    /// The name of the folder a project lies in.
+    pub fn inside(&self, id: &ProjectId) -> Option<&str> {
+        self.project(id).ok()?.inside()
+    }
+
     fn project(&self, id: &ProjectId) -> Result<&Arc<dyn Project>> {
         self.projects
             .iter()

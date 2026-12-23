@@ -111,13 +111,15 @@ impl LinuxKernel {
                 path: PathBuf,
                 bridge: Option<PathBuf>,
                 id: Option<String>,
+                inside: Option<String>,
                 git_dir: Option<PathBuf>,
             }
             let grants = grants.to_str().ok_or(KernelError::UnsafeProject)?;
             for grant in serde_json::from_str::<Vec<Grant>>(grants)
                 .map_err(|_| KernelError::UnsafeProject)?
             {
-                kernel = kernel.grant(&grant.path, grant.bridge, grant.id, grant.git_dir)?;
+                let real = grant.id.map(|id| (id, grant.inside));
+                kernel = kernel.grant(&grant.path, grant.bridge, real, grant.git_dir)?;
             }
         }
         Ok(kernel)
@@ -131,7 +133,7 @@ impl LinuxKernel {
         mut self,
         path: &Path,
         bridge: Option<PathBuf>,
-        id: Option<String>,
+        real: Option<(String, Option<String>)>,
         git_dir: Option<PathBuf>,
     ) -> Result<Self> {
         if self.projects.len() >= 16 {
@@ -146,7 +148,7 @@ impl LinuxKernel {
                 existing.require_separate(git)?;
             }
         }
-        let project = ProjectDir::open(path, bridge, id, git_dir)?;
+        let project = ProjectDir::open(path, bridge, real, git_dir)?;
         if self
             .projects
             .iter()
@@ -613,6 +615,16 @@ mod tests {
         let (one, other) = ("a".repeat(64), "b".repeat(64));
         let told = start(json!([{"path": a, "id": one}, {"path": b, "id": other}])).unwrap();
         assert_eq!(told.projects()[0].identity(), one);
+        // Where the folder lies here says nothing about where it really is.
+        assert_eq!(told.projects()[0].inside(), None);
+        for (inside, said) in [("clients", Some("clients")), ("clients/app", None)] {
+            let told = start(json!([{"path": a, "id": one, "inside": inside}])).unwrap();
+            assert_eq!(told.projects()[0].inside(), said);
+        }
+        assert_eq!(
+            kernel.projects()[0].inside(),
+            root.canonicalize().unwrap().file_name().unwrap().to_str()
+        );
         // Without the launcher's word it is the folder itself, the same after a restart.
         assert_eq!(
             kernel.projects()[0].identity(),
