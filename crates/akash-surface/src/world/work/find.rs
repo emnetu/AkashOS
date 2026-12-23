@@ -1,0 +1,530 @@
+//! Finding: a file by its name, words in all files, or the line that a tool printed.
+//!
+//! A search starts with every letter, without waiting for a pause. Names come first, because
+//! they are what most people look for, and then lines. The service answers in pages and
+//! works on one search in a project at a time, so a new one takes the place of the last.
+
+use std::rc::Rc;
+
+use akash_proto::{
+    OpenFile, ProjectFile, ProjectSearch, SearchHit, SearchKind, SearchMore, SearchPage,
+};
+use leptos::{prelude::*, task::spawn_local};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{AbortController, AbortSignal};
+
+use super::{
+    super::{
+        areas::{Found, Row},
+        state::Key,
+    },
+    hits::{Goal, Hit, Hunt, Name, row},
+    query::{self, Query, Words},
+    spot::{Known, Refusal, Verdict, judge, judge_file, quantity},
+    state::{Area, State, Work},
+    text::Text,
+};
+use crate::live;
+
+/// What a question begins with that is only about names, or only about lines.
+pub const FILE: &str = "file ";
+pub const FIND: &str = "find ";
+
+/// How often to ask again when the service had to put a question aside, and how long to
+/// wait before that.
+const TRIES: u8 = 20;
+const PAUSE_MS: i32 = 80;
+
+#[derive(Clone, Copy)]
+pub struct Find {
+    hunt: RwSignal<Hunt>,
+    /// The project the hunt goes on in.
+    place: StoredValue<Option<Key>>,
+    known: RwSignal<Known, LocalStorage>,
+    /// What is being read to say something about a printed line.
+    reading: StoredValue<Option<String>>,
+    /// Where the rows lead that the list shows.
+    goals: StoredValue<Option<(Work, Vec<Goal>)>>,
+    turn: StoredValue<u32>,
+    stop: StoredValue<Option<AbortController>, LocalStorage>,
+}
+
+/// What the list says and shows.
+struct Shown {
+    line: String,
+    rows: Vec<(Row, Goal)>,
+    looking: bool,
+}
+
+/// Why a search ended before its last page.
+enum End {
+    /// Another question has taken over.
+    Replaced,
+    Refused(live::Refused),
+}
+
+impl Find {
+    pub fn new() -> Self {
+        Self {
+            hunt: RwSignal::new(Hunt::default()),
+            place: StoredValue::new(None),
+            known: RwSignal::new_local(Known::default()),
+            reading: StoredValue::new(None),
+            goals: StoredValue::new(None),
+            turn: StoredValue::new(0),
+            stop: StoredValue::new_local(None),
+        }
+    }
+
+    /// Looks for whatever is in the asking field.
+    pub fn follow(self, area: Area) {
+        Effect::new(move |_| self.look(area));
+    }
+
+    fn look(&self, area: Area) {
+        let asked = area.world.asking.text.get();
+        let query = query::read(&asked);
+        if query == Query::Nothing {
+            self.forget();
+            area.meant.set(None);
+            return;
+        }
+        let Some(work) = area.searched() else {
+            return;
+        };
+        let words = match self.judged(work, &query) {
+            Some(Verdict::Read(path)) => return self.read(work, path),
+            Some(Verdict::Names(name)) => return self.list(work, name),
+            Some(Verdict::Words) => plain(&asked),
+            Some(Verdict::Says { .. }) => return self.halt(),
+            None => match query {
+                Query::Words(words) if !words.text.is_empty() => words,
+                _ => return self.halt(),
+            },
+        };
+        self.search(work, words);
+    }
+
+    /// What there is to say about a printed line, if the question is one.
+    fn judged(&self, work: Work, query: &Query) -> Option<Verdict> {
+        let project = work.place.name.get_untracked();
+        let current = work.current_path();
+        let current = current.as_deref();
+        self.known.with(|known| match query {
+            Query::Line(printed) => Some(judge(printed, current, &project, known)),
+            Query::LineOf(path) => Some(judge_file(path, current, &project, known)),
+            _ => None,
+        })
+    }
+
+    pub fn found(&self, area: Area) -> Option<Found> {
+        let world = area.world;
+        world.places.track();
+        let asked = world.asking.text.get();
+        let work = area.searched()?;
+        let project = work.place.name.get();
+        let query = query::read(&asked);
+        let looking = || Shown {
+            looking: true,
+            ..said(&format!("Looking in {project}"))
+        };
+        let shown = match (self.judged(work, &query), query) {
+            (Some(Verdict::Read(_) | Verdict::Names(_)), _) => looking(),
+            (Some(Verdict::Words), _) => self.shown(work, &project, &plain(&asked)),
+            (Some(Verdict::Says { line, rows }), _) => Shown {
+                line,
+                rows,
+                looking: false,
+            },
+            (None, Query::Words(words)) if words.text.is_empty() && words.lines => {
+                said("Type the text to find in all files.")
+            }
+            (None, Query::Words(words)) if words.text.is_empty() => open_files(work),
+            (None, Query::Words(words)) => self.shown(work, &project, &words),
+            (None, _) => return None,
+        };
+        let (rows, goals): (Vec<Row>, Vec<Goal>) = shown.rows.into_iter().unzip();
+        self.goals.set_value(Some((work, goals)));
+        // Without a kind it is still a question to AkashOS, and can lead anywhere.
+        let begins = |kind: &str| {
+            let head = asked.trim_start().get(..kind.len());
+            head.is_some_and(|head| head.eq_ignore_ascii_case(kind))
+        };
+        Some(Found {
+            asks: if begins(FILE) {
+                Some("Find a file")
+            } else if begins(FIND) {
+                Some("Find in files")
+            } else {
+                None
+            },
+            name: format!("Matches in {project}"),
+            line: shown.line,
+            rows: rows.into(),
+            looking: shown.looking,
+        })
+    }
+
+    /// Where a row of the list leads.
+    pub fn goal(&self, row: usize) -> Option<(Work, Goal)> {
+        self.goals.with_value(|goals| {
+            let (work, goals) = goals.as_ref()?;
+            Some((*work, goals.get(row)?.clone()))
+        })
+    }
+
+    fn shown(&self, work: Work, project: &str, words: &Words) -> Shown {
+        self.hunt.with(|hunt| {
+            let listed = hunt.listed(words, |name| about(work, name));
+            let ended = hunt.has_ended(words);
+            let trouble = hunt.trouble.as_ref().filter(|_| ended);
+            let line = match trouble {
+                Some(trouble) => trouble.clone(),
+                None if listed.rows.is_empty() && ended => format!(
+                    "Nothing matches “{}” in {project}. Try fewer letters.",
+                    words.text
+                ),
+                None if listed.rows.is_empty() => format!("Looking in {project}"),
+                None if ended && hunt.partial => {
+                    format!("{}. There may be more.", listed.line())
+                }
+                None => listed.line(),
+            };
+            Shown {
+                line,
+                rows: listed.rows,
+                looking: !ended,
+            }
+        })
+    }
+
+    // Asking the service.
+
+    /// Whatever is under way doesn't count any more.
+    fn next_turn(&self) -> u32 {
+        if let Some(stop) = self.stop.try_update_value(Option::take).flatten() {
+            stop.abort();
+        }
+        self.reading.set_value(None);
+        let turn = self.turn.get_value().wrapping_add(1);
+        self.turn.set_value(turn);
+        turn
+    }
+
+    /// Nothing has to be looked for now, but what was found can still be of use.
+    fn halt(&self) {
+        self.next_turn();
+        self.hunt.update_untracked(|hunt| hunt.words = None);
+    }
+
+    fn forget(&self) {
+        self.next_turn();
+        self.hunt.set(Hunt::default());
+        self.known.set(Known::default());
+        self.place.set_value(None);
+    }
+
+    fn begin(&self) -> (u32, Option<AbortSignal>) {
+        let turn = self.next_turn();
+        let stop = AbortController::new().ok();
+        let signal = stop.as_ref().map(AbortController::signal);
+        self.stop.set_value(stop);
+        (turn, signal)
+    }
+
+    fn search(&self, work: Work, words: Words) {
+        let Some(project_id) = work.project() else {
+            return;
+        };
+        let place = Some(work.place.key);
+        let same_place = self.place.get_value() == place;
+        if same_place && self.hunt.with_untracked(|hunt| hunt.is_for(&words)) {
+            return;
+        }
+        let (turn, signal) = self.begin();
+        self.place.set_value(place);
+        self.hunt.update(|hunt| {
+            if !same_place {
+                *hunt = Hunt::default();
+            }
+            hunt.start(words.clone());
+        });
+        let ask = move |kind, query: String| ProjectSearch {
+            project_id: project_id.clone(),
+            kind,
+            query,
+            include_ignored: false,
+            case_sensitive: false,
+        };
+        let find = *self;
+        spawn_local(async move {
+            let signal = signal.as_ref();
+            let took = |page, again| find.hunt.update(|hunt| take(hunt, page, again));
+            let ended = async {
+                if words.names {
+                    let names = ask(SearchKind::Name, words.text.clone());
+                    find.pages(turn, names, signal, took).await?;
+                    find.hunt.update(Hunt::end_names);
+                }
+                // One letter is in nearly every line. Whoever wants that says "find".
+                if words.lines && !(words.names && words.text.chars().count() < 2) {
+                    let lines = if words.whole {
+                        ask(SearchKind::Regex, format!(r"\b{}\b", literal(&words.text)))
+                    } else {
+                        ask(SearchKind::Text, words.text.clone())
+                    };
+                    find.pages(turn, lines, signal, took).await?;
+                }
+                Ok(())
+            };
+            match ended.await {
+                Ok(()) => find.hunt.update(Hunt::end),
+                Err(End::Refused(refused)) => find.hunt.update(|hunt| {
+                    hunt.trouble = Some(refused.message);
+                    hunt.end();
+                }),
+                Err(End::Replaced) => {}
+            }
+        });
+    }
+
+    /// Takes in every page of one search. `each` also learns whether pages come again that
+    /// it has seen before.
+    async fn pages(
+        &self,
+        turn: u32,
+        first: ProjectSearch,
+        signal: Option<&AbortSignal>,
+        each: impl Fn(SearchPage, bool),
+    ) -> Result<(), End> {
+        let mut cursor: Option<u64> = None;
+        let mut tries = 0;
+        loop {
+            let answer = match cursor {
+                None => live::post::<SearchPage>("/api/live/search", &first, signal).await,
+                Some(cursor) => {
+                    let more = SearchMore {
+                        project_id: first.project_id.clone(),
+                        cursor,
+                    };
+                    live::post("/api/live/search/more", &more, signal).await
+                }
+            };
+            if self.turn.get_value() != turn {
+                return Err(End::Replaced);
+            }
+            match answer {
+                Ok(page) => {
+                    cursor = page.cursor;
+                    each(page, tries > 0);
+                    if cursor.is_none() {
+                        return Ok(());
+                    }
+                }
+                // Another window looks for something in this project, or too much goes on.
+                Err(refused) if matches!(refused.status, Some(409 | 429)) && tries < TRIES => {
+                    tries += 1;
+                    cursor = None;
+                    pause(PAUSE_MS).await;
+                    if self.turn.get_value() != turn {
+                        return Err(End::Replaced);
+                    }
+                }
+                Err(refused) => return Err(End::Refused(refused)),
+            }
+        }
+    }
+
+    fn read(&self, work: Work, path: String) {
+        let Some(project_id) = work.project() else {
+            return;
+        };
+        if self.reading.get_value().as_ref() == Some(&path) {
+            return;
+        }
+        let (turn, signal) = self.begin();
+        self.reading.set_value(Some(path.clone()));
+        let known = work.known(&path);
+        let find = *self;
+        spawn_local(async move {
+            let question = OpenFile {
+                project_id,
+                path: path.clone(),
+                allow_private: known.is_some_and(|file| file.private.get_value()),
+            };
+            let answer = live::post::<ProjectFile>("/api/live/read", &question, signal.as_ref());
+            let answer = answer.await;
+            if find.turn.get_value() != turn {
+                return;
+            }
+            find.reading.set_value(None);
+            let file = answer
+                .map(|file| Rc::new(Text::new(&file.text)))
+                .map_err(Refusal::from);
+            find.known.update(|known| known.files.push((path, file)));
+        });
+    }
+
+    /// All files with a name, for a path that was printed without its beginning.
+    fn list(&self, work: Work, name: String) {
+        let Some(project_id) = work.project() else {
+            return;
+        };
+        if self.reading.get_value().as_ref() == Some(&name) {
+            return;
+        }
+        let (turn, signal) = self.begin();
+        self.reading.set_value(Some(name.clone()));
+        let find = *self;
+        spawn_local(async move {
+            let first = ProjectSearch {
+                project_id,
+                kind: SearchKind::Name,
+                query: name.clone(),
+                include_ignored: false,
+                case_sensitive: false,
+            };
+            let names = std::cell::RefCell::new(Vec::new());
+            let each = |page: SearchPage, _| {
+                let paths = page.matches.into_iter().filter_map(|hit| match hit {
+                    SearchHit::Name { path, .. } => Some(path),
+                    SearchHit::Text { .. } => None,
+                });
+                let has_it = |path: &String| {
+                    let own = path.rsplit('/').next();
+                    own.is_some_and(|own| own.eq_ignore_ascii_case(&name))
+                };
+                names.borrow_mut().extend(paths.filter(has_it));
+            };
+            let ended = find.pages(turn, first, signal.as_ref(), each).await;
+            let mut names = names.into_inner();
+            names.sort();
+            names.dedup();
+            let names = match ended {
+                Ok(()) => Ok(names),
+                Err(End::Refused(refused)) => Err(refused.into()),
+                Err(End::Replaced) => return,
+            };
+            find.reading.set_value(None);
+            find.known.update(|known| known.names.push((name, names)));
+        });
+    }
+}
+
+fn take(hunt: &mut Hunt, page: SearchPage, again: bool) {
+    hunt.partial |= page.partial;
+    for hit in page.matches {
+        match hit {
+            SearchHit::Name {
+                path,
+                private,
+                score,
+                ..
+            } => {
+                let name = Name {
+                    path,
+                    private,
+                    score,
+                };
+                if !(again && hunt.names.contains(&name)) {
+                    hunt.names.push(name);
+                }
+            }
+            SearchHit::Text {
+                path,
+                line,
+                column,
+                length,
+                snippet,
+                highlight,
+            } => {
+                let hit = Hit {
+                    path,
+                    line,
+                    column,
+                    length,
+                    snippet,
+                    from: highlight.start as usize,
+                    to: highlight.end as usize,
+                };
+                if !(again && hunt.hits.contains(&hit)) {
+                    hunt.hits.push(hit);
+                }
+            }
+        }
+    }
+}
+
+fn plain(asked: &str) -> Words {
+    Words {
+        text: asked.trim().to_owned(),
+        names: true,
+        lines: true,
+        whole: false,
+    }
+}
+
+fn said(line: &str) -> Shown {
+    Shown {
+        line: line.to_owned(),
+        rows: Vec::new(),
+        looking: false,
+    }
+}
+
+/// Before anything is written: the files that are open.
+fn open_files(work: Work) -> Shown {
+    let rows = work.files.get().into_iter().map(|file| {
+        let path = file.path.get_value();
+        let name = Name {
+            path: path.clone(),
+            private: false,
+            score: 100,
+        };
+        let about = about(work, &name).map(|about| (about, false));
+        let row = row(&path, "", about.into_iter().collect());
+        (row, Goal { path, target: None })
+    });
+    let rows: Vec<_> = rows.collect();
+    let line = if rows.is_empty() {
+        "Type part of a file's name."
+    } else {
+        "Type part of a file's name, or choose an open one."
+    };
+    Shown { rows, ..said(line) }
+}
+
+/// What is worth saying about a file beside its name.
+fn about(work: Work, name: &Name) -> Option<String> {
+    let is_open = work.known(&name.path).filter(|file| {
+        let is_open = work.files.with(|files| files.contains(file));
+        is_open && file.state.get() == State::Ready
+    });
+    match is_open {
+        Some(file) => {
+            file.turn.track();
+            let count = file.text.with_value(Text::count);
+            Some(format!("Open · {}", quantity(count, "line")))
+        }
+        None => name.private.then(|| "Private".to_owned()),
+    }
+}
+
+/// The text as a pattern that means nothing but itself.
+fn literal(text: &str) -> String {
+    let mut pattern = String::with_capacity(text.len());
+    for c in text.chars() {
+        if r"\.+*?()|[]{}^$#&-~".contains(c) {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern
+}
+
+async fn pause(ms: i32) {
+    let wait = js_sys::Promise::new(&mut |done, _| {
+        let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(&done, ms);
+    });
+    let _ = JsFuture::from(wait).await;
+}

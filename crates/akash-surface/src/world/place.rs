@@ -164,7 +164,9 @@ pub fn Ground(place: Place) -> impl IntoView {
                 }}
             </header>
             <Show when=empty>
-                <p class="w-empty">"Nothing is open here yet."</p>
+                <p class="w-empty">
+                    "Its folder isn't open in this window, so there are no files to show."
+                </p>
             </Show>
             <For each=move || place.things.get() key=|thing| thing.key let:thing>
                 <ThingFrame thing />

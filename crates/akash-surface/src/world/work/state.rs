@@ -1,0 +1,632 @@
+//! What is open in a project, and every step between files.
+//!
+//! A project keeps each file that was ever opened in it, with its caret and the line at the
+//! top. Closing takes a file off the pile but not out of the memory, so it comes back as it
+//! was. Every step goes onto the trail of the world, and `Esc` puts back what stood there.
+
+use akash_proto::{FileState, OpenFile, ProjectFile, ProjectId, WatchFile};
+use akash_space::{Camera, Rect, Size, Slot};
+use leptos::{
+    prelude::*,
+    task::{spawn_local, tick},
+};
+
+use super::{
+    super::{
+        camera::Corner,
+        focus,
+        layout::{self, CELL, FRAME, GAP},
+        state::{At, Key, Place, Thing, World},
+        stream::{StreamEvent, StreamRequest},
+    },
+    find::Find,
+    spot::Refusal,
+    start::Start,
+    text::{Span, Spot, Target, Text, moved, split},
+};
+use crate::live;
+
+/// The thing in a place that shows its files.
+pub const THING: &str = "code";
+/// What the first thing to press is called while no file is open.
+pub const FIRST: &str = "find";
+/// The service watches this many files for one window.
+const WATCHED: usize = 32;
+
+#[derive(Clone, Copy)]
+pub struct Area {
+    pub world: World,
+    pub find: Find,
+    /// The project whose files were used last.
+    pub used: RwSignal<Option<Key>>,
+    /// The project a question is about, if it isn't the one someone is in.
+    pub meant: RwSignal<Option<Key>>,
+    /// Goes up when something changed in a project, so that its folder is read again.
+    pub news: RwSignal<u32>,
+    works: StoredValue<Vec<Work>>,
+    /// The window onto the world, as large as it is while nobody asks.
+    room: RwSignal<Size>,
+}
+
+/// The files of one project.
+#[derive(Clone, Copy)]
+pub struct Work {
+    pub area: Area,
+    pub place: Place,
+    /// Open, in the order they were opened.
+    pub files: RwSignal<Vec<File>>,
+    /// The one that shows all its lines. Without one, the folder shows.
+    pub current: RwSignal<Option<File>>,
+    pub start: Start,
+    /// Every file that was ever opened here.
+    all: StoredValue<Vec<File>>,
+    /// As tall as the window, while someone works in it.
+    tall: RwSignal<bool>,
+}
+
+#[derive(Clone, Copy)]
+pub struct File {
+    pub key: Key,
+    pub path: StoredValue<String>,
+    pub state: RwSignal<State>,
+    pub text: StoredValue<Text, LocalStorage>,
+    /// Goes up when the text is another one, so that it is drawn again.
+    pub turn: RwSignal<u32>,
+    pub span: RwSignal<Span>,
+    /// Without one, the caret goes to the middle.
+    pub top: StoredValue<Option<Top>>,
+    /// Goes up when the view has to go to `top`, or to the caret.
+    pub go: RwSignal<u32>,
+    /// It was deleted after it had been opened.
+    pub gone: RwSignal<bool>,
+    /// The person chose to open it although its name looks private.
+    pub private: StoredValue<bool>,
+    revision: StoredValue<String>,
+    /// Where to go once the text is there.
+    wanted: StoredValue<Option<Target>>,
+    asked: StoredValue<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum State {
+    Loading,
+    Ready,
+    Refused(Refusal),
+}
+
+/// The line at the top of the view, and how much of it is out of sight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Top {
+    pub line: usize,
+    pub hidden: f64,
+    pub left: f64,
+}
+
+/// What stood there before a step.
+struct Shown {
+    files: Vec<File>,
+    current: Option<(File, Span, Option<Top>)>,
+    folder: String,
+    tall: bool,
+}
+
+impl PartialEq for File {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl From<live::Refused> for Refusal {
+    fn from(refused: live::Refused) -> Self {
+        Self {
+            status: refused.status,
+            message: refused.message,
+        }
+    }
+}
+
+impl Area {
+    /// The one of this window. Whoever asks first makes it.
+    pub fn of(world: World) -> Self {
+        world.lasting(|| {
+            use_context::<Self>().unwrap_or_else(|| {
+                let area = Self::new(world);
+                provide_context(area);
+                area
+            })
+        })
+    }
+
+    fn new(world: World) -> Self {
+        let area = Self {
+            world,
+            find: Find::new(),
+            used: RwSignal::new(None),
+            meant: RwSignal::new(None),
+            news: RwSignal::new(0),
+            works: StoredValue::new(Vec::new()),
+            room: RwSignal::new(world.view.screen()),
+        };
+        // The list of the asking field takes a part of the window, and gives it back.
+        Effect::new(move |_| {
+            let sky = world.view.sky.get();
+            if !world.asking.is_open() {
+                area.room.set(sky);
+            }
+        });
+        area.find.follow(area);
+        area
+    }
+
+    pub fn work(&self, place: Place) -> Work {
+        let known = |works: &Vec<Work>| works.iter().find(|work| work.place == place).copied();
+        self.works.with_value(known).unwrap_or_else(|| {
+            let work = self.world.lasting(|| Work::new(*self, place));
+            self.works.update_value(|works| works.push(work));
+            work
+        })
+    }
+
+    /// Where a question looks: in the project it names, the one someone is in, the one they
+    /// used last, or the one in the middle of the window.
+    pub fn searched(&self) -> Option<Work> {
+        let world = self.world;
+        if world.sample {
+            return None;
+        }
+        let open = |place: &Place| place.project.with_untracked(Option::is_some);
+        let known = |key: Option<Key>| key.and_then(|key| world.place(key)).filter(open);
+        let place = known(self.meant.get_untracked())
+            .or_else(|| world.here().filter(open))
+            .or_else(|| known(self.used.get_untracked()))
+            .or_else(|| world.nearest_place().filter(open))
+            .or_else(|| {
+                let places = world.places.get_untracked();
+                places.into_iter().find(open)
+            })?;
+        Some(self.work(place))
+    }
+
+    pub fn wants(&self, request: &mut StreamRequest) {
+        let mut files = Vec::new();
+        for work in self.works.get_value() {
+            let current = work.current.get_untracked();
+            let others = work.files.get_untracked().into_iter().rev();
+            let others = others.filter(|file| Some(*file) != current);
+            files.extend(current.into_iter().map(|file| (0, work, file)));
+            files.extend(others.enumerate().map(|(at, file)| (at + 1, work, file)));
+        }
+        files.sort_by_key(|(rank, ..)| *rank);
+        let files = files.into_iter().filter_map(|(_, work, file)| {
+            let is_ready = file.state.get_untracked() == State::Ready;
+            Some(WatchFile {
+                project_id: work.project().filter(|_| is_ready)?,
+                path: file.path.get_value(),
+                revision: file.revision.get_value(),
+                allow_private: file.private.get_value(),
+            })
+        });
+        let room = WATCHED.saturating_sub(request.files.len());
+        request.files.extend(files.take(room));
+    }
+
+    pub fn hears(&self, event: &StreamEvent) {
+        let event = match event {
+            StreamEvent::File { event } => event,
+            StreamEvent::World => return self.news.update(|news| *news += 1),
+            StreamEvent::Terminal { .. } => return,
+        };
+        let Some(place) = self.world.place_of(&event.project_id) else {
+            return;
+        };
+        let work = self.work(place);
+        let Some(file) = work.known(&event.path) else {
+            return;
+        };
+        match &event.state {
+            FileState::Changed { revision } if file.revision.get_value() != *revision => {
+                work.read(file);
+            }
+            FileState::Changed { .. } => file.gone.set(false),
+            FileState::Missing => file.gone.set(true),
+            FileState::Unavailable | FileState::Ended => {}
+        }
+        self.news.update(|news| *news += 1);
+    }
+}
+
+impl Work {
+    fn new(area: Area, place: Place) -> Self {
+        let work = Self {
+            area,
+            place,
+            files: RwSignal::new(Vec::new()),
+            current: RwSignal::new(None),
+            start: Start::new(),
+            all: StoredValue::new(Vec::new()),
+            tall: RwSignal::new(false),
+        };
+        Effect::new(move |_| work.fit());
+        Effect::new(move |_| {
+            let line = match work.files.with(Vec::len) {
+                0 => "No files open".to_owned(),
+                1 => "1 file open".to_owned(),
+                count => format!("{count} files open"),
+            };
+            work.place.things.track();
+            if let Some(thing) = work.thing() {
+                thing.line.set(line);
+            }
+        });
+        work
+    }
+
+    pub fn project(&self) -> Option<ProjectId> {
+        self.place.project.get_untracked()
+    }
+
+    pub fn thing(&self) -> Option<Thing> {
+        self.place.things.with_untracked(|things| {
+            let is_it = |thing: &&Thing| thing.id.with_value(|id| id == THING);
+            things.iter().find(is_it).copied()
+        })
+    }
+
+    /// A file that was opened here before.
+    pub fn known(&self, path: &str) -> Option<File> {
+        self.all.with_value(|all| {
+            let is_it = |file: &&File| file.path.with_value(|own| own == path);
+            all.iter().find(is_it).copied()
+        })
+    }
+
+    pub fn current_path(&self) -> Option<String> {
+        let file = self.current.get_untracked()?;
+        Some(file.path.get_value())
+    }
+
+    // Steps. Each of them can be taken back.
+
+    /// Opens a file, and goes to a line if one is meant.
+    pub fn open(&self, path: &str, target: Option<Target>) {
+        let world = self.area.world;
+        world.draw_place(self.place);
+        self.step();
+        let file = self.known(path).unwrap_or_else(|| {
+            let file = world.lasting(|| File::new(world.key(), path));
+            self.all.update_value(|all| all.push(file));
+            file
+        });
+        let is_open = self.files.with_untracked(|files| files.contains(&file));
+        if !is_open {
+            self.files.update(|files| files.push(file));
+        }
+        let is_ready = file.state.get_untracked() == State::Ready;
+        match target {
+            Some(target) if is_ready => file.aim(target),
+            Some(_) => file.wanted.set_value(target),
+            None => {}
+        }
+        if !(is_open && is_ready) {
+            self.read(file);
+        }
+        self.current.set(Some(file));
+        self.go_in();
+    }
+
+    /// Opens a file although its name looks private.
+    pub fn open_anyway(&self, file: File) {
+        file.private.set_value(true);
+        self.try_again(file);
+    }
+
+    /// Asks again for a file that didn't come.
+    pub fn try_again(&self, file: File) {
+        self.read(file);
+        self.keep_focus(file);
+    }
+
+    pub fn turn_to(&self, file: File) {
+        if self.current.get_untracked() != Some(file) {
+            self.step();
+            self.current.set(Some(file));
+        }
+        self.go_in();
+    }
+
+    /// The next open file, or the one before.
+    pub fn turn(&self, by: isize) {
+        let files = self.files.get_untracked();
+        let current = self.current.get_untracked();
+        let next = match files.iter().position(|file| Some(*file) == current) {
+            Some(at) => (at as isize + by).rem_euclid(files.len() as isize) as usize,
+            None if by < 0 => files.len().saturating_sub(1),
+            None => 0,
+        };
+        if let Some(file) = files.get(next) {
+            self.turn_to(*file);
+        }
+    }
+
+    pub fn close(&self, file: File) {
+        self.step();
+        let files = self.files.get_untracked();
+        let at = files.iter().position(|open| *open == file).unwrap_or(0);
+        let left: Vec<File> = files.into_iter().filter(|open| *open != file).collect();
+        if self.current.get_untracked() == Some(file) {
+            self.current.set(left.get(at).or(left.last()).copied());
+        }
+        self.files.set(left);
+        self.area.world.stream.listen_again();
+        self.go_in();
+    }
+
+    /// Shows a folder in place of the file. `""` is the top one.
+    pub fn show_folder(&self, folder: &str) {
+        self.step();
+        self.current.set(None);
+        self.start.folder.set(folder.to_owned());
+        self.go_in();
+    }
+
+    fn step(&self) {
+        let world = self.area.world;
+        let work = *self;
+        let current = self.current.get_untracked();
+        let was = Shown {
+            files: self.files.get_untracked(),
+            current: current.map(|file| (file, file.span.get_untracked(), file.top.get_value())),
+            folder: self.start.folder.get_untracked(),
+            tall: self.tall.get_untracked(),
+        };
+        focus::remember(world);
+        world.trail.step(world, move || work.put_back(was));
+    }
+
+    fn put_back(&self, was: Shown) {
+        self.files.set(was.files);
+        self.start.folder.set(was.folder);
+        self.current.set(was.current.map(|(file, ..)| file));
+        if let Some((file, span, top)) = was.current {
+            let span = file.text.with_value(|text| text.clamp_span(span));
+            file.span.set(span);
+            file.top.set_value(top);
+            file.go.update(|go| *go += 1);
+        }
+        self.tall.set(was.tall);
+        self.stand();
+        self.area.world.stream.listen_again();
+    }
+
+    /// Brings the view and the caret to what shows now.
+    fn go_in(&self) {
+        let world = self.area.world;
+        if world.here() != Some(self.place) || !world.inside.get_untracked() {
+            world.visit(self.place);
+        }
+        self.area.used.set(Some(self.place.key));
+        let Some(thing) = self.thing() else { return };
+        self.place.last.set_value(Some(thing.key));
+        world.at.set(At {
+            place: Some(self.place.key),
+            thing: Some(thing.key),
+        });
+        self.tall.set(true);
+        self.stand();
+        world.fill(thing);
+        self.look(thing);
+        let field = match self.current.get_untracked() {
+            Some(file) => file.field(),
+            None => FIRST.to_owned(),
+        };
+        focus::to_field(world, thing, field);
+    }
+
+    /// What had the focus is about to be drawn anew, and the new one takes it.
+    fn keep_focus(&self, file: File) {
+        let world = self.area.world;
+        let Some(thing) = self.thing() else { return };
+        let is_here = self.current.get_untracked() == Some(file)
+            && world.at.get_untracked().thing == Some(thing.key)
+            && !world.asking.is_open();
+        if is_here {
+            spawn_local(async move {
+                tick().await;
+                focus::to_field(world, thing, file.field());
+            });
+        }
+    }
+
+    // Room.
+
+    /// Where the code stands in its place. It takes the whole width, because lines are
+    /// long, and all the height of the window while someone works in it.
+    fn rect(&self, tall: bool) -> Rect {
+        let needs = self.place.standing.with_untracked(|now| now.needs.len());
+        let head = layout::table(needs).head;
+        let room = self.area.room.get_untracked();
+        let least = FRAME.h - head;
+        // Below the frame there is as much room as before the next place begins.
+        let most = least + CELL.h - FRAME.h - GAP;
+        let height = if tall {
+            (room.h - 2.0 * GAP).clamp(least, most)
+        } else {
+            least
+        };
+        let width = (room.w - 2.0 * GAP).clamp(FRAME.w / 2.0, FRAME.w);
+        Rect::new(0.0, head, width, height)
+    }
+
+    fn stand(&self) {
+        let alone = self.place.things.with_untracked(|things| things.len() == 1);
+        let Some(thing) = self.thing().filter(|_| alone) else {
+            return;
+        };
+        let rect = self.rect(self.tall.get_untracked());
+        if thing.slot.with_untracked(|slot| slot.rect != rect) {
+            thing.slot.set(Slot { rect, scale: 1.0 });
+        }
+    }
+
+    /// Keeps the height right wherever someone goes. A click into the code from further
+    /// away moves nothing under the hand, so it only grows if all of it would be in sight.
+    fn fit(&self) {
+        let world = self.area.world;
+        let at = world.at.get();
+        self.area.room.track();
+        self.place.things.track();
+        self.place.standing.track();
+        let Some(thing) = self.thing() else { return };
+        if at.thing != Some(thing.key) {
+            self.tall.set(false);
+        } else if !self.tall.get_untracked() {
+            let corner = layout::corner(self.place.spot.get_untracked());
+            let rect = self.rect(true);
+            let rect = Rect::new(rect.x + corner.x, rect.y + corner.y, rect.w, rect.h);
+            let view = world.view;
+            if view.goal().eye(view.screen()).holds(rect) {
+                self.tall.set(true);
+            } else if view.is_at(world.camera_for(at)) {
+                self.tall.set(true);
+                self.stand();
+                self.look(thing);
+            }
+        }
+        self.stand();
+    }
+
+    /// Moves the view no more than it takes to have the code in sight at its real size.
+    /// The list of the asking field may still be closing, so this reckons with the window
+    /// as it will be.
+    fn look(&self, thing: Thing) {
+        let world = self.area.world;
+        let view = world.view;
+        let room = self.area.room.get_untracked();
+        let goal = Corner::of(view.goal(), view.screen()).camera(room);
+        let near = Camera {
+            zoom: goal.zoom.max(1.0),
+            ..goal
+        };
+        let shown = near.showing(world.rect(thing), room, GAP, 1.0);
+        view.fly(Corner::of(shown, room).camera(view.screen()));
+    }
+
+    // What the service says.
+
+    fn read(&self, file: File) {
+        let Some(project_id) = self.project() else {
+            return;
+        };
+        if file.state.get_untracked() != State::Ready {
+            file.state.set(State::Loading);
+        }
+        let turn = file.asked.get_value().wrapping_add(1);
+        file.asked.set_value(turn);
+        let work = *self;
+        spawn_local(async move {
+            let question = OpenFile {
+                project_id,
+                path: file.path.get_value(),
+                allow_private: file.private.get_value(),
+            };
+            let answer = live::post::<ProjectFile>("/api/live/read", &question, None).await;
+            // A later question has taken over.
+            if file.asked.get_value() != turn {
+                return;
+            }
+            match answer {
+                Ok(read) => file.arrived(read),
+                Err(refused) => {
+                    if file.refused(refused.into()) {
+                        work.keep_focus(file);
+                    }
+                }
+            }
+            work.area.world.stream.listen_again();
+        });
+    }
+}
+
+impl File {
+    fn new(key: Key, path: &str) -> Self {
+        Self {
+            key,
+            path: StoredValue::new(path.to_owned()),
+            state: RwSignal::new(State::Loading),
+            text: StoredValue::new_local(Text::new("")),
+            turn: RwSignal::new(0),
+            span: RwSignal::new(Span::default()),
+            top: StoredValue::new(None),
+            go: RwSignal::new(0),
+            gone: RwSignal::new(false),
+            private: StoredValue::new(false),
+            revision: StoredValue::new(String::new()),
+            wanted: StoredValue::new(None),
+            asked: StoredValue::new(0),
+        }
+    }
+
+    /// What the focus finds it by, even when it was drawn anew.
+    pub fn field(&self) -> String {
+        format!("file-{}", self.key)
+    }
+
+    /// Selects what is meant, and brings it to the middle.
+    pub fn aim(&self, target: Target) {
+        self.span.set(self.text.with_value(|text| target.span(text)));
+        self.top.set_value(None);
+        self.go.update(|go| *go += 1);
+    }
+
+    fn arrived(&self, read: ProjectFile) {
+        let was_there = self.state.get_untracked() == State::Ready;
+        self.gone.set(false);
+        if was_there && self.revision.get_value() == read.revision {
+            return;
+        }
+        let mut span = self.span.get_untracked();
+        if was_there {
+            // The line someone looks at stays where it is, although lines came or went
+            // above it.
+            let (lines, _) = split(&read.text);
+            let moved = self.text.with_value(|text| moved(text.lines(), &lines));
+            self.text.update_value(|text| text.exchange(lines));
+            span = Span {
+                anchor: moved.map(span.anchor),
+                head: moved.map(span.head),
+            };
+            self.top.update_value(|top| {
+                if let Some(top) = top {
+                    top.line = moved.map(Spot::new(top.line, 0)).line;
+                }
+            });
+        } else {
+            self.text.set_value(Text::new(&read.text));
+        }
+        self.revision.set_value(read.revision);
+        let wanted = self.wanted.get_value();
+        self.wanted.set_value(None);
+        self.span.set(self.text.with_value(|text| match wanted {
+            Some(target) => target.span(text),
+            None => text.clamp_span(span),
+        }));
+        if wanted.is_some() {
+            self.top.set_value(None);
+        }
+        self.state.set(State::Ready);
+        self.turn.update(|turn| *turn += 1);
+    }
+
+    /// Whether something else shows now in place of the lines. A text that is already there
+    /// stays, whatever the service says.
+    fn refused(&self, refusal: Refusal) -> bool {
+        if self.state.get_untracked() == State::Ready {
+            if refusal.status == Some(404) {
+                self.gone.set(true);
+            }
+            return false;
+        }
+        self.state.set(State::Refused(refusal));
+        true
+    }
+}
