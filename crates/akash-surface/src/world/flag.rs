@@ -86,6 +86,7 @@ fn show(world: World, place: Place, need: &Need) {
     world.trail.interrupt(world, Why::Needs);
     world.flag.at.set(Some(need.id.clone()));
     world.visit(place);
+    world.show(world.needs(place));
     focus::to_offer(world, place, need.id.clone());
 }
 
@@ -114,23 +115,42 @@ pub fn Mark() -> impl IntoView {
     }
 }
 
-/// How a place stands, and what it needs, with the answers beside it.
+fn clock(world: World) -> Clock {
+    Clock {
+        now_ms: world.shell.now_ms.get(),
+        offset_min: world.shell.offset_min,
+    }
+}
+
+/// How a place stands.
 #[component]
 pub fn Standing(place: Place) -> impl IntoView {
     let world = World::expect();
-    let clock = move || Clock {
-        now_ms: world.shell.now_ms.get(),
-        offset_min: world.shell.offset_min,
-    };
     let since = move || {
-        let since = place.standing.with(|standing| standing.since_ms)?;
-        Some(capital(&format!("since {}", clock().stamp(since))))
+        place
+            .standing
+            .with(|standing| since(standing, &clock(world)))
     };
     view! {
         <p class="w-line">
             {move || place.standing.with(|standing| standing.line.clone())} " "
             <span class="w-since">{since}</span>
         </p>
+    }
+}
+
+/// "Since 7:48", unless the sentence itself says when.
+fn since(standing: &akash_proto::Standing, clock: &Clock) -> Option<String> {
+    let when = clock.stamp(standing.since_ms?);
+    let told = standing.line.to_lowercase().contains(&when.to_lowercase());
+    (!told).then(|| capital(&format!("since {when}")))
+}
+
+/// What a place needs from someone, with the answers beside it.
+#[component]
+pub fn Questions(place: Place) -> impl IntoView {
+    let world = World::expect();
+    view! {
         // Only a need that itself has changed is drawn again, so nobody loses a button they
         // are about to press.
         <For
@@ -139,7 +159,7 @@ pub fn Standing(place: Place) -> impl IntoView {
             children=move |need| {
                 let told = {
                     let need = need.clone();
-                    move || when(&need, &clock())
+                    move || when(&need, &clock(world))
                 };
                 view! {
                     <div

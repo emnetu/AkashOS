@@ -4,11 +4,12 @@
 //! them lie on one sheet that is laid out in screen pixels, so their text has its proper
 //! size however far away it is.
 
-use leptos::{either::Either, prelude::*};
+use leptos::{either::Either, html, prelude::*};
 
 use super::{
     flag, layout,
     layout::{CELL, FRAME, GAP, NEAR},
+    measure,
     state::{Place, World},
     thing::ThingFrame,
 };
@@ -122,17 +123,23 @@ fn Card(place: Place) -> impl IntoView {
 #[component]
 pub fn Ground(place: Place) -> impl IntoView {
     let world = World::expect();
+    let (head, needs) = (NodeRef::<html::Div>::new(), NodeRef::<html::Div>::new());
+    measure::size(head, move |size| {
+        world.takes(place, |takes| takes.head = size.h);
+    });
+    measure::size(needs, move |size| {
+        world.takes(place, |takes| takes.needs = size.h);
+    });
     let style = move || {
         let corner = layout::corner(place.spot.get());
-        let table = layout::table(place.standing.with(|standing| standing.needs.len()));
         format!(
-            "left:{}px;top:{}px;width:{}px;height:{}px;--lead:{}px;--head:{}px",
+            "left:{}px;top:{}px;width:{}px;height:{}px;--head:{}px;--foot:{}px",
             corner.x,
             corner.y,
             FRAME.w,
             FRAME.h,
-            table.lead(),
-            table.head - GAP,
+            place.table.with(|table| table.head) - GAP,
+            place.foot(),
         )
     };
     let open = move || {
@@ -153,7 +160,7 @@ pub fn Ground(place: Place) -> impl IntoView {
             aria-label=move || place.name.get()
             style=style
         >
-            <header class="w-head">
+            <div class="w-head" node_ref=head>
                 <h2 class="w-name">{move || place.name.get()}</h2>
                 {move || {
                     if place.desk {
@@ -162,10 +169,13 @@ pub fn Ground(place: Place) -> impl IntoView {
                         Either::Right(view! { <flag::Standing place /> })
                     }
                 }}
-            </header>
-            <Show when=empty>
-                <p class="w-empty">"Nothing is open here yet."</p>
-            </Show>
+                <Show when=empty>
+                    <p class="w-empty">"Nothing is open here yet."</p>
+                </Show>
+            </div>
+            <div class="w-needs" node_ref=needs>
+                <flag::Questions place />
+            </div>
             <For each=move || place.things.get() key=|thing| thing.key let:thing>
                 <ThingFrame thing />
             </For>
