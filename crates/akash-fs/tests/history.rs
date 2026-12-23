@@ -180,6 +180,10 @@ fn a_deleted_item_is_found_again_as_soon_as_it_is_back() {
     assert_eq!(found(&fs), [lease()]);
     assert!(fs.revision() > revision);
     assert_eq!(bin(&fs), []);
+    // By now two changes led to an empty place, and the bin still shows it once.
+    let removed = undone(&me, change.seq);
+    assert_eq!(bin(&fs), std::slice::from_ref(&removed));
+    undone(&me, removed.seq);
     drop(fs);
     assert_eq!(found(&AkashFs::open(kernel).unwrap()), [lease()]);
 }
