@@ -164,6 +164,11 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         .and_then(|deed| answers::run(world, deed))
 }
 
+/// Whether this window has anything that it could be about. If not, nobody hears of it.
+pub fn knows(deed: &Deed) -> bool {
+    system::knows(deed)
+}
+
 /// What nobody here carries out yet. It finishes "This window can't …". The service may offer
 /// it already, so take out what you add to your `run`.
 pub fn missing(deed: &Deed) -> Option<&'static str> {

@@ -15,6 +15,7 @@ use web_sys::Storage;
 
 use super::{
     draft::Standing,
+    last::Last,
     service,
     state::{Area, File, State, Top, Work},
     text::{Span, Spot, Text},
@@ -41,6 +42,9 @@ struct Page {
     head: (usize, usize),
     /// The line at the top, how much of it is hidden, and how far the view is to the right.
     top: Option<(usize, f64, f64)>,
+    /// What the last save changed.
+    #[serde(default)]
+    last: Option<Last>,
 }
 
 /// A text that isn't saved, and the one that the typing began from.
@@ -48,6 +52,9 @@ struct Page {
 pub struct Kept {
     pub mine: String,
     pub base: String,
+    /// When the last letter of it was typed.
+    #[serde(default)]
+    pub at_ms: i64,
 }
 
 /// What was last written of a file: its edits, its text and how it stood.
@@ -163,6 +170,7 @@ impl Work {
             .top
             .map(|(line, hidden, left)| Top { line, hidden, left });
         file.top.set_value(top);
+        file.draft.last.set_value(page.last.clone());
         file
     }
 
@@ -189,8 +197,11 @@ impl Work {
             true => forget(&self.pile()),
             false => drop(write(&self.pile(), &pile)),
         }
-        for file in self.all().into_iter().filter(is_kept) {
-            self.keep_draft(file);
+        for file in self.all() {
+            file.notes_time();
+            if is_kept(&file) {
+                self.keep_draft(file);
+            }
         }
     }
 
@@ -213,6 +224,7 @@ impl Work {
             let text = Kept {
                 mine: file.text.with_value(Text::whole),
                 base: draft.base(),
+                at_ms: draft.typed.get_value().1,
             };
             let is_there = write(&self.slot(file), &text);
             file.kept.set_value(is_there.then_some(mark));
@@ -237,6 +249,17 @@ impl Work {
     }
 }
 
+impl File {
+    /// Something was typed since the last time, so it was typed now.
+    fn notes_time(&self) {
+        let edits = self.draft.edits.get_untracked();
+        if self.draft.typed.get_value().0 != edits {
+            let now = js_sys::Date::now() as i64;
+            self.draft.typed.set_value((edits, now));
+        }
+    }
+}
+
 fn page(file: File) -> Page {
     let span = file.span.get_untracked();
     let top = file.top.get_value();
@@ -245,6 +268,7 @@ fn page(file: File) -> Page {
         anchor: (span.anchor.line, span.anchor.at),
         head: (span.head.line, span.head.at),
         top: top.map(|top| (top.line, top.hidden, top.left)),
+        last: file.draft.last.get_value(),
     }
 }
 

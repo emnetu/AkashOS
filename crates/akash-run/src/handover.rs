@@ -23,6 +23,7 @@ use crate::{
     question::{Finding, shown},
     store::{Store, Versions, digest_of},
     tools::{Effect, SAID, Then, lines_of, said},
+    unseen::blank,
 };
 
 const SENTENCES: usize = 30;
@@ -186,7 +187,7 @@ pub(crate) fn finish(copy: &Copy, input: Finish, listed: bool) -> Tried<Effect> 
         });
         return Ok(effect);
     }
-    let long = |found: &Finding| found.says.trim().is_empty() || long(&found.says, SENTENCE);
+    let long = |found: &Finding| blank(&found.says) || long(&found.says, SENTENCE);
     let handed = match input.found.len() > FOUND || input.found.iter().any(long) {
         true => Err(format!(
             "Give at most {FOUND} things you found, each with 1 to {SENTENCE} characters."
@@ -338,7 +339,7 @@ impl Places {
         let count = sentences.len();
         let mut named = Vec::new();
         for (sentence, number) in sentences.iter().zip(1..) {
-            if sentence.says.trim().is_empty() {
+            if blank(&sentence.says) {
                 return Err(format!("Sentence {number} is empty."));
             }
             if long(&sentence.says, SENTENCE)
@@ -362,9 +363,7 @@ impl Places {
         }
         let empty = |thing: &&NotDone| {
             let texts = [&thing.says, &thing.why];
-            texts
-                .iter()
-                .any(|text| text.trim().is_empty() || long(text, SENTENCE))
+            texts.iter().any(|text| blank(text) || long(text, SENTENCE))
         };
         if not_done.iter().any(|thing| empty(&thing)) {
             return Err(format!(

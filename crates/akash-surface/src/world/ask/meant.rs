@@ -2,11 +2,15 @@
 //!
 //! `Enter` takes the first line, and this is the only place that decides which one it is:
 //!
-//! 1. Something that can be done, when every word belongs to it.
+//! 1. A line whose own words were typed. Then something else that can be done, when every word
+//!    belongs to it.
 //! 2. The question itself. One or two words are rarely a question, so there it comes after 3.
 //! 3. A file that is called that, or any file when somebody asked for files.
 //! 4. The words inside files. That is only offered, below everything else, and not at all when
 //!    the words were understood as something to do.
+//!
+//! That something can't be done is only said when no line of the window fits the words: the
+//! service doesn't know everything the window can do.
 //!
 //! Lines that an area offers by its own names are there at once. What the service understood
 //! comes a moment later and takes their place where both mean the same.
@@ -142,6 +146,7 @@ pub fn is_why_slow(deed: &Deed) -> bool {
 /// Without what this window has no way to do yet. If nothing else is left, the first of
 /// them says so.
 fn possible(mut offers: Vec<Offer>) -> Vec<Offer> {
+    offers.retain(|offer| areas::knows(&offer.deed));
     let first = offers.first().cloned();
     offers.retain(|offer| areas::missing(&offer.deed).is_none());
     if offers.is_empty()
@@ -175,19 +180,39 @@ pub fn ordered(
     question: Option<Offer>,
     found: Option<&Found>,
 ) -> Lines {
+    let (exact, others): (Vec<_>, Vec<_>) = others
+        .into_iter()
+        .partition(|offer| words.are(&offer.label));
     // Whoever typed the beginning of a line means that line.
     let (begun, mut rest): (Vec<_>, Vec<_>) = others
         .into_iter()
         .partition(|offer| !words.is_empty() && words.begin(&offer.label));
-    let inside = rest.extract_if(.., |offer| looks_in_files(&offer.deed));
-    let inside: Vec<Offer> = inside.filter(|_| understood.is_empty()).collect();
+    let inside: Vec<Offer> = rest
+        .extract_if(.., |offer| looks_in_files(&offer.deed))
+        .collect();
+    // A project that only says something with these words isn't what they are about.
+    let name = words.after(&["go to", "open", "show"]);
+    let said = |offer: &Offer| matches!(offer.deed, Deed::Go { .. }) && !name.fit(&offer.label);
+    let said: Vec<Offer> = rest.extract_if(.., |offer| said(offer)).collect();
+    let refuses = |offer: &Offer| matches!(offer.deed, Deed::NotPossible { .. });
+    let can = [&exact, &begun, &rest]
+        .into_iter()
+        .flatten()
+        .any(|offer| !refuses(offer));
+    let mut understood = understood;
+    understood.retain(|offer| !(can && refuses(offer)));
+    let inside = if understood.is_empty() {
+        inside
+    } else {
+        Vec::new()
+    };
     let asks = is_sentence(&words.text) || found.is_some_and(|found| !is_called(words, found));
     let (asked, asked_later) = match asks {
         true => (question, None),
         false => (None, question),
     };
-    let mut above = understood;
-    for more in [begun, asked.into_iter().collect(), rest] {
+    let mut above = exact;
+    for more in [understood, begun, rest, asked.into_iter().collect(), said] {
         let new = |offer: &Offer| !above.iter().any(|other| is_same(&other.deed, &offer.deed));
         let new: Vec<Offer> = more.into_iter().filter(new).collect();
         above.extend(new);
@@ -274,6 +299,26 @@ mod tests {
     }
 
     #[test]
+    fn what_this_window_cannot_do_says_so_and_what_it_does_not_have_is_left_out() {
+        let set = |to: Setting| Deed::Set {
+            was: to.clone(),
+            to,
+        };
+        let colours = offer("Tidal", set(Setting::Theme("tidal".into())));
+        let about = Some(SettingName::Theme);
+        let choices = offer("Other colours", Deed::ShowSettings { about });
+        let wrap = offer("Wrap", set(Setting::WrapLines(true)));
+        let about = MachineQuestion::Memory;
+        let memory = offer("Memory", Deed::ShowMachine { about });
+        assert_eq!(possible(vec![colours.clone(), choices]), []);
+        let left = possible(vec![colours.clone(), wrap.clone(), memory.clone()]);
+        assert_eq!(left, [wrap]);
+        let left = possible(vec![colours, memory]);
+        assert_eq!(labels(&left), ["Memory"]);
+        assert!(matches!(left[0].deed, Deed::NotPossible { .. }));
+    }
+
+    #[test]
     fn a_sentence_is_asked_and_a_name_is_looked_for() {
         for (typed, is) in [
             ("kite?", true),
@@ -328,6 +373,56 @@ mod tests {
         let lines = ordered(&Words::new("HourTick"), vec![], inside, question, None);
         assert!(lines.above.is_empty());
         assert_eq!(labels(&lines.below), ["Ask", "Find it in files"]);
+    }
+
+    #[test]
+    fn the_words_of_a_line_lead_to_it_and_never_to_a_refusal() {
+        let refusal = || {
+            let what = "do that".into();
+            let why = WhyNot::Yet;
+            offer("AkashOS can't do that yet", Deed::NotPossible { what, why })
+        };
+        let lines = || {
+            vec![
+                offer("Start a practice agent", Deed::ShowNeeds),
+                offer("Look at everything", Deed::ShowWorld),
+            ]
+        };
+        let first = |typed: &str, understood: Vec<Offer>, others: Vec<Offer>| {
+            let lines = ordered(&Words::new(typed), understood, others, None, None);
+            lines.above[0].label.clone()
+        };
+        for line in lines() {
+            let lower = line.label.to_lowercase();
+            for typed in [&line.label, &lower, &lower[..9], &format!("{lower}!")] {
+                let others = lines()
+                    .into_iter()
+                    .filter(|it| it.label == line.label)
+                    .collect();
+                assert_eq!(first(typed, vec![refusal()], others), line.label, "{typed}");
+            }
+            // Not even something else that was understood comes before its own words.
+            let understood = vec![offer("Help", Deed::Help)];
+            assert_eq!(first(&lower, understood, lines()), line.label);
+        }
+        // An area may know more than the beginning of a sentence.
+        let typed = "start a practice agent to check the ticket rules";
+        let question = Some(offer("Ask", Deed::Help));
+        let all = ordered(&Words::new(typed), vec![refusal()], lines(), question, None);
+        assert_eq!(labels(&all.above)[0], "Start a practice agent");
+        // When both say no, the one that understood the sentence says it.
+        let other = Deed::NotPossible {
+            what: "change the volume".into(),
+            why: WhyNot::OutOfReach,
+        };
+        assert_eq!(
+            first(
+                "louder",
+                vec![refusal()],
+                vec![offer("Change the volume", other)]
+            ),
+            "AkashOS can't do that yet"
+        );
     }
 
     fn found(folder: &str, title: &str) -> Found {

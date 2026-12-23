@@ -20,6 +20,9 @@ use crate::{
     store::{Record, Store, digest, digest_of, digest_of_text},
 };
 
+/// Marks in one file. The person hears how many there are, but nobody reads more of them.
+const MARKS: usize = 100;
+
 /// The contents of a file and whether it can be executed. `None` when it isn't there.
 type Now = Option<(Vec<u8>, bool)>;
 
@@ -113,6 +116,9 @@ impl Looked {
                 });
             }
             let agent = file.versions.agent.as_deref();
+            let mut unseen = compared.unseen();
+            let unseen_count = unseen.len() as u32;
+            unseen.truncate(MARKS);
             files.push(ReviewFile {
                 path: file.path.clone(),
                 kind: file.versions.change.kind(),
@@ -120,6 +126,8 @@ impl Looked {
                 removed,
                 changed_meanwhile: now.is_ok() && compared.others,
                 runs_later: agent.and_then(|text| runs_later(&file.path, Some(text))),
+                unseen,
+                unseen_count,
             });
         }
         RunReview {

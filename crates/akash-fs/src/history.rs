@@ -66,6 +66,13 @@ struct Row {
     undoes: Option<u64>,
 }
 
+impl Row {
+    /// Whether it led back to an earlier state. An undo of an undo leads forward again.
+    fn goes_back(&self) -> bool {
+        self.to < self.from
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Replaced {
@@ -164,6 +171,11 @@ impl By<'_> {
         let store = fs.store.read()?;
         let Some(row) = store.row(seq, now_ms)? else {
             return Ok(None);
+        };
+        // What came back and is undone again goes by the change that did it first.
+        let row = match row.undoes.is_some() && !row.goes_back() {
+            true => store.row(row.to, now_ms)?.unwrap_or(row),
+            false => row,
         };
         let stored = store.stored(&row.target)?;
         let now = store.version(&row.target, stored.as_deref())?;
@@ -270,28 +282,22 @@ impl AkashFs {
         Ok(history)
     }
 
-    /// The newest change that can be undone, for "undo that". Its sentence says what it was:
-    /// "Deleted Lease draft". Undos are passed over, so asking for this and undoing it again
-    /// and again goes further and further back. What AkashOS did on its own is passed over
-    /// too, because nobody means that.
+    /// The newest change of the person that can be undone, for "undo that". Its sentence says
+    /// what it was: "Deleted Lease draft". Undos are passed over, so asking for this and undoing
+    /// it again and again goes further and further back. What somebody else did is passed over
+    /// too: the person may not have noticed it, and it has its own way back where it stands.
     pub fn newest_undoable(&self) -> Result<Option<PastChange>> {
-        self.newest(|_, row| Ok(row.undoes.is_none()))
+        self.newest(|row| row.undoes.is_none(), |_| false)
     }
 
     /// The change that was undone last, for "bring that back". What it says of itself since
     /// then names the undo to undo. Doing that again and again brings back one change after
     /// the other. Once the change is forgotten, its undo stands for it.
+    ///
+    /// `None` as soon as the person did something new, as in every editor. Who asks for it
+    /// then doesn't think of what they undid before, and it might delete something.
     pub fn newest_undone(&self) -> Result<Option<PastChange>> {
-        let now_ms = self.kernel.now_ms();
-        let undo = self.newest(|store, row| {
-            let Some(undone) = row.undoes else {
-                return Ok(false);
-            };
-            // An undo of an undo is what brought something back.
-            let undone = store.row(undone, now_ms)?;
-            Ok(undone.is_none_or(|undone| undone.undoes.is_none()))
-        })?;
-        let Some(undo) = undo else {
+        let Some(undo) = self.newest(Row::goes_back, |row| row.undoes.is_none())? else {
             return Ok(None);
         };
         let undone = self.past_change(undo.undoes)?.filter(|undone| {
@@ -300,15 +306,23 @@ impl AkashFs {
         Ok(undone.or(Some(undo)))
     }
 
+    /// The person's newest that is meant and can be undone, unless one that `ends` it is newer.
     fn newest(
         &self,
-        is_meant: impl Fn(&ReadTransaction, &Row) -> Result<bool>,
+        is_meant: impl Fn(&Row) -> bool,
+        ends: impl Fn(&Row) -> bool,
     ) -> Result<Option<PastChange>> {
         let now_ms = self.kernel.now_ms();
         let store = self.store.read()?;
         for row in rows_before(&store, u64::MAX, now_ms)? {
             let row = row?;
-            if row.by == Actor::AkashOs || !is_meant(&store, &row)? {
+            if row.by != Actor::Person {
+                continue;
+            }
+            if ends(&row) {
+                break;
+            }
+            if !is_meant(&row) {
                 continue;
             }
             let change = store.past(&row, now_ms)?;
@@ -528,8 +542,11 @@ impl Recording<'_> {
         let is = self.change.version(&target, new.as_deref())?;
         // What can't be read wasn't there for anyone, and an undo doesn't bring it back.
         let old = old.filter(|_| was.is_some());
-        let back = undone.is_some_and(|undone| undone.undoes.is_none());
-        let told = sentence::tell(&target, was.as_ref(), is.as_ref(), back);
+        let seq = self.next;
+        let address = address(&target);
+        let (_, from) = self.change.last(&address)?;
+        let to = undone.map_or(seq, |undone| undone.from);
+        let told = sentence::tell(&target, was.as_ref(), is.as_ref(), to < from);
         let Some((sentence, name)) = told else {
             return Ok(());
         };
@@ -539,10 +556,6 @@ impl Recording<'_> {
             *kind = item.kind();
         }
 
-        let seq = self.next;
-        let address = address(&target);
-        let (_, from) = self.change.last(&address)?;
-        let to = undone.map_or(seq, |undone| undone.from);
         let (replaced, kept) = difference(old.as_deref(), new.as_deref());
         let row = serde_json::to_vec(&Row {
             seq,

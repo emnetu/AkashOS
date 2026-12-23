@@ -234,6 +234,39 @@ test("What is kept is still there after a reload, until it isn't kept any more",
   await page.context().close();
 });
 
+test("A question about the work is never answered from the mail", async () => {
+  const page = await desk();
+  for (const words of ["What did the agents do last night?", "Where did I stop yesterday?"]) {
+    await ask(page, words);
+    const said = await page.locator(answer).last().innerText();
+    assert.doesNotMatch(said, /@|mail/i, words);
+    assert.match(said, /without a model/, words);
+  }
+  fine(page);
+  await page.context().close();
+});
+
+test("The desk gets its name once something is kept there, and nothing moves for it", async () => {
+  const page = await desk();
+  const name = page.locator(".w-head", { hasText: "One answer you kept" });
+  await ask(page, "what needs a reply?");
+  const before = await page.locator(`${answer} h1`).boundingBox();
+  const { left, right } = await page.locator(answer).evaluate(one => {
+    const { left, right } = one.getBoundingClientRect();
+    return { left, right: innerWidth - right };
+  });
+  assert.ok(Math.abs(left - right) < 2, `The answer stands in the middle: ${left} and ${right}`);
+  assert.ok(!(await name.isVisible()));
+  await pin(page);
+  await name.waitFor();
+  await still(page);
+  assert.deepEqual(await page.locator(`${answer} h1`).boundingBox(), before);
+  await pin(page);
+  await name.waitFor({ state: "hidden" });
+  fine(page);
+  await page.context().close();
+});
+
 test("A question without an answer says so and suggests others", async () => {
   const page = await desk();
   await page.keyboard.press("Control+k");
