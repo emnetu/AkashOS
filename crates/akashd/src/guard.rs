@@ -78,7 +78,7 @@ pub async fn guard(
     let method = request.method().clone();
     let path = request.uri().path();
     let route = request.extensions().get::<MatchedPath>().cloned();
-    let protected = (path == "/api" || path.starts_with("/api/"))
+    let protected = (path == "/api" || path.starts_with("/api/") || path.starts_with("/media/"))
         && !(path == HEALTH && matches!(method, Method::GET | Method::HEAD))
         && !(path == ENTER && method == Method::POST);
     let mut response = if !is_ours(&method, path, request.headers()) {

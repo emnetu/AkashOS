@@ -27,7 +27,10 @@ pub(super) async fn opened(router: Router, ticket: &str) -> Router {
     let mut proof = HeaderValue::from_str(&exchange(&router, ticket).await).unwrap();
     proof.set_sensitive(true);
     router.layer(middleware::map_request(move |mut req: Request<Body>| {
-        if req.uri().path().starts_with("/api/") {
+        if ["/api/", "/media/"]
+            .iter()
+            .any(|data| req.uri().path().starts_with(data))
+        {
             req.headers_mut().insert(WINDOW_HEADER, proof.clone());
         }
         async { req }
@@ -83,6 +86,21 @@ async fn only_the_current_ticket_works_once_and_proofs_end_on_restart() {
     );
     let new_proof = exchange(&second, &kernel.window_ticket().unwrap()).await;
     assert_eq!(boot(&second, &[&new_proof]).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_picture_needs_the_proof_like_everything_else() {
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let picture = "/media/media-moth-01.webp";
+    let app = unopened(kernel.clone());
+    let refused = call(&app, Method::GET, picture, "").await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    refused.json::<ApiError>();
+
+    let app = opened(app, &kernel.window_ticket().unwrap()).await;
+    let shown = call(&app, Method::GET, picture, "").await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert_eq!(shown.header(header::CONTENT_TYPE), "image/webp");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -249,6 +267,7 @@ async fn another_local_address_with_the_browser_host_cannot_read_or_write() {
         for (method, path, body) in [
             ("GET", "/api/boot", ""),
             ("GET", "/api/item/note-three-am", ""),
+            ("GET", "/media/media-moth-01.webp", ""),
             ("PUT", "/api/settings", "{}"),
             ("POST", "/api/live/read", "{}"),
             ("POST", "/api/live/terminal/open", "{}"),
