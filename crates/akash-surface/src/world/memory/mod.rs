@@ -5,7 +5,7 @@ mod input;
 mod page;
 
 pub(super) use citation::{came, cited};
-pub(super) use input::{context, edited, listen};
+pub(super) use input::{Edit, context, listen};
 pub use page::SettingLine;
 
 use akash_proto::{

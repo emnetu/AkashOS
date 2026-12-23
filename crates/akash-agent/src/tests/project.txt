@@ -102,5 +102,5 @@ How does the board decide which ferries to show? => nothing
 ## answered from what AkashOS keeps itself, so nobody has to read the project for it
 [harbor] where did I stop yesterday => ask
 [harbor] What did the agents do last night? => ask
-[harbor] what is using my computer => ask
+[harbor] what is using my computer => machine processor
 [harbor] where is pay_now used => find harbor find pay_now

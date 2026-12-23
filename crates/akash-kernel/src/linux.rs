@@ -549,6 +549,10 @@ impl Volume for FileVolume {
     fn sync(&self) -> Result<()> {
         Ok(self.0.sync_data()?)
     }
+
+    fn room(&self) -> Result<crate::Room> {
+        Ok(crate::room::around(&self.0)?)
+    }
 }
 
 #[cfg(test)]

@@ -5,8 +5,8 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use akash_checkpoints::{Checkpoints, Work};
 use akash_kernel::{Project, SharedKernel};
 use akash_proto::{
-    Checkpoint, CheckpointDoing, CheckpointTrouble, CheckpointWork, GrantedProject, PreviewRestore,
-    ProjectId, ProjectRef, RestorePreview, RestoreProject, Restored,
+    Checkpoint, CheckpointDoing, CheckpointTrouble, CheckpointWork, GrantedProject, KeepCheckpoint,
+    PreviewRestore, ProjectId, ProjectRef, RestorePreview, RestoreProject, Restored,
 };
 use tokio::{
     sync::{Semaphore, watch},
@@ -39,9 +39,22 @@ impl Keeper {
 
     /// `note` says why. When it fails, every window is told until a save works again.
     pub async fn save(&self, project: Arc<dyn Project>, note: &'static str) -> Result<Checkpoint> {
+        self.save_with(project, |checkpoints, project| {
+            checkpoints.save(project, note)
+        })
+        .await
+    }
+
+    async fn save_with(
+        &self,
+        project: Arc<dyn Project>,
+        save: impl FnOnce(&Checkpoints, &dyn Project) -> akash_checkpoints::Result<Checkpoint>
+        + Send
+        + 'static,
+    ) -> Result<Checkpoint> {
         let keeper = self.clone();
         self.whole(project, move |checkpoints, project| {
-            let saved = checkpoints.save(project, note);
+            let saved = save(checkpoints, project);
             let why = saved.as_ref().err().map(ToString::to_string);
             keeper.trouble.send_if_modified(|trouble| match why {
                 Some(why) => {
@@ -156,7 +169,18 @@ impl Workspace {
 
     pub async fn save_checkpoint(&self, request: ProjectRef) -> Result<Checkpoint> {
         let project = self.project(&request.project_id)?.clone();
-        self.keeper.save(project, "Saved by you").await
+        let save = |checkpoints: &Checkpoints, project: &dyn Project| {
+            checkpoints.save_by_hand(project, "Saved by you")
+        };
+        self.keeper.save_with(project, save).await
+    }
+
+    pub async fn keep_checkpoint(&self, request: KeepCheckpoint) -> Result<()> {
+        let checkpoints = self.checkpoints();
+        self.work(request.project_id, move |project, _| {
+            Ok(checkpoints.stay(project, &request.checkpoint, request.keep)?)
+        })
+        .await
     }
 
     pub async fn preview_restore(&self, request: PreviewRestore) -> Result<RestorePreview> {

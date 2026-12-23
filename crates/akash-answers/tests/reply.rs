@@ -136,12 +136,7 @@ fn its_sentence_stands_first_and_every_finding_opens_its_line() {
         says: Said("Who calls it".into()),
         why: Said("No file names it.".into()),
     };
-    let handed = review.handed.as_mut().unwrap();
-    handed.not_done.push(open);
-    let around = handed.found[1].place.as_mut().unwrap();
-    around.first_line -= 1;
-    around.lines.insert(0, "fn next() {".into());
-    around.lines.push("}".into());
+    review.handed.as_mut().unwrap().not_done.push(open);
     let view = shown(&told, &review);
     assert_eq!(view.title, told.run.task);
     assert_eq!(
@@ -160,8 +155,11 @@ fn its_sentence_stands_first_and_every_finding_opens_its_line() {
     let [shown, guess] = rows(0)[..] else {
         panic!("{evidence:?}");
     };
-    let code = Value::Code("let next = sorted.take(4);".into());
-    assert_eq!(shown.known(FieldName::Code), Some(&code));
+    let line = Value::Lines {
+        from: 12,
+        lines: vec!["    let next = sorted.take(4);".into()],
+    };
+    assert_eq!(shown.known(FieldName::Code), Some(&line));
     assert_eq!(shown.of, Some(RecordId(PLACE.into())));
     let line = Deed::OpenFile {
         project: ProjectId("p1".into()),
@@ -173,6 +171,55 @@ fn its_sentence_stands_first_and_every_finding_opens_its_line() {
     let why = guess.fields.get(&FieldName::Path);
     assert!(matches!(why, Some(Field::Missing { .. })));
     assert_eq!(rows(1).len(), 1);
+}
+
+#[test]
+fn a_finding_that_is_one_line_off_still_shows_what_it_is_about() {
+    let file = [
+        "  return ferry.leaves - now;",
+        "}",
+        "",
+        "export function nextFerries(now) {",
+        "\treturn ferries.filter((ferry) => minutesUntil(ferry, now) > 0);",
+        "}",
+        "",
+        "const board = document.querySelector(\"#board\");",
+    ];
+    let found = |line: u32, lines: &[&str]| {
+        let mut found = finding(
+            "Only those that haven't left.",
+            Some(("board.js", line, "")),
+        );
+        let place = found.place.as_mut().unwrap();
+        place.first_line = 4;
+        place.lines = lines.iter().map(|line| (*line).into()).collect();
+        found
+    };
+    // The condition stands in the line after the one it names first.
+    let review = review(vec![found(7, &file), found(8, &file), found(9, &file[..2])]);
+    let view = shown(&told("Those that haven't left."), &review);
+    let evidence = view.evidence.as_ref().unwrap();
+    let findings = evidence.parts[0].rows.iter().map(|row| {
+        let record = evidence.records.iter().find(|record| record.id == *row);
+        let record = record.unwrap();
+        let Some(Deed::OpenFile { line, .. }) = record.opens else {
+            panic!("{record:?}");
+        };
+        (record.known(FieldName::Code), line)
+    });
+    let lines = |from: u32, lines: &[&str]| Value::Lines {
+        from,
+        lines: lines.iter().map(|line| (*line).into()).collect(),
+    };
+    assert_eq!(
+        findings.collect::<Vec<_>>(),
+        [
+            (Some(&lines(5, &file[1..6])), Some(7)),
+            // Neither end is an empty line.
+            (Some(&lines(7, &file[3..6])), Some(8)),
+            (None, Some(9)),
+        ]
+    );
 }
 
 #[test]

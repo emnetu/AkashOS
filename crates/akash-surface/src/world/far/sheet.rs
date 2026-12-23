@@ -14,6 +14,7 @@ use super::super::{
 };
 use super::{
     rows::{MANY, Rows},
+    share::Shares,
     tile::{Card, Shared},
 };
 
@@ -111,22 +112,25 @@ fn Heading(count: Memo<usize>, pointed: RwSignal<Option<Key>>) -> impl IntoView 
     }
 }
 
-/// Up to nine: each with its sentence, and below it what is going on there. The first row has
-/// more room for that than the ones below it.
+/// Up to nine: each with its sentence, and below it what is going on there.
 #[component]
 fn Few(shared: Shared, count: Memo<usize>) -> impl IntoView {
-    let rows = World::expect().far.rows;
-    let places = Memo::new(move |_| rows.with(|rows| rows.all().collect::<Vec<Place>>()));
-    let room = move |place: Place| {
-        Signal::derive(move || match count.get() {
-            0 | 1 => 8,
-            2 => 5,
-            4 => 3,
-            _ => {
-                let first =
-                    places.with(|places| places.iter().take(3).any(|other| *other == place));
-                if first { 3 } else { 1 }
-            }
+    let world = World::expect();
+    let places = Memo::new(move |_| {
+        let rows = world.far.rows;
+        rows.with(|rows| rows.all().collect::<Vec<Place>>())
+    });
+    let shares = Memo::new(move |_| {
+        let holds = |place: &Place| place.desk && answers::on_desk(world, *place).is_some();
+        let desk = places.with(|places| places.iter().any(holds));
+        let text = world.shell.settings.with(|settings| settings.text_size);
+        let room = world.room.get();
+        Shares::new(count.get(), desk, &room, text.into())
+    });
+    let share = move |place: Place| {
+        Signal::derive(move || {
+            let at = places.with(|places| places.iter().position(|other| *other == place));
+            shares.with(|shares| shares.of(at.unwrap_or_default()))
         })
     };
     view! {
@@ -135,9 +139,10 @@ fn Few(shared: Shared, count: Memo<usize>) -> impl IntoView {
             role="list"
             aria-label="Projects"
             data-count=move || count.get().to_string()
+            style=("--columns", move || shares.with(Shares::columns).to_string())
         >
             <For each=move || places.get() key=|place| place.key let:place>
-                <Card place shared room=room(place) />
+                <Card place shared share=share(place) />
             </For>
         </div>
     }

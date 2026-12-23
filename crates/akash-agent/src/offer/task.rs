@@ -6,6 +6,8 @@
 
 use akash_proto::{Deed, Offer, Place};
 
+use crate::intent::deeds::DELETE;
+
 use super::{
     Files, Here, MOST_OFFERS, called, files, go_to, offer,
     said::{self, *},
@@ -65,7 +67,7 @@ const LITTLE: &str = "if while because although after before until once unless t
 const FILES_DO: &[&str] = &[
     "write for you",
     "translate",
-    "delete things",
+    DELETE,
     "change things for you",
     "move things",
     "rename things",
@@ -278,6 +280,7 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
             Deed::PrepareRun {
                 project: None,
                 task: task.to_owned(),
+                practice: false,
             },
         ),
     }])
@@ -293,6 +296,7 @@ fn one(place: &Place, task: &str) -> Offer {
         Deed::PrepareRun {
             project: Some(project),
             task: task.to_owned(),
+            practice: false,
         },
     )
 }

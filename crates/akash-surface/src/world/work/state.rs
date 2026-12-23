@@ -238,13 +238,6 @@ impl Area {
         }
     }
 
-    pub fn turn(&self, by: isize) {
-        match self.searched() {
-            Some(work) if work.files.with_untracked(|files| !files.is_empty()) => work.turn(by),
-            _ => self.ask(FILE),
-        }
-    }
-
     pub fn wants(&self, request: &mut StreamRequest) {
         let mut files = Vec::new();
         for work in self.works() {
@@ -459,20 +452,6 @@ impl Work {
         self.go_in();
     }
 
-    /// The next open file, or the one before.
-    pub fn turn(&self, by: isize) {
-        let files = self.files.get_untracked();
-        let current = self.current.get_untracked();
-        let next = match files.iter().position(|file| Some(*file) == current) {
-            Some(at) => (at as isize + by).rem_euclid(files.len() as isize) as usize,
-            None if by < 0 => files.len().saturating_sub(1),
-            None => 0,
-        };
-        if let Some(file) = files.get(next) {
-            self.turn_to(*file);
-        }
-    }
-
     pub fn close(&self, file: File) {
         self.step();
         let files = self.files.get_untracked();
@@ -497,7 +476,8 @@ impl Work {
         }
     }
 
-    fn step(&self) {
+    /// Keeps what shows and where someone is, so that `Esc` leads back there.
+    pub fn step(&self) {
         let world = self.area.world;
         let work = *self;
         let current = self.current.get_untracked();

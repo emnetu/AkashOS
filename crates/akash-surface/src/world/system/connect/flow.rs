@@ -14,6 +14,8 @@ pub(super) struct Flow {
     pub busy: RwSignal<Option<(ProviderId, &'static str)>>,
     pub problem: RwSignal<Option<(ProviderId, String)>>,
     pub paused: RwSignal<Option<String>>,
+    // Signing out clears the setting. Keep only a way back, in this window.
+    pub signed_out: RwSignal<Option<ProviderId>>,
     turn: StoredValue<u32>,
     // Only the latest connection requested here can change who answers.
     choosing: StoredValue<Option<(ProviderId, Option<ProviderId>)>>,
@@ -28,6 +30,7 @@ impl Flow {
                     busy: RwSignal::new(None),
                     problem: RwSignal::new(None),
                     paused: RwSignal::new(None),
+                    signed_out: RwSignal::new(None),
                     turn: StoredValue::new(0),
                     choosing: StoredValue::new(None),
                 };
@@ -123,6 +126,7 @@ impl Flow {
             ProviderState::Disconnected if self.active() == Some(id) => {
                 self.leave(id);
                 Saving::of(self.world).wish(Setting::Provider(None));
+                self.signed_out.set(Some(id));
             }
             _ => self.leave(id),
         }
@@ -136,6 +140,11 @@ impl Flow {
     }
 
     fn follow(self) {
+        Effect::new(move |_| {
+            if self.world.shell.settings.with(|s| s.provider.is_some()) {
+                self.signed_out.set(None);
+            }
+        });
         Effect::new(move |_| {
             if self.busy.with(Option::is_some) || self.paused.with(Option::is_some) {
                 return;

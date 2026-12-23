@@ -10,6 +10,7 @@
 
 mod activity;
 mod rows;
+mod share;
 mod sheet;
 mod tile;
 

@@ -9,7 +9,7 @@ use leptos::prelude::*;
 use web_sys::{Element, HtmlElement, Node};
 
 use super::{
-    lines::{BLOCK, Block, Sheet, letter_at, new},
+    lines::{BLOCK, Block, Sheet, letter_at, new, write_marked},
     syntax::Painter,
     text::{Line, Moved, units},
 };
@@ -185,11 +185,14 @@ fn past(start: f64, end: f64, from: f64, to: f64, edge: f64) -> f64 {
     }
 }
 
-/// One piece of text in a row, or a line break that gives an empty one its height.
+/// Keep a single text node for ordinary lines and a break for an empty one.
 pub(super) fn write(row: &Element, line: &Line) {
     if line.text.is_empty() {
         row.set_text_content(None);
         let _ = row.append_child(&new("br", ""));
+        return;
+    }
+    if write_marked(row, &line.text) {
         return;
     }
     let only = row

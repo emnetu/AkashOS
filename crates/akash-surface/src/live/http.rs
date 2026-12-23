@@ -5,7 +5,9 @@ use akash_proto::{
 use futures_util::StreamExt;
 use gloo_net::http::{Request, Response};
 use serde::{Serialize, de::DeserializeOwned};
-use web_sys::{AbortSignal, RequestInit, RequestMode, RequestRedirect};
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{AbortSignal, Blob, RequestInit, RequestMode, RequestRedirect};
 
 use super::{
     entry,
@@ -82,7 +84,7 @@ async fn reach(request: Result<Request, gloo_net::Error>) -> Result<Response, Re
     }
     let request = web_sys::Request::new_with_request_and_init(&request.into(), &options)
         .map_err(|_| UNPREPARED)?;
-    if (path.starts_with("/api/") && path != "/api/enter") || path.starts_with("/media/") {
+    if path.starts_with("/media/") || path.starts_with("/api/") && path != "/api/enter" {
         request
             .headers()
             .set(WINDOW_HEADER, &entry::proof()?)
@@ -128,41 +130,20 @@ pub async fn post<A: DeserializeOwned>(
     read(reach(Request::post(path).abort_signal(signal).json(question)).await?).await
 }
 
-pub async fn delete<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {
-    read(reach(Request::delete(path).build()).await?).await
-}
-
-/// A picture from the service, for as long as somebody holds it.
-#[derive(Debug, PartialEq)]
-pub struct Picture(String);
-
-impl Picture {
-    pub fn address(&self) -> String {
-        self.0.clone()
-    }
-}
-
-impl Drop for Picture {
-    fn drop(&mut self) {
-        let _ = web_sys::Url::revoke_object_url(&self.0);
-    }
-}
-
-/// Gets a picture with the window's proof, which an `<img>` can't send by itself.
-pub async fn picture(path: &str) -> Result<Picture, Refused> {
-    let response = reach(Request::get(path).build()).await?;
-    let kind = response.headers().get("content-type").unwrap_or_default();
-    if !kind.starts_with("image/") {
+/// A picture as the browser keeps it. Whatever else the service sends is none.
+pub async fn image(path: &str) -> Result<Blob, Refused> {
+    let response: web_sys::Response = reach(Request::get(path).build()).await?.into();
+    let blob = response.blob().map_err(|_| UNREADABLE)?;
+    let blob = JsFuture::from(blob).await.map_err(|_| OFFLINE)?;
+    let blob: Blob = blob.dyn_into().map_err(|_| UNREADABLE)?;
+    if !blob.type_().starts_with("image/") {
         return Err(UNREADABLE.into());
     }
-    let bytes = response.binary().await.map_err(|_| OFFLINE)?;
-    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes.as_slice()));
-    let options = web_sys::BlobPropertyBag::new();
-    options.set_type(&kind);
-    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
-        .map_err(|_| UNREADABLE)?;
-    let address = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| UNREADABLE)?;
-    Ok(Picture(address))
+    Ok(blob)
+}
+
+pub async fn delete<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {
+    read(reach(Request::delete(path).build()).await?).await
 }
 
 /// A reply without a body says that something is done, or that there is nothing.

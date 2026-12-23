@@ -2,9 +2,9 @@
 //! the line that shows it, and what it couldn't find out.
 
 use akash_proto::{
-    Deed, Evidence, FieldName, Layout, MAX_ROWS, MAX_SENTENCE, MAX_VALUE, Part, PlaceId,
-    Provenance, Record, RecordKind, Run, RunAgent, RunDetail, RunFinding, RunRead, RunReview,
-    RunStep, RunStepKind, Said, Shows, Source, VIEW_VERSION, Value, ViewSpec, reply_id,
+    Deed, Evidence, FieldName, Layout, MAX_LINES, MAX_ROWS, MAX_SENTENCE, MAX_VALUE, Part, PlaceId,
+    Provenance, Record, RecordKind, Run, RunAgent, RunDetail, RunFinding, RunPlace, RunRead,
+    RunReview, RunStep, RunStepKind, Said, Shows, Source, VIEW_VERSION, Value, ViewSpec, reply_id,
 };
 
 use crate::{
@@ -15,6 +15,8 @@ use crate::{
 
 /// Files that stand below the answer by their name. The others are counted.
 const FILES: usize = 3;
+/// Lines that stand before and after the one a finding names.
+const AROUND: usize = MAX_LINES / 2;
 /// Bytes of a question. A view has room for 512 letters of it.
 const QUESTION: usize = 500;
 
@@ -176,13 +178,8 @@ fn finding(found: &RunFinding, at: usize, run: &Run, project: Option<&Record>) -
         .with(FieldName::Says, says)
         .with(FieldName::Path, Value::Path(path))
         .with(FieldName::Line, Value::count(place.line as usize));
-    let named = place.line.saturating_sub(place.first_line) as usize;
-    let code = place
-        .lines
-        .get(named)
-        .map_or_else(String::new, |line| cut(line));
-    if !code.is_empty() {
-        record = record.with(FieldName::Code, Value::Code(code));
+    if let Some(lines) = lines(place) {
+        record = record.with(FieldName::Code, lines);
     }
     if let Some(project) = &run.project_id {
         record = record.opens(Deed::OpenFile {
@@ -195,6 +192,28 @@ fn finding(found: &RunFinding, at: usize, run: &Run, project: Option<&Record>) -
         Some(project) => record.of(&project.id),
         None => record,
     })
+}
+
+/// The line it names, between its neighbours. A model is easily one line off, and then the
+/// person still sees what the sentence is about.
+fn lines(place: &RunPlace) -> Option<Value> {
+    let named = place.line.checked_sub(place.first_line)? as usize;
+    place.lines.get(named)?;
+    let says = |at: &usize| {
+        let line = place.lines.get(*at);
+        line.is_some_and(|line| !line.trim().is_empty())
+    };
+    // An empty line shows nothing at either end.
+    let before = (named.saturating_sub(AROUND)..named).find(says);
+    let after = (named + 1..=named + AROUND).rev().find(says);
+    let (first, last) = (before.unwrap_or(named), after.unwrap_or(named));
+    let lines: Vec<String> = place.lines[first..=last]
+        .iter()
+        .map(|line| akash_cards::as_it_stands(line, MAX_VALUE - 1))
+        .collect();
+    let from = place.line - (named - first) as u32;
+    let shows = lines.iter().any(|line| !line.is_empty());
+    shows.then_some(Value::Lines { from, lines })
 }
 
 /// What the answer rests on, beginning with the files that its findings are in.

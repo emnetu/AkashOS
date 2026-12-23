@@ -413,7 +413,7 @@ docker build -f crates/akash-live/Dockerfile --target worker -t akash-pty .
 docker build -f crates/akash-live/Dockerfile --target smoke -t akash-pty-smoke .
 docker network create --driver bridge live-check-net
 docker run -d --name live-check --read-only --network live-check-net --cap-drop ALL \
-  --security-opt no-new-privileges --pids-limit 256 --cpus 2 --memory 1g --memory-swap 1g \
+  --security-opt no-new-privileges --pids-limit 2048 --cpus 2 --memory 1g --memory-swap 1g \
   --mount type=volume,src=live-check-bridge,dst=/bridge \
   --mount type=volume,src=live-check-home,dst=/home/workspace \
   --mount type=volume,src=live-check-project,dst=/work \

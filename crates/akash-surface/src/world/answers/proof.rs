@@ -1,6 +1,7 @@
 //! An answer that rests on records: its sentence, the parts that prove it, and where all of
 //! it is from.
 
+mod lines;
 mod quotes;
 mod table;
 
@@ -150,7 +151,7 @@ pub fn width(evidence: &Evidence) -> f64 {
     let fields = evidence.parts.iter().map(|part| part.fields.len()).max();
     match fields {
         Some(3..) => super::room::WIDE,
-        _ => 832.0,
+        _ => super::room::SENTENCE,
     }
 }
 

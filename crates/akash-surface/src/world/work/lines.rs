@@ -11,7 +11,7 @@ use std::{
 
 use leptos::{html, prelude::*};
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
-use web_sys::{DomRect, Element, Event, HtmlElement, KeyboardEvent, Node};
+use web_sys::{DomRect, Element, Event, HtmlElement, Node};
 
 use super::{
     super::measure,
@@ -23,8 +23,6 @@ use super::{
 
 /// Lines in one block.
 pub(super) const BLOCK: usize = 50;
-/// How far `Alt PgDn` goes.
-const STRIDE: isize = 50;
 /// The longest that drawing may take within one frame.
 const SLICE_MS: f64 = 6.0;
 /// Heights are guessed until a block comes into sight, so a place is only exact after a
@@ -62,6 +60,8 @@ pub(super) struct Sheet {
     size: Cell<(f64, f64, f64)>,
     /// How high the view is.
     high: Cell<f64>,
+    /// How far below its upper edge the caret stands, while it is in sight.
+    stood: Cell<Option<f64>>,
     digits: Cell<usize>,
     pub widest: Cell<usize>,
     pub painter: Painter,
@@ -114,7 +114,7 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
                 return;
             }
             match before.flatten() {
-                Some((turn, _)) if turn == now.0 => sheet.guess(),
+                Some((turn, _)) if turn == now.0 => sheet.break_anew(),
                 _ => sheet.draw(),
             }
             sheet.put();
@@ -130,6 +130,7 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
         with(&|sheet| {
             sheet.follow();
             sheet.mark();
+            sheet.scrolled();
         });
     });
     Effect::new(move |_| {
@@ -203,6 +204,7 @@ impl Sheet {
             waiting: Cell::new(false),
             size: Cell::new((1.0, 1.0, 0.0)),
             high: Cell::new(0.0),
+            stood: Cell::new(None),
             digits: Cell::new(0),
             widest: Cell::new(0),
         }
@@ -501,6 +503,39 @@ impl Sheet {
             hidden: hidden.max(0.0),
             left: self.left(),
         }));
+        self.stood.set(self.caret_below());
+    }
+
+    fn caret_below(&self) -> Option<f64> {
+        let head = self.file.span.get_untracked().head;
+        let (view, scale) = self.seen()?;
+        let in_sight = |rect: &DomRect| rect.bottom() > view.top() && rect.top() < view.bottom();
+        let row = self.row(head.line)?;
+        // Most of the time the caret is far away, and its letter would cost a layout there.
+        row.parent_element()
+            .filter(|block| in_sight(&block.get_bounding_client_rect()))?;
+        let letter = Some(letter_at(&row, head.at)).filter(in_sight)?;
+        Some((letter.top() - view.top()) / scale)
+    }
+
+    /// The lines break elsewhere now. The one with the caret stays where it is, or else the
+    /// one at the top.
+    fn break_anew(&self) {
+        self.guess();
+        let head = self.file.span.get_untracked().head;
+        let Some(((stood, row), (_, scale))) =
+            self.stood.get().zip(self.row(head.line)).zip(self.seen())
+        else {
+            return;
+        };
+        let letter = letter_at(&row, head.at);
+        let within = (letter.top() - row.get_bounding_client_rect().top()) / scale;
+        let most = self.high.get() - letter.height() / scale;
+        self.file.top.set_value(Some(Top {
+            line: head.line,
+            hidden: within - stood.min(most),
+            left: self.left(),
+        }));
     }
 
     pub(super) fn scrolled(self: &Rc<Self>) {
@@ -536,7 +571,7 @@ impl Sheet {
         let width = f64::from(self.scroller.client_width());
         let was = self.high.replace(f64::from(self.scroller.client_height()));
         if self.size.get().2 != width {
-            self.guess();
+            self.break_anew();
             self.put();
         } else if self.has_focus() && self.high.get() < was && self.had_caret(was) {
             self.reveal();
@@ -604,12 +639,19 @@ impl Sheet {
                     line += 1;
                     before = sibling.previous_sibling();
                 }
-                let is_row = *node == row;
-                return Some(match (is_row, offset) {
-                    (true, 0) => Spot::new(line, 0),
-                    (true, _) => end(line),
-                    (false, at) => Spot::new(line, at),
-                });
+                let at = if node.node_type() == Node::TEXT_NODE
+                    && row.first_child().as_ref() == Some(node)
+                {
+                    offset
+                } else {
+                    // An element offset counts children, not letters. Only the
+                    // original text (not a marker's label) belongs to the range.
+                    let prefix = document().create_range().ok()?;
+                    prefix.set_start(&row, 0).ok()?;
+                    prefix.set_end(node, offset as u32).ok()?;
+                    prefix.to_string().length() as usize
+                };
+                return Some(Spot::new(line, at));
             }
             row = parent;
         }
@@ -676,68 +718,18 @@ impl Sheet {
         let span = self.file.span.get_untracked();
         let point = |spot: Spot| {
             let row = self.row(spot.line)?;
-            Some(match row.first_child() {
-                Some(text) if text.node_type() == Node::TEXT_NODE => (text, spot.at as u32),
-                _ => (row.unchecked_into::<Node>(), 0),
+            let (piece, index, at) = piece_at(&row, spot.at)?;
+            Some(if piece.node_type() == Node::TEXT_NODE {
+                (piece, at)
+            } else {
+                // The caret goes beside a marker, never inside it.
+                (row.into(), index + u32::from(at != 0))
             })
         };
         if let (Some(anchor), Some(head)) = (point(span.anchor), point(span.head)) {
             let _ = selection.set_base_and_extent(&anchor.0, anchor.1, &head.0, head.1);
         }
     }
-
-    // Keys.
-
-    fn press(self: &Rc<Self>, event: &KeyboardEvent) {
-        self.holding.set(false);
-        // The browser tells about a new selection only later, and a key can come before that.
-        self.read_selection();
-        if self.takes(event) {
-            event.prevent_default();
-            return;
-        }
-        let ctrl = event.ctrl_key() || event.meta_key();
-        let text = self.file.text;
-        let (first, last) = (Spot::default(), text.with_value(Text::end));
-        let span = self.file.span.get_untracked();
-        let to = match (event.key().as_str(), ctrl, event.alt_key()) {
-            ("a" | "A", true, false) => {
-                event.prevent_default();
-                return self.select_all();
-            }
-            ("Home", true, false) => first,
-            ("End", true, false) => last,
-            ("PageDown", false, true) => stride(span.head, STRIDE, last),
-            ("PageUp", false, true) => stride(span.head, -STRIDE, last),
-            ("ArrowLeft" | "ArrowUp" | "Home" | "PageUp", ..) if self.is_all() => first,
-            ("ArrowRight" | "ArrowDown" | "End" | "PageDown", ..) if self.is_all() => last,
-            // The browser would stop where a long line wraps.
-            ("Home", false, false) => Spot::new(span.head.line, 0),
-            ("End", false, false) => {
-                let long = text.with_value(|text| units(text.line(span.head.line)));
-                Spot::new(span.head.line, long)
-            }
-            _ => return,
-        };
-        event.prevent_default();
-        let is_here = to.line == span.head.line && !self.is_all();
-        let anchor = if event.shift_key() { span.anchor } else { to };
-        self.file.span.set(Span { anchor, head: to });
-        self.mark();
-        if is_here {
-            self.show_selection();
-            self.reveal();
-            self.scrolled();
-        } else {
-            self.file.top.set_value(None);
-            self.put();
-            self.show_selection();
-        }
-    }
-}
-
-fn stride(from: Spot, by: isize, last: Spot) -> Spot {
-    Spot::new(from.line.saturating_add_signed(by).min(last.line), 0)
 }
 
 pub(super) fn new(tag: &str, class: &str) -> HtmlElement {
@@ -750,16 +742,78 @@ pub(super) fn new(tag: &str, class: &str) -> HtmlElement {
     element.unchecked_into()
 }
 
+/// Only marked rows need more than one node. Keep the character itself in
+/// the text and let CSS draw its name. The browser steps over it as one unit.
+pub(super) fn write_marked(row: &Element, text: &str) -> bool {
+    let mut pieces = None;
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        let Some(name) = syntax::invisible(c) else {
+            continue;
+        };
+        let pieces = pieces.get_or_insert_with(|| document().create_document_fragment());
+        if start < at {
+            pieces
+                .append_with_str_1(&text[start..at])
+                .expect("Text belongs in the line");
+        }
+        let mark = new("bdi", "");
+        mark.set_dir("ltr");
+        mark.set_content_editable("false");
+        mark.set_attribute("data-codepoint", &name)
+            .expect("A codepoint name is a valid attribute");
+        start = at + c.len_utf8();
+        mark.set_text_content(Some(&text[at..start]));
+        pieces
+            .append_child(&mark)
+            .expect("A mark belongs in the line");
+    }
+    let Some(pieces) = pieces else { return false };
+    if start < text.len() {
+        pieces
+            .append_with_str_1(&text[start..])
+            .expect("Text belongs in the line");
+    }
+    row.replace_children_with_node_1(&pieces);
+    true
+}
+
+/// The child containing the next letter, its index and the UTF-16 offset in it.
+/// At the end of the line, stay on the last child.
+fn piece_at(row: &Element, at: usize) -> Option<(Node, u32, u32)> {
+    let mut piece = row.first_child()?;
+    let mut index = 0;
+    let mut at = at as u32;
+    while let Some(next) = piece.next_sibling() {
+        let length = match piece.dyn_ref::<web_sys::Text>() {
+            Some(text) => text.length(),
+            None => units(&piece.text_content()?) as u32,
+        };
+        if at < length {
+            break;
+        }
+        at -= length;
+        piece = next;
+        index += 1;
+    }
+    Some((piece, index, at))
+}
+
 /// Where a letter stands. The row itself, if it has none.
 pub(super) fn letter_at(row: &Element, at: usize) -> DomRect {
     let letter = || {
-        let text = row.first_child()?;
-        let long = units(&text.node_value()?);
+        let (piece, _, at) = piece_at(row, at)?;
+        if let Some(mark) = piece.dyn_ref::<Element>() {
+            return mark
+                .has_attribute("data-codepoint")
+                .then(|| mark.get_bounding_client_rect());
+        }
+        let long = piece.dyn_ref::<web_sys::Text>()?.length();
         let range = document().create_range().ok()?;
         range
-            .set_start(&text, at.min(long.saturating_sub(1)) as u32)
+            .set_start(&piece, at.min(long.saturating_sub(1)))
             .ok()?;
-        range.set_end(&text, (at + 1).min(long) as u32).ok()?;
+        range.set_end(&piece, (at + 1).min(long)).ok()?;
         Some(range.get_bounding_client_rect()).filter(|rect| rect.height() > 0.0)
     };
     letter().unwrap_or_else(|| row.get_bounding_client_rect())

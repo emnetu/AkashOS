@@ -5,7 +5,7 @@ import { openReview, practiceReceipt, readChanges, reviewChoice, startPractice }
 import { file, halfName, projectName, word } from "../day-project.mjs";
 import { bringBack, openNote, restartWindow, terminal, whySlow } from "../day-system.mjs";
 import { crowdedPanels, requireContent, textInSight, use } from "../day-ui.mjs";
-import { compare, edits, find, pauseLine } from "../day-work.mjs";
+import { compare, edits, find, pauseLine, previewTitleInSight } from "../day-work.mjs";
 import { checkStep } from "../day.mjs";
 
 test("Find keeps the mode and waits for the last batch and warning before paging", () =>
@@ -120,6 +120,23 @@ test("the centre of an editor can be visible with the preview source outside the
     assert(!await textInSight(editor, line));
     await editor.evaluate(el => { el.style.left = "20px"; });
     assert(await textInSight(editor, line));
+  }), { checkGraphics: false }));
+
+test("a refresh during the preview check still requires the exact heading to be in sight", t =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent('<iframe srcdoc="<h1>Evening departures</h1>" width="640"></iframe>');
+    const title = page.frameLocator("iframe").getByRole("heading", { name: "Evening departures", exact: true });
+    const check = t.mock.method(title, "evaluateAll");
+    const refresh = () => {
+      throw new Error("locator.evaluateAll: Execution context was destroyed, most likely because of a navigation");
+    };
+    check.mock.mockImplementationOnce(refresh);
+    assert(await previewTitleInSight(title));
+    await title.evaluate(el => { el.style.transform = "translateX(-3000px)"; });
+    check.mock.mockImplementationOnce(refresh);
+    assert(!await previewTitleInSight(title));
+    check.mock.mockImplementationOnce(() => { throw new Error("Unexpected driver error"); });
+    await assert.rejects(previewTitleInSight(title), /Unexpected driver error/);
   }), { checkGraphics: false }));
 
 test("a mostly empty review only crowds out another panel when its words fall outside the camera", () =>
