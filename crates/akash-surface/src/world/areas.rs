@@ -116,7 +116,16 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
 /// changed, the latest commits, what runs. `room` is how many rows a list may have there.
 /// Without it a project has its name, its sentence and its question.
 pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
-    world.sample.then(|| sample::brief(world, place, room))
+    match world.sample {
+        true => Some(sample::brief(world, place, room)),
+        false => work::brief(world, place, room),
+    }
+}
+
+/// What the sheet shows while there is no project: how to begin. Without it, one sentence
+/// says where projects come from.
+pub fn first_start(_world: World) -> Option<AnyView> {
+    None
 }
 
 /// The way to any file, at the right end of a heading: of one project, or of all of them.

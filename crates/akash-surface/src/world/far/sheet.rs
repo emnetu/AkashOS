@@ -88,12 +88,17 @@ fn Heading(count: Memo<usize>, pointed: RwSignal<Option<Key>>) -> impl IntoView 
     move || match count.get() {
         // The one project there is fills the window, and its name is the title.
         1 => None,
-        0 => Some(Either::Left(view! {
-            <header class="w-all">
-                <h1>"No projects yet"</h1>
-                <p>"A project stands here once AkashOS is started with its folder."</p>
-            </header>
-        })),
+        0 => Some(Either::Left(areas::first_start(world).unwrap_or_else(
+            || {
+                view! {
+                    <header class="w-all">
+                        <h1>"No projects yet"</h1>
+                        <p>"A project stands here once AkashOS is started with its folder."</p>
+                    </header>
+                }
+                .into_any()
+            },
+        ))),
         n => Some(Either::Right(view! {
             <header class="w-all">
                 <h1>{n} " projects"</h1>

@@ -75,6 +75,14 @@ pub fn things_in(_world: World, place: Place) -> Vec<New> {
     }]
 }
 
+/// What changed in a project and its latest commits, for the sheet with all of them.
+pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
+    place.project.with_untracked(Option::is_some).then(|| {
+        let work = Area::of(world).work(place);
+        view! { <start::Brief work room /> }.into_any()
+    })
+}
+
 /// Carries out what belongs here, and gives back what doesn't.
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
     let area = Area::of(world);
