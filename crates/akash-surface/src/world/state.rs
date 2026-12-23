@@ -422,7 +422,7 @@ impl World {
     pub fn escape(&self) {
         if self.asking.is_open() {
             self.asking.close();
-            self.trail.back(*self);
+            self.trail.back_to(*self, Why::Asked);
             return;
         }
         let thing = self.at.get_untracked().thing;

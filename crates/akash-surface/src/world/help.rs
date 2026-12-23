@@ -19,17 +19,27 @@ const KEYS: &[(&str, &str)] = &[
     ("Space", "Hold it and drag to move everything"),
     ("Ctrl K", "Ask, or say what to do. Just typing works too"),
     ("F8", "Go through what needs you"),
-    ("Ctrl Z", "Undo what was just done"),
+    ("Alt Z", "Undo what was just done"),
     ("Shift Esc", "Leave a terminal"),
-    ("?", "Show this page"),
+    ("F1  ?", "Show and close this page"),
 ];
+const PAGE: &str = "help";
 
 #[derive(Clone, Copy)]
 pub struct Body;
 
+/// The key that shows the page closes it again.
+pub fn turn(world: World) {
+    let here = world.at.get_untracked().thing;
+    match here.and_then(|key| world.thing(key)) {
+        Some(thing) if thing.id.with_value(|id| id == PAGE) => world.close(thing),
+        _ => open(world),
+    }
+}
+
 pub fn open(world: World) {
     let page = New {
-        id: "help".into(),
+        id: PAGE.into(),
         title: "Keys".into(),
         line: "What every key does".into(),
         body: areas::Body::Help(Body),
