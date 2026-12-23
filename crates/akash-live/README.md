@@ -105,13 +105,22 @@ and local repository all use the same files. There is no export or copy step.
 | `undo` | Current `revision` | Restored `{text, revision}` |
 | `create` | Optional `text` or `directory: true` | New file, or 204 for a folder |
 | `rename` | `to`, plus `revision` or `directory: true` | File with a new revision, or 204 |
-| `delete` | `revision` or `directory: true` | 204 |
+| `delete` | `revision` or `directory: true`, optional `recursive: true` for folders | 204 |
 
 Revisions are bound to the grant, path and bytes. No create or rename
 replaces an existing entry. File mutations require editable text and its
-current revision. Only empty folders can be deleted until there is a
-whole-project checkpoint. All edits to private names require the same
-explicit `allow_private: true` as `read`.
+current revision. All edits to private names require the same explicit
+`allow_private: true` as `read`.
+
+Deleting a file keeps its previous bytes. A folder must be empty unless the
+person explicitly confirms deleting its contents (`recursive: true`).
+That choice first keeps a sealed whole-project checkpoint. Links, blocked
+names, private entries without consent, unverified or skipped contents,
+more than 1,024 descendants or more than 16 MiB stop the operation. The
+editor rechecks the tree after the checkpoint and removes only matching
+files and empty folders. An outside writer can still interrupt deletion
+partway through; inspect what remains before retrying. The checkpoint
+stays available for project recovery. `undo` below is for saves.
 
 Saves preserve LF/CRLF, the final-newline convention and execute bits.
 On 409 `{message, current: {text, revision}, proposed}` keep the editor
@@ -263,9 +272,11 @@ cargo test -p akash-live --test round -- --ignored --nocapture
 ```
 
 It times the first matching name and word in the copy and a 20,000-file
-fixture, edits a source file, checks the exact words in the Git diff, undoes
-the save, observes six external changes on a single stream, and checks a
-separate grant with hostile names, links, oversized and non-text files.
+fixture, edits a source file, checks both versions of a stale save and the
+exact words in the Git diff, undoes the save, and observes six external
+changes on a single stream. It also checks a linked worktree, a separately
+granted submodule, and a folder with hostile names, links, oversized and
+non-text files.
 
 ## Linux worker
 

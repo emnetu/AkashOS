@@ -55,6 +55,9 @@ pub struct DeletePath {
     pub path: String,
     #[serde(default)]
     pub directory: bool,
+    /// Only after the person confirms deleting the folder and its contents.
+    #[serde(default)]
+    pub recursive: bool,
     pub revision: Option<String>,
     #[serde(default)]
     pub allow_private: bool,

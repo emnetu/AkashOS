@@ -22,7 +22,7 @@ pub use linux::{LinuxKernel, PrivateScratch};
 pub use machine::{MachineSubscription, Workload, Workloads};
 pub use memory::MemoryKernel;
 pub use project::{
-    Entry, Project, ProjectEditor, ProjectReader, TERMINAL_INPUT_TIMEOUT, Terminal,
+    Entry, FolderRemoval, Project, ProjectEditor, ProjectReader, TERMINAL_INPUT_TIMEOUT, Terminal,
     check_project_path, private_project_path,
 };
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]

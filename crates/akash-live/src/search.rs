@@ -228,6 +228,7 @@ impl Scan {
     ) -> Result<SearchPage> {
         let mut matches = Vec::new();
         let mut reader = project.reader();
+        let mut advanced = false;
         loop {
             if cancelled.load(Ordering::Relaxed) {
                 return Err(Error::Superseded);
@@ -237,11 +238,13 @@ impl Scan {
             let elapsed = kernel.uptime_us().saturating_sub(start);
             if self.done
                 || matches.len() == PAGE
-                || elapsed >= PAGE_US
+                || (advanced && elapsed >= PAGE_US)
                 || (!matches.is_empty() && elapsed >= 15_000)
             {
                 break;
             }
+            // Even if preparing this page used its time slice, advance the cursor.
+            advanced = true;
             match self.walk.step(&mut reader, |_| false) {
                 Ok(Step::Continue) => continue,
                 Ok(Step::Done) => self.done = true,
@@ -346,6 +349,9 @@ impl Scan {
                     }
                     let (mut byte, mut column) = (0, 1);
                     for found in pattern.find_iter(line) {
+                        if cancelled.load(Ordering::Relaxed) {
+                            return Err(Error::Superseded);
+                        }
                         column += line[byte..found.start()].chars().count() as u32;
                         byte = found.start();
                         let length = found.as_str().chars().count() as u32;
