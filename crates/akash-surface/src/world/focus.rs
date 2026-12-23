@@ -567,6 +567,11 @@ pub fn remember(world: World) {
     }
 }
 
+/// The place whose short form has the focus.
+pub fn on_card(world: World) -> Option<Key> {
+    at_of(&document().active_element()?, world).place
+}
+
 pub fn to_card(world: World, place: Option<Key>) {
     world.trail.focus_soon(move || at_card(place));
 }

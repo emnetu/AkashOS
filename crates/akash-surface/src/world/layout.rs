@@ -25,6 +25,8 @@ pub const GAP: f64 = 24.0;
 /// Rows and columns of the short forms land on whole pixels at multiples of this.
 const STEP: f64 = 1.0 / 600.0;
 const MARGIN: Size = Size { w: 24.0, h: 16.0 };
+/// A short form has a name and a sentence, and looks lost if it is any larger.
+const CARD_MOST: f64 = 0.12;
 /// No nearer than this for a place, and a little nearer for a single thing.
 const PLACE_MOST: f64 = 1.0;
 const THING_MOST: f64 = 1.3;
@@ -55,6 +57,13 @@ pub fn frame(spot: Point) -> Rect {
     Rect::new(x, y, FRAME.w, FRAME.h)
 }
 
+/// What a place says about itself.
+pub fn head(spot: Point, needs: usize) -> Rect {
+    let Point { x, y } = corner(spot);
+    let table = table(needs);
+    Rect::new(x, y, table.lead(), table.head - GAP)
+}
+
 pub fn cell(spot: Point) -> Rect {
     Rect::new(spot.x - CELL.w / 2.0, spot.y - CELL.h / 2.0, CELL.w, CELL.h)
 }
@@ -70,7 +79,7 @@ pub fn desk() -> Point {
 /// A spot for every place. Those that have one keep it. The others fill the rows from the
 /// top left, in the shape that makes all of them largest in this window.
 pub fn settle(spots: &[Option<Point>], sky: Size) -> Vec<Point> {
-    let across = columns(spots.len(), CELL, sky);
+    let across = columns(spots.len(), CELL, sky, CARD_MOST);
     let mut taken: Vec<Rect> = spots.iter().flatten().map(|spot| cell(*spot)).collect();
     let mut next = 0;
     spots
@@ -97,9 +106,9 @@ pub fn settle(spots: &[Option<Point>], sky: Size) -> Vec<Point> {
 /// Everything at once. The short forms get whole pixels, so their text is sharp.
 pub fn everything(spots: impl IntoIterator<Item = Point>, sky: Size) -> Camera {
     let all = Rect::around(spots.into_iter().map(cell)).unwrap_or_else(|| cell(Point::default()));
-    let fits = Camera::framing(all, sky, MARGIN, NEAR * 0.9);
+    let fits = Camera::framing(all, sky, MARGIN, CARD_MOST);
     Camera {
-        zoom: ((fits.zoom / STEP).floor() * STEP).max(STEP),
+        zoom: ((fits.zoom / STEP + 1e-6).floor() * STEP).max(STEP),
         ..fits
     }
 }
@@ -143,6 +152,13 @@ mod tests {
         assert!(spots.iter().all(|spot| camera.eye(SKY).holds(&cell(*spot))));
         let wide = CELL.w * camera.zoom;
         assert!(wide > 200.0 && (wide - wide.round()).abs() < 1e-6, "{wide}");
+    }
+
+    #[test]
+    fn a_few_places_stand_in_one_row_and_stay_small() {
+        let spots = settle(&[None; 3], SKY);
+        assert!(spots.iter().all(|spot| spot.y == spots[0].y));
+        assert!((everything(spots, SKY).zoom - CARD_MOST).abs() < 1e-9);
     }
 
     #[test]
