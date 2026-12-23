@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{DrillTarget, Item, ItemId, ViewSpec};
+use crate::{DrillTarget, Item, ItemId, Live, LiveCatalog, ViewSpec};
 
 /// `GET /api/boot?utc_offset_min=-480`
 ///
@@ -11,6 +11,8 @@ pub struct Boot {
     pub settings: Settings,
     pub providers: Vec<ProviderStatus>,
     pub canvas: Vec<Placement>,
+    #[serde(default)]
+    pub live: LiveCatalog,
     pub now_ms: i64,
     pub vessel: String,
 }
@@ -75,7 +77,16 @@ pub struct Placement {
     pub y: f64,
     pub width: f64,
     pub z: i32,
-    pub view: ViewSpec,
+    /// `view` stays at the top level so existing stored pins still load.
+    #[serde(flatten)]
+    pub content: PlacementContent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum PlacementContent {
+    View { view: ViewSpec },
+    Live { height: f64, live: Live },
 }
 
 /// `POST /api/glance`: the launcher's as-you-type answer. Never calls a model.
