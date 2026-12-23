@@ -4,7 +4,7 @@ import { withChrome, withPage } from "../browser.mjs";
 import { openReview, practiceReceipt, readChanges, reviewChoice, startPractice } from "../day-practice.mjs";
 import { file, halfName, projectName, word } from "../day-project.mjs";
 import { bringBack, openNote, restartWindow, terminal, whySlow } from "../day-system.mjs";
-import { textInSight, use } from "../day-ui.mjs";
+import { crowdedPanels, textInSight, use } from "../day-ui.mjs";
 import { compare, edits, find, pauseLine } from "../day-work.mjs";
 import { checkStep } from "../day.mjs";
 
@@ -109,6 +109,34 @@ test("an off-camera key hint is not an advertised alternative to Save", () =>
     const save = () => use(page, page.getByRole("button", { name: "Save" }), "Save",
       { key: "Control+s", hint: /save ctrl s/i });
     await assert.rejects(save(), /No visible Save/);
+  }), { checkGraphics: false }));
+
+test("the centre of an editor can be visible with the preview source outside the window", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent(`<div role="textbox" style="width:800px;position:absolute;left:-300px">
+      &lt;h1&gt;<span>Morning departures</span>&lt;/h1&gt;</div>`);
+    const editor = page.getByRole("textbox");
+    const line = "<h1>Morning departures</h1>";
+    assert(!await textInSight(editor, line));
+    await editor.evaluate(el => { el.style.left = "20px"; });
+    assert(await textInSight(editor, line));
+  }), { checkGraphics: false }));
+
+test("a mostly empty review only crowds out another panel when its words fall outside the camera", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent(`<main style="overflow:hidden;height:320px">
+      <article aria-label="Review" style="height:300px">Taken out.<div hidden>Hidden</div></article>
+      <article aria-label="Note"><h1>Packing</h1></article></main>`);
+    const problems = await crowdedPanels(page);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /Review: .* empty; Note cut off/);
+    await page.getByRole("main").evaluate(el => { el.style.height = "450px"; });
+    assert.deepEqual(await crowdedPanels(page), []);
+    await page.getByRole("main").evaluate(el => {
+      el.style.height = "320px";
+      el.firstElementChild.innerHTML += '<canvas height="235"></canvas>';
+    });
+    assert.deepEqual(await crowdedPanels(page), []);
   }), { checkGraphics: false }));
 
 test("the standing must be readable, not the empty middle of its wide paragraph", () =>
