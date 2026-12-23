@@ -229,7 +229,13 @@ fn directory_and_file_links_are_not_grants() {
 #[test]
 fn source_code_that_git_leaves_out_is_private_if_its_name_leaves_a_doubt() {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let grant = project(tmp.path());
+    let home = tmp.path().join("home/.config/git");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("ignore"), "my_password.*\n").unwrap();
+    project(tmp.path());
+    let kernel = kernel(tmp.path(), "[::1]:7777").with_home(tmp.path().join("home"));
+    let kernel = kernel.with_project(tmp.path().join("work")).unwrap();
+    let grant = &kernel.projects()[0];
     let dir = tmp.path().join("work");
     let write = |path: &str, text: &str| {
         fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
@@ -239,8 +245,8 @@ fn source_code_that_git_leaves_out_is_private_if_its_name_leaves_a_doubt() {
         ".gitignore",
         "local_secrets.py\n/config/secret_token.rb\n*.made.ts\n!api-token.made.ts\nnode_modules/\n",
     );
-    write("web/.gitignore", "tokens/\n");
-    write(".git/info/exclude", "secret_*.go\n");
+    write("web/.gitignore", "tokens/\n!my_password.ts\n");
+    write(".git/info/exclude", "secret_*.go\n!my_password.go\n");
     let files = [
         ("local_secrets.py", true),
         ("scripts/deep/Local_Secrets.py", true),
@@ -251,6 +257,10 @@ fn source_code_that_git_leaves_out_is_private_if_its_name_leaves_a_doubt() {
         ("web/tokens/deep/index.ts", true),
         ("tokens/user1.json", false),
         ("secret_box.go", true),
+        ("lib/my_password.rb", true),
+        ("lib/my_password.go", false),
+        ("web/my_password.ts", false),
+        ("web/my_password.rb", true),
         ("web/my-token.made.ts", true),
         ("web/api-token.made.ts", false),
         ("web/main.made.ts", false),
