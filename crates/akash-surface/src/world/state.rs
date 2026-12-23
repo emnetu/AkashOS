@@ -1,0 +1,934 @@
+//! Everything the world knows, in one handle that fits into any handler.
+//!
+//! This is what the areas build on. [`World::open`] stands something new beside what it is
+//! about, [`World::close`] takes it away, and [`World::run`] carries out a deed. Each of
+//! them brings the person back to where they were, so an area never has to think about it.
+
+use akash_proto::{Pace, PlaceId, ProjectId, Standing};
+use akash_space::{Camera, Direction, Point, Rect, Size, Slot, Table, Wanted, clear_spot, toward};
+use leptos::prelude::*;
+
+use super::{
+    areas::{self, Body},
+    ask::Asking,
+    camera::View,
+    deeds::Said,
+    flag::Flag,
+    focus::{self, Field, Trail, Why},
+    layout::{self, GAP, NEAR, Takes},
+    slices::Slices,
+    stream::Stream,
+};
+use crate::shell::Shell;
+
+pub type Key = u32;
+
+/// No project can have this id: the service makes theirs from a folder.
+const DESK: &str = "desk";
+/// A flight and a moment to look. Until then nobody has begun to work in a place.
+const COMING_MS: f64 = 900.0;
+
+/// Where someone is: nowhere in particular, in a place, or at one thing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct At {
+    pub place: Option<Key>,
+    pub thing: Option<Key>,
+}
+
+#[derive(Clone, Copy)]
+pub struct World {
+    pub shell: Shell,
+    pub view: View,
+    pub trail: Trail,
+    pub asking: Asking,
+    pub flag: Flag,
+    pub stream: Stream,
+    pub slices: Slices,
+    pub places: RwSignal<Vec<Place>>,
+    /// What was opened beside the work: answers, settings, files. The oldest first.
+    pub loose: RwSignal<Vec<Thing>>,
+    pub at: RwSignal<At>,
+    /// Places show their contents, rather than their short forms.
+    pub near: RwSignal<bool>,
+    /// The focus belongs into the places, rather than onto their short forms. This changes
+    /// when a flight starts, long before what is drawn does.
+    pub inside: Memo<bool>,
+    /// The places whose contents have been drawn. They stay, so nothing in them is lost.
+    pub drawn: RwSignal<Vec<Place>>,
+    /// What was just done, and the way back.
+    pub said: RwSignal<Option<Said>>,
+    /// The places are there.
+    pub ready: RwSignal<bool>,
+    /// Places and things come from the sample, and the window says so.
+    pub sample: bool,
+    owner: StoredValue<Owner>,
+    keys: StoredValue<Key>,
+}
+
+/// A project, or the desk, where answers stand that belong to no project.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub key: Key,
+    pub id: StoredValue<PlaceId>,
+    pub name: RwSignal<String>,
+    /// The folder it lies in, while another place has the same name.
+    pub hint: RwSignal<Option<String>>,
+    pub project: RwSignal<Option<ProjectId>>,
+    pub standing: RwSignal<Standing>,
+    /// Its middle.
+    pub spot: RwSignal<Point>,
+    pub things: RwSignal<Vec<Thing>>,
+    /// What its heading and its questions take, as they are now.
+    pub takes: RwSignal<Takes>,
+    /// What its things stand around. It follows when nobody is here whose work would move.
+    pub table: RwSignal<Table>,
+    /// When it was last drawn, came into sight, or had someone come to it.
+    came: StoredValue<f64>,
+    pub desk: bool,
+    pub in_sight: RwSignal<bool>,
+    /// What the sample stands here once somebody comes near.
+    waiting: StoredValue<Vec<New>, LocalStorage>,
+    /// The thing that was used here last.
+    pub last: StoredValue<Option<Key>>,
+}
+
+/// A place that is to stand in the world.
+pub struct NewPlace {
+    pub id: PlaceId,
+    pub name: String,
+    pub hint: Option<String>,
+    pub project: Option<ProjectId>,
+    pub standing: Standing,
+    pub things: Vec<New>,
+}
+
+impl PartialEq for Place {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Place {
+    /// Its name as nobody can mistake it, for where it is only text.
+    pub fn called(&self) -> String {
+        let name = self.name.get();
+        match self.hint.get() {
+            Some(hint) => format!("{name} in {hint}"),
+            None => name,
+        }
+    }
+
+    /// Where its questions begin, from its top: right below the work, where room was made
+    /// for them, or else below everything.
+    pub fn foot(&self) -> f64 {
+        let table = self.table.get();
+        if table.foot > 0.0 || self.takes.get().needs == 0.0 {
+            return table.front + GAP;
+        }
+        let slots: Vec<Slot> = self
+            .things
+            .with(|things| things.iter().map(|thing| thing.slot.get()).collect());
+        table.extent(&slots).h + GAP
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Thing {
+    pub key: Key,
+    /// The same after a restart.
+    pub id: StoredValue<String>,
+    pub place: Option<Key>,
+    pub title: RwSignal<String>,
+    /// What it says from far away, in one line.
+    pub line: RwSignal<String>,
+    pub body: StoredValue<Body, LocalStorage>,
+    /// Measured from the corner of its place, or in the world if it is loose.
+    pub slot: RwSignal<Slot>,
+    /// Opened beside something, and closed again. Things of a place stay.
+    pub loose: bool,
+    pub about: Option<Key>,
+    /// It is close enough to show its contents.
+    pub near: RwSignal<bool>,
+    /// Its contents have been made. They are kept, whether or not they show.
+    pub filled: RwSignal<bool>,
+    /// A loose thing is measured before it gets its spot.
+    pub placed: RwSignal<bool>,
+    /// Where the caret was when someone left.
+    pub last: StoredValue<Option<Field>, LocalStorage>,
+}
+
+impl PartialEq for Thing {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+/// Something that is to stand somewhere.
+#[derive(Clone)]
+pub struct New {
+    pub id: String,
+    pub title: String,
+    pub line: String,
+    pub body: Body,
+}
+
+impl World {
+    pub fn new(shell: Shell, sample: bool) -> Self {
+        let view = View::new(shell.motion.calm);
+        Self {
+            shell,
+            view,
+            inside: Memo::new(move |_| view.ahead.get().zoom > NEAR),
+            trail: Trail::new(),
+            asking: Asking::new(),
+            flag: Flag::new(),
+            stream: Stream::new(),
+            slices: Slices::new(),
+            places: RwSignal::new(Vec::new()),
+            loose: RwSignal::new(Vec::new()),
+            at: RwSignal::new(At::default()),
+            near: RwSignal::new(false),
+            drawn: RwSignal::new(Vec::new()),
+            said: RwSignal::new(None),
+            ready: RwSignal::new(false),
+            sample,
+            owner: StoredValue::new(Owner::current().expect("the world is made by its root")),
+            keys: StoredValue::new(0),
+        }
+    }
+
+    pub fn expect() -> Self {
+        expect_context()
+    }
+
+    /// Runs `f` so that the signals it makes live as long as the window, whichever
+    /// component asked for them.
+    pub fn lasting<T>(&self, f: impl FnOnce() -> T) -> T {
+        self.owner.with_value(|owner| owner.with(f))
+    }
+
+    pub fn key(&self) -> Key {
+        self.keys
+            .try_update_value(|key| {
+                *key += 1;
+                *key
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn place(&self, key: Key) -> Option<Place> {
+        self.places
+            .with_untracked(|places| places.iter().find(|place| place.key == key).copied())
+    }
+
+    /// Where a project stands, if its folder is open.
+    pub fn place_of(&self, project: &ProjectId) -> Option<Place> {
+        let is_its = |place: &&Place| {
+            place
+                .project
+                .with_untracked(|own| own.as_ref() == Some(project))
+        };
+        self.places
+            .with_untracked(|places| places.iter().find(is_its).copied())
+    }
+
+    /// The place someone is in, or the one an open thing belongs to.
+    pub fn here(&self) -> Option<Place> {
+        let at = self.at.get_untracked();
+        at.place.and_then(|key| self.place(key))
+    }
+
+    pub fn desk(&self) -> Option<Place> {
+        self.places
+            .with_untracked(|places| places.iter().find(|place| place.desk).copied())
+    }
+
+    pub fn thing(&self, key: Key) -> Option<Thing> {
+        let loose = self
+            .loose
+            .with_untracked(|loose| loose.iter().find(|thing| thing.key == key).copied());
+        loose.or_else(|| {
+            self.drawn.with_untracked(|places| {
+                places.iter().find_map(|place| {
+                    place
+                        .things
+                        .with_untracked(|things| things.iter().find(|t| t.key == key).copied())
+                })
+            })
+        })
+    }
+
+    /// Where a thing stands in the world.
+    pub fn rect(&self, thing: Thing) -> Rect {
+        let rect = thing.slot.get_untracked().rect;
+        match thing.place.filter(|_| !thing.loose) {
+            Some(place) => {
+                let corner = self
+                    .place(place)
+                    .map(|place| layout::corner(place.spot.get_untracked()))
+                    .unwrap_or_default();
+                Rect::new(rect.x + corner.x, rect.y + corner.y, rect.w, rect.h)
+            }
+            None => rect,
+        }
+    }
+
+    pub fn new_place(&self, new: NewPlace, spot: Point) -> Place {
+        let key = self.key();
+        self.lasting(|| Place {
+            key,
+            desk: new.id.0 == DESK,
+            id: StoredValue::new(new.id),
+            name: RwSignal::new(new.name),
+            hint: RwSignal::new(new.hint),
+            project: RwSignal::new(new.project),
+            standing: RwSignal::new(new.standing),
+            spot: RwSignal::new(spot),
+            things: RwSignal::new(Vec::new()),
+            takes: RwSignal::new(Takes::GUESS),
+            table: RwSignal::new(layout::table(Takes::GUESS, 0)),
+            came: StoredValue::new(f64::NEG_INFINITY),
+            in_sight: RwSignal::new(false),
+            waiting: StoredValue::new_local(new.things),
+            last: StoredValue::new(None),
+        })
+    }
+
+    /// Where answers stand that belong to no project.
+    pub fn new_desk(&self, spot: Point) -> Place {
+        let new = NewPlace {
+            id: PlaceId(DESK.into()),
+            name: "Desk".into(),
+            hint: None,
+            project: None,
+            standing: Standing {
+                line: String::new(),
+                since_ms: None,
+                pace: Pace::Quiet,
+                needs: Vec::new(),
+            },
+            things: Vec::new(),
+        };
+        self.new_place(new, spot)
+    }
+
+    fn new_thing(&self, new: New, place: Option<Key>, about: Option<Key>, loose: bool) -> Thing {
+        let key = self.key();
+        self.lasting(|| Thing {
+            key,
+            id: StoredValue::new(new.id),
+            place,
+            title: RwSignal::new(new.title),
+            line: RwSignal::new(new.line),
+            body: StoredValue::new_local(new.body),
+            slot: RwSignal::new(Slot {
+                rect: Rect::default(),
+                scale: 1.0,
+            }),
+            loose,
+            about,
+            near: RwSignal::new(loose),
+            filled: RwSignal::new(loose),
+            placed: RwSignal::new(!loose),
+            last: StoredValue::new_local(None),
+        })
+    }
+
+    /// Draws what is in a place, if nobody has been near it yet.
+    pub fn draw_place(&self, place: Place) {
+        if self.drawn.with_untracked(|drawn| drawn.contains(&place)) {
+            return;
+        }
+        let things = if self.sample {
+            place
+                .waiting
+                .try_update_value(std::mem::take)
+                .unwrap_or_default()
+        } else {
+            self.things_in(place)
+        };
+        place.came.set_value(now());
+        self.furnish(place, things);
+        self.drawn.update(|drawn| drawn.push(place));
+    }
+
+    /// What the areas stand in a place.
+    pub fn things_in(&self, place: Place) -> Vec<New> {
+        self.lasting(|| untrack(|| areas::things_in(*self, place)))
+    }
+
+    /// Adds things to a place. What already stands there stays as it is.
+    pub fn furnish(&self, place: Place, new: Vec<New>) {
+        let known = |id: &str| {
+            place
+                .things
+                .with_untracked(|things| things.iter().any(|t| t.id.with_value(|own| own == id)))
+        };
+        let more: Vec<Thing> = new
+            .into_iter()
+            .filter(|new| !known(&new.id))
+            .map(|new| self.new_thing(new, Some(place.key), None, false))
+            .collect();
+        let things: Vec<Thing> = place
+            .things
+            .get_untracked()
+            .into_iter()
+            .chain(more)
+            .collect();
+        place.things.set(things);
+        self.arrange(place);
+    }
+
+    /// Someone is on their way to a place, and what has changed there gets its room before
+    /// they see it.
+    pub fn come(&self, place: Place) {
+        place.came.set_value(now());
+        self.arrange(place);
+    }
+
+    /// A place has come into sight or has left it.
+    pub fn see(&self, place: Place, sight: bool) {
+        if place.in_sight.get_untracked() != sight {
+            place.in_sight.set(sight);
+            if sight {
+                self.come(place);
+            }
+        }
+    }
+
+    /// The heading of a place or its questions have another height.
+    pub fn takes(&self, place: Place, change: impl FnOnce(&mut Takes)) {
+        let was = place.takes.get_untracked();
+        let mut takes = was;
+        change(&mut takes);
+        if takes != was {
+            place.takes.set(takes);
+            self.arrange(place);
+            if self.trail.is(Why::Needs) && self.is_in(place) {
+                self.show(self.needs(place));
+            }
+        }
+    }
+
+    /// Makes room for everything a place has. Nobody's work moves for that: what comes
+    /// while someone is here stands below everything until they come again.
+    fn arrange(&self, place: Place) {
+        let nobody = !self.inside.get_untracked() || !place.in_sight.get_untracked();
+        let coming = now() - place.came.get_value() < COMING_MS;
+        let things = place.things.with_untracked(Vec::len);
+        let takes = place.takes.get_untracked();
+        let mut table = place.table.get_untracked();
+        let bare = table.front < table.head;
+        if bare || (nobody || coming) && !self.trail.leads_to(place.key) {
+            table = layout::table(takes, things);
+        } else if table.foot > 0.0 {
+            table.foot = table.foot.max(takes.needs.ceil());
+        }
+        place.table.set(table);
+        self.lay(place);
+    }
+
+    /// Stands the things of a place where its table has room for them. The view goes along
+    /// with the one someone is in.
+    fn lay(&self, place: Place) {
+        let things = place.things.get_untracked();
+        let sizes: Vec<Size> = things
+            .iter()
+            .map(|thing| thing.body.with_value(Body::size))
+            .collect();
+        let slots = place.table.get_untracked().arrange(&sizes);
+        let here = self.at.get_untracked().thing;
+        for (thing, slot) in things.into_iter().zip(slots) {
+            let was = thing.slot.get_untracked();
+            if was == slot {
+                continue;
+            }
+            thing.slot.set(slot);
+            if here == Some(thing.key) && was.rect.w > 0.0 {
+                self.go_along(slot.rect.x - was.rect.x, slot.rect.y - was.rect.y);
+            }
+        }
+        self.make_way(place);
+    }
+
+    fn go_along(&self, x: f64, y: f64) {
+        let goal = self.view.goal();
+        let to = Camera {
+            x: goal.x + x,
+            y: goal.y + y,
+            ..goal
+        };
+        if self.view.is_flying() {
+            self.view.fly(to);
+        } else {
+            self.view.jump(to);
+        }
+    }
+
+    /// What was opened in a place before its things came gives way to them. The view goes
+    /// along with the one someone is in, so for them it stays where it is.
+    fn make_way(&self, place: Place) {
+        let ground = self.ground(place);
+        for thing in self.loose.get_untracked() {
+            let was = self.rect(thing);
+            if !thing.placed.get_untracked() || !was.touches(&ground) {
+                continue;
+            }
+            let taken = self.taken(Some(thing.key));
+            let size = Size { w: was.w, h: was.h };
+            let rect = self.clear(&taken, size, thing.about, thing.place);
+            thing.slot.update(|slot| slot.rect = rect);
+            if self.at.get_untracked().thing == Some(thing.key) {
+                self.go_along(rect.x - was.x, rect.y - was.y);
+            }
+        }
+    }
+
+    // Going somewhere on purpose.
+
+    pub fn everything(&self) {
+        focus::remember(*self);
+        let last = self
+            .at
+            .get_untracked()
+            .place
+            .or_else(|| focus::on_card(*self));
+        self.at.set(At::default());
+        self.view.fly(self.camera_for(At::default()));
+        focus::to_card(*self, last);
+    }
+
+    /// To a place, by choice. There is nothing left to come back from.
+    pub fn go(&self, place: Place) {
+        self.trail.moved_on();
+        self.visit(place);
+    }
+
+    /// To a place, as a step on a way that leads back.
+    pub fn visit(&self, place: Place) {
+        focus::remember(*self);
+        self.draw_place(place);
+        if !self.is_in(place) {
+            self.come(place);
+        }
+        let at = At {
+            place: Some(place.key),
+            thing: None,
+        };
+        self.at.set(at);
+        self.view.fly(self.camera_for(at));
+        focus::to_place(*self, place);
+    }
+
+    /// Whether someone is in this place already, however close.
+    pub fn is_in(&self, place: Place) -> bool {
+        self.inside.get_untracked() && self.at.get_untracked().place == Some(place.key)
+    }
+
+    /// Close to one thing, with the caret where it was the last time.
+    pub fn approach(&self, thing: Thing) {
+        focus::remember(*self);
+        if let Some(place) = thing.place.and_then(|key| self.place(key))
+            && !self.is_in(place)
+        {
+            self.come(place);
+        }
+        let at = At {
+            place: thing.place,
+            thing: Some(thing.key),
+        };
+        self.at.set(at);
+        self.fill(thing);
+        self.view.fly(self.camera_for(at));
+        focus::into(*self, thing);
+    }
+
+    /// In: to the place whose short form is chosen, or into the thing.
+    pub fn enter(&self) {
+        let At { place, thing } = self.at.get_untracked();
+        if let Some(thing) = thing.and_then(|key| self.thing(key)) {
+            self.approach(thing);
+        } else if let Some(place) = place.and_then(|key| self.place(key)) {
+            let near = self.inside.get_untracked();
+            let next = place.last.get_value().and_then(|key| self.thing(key));
+            let first = place
+                .things
+                .with_untracked(|things| things.first().copied());
+            match next.or(first).filter(|_| near) {
+                Some(thing) => self.approach(thing),
+                None => self.go(place),
+            }
+        } else if let Some(place) = self.nearest_place() {
+            self.go(place);
+        }
+    }
+
+    /// Out: from a thing to its place, and from a place to everything.
+    pub fn leave(&self) {
+        let At { place, thing } = self.at.get_untracked();
+        match (thing, place.and_then(|key| self.place(key))) {
+            (Some(_), Some(place)) => self.visit(place),
+            _ => self.everything(),
+        }
+    }
+
+    /// Back: ends what interrupted, or goes one step out.
+    pub fn escape(&self) {
+        if self.asking.is_open() {
+            self.asking.close();
+            self.trail.back_to(*self, Why::Asked);
+            return;
+        }
+        let thing = self.at.get_untracked().thing;
+        match thing.and_then(|key| self.thing(key)) {
+            Some(thing) if thing.loose => self.close(thing),
+            // Someone went into this on their way through what needs them, so they first
+            // come out of it again.
+            Some(_) if self.trail.is(Why::Needs) => self.leave(),
+            _ if self.trail.back(*self) => {}
+            _ => self.leave(),
+        }
+    }
+
+    pub fn arrow(&self, direction: Direction) {
+        let At { place, thing } = self.at.get_untracked();
+        if !self.inside.get_untracked() {
+            let places = self.places.get_untracked();
+            let rects: Vec<Rect> = places
+                .iter()
+                .map(|place| layout::cell(place.spot.get_untracked()))
+                .collect();
+            let from = place
+                .or_else(|| focus::on_card(*self))
+                .and_then(|key| self.place(key));
+            let next = match from {
+                Some(place) => {
+                    toward(place.spot.get_untracked(), direction, &rects).map(|index| places[index])
+                }
+                None => self.nearest_place(),
+            };
+            if let Some(place) = next {
+                self.at.set(At {
+                    place: Some(place.key),
+                    thing: None,
+                });
+                self.show(layout::cell(place.spot.get_untracked()));
+                focus::to_card(*self, Some(place.key));
+            }
+            return;
+        }
+        let near: Vec<Thing> = self.around();
+        let rects: Vec<Rect> = near.iter().map(|thing| self.rect(*thing)).collect();
+        let from = match thing.and_then(|key| self.thing(key)) {
+            Some(thing) => self.rect(thing).center(),
+            None => {
+                let first = place
+                    .and_then(|key| self.place(key))
+                    .and_then(|place| place.things.with_untracked(|t| t.first().copied()));
+                if let Some(first) = first {
+                    self.choose(first);
+                }
+                return;
+            }
+        };
+        if let Some(index) = toward(from, direction, &rects) {
+            self.choose(near[index]);
+        }
+    }
+
+    /// Stands at a thing without going into it.
+    fn choose(&self, thing: Thing) {
+        focus::remember(*self);
+        self.at.set(At {
+            place: thing.place,
+            thing: Some(thing.key),
+        });
+        self.show(self.rect(thing));
+        focus::to_thing(*self, thing);
+    }
+
+    /// Everything that can be reached with an arrow from where someone is.
+    fn around(&self) -> Vec<Thing> {
+        let here = self.at.get_untracked().place;
+        self.drawn
+            .get_untracked()
+            .into_iter()
+            .filter(|place| place.in_sight.get_untracked() || Some(place.key) == here)
+            .flat_map(|place| place.things.get_untracked())
+            .chain(self.loose.get_untracked())
+            .collect()
+    }
+
+    /// The one in the middle of the window.
+    pub fn nearest_place(&self) -> Option<Place> {
+        let Camera { x, y, .. } = self.view.goal();
+        let far = |place: &Place| place.spot.get_untracked().distance(Point { x, y });
+        self.places.with_untracked(|places| {
+            places
+                .iter()
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .copied()
+        })
+    }
+
+    /// The view for a level: everything, one place, one thing.
+    pub fn camera_for(&self, at: At) -> Camera {
+        let sky = self.view.screen();
+        if let Some(thing) = at.thing.and_then(|key| self.thing(key)) {
+            return layout::thing(self.rect(thing), thing.slot.get_untracked().scale, sky);
+        }
+        match at.place.and_then(|key| self.place(key)) {
+            Some(place) => layout::place(place.spot.get_untracked(), sky),
+            None => self.places.with_untracked(|places| {
+                layout::everything(places.iter().map(|p| p.spot.get_untracked()), sky)
+            }),
+        }
+    }
+
+    /// Moves the view just enough to have this in sight.
+    pub fn show(&self, rect: Rect) {
+        let view = self.view;
+        let goal = view.goal();
+        let shown = goal.showing(rect, view.screen(), GAP, layout::READABLE.min(goal.zoom));
+        if shown != goal {
+            view.fly(shown);
+        }
+    }
+
+    /// The window onto the world has another size. A view that showed exactly one level
+    /// still does, unless only the line at the bottom has grown.
+    pub fn fit(&self, sky: Size) {
+        // From far away one card may be chosen, and still everything is in view.
+        let at = if self.inside.get_untracked() {
+            self.at.get_untracked()
+        } else {
+            At::default()
+        };
+        let framed = self.view.is_at(self.camera_for(at));
+        let window = self.view.resized(sky);
+        if framed && self.view.is_flying() {
+            self.view.fly(self.camera_for(at));
+        } else if framed && window {
+            self.view.jump(self.camera_for(at));
+        }
+    }
+
+    // Opening something beside what it is about.
+
+    /// Stands something new beside what it is about: a thing, or else the one someone is
+    /// at. If it is open already, goes to it.
+    pub fn open(&self, new: New, about: Option<Key>) -> Thing {
+        let about = about.or(self.at.get_untracked().thing);
+        let place = about
+            .and_then(|key| self.thing(key)?.place)
+            .and_then(|key| self.place(key))
+            .or_else(|| self.here())
+            .or_else(|| self.desk());
+        self.open_at(place, new, about)
+    }
+
+    /// The same in a place that nobody has to be in. The view goes there, and `Esc` leads
+    /// back.
+    pub fn open_in(&self, place: Place, new: New, about: Option<Key>) -> Thing {
+        self.open_at(Some(place), new, about)
+    }
+
+    fn open_at(&self, place: Option<Place>, new: New, about: Option<Key>) -> Thing {
+        if let Some(place) = place {
+            self.draw_place(place);
+        }
+        let open = self.loose.with_untracked(|loose| {
+            loose
+                .iter()
+                .find(|thing| thing.id.with_value(|id| *id == new.id))
+                .copied()
+        });
+        if let Some(thing) = open {
+            self.trail.interrupt(*self, Why::Opened(thing.key));
+            self.at.set(At {
+                place: thing.place,
+                thing: Some(thing.key),
+            });
+            let from = self.vantage(thing.place);
+            let least = layout::READABLE.min(from.zoom);
+            let view = self.view;
+            view.fly(from.showing(self.rect(thing), view.screen(), GAP, least));
+            focus::into(*self, thing);
+            return thing;
+        }
+        let place = place.map(|place| place.key);
+        let thing = self.new_thing(new, place, about, true);
+        self.trail.interrupt(*self, Why::Opened(thing.key));
+        self.at.set(At {
+            place,
+            thing: Some(thing.key),
+        });
+        let mut size = thing.body.with_value(Body::size);
+        size.h = size.h.max(1.0);
+        thing.slot.set(Slot {
+            rect: self.clear(&self.taken(None), size, about, place),
+            scale: 1.0,
+        });
+        self.loose.update(|loose| loose.push(thing));
+        focus::into(*self, thing);
+        thing
+    }
+
+    /// Gives an open thing its place once its contents have a height, and moves the view
+    /// just enough to have it in sight together with what it is about.
+    pub fn stand(&self, thing: Thing, height: f64) {
+        let mut size = thing.body.with_value(Body::size);
+        size.h = height;
+        let was = thing.slot.get_untracked().rect;
+        let first = !thing.placed.get_untracked();
+        if !first && (was.h - height).abs() < 1.0 {
+            return;
+        }
+        // It keeps its corner while that is clear, so an answer doesn't jump away from the
+        // question it was asked with.
+        let same = Rect::new(was.x, was.y, size.w, size.h);
+        let taken = self.taken(Some(thing.key));
+        let rect = if !first
+            && !taken
+                .iter()
+                .any(|other| other.touches(&same.grown(GAP - 0.1)))
+        {
+            same
+        } else {
+            self.clear(&taken, size, thing.about, thing.place)
+        };
+        thing.slot.set(Slot { rect, scale: 1.0 });
+        thing.placed.set(true);
+        if self.at.get_untracked().thing == Some(thing.key) {
+            let heading = |place: Place| {
+                let w = place.table.with_untracked(Table::lead);
+                Rect {
+                    w,
+                    ..self.head(place)
+                }
+            };
+            let about = thing
+                .about
+                .and_then(|key| self.thing(key))
+                .map(|about| self.rect(about))
+                .or_else(|| Some(heading(self.place(thing.place?)?)));
+            let view = self.view;
+            view.fly(self.vantage(thing.place).making_room(
+                rect,
+                about,
+                view.screen(),
+                GAP,
+                layout::READABLE + 0.08,
+            ));
+        }
+    }
+
+    /// Where to look from when something opens in a place: the view someone has, unless
+    /// they are far away or somewhere else.
+    fn vantage(&self, place: Option<Key>) -> Camera {
+        let goal = self.view.goal();
+        let sky = self.view.screen();
+        let Some(place) = place.and_then(|key| self.place(key)) else {
+            return goal;
+        };
+        let spot = place.spot.get_untracked();
+        if self.inside.get_untracked() && layout::frame(spot).touches(&goal.eye(sky)) {
+            goal
+        } else {
+            layout::place(spot, sky)
+        }
+    }
+
+    fn clear(&self, taken: &[Rect], size: Size, about: Option<Key>, place: Option<Key>) -> Rect {
+        let beside = about
+            .and_then(|key| self.thing(key))
+            .map(|about| self.rect(about))
+            .or_else(|| Some(self.ground(self.place(place?)?)));
+        let eye = self.vantage(place).eye(self.view.screen());
+        clear_spot(
+            Wanted {
+                size,
+                beside,
+                eye,
+                gap: GAP,
+            },
+            taken,
+        )
+    }
+
+    /// What a place says about itself.
+    fn head(&self, place: Place) -> Rect {
+        let Point { x, y } = layout::corner(place.spot.get_untracked());
+        let table = place.table.get_untracked();
+        Rect::new(x, y, table.width, table.head - GAP)
+    }
+
+    /// What a place needs from someone.
+    pub fn needs(&self, place: Place) -> Rect {
+        let Point { x, y } = layout::corner(place.spot.get_untracked());
+        let takes = place.takes.get_untracked();
+        let top = untrack(|| place.foot());
+        Rect::new(x, y + top, layout::FRAME.w, takes.needs)
+    }
+
+    /// What a place covers now: its heading, its questions and its things. One that nobody
+    /// has been near yet can still fill its whole frame.
+    pub fn ground(&self, place: Place) -> Rect {
+        if !self.drawn.with_untracked(|drawn| drawn.contains(&place)) {
+            return layout::frame(place.spot.get_untracked());
+        }
+        let head = self.head(place);
+        let needs = Some(self.needs(place)).filter(|needs| needs.h > 0.0);
+        let things = place.things.get_untracked();
+        Rect::around(
+            things
+                .into_iter()
+                .map(|thing| self.rect(thing))
+                .chain(needs)
+                .chain([head]),
+        )
+        .unwrap_or(head)
+    }
+
+    /// Everything that a new thing may not cover.
+    fn taken(&self, except: Option<Key>) -> Vec<Rect> {
+        let places = self.places.get_untracked();
+        let open = self.loose.get_untracked();
+        places
+            .into_iter()
+            .map(|place| self.ground(place))
+            .chain(
+                open.into_iter()
+                    .filter(|thing| Some(thing.key) != except && thing.placed.get_untracked())
+                    .map(|thing| self.rect(thing)),
+            )
+            .collect()
+    }
+
+    /// Takes an open thing away. If someone is in it, they are back where they came from.
+    pub fn close(&self, thing: Thing) {
+        let inside = self.at.get_untracked().thing == Some(thing.key);
+        let back = self.trail.forget(Why::Opened(thing.key));
+        self.loose
+            .update(|loose| loose.retain(|open| *open != thing));
+        if inside && !back.is_some_and(|moment| moment.restore(*self)) {
+            self.leave();
+        }
+    }
+
+    /// Makes the contents of a thing, if nobody has been near it yet.
+    pub fn fill(&self, thing: Thing) {
+        if !thing.filled.get_untracked() {
+            thing.filled.set(true);
+        }
+        if !thing.near.get_untracked() {
+            thing.near.set(true);
+        }
+    }
+}
+
+fn now() -> f64 {
+    window()
+        .performance()
+        .map_or(0.0, |performance| performance.now())
+}

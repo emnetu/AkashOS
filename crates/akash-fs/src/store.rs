@@ -2,19 +2,19 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use akash_kernel::{KernelError, Volume};
+use akash_kernel::{OnVolume, Volume};
 use akash_proto::{Item, ItemBody, ItemId};
 use redb::{
-    BackendError, Builder, CompactionMode, Database, ReadableDatabase, ReadableTable,
-    StorageBackend, TableDefinition, TableHandle, WriteTransaction,
+    Builder, CompactionMode, Database, ReadTransaction, ReadableDatabase, ReadableTable,
+    TableDefinition, TableHandle, WriteTransaction,
 };
 
-use crate::{FsError, LOGINS, Result, logins::Logins};
+use crate::{FsError, LOGINS, MAX_ITEM_BYTES, Result, history, logins::Logins};
 
-const ITEMS: TableDefinition<&str, &[u8]> = TableDefinition::new("items");
-const RECORDS: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("records");
+pub(crate) const ITEMS: TableDefinition<&str, &[u8]> = TableDefinition::new("items");
+pub(crate) const RECORDS: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("records");
 /// Every sample item ever planted, and whether the person has since made it theirs.
-const SAMPLES: TableDefinition<&str, bool> = TableDefinition::new("samples");
+pub(crate) const SAMPLES: TableDefinition<&str, bool> = TableDefinition::new("samples");
 /// Exists once no login is left anywhere in the volume, not even in its free parts.
 const NO_LOGINS: TableDefinition<(), ()> = TableDefinition::new("no logins");
 /// Takes up the free parts of the volume for a moment, to overwrite them.
@@ -47,11 +47,10 @@ pub(crate) fn open(
 
 impl Store {
     pub fn open(volume: Box<dyn Volume>) -> Result<Self> {
-        clear_unfinished_setup(&*volume)?;
         let volume: Arc<dyn Volume> = volume.into();
         let db = Builder::new()
             .set_cache_size(CACHE_BYTES)
-            .create_with_backend(OnVolume(volume.clone()))
+            .create_with_backend(OnVolume::new(volume.clone())?)
             .map_err(broken)?;
         let store = Self { db, volume };
         store.write(|change| {
@@ -62,7 +61,7 @@ impl Store {
             if new {
                 change.0.open_table(NO_LOGINS).map_err(broken)?;
             }
-            Ok(())
+            history::open_tables(change)
         })?;
         Ok(store)
     }
@@ -127,6 +126,11 @@ impl Store {
         Ok(done)
     }
 
+    /// Everything as it is now, whatever changes meanwhile.
+    pub fn read(&self) -> Result<ReadTransaction> {
+        self.db.begin_read().map_err(broken)
+    }
+
     /// Calls `each` with every stored item, still encoded.
     pub fn for_each_item(&self, mut each: impl FnMut(&str, &[u8])) -> Result<()> {
         let read = self.db.begin_read().map_err(broken)?;
@@ -175,7 +179,7 @@ impl Store {
 }
 
 /// A change in progress. Dropping it without finishing leaves the store as it was.
-pub(crate) struct Change(WriteTransaction);
+pub(crate) struct Change(pub WriteTransaction);
 
 impl Change {
     pub fn put_item(&self, item: &Item) -> Result<()> {
@@ -183,6 +187,12 @@ impl Change {
             return Err(FsError::NotFinite(item.id.clone()));
         }
         let bytes = serde_json::to_vec(item)?;
+        if bytes.len() > MAX_ITEM_BYTES {
+            return Err(FsError::TooLarge {
+                id: item.id.clone(),
+                bytes: bytes.len(),
+            });
+        }
         let mut items = self.0.open_table(ITEMS).map_err(broken)?;
         items
             .insert(item.id.as_str(), bytes.as_slice())
@@ -247,67 +257,8 @@ fn is_finite(item: &Item) -> bool {
     readings.chain(metric.goal).all(f64::is_finite)
 }
 
-/// When `redb` sets up a new volume it writes its signature last. If the power fails
-/// before that, nothing was ever stored, yet `redb` would refuse the volume for good.
-/// Such a volume is emptied so that setup can start over. One that holds anything
-/// beyond the header is left for `redb` to judge.
-fn clear_unfinished_setup(volume: &dyn Volume) -> Result<()> {
-    const SIGNATURE: u64 = 9;
-    const HEADER: u64 = 4096;
-    let len = volume.len()?;
-    let blank = |from: u64, to: u64| -> Result<bool> {
-        let mut chunk = vec![0; 64 << 10];
-        let mut at = from;
-        while at < to {
-            let part = &mut chunk[..(to - at).min(64 << 10) as usize];
-            volume.read_at(at, part)?;
-            if part.iter().any(|byte| *byte != 0) {
-                return Ok(false);
-            }
-            at += part.len() as u64;
-        }
-        Ok(true)
-    };
-    if len > 0 && blank(0, SIGNATURE.min(len))? && blank(HEADER, len)? {
-        volume.set_len(0)?;
-    }
-    Ok(())
-}
-
-fn broken(error: impl std::fmt::Display) -> FsError {
+pub(crate) fn broken(error: impl std::fmt::Display) -> FsError {
     FsError::Store(error.to_string())
-}
-
-#[derive(Debug)]
-struct OnVolume(Arc<dyn Volume>);
-
-impl StorageBackend for OnVolume {
-    fn len(&self) -> std::result::Result<u64, BackendError> {
-        self.0.len().map_err(carried)
-    }
-
-    fn read(&self, offset: u64, out: &mut [u8]) -> std::result::Result<(), BackendError> {
-        self.0.read_at(offset, out).map_err(carried)
-    }
-
-    fn set_len(&self, len: u64) -> std::result::Result<(), BackendError> {
-        self.0.set_len(len).map_err(carried)
-    }
-
-    fn sync_data(&self) -> std::result::Result<(), BackendError> {
-        self.0.sync().map_err(carried)
-    }
-
-    fn write(&self, offset: u64, data: &[u8]) -> std::result::Result<(), BackendError> {
-        self.0.write_at(offset, data).map_err(carried)
-    }
-}
-
-fn carried(error: KernelError) -> BackendError {
-    match error {
-        KernelError::Storage(io) => io.into(),
-        other => BackendError::Other(Box::new(other)),
-    }
 }
 
 #[cfg(test)]

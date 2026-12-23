@@ -1,0 +1,3093 @@
+{
+ "note": "Sample data. Every project, person and number in it is made up.",
+ "now_ms": 1798047600000,
+ "texts": {
+  "board": "//! What is on the board, and who may move it.\n\nuse std::collections::BTreeMap;\n\nuse crate::clock::Clock;\nuse crate::store::{Store, StoreError};\n\n/// A piece of work somebody wrote down. The order on the board is the order of this list.\n#[derive(Debug, Clone, PartialEq)]\npub struct Slip {\n    pub id: u64,\n    pub title: String,\n    pub owner: Option<String>,\n    pub due_ms: Option<i64>,\n    pub done: bool,\n}\n\n/// Everything on the wall, grouped by the day it belongs to.\npub struct Board<'a> {\n    store: &'a Store,\n    clock: &'a dyn Clock,\n    days: BTreeMap<i64, Vec<Slip>>,\n}\n\nimpl<'a> Board<'a> {\n    pub fn open(store: &'a Store, clock: &'a dyn Clock) -> Result<Self, StoreError> {\n        let mut days: BTreeMap<i64, Vec<Slip>> = BTreeMap::new();\n        for slip in store.slips()? {\n            let day = slip.due_ms.map_or(i64::MAX, |due| due.div_euclid(86_400_000));\n            days.entry(day).or_default().push(slip);\n        }\n        Ok(Self { store, clock, days })\n    }\n\n    /// The next slip that can still be done today, or nothing.\n    pub fn next(&self) -> Option<&Slip> {\n        let today = self.clock.now_ms().div_euclid(86_400_000);\n        self.days\n            .range(..=today)\n            .flat_map(|(_, slips)| slips)\n            .find(|slip| !slip.done)\n    }\n\n    /// Moves a slip to another day. The slips that were there keep their order.\n    pub fn move_to(&mut self, id: u64, day: i64) -> Result<(), StoreError> {\n        let Some((from, at)) = self.find(id) else {\n            return Err(StoreError::Missing(id));\n        };\n        let mut slip = self.days.get_mut(&from).expect(\"just found\").remove(at);\n        slip.due_ms = Some(day * 86_400_000);\n        self.store.put(&slip)?;\n        self.days.entry(day).or_default().push(slip);\n        Ok(())\n    }\n\n    fn find(&self, id: u64) -> Option<(i64, usize)> {\n        self.days.iter().find_map(|(day, slips)| {\n            let at = slips.iter().position(|slip| slip.id == id)?;\n            Some((*day, at))\n        })\n    }\n\n    pub fn finish(&mut self, id: u64) -> Result<(), StoreError> {\n        let Some((day, at)) = self.find(id) else {\n            return Err(StoreError::Missing(id));\n        };\n        let slip = &mut self.days.get_mut(&day).expect(\"just found\")[at];\n        slip.done = true;\n        self.store.put(slip)\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    use crate::clock::Still;\n\n    #[test]\n    fn a_moved_slip_lands_at_the_end_of_its_new_day() {\n        let store = Store::in_memory();\n        let clock = Still(20_440 * 86_400_000);\n        for (id, title) in [(1, \"Call the printer\"), (2, \"Send the proofs\")] {\n            store.put(&Slip {\n                id,\n                title: title.into(),\n                owner: None,\n                due_ms: Some(20_440 * 86_400_000),\n                done: false,\n            })\n            .unwrap();\n        }\n        let mut board = Board::open(&store, &clock).unwrap();\n        board.move_to(1, 20_441).unwrap();\n        assert_eq!(board.next().map(|slip| slip.id), Some(2));\n    }\n}\n",
+  "sheet": "import { group, sum } from \"./numbers\";\nimport type { Row, Sheet } from \"./types\";\n\n/** Reads a delivery note. A line that can't be read is kept, so nobody loses an order. */\nexport function parse(text: string): Sheet {\n  const rows: Row[] = [];\n  const unread: string[] = [];\n  for (const line of text.split(/\\r?\\n/)) {\n    if (!line.trim()) continue;\n    const [code, name, count, price] = line.split(\";\").map((part) => part.trim());\n    const pieces = Number.parseInt(count ?? \"\", 10);\n    const cents = Math.round(Number.parseFloat((price ?? \"\").replace(\",\", \".\")) * 100);\n    if (!code || !name || Number.isNaN(pieces) || Number.isNaN(cents)) {\n      unread.push(line);\n      continue;\n    }\n    rows.push({ code, name, pieces, cents });\n  }\n  return { rows, unread };\n}\n\n/** What each supplier is owed, largest first. */\nexport function owed(sheet: Sheet): [string, number][] {\n  const bySupplier = group(sheet.rows, (row) => row.code.slice(0, 3));\n  return [...bySupplier]\n    .map(([supplier, rows]): [string, number] => [\n      supplier,\n      sum(rows, (row) => row.pieces * row.cents),\n    ])\n    .sort((a, b) => b[1] - a[1]);\n}\n\nexport function toText(cents: number, locale = \"en\"): string {\n  return new Intl.NumberFormat(locale, {\n    style: \"currency\",\n    currency: \"EUR\",\n  }).format(cents / 100);\n}\n\n/** Two notes for the same order become one. The later one wins where they differ. */\nexport function merge(earlier: Sheet, later: Sheet): Sheet {\n  const rows = new Map(earlier.rows.map((row) => [row.code, row]));\n  for (const row of later.rows) rows.set(row.code, row);\n  return {\n    rows: [...rows.values()],\n    unread: [...earlier.unread, ...later.unread],\n  };\n}\n",
+  "intake": "\"\"\"Takes the photographs from the drop folder and gives each one a name that lasts.\"\"\"\n\nfrom __future__ import annotations\n\nimport hashlib\nimport json\nfrom dataclasses import dataclass\nfrom pathlib import Path\n\nDROP = Path(\"drop\")\nSHELF = Path(\"shelf\")\n\n\n@dataclass(frozen=True)\nclass Print:\n    \"\"\"One photograph. The hash is its name, so the same picture is never kept twice.\"\"\"\n\n    digest: str\n    taken: str\n    width: int\n    height: int\n\n    @property\n    def path(self) -> Path:\n        return SHELF / self.digest[:2] / f\"{self.digest}.jpg\"\n\n\ndef fingerprint(path: Path) -> str:\n    seen = hashlib.sha256()\n    with path.open(\"rb\") as file:\n        while chunk := file.read(1 << 16):\n            seen.update(chunk)\n    return seen.hexdigest()\n\n\ndef shelve(path: Path, taken: str, size: tuple[int, int]) -> Print:\n    picture = Print(fingerprint(path), taken, *size)\n    picture.path.parent.mkdir(parents=True, exist_ok=True)\n    if picture.path.exists():\n        path.unlink()\n        return picture\n    path.replace(picture.path)\n    with (SHELF / \"index.jsonl\").open(\"a\", encoding=\"utf-8\") as index:\n        index.write(json.dumps(picture.__dict__) + \"\\n\")\n    return picture\n\n\ndef tidy() -> int:\n    \"\"\"How many photographs were taken off the pile.\"\"\"\n    count = 0\n    for path in sorted(DROP.glob(\"*.jpg\")):\n        note = path.with_suffix(\".json\")\n        if not note.exists():\n            # The camera writes the picture first. Its note arrives a moment later.\n            continue\n        about = json.loads(note.read_text(encoding=\"utf-8\"))\n        shelve(path, about[\"taken\"], (about[\"width\"], about[\"height\"]))\n        note.unlink()\n        count += 1\n    return count\n\n\nif __name__ == \"__main__\":\n    print(f\"{tidy()} photographs shelved\")\n",
+  "style": ":root {\n  --line: 1.5rem;\n  --ink: #1d1b18;\n  --paper: #f7f4ee;\n  --margin: clamp(1rem, 4vw, 4rem);\n}\n\nbody {\n  margin: 0;\n  padding: var(--margin);\n  font: 1rem / var(--line) system-ui, sans-serif;\n  color: var(--ink);\n  background: var(--paper);\n}\n\n.timetable {\n  display: grid;\n  grid-template-columns: 5ch 1fr auto;\n  column-gap: 1ch;\n}\n\n.timetable > [data-late=\"true\"] {\n  font-weight: 600;\n}\n\n@media (max-width: 40rem) {\n  .timetable {\n    grid-template-columns: 5ch 1fr;\n  }\n\n  .timetable > .platform {\n    grid-column: 2;\n  }\n}\n\n@media print {\n  body {\n    padding: 0;\n    background: none;\n  }\n}\n",
+  "testLog": "> cargo test\n   Compiling board v0.4.2\n    Finished test profile in 6.84s\n\nrunning 108 tests\ntest board::opens_an_empty_board ... ok\ntest board::keeps_the_order_of_a_day ... ok\ntest board::moves_a_slip_to_another_day ... ok\ntest board::moves_a_slip_to_the_day_it_is_on ... ok\ntest board::says_which_slip_is_missing ... ok\ntest board::finds_the_next_slip ... ok\ntest board::skips_what_is_done ... ok\ntest board::reads_a_note_with_a_comma_in_the_price ... ok\ntest board::keeps_a_line_it_cant_read ... ok\ntest board::merges_two_notes ... ok\ntest board::adds_up_a_supplier ... ok\ntest board::writes_a_price_the_way_Germans_do ... ok\ntest board::names_a_picture_by_what_is_in_it ... ok\ntest board::never_keeps_a_picture_twice ... ok\ntest board::waits_for_the_note_of_a_picture ... ok\ntest board::survives_a_full_disk ... ok\ntest board::gives_up_after_three_tries ... ok\ntest board::asks_again_after_a_pause ... ok\ntest store::opens_an_empty_board ... ok\ntest store::keeps_the_order_of_a_day ... ok\ntest store::moves_a_slip_to_another_day ... ok\ntest store::moves_a_slip_to_the_day_it_is_on ... ok\ntest store::says_which_slip_is_missing ... ok\ntest store::finds_the_next_slip ... ok\ntest store::skips_what_is_done ... ok\ntest store::reads_a_note_with_a_comma_in_the_price ... ok\ntest store::keeps_a_line_it_cant_read ... ok\ntest store::merges_two_notes ... ok\ntest store::adds_up_a_supplier ... ok\ntest store::writes_a_price_the_way_Germans_do ... ok\ntest store::names_a_picture_by_what_is_in_it ... ok\ntest store::never_keeps_a_picture_twice ... ok\ntest store::waits_for_the_note_of_a_picture ... ok\ntest store::survives_a_full_disk ... ok\ntest store::gives_up_after_three_tries ... ok\ntest store::asks_again_after_a_pause ... ok\ntest clock::opens_an_empty_board ... ok\ntest clock::keeps_the_order_of_a_day ... ok\ntest clock::moves_a_slip_to_another_day ... ok\ntest clock::moves_a_slip_to_the_day_it_is_on ... ok\ntest clock::says_which_slip_is_missing ... ok\ntest clock::finds_the_next_slip ... ok\ntest clock::skips_what_is_done ... ok\ntest clock::reads_a_note_with_a_comma_in_the_price ... ok\ntest clock::keeps_a_line_it_cant_read ... ok\ntest clock::merges_two_notes ... ok\ntest clock::adds_up_a_supplier ... ok\ntest clock::writes_a_price_the_way_Germans_do ... ok\ntest clock::names_a_picture_by_what_is_in_it ... ok\ntest clock::never_keeps_a_picture_twice ... ok\ntest clock::waits_for_the_note_of_a_picture ... ok\ntest clock::survives_a_full_disk ... ok\ntest clock::gives_up_after_three_tries ... ok\ntest clock::asks_again_after_a_pause ... ok\ntest notes::opens_an_empty_board ... ok\ntest notes::keeps_the_order_of_a_day ... ok\ntest notes::moves_a_slip_to_another_day ... ok\ntest notes::moves_a_slip_to_the_day_it_is_on ... ok\ntest notes::says_which_slip_is_missing ... ok\ntest notes::finds_the_next_slip ... ok\ntest notes::skips_what_is_done ... ok\ntest notes::reads_a_note_with_a_comma_in_the_price ... ok\ntest notes::keeps_a_line_it_cant_read ... ok\ntest notes::merges_two_notes ... ok\ntest notes::adds_up_a_supplier ... ok\ntest notes::writes_a_price_the_way_Germans_do ... ok\ntest notes::names_a_picture_by_what_is_in_it ... ok\ntest notes::never_keeps_a_picture_twice ... ok\ntest notes::waits_for_the_note_of_a_picture ... ok\ntest notes::survives_a_full_disk ... ok\ntest notes::gives_up_after_three_tries ... ok\ntest notes::asks_again_after_a_pause ... ok\ntest prints::opens_an_empty_board ... ok\ntest prints::keeps_the_order_of_a_day ... ok\ntest prints::moves_a_slip_to_another_day ... ok\ntest prints::moves_a_slip_to_the_day_it_is_on ... ok\ntest prints::says_which_slip_is_missing ... ok\ntest prints::finds_the_next_slip ... ok\ntest prints::skips_what_is_done ... ok\ntest prints::reads_a_note_with_a_comma_in_the_price ... ok\ntest prints::keeps_a_line_it_cant_read ... ok\ntest prints::merges_two_notes ... ok\ntest prints::adds_up_a_supplier ... ok\ntest prints::writes_a_price_the_way_Germans_do ... ok\ntest prints::names_a_picture_by_what_is_in_it ... ok\ntest prints::never_keeps_a_picture_twice ... ok\ntest prints::waits_for_the_note_of_a_picture ... ok\ntest prints::survives_a_full_disk ... FAILED\ntest prints::gives_up_after_three_tries ... ok\ntest prints::asks_again_after_a_pause ... ok\ntest wire::opens_an_empty_board ... ok\ntest wire::keeps_the_order_of_a_day ... ok\ntest wire::moves_a_slip_to_another_day ... ok\ntest wire::moves_a_slip_to_the_day_it_is_on ... ok\ntest wire::says_which_slip_is_missing ... ok\ntest wire::finds_the_next_slip ... ok\ntest wire::skips_what_is_done ... ok\ntest wire::reads_a_note_with_a_comma_in_the_price ... ok\ntest wire::keeps_a_line_it_cant_read ... ok\ntest wire::merges_two_notes ... ok\ntest wire::adds_up_a_supplier ... ok\ntest wire::writes_a_price_the_way_Germans_do ... ok\ntest wire::names_a_picture_by_what_is_in_it ... ok\ntest wire::never_keeps_a_picture_twice ... ok\ntest wire::waits_for_the_note_of_a_picture ... ok\ntest wire::survives_a_full_disk ... ok\ntest wire::gives_up_after_three_tries ... ok\ntest wire::asks_again_after_a_pause ... ok\n\nfailures:\n\n---- prints::survives_a_full_disk stdout ----\nthread 'prints::survives_a_full_disk' panicked at src/prints.rs:212:9:\nassertion `left == right` failed: the note was written before the picture\n  left: [\"note\", \"picture\"]\n right: [\"picture\", \"note\"]\n\ntest result: FAILED. 107 passed; 1 failed; 0 ignored; finished in 2.31s",
+  "serverLog": "15:50:40  GET /                              200      3 ms\n15:51:21  GET /timetable/north               200     10 ms\n15:52:02  GET /timetable/north?day=tomorrow  200     17 ms\n15:52:43  GET /stop/quay-7                   200     24 ms\n15:53:24  GET /api/late                      200     31 ms\n15:54:05  GET /api/late                      200     38 ms\n15:54:46  GET /print/week                    200      5 ms\n15:55:27  GET /                              200     12 ms\n15:56:08  GET /timetable/north               200     19 ms\n15:56:49  GET /timetable/north?day=tomorrow  200     26 ms\n15:57:30  GET /stop/quay-7                   200     33 ms\n15:58:11  GET /api/late                      200     40 ms\n15:58:52  GET /api/late                      200      7 ms\n15:59:33  GET /print/week                    200     14 ms\n16:00:14  GET /                              200     21 ms\n16:00:55  GET /timetable/north               200     28 ms\n16:01:36  GET /timetable/north?day=tomorrow  200     35 ms\n16:02:17  GET /stop/quay-7                   200     42 ms\n16:02:58  GET /api/late                      200      9 ms\n16:03:39  GET /api/late                      200     16 ms\n16:04:20  GET /print/week                    200     23 ms\n16:05:01  GET /                              200     30 ms\n16:05:42  GET /timetable/north               200     37 ms\n16:06:23  GET /timetable/north?day=tomorrow  200      4 ms\n16:07:04  GET /stop/quay-7                   200     11 ms\n16:07:45  GET /api/late                      200     18 ms\n16:08:26  GET /api/late                      200     25 ms\n16:09:07  GET /print/week                    200     32 ms\n16:09:48  GET /                              200  1 204 ms  the cache was empty\n16:10:29  GET /timetable/north               200      6 ms\n16:11:10  GET /timetable/north?day=tomorrow  200     13 ms\n16:11:51  GET /stop/quay-7                   200     20 ms\n16:12:32  GET /api/late                      200     27 ms\n16:13:13  GET /api/late                      200     34 ms\n16:13:54  GET /print/week                    200     41 ms\n16:14:35  GET /                              200      8 ms\n16:15:16  GET /timetable/north               200     15 ms\n16:15:57  GET /timetable/north?day=tomorrow  200     22 ms\n16:16:38  GET /stop/quay-7                   200     29 ms\n16:17:19  GET /api/late                      200     36 ms\n16:18:00  GET /api/late                      200      3 ms\n16:18:41  GET /print/week                    200     10 ms\n16:19:22  GET /                              200     17 ms\n16:20:03  GET /timetable/north               200     24 ms\n16:20:44  GET /timetable/north?day=tomorrow  200     31 ms\n16:21:25  GET /stop/quay-7                   200     38 ms\n16:22:06  GET /api/late                      200      5 ms\n16:22:47  GET /api/late                      200     12 ms\n16:23:28  GET /print/week                    200     19 ms\n16:24:09  GET /                              200     26 ms\n16:24:50  GET /timetable/north               200     33 ms\n16:25:31  GET /timetable/north?day=tomorrow  200     40 ms\n16:26:12  GET /stop/quay-7                   200      7 ms\n16:26:53  GET /api/late                      200     14 ms\n16:27:34  GET /api/late                      200     21 ms\n16:28:15  GET /print/week                    200     28 ms\n16:28:56  GET /                              200     35 ms\n16:29:37  GET /timetable/north               200  1 204 ms  the cache was empty\n16:30:18  GET /timetable/north?day=tomorrow  200      9 ms\n16:30:59  GET /stop/quay-7                   200     16 ms\n16:31:40  GET /api/late                      200     23 ms\n16:32:21  GET /api/late                      200     30 ms\n16:33:02  GET /print/week                    200     37 ms\n16:33:43  GET /                              200      4 ms\n16:34:24  GET /timetable/north               200     11 ms\n16:35:05  GET /timetable/north?day=tomorrow  200     18 ms\n16:35:46  GET /stop/quay-7                   200     25 ms\n16:36:27  GET /api/late                      200     32 ms\n16:37:08  GET /api/late                      200     39 ms\n16:37:49  GET /print/week                    200      6 ms\n16:38:30  GET /                              200     13 ms\n16:39:11  GET /timetable/north               200     20 ms\n16:39:52  GET /timetable/north?day=tomorrow  200     27 ms\n16:40:33  GET /stop/quay-7                   200     34 ms\n16:41:14  GET /api/late                      200     41 ms\n16:41:55  GET /api/late                      200      8 ms\n16:42:36  GET /print/week                    200     15 ms\n16:43:17  GET /                              200     22 ms\n16:43:58  GET /timetable/north               200     29 ms\n16:44:39  GET /timetable/north?day=tomorrow  200     36 ms\n16:45:20  GET /stop/quay-7                   200      3 ms\n16:46:01  GET /api/late                      200     10 ms\n16:46:42  GET /api/late                      200     17 ms\n16:47:23  GET /print/week                    200     24 ms\n16:48:04  GET /                              200     31 ms\n16:48:45  GET /timetable/north               200     38 ms\n16:49:26  GET /timetable/north?day=tomorrow  200  1 204 ms  the cache was empty\n16:50:07  GET /stop/quay-7                   200     12 ms\n16:50:48  GET /api/late                      200     19 ms\n16:51:29  GET /api/late                      200     26 ms\n16:52:10  GET /print/week                    200     33 ms\n16:52:51  GET /                              200     40 ms\n16:53:32  GET /timetable/north               200      7 ms\n16:54:13  GET /timetable/north?day=tomorrow  200     14 ms\n16:54:54  GET /stop/quay-7                   200     21 ms\n16:55:35  GET /api/late                      200     28 ms\n16:56:16  GET /api/late                      200     35 ms\n16:56:57  GET /print/week                    200     42 ms\n16:57:38  GET /                              200      9 ms\n16:58:19  GET /timetable/north               200     16 ms\n16:59:00  GET /timetable/north?day=tomorrow  200     23 ms\n16:59:41  GET /stop/quay-7                   200     30 ms\n17:00:22  GET /api/late                      200     37 ms\n17:01:03  GET /api/late                      200      4 ms\n17:01:44  GET /print/week                    200     11 ms\n17:02:25  GET /                              200     18 ms\n17:03:06  GET /timetable/north               200     25 ms\n17:03:47  GET /timetable/north?day=tomorrow  200     32 ms\n17:04:28  GET /stop/quay-7                   200     39 ms\n17:05:09  GET /api/late                      200      6 ms\n17:05:50  GET /api/late                      200     13 ms\n17:06:31  GET /print/week                    200     20 ms\n17:07:12  GET /                              200     27 ms\n17:07:53  GET /timetable/north               200     34 ms\n17:08:34  GET /timetable/north?day=tomorrow  200     41 ms\n17:09:15  GET /stop/quay-7                   200  1 204 ms  the cache was empty\n17:09:56  GET /api/late                      200     15 ms\n17:10:37  GET /api/late                      200     22 ms\n17:11:18  GET /print/week                    200     29 ms\n17:11:59  GET /                              200     36 ms\n17:12:40  GET /timetable/north               200      3 ms\n17:13:21  GET /timetable/north?day=tomorrow  200     10 ms\n17:14:02  GET /stop/quay-7                   200     17 ms\n17:14:43  GET /api/late                      200     24 ms\n17:15:24  GET /api/late                      200     31 ms\n17:16:05  GET /print/week                    200     38 ms\n17:16:46  GET /                              200      5 ms\n17:17:27  GET /timetable/north               200     12 ms\n17:18:08  GET /timetable/north?day=tomorrow  200     19 ms\n17:18:49  GET /stop/quay-7                   200     26 ms\n17:19:30  GET /api/late                      200     33 ms\n17:20:11  GET /api/late                      200     40 ms\n17:20:52  GET /print/week                    200      7 ms\n17:21:33  GET /                              200     14 ms\n17:22:14  GET /timetable/north               200     21 ms\n17:22:55  GET /timetable/north?day=tomorrow  200     28 ms\n17:23:36  GET /stop/quay-7                   200     35 ms\n17:24:17  GET /api/late                      200     42 ms\n17:24:58  GET /api/late                      200      9 ms\n17:25:39  GET /print/week                    200     16 ms\n17:26:20  GET /                              200     23 ms\n17:27:01  GET /timetable/north               200     30 ms\n17:27:42  GET /timetable/north?day=tomorrow  200     37 ms\n17:28:23  GET /stop/quay-7                   200      4 ms\n17:29:04  GET /api/late                      200  1 204 ms  the cache was empty\n17:29:45  GET /api/late                      200     18 ms\n17:30:26  GET /print/week                    200     25 ms\n17:31:07  GET /                              200     32 ms\n17:31:48  GET /timetable/north               200     39 ms\n17:32:29  GET /timetable/north?day=tomorrow  200      6 ms\n17:33:10  GET /stop/quay-7                   200     13 ms\n17:33:51  GET /api/late                      200     20 ms\n17:34:32  GET /api/late                      200     27 ms\n17:35:13  GET /print/week                    200     34 ms\n17:35:54  GET /                              200     41 ms\n17:36:35  GET /timetable/north               200      8 ms\n17:37:16  GET /timetable/north?day=tomorrow  200     15 ms\n17:37:57  GET /stop/quay-7                   200     22 ms\n17:38:38  GET /api/late                      200     29 ms\n17:39:19  GET /api/late                      200     36 ms",
+  "letterProofs": "Hi,\n\nThe proofs came back this morning. Most of it is lovely: the grey on page four is exactly what we talked about, and the paper takes the ink without bleeding.\n\nTwo things I would like to change before we print the whole run.\n\nFirst, the small type on the back is hard to read at arm's length. I measured it at 6.5 points. If we take out the second address line there is room for 7.5, and nobody will miss it.\n\nSecond, the blue leans towards purple under warm light. I held it next to last year's card in the kitchen and they don't look related. The printer says he can pull it back with a little less red, but he needs to know by tomorrow at noon, otherwise we lose the slot and the next one is on the ninth.\n\nI would do both. It costs forty euros more and we keep the date.\n\nCould you look at the attached photograph and tell me whether you see the same thing? It was taken at the window, without a filter.\n\nUntil tomorrow,\nIlse",
+  "letterStop": "Good morning,\n\nSince the timetable changed, the last ferry leaves nine minutes before the train from the north arrives. On Tuesday eleven people stood on the quay and watched it go. One of them was my mother.\n\nI understand that the crew has to be home at some point. Would it be possible to wait on the days when the train is on time? The harbour office says the boat has a radio, and the station master would be happy to call.\n\nI have written down the last six weeks:\n\n  on time       31 days\n  under 5 min    7 days\n  later          4 days\n\nSo on most days it would have been enough to wait nine minutes.\n\nI'm not writing to complain. The new boats are quiet and the children love the upper deck. I only think that a timetable should know about the other one.\n\nKind regards,\nTomasz",
+  "noteWeek": "This week\n\nThe search is fast enough now. What people still stumble over is the first screen: they type a name, nothing happens for half a second, and they type it again.\n\n1. Show the first three results while the rest is still loading.\n2. Keep what was typed when somebody goes back.\n3. Say how many there are, in words.\n\nNot this week: sorting by distance. It needs the new index, and the new index needs a decision about who pays for it.\n\nQuestion for Thursday: do we keep the old addresses working? Three partners link to them. My feeling is yes, for a year, and with a line that says where the page went.",
+  "noteTalk": "Notes from the call\n\nAmara wants the numbers per station, not per line. That is a different sum, because two lines share four stations.\n\nJonas will ask whether the counters can be read twice a day. If they can, we don't need the estimate at all, and the page gets simpler.\n\nAgreed: we ship with the estimate, and the page says that it is one.\n\nOpen: what happens on the day the clocks change. Last year one hour was counted twice and nobody noticed until March.",
+  "noteDecide": "Why we keep one database\n\nWe looked at splitting it in October. The reports would get faster, and that is the only thing that gets better.\n\nAgainst it: two backups that have to match, a second password to rotate, and an evening of work every time a column changes. The slow report runs once a night. Nobody waits for it.\n\nWe decided to add an index and to look again when there are more than two million rows. There are 640,000 today."
+ },
+ "places": [
+  {
+   "id": "harbor",
+   "name": "Harbor",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The tests pass again after the last change. It can go out whenever you like.",
+    "since_ms": 1798047360000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "harbor/work",
+     "title": "src/board.rs",
+     "line": "Edited 2 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "harbor/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "harbor/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "harbor/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "harbor/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 2 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "harbor/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "kite",
+   "name": "Kite",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Claude is moving the slips to the new store and has two files left.",
+    "since_ms": 1798046580000,
+    "pace": "working",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "kite/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 9 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "kite/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "kite/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "kite/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "kite/second",
+     "title": "intake.py",
+     "line": "Edited 9 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "kite/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "lantern",
+   "name": "Lantern",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The release waits for you: publish version 2.4, or hold it until Monday?",
+    "since_ms": 1798045800000,
+    "pace": "working",
+    "needs": [
+     {
+      "id": "publish-lantern",
+      "asks": "Publish Lantern 2.4 now, or hold it until Monday?",
+      "since_ms": 1798046880000,
+      "by_ms": 1798052400000,
+      "holds_up": [
+       "the 09:00 release"
+      ],
+      "from": {
+       "from": "run",
+       "run": "run-lantern"
+      },
+      "offers": [
+       {
+        "label": "Publish it",
+        "effect": "Version 2.4 goes to everyone. It can't be taken back, only replaced by a newer one.",
+        "way_back": false,
+        "deed": {
+         "do": "not_possible",
+         "what": "publish a release"
+        }
+       },
+       {
+        "label": "Hold it until Monday",
+        "effect": "Nothing goes out. The release stays ready and is offered again on Monday at nine.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "hold a release"
+        }
+       },
+       {
+        "label": "Show me what's in it",
+        "effect": "Opens the 14 changes since 2.3. Nothing is published.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "show the changes of a release"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "things": [
+    {
+     "id": "lantern/work",
+     "title": "intake.py",
+     "line": "Edited 16 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "lantern/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "lantern/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "lantern/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "lantern/second",
+     "title": "site.css",
+     "line": "Edited 16 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "lantern/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "moth",
+   "name": "Moth",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "One test fails since this morning, because the note is written before the picture.",
+    "since_ms": 1798045020000,
+    "pace": "broken",
+    "needs": [
+     {
+      "id": "fix-moth",
+      "asks": "Write the picture first, then its note?",
+      "since_ms": 1798036800000,
+      "by_ms": null,
+      "holds_up": [
+       "the next build"
+      ],
+      "from": {
+       "from": "run",
+       "run": "run-moth"
+      },
+      "offers": [
+       {
+        "label": "Do that",
+        "effect": "Changes two lines in prints.rs. The tests run again afterwards.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "answer an agent"
+        }
+       },
+       {
+        "label": "Leave it",
+        "effect": "The test keeps failing until somebody changes it.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "answer an agent"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "things": [
+    {
+     "id": "moth/work",
+     "title": "site.css",
+     "line": "Edited 23 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "moth/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "moth/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "moth/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "moth/second",
+     "title": "src/board.rs",
+     "line": "Edited 23 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "moth/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "ferry",
+   "name": "Ferry",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing has changed here since Friday.",
+    "since_ms": 1797615600000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "ferry/work",
+     "title": "src/board.rs",
+     "line": "Edited 30 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "ferry/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "ferry/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "ferry/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "ferry/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 30 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "ferry/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "almanac",
+   "name": "Almanac",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Four files changed on main, and none of them has been committed.",
+    "since_ms": 1798043460000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "almanac/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 37 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "almanac/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "almanac/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "almanac/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "almanac/second",
+     "title": "intake.py",
+     "line": "Edited 37 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "almanac/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "paperweight",
+   "name": "Paperweight",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Copilot stopped because its sign-in has expired.",
+    "since_ms": 1798042680000,
+    "pace": "broken",
+    "needs": [
+     {
+      "id": "copilot-sign-in",
+      "asks": "Copilot needs you to sign in again.",
+      "since_ms": 1798044780000,
+      "by_ms": null,
+      "holds_up": [
+       "Paperweight",
+       "Cartwheel"
+      ],
+      "from": {
+       "from": "akash_os"
+      },
+      "offers": [
+       {
+        "label": "Sign in",
+        "effect": "Opens GitHub in your browser. AkashOS never sees your password.",
+        "way_back": true,
+        "deed": {
+         "do": "connect",
+         "provider": "copilot"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "things": [
+    {
+     "id": "paperweight/work",
+     "title": "intake.py",
+     "line": "Edited 44 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "paperweight/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "paperweight/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "paperweight/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "paperweight/second",
+     "title": "site.css",
+     "line": "Edited 44 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "paperweight/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "tidewater",
+   "name": "Tidewater",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The page answers in 41 milliseconds, down from 900 last week.",
+    "since_ms": 1798041900000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "tidewater/work",
+     "title": "site.css",
+     "line": "Edited 51 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "tidewater/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "tidewater/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "tidewater/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "tidewater/second",
+     "title": "src/board.rs",
+     "line": "Edited 51 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "tidewater/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "cartwheel",
+   "name": "Cartwheel",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Copilot is waiting for the same sign-in before it can go on with the invoices.",
+    "since_ms": 1798041120000,
+    "pace": "broken",
+    "needs": [
+     {
+      "id": "copilot-sign-in",
+      "asks": "Copilot needs you to sign in again.",
+      "since_ms": 1798044780000,
+      "by_ms": null,
+      "holds_up": [
+       "Paperweight",
+       "Cartwheel"
+      ],
+      "from": {
+       "from": "akash_os"
+      },
+      "offers": [
+       {
+        "label": "Sign in",
+        "effect": "Opens GitHub in your browser. AkashOS never sees your password.",
+        "way_back": true,
+        "deed": {
+         "do": "connect",
+         "provider": "copilot"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "things": [
+    {
+     "id": "cartwheel/work",
+     "title": "src/board.rs",
+     "line": "Edited 8 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "cartwheel/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "cartwheel/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "cartwheel/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "cartwheel/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 8 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "cartwheel/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "juniper",
+   "name": "Juniper",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The server has been running for six days without a restart.",
+    "since_ms": 1798040340000,
+    "pace": "working",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "juniper/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 15 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "juniper/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "juniper/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "juniper/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "juniper/second",
+     "title": "intake.py",
+     "line": "Edited 15 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "juniper/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "ledger",
+   "name": "Ledger",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Codex asks which of two rounding rules the invoices follow.",
+    "since_ms": 1798039560000,
+    "pace": "working",
+    "needs": [
+     {
+      "id": "rounding-ledger",
+      "asks": "Round each line, or only the total?",
+      "since_ms": 1798046040000,
+      "by_ms": null,
+      "holds_up": [
+       "Codex",
+       "the December invoices"
+      ],
+      "from": {
+       "from": "run",
+       "run": "run-ledger"
+      },
+      "offers": [
+       {
+        "label": "Each line",
+        "effect": "Matches the printed invoices since 2019. Totals can differ by a cent from the old program.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "answer an agent"
+        }
+       },
+       {
+        "label": "Only the total",
+        "effect": "Matches the old program. The lines may not add up to the cent.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "answer an agent"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "things": [
+    {
+     "id": "ledger/work",
+     "title": "intake.py",
+     "line": "Edited 22 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "ledger/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "ledger/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "ledger/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "ledger/second",
+     "title": "site.css",
+     "line": "Edited 22 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "ledger/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "postcard",
+   "name": "Postcard",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The proofs are back, and the printer needs an answer by tomorrow at noon.",
+    "since_ms": 1798038780000,
+    "pace": "quiet",
+    "needs": [
+     {
+      "id": "printer-postcard",
+      "asks": "Pull the blue back and set the small type larger?",
+      "since_ms": 1798029600000,
+      "by_ms": 1798112400000,
+      "holds_up": [
+       "the print run"
+      ],
+      "from": {
+       "from": "akash_os"
+      },
+      "offers": [
+       {
+        "label": "Write yes to Ilse",
+        "effect": "AkashOS drafts the answer. You read it before it goes out.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "write a letter for you"
+        }
+       },
+       {
+        "label": "Open her letter",
+        "effect": "Shows the letter and the photograph.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "open a letter from a sample"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "things": [
+    {
+     "id": "postcard/work",
+     "title": "site.css",
+     "line": "Edited 29 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "postcard/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "postcard/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "postcard/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "postcard/second",
+     "title": "src/board.rs",
+     "line": "Edited 29 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "postcard/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "orchard",
+   "name": "Orchard",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing to do here.",
+    "since_ms": 1798038000000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "orchard/work",
+     "title": "src/board.rs",
+     "line": "Edited 36 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "orchard/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "orchard/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "orchard/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "orchard/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 36 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "orchard/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "quarry",
+   "name": "Quarry",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The import reads 640,000 rows in under a minute now.",
+    "since_ms": 1798037220000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "quarry/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 43 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "quarry/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "quarry/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "quarry/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "quarry/second",
+     "title": "intake.py",
+     "line": "Edited 43 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "quarry/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "semaphore",
+   "name": "Semaphore",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Two branches changed the same function, and they disagree about the time zone.",
+    "since_ms": 1798036440000,
+    "pace": "broken",
+    "needs": [
+     {
+      "id": "merge-semaphore",
+      "asks": "Which time zone counts: the station's or the reader's?",
+      "since_ms": 1797954000000,
+      "by_ms": null,
+      "holds_up": [
+       "two branches"
+      ],
+      "from": {
+       "from": "run",
+       "run": "run-semaphore"
+      },
+      "offers": [
+       {
+        "label": "The station's",
+        "effect": "Keeps the change from north-pier and drops eleven lines of the other branch.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "merge branches"
+        }
+       },
+       {
+        "label": "The reader's",
+        "effect": "Keeps the change from readers and drops six lines of the other branch.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "merge branches"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "things": [
+    {
+     "id": "semaphore/work",
+     "title": "intake.py",
+     "line": "Edited 50 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "semaphore/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "semaphore/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "semaphore/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "semaphore/second",
+     "title": "site.css",
+     "line": "Edited 50 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "semaphore/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "thimble",
+   "name": "Thimble",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing has changed here since the end of November.",
+    "since_ms": 1795974000000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "thimble/work",
+     "title": "site.css",
+     "line": "Edited 7 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "thimble/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "thimble/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "thimble/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "thimble/second",
+     "title": "src/board.rs",
+     "line": "Edited 7 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "thimble/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "undertow",
+   "name": "Undertow",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The backup finished at 03:12 and was read back successfully.",
+    "since_ms": 1798034880000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "undertow/work",
+     "title": "src/board.rs",
+     "line": "Edited 14 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "undertow/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "undertow/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "undertow/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "undertow/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 14 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "undertow/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "velvet",
+   "name": "Velvet",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Claude has finished the new settings page. It hasn't been looked at yet.",
+    "since_ms": 1798034100000,
+    "pace": "quiet",
+    "needs": [
+     {
+      "id": "review-velvet",
+      "asks": "Take over the new settings page?",
+      "since_ms": 1798043400000,
+      "by_ms": null,
+      "holds_up": [],
+      "from": {
+       "from": "run",
+       "run": "run-velvet"
+      },
+      "offers": [
+       {
+        "label": "Compare it",
+        "effect": "Shows 6 changed files beside what you have now.",
+        "way_back": true,
+        "deed": {
+         "do": "review_run",
+         "run": "run-velvet"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "things": [
+    {
+     "id": "velvet/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 21 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "velvet/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "velvet/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "velvet/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "velvet/second",
+     "title": "intake.py",
+     "line": "Edited 21 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "velvet/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "windmill",
+   "name": "Windmill",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The nightly report took nine minutes, which is twice as long as usual.",
+    "since_ms": 1798033320000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "windmill/work",
+     "title": "intake.py",
+     "line": "Edited 28 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "windmill/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "windmill/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "windmill/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "windmill/second",
+     "title": "site.css",
+     "line": "Edited 28 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "windmill/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "yarrow",
+   "name": "Yarrow",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing has changed here since Friday.",
+    "since_ms": 1797615600000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "yarrow/work",
+     "title": "site.css",
+     "line": "Edited 35 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "yarrow/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "yarrow/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "yarrow/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "yarrow/second",
+     "title": "src/board.rs",
+     "line": "Edited 35 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "yarrow/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "zephyr",
+   "name": "Zephyr",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Seven of the nine stations report. The two on the north pier have been silent since 14:20.",
+    "since_ms": 1798031760000,
+    "pace": "broken",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "zephyr/work",
+     "title": "src/board.rs",
+     "line": "Edited 42 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "zephyr/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "zephyr/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "zephyr/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "zephyr/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 42 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "zephyr/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "anvil",
+   "name": "Anvil",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The build is running and usually takes about four minutes.",
+    "since_ms": 1798030980000,
+    "pace": "working",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "anvil/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 49 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "anvil/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "anvil/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "anvil/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "anvil/second",
+     "title": "intake.py",
+     "line": "Edited 49 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "anvil/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "bramble",
+   "name": "Bramble",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "A draft of the letter is ready, and nobody has read it yet.",
+    "since_ms": 1798030200000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "bramble/work",
+     "title": "intake.py",
+     "line": "Edited 6 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "bramble/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "bramble/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "bramble/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "bramble/second",
+     "title": "site.css",
+     "line": "Edited 6 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "bramble/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "compass",
+   "name": "Compass",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Three people asked for the old addresses back this week.",
+    "since_ms": 1798029420000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "compass/work",
+     "title": "site.css",
+     "line": "Edited 13 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "compass/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "compass/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "compass/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "compass/second",
+     "title": "src/board.rs",
+     "line": "Edited 13 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "compass/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "driftwood",
+   "name": "Driftwood",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing has changed here since you renamed the folders.",
+    "since_ms": 1798028640000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "driftwood/work",
+     "title": "src/board.rs",
+     "line": "Edited 20 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "driftwood/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "driftwood/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "driftwood/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "driftwood/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 20 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "driftwood/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "ember",
+   "name": "Ember",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The certificate runs out in five days. AkashOS can't renew it, because it belongs to the host.",
+    "since_ms": 1798027860000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "ember/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 27 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "ember/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "ember/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "ember/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "ember/second",
+     "title": "intake.py",
+     "line": "Edited 27 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "ember/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "foxglove",
+   "name": "Foxglove",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Claude is writing tests for the calendar and has found one mistake so far.",
+    "since_ms": 1798027080000,
+    "pace": "working",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "foxglove/work",
+     "title": "intake.py",
+     "line": "Edited 34 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "foxglove/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "foxglove/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "foxglove/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "foxglove/second",
+     "title": "site.css",
+     "line": "Edited 34 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "foxglove/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "gantry",
+   "name": "Gantry",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The new timetable is live. Eleven people looked at it in the first hour.",
+    "since_ms": 1798026300000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "gantry/work",
+     "title": "site.css",
+     "line": "Edited 41 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "gantry/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "gantry/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "gantry/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "gantry/second",
+     "title": "src/board.rs",
+     "line": "Edited 41 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "gantry/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "hollow",
+   "name": "Hollow",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing to do here.",
+    "since_ms": 1798025520000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "hollow/work",
+     "title": "src/board.rs",
+     "line": "Edited 48 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "hollow/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "hollow/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "hollow/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "hollow/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 48 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "hollow/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "inkwell",
+   "name": "Inkwell",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The last paragraph of the essay is still missing.",
+    "since_ms": 1798024740000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "inkwell/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 5 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "inkwell/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "inkwell/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "inkwell/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "inkwell/second",
+     "title": "intake.py",
+     "line": "Edited 5 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "inkwell/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "jetty",
+   "name": "Jetty",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The server stopped on its own at 11:05 and is running again.",
+    "since_ms": 1798023960000,
+    "pace": "working",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "jetty/work",
+     "title": "intake.py",
+     "line": "Edited 12 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "jetty/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "jetty/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "jetty/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "jetty/second",
+     "title": "site.css",
+     "line": "Edited 12 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "jetty/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "kiln",
+   "name": "Kiln",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Two packages have newer versions, and one of them fixes a security problem.",
+    "since_ms": 1798023180000,
+    "pace": "quiet",
+    "needs": [
+     {
+      "id": "update-kiln",
+      "asks": "Install the version that closes the security problem?",
+      "since_ms": 1798015200000,
+      "by_ms": null,
+      "holds_up": [],
+      "from": {
+       "from": "akash_os"
+      },
+      "offers": [
+       {
+        "label": "Install it",
+        "effect": "Changes one line in package.json. The old version stays in the history.",
+        "way_back": true,
+        "deed": {
+         "do": "not_possible",
+         "what": "install packages"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "things": [
+    {
+     "id": "kiln/work",
+     "title": "site.css",
+     "line": "Edited 19 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "kiln/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "kiln/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "kiln/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "kiln/second",
+     "title": "src/board.rs",
+     "line": "Edited 19 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "kiln/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "loom",
+   "name": "Loom",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing has changed here since Friday.",
+    "since_ms": 1797615600000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "loom/work",
+     "title": "src/board.rs",
+     "line": "Edited 26 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "loom/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "loom/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "loom/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "loom/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 26 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "loom/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "marrow",
+   "name": "Marrow",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The search finds words with accents now, and the tests cover all twelve languages.",
+    "since_ms": 1798021620000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "marrow/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 33 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "marrow/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "marrow/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "marrow/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "marrow/second",
+     "title": "intake.py",
+     "line": "Edited 33 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "marrow/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "nettle",
+   "name": "Nettle",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "A contributor asks whether the licence allows a translated copy.",
+    "since_ms": 1798020840000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "nettle/work",
+     "title": "intake.py",
+     "line": "Edited 40 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "nettle/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "nettle/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "nettle/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "nettle/second",
+     "title": "site.css",
+     "line": "Edited 40 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "nettle/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "overpass",
+   "name": "Overpass",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Codex is comparing the two drawings and is about halfway through.",
+    "since_ms": 1798020060000,
+    "pace": "working",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "overpass/work",
+     "title": "site.css",
+     "line": "Edited 47 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "overpass/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "overpass/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "overpass/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "overpass/second",
+     "title": "src/board.rs",
+     "line": "Edited 47 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "overpass/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "pantry",
+   "name": "Pantry",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The list was printed this morning. Flour, rice and candles are still open.",
+    "since_ms": 1798019280000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "pantry/work",
+     "title": "src/board.rs",
+     "line": "Edited 4 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "pantry/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "pantry/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "pantry/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "pantry/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 4 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "pantry/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "quill",
+   "name": "Quill",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The first chapter has 4,200 words, which is 300 more than yesterday.",
+    "since_ms": 1798018500000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "quill/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 11 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "quill/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "quill/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "quill/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "quill/second",
+     "title": "intake.py",
+     "line": "Edited 11 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "quill/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "rookery",
+   "name": "Rookery",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing has changed here since October.",
+    "since_ms": 1792777200000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "rookery/work",
+     "title": "intake.py",
+     "line": "Edited 18 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "rookery/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "rookery/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "rookery/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "rookery/second",
+     "title": "site.css",
+     "line": "Edited 18 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "rookery/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "saltbox",
+   "name": "Saltbox",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The camera takes a picture every ten minutes. The last one arrived two minutes ago.",
+    "since_ms": 1798016940000,
+    "pace": "working",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "saltbox/work",
+     "title": "site.css",
+     "line": "Edited 25 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "saltbox/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "saltbox/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "saltbox/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "saltbox/second",
+     "title": "src/board.rs",
+     "line": "Edited 25 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "saltbox/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "trellis",
+   "name": "Trellis",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The form loses what was typed when the connection drops, and there is no fix yet.",
+    "since_ms": 1798016160000,
+    "pace": "broken",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "trellis/work",
+     "title": "src/board.rs",
+     "line": "Edited 32 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "trellis/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "trellis/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "trellis/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "trellis/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 32 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "trellis/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "umbra",
+   "name": "Umbra",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing to do here.",
+    "since_ms": 1798015380000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "umbra/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 39 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "umbra/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "umbra/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "umbra/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "umbra/second",
+     "title": "intake.py",
+     "line": "Edited 39 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "umbra/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "viaduct",
+   "name": "Viaduct",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "All 214 tests pass on both processors.",
+    "since_ms": 1798014600000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "viaduct/work",
+     "title": "intake.py",
+     "line": "Edited 46 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "viaduct/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "viaduct/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "viaduct/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "viaduct/second",
+     "title": "site.css",
+     "line": "Edited 46 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "viaduct/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "wicker",
+   "name": "Wicker",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Jonas sent a corrected address list with 38 changes.",
+    "since_ms": 1798013820000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "wicker/work",
+     "title": "site.css",
+     "line": "Edited 3 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "wicker/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "wicker/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "wicker/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "wicker/second",
+     "title": "src/board.rs",
+     "line": "Edited 3 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "wicker/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "yonder",
+   "name": "Yonder",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing has changed here since Friday.",
+    "since_ms": 1797615600000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "yonder/work",
+     "title": "src/board.rs",
+     "line": "Edited 10 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "yonder/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "yonder/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "yonder/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "yonder/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 10 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "yonder/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "abacus",
+   "name": "Abacus",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The total is off by one cent in three of 9,000 invoices.",
+    "since_ms": 1798012260000,
+    "pace": "broken",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "abacus/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 17 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "abacus/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "abacus/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "abacus/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "abacus/second",
+     "title": "intake.py",
+     "line": "Edited 17 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "abacus/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "beacon-hill",
+   "name": "Beacon Hill",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The meeting is on Thursday at ten, and two of the five papers are ready.",
+    "since_ms": 1798011480000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "beacon-hill/work",
+     "title": "intake.py",
+     "line": "Edited 24 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "beacon-hill/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "beacon-hill/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "beacon-hill/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "beacon-hill/second",
+     "title": "site.css",
+     "line": "Edited 24 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "beacon-hill/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  },
+  {
+   "id": "cinder",
+   "name": "Cinder",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "Nothing has changed here since you moved it to this computer.",
+    "since_ms": 1798010700000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "cinder/work",
+     "title": "site.css",
+     "line": "Edited 31 minutes ago",
+     "kind": "code",
+     "text": "style"
+    },
+    {
+     "id": "cinder/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "cinder/note",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    },
+    {
+     "id": "cinder/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "cinder/second",
+     "title": "src/board.rs",
+     "line": "Edited 31 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "cinder/third",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    }
+   ]
+  },
+  {
+   "id": "dovetail",
+   "name": "Dovetail",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The drawing fits the new hinge, with half a millimetre to spare.",
+    "since_ms": 1798009920000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "dovetail/work",
+     "title": "src/board.rs",
+     "line": "Edited 38 minutes ago",
+     "kind": "code",
+     "text": "board"
+    },
+    {
+     "id": "dovetail/log",
+     "title": "Tests",
+     "line": "107 passed, 1 failed",
+     "kind": "log",
+     "text": "testLog"
+    },
+    {
+     "id": "dovetail/note",
+     "title": "This week",
+     "line": "Three things to do and one question for Thursday",
+     "kind": "note",
+     "text": "noteWeek"
+    },
+    {
+     "id": "dovetail/letter",
+     "title": "Proofs for the card",
+     "line": "Ilse needs an answer by tomorrow at noon",
+     "kind": "letter",
+     "text": "letterProofs"
+    },
+    {
+     "id": "dovetail/second",
+     "title": "src/sheet.ts",
+     "line": "Edited 38 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "dovetail/third",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    }
+   ]
+  },
+  {
+   "id": "eaves",
+   "name": "Eaves",
+   "project": null,
+   "spot": null,
+   "standing": {
+    "line": "The roof survey is in. Most of it is fine; the north corner needs a carpenter before spring.",
+    "since_ms": 1798009140000,
+    "pace": "quiet",
+    "needs": []
+   },
+   "things": [
+    {
+     "id": "eaves/work",
+     "title": "src/sheet.ts",
+     "line": "Edited 45 minutes ago",
+     "kind": "code",
+     "text": "sheet"
+    },
+    {
+     "id": "eaves/log",
+     "title": "Server",
+     "line": "Answers on port 4173",
+     "kind": "log",
+     "text": "serverLog"
+    },
+    {
+     "id": "eaves/note",
+     "title": "Notes from the call",
+     "line": "Ship with the estimate, and say that it is one",
+     "kind": "note",
+     "text": "noteTalk"
+    },
+    {
+     "id": "eaves/letter",
+     "title": "The last ferry",
+     "line": "Tomasz asks whether the boat can wait nine minutes",
+     "kind": "letter",
+     "text": "letterStop"
+    },
+    {
+     "id": "eaves/second",
+     "title": "intake.py",
+     "line": "Edited 45 minutes ago",
+     "kind": "code",
+     "text": "intake"
+    },
+    {
+     "id": "eaves/third",
+     "title": "Why we keep one database",
+     "line": "Look again at two million rows",
+     "kind": "note",
+     "text": "noteDecide"
+    }
+   ]
+  }
+ ]
+}

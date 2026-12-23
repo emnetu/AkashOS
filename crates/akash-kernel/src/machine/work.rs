@@ -41,7 +41,7 @@ impl Workloads {
             }
             let path = Path::new("/proc").join(pid.to_string()).join("stat");
             let child = Process::open(&path, Some(std::process::id()))?;
-            registry.register(owner, child)
+            registry.register(owner, Source::Child(child))
         }
         #[cfg(not(any(target_os = "linux", test)))]
         {
@@ -49,12 +49,45 @@ impl Workloads {
             None
         }
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn track_workspace(
+        &self,
+        owner: MachineOwner,
+        reports: tokio::net::unix::pipe::Receiver,
+    ) -> Option<Workload> {
+        if !matches!(
+            owner,
+            MachineOwner::Terminal { .. }
+                | MachineOwner::DevServer { .. }
+                | MachineOwner::Agent { .. }
+        ) {
+            return None;
+        }
+        self.registry.upgrade()?.register(
+            owner,
+            Source::Workspace {
+                reports,
+                inbox: super::report::Inbox::default(),
+            },
+        )
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
 struct Entry {
     owner: MachineOwner,
-    child: Mutex<Process>,
+    source: Mutex<Source>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+enum Source {
+    Child(Process),
+    #[cfg(target_os = "linux")]
+    Workspace {
+        reports: tokio::net::unix::pipe::Receiver,
+        inbox: super::report::Inbox,
+    },
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -69,7 +102,7 @@ impl Registry {
         }
     }
 
-    fn register(&self, owner: MachineOwner, child: Process) -> Option<Workload> {
+    fn register(&self, owner: MachineOwner, source: Source) -> Option<Workload> {
         let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         entries.retain(|job| job.strong_count() > 0);
         if entries.len() >= 64 {
@@ -77,7 +110,7 @@ impl Registry {
         }
         let entry = Arc::new(Entry {
             owner,
-            child: Mutex::new(child),
+            source: Mutex::new(source),
         });
         entries.push(Arc::downgrade(&entry));
         Some(Workload { _entry: entry })
@@ -98,23 +131,30 @@ impl Registry {
             .filter_map(Weak::upgrade)
             .collect();
         let mut readings = Vec::with_capacity(entries.len() + 1);
-        let mut add = |owner: &MachineOwner, process: &mut Process| {
-            if let Some((processor_percent, resident_bytes)) = process.read(budget, page_bytes) {
-                readings.push(WorkloadReading {
-                    owner: owner.clone(),
-                    scope: sample.scope,
-                    at_ms: sample.at_ms,
-                    processor_percent,
-                    resident_bytes,
-                });
-            }
+        let local = |owner: &MachineOwner, process: &mut Process| {
+            let (processor_percent, resident_bytes) = process.read(budget, page_bytes)?;
+            Some(WorkloadReading {
+                owner: owner.clone(),
+                scope: sample.scope,
+                at_ms: sample.at_ms,
+                processor_percent,
+                resident_bytes,
+            })
         };
         if let Some(service) = service {
-            add(&MachineOwner::AkashOs, service);
+            readings.extend(local(&MachineOwner::AkashOs, service));
         }
         for entry in entries {
-            let mut child = entry.child.lock().unwrap_or_else(PoisonError::into_inner);
-            add(&entry.owner, &mut child);
+            let mut source = entry.source.lock().unwrap_or_else(PoisonError::into_inner);
+            readings.extend(match &mut *source {
+                Source::Child(child) => local(&entry.owner, child),
+                #[cfg(target_os = "linux")]
+                Source::Workspace { reports, inbox } => {
+                    inbox.read(&entry.owner, crate::linux::wall_time_ms(), |buf| {
+                        reports.try_read(buf)
+                    })
+                }
+            });
         }
         readings
     }
@@ -141,7 +181,9 @@ mod tests {
             provider: ProviderId::Copilot,
         };
         let child = Process::open(&path, Some(4)).unwrap();
-        let lease = registry.register(provider.clone(), child).unwrap();
+        let lease = registry
+            .register(provider.clone(), Source::Child(child))
+            .unwrap();
         let sample = empty(MachineScope::Container, 4000);
         let mut service = Process::open(&path, None).unwrap();
         let mut read = || registry.read(Some(&mut service), &sample, Some(100.0), 4096);
@@ -156,5 +198,43 @@ mod tests {
         assert_eq!(read().len(), 1);
         drop(registry);
         assert!(handle.registry.upgrade().is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn workspace_readings_use_their_own_clock_and_budget_and_end_with_the_pty() {
+        use crate::machine::report::Report;
+        use tokio::{io::AsyncWriteExt, net::unix::pipe};
+
+        let (mut worker, reports) = pipe::pipe().unwrap();
+        let registry = Arc::new(Registry::default());
+        let owner = MachineOwner::Terminal {
+            session_id: akash_proto::SessionId("one".into()),
+        };
+        let sample = empty(MachineScope::Container, 100);
+        let read = || registry.read(None, &sample, None, 4096);
+        let at_ms = crate::linux::wall_time_ms();
+        let report = Report {
+            at_ms,
+            processor_percent: Some(43.5),
+            resident_bytes: Some(1000),
+        };
+        worker.write_all(&report.encode()).await.unwrap();
+        reports.readable().await.unwrap();
+        let job = registry
+            .handle()
+            .track_workspace(owner.clone(), reports)
+            .unwrap();
+        let work = read();
+        assert_eq!(work[0].owner, owner);
+        assert_eq!(work[0].scope, MachineScope::WorkspaceContainer);
+        assert_eq!(work[0].at_ms, at_ms);
+        assert_eq!(work[0].processor_percent, Some(43.5));
+        drop(job);
+        assert!(read().is_empty());
+        assert_eq!(
+            worker.write_all(&report.encode()).await.unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
     }
 }

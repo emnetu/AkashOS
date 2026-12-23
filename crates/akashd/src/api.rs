@@ -1,15 +1,17 @@
 //! Every address the service answers. The shapes are in `akash_proto`.
 
+mod history;
 mod live;
 mod routes;
+mod run;
 mod subscribe;
 
 use std::sync::Arc;
 
 use akash_proto::{
-    AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody, ItemDetail,
-    ItemId, PlaceId, Placement, ProviderId, ProviderStatus, Settings, Spot, Viewpoint, WindowProof,
-    WindowTicket, World,
+    Actor, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody,
+    ItemDetail, ItemId, PlaceId, Placement, ProviderId, ProviderStatus, Settings, Spot, Viewpoint,
+    WindowProof, WindowTicket, World,
 };
 use axum::{
     Json, Router,
@@ -69,7 +71,7 @@ fn routes() -> Routes {
         .route("/media/{*blob}", get(media));
     #[cfg(feature = "test-hooks")]
     let api = api.route("/api/test/item", put(plant).layer(WHOLE_ITEMS));
-    live::routes(api)
+    run::routes(live::routes(history::routes(api)))
 }
 
 pub fn router(services: Arc<Services>, surface: Surface) -> Router {
@@ -139,6 +141,12 @@ async fn save_settings(
     State(services): Shared,
     Body(settings): Body<Settings>,
 ) -> Reply<Json<Settings>> {
+    if !settings.usable() {
+        return Err(Fault::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Text that small or that large couldn't be read.",
+        ));
+    }
     wait(services, move |services| {
         let _alone = services.alone();
         services.save_settings(&settings)?;
@@ -242,8 +250,11 @@ async fn act(
         let mut item = services.fs.get(&id)?.ok_or_else(Fault::missing)?;
         match (&mut item.body, action) {
             (ItemBody::Todo(todo), ItemAction::SetDone { done }) => {
-                todo.done = done;
-                item.updated_ms = services.kernel.now_ms();
+                // Saying it twice changes nothing, so there is nothing to undo either.
+                if todo.done != done {
+                    todo.done = done;
+                    item.updated_ms = services.kernel.now_ms();
+                }
             }
             // Reading a message doesn't make it any newer.
             (ItemBody::Email(email), ItemAction::SetRead { read }) => email.unread = !read,
@@ -254,7 +265,7 @@ async fn act(
                 ));
             }
         }
-        services.fs.put(item.clone())?;
+        services.fs.by(Actor::Person).put(item.clone())?;
         Ok(Json(item))
     })
     .await

@@ -1,0 +1,555 @@
+//! Agents that work on a copy of a project.
+//!
+//! An agent only ever changes its copy. The project changes when the person
+//! applies a result they reviewed, never because an agent said so.
+//!
+//! Every text here is written by AkashOS, except [`Said`] and paths. A run keeps its id
+//! and its question when the service restarts.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{DiffHunk, DiffLine, ProjectId, ProviderId, QuestionId, RunId};
+
+/// An agent's own words. Untrusted: show them as a quotation ("The agent says"),
+/// never as a label, a button or a fact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Said(pub String);
+
+/// `POST /api/run/start`: answers with the new [`Run`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunStart {
+    pub project_id: ProjectId,
+    /// What the agent should do, in the person's words.
+    pub task: String,
+    pub with: RunWith,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "agent", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RunWith {
+    /// Follows a script and needs no model. Without a script it shows what a run looks like.
+    Practice {
+        #[serde(default)]
+        script: Vec<PracticeStep>,
+    },
+    Model {
+        provider: ProviderId,
+    },
+}
+
+/// The practice agent uses the same tools as a model and gets the same refusals.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PracticeStep {
+    /// Says this word by word.
+    Say {
+        text: String,
+    },
+    Wait {
+        ms: u32,
+    },
+    Use {
+        tool: String,
+        input: serde_json::Value,
+    },
+}
+
+/// Who does the work. The service sets it, and nothing an agent says changes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "agent", rename_all = "snake_case")]
+pub enum RunAgent {
+    /// No model took part. Always show this as a practice run.
+    Practice,
+    Model {
+        provider: ProviderId,
+        model: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Working,
+    /// Waits for the answer to its question.
+    NeedsYou,
+    /// Finished, and waiting for a review.
+    Ready,
+    Applied,
+    /// By the person, or because the service restarted. What it changed can still be reviewed.
+    Stopped,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub run_id: RunId,
+    /// `None` when the project isn't granted any more. The run can still be read.
+    pub project_id: Option<ProjectId>,
+    pub project: String,
+    pub task: String,
+    pub by: RunAgent,
+    pub state: RunState,
+    pub since_ms: i64,
+    /// Why it is in this state, in one sentence.
+    pub because: String,
+    pub started_ms: i64,
+    /// The latest question, also after it was answered or withdrawn.
+    pub question: Option<RunQuestion>,
+    /// The sentence it is in the middle of.
+    pub saying: Option<Said>,
+    /// What it reported at the end.
+    pub report: Option<Said>,
+    pub last: RunStep,
+    pub steps: u32,
+    pub read: u32,
+    pub changed: u32,
+    pub left_out: u32,
+    /// Applying can be undone.
+    pub can_undo: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunStep {
+    /// Grows within a run.
+    pub seq: u32,
+    pub at_ms: i64,
+    pub kind: RunStepKind,
+    /// One plain sentence.
+    pub text: String,
+    pub path: Option<String>,
+    pub said: Option<Said>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStepKind {
+    Started,
+    Said,
+    Looked,
+    Read,
+    Changed,
+    Deleted,
+    /// The agent asked for something it doesn't get, or that couldn't be done.
+    Refused,
+    Asked,
+    Answered,
+    Withdrawn,
+    Finished,
+    Stopped,
+    Failed,
+    /// The person let it go on, or sent it back.
+    Resumed,
+    Applied,
+    Undone,
+}
+
+/// Everything someone needs to answer after an hour away. What the person asked for, and
+/// when, is the run's `task` and `started_ms`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunQuestion {
+    /// Stands for exactly these words and choices. An answer names it.
+    pub question_id: QuestionId,
+    /// The id it had when it was first asked. The agent may look again and ask the same
+    /// thing with other choices; this stays, and so can a half-written answer.
+    pub first: QuestionId,
+    /// Equal for questions that one answer fits: the project, the place with its lines, the
+    /// sentence and the choices are the same. Send the answer to each of these runs.
+    pub cause: String,
+    pub asked_ms: i64,
+    pub doing: Said,
+    /// The sentence to be completed, on both sides of its gap.
+    pub before: Said,
+    pub after: Said,
+    pub place: Option<RunPlace>,
+    /// What the agent already knows about it.
+    pub found: Vec<RunFinding>,
+    /// At most four, the one the agent would take first. None when only words can answer.
+    pub choices: Vec<RunChoice>,
+    /// Why it would take the first choice. `None` when only the person can decide this.
+    pub suggestion: Option<Said>,
+    /// What can't go on, and what happens without an answer.
+    pub waiting: Said,
+    /// Files it rests on that have changed since, while no agent was there to look again.
+    pub outdated: Vec<String>,
+    pub state: QuestionState,
+}
+
+/// The agent names the place. AkashOS checks it and reads the lines itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunPlace {
+    pub path: String,
+    pub line: u32,
+    pub first_line: u32,
+    /// From the agent's copy, as project text: untrusted.
+    pub lines: Vec<String>,
+}
+
+/// Without a place the agent can't show it. Mark it as a guess.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunFinding {
+    pub says: Said,
+    pub place: Option<RunPlace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunChoice {
+    /// Fills the gap.
+    pub answer: Said,
+    pub effect: Said,
+    /// Exactly what AkashOS writes into the agent's copy together with this answer. Empty
+    /// when the agent works it out afterwards.
+    pub writes: Vec<RunLines>,
+}
+
+/// Lines of one file and what takes their place, in the agent's copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunLines {
+    pub path: String,
+    pub line: u32,
+    pub was: Vec<String>,
+    pub becomes: Vec<String>,
+}
+
+/// Only what is known. Whether an answer can reach the service at all is for the window to say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum QuestionState {
+    Open,
+    /// The place in `path` has changed. The agent looks again before the person answers.
+    LookingAgain {
+        since_ms: i64,
+        path: String,
+    },
+    Answered {
+        at_ms: i64,
+        answer: RunReply,
+        /// The agent has done something with it in hand. Until then it is only sent.
+        read_ms: Option<i64>,
+        /// Where the agent's copy is different because of it.
+        used: Option<RunPlace>,
+    },
+    /// It no longer matters. `why` is one sentence, about `path` if there is one.
+    Withdrawn {
+        at_ms: i64,
+        why: String,
+        path: Option<String>,
+    },
+}
+
+/// `POST /api/run/answer`: answers with the [`Run`]. After a restart of the service
+/// this is also what sets the agent to work again. An answer to a question that has
+/// changed or is closed is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunAnswer {
+    pub run_id: RunId,
+    pub question_id: QuestionId,
+    pub answer: RunReply,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "with", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RunReply {
+    /// Counted from 0.
+    Choice {
+        choice: u32,
+    },
+    Words {
+        text: String,
+    },
+    /// "You decide": the first choice, for the reason in `suggestion`. Only with one.
+    Agent,
+}
+
+/// `POST /api/run/resume`: answers with the [`Run`]. Lets a stopped or failed run go on, and
+/// sends back a finished one. The agent keeps its copy with its changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunResume {
+    pub run_id: RunId,
+    /// What the agent hears first, in the person's words. A finished run needs them.
+    #[serde(default)]
+    pub words: Option<String>,
+}
+
+/// `POST /api/run/stop` answers with the [`Run`], `/api/run/get` with [`RunDetail`],
+/// `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
+/// `/api/run/remove` deletes a run and its copy. It never touches the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunRef {
+    pub run_id: RunId,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunDetail {
+    pub run: Run,
+    pub steps: Vec<RunStep>,
+    pub read: Vec<RunRead>,
+    pub changed: Vec<RunChange>,
+    pub left_out: Vec<LeftOut>,
+}
+
+/// A file whose text the agent received. With a model, its provider has it too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRead {
+    pub path: String,
+    pub at_ms: i64,
+    /// Found by searching: only the matching lines were handed out.
+    pub in_part: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunChange {
+    pub path: String,
+    pub kind: RunChangeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunChangeKind {
+    Added,
+    Modified,
+    Deleted,
+}
+
+/// Something in the project that no agent gets to see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOut {
+    pub path: String,
+    pub why: LeftOutWhy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftOutWhy {
+    /// Looks like a key, a password or another secret.
+    Private,
+    /// The repository's own data.
+    Git,
+    /// A link, or a name that isn't safe to use.
+    Unsafe,
+    TooLarge,
+    NotText,
+}
+
+/// The whole result of a run against the project as it is now. Project text: untrusted.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunReview {
+    pub run_id: RunId,
+    /// Stands for exactly what this review shows. Applying needs it.
+    pub revision: String,
+    /// Why nothing of it can be applied now, in one sentence: the agent is still at work, it
+    /// is in the project already, or there would be no way back. `None` when it can.
+    pub why_not: Option<String>,
+    /// What the agent says about exactly this change. `None` when it was stopped or failed
+    /// before it could say anything, or is still at work.
+    pub handed: Option<RunHandover>,
+    /// Every changed place, file by file and from top to bottom. Whatever names a block
+    /// means its position here, counted from 0.
+    pub blocks: Vec<RunBlock>,
+    pub files: Vec<ReviewFile>,
+    /// Files the agent read that have changed since. Its work may rest on the older text.
+    pub outdated: Vec<String>,
+}
+
+/// The agent names the lines behind each of its sentences. AkashOS checks that they are
+/// there and counts what no sentence names, but can't tell whether a sentence is true.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunHandover {
+    pub sentences: Vec<RunSentence>,
+    /// Blocks that no sentence names. Nobody asked for them, as far as anyone can tell.
+    pub unsaid: Vec<u32>,
+    /// What it was asked to do and didn't.
+    pub not_done: Vec<RunNotDone>,
+}
+
+/// Something that is true once its blocks are in the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunSentence {
+    pub says: Said,
+    /// What was true before.
+    pub was: Option<Said>,
+    /// What the person should know about it.
+    pub note: Option<Said>,
+    /// Why the agent did it although nobody asked. `None` when it says it was asked to.
+    pub unasked: Option<Said>,
+    pub blocks: Vec<u32>,
+    /// Sentences it can't go in without, by their position. One that shares a block is
+    /// always among them.
+    pub needs: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunNotDone {
+    pub says: Said,
+    pub why: Said,
+}
+
+/// Neighbouring lines that changed together. A new file, a deleted one and one that
+/// can't be compared as text are one block each.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunBlock {
+    pub path: String,
+    /// From the start to the agent's version, with up to three unchanged lines around it.
+    /// Empty when there is no text to show.
+    pub lines: Vec<DiffLine>,
+    /// Changed lines that aren't in `lines`. `/api/run/file` has all of them.
+    pub more: u32,
+    pub added: u32,
+    pub removed: u32,
+    pub standing: BlockStanding,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum BlockStanding {
+    /// Nobody changed these lines since the agent started on them. Other changes in the
+    /// same file stay.
+    Fits,
+    /// The project has something else in this place meanwhile. That stays unless the person
+    /// decides otherwise.
+    ChangedMeanwhile {
+        /// From the start to the version in the project now.
+        yours: Vec<DiffLine>,
+        /// Changed lines that aren't in `yours`.
+        more: u32,
+    },
+    /// The project already has exactly this.
+    AlreadyThere,
+    /// Can't be applied. `why` is one sentence.
+    Blocked { why: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewFile {
+    pub path: String,
+    pub kind: RunChangeKind,
+    /// Lines, from the start to the agent's version.
+    pub added: u32,
+    pub removed: u32,
+    /// The project has another version now than the one the agent started from.
+    pub changed_meanwhile: bool,
+    pub runs_later: Option<RunsLater>,
+}
+
+/// A file that takes effect without being opened, outside the limits of the run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunsLater {
+    pub kind: RunsLaterKind,
+    /// One sentence: "Cargo runs this file when it builds."
+    pub why: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunsLaterKind {
+    Build,
+    Packages,
+    Lockfile,
+    Ci,
+    Editor,
+    /// Git hooks and settings kept in the project.
+    Git,
+    Script,
+    /// Other agents take instructions or tools from it.
+    Agents,
+}
+
+/// `POST /api/run/file`: answers with [`RunFile`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunPath {
+    pub run_id: RunId,
+    pub path: String,
+}
+
+/// The three versions that decide. Project text: untrusted.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunFile {
+    pub path: String,
+    /// What the agent started from.
+    pub start: Version,
+    pub agent: Version,
+    pub now: Version,
+    /// From the start to the agent's version. `None` when it can't be compared as text.
+    pub by_agent: Option<Vec<DiffHunk>>,
+    /// From the start to the version in the project now. Empty when nobody changed it.
+    pub meanwhile: Option<Vec<DiffHunk>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Version {
+    Missing,
+    Text {
+        text: String,
+    },
+    /// Not text, or too large to show.
+    Other {
+        bytes: u64,
+    },
+}
+
+/// `POST /api/run/apply`: answers with [`RunResult`]. Everything named here goes into the
+/// project, or nothing. It is refused when the review would show something else by now,
+/// and when there would be no way back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunApply {
+    pub run_id: RunId,
+    pub revision: String,
+    /// What the person wants, as positions in the review's `blocks`.
+    pub blocks: Vec<u32>,
+    /// Those of `blocks` that take the place of what was changed in the project meanwhile.
+    #[serde(default)]
+    pub replace: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunResult {
+    pub run: Run,
+    pub files: Vec<FileResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileResult {
+    pub path: String,
+    pub result: FileOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum FileOutcome {
+    /// What the person chose is in it.
+    Applied,
+    /// Undo brought the earlier version back.
+    Restored,
+    /// The project's own version stayed.
+    KeptYours,
+    AlreadyThere,
+    /// The person wanted nothing of it.
+    LeftOut,
+    Blocked {
+        why: String,
+    },
+}
+
+/// `POST /api/run/updates`: answers with [`RunUpdates`]. Start with 0 for every run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunCursor {
+    pub after: u64,
+}
+
+/// What changed after a cursor, for the shared stream.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunUpdates {
+    pub cursor: u64,
+    /// Each one whole, newest first.
+    pub runs: Vec<Run>,
+    /// Every run there is, when some were removed. Drop the others.
+    pub present: Option<Vec<RunId>>,
+}

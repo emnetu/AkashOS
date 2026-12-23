@@ -1,0 +1,607 @@
+//! Keep one open thing through the trip with F8. The frame remembers the original
+//! caret and view; the agent area remembers the answers still being written.
+
+mod follow;
+mod lines;
+mod question;
+mod sample;
+mod start;
+mod together;
+
+use std::collections::{HashMap, HashSet};
+
+use akash_proto::{
+    Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunCursor,
+    RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunUpdates,
+};
+use akash_space::Size;
+use leptos::prelude::*;
+use wasm_bindgen_futures::spawn_local;
+
+use super::{
+    areas::{self, Pressed, Words},
+    focus,
+    state::{Key, New, Place, Thing, World},
+    stream::{StreamEvent, StreamRequest},
+};
+use crate::{canvas::cards::format::Clock, live};
+use follow::Following;
+use question::{Draft, Question};
+use together::Group;
+
+const ATTENTION: &str = "agents/question";
+
+/// The first id survives a second look. Only the current id can be sent.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Asked {
+    run: RunId,
+    first: QuestionId,
+}
+
+impl Asked {
+    fn of(run: &Run) -> Option<Self> {
+        Some(Self {
+            run: run.run_id.clone(),
+            first: run.question.as_ref()?.first.clone(),
+        })
+    }
+
+    fn find<'a>(&self, runs: &'a [Run]) -> Option<&'a RunQuestion> {
+        runs.iter()
+            .find(|run| run.run_id == self.run)?
+            .question
+            .as_ref()
+            .filter(|q| q.first == self.first)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Crew {
+    world: World,
+    sample: Option<sample::Sample>,
+    cursor: StoredValue<u64>,
+    runs: RwSignal<Vec<Run>>,
+    pending: RwSignal<HashSet<RunId>>,
+    current: RwSignal<Option<Group>>,
+    drafts: StoredValue<HashMap<Asked, (QuestionId, Draft)>>,
+}
+
+impl Crew {
+    fn of(world: World) -> Self {
+        world.lasting(|| {
+            if let Some(crew) = use_context::<Self>() {
+                return crew;
+            }
+            let crew = Self {
+                world,
+                sample: sample::Sample::of(world),
+                cursor: StoredValue::new(0),
+                runs: RwSignal::new(Vec::new()),
+                pending: RwSignal::new(HashSet::new()),
+                current: RwSignal::new(None),
+                drafts: StoredValue::new(HashMap::new()),
+            };
+            provide_context(crew);
+            crew
+        })
+    }
+
+    fn clock(self) -> Clock {
+        if self.sample.is_some() {
+            return sample::CLOCK;
+        }
+        Clock {
+            now_ms: self.world.shell.now_ms.get_untracked(),
+            offset_min: self.world.shell.offset_min,
+        }
+    }
+
+    fn name(self, run: &Run) -> String {
+        if self.sample.is_some() {
+            return sample::name(run).into();
+        }
+        match &run.by {
+            RunAgent::Practice => "Practice agent".into(),
+            RunAgent::Model { model, .. } => model.clone(),
+        }
+    }
+
+    fn label(self, run: &Run) -> String {
+        let name = self.name(run);
+        if self.sample.is_some() && name == "Practice agent" {
+            format!("{name} · Sample data")
+        } else if self.sample.is_some() {
+            format!("{name} · Practice · Sample data")
+        } else {
+            name
+        }
+    }
+
+    fn in_place(self, run: &Run, place: Place) -> bool {
+        if self.world.sample {
+            run.project == place.name.get_untracked()
+        } else {
+            run.project_id.is_some() && run.project_id == place.project.get_untracked()
+        }
+    }
+
+    fn find(self, id: &RunId) -> Option<Run> {
+        self.runs
+            .with_untracked(|runs| runs.iter().find(|r| r.run_id == *id).cloned())
+    }
+
+    fn follow(self, id: &RunId) {
+        if let Some(run) = self.find(id) {
+            let new = follow::card(self, &run);
+            let place = self
+                .world
+                .places
+                .with_untracked(|all| all.iter().find(|p| self.in_place(&run, **p)).copied());
+            if let Some(place) = place {
+                self.world.draw_place(place);
+                let existing = place.things.with_untracked(|things| {
+                    things
+                        .iter()
+                        .find(|t| t.id.with_value(|own| *own == new.id))
+                        .copied()
+                });
+                if let Some(thing) = existing {
+                    self.world
+                        .trail
+                        .interrupt(self.world, focus::Why::Opened(thing.key));
+                    self.world.approach(thing);
+                    return;
+                }
+            }
+            self.world.open(new, None);
+        } else {
+            self.world.trouble("That agent isn’t here any more.");
+        }
+    }
+
+    fn show(self, asked: Asked) {
+        let group = self
+            .runs
+            .with_untracked(|runs| Group::for_question(runs, asked));
+        let Some(run) = self.find(&group.lead.run) else {
+            self.world.trouble("That agent isn’t here any more.");
+            return;
+        };
+        let changed = self.current.with_untracked(|q| q.as_ref() != Some(&group));
+        let name = if group.count() == 1 {
+            self.label(&run)
+        } else {
+            let practice = if group.members().all(|member| {
+                self.find(&member.run)
+                    .is_some_and(|r| r.by == RunAgent::Practice)
+            }) {
+                " practice"
+            } else {
+                ""
+            };
+            let sample = if self.sample.is_some() {
+                " · Sample data"
+            } else {
+                ""
+            };
+            format!("{}{practice} agents{sample}", group.count())
+        };
+        self.current.set(Some(group));
+        let new = New {
+            id: ATTENTION.into(),
+            title: name.clone(),
+            line: run.project.clone(),
+            body: areas::Body::Agents(Body::Question),
+        };
+        let thing = self.world.open(new, None);
+        if changed {
+            thing.title.set(name);
+            thing.line.set(run.project.clone());
+            thing.last.set_value(None);
+            self.refocus(thing);
+        }
+        if let Some(sample) = self.sample {
+            sample.opened(self, &run);
+        }
+    }
+
+    fn refocus(self, thing: Thing) {
+        leptos::task::spawn_local(async move {
+            leptos::task::tick().await;
+            if self.world.at.get_untracked().thing == Some(thing.key)
+                && !self.world.asking.is_open()
+            {
+                thing.last.set_value(None);
+                focus::into(self.world, thing);
+            }
+        });
+    }
+
+    fn answer(self, answer: RunAnswer) {
+        let valid = self.runs.with_untracked(|runs| {
+            runs.iter()
+                .find(|r| r.run_id == answer.run_id && r.state == RunState::NeedsYou)
+                .and_then(|r| r.question.as_ref())
+                .is_some_and(|q| question::valid(q, &answer))
+        });
+        if !valid {
+            self.world
+                .trouble("That answer no longer fits the question.");
+        } else if let Some(sample) = self.sample {
+            sample.answer(self, answer);
+        } else {
+            self.request(answer.run_id.clone(), async move {
+                live::post("/api/run/answer", &answer, None).await
+            });
+        }
+    }
+
+    fn stop(self, id: RunId) {
+        if let Some(sample) = self.sample {
+            sample.stop(self, &id);
+        } else {
+            self.request(id.clone(), async move {
+                live::post("/api/run/stop", &RunRef { run_id: id }, None).await
+            });
+        }
+    }
+
+    fn toggle(self, id: RunId) -> bool {
+        match self.find(&id).map(|run| run.state) {
+            Some(RunState::Working | RunState::NeedsYou) => {
+                self.world.run(Deed::StopRun { run: id })
+            }
+            Some(RunState::Stopped | RunState::Failed) => self.resume(id, None),
+            _ => return false,
+        }
+        true
+    }
+
+    fn toggle_question(self) {
+        let Some(group) = self.current.get_untracked() else {
+            return;
+        };
+        let Some(lead) = self.find(&group.lead.run) else {
+            return;
+        };
+        for member in group.members() {
+            if let Some(run) = self.find(&member.run)
+                && Asked::of(&run).as_ref() == Some(member)
+                && run.state == lead.state
+            {
+                self.toggle(member.run.clone());
+            }
+        }
+    }
+
+    fn resume(self, id: RunId, words: Option<String>) {
+        if let Some(sample) = self.sample {
+            sample.resume(self, &id);
+        } else {
+            self.request(id.clone(), async move {
+                live::post("/api/run/resume", &RunResume { run_id: id, words }, None).await
+            });
+        }
+    }
+
+    fn request(self, id: RunId, send: impl Future<Output = Result<Run, live::Refused>> + 'static) {
+        if self.pending.with_untracked(|busy| busy.contains(&id)) {
+            self.world.say("Still waiting for the agent.", None);
+            return;
+        }
+        self.pending.update(|busy| {
+            busy.insert(id.clone());
+        });
+        spawn_local(async move {
+            match send.await {
+                Ok(run) if run.run_id == id => self.runs.update(|runs| {
+                    // The shared stream may already have brought the next step.
+                    if let Some(old) = runs.iter_mut().find(|old| old.run_id == id)
+                        && old.steps < run.steps
+                    {
+                        *old = run;
+                    }
+                }),
+                Ok(_) => self.world.trouble("That reply was for a different agent."),
+                Err(error) => self.world.trouble(error.message),
+            }
+            self.pending.update(|busy| {
+                busy.remove(&id);
+            });
+        });
+    }
+}
+
+#[derive(Clone)]
+pub enum Body {
+    Question,
+    All,
+    Following(RunId),
+    Prepare { project: Option<Key>, task: String },
+}
+
+impl Body {
+    pub fn size(&self) -> Size {
+        match *self {
+            Self::Question => Size { w: 906.0, h: 590.0 },
+            Self::All => Size { w: 966.0, h: 622.0 },
+            Self::Following(_) => Size { w: 516.0, h: 394.0 },
+            Self::Prepare { .. } => Size { w: 534.0, h: 438.0 },
+        }
+    }
+
+    pub fn draw(self, world: World, thing: Thing) -> AnyView {
+        let crew = Crew::of(world);
+        match self {
+            Self::Question => view! { <Question crew thing /> }.into_any(),
+            Self::All => view! { <follow::All crew thing /> }.into_any(),
+            Self::Following(id) => view! { <Following crew thing id /> }.into_any(),
+            Self::Prepare { project, task } => {
+                view! { <start::Prepare crew thing project task /> }.into_any()
+            }
+        }
+    }
+}
+
+pub fn things_in(world: World, place: Place) -> Vec<New> {
+    let crew = Crew::of(world);
+    crew.runs.with_untracked(|runs| {
+        runs.iter()
+            .filter(|run| crew.in_place(run, place))
+            .map(|run| follow::card(crew, run))
+            .collect()
+    })
+}
+
+/// Carries out what belongs here, and gives back what doesn't.
+pub fn run(world: World, deed: Deed) -> Option<Deed> {
+    let crew = Crew::of(world);
+    match deed {
+        Deed::PrepareRun { project, task } => start::prepare(crew, project, task),
+        Deed::AnswerRun {
+            run,
+            question,
+            choice,
+        } => crew.answer(RunAnswer {
+            run_id: run,
+            question_id: question,
+            answer: RunReply::Choice { choice },
+        }),
+        Deed::ReviewRun { run } => crew.follow(&run),
+        Deed::StopRun { run } => crew.stop(run),
+        other => return Some(other),
+    }
+    None
+}
+
+pub fn wants(world: World, request: &mut StreamRequest) {
+    if !world.sample {
+        request.runs = Some(RunCursor {
+            after: Crew::of(world).cursor.get_value(),
+        });
+    }
+}
+
+pub fn hears(world: World, event: &StreamEvent) {
+    if !world.sample
+        && let StreamEvent::Runs(updates) = event
+    {
+        let crew = Crew::of(world);
+        let after = crew.cursor.get_value();
+        crew.cursor.set_value(updates.cursor);
+        if updates.cursor < after || updates.present.is_some() || !updates.runs.is_empty() {
+            crew.runs.update(|runs| receive(runs, after, updates));
+        }
+    }
+}
+
+fn receive(runs: &mut Vec<Run>, after: u64, updates: &RunUpdates) {
+    if updates.cursor < after {
+        // The service has a different store. It answered as if we asked from zero.
+        runs.clear();
+    }
+    for run in &updates.runs {
+        match runs.iter_mut().find(|r| r.run_id == run.run_id) {
+            None => runs.push(run.clone()),
+            // A posted answer can arrive ahead of a step already on the stream.
+            // Words in progress and read receipts can change within one step.
+            Some(old) if old.steps <= run.steps => old.clone_from(run),
+            Some(_) => {}
+        }
+    }
+    if let Some(present) = &updates.present {
+        runs.retain(|r| present.contains(&r.run_id));
+    }
+    runs.sort_by(|a, b| (b.started_ms, &b.run_id.0).cmp(&(a.started_ms, &a.run_id.0)));
+}
+
+fn question_id(run: &RunId, q: &RunQuestion) -> String {
+    format!("run:{}:{}", run.0, q.first.0)
+}
+
+/// The project standing has one need per run. The stream also has the checked
+/// places and choices, so it can replace those needs with one per decision.
+pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
+    let crew = Crew::of(world);
+    let places = world.places.get();
+    crew.runs.with(|runs| {
+        all.retain(|(need, _)| {
+            !matches!(&need.from, NeedFrom::Run { run } if
+                runs.iter().any(|r| r.run_id == *run && r.question.is_some())
+                && need.offers.iter().all(|offer| matches!(offer.deed, Deed::AnswerRun { .. })))
+        });
+        let mut groups = together::waiting(runs);
+        if history {
+            groups.extend(
+                runs.iter()
+                    .filter(|r| {
+                        r.question
+                            .as_ref()
+                            .is_some_and(|q| q.state != QuestionState::Open)
+                    })
+                    .map(|run| vec![run]),
+            );
+        }
+        all.extend(groups.into_iter().filter_map(|group| {
+            let run = group[0];
+            let q = run.question.as_ref()?;
+            let place = places
+                .iter()
+                .find(|p| crew.in_place(run, **p))
+                .or_else(|| places.iter().find(|p| p.desk))?;
+            let need = Need {
+                id: question_id(&run.run_id, q),
+                asks: format!("{} asks: “{}…{}”", crew.label(run), q.before.0, q.after.0),
+                since_ms: q.asked_ms,
+                by_ms: None,
+                holds_up: group.iter().map(|r| crew.label(r)).collect(),
+                from: NeedFrom::Run {
+                    run: run.run_id.clone(),
+                },
+                offers: Vec::new(),
+            };
+            Some((need, place.key))
+        }));
+    });
+}
+
+pub fn open_need(world: World, need: &Need) -> Option<Key> {
+    let NeedFrom::Run { run } = &need.from else {
+        return None;
+    };
+    let crew = Crew::of(world);
+    let run = crew.find(run)?;
+    let review = need
+        .offers
+        .iter()
+        .any(|offer| matches!(&offer.deed, Deed::ReviewRun { run: id } if *id == run.run_id));
+    if world.trail.is(focus::Why::Needs) {
+        world.trail.back_to(world, focus::Why::Needs);
+    }
+    if review {
+        crew.follow(&run.run_id);
+    } else if need.id == question_id(&run.run_id, run.question.as_ref()?) {
+        crew.show(Asked::of(&run)?);
+    } else {
+        return None;
+    }
+    world.at.get_untracked().thing
+}
+
+pub const KEYS: &[(&str, &str)] = &[("F9", "Stop an agent or let it go on")];
+
+pub fn press(world: World, key: &Pressed) -> bool {
+    let event = key.event;
+    if event.key() != "F9" || event.shift_key() || !question::plain(event) {
+        return false;
+    }
+    let crew = Crew::of(world);
+    let Some(thing) = key.thing else {
+        return false;
+    };
+    match thing.body.get_value() {
+        areas::Body::Agents(Body::Following(id)) => event.repeat() || crew.toggle(id),
+        areas::Body::Agents(Body::Question) => {
+            if !event.repeat() {
+                crew.toggle_question();
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// What can be done here and fits the words, for the asking field.
+pub fn offers(world: World, words: &Words) -> Vec<Offer> {
+    start::offer(Crew::of(world), words).into_iter().collect()
+}
+
+#[component]
+pub fn Rail() -> impl IntoView {
+    let world = World::expect();
+    let crew = Crew::of(world);
+    if let Some(sample) = crew.sample {
+        Effect::new(move |_| {
+            if world.ready.get() {
+                sample.begin(crew);
+            }
+        });
+    }
+    follow::furnish(crew);
+    let label = Memo::new(move |_| {
+        crew.runs.with(|runs| match runs.as_slice() {
+            [] => String::new(),
+            [run] if run.by == RunAgent::Practice => "Practice agent".into(),
+            [run] => crew.label(run),
+            all if all.iter().all(|r| r.by == RunAgent::Practice) => {
+                format!("{} practice agents", all.len())
+            }
+            all => format!("{} agents", all.len()),
+        })
+    });
+    let show = move |_| {
+        let only = crew.runs.with_untracked(|runs| match runs.as_slice() {
+            [run] => Some(run.run_id.clone()),
+            _ => None,
+        });
+        if let Some(id) = only {
+            crew.follow(&id);
+        } else {
+            world.open(
+                New {
+                    id: "agents/all".into(),
+                    title: if world.sample {
+                        "Agents · Sample data"
+                    } else {
+                        "Agents"
+                    }
+                    .into(),
+                    line: String::new(),
+                    body: areas::Body::Agents(Body::All),
+                },
+                None,
+            );
+        }
+    };
+    view! {
+        <Show when=move || !crew.runs.with(Vec::is_empty)>
+            <button class="link" on:mousedown=|event| event.prevent_default() on:click=show>{label}</button>
+        </Show>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_changes_one_agent_in_place_and_drops_only_removed_runs() {
+        let mut runs = sample::twelve();
+        let mut one = runs[0].clone();
+        one.steps += 1;
+        let mut update = RunUpdates {
+            cursor: 7,
+            runs: vec![one.clone()],
+            present: None,
+        };
+        receive(&mut runs, 6, &update);
+        assert_eq!(runs.len(), 12);
+        update.runs[0].saying = Some(akash_proto::Said("Still writing".into()));
+        update.present = Some(vec![one.run_id.clone()]);
+        receive(&mut runs, 7, &update);
+        assert_eq!(runs, update.runs);
+        update.runs[0].steps -= 1;
+        receive(&mut runs, 7, &update);
+        assert_eq!(runs[0].steps, one.steps);
+        receive(
+            &mut runs,
+            7,
+            &RunUpdates {
+                cursor: 0,
+                runs: vec![],
+                present: None,
+            },
+        );
+        assert!(runs.is_empty());
+    }
+}

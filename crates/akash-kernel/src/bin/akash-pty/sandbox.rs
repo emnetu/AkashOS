@@ -5,13 +5,13 @@ pub const HOME: &str = "/home/workspace";
 pub const PROJECT: &str = "/work";
 
 #[cfg(target_os = "linux")]
-pub fn check(session: bool) -> std::io::Result<()> {
-    use std::{fs, io, os::unix::fs::MetadataExt};
+pub fn check(session: bool) -> std::io::Result<akash_kernel::WorkspaceIds> {
+    use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
 
-    use akash_kernel::{SERVICE_UID, WORKER_UID};
+    use akash_kernel::WorkspaceIds;
     use nix::{
         sys::prctl,
-        unistd::{AccessFlags, Gid, Uid, access, getgroups, getppid},
+        unistd::{AccessFlags, Uid, User, access, getppid},
     };
 
     let isolated = if session {
@@ -20,14 +20,20 @@ pub fn check(session: bool) -> std::io::Result<()> {
         std::process::id() == 1
     };
     if !isolated
-        || Uid::effective().as_raw() != WORKER_UID
-        || Gid::effective().as_raw() != SERVICE_UID
-        || getgroups()?.iter().any(|g| g.as_raw() != SERVICE_UID)
         || !prctl::get_no_new_privs()?
         || !unprivileged(&fs::read_to_string("/proc/self/status")?)
     {
         return Err(io::Error::other(
             "The workspace needs its own unprivileged container.",
+        ));
+    }
+    let ids = WorkspaceIds::from_env()?;
+    ids.check(ids.worker, Path::new(PROJECT))?;
+    if !User::from_uid(Uid::effective())?.is_some_and(|user| {
+        user.name == "workspace" && user.gid.as_raw() == ids.group && user.dir == Path::new(HOME)
+    }) {
+        return Err(io::Error::other(
+            "Build the workspace image with the configured user and group.",
         ));
     }
     prctl::set_dumpable(false)?;
@@ -70,12 +76,12 @@ pub fn check(session: bool) -> std::io::Result<()> {
     let bridge = fs::symlink_metadata("/bridge")?;
     if !project.is_dir()
         || !home.is_dir()
-        || home.uid() != WORKER_UID
-        || home.gid() != SERVICE_UID
+        || home.uid() != ids.worker
+        || home.gid() != ids.group
         || home.mode() & 0o777 != 0o700
         || !bridge.is_dir()
-        || bridge.uid() != WORKER_UID
-        || bridge.gid() != SERVICE_UID
+        || bridge.uid() != ids.worker
+        || bridge.gid() != ids.group
         || bridge.mode() & 0o777 != 0o750
         || [home, bridge]
             .iter()
@@ -91,7 +97,7 @@ pub fn check(session: bool) -> std::io::Result<()> {
             AccessFlags::R_OK | AccessFlags::W_OK | AccessFlags::X_OK,
         )?;
     }
-    Ok(())
+    Ok(ids)
 }
 
 #[cfg(target_os = "linux")]

@@ -3,15 +3,13 @@ use std::{
     io::ErrorKind,
 };
 
-use akash_kernel::{Project, ProjectReader, check_project_path, private_project_path};
+use akash_kernel::{Project, ProjectReader, private_project_path};
 use akash_proto::{Comparison, DiffIssue, DiffKind, FileDiff, ProjectDiff};
 use gix_hash::{Kind::Sha1, ObjectId};
 use gix_object::{
     CommitRef, Kind,
     tree::{EntryKind, EntryMode},
 };
-use imara_diff::{Algorithm, Diff, InternedInput};
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::{FILES, INDEX, Objects, Tree, WORKTREE, head, index, oid, optional, read_tree};
 use crate::{
@@ -50,10 +48,7 @@ pub(super) fn compare(
     allow_private: bool,
 ) -> Result<ProjectDiff> {
     if let Some(path) = path {
-        check_project_path(path)?;
-        if private_project_path(path) && !allow_private {
-            return Err(Error::Private);
-        }
+        crate::files::require_consent(path, allow_private)?;
     } else if allow_private {
         return Err(Error::Private);
     }
@@ -342,6 +337,20 @@ pub(super) fn text(bytes: &[u8]) -> Result<&str> {
     std::str::from_utf8(bytes).map_err(|_| Error::Encoding)
 }
 
+pub(super) fn previous_name(
+    objects: &mut Objects<'_>,
+    old: ObjectId,
+    new: ObjectId,
+    path: &str,
+) -> Result<Option<String>> {
+    let before = read_tree(objects, Some(old))?;
+    let after = Snapshot {
+        files: read_tree(objects, Some(new))?,
+        ..Snapshot::default()
+    };
+    Ok(renames(objects, &before, &after)?.remove(path))
+}
+
 // Exact object identity is cheap even for thousands of moves. Bound the
 // second pass for renames edited at the same time; never try every pair.
 fn renames(
@@ -397,7 +406,7 @@ fn renames(
         let best = originals
             .iter()
             .enumerate()
-            .map(|(i, (_, old))| Ok((i, similarity(text(old)?, new))))
+            .map(|(i, (_, old))| Ok((i, akash_diff::word_similarity(text(old)?, new))))
             .collect::<Result<Vec<_>>>()?
             .into_iter()
             .max_by_key(|(_, score)| *score);
@@ -408,19 +417,4 @@ fn renames(
         }
     }
     Ok(pairs)
-}
-
-pub(super) fn similarity(old: &str, new: &str) -> u32 {
-    let mut input = InternedInput::default();
-    input.update_before(old.unicode_words().take(8193));
-    input.update_after(new.unicode_words().take(8193));
-    if input.before.len().max(input.after.len()) > 8192 || input.before.is_empty() {
-        return 0;
-    }
-    let diff = Diff::compute(Algorithm::Histogram, &input);
-    let shared = input.before.len() as u32 - diff.count_removals();
-    if shared < 2 {
-        return 0;
-    }
-    200 * shared / (input.before.len() + input.after.len()) as u32
 }

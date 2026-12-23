@@ -20,7 +20,7 @@ Grant a dedicated local checkout, not a home directory or a parent of other
 projects. A terminal can read and change **everything in its grant**, including
 `.git`, hidden files and any sign-ins you placed there. The editor's file
 filters do not apply to commands. Keep credentials, private state, runtime
-sockets, hard links to outside files and nested mounts out of that folder.
+sockets, hard links to ordinary outside files and nested mounts out of that folder.
 
 Use the same launcher and ticket exchange as the rest of AkashOS. Every live
 request needs the `X-Akash-Window` proof and a matching `Origin`, including
@@ -48,19 +48,28 @@ back into this interface automatically.
 | `close` | `session_id` | 204 |
 
 Unknown or expired ID: 410. No worker: 503, **never** a host shell.
-Serialize input requests; do not retry ambiguous writes. If a paste stalls
-for three seconds, HTTP 408 reports `written`, `total` (UTF-8 bytes) and a
-message. Discard queued input, not the shell. `open` takes no initial
-command. The service drains each PTY even with no listeners.
+Serialize input requests; do not retry ambiguous writes. The worker stops
+a stalled paste after three seconds. HTTP 408 reports `written`, `total`
+(UTF-8 bytes) and a message. If the worker's reply is lost, HTTP 503 means
+the count is **unknown**, not zero. Discard queued input, not the shell.
+`open` takes no initial command. The service drains each PTY even with no
+listeners.
 
 Use **one `POST /api/stream` per window**, with
 `{"terminals":[{"session_id":"...","after":0},...]}`. The response is
-`application/x-ndjson`. Each line has `source:"terminal"`, `session_id`,
+`application/x-ndjson`. Each terminal line has `source:"terminal"`, `session_id`,
 `seq` and `type`. A stale ID gets `ended` (seq 0) without affecting its
 neighbors. Cancel and replace the request when the visible set changes.
 Pass each terminal's last processed `seq` as `after` independently. Other
 sources add a field to `StreamRequest`, a variant to `StreamEvent` and a
 boxed reader to `Sources` in `akashd`'s `api/subscribe.rs`.
+
+Set `"machine": true` on that same request for `source:"machine"` lines.
+Each has `current`, `workloads` and `why_slow`. Only the first can include
+`history` (up to one hour of machine totals). Missing numbers are unknown,
+not zero. An unsupported system sends `scope:"unavailable"` once and ends
+only this source. Terminal readings cover the workspace container's session,
+not the service container.
 
 `type:"screen"` is a grid, **not terminal bytes**. `after:0` requests the
 whole current screen. A lost cursor, a resize or switching to or from the
@@ -100,14 +109,45 @@ and local repository all use the same files. There is no export or copy step.
 | `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked, link, reason, size, changed}` |
 | `read` | `allow_private` (default false) | `{text, revision}` |
 | `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
-| `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
+| `undo` | Current `revision` | Restored `{text, revision}` |
+| `create` | Optional `text` or `directory: true` | New file, or 204 for a folder |
+| `rename` | `to`, plus `revision` or `directory: true` | File with a new revision, or 204 |
+| `delete` | `revision` or `directory: true`, optional `recursive: true` for folders | 204 |
 
-Long-poll while a file is open. Polling reads at one-second intervals; a
-change to the bytes counts even if the timestamp and size stay the same.
-A deleted file returns 404. A stale save returns 409: do not overwrite the
-editor buffer on conflicts. Saves recheck the current bytes after flushing
+Revisions are bound to the grant, path and bytes. No create or rename
+replaces an existing entry. File mutations require editable text and its
+current revision. All edits to private names require the same explicit
+`allow_private: true` as `read`.
+
+Deleting a file keeps its previous bytes. A folder must be empty unless the
+person explicitly confirms deleting its contents (`recursive: true`).
+That choice first keeps a sealed whole-project checkpoint. Links, blocked
+names, private entries without consent, unverified or skipped contents,
+more than 1,024 descendants or more than 16 MiB stop the operation. The
+editor rechecks the tree after the checkpoint and removes only matching
+files and empty folders. An outside writer can still interrupt deletion
+partway through; inspect what remains before retrying. The checkpoint
+stays available for project recovery. `undo` below is for saves.
+
+Saves preserve LF/CRLF, the final-newline convention and execute bits.
+On 409 `{message, current: {text, revision}, proposed}` keep the editor
+buffer and compare it to `current`; never retry automatically. Undo also
+checks the current revision. Before a save or undo the previous bytes are
+kept in a sealed project checkpoint. A failed checkpoint blocks the save.
+Undo survives a restart: read again for the new grant's revision. Use
+`Workspace::checkpoints()` to share the same store with other operations.
+
+Saves recheck the current bytes and permissions after flushing
 the draft, then atomically replace the original. An external editor is not
 locked out between the final check and the rename.
+
+Add `files: [{project_id, path, revision, allow_private?}]` to the **same**
+`POST /api/stream` as terminals. One reader handles up to 32 open files per
+window (eight windows). It compares bytes immediately and every half second,
+deferring if all file workers are busy. Each `source: "file"` event has
+`project_id`, `path` and `kind`: `changed` with a new `revision`, `missing`,
+`unavailable` or `ended`. No text. Read on demand, never replace unsaved
+edits automatically. Recreating a missing file also emits `changed`.
 
 `size` counts bytes. `changed` includes staged, unstaged and untracked changes,
 also below a folder; null means unknown, **not** clean. Decorations yield to
@@ -148,7 +188,9 @@ complete search, not that another page is available.
 ## Local repository
 
 For two texts outside a repository, use
-`akash_live::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash_diff::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash-diff` builds for WebAssembly without the service or kernel.
+`akash_live::diff_text` keeps the same result with the workspace error type.
 Each hunk has three lines of context per side. `old_line` and `new_line`
 are one-based; `changed` marks half-open Unicode scalar ranges within a
 line's `text`. `ending` records `lf`, `cr_lf` or `none` separately. Limits:
@@ -175,15 +217,46 @@ to ten first-parent IDs and subjects, newest first) and `partial`. Display
 everything as text. If `partial` is true, some tracked files could not be
 compared; do not label the checkout clean. No repository returns 404.
 
-Only a local `.git` directory in the grant is used. Rust reads Git data via
-the kernel, never runs Git, never discovers parents or follows a gitdir
-pointer, and does not load config, hooks, alternates, remotes or accounts.
+`POST /api/live/branches {project_id}` lists up to 4,096 local `branches`
+as `{name, id}`, plus `current` (null if detached). A new, unborn branch
+has a name but not yet a commit. Loose heads take priority over packed refs.
+
+`POST /api/live/history {project_id, start?, path?, line?, allow_private?}`
+walks first parents, newest first. `start` is an inclusive full commit ID,
+default HEAD. Add a path for file history, and a one-based line for just
+the edits to that line. Private paths require the same consent as `read`.
+Without `start`, a line number refers to the working file; `uncommitted`
+flags a local edit. With `start`, it refers to that commit. History follows
+renames as in `diff`, maps unchanged lines across insertions and pairs
+replacements by position. It stops at an addition without an earlier line.
+
+`commits` contain `id`, first `parent`, `author` (name only, up to 256
+characters), `authored_ms` (Unix time), `message` (up to 1,024 characters)
+and the historical `path` and `line` when requested. Each page scans at most
+128 commits and returns up to 32. Pass the `start`, `path` and `line` from
+`next` to continue, even after an empty page. `shallow` means earlier
+history is missing locally, not that the boundary author wrote every line.
+
+Rust reads Git data via the kernel, never runs Git, never discovers parents
+or follows a host path in a gitdir pointer, and does not load config, hooks,
+alternates, remotes or accounts. A local `.git` directory needs no setup.
+For a linked worktree or separately granted submodule the launcher can add
+`"git_dir":"/git"` to its `AKASH_PROJECTS` entry. This is a separate,
+read-only grant of the common Git directory, never an editor or worker
+mount. The launcher must verify the checkout, get consent and mount that
+folder read-only. Only `worktrees/<name>` from the end of a `.git` file can
+select the linked HEAD and index inside the grant. Without it repository
+calls explain the missing grant (422); ordinary editing and search still work.
+
 This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
-local ignore files. Working bytes are compared literally: no filters or
+local ignore files. For `git clone --local` the kernel permits shared
+object files only after verifying the loose object ID or the pack and
+v2 pack-index checksums against their names. Hard-linked working files,
+refs and Git indexes are still refused. Working bytes are compared literally: no filters or
 line-ending conversion. The compact status reports both paths of a rename
 as delete/add; `diff` pairs them. Only editor-visible
-untracked files are listed. No linked worktrees, split or sparse indexes,
-submodule inspection, network requests, issues or pull requests.
+untracked files are listed. No split or sparse indexes, recursive submodule
+inspection, network requests, issues or pull requests.
 
 One scan at a time. Limits: 16,384 entries each for the tree, index and
 worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
@@ -191,14 +264,39 @@ worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
 Over-limit metadata returns 413, malformed or unsupported data 422. Only
 the test fixtures and commands explicitly run in the terminal use Git itself.
 
+### Developer round
+
+Build `akashd` with an embedded surface. The ignored loopback test uses
+`AKASHD_EXE`, port 17812 (`AKASH_ROUND_PORT` overrides it) and a new data
+and keys folder under the Cargo target. Git only prepares an independent
+copy. No actual checkout is granted or modified.
+
+```powershell
+$env:AKASH_EMBED_SURFACE = (Resolve-Path 'crates\akashd\lab\live').Path
+cargo build --release -p akashd
+$env:AKASHD_EXE = Join-Path $env:CARGO_TARGET_DIR 'release\akashd.exe'
+cargo test -p akash-live --test round -- --ignored --nocapture
+```
+
+It times the first matching name and word in the copy and a 20,000-file
+fixture, edits a source file, checks both versions of a stale save and the
+exact words in the Git diff, undoes the save, and observes six external
+changes on a single stream. It also checks a linked worktree, a separately
+granted submodule, and a folder with hostile names, links, oversized and
+non-text files.
+
 ## Linux worker
 
 Build the optional Debian image only when a person enables a workspace.
 The normal scratch image still has no shell, Docker access or worker binary.
 Each terminal-enabled project gets **its own worker, network, home and socket volume**.
 Up to 16 terminals in one project share its files, processes and home.
-Bash starts in `/work` without inherited environment, startup scripts or
-saved history. Git trusts `/work` in this image only. Git, curl, Vim, less,
+Bash starts in `/work` with a clean environment. Its `~/.bashrc` and
+`~/.bash_history` live in `/home/workspace`, not the checkout or the
+person's home. By default Bash appends history at each prompt so concurrent
+shells keep their commands even after **End session**. A leading space
+keeps a command out of history. The project's `.bashrc` can change these
+defaults. Git trusts `/work` in this image only. Git, curl, Vim, less,
 htop, Python 3 and the SSH client are installed. Put additional tools in
 `~/.local/bin` or `~/.cargo/bin`. Keep the home private to this project:
 tools and their own sign-ins survive container replacement. Never copy in
@@ -214,8 +312,14 @@ The window proof, not network isolation, protects the data APIs.
 The service connects to `pty.sock` on its **read-only** bridge mount. The
 peers check Linux credentials and require separate PID namespaces. The
 worker matches the project device and inode before starting Bash on a
-controlling PTY. Only the master crosses the socket (`SCM_RIGHTS`); the
-connection then serves as a lease. Resize uses `TIOCSWINSZ`.
+controlling PTY. The worker keeps the master. The service passes **only
+the write ends** of two new pipes to the worker (`SCM_RIGHTS`): terminal
+output and fixed-size usage reports. The service assigns the session ID.
+It never receives a file descriptor or shares its own read flags. The socket
+serves as a lease, carrying input and resize requests and their replies.
+The worker acknowledges only bytes the PTY accepted, not bytes buffered
+by the socket. Resize uses `TIOCSWINSZ`. Rebuild both images together:
+protocol v3 does not accept earlier handoffs.
 
 Use Linux with cgroup v2, devpts, `openat2` and `/proc/thread-self/children`.
 The worker must be PID 1, with a read-only root, one virtual network link,
@@ -228,7 +332,11 @@ volume goes to the worker. Where these protections aren't available, omit
 
 ### Docker check
 
-From the repository root, use **fresh, disposable** names for this network
+Build with Docker BuildKit from the repository root. The worker reuses
+its release build when only other crates' source changes. The smoke and
+lab images share a separate debug cache and don't build the release worker.
+
+Use **fresh, disposable** names for this network
 and these volumes. Never use a person's project or home for the test.
 Start the worker first: Docker initializes the volumes from the image with
 the required ownership. The smoke image contains tests, not the product.
@@ -264,7 +372,9 @@ docker run --rm --read-only --cap-drop ALL \
 
 Require **one passed test**, not just exit code zero. It exchanges a ticket,
 starts Bash through the real router, checks isolation, `git status`, editor
-filters, bidirectional edits and styled terminal output. It opens 12 shells
+filters, bidirectional edits and styled terminal output. It checks that a
+new shell reads the project's `.bashrc` and the preceding shell's commands
+even after closing its lease instead of typing `exit`. It opens 12 shells
 on one window stream and requires a launcher answer in under 100 ms. It leaves Vim
 with an unsaved edit, htop and `python3 -m http.server` running, disconnects
 every reader, resizes, boots again and reattaches. It then saves from Vim,
@@ -286,15 +396,48 @@ unrelated empty mount at `/keys`. The worker must exit before accepting a
 lease. A writable bridge in the service must fail startup. Wiring a different
 project to the same bridge must fail `open`, never open the wrong project.
 
-For a real grant, replace **both** test project mounts with
-`--mount "type=bind,src=$PROJECT,dst=...,bind-recursive=disabled"` using
-the same absolute host path, at `/work` in the worker and the grant path
-in `akashd`. Both UIDs (65531 worker, 65532 service, shared group 65532)
-need access to read and write there. Check access before starting; never
-silently change ownership or permissions on a person's files. Use a new
-bridge (65531:65532, 0750) for each pair and retain only that project's
-home (65531:65532, 0700) across runs. Only `akashd` has its usual private
-volumes, separate network and loopback-published browser port.
+### A folder on Linux
+
+Use the owner's numbers, not broader permissions. Root-owned folders,
+group 0, rootless Docker and Docker user remapping are not supported yet.
+The launcher checks this **before** starting either container. It assigns
+only AkashOS's private data and key volumes to the owner and mounts its
+private scratch directory with the same numbers. Never `chown` or `chmod`
+the grant. Each project has a private home (0700) and a fresh bridge
+(0750), owned by the worker and its group. Do not share a PID namespace.
+
+Repeat the Docker check with a fresh, empty 0755 folder belonging to a
+regular user. Use fresh volumes and a separate network as above. Build
+the worker with the folder's owner and group; the image gives that user
+a `workspace` passwd entry for Bash, Git and SSH.
+
+```sh
+uid=$(stat -c %u "$PROJECT")
+gid=$(stat -c %g "$PROJECT")
+docker build -f crates/akash-live/Dockerfile --target worker \
+  --build-arg WORKSPACE_UID="$uid" --build-arg WORKSPACE_GID="$gid" -t akash-pty .
+```
+
+Add these arguments to **both** `docker run` commands:
+
+```sh
+--user "$uid:$gid" --env "AKASH_SERVICE_UID=$uid" --env "AKASH_WORKER_UID=$uid" \
+  --env "AKASH_WORKSPACE_GID=$gid"
+```
+
+Replace the project volume in both commands with
+`--mount "type=bind,src=$PROJECT,dst=...,bind-recursive=disabled"` using the
+same absolute host path, at `/work` in the worker and `/project` in the
+test service. Use `uid=$uid,gid=$gid` for `/state`. Check `stat -c '%u:%g %a'`
+on the host: the folder is still 0755 and new files, including the editor
+save, belong to its owner. A wrong owner, image user, group or passwd entry
+must fail before use. No launcher settings are inherited by Bash.
+
+Docker Desktop can report a synthetic folder owner. Its defaults, also
+used by the disposable volume check, are service UID 65532, worker UID
+65531 and shared GID 65532. Both users need read and write access. In
+either configuration the socket peers must have the expected user and
+group **and** be invisible in each other's PID namespace.
 
 ### Browser lab
 

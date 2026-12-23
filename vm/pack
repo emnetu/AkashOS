@@ -54,6 +54,14 @@ echo '127.0.0.1 localhost' >"$root/etc/hosts"
 echo 'nameserver 10.0.2.3' >"$root/etc/resolv.conf"
 install -Dm 644 "$product/etc/ssl/certs/ca-certificates.crt" "$root/etc/ssl/certs/ca-certificates.crt"
 install -m 755 "$product/akashd" "$root/usr/bin/akashd"
+install -m 755 "$product/usr/bin/copilot" "$root/usr/bin/copilot"
+cp -a "$product/usr/lib/copilot" "$root/usr/lib/"
+
+# Use the guest's own glibc and C++ runtime, not a second loader from the product.
+for file in "$root/usr/bin/copilot" "$root"/usr/lib/copilot/prebuilds/*/*.node; do
+    chroot --userspec=65532:65532 "$root" \
+        /lib64/ld-linux-x86-64.so.2 --list "${file#"$root"}" >/dev/null
+done
 
 (cd "$init"; find . -exec touch -h -d @0 {} +; find . -print0 | sort -z |
     cpio --null -o --format=newc --reproducible --quiet) >"$out/initrd"

@@ -17,7 +17,9 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+mod history;
 mod live;
+mod run;
 mod window;
 
 const NOW: i64 = 1_798_000_000_000;
@@ -117,8 +119,13 @@ async fn every_refusal_has_plain_words_and_repeats_nothing() {
         ),
         (Method::POST, "/api/ask", "{", 400),
         (Method::PUT, "/api/settings", huge.as_str(), 413),
+        (Method::PUT, "/api/settings", r#"{"text_size":90}"#, 422),
         (Method::GET, "/api/boot?utc_offset_min=soon", "", 400),
         (Method::GET, "/api/item/nobody", "", 404),
+        (Method::DELETE, "/api/item/nobody", "", 404),
+        (Method::GET, "/api/history?by=nobody", "", 400),
+        (Method::POST, "/api/history/7/undo", "", 404),
+        (Method::POST, "/api/history/last/undo", "", 400),
         (Method::GET, "/media/nothing.webp", "", 404),
         (Method::GET, "/api/unknown", "", 404),
         (Method::GET, "/missing.js", "", 404),

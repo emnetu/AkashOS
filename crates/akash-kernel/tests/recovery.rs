@@ -1,0 +1,334 @@
+use std::{
+    ffi::OsStr,
+    fs,
+    io::{self, ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+};
+
+use akash_kernel::{
+    Fingerprint, Kernel, LinuxKernel, ProjectRecovery, RecoveryFolder, RecoveryKind,
+};
+use tempfile::TempDir;
+
+struct Folder {
+    dir: TempDir,
+    recovery: ProjectRecovery,
+}
+
+impl Folder {
+    fn new() -> Self {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("work")).unwrap();
+        let kernel = LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0");
+        let kernel = kernel.unwrap().with_project(root.join("work")).unwrap();
+        let recovery = kernel.recovery(kernel.projects()[0].identity()).unwrap();
+        assert!(kernel.recovery("another project").is_none());
+        Self { dir, recovery }
+    }
+
+    fn at(&self, path: impl AsRef<Path>) -> PathBuf {
+        self.dir.path().join("work").join(path)
+    }
+
+    fn root(&self) -> RecoveryFolder<'_> {
+        self.recovery.root().unwrap()
+    }
+}
+
+fn name(name: &str) -> &OsStr {
+    name.as_ref()
+}
+
+fn read(folder: &RecoveryFolder, file: &str) -> (String, Fingerprint) {
+    let mut file = folder.open(name(file)).unwrap();
+    let mut text = String::new();
+    file.read_to_string(&mut text).unwrap();
+    assert_eq!(file.size(), text.len() as u64);
+    (text, file.settled().unwrap().unwrap())
+}
+
+fn put(
+    folder: &RecoveryFolder,
+    file: &str,
+    expected: Option<&Fingerprint>,
+    text: &str,
+) -> io::Result<()> {
+    let mut fill = |out: &mut dyn Write| out.write_all(text.as_bytes());
+    folder.put(name(file), expected, 0o644, &mut fill)
+}
+
+#[cfg(unix)]
+fn link(to: &Path, at: &Path) {
+    std::os::unix::fs::symlink(to, at).unwrap();
+}
+
+#[cfg(windows)]
+fn link(to: &Path, at: &Path) {
+    junction::create(to, at).unwrap();
+}
+
+#[test]
+fn hidden_private_and_linked_files_can_be_read() {
+    let folder = Folder::new();
+    fs::create_dir_all(folder.at(".git/refs")).unwrap();
+    for (path, text) in [(".git/HEAD", "ref"), (".env", "private"), ("twin", "two")] {
+        fs::write(folder.at(path), text).unwrap();
+    }
+    fs::hard_link(folder.at("twin"), folder.at("alias")).unwrap();
+    let root = folder.root();
+    let mut entries = root.entries(4).unwrap();
+    entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let file = |file: &str| (file.into(), RecoveryKind::File);
+    let git = (".git".into(), RecoveryKind::Folder);
+    assert_eq!(entries, [file(".env"), git, file("alias"), file("twin")]);
+    let more = root.entries(3).unwrap_err();
+    assert_eq!(more.kind(), ErrorKind::FileTooLarge);
+
+    let git = root.folder(name(".git")).unwrap();
+    assert_eq!(read(&git, "HEAD").0, "ref");
+    assert_eq!(read(&root, ".env").0, "private");
+    assert_eq!(read(&root, "alias").0, "two");
+}
+
+#[test]
+fn a_link_is_never_followed() {
+    let folder = Folder::new();
+    let outside = folder.dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("text"), "outside").unwrap();
+    link(&outside, &folder.at("way"));
+    let root = folder.root();
+    assert_eq!(
+        root.entries(9).unwrap(),
+        [("way".into(), RecoveryKind::Link)]
+    );
+    assert!(root.folder(name("way")).is_err());
+    assert!(root.open(name("way")).is_err());
+    assert!(root.remove_folder(name("way")).is_err());
+    assert_eq!(fs::read(outside.join("text")).unwrap(), b"outside");
+
+    let (_, print) = root.link(name("way")).unwrap();
+    root.remove(name("way"), &print).unwrap();
+    assert!(!folder.at("way").exists());
+    assert_eq!(fs::read(outside.join("text")).unwrap(), b"outside");
+}
+
+#[test]
+fn only_what_was_seen_is_replaced_or_removed() {
+    let folder = Folder::new();
+    fs::write(folder.at("a"), "one").unwrap();
+    let root = folder.root();
+    let (_, one) = read(&root, "a");
+    put(&root, "a", Some(&one), "second").unwrap();
+    let (text, second) = read(&root, "a");
+    assert_eq!(text, "second");
+
+    fs::write(folder.at("a"), "by someone else").unwrap();
+    for outdated in [&one, &second] {
+        let kept = put(&root, "a", Some(outdated), "lost").unwrap_err();
+        assert_eq!(kept.kind(), ErrorKind::AlreadyExists);
+        let kept = root.remove(name("a"), outdated).unwrap_err();
+        assert_eq!(kept.kind(), ErrorKind::AlreadyExists);
+    }
+    let taken = put(&root, "a", None, "lost").unwrap_err();
+    assert_eq!(taken.kind(), ErrorKind::AlreadyExists);
+    assert!(root.make_folder(name("a")).is_err());
+    assert!(root.put_link(name("a"), None, name("b")).is_err());
+    let (text, now) = read(&root, "a");
+    assert_eq!(text, "by someone else");
+    root.remove(name("a"), &now).unwrap();
+    assert_eq!(fs::read_dir(folder.at("")).unwrap().count(), 0);
+}
+
+#[test]
+fn what_changes_while_it_is_read_is_noticed() {
+    let folder = Folder::new();
+    fs::write(folder.at("log"), "one line").unwrap();
+    let root = folder.root();
+    let mut file = root.open(name("log")).unwrap();
+    let mut start = [0; 3];
+    file.read_exact(&mut start).unwrap();
+    let mut log = fs::OpenOptions::new().append(true).open(folder.at("log"));
+    log.as_mut().unwrap().write_all(b", another").unwrap();
+    assert!(file.settled().unwrap().is_none());
+    let (_, now) = read(&root, "log");
+    assert!(root.open(name("log")).unwrap().is(&now));
+}
+
+#[test]
+fn a_file_that_cannot_be_written_whole_changes_nothing() {
+    let folder = Folder::new();
+    fs::write(folder.at("a"), "old").unwrap();
+    let root = folder.root();
+    let (_, old) = read(&root, "a");
+    let mut half = |out: &mut dyn Write| {
+        out.write_all(b"half")?;
+        Err(ErrorKind::StorageFull.into())
+    };
+    for (file, expected) in [("a", Some(&old)), ("new", None)] {
+        let failed = root.put(name(file), expected, 0o644, &mut half);
+        assert_eq!(failed.unwrap_err().kind(), ErrorKind::StorageFull);
+    }
+    // The draft of this one is write-protected already when its place turns out to be taken.
+    let mut fill = |out: &mut dyn Write| out.write_all(b"new");
+    let failed = root.put(name("a"), None, 0o444, &mut fill);
+    assert_eq!(failed.unwrap_err().kind(), ErrorKind::AlreadyExists);
+    assert_eq!(read(&root, "a"), ("old".into(), old));
+    assert_eq!(fs::read_dir(folder.at("")).unwrap().count(), 1);
+}
+
+#[test]
+fn only_the_spelling_of_a_name_can_change() {
+    let folder = Folder::new();
+    fs::create_dir(folder.at("Src")).unwrap();
+    fs::write(folder.at("Src/a"), "one").unwrap();
+    fs::write(folder.at("other"), "two").unwrap();
+    let root = folder.root();
+    let spelled = |asked: &str| root.spelled(name(asked)).unwrap();
+    assert_eq!(spelled("Src"), Some("Src".into()));
+    assert_eq!(spelled("src"), cfg!(windows).then(|| "Src".into()));
+    assert_eq!(spelled("missing"), None);
+    root.respell(name("Src"), name("src")).unwrap();
+    assert_eq!(spelled("src"), Some("src".into()));
+    let taken = root.respell(name("src"), name("other")).unwrap_err();
+    assert_eq!(taken.kind(), ErrorKind::AlreadyExists);
+    let mut entries = root.entries(9).unwrap();
+    entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let kinds = [RecoveryKind::File, RecoveryKind::Folder];
+    assert_eq!(
+        entries,
+        [("other".into(), kinds[0]), ("src".into(), kinds[1])]
+    );
+    assert_eq!(fs::read(folder.at("src/a")).unwrap(), b"one");
+}
+
+/// Git protects everything it stores.
+#[test]
+fn a_write_protected_file_can_be_replaced_and_removed() {
+    let folder = Folder::new();
+    let root = folder.root();
+    let mut fill = |out: &mut dyn Write| out.write_all(b"object");
+    root.put(name("a"), None, 0o444, &mut fill).unwrap();
+    assert!(
+        fs::metadata(folder.at("a"))
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    assert_eq!(root.open(name("a")).unwrap().mode(), 0o444);
+    let (_, print) = read(&root, "a");
+    root.put(name("a"), Some(&print), 0o444, &mut fill).unwrap();
+    let (_, print) = read(&root, "a");
+    root.remove(name("a"), &print).unwrap();
+    assert!(!folder.at("a").exists());
+}
+
+#[test]
+fn only_an_empty_folder_is_removed() {
+    let folder = Folder::new();
+    let root = folder.root();
+    let inner = root.make_folder(name("inner")).unwrap();
+    put(&inner, "a", None, "text").unwrap();
+    assert!(root.remove_folder(name("inner")).is_err());
+    let (_, print) = read(&inner, "a");
+    inner.remove(name("a"), &print).unwrap();
+    drop(inner);
+    root.remove_folder(name("inner")).unwrap();
+    assert!(!folder.at("inner").exists());
+}
+
+#[test]
+fn no_name_leads_out_of_its_folder() {
+    let folder = Folder::new();
+    let outside = folder.dir.path().join("secret");
+    fs::write(&outside, "outside").unwrap();
+    fs::create_dir(folder.at("inner")).unwrap();
+    fs::write(folder.at("inner/a"), "inside").unwrap();
+    let root = folder.root();
+    let (_, print) = read(&root.folder(name("inner")).unwrap(), "a");
+    let absolute = outside.to_str().unwrap();
+    for bad in [
+        "",
+        ".",
+        "..",
+        "../secret",
+        "inner/a",
+        "inner/",
+        "/",
+        absolute,
+    ] {
+        assert!(root.open(name(bad)).is_err(), "{bad}");
+        assert!(root.folder(name(bad)).is_err(), "{bad}");
+        assert!(root.link(name(bad)).is_err(), "{bad}");
+        assert!(root.make_folder(name(bad)).is_err(), "{bad}");
+        assert!(root.put_link(name(bad), None, name("a")).is_err(), "{bad}");
+        assert!(root.respell(name("inner"), name(bad)).is_err(), "{bad}");
+        assert!(root.respell(name(bad), name("new")).is_err(), "{bad}");
+        assert!(root.spelled(name(bad)).is_err(), "{bad}");
+        assert!(put(&root, bad, None, "x").is_err(), "{bad}");
+        assert!(put(&root, bad, Some(&print), "x").is_err(), "{bad}");
+        assert!(root.remove(name(bad), &print).is_err(), "{bad}");
+        assert!(root.remove_folder(name(bad)).is_err(), "{bad}");
+    }
+    assert_eq!(fs::read(&outside).unwrap(), b"outside");
+    assert_eq!(fs::read(folder.at("inner/a")).unwrap(), b"inside");
+}
+
+#[cfg(unix)]
+mod unix {
+    use super::*;
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+
+    #[test]
+    fn permissions_come_back() {
+        let folder = Folder::new();
+        let root = folder.root();
+        let mode =
+            |path: &str| fs::metadata(folder.at(path)).unwrap().permissions().mode() & 0o7777;
+        for (file, bits) in [("run", 0o755), ("own", 0o600), ("shared", 0o664)] {
+            let mut fill = |out: &mut dyn Write| out.write_all(b"#!/bin/sh");
+            root.put(name(file), None, bits, &mut fill).unwrap();
+            assert_eq!(
+                (mode(file), root.open(name(file)).unwrap().mode()),
+                (bits, bits)
+            );
+        }
+        let inner = root.make_folder(name("inner")).unwrap();
+        inner.set_mode(0o700).unwrap();
+        assert_eq!((mode("inner"), inner.mode().unwrap()), (0o700, 0o700));
+    }
+
+    #[test]
+    fn any_name_and_any_link_can_be_there() {
+        let folder = Folder::new();
+        let root = folder.root();
+        let odd = OsStr::from_bytes(b"\xff\n:\\");
+        let far = OsStr::from_bytes(b"/nowhere/\xfe");
+        root.put(odd, None, 0o644, &mut |out| out.write_all(b"odd"))
+            .unwrap();
+        root.put_link(name("far"), None, far).unwrap();
+        assert_eq!(fs::read(folder.at(odd)).unwrap(), b"odd");
+        assert_eq!(fs::read_link(folder.at("far")).unwrap(), Path::new(far));
+        let (to, print) = root.link(name("far")).unwrap();
+        assert_eq!(to, far);
+        root.put_link(name("far"), Some(&print), odd).unwrap();
+        assert_eq!(fs::read_link(folder.at("far")).unwrap(), Path::new(odd));
+        assert_eq!(root.entries(9).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_pipe_does_not_hold_anyone_up() {
+        let folder = Folder::new();
+        let made = std::process::Command::new("mkfifo")
+            .arg(folder.at("pipe"))
+            .status();
+        assert!(made.unwrap().success());
+        let root = folder.root();
+        assert_eq!(
+            root.entries(9).unwrap(),
+            [("pipe".into(), RecoveryKind::Other)]
+        );
+        assert!(root.open(name("pipe")).is_err());
+    }
+}

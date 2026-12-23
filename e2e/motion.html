@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Capture instrument, not product footage</title>
+<style>
+  body { margin: 0; background: #141c2b; }
+  canvas { display: block; }
+</style>
+<canvas width="1920" height="1080"></canvas>
+<script>
+  const ctx = document.querySelector("canvas").getContext("2d", { alpha: false });
+  window.ticks = [];
+  function draw(t) {
+    const frame = ticks.length;
+    ticks.push(performance.timeOrigin + t);
+    ctx.fillStyle = "#141c2b";
+    ctx.fillRect(0, 0, 1920, 1080);
+    ctx.fillStyle = "#c9d6ec";
+    ctx.font = "32px monospace";
+    ctx.fillText("CAPTURE CHECK    /    TEST PAGE    /    1920 x 1080", 100, 130);
+    ctx.font = "48px monospace";
+    ctx.fillText(`Frame ${frame}`, 100, 980);
+    for (let i = 80; i >= 0; i--) {
+      const phase = (t - 7 * i) * Math.PI / 1000;
+      ctx.fillStyle = `hsl(${158 + i}, 85%, ${75 - 0.7 * i}%)`;
+      ctx.beginPath();
+      ctx.arc(960 + 690 * Math.cos(phase), 540 + 320 * Math.sin(2 * phase), 45 - i / 2, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    // Read this binary counter back from the decoded MP4, not from the page.
+    for (let bit = 0; bit < 16; bit++) {
+      ctx.fillStyle = frame & (1 << bit) ? "#fff" : "#000";
+      ctx.fillRect(bit * 16, 0, 16, 16);
+    }
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+</script>

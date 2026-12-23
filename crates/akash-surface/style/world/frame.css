@@ -1,0 +1,632 @@
+/* The frame of the world: the line at the top, the window onto the ground, the line at the
+   bottom, places and things. How any of it looks is in `look.css`. */
+
+.w {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: minmax(3rem, auto) minmax(0, 1fr) auto;
+  overflow: clip;
+  color: var(--w-ink);
+  background: var(--w-ground);
+  font: 400 var(--w-text) / var(--w-tight) var(--w-face);
+}
+
+.w :where(p, h2, h3, dl, dt, dd) {
+  margin: 0;
+  font: inherit;
+}
+
+.w :where(button) {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.w :focus-visible {
+  outline: 2px solid var(--w-accent);
+  outline-offset: 1px;
+}
+
+
+.w-name {
+  font-weight: 600;
+}
+
+.w-hint {
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+  font-weight: 400;
+}
+
+
+/* A card and a short form are one large button with sentences in it. */
+.w :is(.w-card-go, .w-short) {
+  justify-content: start;
+  white-space: normal;
+}
+
+/* The two lines around the window */
+
+.w-rail,
+.w-foot {
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  gap: var(--w-4);
+  padding: 0 var(--w-5);
+}
+
+.w-rail {
+  align-items: center;
+}
+
+.w-where,
+.w-rail-end {
+  display: flex;
+  align-items: center;
+  gap: var(--w-4);
+  min-width: 0;
+}
+
+.w-where button {
+  display: flex;
+  align-items: baseline;
+  gap: var(--w-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: nowrap;
+}
+
+.w-rail-end {
+  grid-column: 3;
+  justify-content: end;
+}
+
+.w-sample {
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+}
+
+.w-flag {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--w-2);
+  min-width: 0;
+  max-width: 44rem;
+  padding: var(--w-1) var(--w-3);
+  border: 1px solid var(--w-needs);
+  border-radius: var(--w-corner-button);
+  background: var(--w-sheet);
+  white-space: nowrap;
+}
+
+.w-flag strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.w-foot {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 38rem) minmax(0, 1fr);
+  align-items: end;
+  padding-block: var(--w-3);
+}
+
+.w-foot-end {
+  display: flex;
+  align-items: center;
+  gap: var(--w-4);
+  min-height: 2.5rem;
+}
+
+.w-foot-end:last-child {
+  justify-content: end;
+}
+
+.w-foot-middle {
+  position: relative;
+  min-width: 0;
+}
+
+/* The window, and the one layer that moves in it */
+
+.w-sky {
+  position: relative;
+  overflow: clip;
+  touch-action: none;
+}
+
+.w-held,
+.w-held * {
+  cursor: grabbing !important;
+}
+
+.w-world,
+.w-far,
+.w-near {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.w-far,
+.w-near {
+  transition: opacity var(--w-turn) var(--w-ease);
+}
+
+.w[data-near] .w-far,
+.w:not([data-near]) .w-near {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* What has faded out is gone only when nothing moves, so the caret can already go where a
+   flight has just begun to lead. */
+.w[data-near]:not([data-moving]) .w-far,
+.w:not([data-near]):not([data-moving]) .w-near {
+  visibility: hidden;
+}
+
+.w[data-moving] :is(.w-world, .w-far) {
+  will-change: transform;
+}
+
+.w:not([data-ready]) .w-world {
+  visibility: hidden;
+}
+
+.w-trouble {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: start;
+  gap: var(--w-3);
+}
+
+/* A place from far away. Its text has its proper size, however far away it is. */
+
+.w-card {
+  position: absolute;
+  left: calc(var(--x) * var(--z) * 1px - var(--cw) / 2);
+  top: calc(var(--y) * var(--z) * 1px - var(--ch) / 2);
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: var(--w-1);
+  width: calc(var(--cw) - 6px);
+  height: calc(var(--ch) - 6px);
+  margin: 3px;
+  padding: var(--w-2);
+  overflow: hidden;
+  border: 1px solid var(--w-line);
+  border-radius: var(--w-corner-row);
+  background: var(--w-sheet);
+}
+
+.w-card[data-pace="broken"] {
+  border-color: var(--w-edge);
+}
+
+.w-card[data-needs] {
+  border-color: var(--w-needs);
+}
+
+.w-card-go {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+/* The whole card can be pressed, and what can be pressed inside it lies above that. */
+.w-card-go::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.w-card-go:focus-visible {
+  outline: none;
+}
+
+.w-card:has(.w-card-go:focus-visible),
+.w-card:hover {
+  border-color: var(--w-ink);
+}
+
+.w-card:has(.w-card-go:focus-visible) {
+  outline: 2px solid var(--w-accent);
+}
+
+.w-card .w-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--w-1);
+}
+
+.w-card .w-name kbd {
+  margin-left: auto;
+}
+
+.w-card .w-name :is(span, .w-hint) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-card .w-line {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.w-card[data-needs] .w-line {
+  -webkit-line-clamp: 1;
+}
+
+.w-card .w-offer {
+  position: relative;
+  max-width: 100%;
+  margin-top: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A small card has no room for a button, so its answer looks like one word to follow. */
+.w-far[data-size="s"] .w-card {
+  gap: 0.125rem;
+}
+
+.w-far[data-size="s"] .w-card .w-offer {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--w-small);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.w-far[data-size="m"] .w-card,
+.w-far[data-size="l"] .w-card {
+  padding: var(--w-3);
+}
+
+.w-far[data-size="m"] .w-card .w-line {
+  -webkit-line-clamp: 4;
+}
+
+.w-far[data-size="m"] .w-card[data-needs] .w-line {
+  -webkit-line-clamp: 3;
+}
+
+.w-far[data-size="l"] .w-card .w-name {
+  font-size: var(--w-name);
+}
+
+.w-far[data-size="l"] .w-card .w-line {
+  font-size: var(--w-read);
+  -webkit-line-clamp: 6;
+}
+
+/* A place from near */
+
+.w-place {
+  position: absolute;
+}
+
+.w-place:focus-visible,
+.w-thing:focus-visible {
+  outline: none;
+}
+
+.w-place:not([data-sight]) {
+  content-visibility: hidden;
+}
+
+/* If it gets longer while someone works below it, it grows up and covers nothing. */
+.w-head {
+  position: absolute;
+  bottom: calc(100% - var(--head));
+  left: 0;
+  display: grid;
+  gap: var(--w-1);
+  width: 100%;
+}
+
+.w-head .w-name {
+  font-size: var(--w-name);
+}
+
+.w-head > .w-line {
+  font-size: var(--w-read);
+}
+
+.w-since,
+.w-when,
+.w-effect {
+  color: var(--w-ink-2);
+}
+
+.w-empty {
+  color: var(--w-ink-2);
+}
+
+/* What needs someone, and the answers beside it */
+
+.w-needs {
+  position: absolute;
+  top: var(--foot);
+  left: 0;
+  display: grid;
+  gap: var(--w-2);
+  width: 100%;
+}
+
+.w-need {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(58%);
+  align-items: center;
+  gap: var(--w-1) var(--w-5);
+  padding: var(--w-2) var(--w-3);
+  border: 1px solid var(--w-needs);
+  border-radius: var(--w-corner-box);
+  background: var(--w-sheet);
+}
+
+.w-need > .w-offers {
+  grid-area: 1 / 2;
+  justify-content: end;
+}
+
+.w-need > .w-effect {
+  grid-area: 2 / 2;
+  text-align: right;
+}
+
+.w-asks {
+  font-size: var(--w-read);
+  font-weight: 600;
+}
+
+.w-when,
+.w-effect {
+  font-size: var(--w-small);
+}
+
+.w-effect {
+  min-height: 1.3em;
+}
+
+.w-offers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--w-2);
+}
+
+.w-offer {
+  padding: 0.1875rem var(--w-2);
+  border: 1px solid var(--w-edge);
+  border-radius: var(--w-corner-button);
+  background: var(--w-sheet);
+}
+
+.w-offer:hover {
+  background: var(--w-over);
+}
+
+.w-offer[data-suggested],
+.w-card .w-offer {
+  border-color: var(--w-needs);
+}
+
+.w-offer[data-final] {
+  border-color: var(--w-needs);
+  color: var(--w-needs-ink);
+  background: var(--w-needs);
+}
+
+/* A thing. Its contents are laid out at their own size and drawn at that of its slot. */
+
+.w-thing {
+  position: absolute;
+}
+
+.w-full {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: var(--w);
+  height: var(--h);
+  overflow: clip;
+  border: 1px solid var(--w-line);
+  border-radius: var(--w-corner-card);
+  background: var(--w-sheet);
+  transform: scale(var(--s));
+  transform-origin: 0 0;
+}
+
+.w-thing[data-measured] .w-full {
+  height: auto;
+}
+
+.w-thing[data-loose] .w-full {
+  box-shadow: var(--w-lift);
+}
+
+.w-thing:not([data-placed]) {
+  visibility: hidden;
+}
+
+.w-thing[data-chosen] :is(.w-full, .w-short) {
+  border-color: var(--w-ink);
+}
+
+.w-thing:focus-visible :is(.w-full, .w-short) {
+  outline: 2px solid var(--w-accent);
+}
+
+.w-thing:not([data-near]) .w-full > * {
+  content-visibility: hidden;
+}
+
+/* The short form alone is seen, and its corners show the ground. */
+.w-thing:not([data-near]) .w-full {
+  opacity: 0;
+}
+
+.w-short {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: calc(var(--w-1) * var(--k));
+  padding: calc(var(--w-2) * var(--k));
+  overflow: hidden;
+  border: calc(1px * var(--k)) solid var(--w-line);
+  border-radius: calc(var(--w-corner-card) * var(--k));
+  background: var(--w-sheet);
+  font-size: calc(var(--w-text) * var(--k)) !important;
+  text-align: left;
+}
+
+.w-thing[data-near] .w-short {
+  visibility: hidden;
+}
+
+.w-bar {
+  display: flex;
+  align-items: baseline;
+  gap: var(--w-3);
+  min-width: 0;
+  padding: var(--w-2) var(--w-3);
+  border-bottom: 1px solid var(--w-line);
+  white-space: nowrap;
+}
+
+.w-title {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.w-bar .w-line {
+  flex: 1;
+  overflow: hidden;
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+  text-overflow: ellipsis;
+}
+
+.w-short .w-line {
+  color: var(--w-ink-2);
+}
+
+.w-close {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.w-body {
+  position: relative;
+  min-height: 0;
+}
+
+/* The frame already shows who has the caret, so contents that fill it need no second one. */
+.w :is(.w-body > *, .w-letter-text):focus-visible {
+  outline: none;
+}
+
+/* The sample's own contents */
+
+.w-code,
+.w-page,
+.w-log {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: var(--w-3);
+  overflow: auto;
+  border: 0;
+  color: inherit;
+  background: none;
+  resize: none;
+}
+
+.w-code,
+.w-log {
+  font: 400 var(--w-code) / 1.5 var(--w-mono);
+}
+
+.w-page {
+  font: 400 var(--w-read) / var(--w-loose) var(--w-face);
+}
+
+.w-letter {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+.w-letter-text {
+  padding: var(--w-3);
+  overflow: auto;
+  line-height: var(--w-loose);
+}
+
+.w-letter-text p + p {
+  margin-top: var(--w-3);
+}
+
+.w-letter textarea {
+  margin: 0 var(--w-3) var(--w-3);
+  padding: var(--w-2);
+  border: 1px solid var(--w-edge);
+  border-radius: var(--w-corner-box);
+  color: inherit;
+  background: none;
+  font: inherit;
+  resize: none;
+}
+
+/* The page about keys */
+
+.w-keys {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--w-1) var(--w-4);
+  padding: var(--w-3);
+}
+
+.w-keys dt {
+  white-space: nowrap;
+}
+
+.w-keys dd {
+  color: var(--w-ink-2);
+}
+
+[data-calm="true"] :is(.w-far, .w-near) {
+  transition-duration: 1ms;
+}

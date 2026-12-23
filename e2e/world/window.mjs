@@ -1,0 +1,99 @@
+// A window onto the new surface, for tests with real clicks and keys. Every window has a
+// fresh browser profile and comes in with a ticket of its own, like a person does.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { chromium } from "playwright-core";
+
+const run = promisify(execFile);
+export const origin = process.env.WORLD_ORIGIN ?? "http://127.0.0.1:7813";
+const service = process.env.WORLD_SERVICE ?? String.raw`D:\akash-build\target-surface\debug\akashd.exe`;
+const data = process.env.WORLD_DATA ?? String.raw`D:\akash-build\data-surface`;
+const keys = process.env.WORLD_KEYS ?? String.raw`D:\akash-build\keys-surface`;
+
+async function ticket() {
+  const { stdout } = await run(service, ["window-ticket"], {
+    env: { ...process.env, AKASH_ADDR: new URL(origin).host, AKASH_DATA: data, AKASH_KEYS: keys },
+    windowsHide: true,
+  }).catch(() => {
+    // The error of execFile carries what was printed.
+    throw new Error("The service gave no ticket");
+  });
+  return stdout.trim();
+}
+
+/// A ticket works once, and test files run side by side: another one may have been faster.
+async function enter(page) {
+  for (let left = 8; left > 0; left -= 1) {
+    const answer = page.waitForResponse(response => new URL(response.url()).pathname === "/api/enter");
+    await page.goto(`${origin}/#enter=${await ticket()}`);
+    if ((await answer).ok()) {
+      await page.waitForFunction(() => !location.hash.includes("enter"));
+      page.wrong.length = 0;
+      return;
+    }
+    await page.goto("about:blank");
+  }
+  assert.fail("The service let nobody in");
+}
+
+export async function browser() {
+  return chromium.launch({
+    executablePath: String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+    headless: true,
+    args: ["--enable-gpu", "--use-angle=d3d11", "--force-high-performance-gpu"],
+  });
+}
+
+/// Opens the new surface. `cpu` is how many times slower the processor is.
+export async function open(chrome, { hash = "#next/fixture", search = "", width = 1440, height = 900, cpu = 1, calm = false, before } = {}) {
+  const context = await chrome.newContext({
+    viewport: { width, height },
+    reducedMotion: calm ? "reduce" : "no-preference",
+  });
+  const page = await context.newPage();
+  page.wrong = [];
+  page.on("pageerror", error => page.wrong.push(error.message));
+  page.on("console", message => {
+    if (message.type() === "error") page.wrong.push(message.text());
+  });
+  await enter(page);
+  const cdp = await context.newCDPSession(page);
+  if (before) await before(page, cdp);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpu });
+  page.cdp = cdp;
+  await page.goto("about:blank");
+  await page.goto(`${origin}/${search}${hash}`);
+  return page;
+}
+
+export async function ready(page) {
+  await page.locator('[data-testid="world"][data-ready]').waitFor();
+}
+
+/// Waits until nothing moves any more.
+export async function still(page) {
+  await page.waitForTimeout(60);
+  await page.locator('[data-testid="world"]:not([data-moving])').waitFor();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
+/// Where the person is: the element with the focus, its caret and scroll position, and the view.
+export async function where(page) {
+  return page.evaluate(() => {
+    const at = document.activeElement;
+    const layer = document.querySelector(".w-world");
+    return {
+      focus: at?.id || at?.dataset?.testid || at?.tagName,
+      inside: at?.closest("[data-testid=thing]")?.dataset.id ?? at?.closest("[data-testid=place]")?.dataset.id ?? null,
+      caret: at?.selectionStart ?? null,
+      end: at?.selectionEnd ?? null,
+      scroll: at?.scrollTop ?? null,
+      view: layer?.style.transform ?? null,
+    };
+  });
+}
+
+export function clean(page) {
+  assert.deepEqual(page.wrong, [], "Nothing may go wrong in the page");
+}

@@ -108,6 +108,56 @@ fn only_project_files_can_be_read_or_replaced() {
 }
 
 #[test]
+fn a_hard_link_does_not_turn_arbitrary_bytes_into_a_git_object() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    let grant = project(root);
+    let git = root.join("work").join(".git");
+    let outside = root.join("outside");
+    fs::write(&outside, "ordinary bytes").unwrap();
+    for path in [
+        "HEAD".to_owned(),
+        "index".into(),
+        "refs/heads/trunk".into(),
+        format!("objects/ab/{}", "1".repeat(38)),
+        format!("objects/pack/pack-{}.idx", "2".repeat(40)),
+        format!("objects/pack/pack-{}.pack", "2".repeat(40)),
+    ] {
+        let name = git.join(&path);
+        fs::create_dir_all(name.parent().unwrap()).unwrap();
+        fs::hard_link(&outside, name).unwrap();
+        assert_eq!(
+            grant.git_file(&path, 128).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+    }
+}
+
+#[test]
+fn a_shared_loose_object_must_match_both_its_name_and_its_entire_stream() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    let grant = project(root);
+    let git = root.join("work").join(".git");
+    let object = "objects/b6/fc4c620b67d95f953a5c1c1230aaab5db5a1b0";
+    let wrong = "objects/b6/fc4c620b67d95f953a5c1c1230aaab5db5a1b1";
+    let outside = root.join("shared");
+    let mut stream = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    stream.write_all(b"blob 5\0hello").unwrap();
+    let mut bytes = stream.finish().unwrap();
+    fs::write(&outside, &bytes).unwrap();
+    fs::create_dir_all(git.join(object).parent().unwrap()).unwrap();
+    fs::hard_link(&outside, git.join(object)).unwrap();
+    fs::hard_link(&outside, git.join(wrong)).unwrap();
+    assert_eq!(grant.git_file(object, 256).unwrap(), bytes);
+    assert!(grant.git_file(wrong, 256).is_err());
+    bytes.extend_from_slice(b"trailing bytes");
+    fs::write(outside, bytes).unwrap();
+    assert!(grant.git_file(object, 256).is_err());
+}
+
+#[test]
 fn dotfiles_are_visible_and_only_the_editor_can_opt_into_private_bytes() {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let grant = project(tmp.path());
@@ -238,6 +288,46 @@ fn a_new_file_replaces_nothing_and_only_known_contents_are_removed() {
     assert!(dir.join("alias").exists());
     assert_eq!(fs::read(outside.join("other")).unwrap(), b"outside");
     assert_eq!(fs::read_dir(&outside).unwrap().count(), kept);
+}
+
+#[test]
+fn a_folder_removal_rechecks_every_name_and_file_before_removing_anything() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let grant = project(tmp.path());
+    let edit = grant.editor(false);
+    grant.create("src/a", b"first", false).unwrap();
+    grant.create("src/z/b", b"other", false).unwrap();
+    let src = tmp.path().join("work").join("src");
+    let plan = edit.plan_folder_removal("src").unwrap();
+    fs::write(src.join("z/b"), b"newer").unwrap();
+    assert_eq!(plan.remove().unwrap_err().kind(), ErrorKind::AlreadyExists);
+    assert_eq!(grant.read("src/a", 10).unwrap(), b"first");
+    assert_eq!(grant.read("src/z/b", 10).unwrap(), b"newer");
+
+    let plan = edit.plan_folder_removal("src").unwrap();
+    fs::create_dir(src.join("new")).unwrap();
+    assert_eq!(plan.remove().unwrap_err().kind(), ErrorKind::AlreadyExists);
+    assert!(src.join("new").is_dir());
+    assert!(src.join("a").is_file());
+
+    let outside = tmp.path().join("other");
+    fs::write(&outside, "outside").unwrap();
+    fs::hard_link(&outside, src.join("alias")).unwrap();
+    assert!(grant.editor(true).plan_folder_removal("src").is_err());
+    fs::remove_file(src.join("alias")).unwrap();
+    fs::create_dir(src.join(".git")).unwrap();
+    assert!(grant.editor(true).plan_folder_removal("src").is_err());
+    fs::remove_dir(src.join(".git")).unwrap();
+    fs::File::create(src.join("large"))
+        .unwrap()
+        .set_len((16 << 20) + 1)
+        .unwrap();
+    assert!(matches!(
+        edit.plan_folder_removal("src"),
+        Err(e) if e.kind() == ErrorKind::FileTooLarge
+    ));
+    assert_eq!(fs::read(outside).unwrap(), b"outside");
+    assert!(edit.plan_folder_removal("").is_err());
 }
 
 #[test]
