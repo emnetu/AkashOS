@@ -1,4 +1,4 @@
-use std::{fs, time::Duration};
+use std::{collections::BTreeSet, fs, time::Duration};
 
 use akash_proto::{
     AskedBy, Deed, Pace, ProviderId, QuestionState, Run, RunAgent, RunReply, RunResume, RunState,
@@ -46,8 +46,12 @@ async fn sixteen_agents_work_at_once_and_no_more() {
     let full = start_with(&runs, practice.clone());
     assert!(matches!(full, Err(Error::Full(_))));
 
+    let names: BTreeSet<&String> = working.iter().map(|run| &run.name).collect();
+    assert_eq!(names.len(), 16);
+
     runs.stop(&working[3].run_id).unwrap();
-    start_with(&runs, practice).unwrap();
+    let next = start_with(&runs, practice).unwrap();
+    assert!(!names.contains(&next.name));
     let again = RunResume {
         run_id: working[3].run_id.clone(),
         words: None,
@@ -76,7 +80,7 @@ async fn an_answer_brings_its_lines_and_is_seen_to_be_read() {
     let need = runs.standing(&shop()).unwrap().needs.remove(0);
     assert_eq!(
         need.asks,
-        "A practice run asks: “On Saturdays the shop opens at ….”"
+        "Practice run Kite asks: “On Saturdays the shop opens at ….”"
     );
     assert_eq!(need.offers[1].label, "“7”");
     let deed = Deed::AnswerRun {
@@ -139,7 +143,7 @@ async fn agents_that_ask_the_same_are_one_need() {
     };
     assert_eq!(
         both.asks,
-        "2 practice runs ask the same: “On Saturdays the shop opens at ….”"
+        "Practice run Kite and practice run Finch ask the same: “On Saturdays the shop opens at ….”"
     );
     assert_eq!((both.holds_up.len(), both.offers.len()), (2, 2));
     assert!(both.offers[1].effect.starts_with("Answers all 2."));
@@ -156,7 +160,11 @@ async fn agents_that_ask_the_same_are_one_need() {
     };
     assert_eq!(both.offers[1].deed, deed);
     assert_eq!(both.since_ms, first.asked_ms);
-    assert!(sunday.asks.starts_with("A practice run asks: “On Sundays"));
+    assert!(
+        sunday
+            .asks
+            .starts_with("Practice run Teal asks: “On Sundays")
+    );
 
     answer(&runs, &asking[0], RunReply::Choice { choice: 1 }).unwrap();
     let mut left = needs();

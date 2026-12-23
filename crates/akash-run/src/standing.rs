@@ -1,8 +1,8 @@
 //! How a project stands because of its agents, and what they need from the person.
 
 use akash_proto::{
-    AskedBy, Deed, Need, NeedFrom, Offer, Pace, ProjectId, ProviderId, QuestionState, RunAgent,
-    RunQuestion, RunState, Standing,
+    AskedBy, Deed, Need, NeedFrom, Offer, Pace, ProjectId, QuestionState, RunAgent, RunQuestion,
+    RunState, Standing,
 };
 
 use crate::{Runs, question::sentence, store::Record};
@@ -104,19 +104,19 @@ fn count(runs: &[Record], what: &str) -> Option<(String, i64)> {
     Some((format!("{}.", parts.join(", ")), since_ms))
 }
 
-fn name(by: &RunAgent) -> &'static str {
-    match by {
-        RunAgent::Practice => "a practice run",
-        RunAgent::Model { provider, .. } => match provider {
-            ProviderId::Claude => "Claude",
-            ProviderId::Gpt => "GPT",
-            ProviderId::Copilot => "Copilot",
-        },
+/// What it is called. A practice run says each time that it is one.
+pub(crate) fn name(run: &Record) -> String {
+    match run.by {
+        RunAgent::Practice => format!("practice run {}", run.name),
+        RunAgent::Model { .. } => run.name.clone(),
     }
 }
 
 fn at_the_start(name: &str) -> String {
-    name.replacen("a practice", "A practice", 1)
+    match name.strip_prefix("practice") {
+        Some(rest) => format!("Practice{rest}"),
+        None => name.into(),
+    }
 }
 
 /// What the agents ask. One answer fits all who ask with the same cause, so that is one
@@ -154,12 +154,17 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
         1 => Some(format!("1 {what}")),
         n => Some(format!("{n} {what}s")),
     };
-    let who = if asking.len() == 1 {
-        format!("{} asks", at_the_start(name(&run.by)))
-    } else {
-        let agents = some(asking.len() - practice, "agent");
-        let all = agents.into_iter().chain(some(practice, "practice run"));
-        format!("{} ask the same", all.collect::<Vec<_>>().join(" and "))
+    let names: Vec<String> = asking.iter().map(|(run, _)| name(run)).collect();
+    let who = match &names[..] {
+        [one] => format!("{one} asks"),
+        [others @ .., last] if others.len() < 3 => {
+            format!("{} and {last} ask the same", others.join(", "))
+        }
+        _ => {
+            let agents = some(asking.len() - practice, "agent");
+            let all = agents.into_iter().chain(some(practice, "practice run"));
+            format!("{} ask the same", all.collect::<Vec<_>>().join(" and "))
+        }
     };
     let also = asking[1..].iter().map(|(run, question)| AskedBy {
         run: run.run_id.clone(),
@@ -183,10 +188,14 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
     });
     Need {
         id: format!("run:{}:{}", run.run_id.0, question.first.0),
-        asks: format!("{who}: “{}”", one_line(&sentence(question))),
+        asks: format!(
+            "{}: “{}”",
+            at_the_start(&who),
+            one_line(&sentence(question))
+        ),
         since_ms: question.asked_ms,
         by_ms: None,
-        holds_up: asking.iter().map(|(run, _)| name(&run.by).into()).collect(),
+        holds_up: names,
         from: NeedFrom::Run {
             run: run.run_id.clone(),
         },
@@ -204,7 +213,7 @@ fn review(run: &Record) -> Option<Need> {
     if stands(run) != Some(Stands::Finished) {
         return None;
     }
-    let name = at_the_start(name(&run.by));
+    let name = at_the_start(&name(run));
     let files = match run.changed {
         1 => "1 changed file waits".into(),
         n => format!("{n} changed files wait"),

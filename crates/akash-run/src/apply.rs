@@ -11,7 +11,7 @@ use std::{
 
 use akash_kernel::Project;
 use akash_proto::{
-    FileOutcome, FileResult, Run, RunAgent, RunApply, RunId, RunResult, RunState, RunStepKind,
+    FileOutcome, FileResult, Run, RunApply, RunId, RunResult, RunState, RunStepKind,
 };
 
 use crate::{
@@ -21,6 +21,7 @@ use crate::{
     handover::Places,
     office::Draft,
     review::{Looked, not_now},
+    standing::name,
     store::{Applied, AppliedFile, Record, Side},
     tools::clean,
 };
@@ -297,12 +298,9 @@ impl Runs {
     fn begin(&self, record: &Record, project: &dyn Project, parts: &[Part]) -> Result<Applied> {
         let checkpoints = &self.0.checkpoints;
         let paths: Vec<String> = parts.iter().map(|part| part.file.path.clone()).collect();
-        let who = match record.by {
-            RunAgent::Practice => "Before a practice run went in",
-            RunAgent::Model { .. } => "Before an agent's work went in",
-        };
         let task = record.task.split_whitespace().collect::<Vec<_>>().join(" ");
-        let note = format!("{who}: {}", clean(&task, NOTE));
+        let who = name(record);
+        let note = format!("Before the work of {who} went in: {}", clean(&task, NOTE));
         let checkpoint = checkpoints.keep(project, &paths, &note).map_err(|error| {
             let why = "Nothing was applied, because there would be no way back.";
             Error::Conflict(format!("{why} {error}"))
