@@ -10,7 +10,10 @@ use leptos::{leptos_dom::helpers::TimeoutHandle, prelude::*};
 use wasm_bindgen::JsValue;
 use web_sys::HtmlElement;
 
-use super::layout::{FAR, NEAR};
+use super::{
+    layout::{FAR, NEAR},
+    seen::Seen,
+};
 
 /// After the last turn of a wheel, this long until text is drawn sharp again.
 const REST: Duration = Duration::from_millis(105);
@@ -51,11 +54,16 @@ struct Hand {
     closer: bool,
     /// A finger is still on it, so it hasn't let go however still it is.
     held: bool,
-    /// The size of the browser's window.
-    window: (f64, f64),
+    window: Window,
+    /// The view someone had chosen when the window last changed, until they choose another.
+    chosen: Option<Seen>,
     /// What was in sight, and around it, when the layer was last drawn.
     drawn: Rect,
 }
+
+/// The size of the browser's window and of the text in it. While that stays, only the line
+/// at the bottom grows and shrinks.
+pub type Window = (f64, f64, u8);
 
 struct Flying {
     path: Flight,
@@ -95,7 +103,8 @@ impl View {
                 rest: None,
                 closer: false,
                 held: false,
-                window: (0.0, 0.0),
+                window: (0.0, 0.0, 0),
+                chosen: None,
                 drawn: Rect::default(),
             }),
             ahead: RwSignal::new(start),
@@ -131,6 +140,16 @@ impl View {
         self.sky.get_untracked()
     }
 
+    pub fn window(&self) -> Window {
+        self.hand.with_value(|hand| hand.window)
+    }
+
+    /// The view someone had chosen when the window changed, if they haven't chosen another
+    /// since.
+    pub fn chosen(&self) -> Option<Seen> {
+        self.hand.with_value(|hand| hand.chosen)
+    }
+
     pub fn eye(&self) -> Rect {
         self.camera().eye(self.screen())
     }
@@ -139,6 +158,7 @@ impl View {
     pub fn fly(&self, to: Camera) {
         let to = self.settled(to);
         self.stop_rest_timer();
+        self.choose(None);
         let screen = self.screen();
         if self.calm.get_untracked() {
             self.jump(to);
@@ -169,7 +189,9 @@ impl View {
 
     /// Is there, without travelling.
     pub fn jump(&self, to: Camera) {
+        let to = self.settled(to);
         self.stop_rest_timer();
+        self.choose(None);
         self.hand.update_value(|hand| {
             hand.flight = None;
             hand.camera = to;
@@ -182,6 +204,7 @@ impl View {
     pub fn nudge(&self, by: impl FnOnce(Camera) -> Camera) {
         self.hand.update_value(|hand| {
             hand.flight = None;
+            hand.chosen = None;
             hand.camera = by(hand.camera);
         });
         if !self.moving.get_untracked() {
@@ -189,6 +212,21 @@ impl View {
         }
         self.ask_for_a_frame();
         self.rest_soon();
+    }
+
+    /// Goes along with the window. What was chosen before it changed isn't forgotten, so
+    /// the old view is back as soon as the window has its old size.
+    pub fn follow(&self, to: Camera, chosen: Seen) {
+        if self.is_flying() {
+            self.fly(to);
+        } else {
+            self.jump(to);
+        }
+        self.choose(Some(chosen));
+    }
+
+    fn choose(&self, chosen: Option<Seen>) {
+        self.hand.update_value(|hand| hand.chosen = chosen);
     }
 
     /// A finger has taken hold of the view, or has let go of it.
@@ -216,6 +254,7 @@ impl View {
             ..camera
         };
         self.hand.update_value(|hand| {
+            hand.chosen = None;
             hand.camera = along(hand.camera);
             if let Some(flight) = &mut hand.flight {
                 flight.turn(hand.camera, along(flight.to), screen);
@@ -226,8 +265,8 @@ impl View {
     }
 
     /// The window onto the world has another size. What is at the top left stays there.
-    /// Tells whether the browser's window changed too.
-    pub fn resized(&self, to: Size) -> bool {
+    /// Tells whether the browser's window or the size of its text changed too.
+    pub fn resized(&self, to: Size, text: u8) -> bool {
         let was = self.screen();
         if was == to || to.w < 1.0 || to.h < 1.0 {
             return false;
@@ -236,6 +275,7 @@ impl View {
         let window = (
             side(window().inner_width()).unwrap_or_default(),
             side(window().inner_height()).unwrap_or_default(),
+            text,
         );
         let keep = |camera: Camera| {
             let corner = Corner::of(camera, was);

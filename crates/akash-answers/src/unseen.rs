@@ -35,6 +35,13 @@ pub fn unseen(subject: Subject) -> Answer {
     Answer::unread(says).then(next)
 }
 
+/// Looking for a name works where one types, but its places aren't an answer yet.
+pub fn uses() -> Answer {
+    Answer::unread(
+        "I can't answer that yet. Type \"find\" and the name, and I look for it in this project.",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

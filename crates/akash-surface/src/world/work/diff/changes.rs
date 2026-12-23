@@ -156,6 +156,7 @@ fn description(file: &FileDiff) -> Option<String> {
         DiffKind::Deleted => "This file was deleted, so only the old lines are shown.",
         DiffKind::Added if file.hunks.is_empty() => "This empty file is new.",
         DiffKind::Added => "This file is new.",
+        DiffKind::LineEndings => "Only the line endings differ.",
         DiffKind::Modified if file.old_executable != file.new_executable => {
             if file.new_executable == Some(true) {
                 "This file can now run as a program."

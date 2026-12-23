@@ -38,7 +38,8 @@ export async function serviceSearch(boot, repo) {
 export async function find({ page, boot, repo, photo, confirm, probe }) {
   const result = await probe(() => findInProject(boot, repo.lines));
   await confirm(() => searchSummary(result));
-  const status = page.getByRole("group", { name: /^Matches in /i }).getByRole("status");
+  const results = page.getByRole("group", { name: /^Matches in /i });
+  const status = results.getByRole("status");
   const partial = status.filter({ hasText: /there may be more/i });
   await search(page, /find (a )?file|file name|go to file|open file/i, "file", halfName);
   const hit = named(page, ["option", "button", "link", "treeitem"], fileLabel);
@@ -66,8 +67,9 @@ export async function find({ page, boot, repo, photo, confirm, probe }) {
     }
     await photo(`word-${n}`);
     if (!remaining.size) break;
-    const next = action(page, /^next\b.*(?:pgdn|matches|results)/i);
-    assert(before > remaining.size && await next.isVisible() && await next.isEnabled(),
+    const next = results.getByRole("button", { name: "Next", exact: true })
+      .or(action(page, /^next\b.*(?:pgdn|matches|results)/i));
+    assert(before > remaining.size && await onScreen(next) && await next.isEnabled(),
       `No visible "${word}" result at ${[...remaining][0]}.`);
     await next.click();
   }
@@ -132,15 +134,22 @@ async function saveInWindow(page) {
     "Save", { key: "Control+s", hint: /\bsave\b.*ctrl\s*\+?\s*s\b/i });
 }
 
-async function openEditor(page, path = file) {
+async function openFile(page, path) {
   const field = editor(page, path);
   if (!await field.isVisible()) {
     await ask(page, `open ${path}`);
     await answer(page, field, `an editor named ${basename(path)}`);
   }
-  if (await field.getAttribute("aria-readonly") === "true" || await field.getAttribute("readonly") !== null) {
-    throw new NotBuilt(`${basename(path)} is open for reading, not editing.`);
-  }
+  return field;
+}
+
+async function readOnly(field) {
+  return await field.getAttribute("aria-readonly") === "true" || await field.getAttribute("readonly") !== null;
+}
+
+async function openEditor(page) {
+  const field = await openFile(page, file);
+  if (await readOnly(field)) throw new NotBuilt(`${filename} is open for reading, not editing.`);
   return field;
 }
 
@@ -168,10 +177,29 @@ export async function edit({ page, boot, repo, photo, confirm, probe }) {
 }
 
 function position(field) {
-  return field.evaluate(el => ({
-    focused: el === document.activeElement, text: el.value, start: el.selectionStart, end: el.selectionEnd,
-    top: el.scrollTop, left: el.scrollLeft,
-  }));
+  return field.evaluate(el => {
+    const view = { focused: el === document.activeElement, top: el.scrollTop, left: el.scrollLeft };
+    if ("value" in el) return { ...view, text: el.value, start: el.selectionStart, end: el.selectionEnd };
+
+    // Wrapped rows are not newlines. innerText also skips blocks outside the painted section.
+    const rows = [...el.querySelectorAll("div:not(:has(div))")];
+    const text = rows.map(row => row.textContent).join("\n");
+    const offset = (node, at) => {
+      const i = rows.findIndex(row => row.contains(node));
+      if (i === -1) return null;
+      const prefix = document.createRange();
+      prefix.selectNodeContents(rows[i]);
+      prefix.setEnd(node, at);
+      return rows.slice(0, i).reduce((sum, row) => sum + row.textContent.length + 1, prefix.toString().length);
+    };
+    const selection = getSelection();
+    const range = selection.rangeCount && selection.getRangeAt(0);
+    return {
+      ...view, text,
+      start: range ? offset(range.startContainer, range.startOffset) : null,
+      end: range ? offset(range.endContainer, range.endOffset) : null,
+    };
+  });
 }
 
 export async function pauseLine({ page, boot, probe }) {
@@ -181,12 +209,18 @@ export async function pauseLine({ page, boot, probe }) {
   await field.click();
   await field.press("Control+End");
   // Pick a unique line in the last loaded section, not a fixed screen coordinate.
-  const lines = (await field.inputValue()).split("\n");
+  let caret = await position(field);
+  const lines = caret.text.split("\n");
   const index = lines.findLastIndex(line => line.trim().length > 16 && line.length < 70 &&
     disk.includes(line) && disk.indexOf(line) === disk.lastIndexOf(line));
   assert(index >= 0, "Could not locate an unambiguous line in the saved file.");
   const line = lines[index];
-  for (let i = lines.length - 1; i > index; i--) await field.press("ArrowUp");
+  const lineAt = () => caret.text.slice(0, caret.start).split("\n").length - 1;
+  for (let i = 0; i < 40 && lineAt() > index; i++) {
+    await field.press("ArrowUp");
+    caret = await position(field);
+  }
+  assert(caret.start !== null && lineAt() === index, "Could not move to the chosen line in the editor.");
   await field.press("End");
   const middle = Math.floor(line.length / 2);
   for (let i = line.length; i > middle; i--) await field.press("ArrowLeft");
@@ -226,7 +260,6 @@ export async function serviceDiff(boot, repo) {
 
 export async function compare({ page, repo, photo, confirm }) {
   const versions = edits(repo.original);
-  await confirm();
   const keepSaved = action(page, /^(use (the )?(entire )?saved file|use disk version)$/i);
   if (await keepSaved.isVisible()) await keepSaved.click();
   const open = action(page, /^(compare( changes| last commit)?|show (diff|changes)|working changes)$/i);
@@ -245,31 +278,39 @@ export async function compare({ page, repo, photo, confirm }) {
   await show(after, "the added line with its new number");
   const code = before.or(after).getByRole("code");
   await readLines(page, code, { path: file, lines: [versions.original, versions.incoming.line] }, photo, "changes");
+  await confirm();
   return `Read the old and new text at ${filename}:${versions.index + 1}.`;
 }
 
-export async function preview({ page, boot, repo, photo, probe, confirm }) {
-  const path = "day-preview.html";
-  const source = join(repo.path, path);
-  const before = "Morning departures";
-  const after = "Evening departures";
-  const html = heading => `<!doctype html>\n<meta charset="utf-8">\n<h1>${heading}</h1>\n`;
-  await writeFile(source, html(before), { flag: "wx" });
-  const saved = () => route("/api/live/read", { project_id: grant(boot).project_id, path });
-  const field = await openEditor(page, path);
-  assert((await probe(saved)).text === html(before), "The preview source does not match the project.");
-
+async function localPage({ dir, path, initial, updated }, run) {
+  const source = join(dir, path);
+  await writeFile(source, initial, { flag: "wx" });
   // A single-file dev server. Refresh reads the actual saved bytes, never the editor's draft.
   await loopback((request, response) => {
     if (request.method !== "GET" || request.url !== "/") return response.writeHead(404).end();
     readFile(source, "utf8", (error, text) => {
-      if (error || (text !== html(before) && text !== html(after))) return response.writeHead(500).end();
+      if (error || (text !== initial && text !== updated)) return response.writeHead(500).end();
       response.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Refresh: "1",
         "Content-Security-Policy": `default-src 'none'; frame-ancestors ${origin}`,
       }).end(text);
     });
-  }, async url => {
+  }, run);
+}
+
+export async function preview({ page, boot, repo, photo, probe, confirm }) {
+  const path = "day-preview.html";
+  const before = "Morning departures";
+  const after = "Evening departures";
+  const html = heading => `<!doctype html>\n<meta charset="utf-8">\n<h1>${heading}</h1>\n`;
+  const initial = html(before);
+  const updated = html(after);
+  const project_id = grant(boot).project_id;
+  const saved = () => route("/api/live/read", { project_id, path });
+  const serve = repo.servePage ?? localPage;
+  await serve({ dir: repo.path, project_id, path, initial, updated }, async url => {
+    const field = await openFile(page, path);
+    assert((await probe(saved)).text === initial, "The preview source does not match the project.");
     const address = page.getByRole("textbox", { name: "Local address or port", exact: true });
     if (await onScreen(address)) {
       await type(address, `${url}/`);
@@ -289,14 +330,20 @@ export async function preview({ page, boot, repo, photo, probe, confirm }) {
     }
     await together(before);
     await photo("page");
+    const close = action(page, /^close preview\b/i);
+    if (await readOnly(field)) {
+      await use(page, close, "Close preview");
+      throw new NotBuilt(`Saw "${before}" beside ${path}. The file is read-only, so no edit or refresh was tested.`);
+    }
     await replaceLine(field, 2, `<h1>${after}</h1>`);
     await saveInWindow(page);
     await together(after);
     await confirm(async () => {
-      assert((await saved()).text === html(after), "The displayed change did not reach the saved file.");
+      assert((await saved()).text === updated, "The displayed change did not reach the saved file.");
       return `Read back the new heading in ${path} from the granted project.`;
     });
     await photo("changed");
+    await use(page, close, "Close preview");
   });
   return `Beside the editor the local page changed from "${before}" to "${after}" after Save.`;
 }

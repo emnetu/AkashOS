@@ -154,7 +154,7 @@ fn rows(hunks: Vec<DiffHunk>) -> Vec<Row> {
                 && before.kind == DiffLineKind::Removal
             {
                 *to = new;
-                changed_ending = before.ending != line.ending;
+                changed_ending = before.ending != line.ending && before.text == line.text;
                 *was = changed_ending;
                 removed += 1;
             }
@@ -382,7 +382,7 @@ mod tests {
             new_start: 1,
             lines: vec![
                 DiffLine::new("kept", CrLf, Some(1), Some(1)),
-                DiffLine::new("old", CrLf, Some(2), None),
+                DiffLine::new("old", Lf, Some(2), None),
                 DiffLine::new("same", CrLf, Some(3), None),
                 DiffLine::new("new", CrLf, None, Some(2)),
                 DiffLine::new("same", Lf, None, Some(3)),

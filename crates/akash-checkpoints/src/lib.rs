@@ -7,6 +7,7 @@
 //!
 //! Everything here blocks, so call it from a thread that may.
 
+mod marks;
 mod plan;
 mod preview;
 mod progress;
@@ -28,6 +29,7 @@ use akash_proto::{
     Checkpoint, CheckpointDoing, CheckpointId, Covers, Interrupted, RestorePreview, RestoreScope,
     Restored,
 };
+use marks::Marks;
 use plan::Plan;
 use progress::{Meter, Works};
 pub use progress::{Waiting, Work};
@@ -174,8 +176,8 @@ impl Checkpoints {
     /// When nothing changed since the newest one, that one is the answer. Files that change
     /// meanwhile are read again, so this can run while someone works.
     pub fn save(&self, project: &dyn Project, note: &str) -> Result<Checkpoint> {
-        self.on_whole(project, |store, folder, meter| {
-            let (number, row) = self.save_in(store, folder, note, meter)?;
+        self.on_whole(project, |store, marks, folder, meter| {
+            let (number, row) = self.save_in(store, marks, folder, note, meter)?;
             Ok(shown(project, number, row))
         })
     }
@@ -189,8 +191,8 @@ impl Checkpoints {
         scope: &RestoreScope,
     ) -> Result<RestorePreview> {
         let (to, history) = (number(project, to)?, history(scope)?);
-        self.on_whole(project, |store, folder, meter| {
-            let (seen, now) = self.save_in(store, folder, BEFORE_RESTORE, meter)?;
+        self.on_whole(project, |store, marks, folder, meter| {
+            let (seen, now) = self.save_in(store, marks, folder, BEFORE_RESTORE, meter)?;
             let view = store.view()?;
             let (now, then) = (whole(now)?, whole(view.row(to)?)?);
             let plan = Plan {
@@ -217,9 +219,9 @@ impl Checkpoints {
         let (to, seen) = (number(project, to)?, number(project, seen)?);
         let history = history(scope)?;
         let recovery = self.recovery(project)?;
-        self.on_whole(project, |store, folder, meter| {
+        self.on_whole(project, |store, marks, folder, meter| {
             let _going_back = store.go_back();
-            let (undo, now) = self.save_in(store, folder, BEFORE_RESTORE, meter)?;
+            let (undo, now) = self.save_in(store, marks, folder, BEFORE_RESTORE, meter)?;
             meter.start(CheckpointDoing::GoingBack {
                 to: id(project, to),
             });
@@ -307,16 +309,16 @@ impl Checkpoints {
     fn on_whole<T>(
         &self,
         project: &dyn Project,
-        work: impl FnOnce(&Store, &RecoveryFolder, &Meter) -> Result<T>,
+        work: impl FnOnce(&Store, &mut Marks, &RecoveryFolder, &Meter) -> Result<T>,
     ) -> Result<T> {
         let recovery = self.recovery(project)?;
         let folder = recovery.root().map_err(|_| Error::NoFolder)?;
         let meter = Meter::new(&self.works, project.identity());
         self.on(project.identity(), true, |store| {
-            let _saving = store.saving.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut marks = store.saving.lock().unwrap_or_else(PoisonError::into_inner);
             meter.start(CheckpointDoing::Saving);
             clear(store, &recovery)?;
-            work(store, &folder, &meter)
+            work(store, &mut marks, &folder, &meter)
         })
     }
 
@@ -329,24 +331,29 @@ impl Checkpoints {
     fn save_in(
         &self,
         store: &Store,
+        marks: &mut Marks,
         folder: &RecoveryFolder,
         note: &str,
         meter: &Meter,
     ) -> Result<(u64, Row)> {
         let mut rows = store.view()?.rows()?.into_iter();
         let newest = rows.find_map(|(number, row)| Some((number, row.whole.clone()?, row)));
-        let before = newest.as_ref().map(|(_, whole, _)| whole.root);
+        let old = newest.as_ref().map(|(_, whole, _)| whole.root);
         let at_ms = self.kernel.now_ms();
-        let walk = Walk::new(store, before, meter)?;
+        let walk = Walk::new(store, marks, at_ms, meter)?;
         meter.all(match &newest {
             Some((_, whole, _)) => whole.inside.amount(),
             None => tree::count(folder)?,
         });
-        let saved = walk.save(folder)?;
+        let saved = walk.save(folder, old)?;
         let (whole, rest) = saved.ok_or(Error::NoFolder)?;
         if let Some((number, newest, row)) = newest
             && newest.root == whole.root
         {
+            // Repairs what was damaged of it. Usually, nothing is left.
+            if !rest.is_empty() {
+                store.write(|change| change.pieces(&rest))?;
+            }
             return Ok((number, row));
         }
         let row = Row {

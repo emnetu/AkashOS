@@ -1,9 +1,10 @@
 use std::{fs, process::Command, sync::Arc};
 
 use akash_kernel::LinuxKernel;
-use akash_live::{Error, Workspace};
+use akash_live::{Error, SaveOutcome, Workspace};
 use akash_proto::{
-    ChangeKind, CompareProject, Comparison, DiffIssue, DiffKind, ProjectHistory, ProjectRef,
+    ChangeKind, CompareProject, Comparison, DiffIssue, DiffKind, LineEnding, OpenFile,
+    ProjectHistory, ProjectPath, ProjectRef, SaveFile,
 };
 
 fn workspace() -> (tempfile::TempDir, Workspace, ProjectRef) {
@@ -19,11 +20,16 @@ fn workspace() -> (tempfile::TempDir, Workspace, ProjectRef) {
     (root, workspace, ProjectRef { project_id })
 }
 
-fn git(root: &tempfile::TempDir) -> impl Fn(&[&str]) {
+fn git(root: &tempfile::TempDir) -> impl Fn(&[&str]) -> String {
+    git_with_crlf(root, "false")
+}
+
+fn git_with_crlf(root: &tempfile::TempDir, mode: &str) -> impl Fn(&[&str]) -> String {
     let work = root.path().join("work");
+    let autocrlf = format!("core.autocrlf={mode}");
     move |args: &[&str]| {
         // Only the test uses Git, to produce independent inputs for the Rust reader.
-        let status = Command::new("git")
+        let output = Command::new("git")
             .env_clear()
             .env("HOME", root.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -35,15 +41,229 @@ fn git(root: &tempfile::TempDir) -> impl Fn(&[&str]) {
                 "-c",
                 "user.email=river@example.invalid",
                 "-c",
-                "core.autocrlf=false",
+                &autocrlf,
                 "-c",
                 "pack.threads=1",
             ])
             .args(args)
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success());
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
     }
+}
+
+#[tokio::test]
+async fn status_and_comparisons_follow_real_git_checkouts() {
+    for mode in ["true", "false", "input"] {
+        let (root, workspace, project) = workspace();
+        let work = root.path().join("work");
+        let git = git_with_crlf(&root, mode);
+        git(&["init", "-q", "-b", "main"]);
+        fs::create_dir(work.join("src")).unwrap();
+        let path = "src/ferry";
+        for name in [path, "kept"] {
+            fs::write(work.join(name), "first\r\nboat one\r\nlast\r\n").unwrap();
+        }
+        git(&["add", "."]);
+        git(&["commit", "-qm", "Start"]);
+        // Force an actual checkout, rather than testing the bytes we just wrote.
+        fs::remove_file(work.join(path)).unwrap();
+        fs::remove_file(work.join("kept")).unwrap();
+        git(&["restore", "."]);
+        let ending = if mode == "input" {
+            LineEnding::Lf
+        } else {
+            LineEnding::CrLf
+        };
+        let disk = fs::read_to_string(work.join(path)).unwrap();
+        assert_eq!(disk.contains("\r\n"), ending == LineEnding::CrLf);
+        assert_eq!(
+            git(&["show", ":src/ferry"]).contains("\r\n"),
+            mode == "false"
+        );
+        let id = &project.project_id;
+        let compare = |comparison, name: Option<&str>| {
+            workspace.diff(CompareProject {
+                project_id: id.clone(),
+                path: name.map(str::to_owned),
+                comparison,
+                allow_private: false,
+            })
+        };
+        let folder_changed = async || {
+            let root = workspace
+                .list(ProjectPath {
+                    project_id: id.clone(),
+                    path: String::new(),
+                })
+                .await
+                .unwrap();
+            root.iter().find(|e| e.name == "src").unwrap().changed
+        };
+        assert_eq!(git(&["status", "--porcelain"]), "");
+        let clean = workspace.repository(project.clone()).await.unwrap();
+        assert!(
+            !clean.partial && clean.changes.is_empty(),
+            "{mode}: {clean:?}"
+        );
+        let checks = [
+            (Comparison::Working, None),
+            (Comparison::Unstaged, Some(path)),
+        ];
+        for (kind, name) in checks.clone() {
+            let diff = compare(kind, name).await.unwrap();
+            assert!(diff.files.is_empty() && !diff.partial);
+        }
+        assert_eq!(folder_changed().await, Some(false));
+
+        let file = workspace
+            .read(OpenFile {
+                project_id: id.clone(),
+                path: path.into(),
+                allow_private: false,
+            })
+            .await
+            .unwrap();
+        let saved = workspace
+            .save(SaveFile {
+                project_id: id.clone(),
+                path: path.into(),
+                revision: file.revision,
+                text: "first\nboat two\nlast\n".into(),
+                keep_final_newline: false,
+                allow_private: false,
+            })
+            .await
+            .unwrap();
+        let SaveOutcome::Saved(saved) = saved else {
+            panic!("unexpected conflict")
+        };
+        assert_eq!(saved.text, disk.replace("one", "two"));
+        assert_eq!(git(&["status", "--porcelain"]), " M src/ferry\n");
+        let status = workspace.repository(project.clone()).await.unwrap();
+        assert_eq!(status.changes.len(), 1);
+        assert_eq!(status.changes[0].path, path);
+        assert_eq!(status.changes[0].unstaged, Some(ChangeKind::Modified));
+        assert_eq!(folder_changed().await, Some(true));
+        for (kind, name) in checks {
+            let diff = compare(kind, name).await.unwrap();
+            assert!(!diff.partial && diff.files.len() == 1);
+            let lines = &diff.files[0].hunks[0].lines;
+            assert_eq!(lines.len(), 4);
+            assert_eq!(lines[0].ending, ending);
+            assert_eq!(
+                (lines[1].text.as_str(), lines[2].text.as_str()),
+                ("boat one", "boat two")
+            );
+            assert_eq!(lines[2].ending, ending);
+            assert_eq!(lines[2].changed[0].start, 5);
+        }
+        for line in [1, 2, 3] {
+            let page = workspace
+                .history(ProjectHistory {
+                    project_id: id.clone(),
+                    path: Some(path.into()),
+                    line: Some(line),
+                    start: None,
+                    allow_private: false,
+                })
+                .await
+                .unwrap();
+            assert_eq!(page.uncommitted, line == 2);
+            assert_eq!(page.commits[0].line, Some(line));
+        }
+    }
+}
+
+#[tokio::test]
+async fn real_ending_changes_are_not_checkout_conversion() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(work.join("all"), "a\r\nb\r\n").unwrap();
+    fs::write(work.join("mixed"), "a\r\nb\n").unwrap();
+    fs::write(work.join("final"), "a\nb\nc\n").unwrap();
+    fs::write(work.join("staged"), "a\nb\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Start"]);
+    fs::write(work.join("all"), "a\nb\n").unwrap();
+    fs::write(work.join("mixed"), "a\r\nb\r\n").unwrap();
+    fs::write(work.join("final"), "a\r\nb\r\nc").unwrap();
+    fs::write(work.join("staged"), "a\r\nb\r\n").unwrap();
+    git(&["add", "staged"]);
+    assert_eq!(
+        git(&["status", "--porcelain"]),
+        " M all\n M final\n M mixed\nM  staged\n"
+    );
+    let status = workspace.repository(project.clone()).await.unwrap();
+    assert!(!status.partial && status.changes.len() == 4);
+    assert_eq!(status.changes[3].staged, Some(ChangeKind::Modified));
+    assert_eq!(status.changes[3].unstaged, None);
+    let compare = |comparison| {
+        workspace.diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path: None,
+            comparison,
+            allow_private: false,
+        })
+    };
+    let working = compare(Comparison::Working).await.unwrap();
+    assert!(!working.partial && working.files.len() == 4);
+    for file in &working.files {
+        if file.path == "final" {
+            assert_eq!(file.kind, DiffKind::Modified);
+            let lines = &file.hunks[0].lines;
+            assert_eq!(lines.len(), 4);
+            assert_eq!(lines[3].ending, LineEnding::None);
+        } else {
+            assert_eq!(file.kind, DiffKind::LineEndings);
+            assert!(file.hunks.is_empty() && file.issue.is_none());
+        }
+    }
+    // Comparisons of stored blobs are exact, even when the working copy would fold.
+    let staged = compare(Comparison::Staged).await.unwrap();
+    assert_eq!(staged.files.len(), 1);
+    assert_eq!(staged.files[0].hunks[0].lines.len(), 4);
+}
+
+#[tokio::test]
+async fn checkout_matching_recognizes_short_moves_but_never_folds_binary_data() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(work.join("old"), "one\n").unwrap();
+    fs::write(work.join("binary"), b"\0\n").unwrap();
+    fs::write(work.join("invalid"), b"\xff\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Start"]);
+    fs::remove_file(work.join("old")).unwrap();
+    fs::write(work.join("moved"), "one\r\n").unwrap();
+    fs::write(work.join("binary"), b"\0\r\n").unwrap();
+    fs::write(work.join("invalid"), b"\xff\r\n").unwrap();
+    let status = workspace.repository(project.clone()).await.unwrap();
+    assert_eq!(status.changes.len(), 4);
+    let diff = workspace
+        .diff(CompareProject {
+            project_id: project.project_id,
+            path: None,
+            comparison: Comparison::Working,
+            allow_private: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(diff.files.len(), 3);
+    assert_eq!(diff.files[0].issue, Some(DiffIssue::Binary));
+    assert_eq!(diff.files[1].issue, Some(DiffIssue::NotUtf8));
+    assert_eq!(diff.files[2].old_path.as_deref(), Some("old"));
+    assert_eq!(diff.files[2].kind, DiffKind::Renamed);
+    assert!(diff.files[2].hunks.is_empty());
 }
 
 #[tokio::test]
