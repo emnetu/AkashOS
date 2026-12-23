@@ -4,7 +4,7 @@ import { withChrome, withPage } from "../browser.mjs";
 import { openReview, practiceReceipt, readChanges, reviewChoice, startPractice } from "../day-practice.mjs";
 import { file, halfName, projectName, word } from "../day-project.mjs";
 import { bringBack, openNote, restartWindow, terminal, whySlow } from "../day-system.mjs";
-import { crowdedPanels, textInSight, use } from "../day-ui.mjs";
+import { crowdedPanels, requireContent, textInSight, use } from "../day-ui.mjs";
 import { compare, edits, find, pauseLine } from "../day-work.mjs";
 import { checkStep } from "../day.mjs";
 
@@ -14,7 +14,7 @@ test("Find keeps the mode and waits for the last batch and warning before paging
       <button onclick="start(this, 'file ')">Find a file</button>
       <button onclick="start(this, 'find ')">Find in files</button>
       <input role="combobox" aria-label="Ask">
-      <textarea aria-label="timetable.rs" hidden></textarea>
+      <article data-testid="world">timetable.rs<textarea aria-label="timetable.rs" hidden></textarea></article>
       <button onclick="list.textContent = ''">Next file F6</button>
       <div role="group" aria-label="Matches in project"><div role="status"></div>
         <button hidden onclick="list.textContent = ''; add('b.rs:8:1 ${word}')">Next</button>
@@ -157,6 +157,22 @@ test("the standing must be readable, not the empty middle of its wide paragraph"
     assert(await textInSight(standing, changed));
     await page.getByRole("paragraph").evaluate(p => { p.style.transform = "translateX(-3000px)"; });
     assert(!await textInSight(standing, changed));
+  }), { checkGraphics: false }));
+
+test("a breadcrumb, a covered answer and a project outside the camera still leave an empty window", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent(`<nav><button>${projectName}</button></nav><input aria-label="Ask AkashOS">
+      <ul aria-label="Projects" style="transform:translateY(-3000px)"><li><button>Desk</button></li></ul>
+      <article><p>Packing for Tokyo</p></article><article></article>
+      <div id="cover" style="position:fixed;inset:65px 0 0;background:white"></div>`);
+    const check = () => requireContent(page, "reload");
+    await assert.rejects(check(), /No thing or place.*reload/);
+    await page.locator("#cover").evaluate(el => el.remove());
+    await check();
+    await page.getByRole("article").first().evaluate(el => { el.style.opacity = "0"; });
+    await assert.rejects(check(), /No thing or place/);
+    await page.getByRole("list").evaluate(el => { el.style.transform = "none"; });
+    await check();
   }), { checkGraphics: false }));
 
 test("a visible project breadcrumb, not an off-camera heading or a mention, locates the person before restart", () =>
