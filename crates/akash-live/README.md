@@ -91,8 +91,13 @@ Rows and cursor use zero-based terminal cells. Each run has untrusted
 `fg`/`bg` are a palette index or `[r,g,b]`; absent means default. The rest
 of each row is blank. Use `modes` to encode keys and explicit paste. Only
 send mouse and focus events for the terminal itself, not the whole window.
-Synchronized drawing is held for at most eight frame ticks. Don't interpret
-text as markup, links, terminal codes or instructions.
+Don't interpret text as markup, links, terminal codes or instructions.
+
+Each terminal publishes output at most 30 times a second. Resize and exit
+flush the latest screen immediately. An interrupted synchronized drawing
+is shown on the fourth tick. A busy writer can wait on its pipe between
+frames; input and resize still go through. Plain scrolling text can skip
+lines only when they have passed both the screen and its scrollback.
 
 One service-side VT parser per session answers cursor position, device
 status and attributes, character dimensions, default colors and selected
