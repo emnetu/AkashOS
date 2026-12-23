@@ -57,6 +57,7 @@ impl World {
             }
             Deed::ShowNeeds => flag::next(world, false),
             Deed::Help => help::open(world),
+            Deed::EnableMemory | Deed::ForgetMemories { .. } => world.trouble("Not here yet."),
             deed if is_why_slow(&deed) => world.asking.meant.say_why_slow(world),
             Deed::NotPossible { what, why } => world.trouble(match why {
                 WhyNot::Yet => format!("AkashOS can't {what} yet."),
@@ -210,7 +211,7 @@ pub fn Told() -> impl IntoView {
                     view! {
                         <button class="w-offer" on:click=undo>
                             "Undo "
-                            <Keys of="Alt Z" />
+                            <Keys of="Ctrl Z" />
                         </button>
                     }
                 })}

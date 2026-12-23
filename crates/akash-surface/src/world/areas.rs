@@ -66,7 +66,7 @@ use super::{
     system, work,
 };
 pub use super::{
-    agents::{ProjectLine, needs, open_need},
+    agents::{ProjectLine, StartWay, needs, open_need},
     ask::{
         found::{Found, Row, grouped},
         words::Words,

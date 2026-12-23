@@ -2,7 +2,7 @@
 
 use akash_proto::{
     HistoryTarget,
-    HistoryVersion::{self, Item, Pin, Settings},
+    HistoryVersion::{self, Item, Memory, Pin, Settings},
     ItemBody, Live, Placement, PlacementContent, SettingName,
 };
 
@@ -34,9 +34,12 @@ pub(super) fn tell(
             PlacementContent::Live { live, .. } => ("", live_kind(live)),
         },
         Settings { .. } => ("", "your name"),
+        Memory { .. } => ("", "a memory"),
     };
     let again = if back { " back" } else { "" };
     let (did, rest) = match (was, is) {
+        (None, Some(Memory { .. })) if !back => ("Saved", ""),
+        (Some(Memory { .. }), Some(Memory { .. })) if !back => ("Corrected", ""),
         (None, Some(Pin { .. })) => ("Pinned", if back { " again" } else { "" }),
         (None, _) => (if back { "Brought back" } else { "Added" }, ""),
         (Some(Pin { .. }), None) => ("Unpinned", ""),

@@ -19,7 +19,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Space", "Hold it and drag to move everything"),
     ("Ctrl K", "Ask, or say what to do. Just typing works too"),
     ("F8", "Go through what needs you"),
-    ("Alt Z", "Undo what was just done"),
+    ("Ctrl Z", "Undo what was just done"),
     ("Shift Esc", "Leave a terminal"),
     ("?", "Show and close this page"),
 ];

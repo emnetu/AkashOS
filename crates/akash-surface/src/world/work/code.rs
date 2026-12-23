@@ -3,6 +3,7 @@
 use leptos::{either::Either, html, prelude::*};
 
 use super::{
+    areas,
     clash::Choice,
     draft::Standing,
     find::{FILE, FIND},
@@ -79,6 +80,7 @@ pub fn Ways(work: Work) -> impl IntoView {
             <button class="link" on:mousedown=stay on:click=move |_| work.ask(FIND)>
                 "Find in files " <kbd>"Ctrl Shift F"</kbd>
             </button>
+            <areas::StartWay place=work.place />
         </nav>
     }
 }
