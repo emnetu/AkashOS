@@ -79,6 +79,10 @@ enum Problem {
         "Sign in with the GitHub Copilot CLI and reconnect. Secure credential storage is required."
     )]
     SignIn,
+    #[error(
+        "Copilot did not confirm that this conversation was deleted. Check your sessions in the GitHub Copilot CLI."
+    )]
+    Undeleted,
     #[error("Check your connection and try again.")]
     Offline,
     #[error("The AI service is down for the moment. Try again later, or ask without a model.")]
@@ -112,7 +116,7 @@ impl From<Problem> for Notice {
             | Problem::Cli
             | Problem::Interrupted => NoticeReason::ProviderUnreachable,
             Problem::InvalidInput | Problem::InvalidOutput => NoticeReason::InvalidView,
-            Problem::Storage | Problem::Unreadable => NoticeReason::Internal,
+            Problem::Storage | Problem::Unreadable | Problem::Undeleted => NoticeReason::Internal,
             Problem::RateLimit => NoticeReason::UsageLimit,
             _ => NoticeReason::ProviderRejected,
         };
