@@ -111,15 +111,20 @@ impl RecoveryFolder<'_> {
         Ok((to.into_os_string(), Fingerprint::of(&meta)))
     }
 
-    /// Whether this name is taken. Where upper and lower case are the same, also by another
-    /// spelling, which [`Self::entries`] shows.
-    pub fn has(&self, name: &OsStr) -> io::Result<bool> {
+    /// How this name is spelled here, or `None` when nothing has it. Where upper and lower
+    /// case are the same, that isn't always the way it was asked for.
+    pub fn spelled(&self, name: &OsStr) -> io::Result<Option<OsString>> {
         leaf(name)?;
-        match self.dir.symlink_metadata(name) {
-            Ok(_) => Ok(true),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e),
+        let Some(place) = self.place_of(name)? else {
+            return Ok(None);
+        };
+        let names = self.dir.entries()?.map(|entry| Ok(entry?.file_name()));
+        let names = names.collect::<io::Result<Vec<_>>>()?;
+        if names.iter().any(|other| other == name) {
+            return Ok(Some(name.into()));
         }
+        let mut names = names.into_iter();
+        Ok(names.find(|other| self.place_of(other).is_ok_and(|other| other == Some(place))))
     }
 
     pub fn mode(&self) -> io::Result<u32> {
@@ -220,7 +225,13 @@ impl RecoveryFolder<'_> {
     }
 
     pub fn sync(&self) -> io::Result<()> {
-        sync_parent(&self.dir)
+        match sync_parent(&self.dir) {
+            // Not every file system can do this with a folder.
+            Err(e) if matches!(e.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => {
+                Ok(())
+            }
+            synced => synced,
+        }
     }
 
     /// Gives a draft its name, or removes it.
@@ -253,12 +264,21 @@ impl RecoveryFolder<'_> {
         match move_new(&self.dir, name, &self.dir, to) {
             // Not every file system can refuse to replace something.
             Err(e) if matches!(e.kind(), InvalidInput | Unsupported) => {
-                if self.has(to)? {
+                if self.place_of(to)?.is_some() {
                     return Err(ErrorKind::AlreadyExists.into());
                 }
                 self.dir.rename(name, &self.dir, to)
             }
             moved => moved,
+        }
+    }
+
+    /// Two names with the same place lead to the same thing.
+    fn place_of(&self, name: &OsStr) -> io::Result<Option<(u64, u64)>> {
+        match self.dir.symlink_metadata(name) {
+            Ok(meta) => Ok(Some((meta.dev(), meta.ino()))),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
         }
     }
 

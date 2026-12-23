@@ -1,6 +1,7 @@
 mod files;
 mod machine;
 mod project;
+mod restore;
 
 use std::{fs, path::PathBuf, sync::Arc};
 

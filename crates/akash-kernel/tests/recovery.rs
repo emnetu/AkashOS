@@ -185,13 +185,12 @@ fn only_the_spelling_of_a_name_can_change() {
     fs::write(folder.at("Src/a"), "one").unwrap();
     fs::write(folder.at("other"), "two").unwrap();
     let root = folder.root();
-    assert_eq!(
-        root.has(name("src")).unwrap(),
-        cfg!(windows),
-        "{:?}",
-        root.entries(9)
-    );
+    let spelled = |asked: &str| root.spelled(name(asked)).unwrap();
+    assert_eq!(spelled("Src"), Some("Src".into()));
+    assert_eq!(spelled("src"), cfg!(windows).then(|| "Src".into()));
+    assert_eq!(spelled("missing"), None);
     root.respell(name("Src"), name("src")).unwrap();
+    assert_eq!(spelled("src"), Some("src".into()));
     let taken = root.respell(name("src"), name("other")).unwrap_err();
     assert_eq!(taken.kind(), ErrorKind::AlreadyExists);
     let mut entries = root.entries(9).unwrap();
@@ -266,7 +265,7 @@ fn no_name_leads_out_of_its_folder() {
         assert!(root.put_link(name(bad), None, name("a")).is_err(), "{bad}");
         assert!(root.respell(name("inner"), name(bad)).is_err(), "{bad}");
         assert!(root.respell(name(bad), name("new")).is_err(), "{bad}");
-        assert!(root.has(name(bad)).is_err(), "{bad}");
+        assert!(root.spelled(name(bad)).is_err(), "{bad}");
         assert!(put(&root, bad, None, "x").is_err(), "{bad}");
         assert!(put(&root, bad, Some(&print), "x").is_err(), "{bad}");
         assert!(root.remove(name(bad), &print).is_err(), "{bad}");

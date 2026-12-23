@@ -13,21 +13,21 @@ use akash_proto::{Checkpoint, Covers, NotSavedWhy};
 
 use crate::{Folder, data, noise};
 
-type Files = BTreeMap<&'static str, Vec<u8>>;
+pub type Files = BTreeMap<&'static str, Vec<u8>>;
 
 impl Folder {
-    fn write_all(&self, files: &Files) {
+    pub fn write_all(&self, files: &Files) {
         for (path, data) in files {
             self.write(path, data);
         }
     }
 
-    fn save_all(&self, checkpoints: &Checkpoints) -> Checkpoint {
+    pub fn save_all(&self, checkpoints: &Checkpoints) -> Checkpoint {
         checkpoints.save(&*self.project, "Before a test").unwrap()
     }
 }
 
-fn some_files() -> Files {
+pub fn some_files() -> Files {
     BTreeMap::from([
         (".env", b"A private name".to_vec()),
         (".git/HEAD", b"ref: refs/heads/main\n".to_vec()),

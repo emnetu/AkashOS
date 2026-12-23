@@ -32,7 +32,7 @@ pub(crate) const MOST_NAMED: usize = 1_000;
 const CACHE_TAG: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
 /// A name as the file system has it. On Unix, it can be any bytes.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(from = "Written", into = "Written")]
 pub(crate) struct Raw(pub Vec<u8>);
 
@@ -70,6 +70,17 @@ impl Raw {
         name.to_str().map(|name| Self(name.into()))
     }
 
+    /// `None` for one that comes from another system and can't be a name on this one.
+    pub fn os(&self) -> Option<&OsStr> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            Some(OsStr::from_bytes(&self.0))
+        }
+        #[cfg(not(unix))]
+        std::str::from_utf8(&self.0).ok().map(OsStr::new)
+    }
+
     /// For people. Not every name can be shown as it is.
     pub fn shown(&self) -> String {
         let Ok(name) = std::str::from_utf8(&self.0) else {
@@ -97,13 +108,32 @@ impl Raw {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Node {
     File(Kept),
-    Folder {
-        mode: u32,
-        listing: Name,
-    },
+    Folder(Folder),
     /// Where it points, as text.
     Link(Raw),
     NotSaved(NotSavedWhy),
+}
+
+impl Node {
+    pub fn is_folder(&self) -> bool {
+        matches!(self, Self::Folder(_))
+    }
+
+    /// Whether it can come back exactly as it was. For a folder, that says nothing about
+    /// what is in it.
+    pub fn is_certain(&self) -> bool {
+        match self {
+            Self::File(file) => !file.unsettled,
+            Self::Folder(_) | Self::Link(_) => true,
+            Self::NotSaved(_) => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Folder {
+    pub mode: u32,
+    pub listing: Name,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +154,10 @@ impl Listing {
     pub fn get(&self, name: &[u8]) -> Option<&Node> {
         let at = self.0.binary_search_by(|(other, _)| other.0[..].cmp(name));
         Some(&self.0[at.ok()?].1)
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &Raw> {
+        self.0.iter().map(|(name, _)| name)
     }
 }
 
@@ -297,7 +331,10 @@ impl<'a> Walk<'a> {
         };
         Ok(match kind {
             RecoveryKind::Folder => {
-                if matches!(&before, Some(before) if matches!(before.node, Node::Folder { .. })) {
+                if before
+                    .as_ref()
+                    .is_some_and(|before| before.node.is_folder())
+                {
                     return Ok(before);
                 }
                 if name == "node_modules" && !git {
@@ -339,7 +376,7 @@ impl<'a> Walk<'a> {
         };
         Ok(match self.folder(folder, git)? {
             Some((listing, inside)) => Found {
-                node: Node::Folder { mode, listing },
+                node: Node::Folder(Folder { mode, listing }),
                 print: None,
                 inside,
             },
@@ -432,7 +469,7 @@ impl<'a> Walk<'a> {
         let view = self.store.view()?;
         for name in &self.path {
             match view.listing(&listing)?.get(&name.0) {
-                Some(Node::Folder { listing: inner, .. }) => listing = *inner,
+                Some(Node::Folder(inner)) => listing = inner.listing,
                 _ => return Ok(false),
             }
         }
@@ -456,17 +493,17 @@ pub(crate) fn shown<'a>(path: impl IntoIterator<Item = &'a Raw>) -> String {
 
 /// What was at this path, with `/` between the names.
 pub(crate) fn find(view: &View, root: Name, path: &str) -> Result<Option<Node>> {
-    let mut node = Node::Folder {
+    let mut node = Node::Folder(Folder {
         mode: 0,
         listing: root,
-    };
+    });
     for name in path.split('/') {
-        let Node::Folder { listing, .. } = node else {
+        let Node::Folder(folder) = node else {
             // Nobody knows what is in something that wasn't saved.
             let unknown = matches!(node, Node::NotSaved(_));
             return Ok(unknown.then_some(node));
         };
-        match view.listing(&listing)?.get(name.as_bytes()) {
+        match view.listing(&folder.listing)?.get(name.as_bytes()) {
             Some(found) => node = found.clone(),
             None => return Ok(None),
         }
