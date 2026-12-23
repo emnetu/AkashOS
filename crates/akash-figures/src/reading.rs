@@ -262,17 +262,24 @@ fn size(now: f64, before: f64, unit: &Unit) -> Option<Written> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Goal {
     /// A goal is for one recording, such as hours of sleep a night. For a total it is
-    /// multiplied by the days counted, so that both sides cover the same time.
+    /// multiplied by the days that were recorded, so that both sides cover the same time.
     pub target: f64,
     pub text: Written,
+    /// Judged on the exact numbers, also when the value and the target read the same.
     pub met: bool,
-    /// How far the value is from the target, on either side. `None` when it is there.
+    /// How far the value is from the target, on either side, however little that is.
+    /// `None` when it is right on it.
     pub apart: Option<Written>,
     /// Days that met the goal, out of those whose result is known. 0 out of 0 when there is
     /// only today and that can still change.
     pub days_met: usize,
     pub days: usize,
     value: f64,
+}
+
+/// Whether two numbers are equal. Ten times 0.1 is a hair less than 1.
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() <= a.abs().max(b.abs()) * 1e-12
 }
 
 /// Days that pass a test, out of those whose result is known. A day that is not over is
@@ -288,8 +295,8 @@ fn count(view: &View, rising: bool, passes: impl Fn(f64) -> bool) -> (usize, usi
     (known.iter().filter(|passed| **passed).count(), known.len())
 }
 
-/// How many days were on one side of a line, as in "12 of 30 nights were above 7 h".
-/// Counted in the same way as the days of a [`Goal`].
+/// How many days were on one side of a line, as in "12 of 30 nights were above 7 h". One
+/// that is right on it is on neither. Counted in the same way as the days of a [`Goal`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tally {
     pub days: usize,
@@ -314,7 +321,7 @@ impl Tally {
         let series = Series::new(metric, window.now)?;
         let view = series.view(window).filter(|_| line.is_finite())?;
         let (days, out_of) = count(&view, above, |value| {
-            (value > line) == above && Written::between(value, line, &metric.unit).is_some()
+            !same(value, line) && (value > line) == above
         });
         (out_of > 0).then(|| Self {
             days,
@@ -335,25 +342,19 @@ impl Goal {
     fn of(view: &View, value: f64, goal: f64) -> Self {
         let metric = view.series.metric;
         let target = if metric.rollup == Rollup::Sum {
-            let days = view.last - view.begins() + 1;
-            (goal * days as f64).clamp(f64::MIN, f64::MAX)
+            (goal * view.cells.len() as f64).clamp(f64::MIN, f64::MAX)
         } else {
             goal
         };
         let reaches = |value: f64, target: f64| {
-            let there = if metric.higher_is_better {
-                value >= target
-            } else {
-                value <= target
-            };
-            there || Written::between(value, target, &metric.unit).is_none()
+            same(value, target) || (value > target) == metric.higher_is_better
         };
         let (days_met, days) = count(view, metric.higher_is_better, |v| reaches(v, goal));
         Self {
             target,
             text: Written::full(target, &metric.unit),
             met: reaches(value, target),
-            apart: Written::between(value, target, &metric.unit),
+            apart: (!same(value, target)).then(|| Written::apart(value, target, &metric.unit)),
             days_met,
             days,
             value,

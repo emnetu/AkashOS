@@ -226,7 +226,11 @@ pub(crate) fn steps(ms: i64, step: i64) -> i64 {
 /// One value for several. The answer is always finite.
 pub(crate) fn roll(rollup: Rollup, values: impl ExactSizeIterator<Item = f64> + Clone) -> f64 {
     let count = values.len().max(1) as f64;
-    let sum: f64 = values.clone().sum();
+    let mut sum: f64 = values.clone().sum();
+    // Gains and losses that cancel out add up to a speck of dust instead of nothing.
+    if sum.abs() <= values.clone().map(|v| v.abs() * 1e-12).sum() {
+        sum = 0.0;
+    }
     let value = match rollup {
         Rollup::Sum => sum,
         Rollup::Mean if sum.is_finite() => sum / count,

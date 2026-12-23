@@ -200,6 +200,10 @@ fn a_change_is_said_in_the_way_that_means_something() {
     assert_eq!(two_days(Unit::Hours, 7.5, 7.0), "down 30 min");
     assert_eq!(two_days(usd(), -100.0, 50.0), "up $150");
     assert_eq!(two_days(usd(), 0.0, 50.0), "up $50");
+    // It is as precise as the finer of the two numbers is written.
+    assert_eq!(two_days(usd(), 9.8, 10.0), "up 2%");
+    assert_eq!(two_days(Unit::Percent, 99.8, 100.0), "up 0.2 points");
+    assert_eq!(two_days(Unit::Minutes, 7.0, 10.4), "up 3 min");
 }
 
 #[test]
@@ -232,6 +236,9 @@ fn losses_keep_their_sign() {
     assert_eq!(reading.text.to_string(), "\u{2212}$30");
     assert_eq!(reading.best.unwrap().text.to_string(), "$30");
     assert_eq!(reading.worst.unwrap().text.to_string(), "\u{2212}$50");
+    // As floating-point numbers these leave 0.00000000000000006.
+    let even = daily(usd(), Rollup::Sum, [0.1, 0.2, -0.3]);
+    assert_eq!(read(&even, last(3)).text.to_string(), "$0");
 }
 
 #[test]
@@ -276,6 +283,50 @@ fn review_a_whole_dollar_goal_still_counts_cents() {
     assert_eq!((goal.met, goal.days_met), (false, 0));
 }
 
+#[test]
+fn a_total_is_held_against_the_days_that_were_recorded() {
+    let goal = |values: [f64; 3], higher_is_better| {
+        let mut metric = sales(values);
+        metric.goal = Some(10.0);
+        metric.higher_is_better = higher_is_better;
+        let goal = read(&metric, last(3)).goal.unwrap();
+        (goal.target, goal.met)
+    };
+    // Nothing yet today.
+    assert_eq!(goal([10.0, 10.0, NAN], true), (20.0, true));
+    // As a limit, a day nobody recorded leaves no more room for the others.
+    assert_eq!(goal([12.0, NAN, 12.0], false), (20.0, false));
+}
+
+#[test]
+fn a_goal_is_judged_on_the_exact_numbers() {
+    let short_of = |unit, value, goal| {
+        let mut metric = daily(unit, Rollup::Mean, [value]);
+        metric.goal = Some(goal);
+        let goal = read(&metric, last(1)).goal.unwrap();
+        assert_eq!((goal.met, goal.days_met), (false, 0), "{value}");
+        goal.apart.unwrap().to_string()
+    };
+    assert_eq!(short_of(usd(), 9.8, 10.0), "$0.20");
+    // These are written in the same way as the goal.
+    assert_eq!(short_of(usd(), 9.996, 10.0), "$0.004");
+    assert_eq!(short_of(Unit::Hours, 7.495, 7.5), "0.3 min");
+    assert_eq!(short_of(Unit::Percent, 99.96, 100.0), "0.04 points");
+
+    // Adding up tenths ends a hair below 1 here, and a hair above 0.3 and 0.
+    for (values, goal, higher_is_better) in [
+        ([0.1; 10].to_vec(), 0.1, true),
+        (vec![0.1, 0.2], 0.15, false),
+        (vec![0.1, 0.2, -0.3], 0.0, false),
+    ] {
+        let mut metric = sales(values);
+        metric.goal = Some(goal);
+        metric.higher_is_better = higher_is_better;
+        let goal = read(&metric, last(10)).goal.unwrap();
+        assert_eq!((goal.met, goal.apart), (true, None));
+    }
+}
+
 fn tally(tally: Option<Tally>) -> Option<(usize, usize)> {
     tally.map(|tally| (tally.days, tally.out_of))
 }
@@ -300,8 +351,9 @@ fn a_day_counts_against_a_line_once_it_is_known_on_which_side_it_ends() {
     metric.points[3].value = -3.0;
     assert_eq!(sides(&metric, last(5), 4.0), (Some((3, 4)), Some((1, 4))));
 
+    // 7.004 h is written as 7 h as well.
     let sleep = daily(Unit::Hours, Rollup::Mean, [7.0, 7.004, 8.0, 6.0]);
-    assert_eq!(sides(&sleep, last(4), 7.0), (Some((1, 4)), Some((1, 4))));
+    assert_eq!(sides(&sleep, last(4), 7.0), (Some((2, 4)), Some((1, 4))));
     let line = Tally::above(&sleep, last(4), 7.5).unwrap().line;
     assert_eq!(line.to_string(), "7 h 30 min");
 }
