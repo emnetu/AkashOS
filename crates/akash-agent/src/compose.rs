@@ -256,6 +256,7 @@ fn card(q: &Intent, kind: ItemKind, items: &[&Item], emphasis: Emphasis) -> Card
         note: None,
         items: items.iter().take(count).map(|i| i.id.clone()).collect(),
         window_days: (kind == ItemKind::Metric).then_some(q.days),
+        window_ended_days_ago: None,
         drill: Some(drill),
     }
 }

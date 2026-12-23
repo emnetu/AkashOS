@@ -142,6 +142,7 @@ struct Fields<'a> {
     title: Option<&'a str>,
     note: Option<&'a str>,
     window_days: Option<u16>,
+    window_ended_days_ago: Option<u16>,
     drill: Option<&'a DrillTarget>,
 }
 
@@ -195,6 +196,14 @@ impl<'a> Check<'a> {
             self.fault(
                 format!("{at}.window_days"),
                 "Only metrics and charts accept a window of 1-366 days.",
+            );
+        }
+        if let Some(ago) = fields.window_ended_days_ago
+            && (fields.window_days.is_none() || ago > MAX_WINDOW_DAYS)
+        {
+            self.fault(
+                format!("{at}.window_ended_days_ago"),
+                "Needs a window, and at most 366 days.",
             );
         }
         let target = match fields.drill {
@@ -271,6 +280,7 @@ pub fn check_plan(plan: &ViewPlan) -> Result<(), Vec<Fault>> {
                 title: card.title.as_deref(),
                 note: card.note.as_deref(),
                 window_days: card.window_days,
+                window_ended_days_ago: card.window_ended_days_ago,
                 drill: card.drill.as_ref(),
             },
             card.items.iter().map(|key| (key, None)),
@@ -311,6 +321,7 @@ pub fn check_view(view: &ViewSpec) -> Result<(), Vec<Fault>> {
                 title: card.title.as_deref(),
                 note: card.note.as_deref(),
                 window_days: card.window_days,
+                window_ended_days_ago: card.window_ended_days_ago,
                 drill: card.drill.as_ref(),
             },
             card.items.iter().map(|item| (&item.id, Some(item))),

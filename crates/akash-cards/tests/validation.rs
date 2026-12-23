@@ -14,6 +14,7 @@ fn plan() -> ViewPlan {
             note: None,
             items: vec!["note-one".into()],
             window_days: None,
+            window_ended_days_ago: None,
             drill: Some(DrillTarget::Item {
                 id: "note-one".into(),
             }),
@@ -68,6 +69,15 @@ fn rejects_non_text_copy_and_invalid_windows() {
         p.cards[0].window_days = Some(days);
         assert!(check_plan(&p).is_err());
     }
+    let at = "cards[0].window_ended_days_ago";
+    p.cards[0].window_days = Some(1);
+    p.cards[0].window_ended_days_ago = Some(1);
+    assert!(check_plan(&p).is_ok());
+    p.cards[0].window_ended_days_ago = Some(u16::MAX);
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, at);
+    p.cards[0].window_days = None;
+    p.cards[0].window_ended_days_ago = Some(1);
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, at);
 }
 
 #[test]
@@ -100,6 +110,7 @@ fn checks_finished_view_independently_of_plan() {
             note: None,
             items: vec![item],
             window_days: None,
+            window_ended_days_ago: None,
             drill: None,
         }],
         followups: vec![],
