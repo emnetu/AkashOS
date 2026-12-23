@@ -139,6 +139,8 @@ pub enum RunStepKind {
     Finished,
     Stopped,
     Failed,
+    /// The person let it go on, or sent it back.
+    Resumed,
     Applied,
     Undone,
 }
@@ -258,8 +260,19 @@ pub enum RunReply {
     Agent,
 }
 
-/// `POST /api/run/stop` and `/api/run/resume` answer with the [`Run`], `/api/run/get` with
-/// [`RunDetail`], `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
+/// `POST /api/run/resume`: answers with the [`Run`]. Lets a stopped or failed run go on, and
+/// sends back a finished one. The agent keeps its copy with its changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunResume {
+    pub run_id: RunId,
+    /// What the agent hears first, in the person's words. A finished run needs them.
+    #[serde(default)]
+    pub words: Option<String>,
+}
+
+/// `POST /api/run/stop` answers with the [`Run`], `/api/run/get` with [`RunDetail`],
+/// `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
 /// `/api/run/remove` deletes a run and its copy. It never touches the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
