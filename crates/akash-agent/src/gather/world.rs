@@ -371,6 +371,8 @@ impl World {
     /// "Who runs the hall" is about a person, if somebody's role has the hall in it.
     pub fn name_the_role(&self, clause: &mut Clause) {
         const RUNS: &[&str] = &[
+            "take",
+            "shoot",
             "run",
             "manag",
             "handl",
@@ -386,14 +388,14 @@ impl World {
             "engineer",
             "work",
         ];
-        let topic = |p: &&Part| p.need == Need::Topic && !p.not;
+        let topic = |p: &&Part| matches!(p.need, Need::Topic | Need::Kind(_)) && !p.not;
         let runs = |p: &Part| RUNS.contains(&stem(&p.said).as_str());
         if !clause.parts.iter().filter(topic).any(runs) {
             return;
         }
         let known = |role: &[Word]| {
             let says = |p: &&Part| {
-                let sure = |w: &Word| p.echoes.iter().any(|(e, s)| *s > 0.7 && *e == w.stem);
+                let sure = |w: &Word| p.echoes.iter().any(|(e, s)| *s > 0.5 && *e == w.stem);
                 role.iter().any(sure) || role.iter().any(|w| kin(&w.stem, &stem(&p.said)) > 0.0)
             };
             let heavy = clause.parts.iter().filter(topic).filter(|p| p.gain > 0.2);
@@ -407,7 +409,9 @@ impl World {
             && *most > 0
             && rest.first().is_none_or(|(next, _)| next < most)
         {
-            clause.parts.retain(|p| p.need != Need::Topic);
+            clause
+                .parts
+                .retain(|p| !matches!(p.need, Need::Topic | Need::Kind(_)));
             clause.parts.push(Part {
                 need: Need::Who(*who, Tie::Any),
                 gain: 1.2,
@@ -439,6 +443,12 @@ impl World {
     /// Whether something is about this, rather than only mentioning it.
     pub fn titled(&self, stem: &str) -> bool {
         self.known.get(stem).is_some_and(|(_, best)| *best >= GIST)
+    }
+
+    /// Whether the title of one item has any of these stems.
+    pub fn title_says(&self, item: usize, stems: &[String]) -> bool {
+        let title = self.entries[item].names.first();
+        title.is_some_and(|title| stems.iter().any(|stem| title.contains(stem)))
     }
 
     /// Whether something has one of these words in its title.

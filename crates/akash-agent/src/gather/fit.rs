@@ -122,7 +122,7 @@ impl Finder<'_> {
 
     /// `None` when an item of this kind has no such state.
     fn holds(&self, state: State, item: &Item) -> Option<bool> {
-        let late = |ms: i64| self.day.distance(ms) < 0;
+        let late = |ms: i64| ms < self.day.now;
         Some(match (state, &item.body) {
             (State::Reply, ItemBody::Email(m)) => m.needs_reply,
             (State::Unread, ItemBody::Email(m)) => m.unread,
@@ -466,7 +466,7 @@ impl Finder<'_> {
         let fits = self.all().filter_map(|i| self.fit(clause, i, &none));
         let mut fits = self.closest(clause, fits.collect());
         let timed = clause.when().is_some() || clause.states().any(|s| s == State::Done);
-        if !timed {
+        if !timed || clause.asks(Asks::Free) {
             fits.retain(|f| !self.stale(f.item));
         }
         self.leaning(clause, fits, 0.0)
@@ -573,7 +573,11 @@ impl Finder<'_> {
             fits.retain(|f| !mail(f));
         }
         let kind = self.item(best.item).kind();
-        if clause.count == Count::One && fits.iter().any(|f| self.item(f.item).kind() == kind) {
+        let timely = matches!(clause.order, Some(Order::Newest | Order::Oldest));
+        if clause.count == Count::One
+            && !timely
+            && fits.iter().any(|f| self.item(f.item).kind() == kind)
+        {
             fits.retain(|f| self.item(f.item).kind() == kind);
         }
         // How something is going shows in what is still to do, who is waiting and what it all
@@ -724,8 +728,9 @@ impl Finder<'_> {
                     || asks(&factual) && subject);
         let total = |f: &Fit| f.topic + f.edge;
         // When only one can win, a better match beats a more pressing one.
+        let timely = matches!(clause.order, Some(Order::Newest | Order::Oldest)) && single;
         fits.sort_by(|a, b| {
-            if subject && single && (total(a) - total(b)).abs() > 0.12 {
+            if subject && single && !timely && (total(a) - total(b)).abs() > 0.12 {
                 return total(b).total_cmp(&total(a));
             }
             let key = |f: &Fit| self.order(clause.order, f.item);
@@ -741,7 +746,10 @@ impl Finder<'_> {
             }
         }
         let mut items: Vec<usize> = fits.iter().map(|f| f.item).collect();
-        items.sort_by_key(|&i| kinds.iter().position(|k| *k == self.item(i).kind()));
+        // "The latest on the hinges" is whatever came last, a letter or a note.
+        if !timely || clause.kinds().next().is_some() {
+            items.sort_by_key(|&i| kinds.iter().position(|k| *k == self.item(i).kind()));
+        }
         if let Some(n) = clause.nth {
             return items.get(n).map(|&i| vec![i]).unwrap_or_default();
         }

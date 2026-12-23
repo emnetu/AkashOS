@@ -493,6 +493,12 @@ impl Reader<'_> {
             {
                 None
             }
+            // "Have to be at tomorrow" is not "at tomorrow".
+            "at" if clock(self.at(i + 1)).is_none()
+                && !matches!(self.at(i + 1), "the" | "noon" | "midday" | "night") =>
+            {
+                None
+            }
             "on" | "at" | "in" | "during" | "over" | "for" | "of" | "throughout" => point(i + 1),
             _ => point(i),
         }
