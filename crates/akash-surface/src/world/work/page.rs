@@ -1,14 +1,13 @@
 //! The page beside the code. Only opening an address starts looking for its server.
 
 use akash_proto::{Deed, DevServer, Live, Offer, WebAddress};
-use akash_space::Size;
+use akash_space::{Rect, Size};
 use leptos::{html, prelude::*};
 
 use super::{
     super::{
         areas::{self, Words},
         focus::{self, Why},
-        layout::{GAP, READABLE},
         state::{New, Thing, World},
     },
     Body,
@@ -117,19 +116,30 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
 
 fn open(work: Work, server: DevServer) {
     let world = work.area.world;
-    if let Some(thing) = work.place.named(PAGE) {
-        if work.page.server.get_untracked() == Some(server) {
-            if world.at.get_untracked().thing != Some(thing.key) {
-                world.trail.interrupt(world, Why::Opened(thing.key));
-            }
-            world.approach(thing);
-            return;
-        }
+    if let Some(thing) = work.place.named(PAGE)
+        && work.page.server.get_untracked() != Some(server)
+    {
         world.close(thing);
     }
     world.draw_place(work.place);
     work.go_in();
     work.page.watch(Some(server));
+    if let Some(thing) = work.place.named(PAGE) {
+        together(work, thing);
+    }
+}
+
+fn together(work: Work, page: Thing) {
+    let world = work.area.world;
+    if world.is_in(work.place)
+        && !world.asking.is_open()
+        && let Some(code) = work.thing()
+        && world.at.get_untracked().thing == Some(code.key)
+    {
+        world.trail.interrupt(world, Why::Opened(page.key));
+        let code = world.rect(code);
+        world.show(Rect::around([code, world.rect(page)]).unwrap_or(code));
+    }
 }
 
 #[component]
@@ -163,20 +173,7 @@ pub(super) fn Address(work: Work) -> impl IntoView {
             return;
         }
         let thing = world.beside(work.place, new);
-        if world.is_in(work.place)
-            && !world.asking.is_open()
-            && let Some(code) = work.thing()
-            && world.at.get_untracked().thing == Some(code.key)
-        {
-            world.trail.interrupt(world, Why::Opened(thing.key));
-            world.travel(world.view.goal().making_room(
-                world.rect(thing),
-                Some(world.rect(code)),
-                world.view.screen(),
-                GAP,
-                READABLE,
-            ));
-        }
+        together(work, thing);
     });
     let waiting = move || {
         work.place.things.track();
