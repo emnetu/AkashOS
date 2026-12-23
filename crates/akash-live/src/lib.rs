@@ -10,7 +10,7 @@ pub use terminal::Listener;
 use std::sync::Arc;
 
 use akash_kernel::{Kernel, Project, SharedKernel};
-use akash_proto::{GrantedProject, LiveCatalog, ProjectId};
+use akash_proto::{GrantedProject, LiveCatalog, PlaceId, ProjectId};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use tokio::sync::Semaphore;
 
@@ -68,6 +68,7 @@ impl Workspace {
             projects.push((
                 GrantedProject {
                     project_id: id,
+                    place: PlaceId(grant.identity().into()),
                     name: grant.name().into(),
                 },
                 grant.clone(),

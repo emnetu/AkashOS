@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 use akash_kernel::{LinuxKernel, SharedKernel};
+use akash_proto::{Spot, World};
 use serde_json::Value;
 
 use super::*;
@@ -299,4 +300,81 @@ async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_indepen
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }
+}
+
+#[tokio::test]
+async fn a_place_stays_where_it_was_put() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("river")).unwrap();
+    fs::create_dir(root.join("lake")).unwrap();
+    let start = async |folders: &[&str]| {
+        let mut kernel =
+            LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0").unwrap();
+        for name in folders {
+            kernel = kernel.with_project(root.join(name)).unwrap();
+        }
+        granted(Arc::new(kernel), root).await
+    };
+    let world =
+        async |app: &Router| -> World { call(app, Method::GET, "/api/world", "").await.json() };
+
+    let app = start(&["river", "lake"]).await;
+    let first = world(&app).await;
+    assert_eq!(first.places[1].name, "river");
+    assert!(first.places.iter().all(|p| p.spot.is_none()));
+    let river = format!("/api/world/place/{}", first.places[1].id.0);
+    let put = async |path: String, body: Value| {
+        call(&app, Method::PUT, &path, &body.to_string())
+            .await
+            .status
+    };
+    let view = json!({"x": 1.0, "y": 2.0, "zoom": 0.5});
+    assert_eq!(
+        put(format!("{river}/spot"), json!({"x": 40.0, "y": -7.5})).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        put("/api/world/view".into(), view.clone()).await,
+        StatusCode::NO_CONTENT
+    );
+    for (path, body, status) in [
+        (
+            format!("{river}/spot"),
+            json!({"x": 1e300, "y": 0.0}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "/api/world/view".into(),
+            json!({"x": 0.0, "y": 0.0, "zoom": 0.0}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "/api/world/place/unknown/spot".into(),
+            json!({"x": 0.0, "y": 0.0}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        assert_eq!(put(path, body).await, status);
+    }
+    let open = call(&app, Method::DELETE, &river, "").await;
+    assert_eq!(open.status, StatusCode::CONFLICT);
+    drop(app);
+
+    let app = start(&["river"]).await;
+    let again = world(&app).await;
+    let [lake, river] = again.places.as_slice() else {
+        panic!("{again:?}")
+    };
+    assert_eq!(river.id, first.places[1].id);
+    assert_ne!(river.project, first.places[1].project);
+    assert_eq!(river.spot, Some(Spot { x: 40.0, y: -7.5 }));
+    assert_eq!(serde_json::to_value(again.view).unwrap(), view);
+    assert_eq!((lake.project.as_ref(), lake.spot), (None, None));
+
+    let forgotten = format!("/api/world/place/{}", lake.id.0);
+    let answer = call(&app, Method::DELETE, &forgotten, "").await;
+    assert_eq!(answer.status, StatusCode::NO_CONTENT);
+    assert_eq!(world(&app).await.places.len(), 1);
+    assert!(root.join("lake").is_dir());
 }

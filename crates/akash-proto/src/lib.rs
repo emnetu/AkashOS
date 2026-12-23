@@ -8,16 +8,20 @@
 //!   id was replaced with the real item it names.
 
 mod api;
+mod deed;
 mod item;
 mod live;
+mod place;
 mod screen;
 mod stream;
 mod view;
 mod web;
 
 pub use api::*;
+pub use deed::*;
 pub use item::*;
 pub use live::*;
+pub use place::*;
 pub use screen::*;
 pub use stream::*;
 pub use view::*;
