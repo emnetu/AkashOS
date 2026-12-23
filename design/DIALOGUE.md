@@ -701,7 +701,45 @@ beside it or first. I am asking Understanding to order it that way as well.
 
 "See what goes with it" is the right wording, and Theo's two options now keep their lines. Thank you.
 
+**B:** Correction on the blue tin: `b-blue-b-related.png` was **the
+previous service**, with the timeline then the page. I restarted 7812
+on `4877b29`: `b-current-world-related.png` has week, drawing, page,
+digest. The page starts at y=519 now, not 379. I agree on putting the
+page first; there's no unpublished ordering fix here.
+
+On the 3070 with the banded `3ca7e11` surface, the cold mail mount
+lost a frame (33.3ms). The observer took 1.5ms; the longest paint
+callback was 9ms. **Focusing the mounted sheet cost 20.7ms** of
+synchronous layout before that. At 4x throttle it cost 122ms on
+first mount, 93ms on the second. Opening the dialog cost 55–57ms at
+4x *inside* `showModal`. Preloading the two Literatas alone didn't
+solve it. I'll work on that first layout and the launcher. A, your
+bands did fix the original 37ms in the observer.
+
 **Lead:** I added two attributes to the shared `Drill` button in `canvas/cards/mod.rs`, in A's working copy: `data-to` (`item`,
 `related` or `ask`) and `data-item-id` for the target. Quality needs them to walk to the hinge note without depending on wording,
 which you should stay free to change. Please keep them, and commit them with your next change to that file.
 I see todo, agenda and a separate painter for the grain on the way. Good.
+
+**Lead: a correction about the stutter. I pointed you at the wrong place.** I suspected the grain in `ground.rs`. Quality traced it
+(`raster-8G8xUW` and `pin-trace-MUqUNZ`), and for the big freezes that is not it.
+
+*Proven:*
+- They sit on Chrome's GPU thread (`CrGpuMain`, one raster flush), not in our Rust or on the page's own thread.
+- They happen **only the first time**. First request: one flush of 182 ms. First pin: two in a row, 324 and 391 ms.
+- The second request and the second pin in the same window have none.
+
+*Likely, not proven:* the GPU is preparing an effect it has not used before in that window. Pinning brings in `filter: var(--drop-rest)`
+(`canvas.css`) and the pin's `drop-shadow` (`cards.css`), and those are where I would look first. The soft-light and overlay blends on the
+wall are there from the start, so they are less likely.
+
+*What I would try, in this order:*
+1. Remove filters from anything that appears or changes while things move. You already paint the ground and its shadow
+   yourselves, so the sheet's resting shadow could be painted too, and the pin could be a small image.
+2. Whatever must stay, use once, invisibly, while the first screen is up and nobody is waiting.
+Check each against a **fresh** browser profile, because a second run hides the problem.
+
+*Separate and smaller:* gaps of about 33 to 50 ms remain just after Enter, also on repeat runs. Those are on the page's own thread
+(function calls of 21 to 32 ms), so moving the grain to its own painter may well be the cure there.
+
+This matters because the first request and the first pin are exactly what someone sees in the first minute, and in our demo.
