@@ -33,11 +33,7 @@ pub enum Deed {
         to: Setting,
         was: Setting,
     },
-    /// Without `about`: all of them. It only shows, and changes nothing.
-    ShowSettings {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        about: Option<SettingName>,
-    },
+    ShowSettings,
     Help,
     /// Opens the way to connect. The person still signs in themselves.
     Connect {
@@ -118,11 +114,9 @@ pub enum Deed {
         action: ItemAction,
     },
 
-    /// Understood, but AkashOS can't do it. `what` finishes "AkashOS can't …".
+    /// Understood, but AkashOS can't do it. `what` finishes "AkashOS can't … yet".
     NotPossible {
         what: String,
-        #[serde(default)]
-        why: WhyNot,
     },
 }
 
@@ -135,31 +129,6 @@ pub enum Setting {
     Motion(MotionPreference),
     /// Who answers requests. `None` means the local composer.
     Provider(Option<ProviderId>),
-    TextSize(u8),
-    CodeSize(u8),
-    WrapLines(bool),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SettingName {
-    Appearance,
-    Theme,
-    Motion,
-    Provider,
-    TextSize,
-    CodeSize,
-    WrapLines,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WhyNot {
-    /// Nobody has built it.
-    #[default]
-    Yet,
-    /// The computer around AkashOS looks after that: its volume, its network, its power.
-    OutOfReach,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
