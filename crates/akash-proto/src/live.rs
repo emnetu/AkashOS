@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{PlaceId, Video, WebPage};
+use crate::{DevServer, PlaceId, Video, WebPage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -23,6 +23,7 @@ pub enum Live {
     Repository { project_id: ProjectId },
     Video(Video),
     WebPage(WebPage),
+    DevServer(DevServer),
 }
 
 /// The active ids at boot, independent of the pins that reference them.

@@ -1,6 +1,8 @@
-//! A pasted address stays in the surface. Only a known provider and a checked
-//! resource id can be pinned. Neither parsing nor restoring a pin grants consent
-//! to load a frame: the person opens it explicitly.
+//! A pasted address stays in the surface. A pin names a provider and resource
+//! or a loopback host and port. Parsing or restoring it never grants permission
+//! to contact the site.
+
+use std::num::NonZeroU16;
 
 use serde::{Deserialize, Serialize};
 use url::{Position, Url};
@@ -11,8 +13,65 @@ const YOUTUBE: &str = "https://www.youtube-nocookie.com";
 const VIMEO: &str = "https://player.vimeo.com";
 const SPOTIFY: &str = "https://open.spotify.com";
 
-/// The surface's entire `frame-src` list. The service does not fetch these URLs.
+/// Official player origins for `frame-src`. The service does not fetch these URLs.
 pub const EMBED_ORIGINS: &[&str] = &[YOUTUBE, VIMEO, SPOTIFY];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DevHost {
+    #[serde(rename = "localhost")]
+    Localhost,
+    #[serde(rename = "127.0.0.1")]
+    Ipv4,
+}
+
+/// Always the root of an HTTP server on the browser's machine, not the container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DevServer {
+    pub host: DevHost,
+    pub port: NonZeroU16,
+}
+
+impl DevServer {
+    fn parse_http(rest: &str) -> Option<Self> {
+        // Check the literal host before URL normalization turns e.g. 127.1 into 127.0.0.1.
+        let (host, port) = rest.strip_suffix('/').unwrap_or(rest).split_once(':')?;
+        let host = match host {
+            "127.0.0.1" => DevHost::Ipv4,
+            name if name.eq_ignore_ascii_case("localhost") => DevHost::Localhost,
+            _ => return None,
+        };
+        if !port.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(Self {
+            host,
+            port: port.parse().ok()?,
+        })
+    }
+
+    pub fn url(self) -> String {
+        let host = match self.host {
+            DevHost::Localhost => "localhost",
+            DevHost::Ipv4 => "127.0.0.1",
+        };
+        format!("http://{host}:{}/", self.port)
+    }
+
+    /// Check the browser's published port, even when the two names differ.
+    pub fn can_preview_on(self, surface_origin: &str) -> bool {
+        Url::parse(surface_origin).is_ok_and(|surface| {
+            matches!(surface.scheme(), "http" | "https")
+                && matches!(
+                    surface.host_str(),
+                    Some("localhost" | "127.0.0.1" | "[::1]")
+                )
+                && surface
+                    .port_or_known_default()
+                    .is_some_and(|port| port != self.port.get())
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WebPlayer {
@@ -111,7 +170,10 @@ impl TryFrom<String> for SpotifyId {
 
 /// Not a wire type. A browser-only address can contain a private query or fragment.
 #[derive(Clone)]
-pub struct WebAddress(Url);
+pub struct WebAddress {
+    url: Url,
+    server: Option<DevServer>,
+}
 
 impl WebAddress {
     pub fn parse(text: &str) -> Result<Self, &'static str> {
@@ -130,20 +192,28 @@ impl WebAddress {
         if !url.has_host() || !url.username().is_empty() || url.password().is_some() {
             return Err(INVALID);
         }
-        Ok(Self(url))
+        let server = if url.scheme() == "http" {
+            DevServer::parse_http(rest)
+        } else {
+            None
+        };
+        Ok(Self { url, server })
     }
 
     pub fn site(&self) -> &str {
-        &self.0[Position::BeforeHost..Position::AfterPort]
+        &self.url[Position::BeforeHost..Position::AfterPort]
     }
 
     pub fn href(&self) -> &str {
-        self.0.as_str()
+        self.url.as_str()
     }
 
     /// `None` means offer a link, not a speculative request to see if framing works.
     pub fn live(&self) -> Option<Live> {
-        let url = &self.0;
+        if let Some(server) = self.server {
+            return Some(Live::DevServer(server));
+        }
+        let url = &self.url;
         if url.scheme() != "https" || url.port().is_some() {
             return None;
         }
@@ -191,7 +261,7 @@ impl Live {
     /// Only mount after a person opens this placement. A restored reference is inert.
     pub fn web_frame(&self) -> Option<WebFrame> {
         // An opaque origin breaks video loading and makes Spotify's Pause
-        // restart playback. Only remote player origins are allowed by frame-src.
+        // restart playback. Player URLs always use the remote origins above.
         const PLAYER_SANDBOX: &str = "allow-scripts allow-same-origin";
         Some(match self {
             Self::Video(Video::YouTube(id)) => WebFrame {
