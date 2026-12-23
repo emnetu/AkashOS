@@ -539,15 +539,18 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
     let mut bad = good.clone();
     bad.id = "undrawable".into();
     bad.title = "Hidden\u{202e}title".into();
-    agent.fs.put_all(vec![bad, good.clone()]).unwrap();
+    agent.fs.put_all(vec![bad.clone(), good.clone()]).unwrap();
     let ask = Ask::Request {
         request: mail().request,
     };
     let mut selection = Selection::gather(&agent.fs, &ask, mail().day)
         .unwrap()
         .unwrap();
-    assert_eq!(selection.hits.len(), 2);
-    selection.hits.sort_by_key(|h| h.item.id == good.id);
+    // Gathering leaves it out. The prompt would too.
+    assert_eq!(selection.hits.len(), 1);
+    let mut hit = selection.hits[0].clone();
+    hit.item = bad;
+    selection.hits.insert(0, hit);
     let input = prompt::input(&mut selection).unwrap();
     assert_eq!(selection.hits.len(), 1);
     assert_eq!(selection.hits[0].item, good);
