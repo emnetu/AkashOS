@@ -2,8 +2,9 @@
 
 use akash_live::Error;
 use akash_proto::{
-    ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository, SaveFile, TerminalClose,
-    TerminalCursor, TerminalInput, TerminalOpen, TerminalResize, TerminalSession, WatchFile,
+    OpenFile, ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository, SaveFile,
+    TerminalClose, TerminalCursor, TerminalInput, TerminalOpen, TerminalResize, TerminalSession,
+    WatchFile,
 };
 use axum::{
     Json,
@@ -36,16 +37,16 @@ impl From<Error> for Fault {
     fn from(error: Error) -> Self {
         let status = match error {
             Error::Ended => StatusCode::GONE,
-            Error::Input | Error::Size | Error::Binary | Error::Repository => {
+            Error::Input | Error::Size | Error::Binary | Error::Encoding | Error::Repository => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
             Error::Terminal => StatusCode::SERVICE_UNAVAILABLE,
             Error::Id | Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
-            Error::Denied => StatusCode::FORBIDDEN,
+            Error::Denied | Error::Private => StatusCode::FORBIDDEN,
             Error::Missing => StatusCode::NOT_FOUND,
             Error::Conflict => StatusCode::CONFLICT,
-            Error::Limit => StatusCode::PAYLOAD_TOO_LARGE,
+            Error::Limit | Error::LargeFile => StatusCode::PAYLOAD_TOO_LARGE,
         };
         Self::new(status, error.to_string())
     }
@@ -77,7 +78,7 @@ async fn list(
     Ok(Json(s.live.list(request).await?))
 }
 
-async fn read(State(s): Shared, Body(request): Body<ProjectPath>) -> Reply<Json<ProjectFile>> {
+async fn read(State(s): Shared, Body(request): Body<OpenFile>) -> Reply<Json<ProjectFile>> {
     Ok(Json(s.live.read(request).await?))
 }
 

@@ -139,12 +139,21 @@ async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
         json!({"project_id":river,"path":""}),
     )
     .await;
+    let entries = listing.json::<Vec<ProjectEntry>>();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].name, ".env");
+    assert!(entries[0].private && !entries[0].blocked);
+    assert_eq!(entries[1].name, "main.rs");
+    assert!(!entries[1].private && !entries[1].directory);
+    let mut private = json!({"project_id":river,"path":".env"});
     assert_eq!(
-        listing.json::<Vec<ProjectEntry>>(),
-        [ProjectEntry {
-            name: "main.rs".into(),
-            directory: false,
-        }]
+        post(&app, "/api/live/read", private.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    private["allow_private"] = json!(true);
+    assert_eq!(
+        post(&app, "/api/live/read", private).await.status,
+        StatusCode::OK
     );
     let file = json!({"project_id":river,"path":"main.rs"});
     let first = post(&app, "/api/live/read", file.clone())
@@ -200,7 +209,13 @@ async fn the_editor_rejects_paths_outside_the_grant_binary_files_and_large_files
         .await;
         assert_eq!(answer.status.as_u16(), status, "{name}");
         assert_eq!(answer.header("cache-control"), "no-store");
-        answer.json::<ApiError>();
+        let message = answer.json::<ApiError>().message;
+        match name {
+            "zero" => assert!(message.contains("binary")),
+            "binary" => assert!(message.contains("UTF-8")),
+            "large" => assert!(message.contains("256 KiB")),
+            _ => {}
+        }
     }
     let missing = post(
         &app,

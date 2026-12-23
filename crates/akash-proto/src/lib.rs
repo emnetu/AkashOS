@@ -8,6 +8,7 @@
 //!   id was replaced with the real item it names.
 
 mod api;
+mod code;
 mod item;
 mod live;
 mod run;
@@ -15,6 +16,7 @@ mod view;
 mod web;
 
 pub use api::*;
+pub use code::*;
 pub use item::*;
 pub use live::*;
 pub use run::*;

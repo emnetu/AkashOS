@@ -30,12 +30,18 @@ pub enum Error {
     Id,
     #[error("That path is not available in this project.")]
     Denied,
+    #[error("This name looks private. Choose to open it explicitly.")]
+    Private,
     #[error("That file or repository isn't here.")]
     Missing,
     #[error("This file changed elsewhere. Read it again before saving.")]
     Conflict,
-    #[error("This file is not UTF-8 text.")]
+    #[error("This is a binary file, not editable text.")]
     Binary,
+    #[error("This text is not encoded as UTF-8.")]
+    Encoding,
+    #[error("This file is too large to edit. The limit is 256 KiB.")]
+    LargeFile,
     #[error("That is too large for this workspace.")]
     Limit,
     #[error("The project could not be read or saved.")]

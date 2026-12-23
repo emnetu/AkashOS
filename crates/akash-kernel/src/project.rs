@@ -14,6 +14,8 @@ use crate::{KernelError, Result};
 pub struct Entry {
     pub name: String,
     pub directory: bool,
+    pub private: bool,
+    pub blocked: bool,
 }
 
 /// The master side of a terminal. Dropping it ends the workspace lease.
@@ -31,10 +33,20 @@ pub trait Project: Send + Sync + 'static {
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>>;
     /// Keep writable project files separate from trusted application files.
     fn require_separate(&self, private: &Path) -> Result<()>;
-    fn list(&self, directory: &str) -> io::Result<Vec<Entry>>;
+    /// Names for the person, including entries that cannot safely be opened.
+    fn browse(&self, directory: &str) -> io::Result<Vec<Entry>>;
+    /// Automatic walks never descend into a private directory or a link.
+    fn list(&self, directory: &str) -> io::Result<Vec<Entry>> {
+        let mut entries = self.browse(directory)?;
+        entries.retain(|entry| !entry.private && !entry.blocked);
+        Ok(entries)
+    }
     fn read(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
         self.read_tracked(path, limit).map(|(bytes, _)| bytes)
     }
+    /// Only after an explicit request from the person. Does not relax link,
+    /// size, path or Git metadata restrictions.
+    fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
     /// Bytes and, on filesystems that have one, the owner's execute bit.
     fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)>;
     /// Replace an existing ordinary file only if its contents still match.
@@ -52,7 +64,7 @@ pub(crate) struct ProjectDir {
     writing: Mutex<()>,
 }
 
-const MAX_ENTRIES: usize = 4096;
+const MAX_ENTRIES: usize = 32_768;
 const DENIED: ErrorKind = ErrorKind::PermissionDenied;
 
 impl ProjectDir {
@@ -120,16 +132,13 @@ impl ProjectDir {
             return self.root.try_clone();
         }
         check_project_path(path)?;
-        if !path.split('/').all(visible) {
-            return Err(DENIED.into());
-        }
         descend(&self.root, path)
     }
 
-    fn parent<'a>(&self, path: &'a str) -> io::Result<(Dir, &'a str)> {
+    fn parent<'a>(&self, path: &'a str, allow_private: bool) -> io::Result<(Dir, &'a str)> {
         check_project_path(path)?;
         let (parent, name) = split(path);
-        if !visible(name) {
+        if !allow_private && private_project_path(path) {
             return Err(DENIED.into());
         }
         Ok((self.directory(parent)?, name))
@@ -176,12 +185,17 @@ impl Project for ProjectDir {
         Ok(())
     }
 
-    fn list(&self, directory: &str) -> io::Result<Vec<Entry>> {
-        entries(&self.directory(directory)?)
+    fn browse(&self, directory: &str) -> io::Result<Vec<Entry>> {
+        entries(&self.directory(directory)?, directory)
+    }
+
+    fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
+        let (dir, name) = self.parent(path, true)?;
+        contents(ordinary(&dir, name)?, limit)
     }
 
     fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)> {
-        let (dir, name) = self.parent(path)?;
+        let (dir, name) = self.parent(path, false)?;
         let file = ordinary(&dir, name)?;
         #[cfg(unix)]
         let executable = {
@@ -198,7 +212,7 @@ impl Project for ProjectDir {
             .writing
             .lock()
             .map_err(|_| io::Error::other("save failed"))?;
-        let (dir, name) = self.parent(path)?;
+        let (dir, name) = self.parent(path, false)?;
         let original = ordinary(&dir, name)?;
         let permissions = original.metadata()?.permissions();
         if permissions.readonly() {
@@ -254,9 +268,11 @@ impl Project for ProjectDir {
     }
 
     fn git_packs(&self) -> io::Result<Vec<String>> {
-        Ok(entries(&descend(&self.root, ".git/objects/pack")?)?
+        Ok(entries(&descend(&self.root, ".git/objects/pack")?, "")?
             .into_iter()
-            .filter(|e| !e.directory && pack_name(&e.name) && e.name.ends_with(".idx"))
+            .filter(|e| {
+                !e.blocked && !e.directory && pack_name(&e.name) && e.name.ends_with(".idx")
+            })
             .map(|e| e.name)
             .collect())
     }
@@ -276,13 +292,17 @@ fn pack_name(name: &str) -> bool {
         .is_some_and(|(hash, ext)| hex(hash, 40) && matches!(ext, "idx" | "pack"))
 }
 
-/// Check a relative name, including names found only in Git metadata. This
-/// is not permission to read it: the editor also filters private files.
+/// Check a relative name, including names found only in Git metadata.
+/// Git administration directories are never ordinary project paths.
 pub fn check_project_path(path: &str) -> io::Result<()> {
-    if path.len() > 1024 || path.split('/').count() > 32 || !path.split('/').all(plain) {
+    if path.len() > 1024 || path.split('/').count() > 32 || !path.split('/').all(project_name) {
         return Err(DENIED.into());
     }
     Ok(())
+}
+
+fn project_name(name: &str) -> bool {
+    !name.eq_ignore_ascii_case(".git") && plain(name)
 }
 
 fn plain(name: &str) -> bool {
@@ -311,37 +331,83 @@ fn plain(name: &str) -> bool {
         })
 }
 
-fn visible(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    (!lower.starts_with('.') || matches!(name, ".gitignore" | ".gitattributes"))
-        && !matches!(
-            lower.as_str(),
-            "keys" | "credentials" | "credentials.json" | "id_rsa" | "id_ed25519"
-        )
-        && ![".key", ".pem", ".p12", ".pfx", ".akv"]
-            .iter()
-            .any(|suffix| lower.ends_with(suffix))
+pub fn private_project_path(path: &str) -> bool {
+    path.split('/').any(private_name)
 }
 
-fn entries(dir: &Dir) -> io::Result<Vec<Entry>> {
+fn private_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let name = lower.trim_start_matches('.');
+    matches!(
+        name,
+        "ssh"
+            | "gnupg"
+            | "aws"
+            | "kube"
+            | "docker"
+            | "netrc"
+            | "npmrc"
+            | "pypirc"
+            | "git-credentials"
+            | "gitconfig"
+            | "htpasswd"
+            | "keys"
+            | "id_rsa"
+            | "id_dsa"
+            | "id_ecdsa"
+            | "id_ed25519"
+            | "id_ed25519_sk"
+            | "id_ecdsa_sk"
+    ) || name.split(['.', '-', '_']).any(|part| {
+        matches!(
+            part,
+            "env"
+                | "secret"
+                | "secrets"
+                | "credential"
+                | "credentials"
+                | "password"
+                | "passwords"
+                | "token"
+                | "tokens"
+        )
+    }) || [
+        ".key", ".pem", ".p12", ".pfx", ".akv", ".kdbx", ".jks", ".ppk",
+    ]
+    .iter()
+    .any(|suffix| lower.ends_with(suffix))
+}
+
+fn entries(dir: &Dir, parent: &str) -> io::Result<Vec<Entry>> {
     let mut result = Vec::new();
+    let private = private_project_path(parent);
+    let depth = parent.split('/').count();
+    let mut name_bytes = 0;
     for (i, entry) in dir.entries()?.enumerate() {
         if i >= MAX_ENTRIES {
             return Err(ErrorKind::FileTooLarge.into());
         }
         let entry = entry?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
+        let (name, valid) = match entry.file_name().into_string() {
+            Ok(name) => (name, true),
+            Err(raw) => (raw.as_encoded_bytes().escape_ascii().to_string(), false),
         };
-        if plain(&name) && visible(&name) {
-            let kind = entry.file_type()?;
-            if kind.is_dir() || kind.is_file() {
-                result.push(Entry {
-                    name,
-                    directory: kind.is_dir(),
-                });
-            }
+        name_bytes += name.len();
+        if name_bytes > 2 << 20 {
+            return Err(ErrorKind::FileTooLarge.into());
         }
+        let kind = entry.file_type()?;
+        let blocked = !valid
+            || !project_name(&name)
+            || (!kind.is_dir() && !kind.is_file())
+            || depth >= 32
+            || parent.len() + 1 + name.len() > 1024;
+        result.push(Entry {
+            directory: kind.is_dir(),
+            private: private || private_name(&name),
+            blocked,
+            name,
+        });
     }
     result.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(result)

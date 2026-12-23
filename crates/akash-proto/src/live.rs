@@ -57,6 +57,11 @@ pub struct ProjectPath {
 pub struct ProjectEntry {
     pub name: String,
     pub directory: bool,
+    #[serde(default)]
+    pub private: bool,
+    /// A display name only, not a path to open (e.g. Git metadata or a link).
+    #[serde(default)]
+    pub blocked: bool,
 }
 
 /// `POST /api/live/read`. Save and watch use the revision returned here.
