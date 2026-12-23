@@ -8,7 +8,7 @@ use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
-    areas::{Pressed, Words},
+    areas::{Found, Pressed, Words},
     state::{New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -52,6 +52,13 @@ pub fn press(_world: World, _key: &Pressed) -> bool {
 pub fn offers(_world: World, _words: &Words) -> Vec<Offer> {
     Vec::new()
 }
+
+/// Files and lines that match the words.
+pub fn found(_world: World) -> Option<Found> {
+    None
+}
+
+pub fn open_found(_world: World, _row: usize) {}
 
 #[component]
 pub fn Foot() -> impl IntoView {}
