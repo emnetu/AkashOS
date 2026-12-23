@@ -141,7 +141,7 @@ impl Bars {
                 let height = if value == 0.0 {
                     0.0
                 } else {
-                    (scale.y(value) - baseline).abs().max(pixel).min(room)
+                    (scale.y(value) - baseline).abs().max(pixel.min(room))
                 };
                 Bar {
                     x: middle(oldest.slot) - width / 2.0,
