@@ -393,6 +393,37 @@ fn going_back_can_be_finished_and_undone_after_a_crash() {
         }
     }
 }
+#[test]
+fn what_somebody_changes_meanwhile_stays() {
+    let folder = Folder::new();
+    let (checkpoints, machine) = folder.whole();
+    folder.write("changes back", "back then");
+    folder.write("comes back", "back then");
+    let first = folder.save_all(&checkpoints);
+    folder.write("changes back", "it is now");
+    folder.write("goes away", "it is now");
+    fs::remove_file(folder.at("comes back")).unwrap();
+    let shown = folder.look(&checkpoints, &first.id, &Files);
+
+    let paths = ["changes back", "comes back", "goes away"];
+    let places = paths.map(|path| folder.at(path));
+    // It writes nothing before all is saved, and changes nothing before it has written.
+    machine.cut_the_power_when(move || {
+        for place in &places {
+            fs::write(place, "meanwhile").unwrap();
+        }
+        true
+    });
+    let done = checkpoints
+        .restore(&*folder.project, &first.id, &shown.seen, &Files)
+        .unwrap();
+    assert_eq!(skipped(&done.skipped), paths.map(|path| (path, Changed)));
+    assert_eq!(done.files, 0);
+    for path in paths {
+        assert_eq!(fs::read(folder.at(path)).unwrap(), b"meanwhile");
+    }
+}
+
 const UNTIL_KILLED: &str = "AKASH_TEST_GO_BACK_UNTIL_KILLED";
 
 /// The same with a real process, real files and a real disk.
@@ -442,6 +473,8 @@ fn going_back_can_be_finished_and_undone_after_an_abrupt_kill() {
         child.wait().unwrap();
 
         let half = folder.everything();
+        let lacks = |all: &Everything| all.keys().any(|it| !half.contains_key(it));
+        assert!(!lacks(&then) || !lacks(&now), "gone before all was back");
         let begun = begun(folder.kernel.clone(), &folder);
         let half_done = half != now && half != then;
         halves += usize::from(half_done);
