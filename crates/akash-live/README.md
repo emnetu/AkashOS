@@ -308,7 +308,11 @@ volume goes to the worker. Where these protections aren't available, omit
 
 ### Docker check
 
-From the repository root, use **fresh, disposable** names for this network
+Build with Docker BuildKit from the repository root. The worker reuses
+its release build when only other crates' source changes. The smoke and
+lab images share a separate debug cache and don't build the release worker.
+
+Use **fresh, disposable** names for this network
 and these volumes. Never use a person's project or home for the test.
 Start the worker first: Docker initializes the volumes from the image with
 the required ownership. The smoke image contains tests, not the product.
