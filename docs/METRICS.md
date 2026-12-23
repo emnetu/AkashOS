@@ -2,8 +2,9 @@
 
 Run from the checkout root in PowerShell with Node 26. No browser download.
 `score`, `learn`, `daily` and `lookup` use only the service; they need no compiled surface.
-`npm test --prefix e2e` runs the isolated tests in `e2e\test`. The separate
-`e2e\world` browser suite needs its own live service and store.
+`npm test --prefix e2e` runs the isolated tests in `e2e\test`. The day runner's
+browser checks (`node --test e2e\world\day.test.mjs`) need Chrome. The rest of
+`e2e\world` needs its own live service and store.
 
 ```powershell
 $env:CARGO_TARGET_DIR = 'D:\akash-build\target-quality'
@@ -92,7 +93,9 @@ and replacement lines. Without an editor, a separate service check requires
 a stale save to return both versions and HTTP 409.
 
 Step 7 starts **practice only**, not a provider. The reply must be read and
-used. The warning must lead to the unrequested note's lines. Press Enter on
+used. Open the review from its receipt, the visible flag or the project,
+never from a control outside the camera. The warning must lead to the
+unrequested note's lines. Press Enter on
 **Put it all into AkashOS-day**. Both files must be absent before apply,
 match the reviewed text on disk afterwards, and disappear on undo. A summary
 listing the files is not a review or a pass, even for the service. A picture

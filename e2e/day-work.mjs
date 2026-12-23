@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { basename } from "node:path";
 import { send } from "./contract.mjs";
-import { file, findInProject, grant, halfName, route, word } from "./day-project.mjs";
+import { file, findInProject, grant, halfName, NotBuilt, route, word } from "./day-project.mjs";
 import { action, answer, ask, named, show, type, use } from "./day-ui.mjs";
 
 const filename = basename(file);
@@ -118,6 +118,9 @@ async function openEditor(page) {
   if (!await field.isVisible()) {
     await ask(page, `open ${file}`);
     await answer(page, field, `an editor named ${filename}`);
+  }
+  if (await field.getAttribute("aria-readonly") === "true" || await field.getAttribute("readonly") !== null) {
+    throw new NotBuilt(`${filename} is open for reading, not editing.`);
   }
   return field;
 }
