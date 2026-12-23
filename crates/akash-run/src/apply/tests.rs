@@ -250,3 +250,125 @@ async fn only_what_the_person_has_read_is_applied() {
     assert_eq!((all(&lab), checkpoints(&lab, &runs)), (before, 0));
     assert_eq!(now(&runs, &run.run_id), run);
 }
+
+fn read_only(file: &Path, is: bool) {
+    let mut permissions = fs::metadata(file).unwrap().permissions();
+    permissions.set_readonly(is);
+    fs::set_permissions(file, permissions).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_file_that_can_not_be_changed_keeps_all_the_others_out() {
+    let lab = Lab::new();
+    let names = ["a.md", "b.md", "c.md"];
+    let [_, b, _] = names.map(|name| {
+        let file = lab.project().join(name);
+        fs::write(&file, "Before.\n").unwrap();
+        file
+    });
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let mut script = vec![write("a/new.md", "New.\n")];
+    for name in names {
+        script.extend([read(name), write(name, "After.\n")]);
+    }
+    let run = finished(&runs, script).await;
+    let every = [0, 1, 2, 3];
+
+    read_only(&b, true);
+    let why = conflict(runs.apply(&accept(&runs, &run, &every, &[])));
+    let refused = "Nothing was applied, because of b.md. It is read-only, or can't be changed \
+                   safely.";
+    assert_eq!(why, refused);
+    assert_eq!((all(&lab), checkpoints(&lab, &runs)), (before.clone(), 0));
+    let shown = now(&runs, &run.run_id);
+    assert_eq!((shown.state, &*shown.because), (RunState::Ready, refused));
+    assert!(!shown.can_undo);
+
+    read_only(&b, false);
+    runs.apply(&accept(&runs, &run, &every, &[])).unwrap();
+    let after = all(&lab);
+    assert!(names.iter().all(|name| after[*name] == "After.\n"));
+
+    // Undo does what it can, and the rest later.
+    read_only(&b, true);
+    let undone = runs.undo(&run.run_id).unwrap();
+    let because = "You undid it, but 1 file could not be changed.";
+    assert_eq!(undone.run.because, because);
+    assert_eq!(
+        (undone.run.state, undone.run.can_undo),
+        (RunState::Applied, true)
+    );
+    let blocked = outcomes(undone)
+        .into_iter()
+        .filter(|(_, is)| *is != FileOutcome::Restored);
+    let blocked: Vec<_> = blocked.map(|(path, _)| path).collect();
+    assert_eq!(blocked, ["b.md"]);
+    read_only(&b, false);
+    let undone = runs.undo(&run.run_id).unwrap();
+    assert_eq!(undone.run.state, RunState::Ready);
+    assert_eq!((all(&lab), checkpoints(&lab, &runs)), (before, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_goes_in_when_it_could_not_come_out_again() {
+    let lab = Lab::new();
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let run = finished(&runs, vec![write("new.md", "New.\n")]).await;
+
+    let identity = lab.kernel.projects()[0].identity().to_owned();
+    let held = lab.kernel.volume(&format!("checkpoints-{identity}"));
+    let held = held.unwrap();
+    let accept = accept(&runs, &run, &[0], &[]);
+    let why = conflict(runs.apply(&accept));
+    let no_way_back = "Nothing was applied, because there would be no way back. ";
+    assert!(why.starts_with(no_way_back), "{why}");
+    assert_eq!(all(&lab), before);
+    assert_eq!(now(&runs, &run.run_id), run);
+
+    drop(held);
+    runs.apply(&accept).unwrap();
+    assert!(lab.project().join("new.md").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn choosing_nothing_closes_a_result_and_keeps_its_copy() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("page.md"), page()).unwrap();
+    let runs = lab.open().await;
+    let run = finished(&runs, two_places()).await;
+    let nothing = accept(&runs, &run, &[], &[]);
+    assert_eq!(runs.standing(&shop()).unwrap().needs.len(), 1);
+
+    // What they did themselves since doesn't matter for this.
+    fs::write(lab.project().join("page.md"), with(&page(), 2, "mine 2.")).unwrap();
+    let before = all(&lab);
+    let closed = runs.apply(&nothing).unwrap();
+    let because = "You put nothing of it into the project. Its copy is still here.";
+    assert_eq!(closed.run.because, because);
+    assert_eq!(
+        (closed.run.state, closed.run.can_undo),
+        (RunState::Stopped, false)
+    );
+    let left_out = ("page.md".to_owned(), FileOutcome::LeftOut);
+    assert_eq!(outcomes(closed), [left_out]);
+    assert_eq!(all(&lab), before);
+    assert!(runs.standing(&shop()).is_none());
+    let resume = |words: Option<&str>| {
+        let words = words.map(Into::into);
+        let run_id = run.run_id.clone();
+        runs.resume(akash_proto::RunResume { run_id, words })
+    };
+    let why = conflict(resume(None));
+    assert_eq!(why, "It is finished. Say what should be different.");
+
+    // They can still change their mind, and that comes out again too.
+    let applied = runs.apply(&accept(&runs, &run, &[1], &[])).unwrap();
+    assert_eq!(applied.run.state, RunState::Applied);
+    let undone = runs.undo(&run.run_id).unwrap();
+    assert_eq!(undone.run.state, RunState::Stopped);
+    assert_eq!(all(&lab), before);
+    resume(Some("Leave line 2 alone.")).unwrap();
+    until_it(&runs, &run, RunState::Ready).await;
+}
