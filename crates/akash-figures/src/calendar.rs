@@ -26,36 +26,37 @@ fn first(month: i64) -> i64 {
     365 * year + leap_days + (153 * month + 2) / 5 - 719_468
 }
 
+/// The day with a date in a month, or the last day of a month too short to have it.
+fn on(month: i64, date: i64) -> i64 {
+    (first(month) + date - 1).min(first(month + 1) - 1)
+}
+
 /// Intervals of one or more whole months that all start on the same date.
 #[derive(Clone, Copy)]
 pub(crate) struct Months {
     every: i64,
     /// The month interval 0 starts in.
     newest: i64,
-    /// Days from the first of the month to the start of an interval.
-    after: i64,
+    /// 31 for the last day of every month.
+    date: i64,
 }
 
 impl Months {
     /// `None` when the days something was recorded on, oldest first, are not like that.
-    pub fn of(step: i64, days: impl DoubleEndedIterator<Item = i64> + Clone) -> Option<Self> {
+    pub fn of(step: i64, days: impl Iterator<Item = i64> + Clone) -> Option<Self> {
         let every = steps(step, MONTH);
         if every == 0 || (step - every * MONTH).abs() > 2 * DAY {
             return None;
         }
-        let newest = days.clone().next_back()?;
-        // The last day of a month is the one before the first of the next.
-        [-1, month(newest).1 - 1].into_iter().find_map(|after| {
-            let start = |day: i64| month(day - after);
-            let months = Self {
-                every,
-                newest: start(newest).0,
-                after,
-            };
-            let mut starts = days.clone().map(start);
-            let regular = starts.all(|(m, date)| date == 1 && (m - months.newest) % every == 0);
-            // Not every month has a 29th.
-            (regular && after < 28).then_some(months)
+        let ends = days.clone().all(|day| month(day + 1).1 == 1);
+        let latest = days.clone().map(|day| month(day).1).max()?;
+        let date = if ends { 31 } else { latest };
+        let regular = days.clone().all(|day| on(month(day).0, date) == day);
+        let newest = month(days.last()?).0;
+        regular.then_some(Self {
+            every,
+            newest,
+            date,
         })
     }
 
@@ -65,6 +66,6 @@ impl Months {
 
     /// The day an interval starts.
     pub fn start(self, slot: i64) -> i64 {
-        first(self.newest + slot * self.every) + self.after
+        on(self.newest + slot * self.every, self.date)
     }
 }

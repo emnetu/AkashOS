@@ -513,7 +513,7 @@ fn hours_weeks_and_months_are_counted_as_what_they_are() {
 #[test]
 fn every_day_is_in_the_month_or_year_the_calendar_says() {
     let mut firsts = vec![-1626]; // 1 January 2020
-    for month in 0usize..53 {
+    for month in 0usize..54 {
         let days = match month % 12 {
             1 if (month / 12).is_multiple_of(4) => 29,
             1 => 28,
@@ -522,7 +522,7 @@ fn every_day_is_in_the_month_or_year_the_calendar_says() {
         };
         firsts.push(firsts[month] + days);
     }
-    assert_eq!(firsts[48..], FIRSTS);
+    assert_eq!(firsts[48..54], FIRSTS);
 
     let steps = [
         (1, 30 * DAY),
@@ -531,13 +531,14 @@ fn every_day_is_in_the_month_or_year_the_calendar_says() {
         (3, 91 * DAY),
         (12, 365 * DAY),
     ];
-    // Recorded on the first, on the last day of the month before and on the fifth.
-    for (every, step_ms, after) in steps
+    for (every, step_ms, date) in steps
         .into_iter()
-        .flat_map(|(every, step_ms)| [0, -1, 4].map(|after| (every, step_ms, after)))
+        .flat_map(|(every, step_ms)| [1, 5, 30, 31].map(|date| (every, step_ms, date)))
     {
-        let starts = firsts.iter().step_by(every).map(|first| first + after);
-        let starts: Vec<i64> = starts.collect();
+        // A month that is too short for the date has it on its last day.
+        let starts = firsts.windows(2).step_by(every);
+        let starts = starts.map(|month| (month[0] + date - 1).min(month[1] - 1));
+        let starts: Vec<i64> = starts.filter(|start| *start <= 0).collect();
         let mut metric = sales((0..).map(f64::from).take(starts.len()));
         metric.step_ms = step_ms;
         for (point, start) in metric.points.iter_mut().zip(&starts) {
@@ -549,12 +550,34 @@ fn every_day_is_in_the_month_or_year_the_calendar_says() {
             let value = i.filter(|i| *i != 1).map(|i| i as f64);
             let window = last(1).ending(-from_today as u16);
             let read = Reading::of(&metric, window).map(|reading| reading.value);
-            assert_eq!(read, value, "{from_today}, {every} of {step_ms}, {after}");
+            assert_eq!(read, value, "{from_today}, {every} of {step_ms}, {date}");
         }
         let three_years = read(&metric, last(3 * 365 + 1));
         assert_eq!(three_years.recorded, 36 / every);
         assert_eq!(three_years.asked, 36 / every);
     }
+}
+
+#[test]
+fn the_dates_of_the_recordings_say_when_the_next_one_is_due() {
+    let next = |days: i64, recorded: [i64; 2]| {
+        let mut metric = sales([1.0, 2.0]);
+        metric.step_ms = days * DAY;
+        for (point, from_today) in metric.points.iter_mut().zip(recorded) {
+            point.at_ms = day(from_today);
+        }
+        (recorded[1]..0).find(|from_today| {
+            let ms = day(*from_today);
+            let window = Window::last(days as u16, Now { ms, ..NOW });
+            Reading::of(&metric, window).is_none()
+        })
+    };
+    // The last days of June and September 2023, then of December.
+    assert_eq!(next(91, [-350, -258]), Some(-166));
+    // Every four weeks, though from 1 February to 1 March 2023 is also a month.
+    assert_eq!(next(28, [-499, -471]), Some(-443));
+    // 20 March and 3 May have no date in common, so it is 30 days.
+    assert_eq!(next(30, [-86, -42]), Some(-12));
 }
 
 #[test]
