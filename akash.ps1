@@ -132,17 +132,22 @@ $(Invoke-Docker logs --tail 5 akashos)
 "@
 }
 
-# A window without tabs or an address bar. Chrome and its relatives can do that.
+# A window without tabs or an address bar. Chrome and its relatives can do that. It gets
+# a profile of its own, so browser extensions can't read along. The other settings keep
+# it that way: Edge would sign in by itself and bring them back, and all of them would
+# download things that this window never uses.
+$window = '--start-maximized', "--user-data-dir=`"$env:LOCALAPPDATA\AkashOS\Window`"",
+    '--no-first-run', '--no-default-browser-check',
+    '--disable-extensions', '--disable-sync', '--disable-background-networking',
+    '--disable-component-update', '--disable-features=msImplicitSignin,OptimizationHints'
+
 function Open-Window([string]$Url) {
     foreach ($browser in 'chrome.exe', 'msedge.exe', 'brave.exe') {
         foreach ($hive in 'HKCU:', 'HKLM:') {
             $key = "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$browser"
             $path = "$((Get-ItemProperty $key -ErrorAction SilentlyContinue).'(default)')".Trim('"')
             if (-not $path -or -not (Test-Path $path)) { continue }
-            # Its own profile, so browser extensions can't read along.
-            Start-Process $path -ArgumentList "--app=$Url", '--start-maximized',
-                "--user-data-dir=`"$env:LOCALAPPDATA\AkashOS\Window`"",
-                '--no-first-run', '--no-default-browser-check'
+            Start-Process $path -ArgumentList (@("--app=$Url") + $window)
             return
         }
     }
