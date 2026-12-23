@@ -148,3 +148,30 @@ fn checks_finished_view_independently_of_plan() {
     view.cards[0].note = Some("file:///unrelated".into());
     assert_eq!(check_view(&view).unwrap_err()[0].at, "cards[0].note");
 }
+
+#[test]
+fn real_titles_in_any_script_are_fine_and_disguised_ones_are_not() {
+    let titled = |title: &str| {
+        akash_cards::valid_item(&Item {
+            id: "note-one".into(),
+            title: title.into(),
+            created_ms: 0,
+            updated_ms: 0,
+            tags: vec![],
+            links: vec![],
+            sample: false,
+            body: ItemBody::Note(Note { text: "Hi".into() }),
+        })
+    };
+    for title in [
+        "Dinner \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "\u{200f}\u{0634}\u{0643}\u{0631}\u{0627}",
+        "\u{0645}\u{06cc}\u{200c}\u{062e}\u{0648}\u{0627}\u{0647}\u{0645}",
+        "Proofs\t<final>",
+    ] {
+        assert!(titled(title), "{title:?}");
+    }
+    for title in ["", "two\nlines", "invoice\u{202e}fdp.exe"] {
+        assert!(!titled(title), "{title:?}");
+    }
+}
