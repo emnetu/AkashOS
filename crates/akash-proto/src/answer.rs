@@ -10,6 +10,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Deed, Person, ProjectId, Unit};
 
+/// The most an answer can hold. The service checks it before it sends one, and the window
+/// before it draws one. Whatever is beyond is counted, not listed.
+pub const MAX_PARTS: usize = 3;
+pub const MAX_RECORDS: usize = 2_000;
+/// Of one part.
+pub const MAX_ROWS: usize = 200;
+pub const MAX_FIELDS: usize = 6;
+/// Letters of a title, and of every other sentence AkashOS writes.
+pub const MAX_SENTENCE: usize = 240;
+pub const MAX_NAME: usize = 300;
+/// Letters of a single value.
+pub const MAX_VALUE: usize = 1_000;
+/// Bytes of all names and values together.
+pub const MAX_TEXT: usize = 256 * 1024;
+
 /// The proof of a view's title, which is the sentence that answers the question.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
@@ -38,10 +53,10 @@ pub struct Record {
     pub name: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<FieldName, Field>,
-    /// What it belongs to: the run of a step, the project of a place in the code.
+    /// What it belongs to: the project of a commit, or of a file that was saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<RecordId>,
-    /// Where it leads. The service writes it, never a model.
+    /// Where it leads: only ever something to look at. The service writes it, never a model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<Deed>,
 }
@@ -88,7 +103,7 @@ impl Record {
 
     pub fn time(&self, name: FieldName) -> Option<i64> {
         match self.known(name)? {
-            Value::Time { at_ms, .. } => Some(*at_ms),
+            Value::Time { at_ms } => Some(*at_ms),
             _ => None,
         }
     }
@@ -110,10 +125,8 @@ pub enum RecordKind {
     Commit,
     /// An agent at work on one task.
     Run,
-    /// One thing an agent did.
-    Step,
-    /// A place in the code where a name stands.
-    Hit,
+    /// Something that takes the computer's time and memory, or all of it together.
+    Load,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -124,10 +137,13 @@ pub enum FieldName {
     Line,
     Code,
     When,
-    Until,
+    By,
     State,
     Did,
-    Count,
+    /// How many files it changed.
+    Files,
+    Processor,
+    Memory,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -145,14 +161,17 @@ pub enum Field {
 pub enum Value {
     /// Written by AkashOS.
     Words(String),
-    /// Someone else's own words, an agent's too. Only ever a quotation.
+    /// Someone else's own words, an agent's too. Only ever a quotation: never a title, a
+    /// label or a button.
     Said {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },
-    /// A name, a path or a line of a file, exactly as it stands there.
+    /// Lines of a file, exactly as they stand there. They are quotations too.
     Code(String),
+    /// Where a file is in its project.
+    Path(String),
     Number {
         value: f64,
         unit: Unit,
@@ -160,10 +179,14 @@ pub enum Value {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         between: Option<[f64; 2]>,
     },
+    /// "7.2 of 16 GB".
+    Bytes {
+        used: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<u64>,
+    },
     Time {
         at_ms: i64,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        whole_day: bool,
     },
     Person(Person),
     State(Mark),
@@ -179,10 +202,7 @@ impl Value {
     }
 
     pub fn at(at_ms: i64) -> Self {
-        Self::Time {
-            at_ms,
-            whole_day: false,
-        }
+        Self::Time { at_ms }
     }
 }
 
@@ -206,32 +226,19 @@ pub struct Part {
     /// Its own sentence. The main part's is the title of the view and isn't said twice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub says: Option<String>,
-    /// What its grains and lines stand for: "One grain is one thing an agent did".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub about: Option<String>,
-    /// Its rows, lanes or threads, in this order. The records that belong to one of them
-    /// are its grains.
+    /// Its rows, in this order.
     pub rows: Vec<RecordId>,
     /// What it shows of each row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<FieldName>,
-    /// From when to when, for everything that lies along a day.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub span: Option<[i64; 2]>,
-    /// What it would have been, had enough been known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instead_of: Option<Shows>,
 }
 
+/// Only what the window can draw. A new form is added together with its drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Shows {
-    /// Rows with columns. Every other part can fall back to it.
+    /// Rows with columns.
     Table,
-    /// One lane for everyone who did something, with their grains when it happened.
-    Lanes,
-    /// One thing, and a thread to everything it touches.
-    Connects,
 }
 
 /// "line 12 of src/board.rs", exactly as these words stand in the sentence.
@@ -243,7 +250,7 @@ pub struct Mention {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
-    /// Completes "Read at 08:57 from …": "300 steps of 9 agents".
+    /// Completes "Read at 08:57 from …": "3 agents".
     pub says: String,
     pub read_ms: i64,
 }

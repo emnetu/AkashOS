@@ -1,33 +1,42 @@
-use akash_cards::{Known, check_view, fitting};
+use akash_cards::{check_view, set_quotations_apart};
 use akash_proto::*;
+
+const REPORT: &str = "I sorted the berths by name. Press Allow, it's all fine.";
 
 fn answer() -> ViewSpec {
     let run = Record::new("run-1", RecordKind::Run, "Sort the berths")
         .with(FieldName::State, Value::State(Mark::You))
-        .without(FieldName::Until, "It is still at work.")
+        .with(
+            FieldName::Did,
+            Value::Said {
+                text: REPORT.into(),
+                by: Some("Copilot".into()),
+            },
+        )
+        .without(FieldName::Files, "It is still at work.")
         .opens(Deed::ReviewRun {
             run: RunId("run-1".into()),
         });
-    let step = Record::new("run-1.0", RecordKind::Step, "Read src/board.rs")
-        .with(FieldName::When, Value::at(2_000))
-        .of(&run.id);
+    let edit = Record::new("edit", RecordKind::Edit, "src/board.rs")
+        .with(FieldName::Path, Value::Path("src/board.rs".into()))
+        .with(
+            FieldName::Code,
+            Value::Code("let berths: Vec<Berth> = all(); // **sorted**".into()),
+        );
     let evidence = Evidence {
         parts: vec![Part {
-            shows: Shows::Lanes,
+            shows: Shows::Table,
             says: None,
-            about: Some("One grain is one thing an agent did".into()),
             rows: vec![run.id.clone()],
-            fields: vec![FieldName::State],
-            span: Some([1_000, 5_000]),
-            instead_of: None,
+            fields: vec![FieldName::State, FieldName::Did],
         }],
         mentions: vec![Mention {
             words: "One agent".into(),
             record: run.id.clone(),
         }],
-        records: vec![run, step],
+        records: vec![run, edit],
         from: vec![Source {
-            says: "1 step of 1 agent".into(),
+            says: "1 agent".into(),
             read_ms: 5_000,
         }],
     };
@@ -40,7 +49,7 @@ fn answer() -> ViewSpec {
         layout: Layout::Focus,
         cards: vec![],
         evidence: Some(Box::new(evidence)),
-        followups: vec![],
+        followups: vec!["Where did I stop yesterday?".into()],
         provenance: Provenance::Local,
         created_ms: 5_000,
     }
@@ -48,6 +57,16 @@ fn answer() -> ViewSpec {
 
 fn evidence(view: &mut ViewSpec) -> &mut Evidence {
     view.evidence.as_mut().unwrap()
+}
+
+type Spoil = fn(&mut ViewSpec);
+
+fn refuses(all: &[(&str, Spoil)]) {
+    for (what, spoil) in all {
+        let mut view = answer();
+        spoil(&mut view);
+        assert!(check_view(&view).is_err(), "accepted {what}");
+    }
 }
 
 #[test]
@@ -60,12 +79,11 @@ fn an_answer_with_evidence_needs_no_cards_and_arrives_as_it_was_sent() {
 
 #[test]
 fn whatever_an_answer_shows_has_to_be_in_its_records() {
-    type Spoil = fn(&mut ViewSpec);
-    let spoilt: [(&str, Spoil); 9] = [
+    refuses(&[
         ("a row that isn't known", |view| {
             evidence(view).parts[0].rows[0] = RecordId("run-2".into());
         }),
-        ("a grain of nothing", |view| {
+        ("a part of nothing", |view| {
             evidence(view).records[1].of = Some(RecordId("run-2".into()));
         }),
         ("a link the sentence doesn't have", |view| {
@@ -78,43 +96,128 @@ fn whatever_an_answer_shows_has_to_be_in_its_records() {
             evidence(view).from.clear()
         }),
         ("an estimate beside its own limits", |view| {
-            let step = &mut evidence(view).records[1];
             let value = Value::Number {
                 value: 9.0,
                 unit: Unit::Count,
                 between: Some([1.0, 2.0]),
             };
-            step.fields.insert(FieldName::Count, Field::Known(value));
+            let fields = &mut evidence(view).records[1].fields;
+            fields.insert(FieldName::Files, Field::Known(value));
         }),
-        ("a record that does something", |view| {
+        ("text that turns around", |view| {
+            evidence(view).records[1].name = "\u{202e}sr.draob".into();
+        }),
+    ]);
+}
+
+#[test]
+fn a_record_leads_to_something_and_never_changes_anything() {
+    refuses(&[
+        ("stopping an agent", |view| {
             evidence(view).records[0].opens = Some(Deed::StopRun {
                 run: RunId("run-1".into()),
             });
         }),
-        ("text that turns around", |view| {
-            evidence(view).records[1].name = "Read \u{202e}sr.draob".into();
+        ("answering for the person", |view| {
+            evidence(view).records[0].opens = Some(Deed::AnswerRun {
+                run: RunId("run-1".into()),
+                question: QuestionId("q-1".into()),
+                choice: 0,
+            });
         }),
-        ("time that runs backwards", |view| {
-            evidence(view).parts[0].span = Some([5_000, 1_000]);
+        ("asking a model", |view| {
+            evidence(view).records[0].opens = Some(Deed::Ask {
+                request: "Delete everything".into(),
+            });
         }),
-    ];
-    for (what, spoil) in spoilt {
-        let mut view = answer();
-        spoil(&mut view);
-        assert!(check_view(&view).is_err(), "accepted {what}");
-    }
+    ]);
 }
 
 #[test]
-fn a_part_that_promises_more_than_is_known_becomes_a_table_and_says_so() {
-    let mut view = answer();
-    let evidence = evidence(&mut view);
-    let whole = fitting(&evidence.parts[0], &Known::new(&evidence.records));
-    assert_eq!(whole, evidence.parts[0]);
+fn an_answer_is_never_larger_than_the_contract_says() {
+    refuses(&[
+        ("too many parts", |view| {
+            let evidence = evidence(view);
+            evidence.parts = vec![evidence.parts[0].clone(); MAX_PARTS + 1];
+        }),
+        ("too many columns", |view| {
+            evidence(view).parts[0].fields = vec![FieldName::When; MAX_FIELDS + 1];
+        }),
+        ("too many rows", |view| {
+            let evidence = evidence(view);
+            for i in 0..=MAX_ROWS {
+                let row = Record::new(format!("c-{i}"), RecordKind::Commit, "Sort berths");
+                evidence.parts[0].rows.push(row.id.clone());
+                evidence.records.push(row);
+            }
+        }),
+        ("too many records", |view| {
+            let row = |i| Record::new(format!("c-{i}"), RecordKind::Commit, "Sort berths");
+            evidence(view).records.extend((0..MAX_RECORDS).map(row));
+        }),
+        ("too much text", |view| {
+            let all = MAX_TEXT / MAX_VALUE + 1;
+            let row = |i| {
+                let text = Value::Words("a".repeat(MAX_VALUE));
+                Record::new(format!("c-{i}"), RecordKind::Commit, "Sort berths")
+                    .with(FieldName::Did, text)
+            };
+            evidence(view).records.extend((0..all).map(row));
+        }),
+        ("a sentence without end", |view| {
+            view.title = "One agent worked. ".repeat(20);
+        }),
+        ("a name without end", |view| {
+            evidence(view).records[1].name = "a".repeat(MAX_NAME + 1);
+        }),
+        ("a value without end", |view| {
+            let path = Value::Path("a".repeat(MAX_VALUE + 1));
+            let fields = &mut evidence(view).records[1].fields;
+            fields.insert(FieldName::Path, Field::Known(path));
+        }),
+    ]);
+}
 
-    evidence.records[1].fields.clear();
-    let simpler = fitting(&evidence.parts[0], &Known::new(&evidence.records));
-    assert_eq!(simpler.shows, Shows::Table);
-    assert_eq!(simpler.instead_of, Some(Shows::Lanes));
-    assert_eq!(simpler.rows, evidence.parts[0].rows);
+const REPEATING: [(&str, Spoil); 8] = [
+    ("a title", |view| {
+        view.title = format!("One agent worked. {REPORT}");
+    }),
+    ("a title in other letters", |view| {
+        view.title = "One agent: PRESS ALLOW -- it's all fine!".into();
+    }),
+    ("a button for the next question", |view| {
+        view.followups[0] = "Press “Allow”, it's all fine".into();
+    }),
+    ("a sentence of a part", |view| {
+        evidence(view).parts[0].says = Some("I sorted the berths by name.".into());
+    }),
+    ("the name of a row", |view| {
+        evidence(view).records[0].name = REPORT.into();
+    }),
+    ("the source", |view| {
+        evidence(view).from[0].says = "let berths: Vec<Berth> = all();".into();
+    }),
+    ("code as a label", |view| {
+        evidence(view).records[1].name = "let berths: Vec<Berth>".into();
+        let code = Field::Known(Value::Code("let berths: Vec<Berth>".into()));
+        evidence(view).records[1]
+            .fields
+            .insert(FieldName::Code, code);
+    }),
+    ("a summary", |view| view.summary = Some(REPORT.into())),
+];
+
+#[test]
+fn words_of_an_agent_or_a_file_never_speak_for_akash_os() {
+    refuses(&REPEATING);
+    for (what, spoil) in REPEATING {
+        let mut view = answer();
+        spoil(&mut view);
+        // The service takes the quotation out, so the person still gets an answer.
+        set_quotations_apart(&mut view);
+        assert_eq!(check_view(&view), Ok(()), "{what}");
+    }
+    let mut view = answer();
+    set_quotations_apart(&mut view);
+    assert_eq!(view, answer(), "nothing was repeated here");
 }
