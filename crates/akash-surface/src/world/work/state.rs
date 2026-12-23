@@ -19,11 +19,12 @@ use super::{
         state::{At, Key, Place, Thing, World},
         stream::{StreamEvent, StreamRequest},
     },
+    draft::Draft,
     find::{FILE, Find},
     service,
     spot::{Refusal, quantity},
     start::Start,
-    text::{Span, Spot, Target, Text, moved, split},
+    text::{Span, Target, Text, split},
 };
 use crate::live;
 
@@ -84,7 +85,10 @@ pub struct File {
     pub gone: RwSignal<bool>,
     /// The person chose to open it although its name looks private.
     pub private: StoredValue<bool>,
-    revision: StoredValue<String>,
+    /// What was typed here, compared with the file on disk.
+    pub draft: Draft,
+    /// The state of the file on disk that `draft` knows.
+    pub revision: StoredValue<String>,
     /// Where to go once the text is there.
     wanted: StoredValue<Option<Target>>,
     asked: StoredValue<u32>,
@@ -254,6 +258,9 @@ impl Area {
             return;
         };
         match &event.state {
+            // While a file is being saved, this is most likely that save. Its answer asks
+            // the service to look again.
+            FileState::Changed { .. } if file.draft.saving.get_untracked() => {}
             FileState::Changed { revision } if file.revision.get_value() != *revision => {
                 work.read(file);
             }
@@ -609,6 +616,7 @@ impl File {
             go: RwSignal::new(0),
             gone: RwSignal::new(false),
             private: StoredValue::new(false),
+            draft: Draft::new(),
             revision: StoredValue::new(String::new()),
             wanted: StoredValue::new(None),
             asked: StoredValue::new(0),
@@ -623,6 +631,7 @@ impl File {
     /// "41 lines", once the text is there.
     pub fn long(&self) -> Option<String> {
         self.turn.track();
+        self.draft.edits.track();
         (self.state.get() == State::Ready).then(|| {
             self.text.with_value(|text| match text.is_empty() {
                 true => "Empty file".to_owned(),
@@ -645,32 +654,22 @@ impl File {
         if was_there && self.revision.get_value() == read.revision {
             return;
         }
-        let mut span = self.span.get_untracked();
-        if was_there {
-            // The line someone looks at stays where it is, although lines came or went
-            // above it.
-            let (lines, _) = split(&read.text);
-            let moved = self.text.with_value(|text| moved(text.lines(), &lines));
-            self.text.update_value(|text| text.exchange(lines));
-            span = Span {
-                anchor: moved.map(span.anchor),
-                head: moved.map(span.head),
-            };
-            self.top.update_value(|top| {
-                if let Some(top) = top {
-                    top.line = moved.map(Spot::new(top.line, 0)).line;
-                }
-            });
-        } else {
-            self.text.set_value(Text::new(&read.text));
-        }
         self.revision.set_value(read.revision);
+        if was_there {
+            if let Some(came) = self.meet(split(&read.text).0) {
+                self.draft.say(came, None);
+            }
+        } else {
+            self.begin(Text::new(&read.text));
+        }
         let wanted = self.wanted.get_value();
         self.wanted.set_value(None);
-        self.span.set(self.text.with_value(|text| match wanted {
-            Some(target) => target.span(text),
-            None => text.clamp_span(span),
-        }));
+        self.span.update(|span| {
+            *span = self.text.with_value(|text| match wanted {
+                Some(target) => target.span(text),
+                None => text.clamp_span(*span),
+            });
+        });
         if wanted.is_some() {
             self.top.set_value(None);
         }

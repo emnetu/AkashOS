@@ -9,7 +9,7 @@ use leptos::prelude::*;
 use super::{
     merge::{Clash, Hunk, Merge, hunks, merge, rebase, waiting},
     state::File,
-    text::{How, Line, Moved, Span, Spot, Text, behind, moved, same},
+    text::{How, Line, Moved, Span, Spot, Text, behind, same},
 };
 
 /// How what stands here compares with the file on disk.
@@ -47,6 +47,7 @@ pub struct Draft {
     pub note: RwSignal<Option<Note>>,
     /// Goes up with every change that was made here.
     pub edits: RwSignal<u32>,
+    pub saving: RwSignal<bool>,
     /// Changes that aren't drawn yet.
     moves: StoredValue<Vec<Moved>>,
     disk: StoredValue<Disk, LocalStorage>,
@@ -74,6 +75,7 @@ impl Draft {
             clashes: RwSignal::new(Vec::new()),
             note: RwSignal::new(None),
             edits: RwSignal::new(0),
+            saving: RwSignal::new(false),
             moves: StoredValue::new(Vec::new()),
             disk: StoredValue::new_local(Disk::default()),
             before: StoredValue::new_local(None),
@@ -246,7 +248,10 @@ fn said(bring: &[Hunk]) -> Option<String> {
     let first = hunk.old.start + 1;
     Some(match (hunk.new.len(), hunk.old.len()) {
         (0, 1) => format!("Line {first} was removed elsewhere."),
-        (0, many) => format!("Lines {first} to {} were removed elsewhere.", first + many - 1),
+        (0, many) => format!(
+            "Lines {first} to {} were removed elsewhere.",
+            first + many - 1
+        ),
         (1, _) => format!("Line {first} was saved from elsewhere."),
         (many, _) => format!(
             "Lines {first} to {} were saved from elsewhere.",
