@@ -420,14 +420,18 @@ impl Field {
     }
 
     fn again(&self, thing: Option<Key>) -> Option<HtmlElement> {
-        let name = self.name.as_ref()?;
-        let fields = element("thing", thing?)?
-            .query_selector_all("[data-field]")
-            .ok()?;
-        (0..fields.length())
-            .filter_map(|at| fields.item(at)?.dyn_into::<HtmlElement>().ok())
-            .find(|field| field.get_attribute("data-field").as_ref() == Some(name))
+        named(thing?, self.name.as_ref()?)
     }
+}
+
+/// What the contents of a thing call `data-field="name"`.
+fn named(thing: Key, name: &str) -> Option<HtmlElement> {
+    let fields = element("thing", thing)?
+        .query_selector_all("[data-field]")
+        .ok()?;
+    (0..fields.length())
+        .filter_map(|at| fields.item(at)?.dyn_into::<HtmlElement>().ok())
+        .find(|field| field.get_attribute("data-field").as_deref() == Some(name))
 }
 
 fn line_caret(element: &HtmlElement) -> Option<Caret> {
@@ -602,6 +606,13 @@ pub fn to_thing(world: World, thing: Thing) {
     world
         .trail
         .focus_soon(move || element("thing", thing.key).is_some_and(|thing| focus(&thing)));
+}
+
+/// To one field in a thing, by its `data-field`. It may still have to be drawn.
+pub fn to_field(world: World, thing: Thing, name: String) {
+    world
+        .trail
+        .focus_soon(move || named(thing.key, &name).is_some_and(|field| focus(&field)));
 }
 
 /// Into the contents: to the last caret, or else to where writing starts.
