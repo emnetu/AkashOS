@@ -13,6 +13,8 @@ use super::super::{
 
 /// From this many on, a quiet project is only its name.
 pub const MANY: usize = 10;
+/// The sheet is this many quiet columns wide. One of projects with a sentence takes two.
+const WIDE: usize = 6;
 /// As many of them one below the other before a second column starts.
 const LEAST_ROWS: usize = 4;
 const MOST_WORKING: usize = 8;
@@ -48,20 +50,28 @@ impl Rows {
         let new = places
             .into_iter()
             .filter(|place| is_new(place) && !self.needs.contains(place));
-        let (working, mut quiet): (Vec<_>, Vec<_>) = new.partition(|place| {
+        let (desk, new): (Vec<_>, Vec<_>) = new.partition(|place| place.desk);
+        let (working, quiet): (Vec<_>, Vec<_>) = new.into_iter().partition(|place| {
             place
                 .standing
                 .with_untracked(|now| now.pace != Pace::Quiet || !now.needs.is_empty())
         });
-        quiet.sort_by_key(|place| place.desk);
         if first {
             self.working = columns(working, 2, MOST_WORKING);
-            let left = 6 - 2 * self.working.len();
-            self.quiet = columns(quiet, left, LEAST_ROWS);
+            self.quiet = columns(quiet, self.quiet_across(), LEAST_ROWS);
         } else {
             add(&mut self.working, working);
             add(&mut self.quiet, quiet);
         }
+        add(&mut self.quiet, desk);
+        if let Some(last) = self.quiet.last_mut() {
+            last.sort_by_key(|place| place.desk);
+        }
+    }
+
+    /// How many quiet columns fit beside those with sentences.
+    pub fn quiet_across(&self) -> usize {
+        WIDE - 2 * self.working.len()
     }
 
     /// In the order one reads them.

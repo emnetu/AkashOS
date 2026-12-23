@@ -295,12 +295,24 @@ fn the_history_says_who_did_what_and_whether_it_can_be_undone() {
         "name": "Lease draft",
         "target": { "what": "item", "id": "file-lease", "kind": "file" },
         "can_undo": true,
+        "since": null,
+        "removed": true,
         "undoes": null,
         "bin_until_ms": 2,
     });
     let HistoryEntry::Change(change) = from_value(deleted.clone()).unwrap();
     assert_eq!(change.by.who(), Who::Agent);
     assert_eq!(to_value(HistoryEntry::Change(change)).unwrap(), deleted);
+
+    for since in [
+        json!({ "what": "undone", "at_ms": 3, "by": 9 }),
+        json!({ "what": "undone", "at_ms": 3, "by": null }),
+        json!({ "what": "changed", "at_ms": 3, "removed": true }),
+        json!({ "what": "changed", "at_ms": null, "removed": false }),
+    ] {
+        let read: Since = from_value(since.clone()).unwrap();
+        assert_eq!(to_value(read).unwrap(), since);
+    }
 
     for (by, who) in [
         (Actor::Person, "person"),
