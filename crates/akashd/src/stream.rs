@@ -87,6 +87,7 @@ impl Answer {
                 },
             },
             Stage::Answered | Stage::Finished => AgentEvent::Done {
+                memory: None,
                 timing: Timing {
                     total_ms: (self.kernel.uptime_us() - self.started_us) as f64 / 1000.0,
                     ..Timing::default()
@@ -116,6 +117,7 @@ mod tests {
         stage: Step::Composing,
     };
     const DONE: AgentEvent = AgentEvent::Done {
+        memory: None,
         timing: Timing {
             gather_ms: 1.0,
             compose_ms: 2.0,

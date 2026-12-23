@@ -4,14 +4,16 @@ use std::collections::HashSet;
 
 use akash_proto::{Item, ItemBody, ItemKind, Provenance, ViewSpec};
 
-use super::{proof, question::name, rows};
+use super::{numbers, proof, question::name, rows};
 use crate::canvas::{
     cards::{
-        TOLD,
+        Around, TOLD,
         format::{Clock, capital, count, first, typeset},
+        measure::Asked,
     },
-    frame::{WHOLE, added, is_named},
+    frame::{WHOLE, added},
 };
+
 /// What it is called in the world: the question, or the one thing it shows.
 pub fn title(view: &ViewSpec) -> String {
     if is_opened(view) {
@@ -23,8 +25,9 @@ pub fn title(view: &ViewSpec) -> String {
 
 /// What it says from far away.
 pub fn line(view: &ViewSpec) -> String {
-    if view.evidence.is_some() {
-        return typeset(&view.title);
+    if let Some(evidence) = &view.evidence {
+        let said = proof::quoted(evidence).map(|said| format!("“{said}”"));
+        return said.unwrap_or_else(|| typeset(&view.title));
     }
     let said = view.summary.as_deref().map(|said| first(said).0);
     typeset(said.unwrap_or(&view.title))
@@ -42,31 +45,48 @@ pub fn only(view: &ViewSpec, variants: &[&str]) -> bool {
     matches!(view.cards.as_slice(), [card] if variants.contains(&card.variant.as_str()))
 }
 
+/// What the pieces have to know about the answer they are in.
+pub fn around(view: &ViewSpec) -> Around {
+    let told = only(view, &TOLD);
+    let summary = view.summary.as_ref();
+    let heard = summary.filter(|_| !told);
+    Around {
+        made_ms: view.created_ms,
+        alone: view.cards.len() == 1,
+        title: view.title.clone(),
+        said: summary.filter(|_| told).cloned(),
+        heard: heard.map(|said| typeset(said)).unwrap_or_default(),
+        compared: view.cards.len() == 1
+            && summary.is_some()
+            && matches!(view.provenance, Provenance::Local),
+    }
+}
+
 /// What stands above the pieces. Nothing is said twice, so it depends on what they say
 /// themselves.
 pub struct Top {
     pub heading: Option<String>,
     pub rest: Option<String>,
-    /// The name of the view, where a figure takes the place of the heading.
-    pub name: Option<String>,
     /// How many things there are, if the sentence says only one thing.
     pub count: Option<String>,
 }
 
 impl Top {
-    pub fn of(view: &ViewSpec) -> Self {
+    pub fn of(view: &ViewSpec, offset_min: i32) -> Self {
         let mut top = Self {
             heading: None,
             rest: None,
-            name: None,
             count: None,
         };
+        let number = view.cards.first().filter(|_| only(view, &TOLD));
+        let number = number.map(|card| Asked::of(card, &around(view), offset_min));
         if view.evidence.is_some() {
             // The title is the sentence that answers, and the rest qualifies it.
             top.heading = Some(typeset(&view.title));
             top.rest = view.summary.as_deref().map(typeset);
-        } else if only(view, &TOLD) {
-            top.name = (!is_named(view)).then(|| typeset(&view.title));
+        } else if let Some([asked]) = number.as_deref() {
+            let (heading, rest) = numbers::sentence(asked);
+            (top.heading, top.rest) = (Some(heading), rest);
         } else if only(view, &WHOLE) {
             let item = view.cards.iter().find_map(|card| card.items.first());
             top.heading = Some(typeset(item.map_or(&view.title, |item| &item.title)));
@@ -175,8 +195,22 @@ pub fn lower(day: &str) -> String {
     }
 }
 
-/// Who put it together.
+/// Who put it together, or who answered and how long it took.
 pub fn maker(view: &ViewSpec) -> String {
+    if let Some(took) = view.evidence.as_deref().and_then(proof::took) {
+        let took = took
+            .map(|ms| format!(" in {}", span(ms)))
+            .unwrap_or_default();
+        return match &view.provenance {
+            Provenance::Local => format!("A practice run answered{took}, without a model"),
+            Provenance::Model { provider, model } if model.is_empty() => {
+                format!("{} answered{took}", name(*provider))
+            }
+            Provenance::Model { provider, model } => {
+                format!("{} ({model}) answered{took}", name(*provider))
+            }
+        };
+    }
     match &view.provenance {
         Provenance::Local => "On this computer, without a model".to_owned(),
         Provenance::Model { provider, model } if model.is_empty() => {
@@ -221,6 +255,22 @@ pub fn invented(view: &ViewSpec) -> Option<String> {
             ItemKind::Email => "Sample mail".into(),
             kind => format!("Sample {}", rows::noun(Some(kind), 2)),
         }),
+    }
+}
+
+/// "12 seconds", "3 minutes", "1 hour 20 minutes".
+pub fn span(ms: u64) -> String {
+    let some = |count: u64, unit: &str| {
+        let more = if count == 1 { "" } else { "s" };
+        format!("{count} {unit}{more}")
+    };
+    let seconds = ms.div_ceil(1000);
+    let minutes = (seconds + 30) / 60;
+    match (minutes / 60, minutes % 60) {
+        _ if seconds < 90 => some(seconds, "second"),
+        (0, minutes) => some(minutes, "minute"),
+        (hours, 0) => some(hours, "hour"),
+        (hours, minutes) => format!("{} {}", some(hours, "hour"), some(minutes, "minute")),
     }
 }
 

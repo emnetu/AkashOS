@@ -1,5 +1,6 @@
 //! Answers that AkashOS gives from its own records, without a model: where someone stopped,
-//! what the agents did, what slows the computer down.
+//! what the agents did, what slows the computer down. And what an agent has answered, with
+//! what it rests on.
 //!
 //! All of it is worked out from what the caller has read. Nothing in here touches a file, or
 //! asks what time it is.
@@ -8,6 +9,7 @@ mod agents;
 mod clock;
 mod computer;
 mod question;
+mod reply;
 mod stopped;
 mod unseen;
 mod words;
@@ -16,6 +18,7 @@ pub use agents::{Worked, agents};
 pub use clock::{Clock, Day};
 pub use computer::computer;
 pub use question::{Question, Subject, read};
+pub use reply::reply;
 pub use stopped::{Looked, Project, Spot, Trace, What, pick, spot, stopped};
 pub use unseen::{unseen, uses};
 

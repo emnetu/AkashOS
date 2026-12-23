@@ -2,7 +2,7 @@ use std::{num::NonZeroU16, pin::pin, sync::Arc, time::Duration};
 
 use akash_kernel::Kernel;
 use akash_proto::{
-    AgentEvent, Connect, ConnectMethod, Notice, NoticeReason, Provenance, ProviderId,
+    AgentEvent, Connect, ConnectMethod, MemoryCue, Notice, NoticeReason, Provenance, ProviderId,
     ProviderState, ProviderStatus, Stage, Timing, ViewPlan, ViewSpec,
 };
 use tokio::{
@@ -15,6 +15,7 @@ use crate::{Agent, AgentError, Result, gather::Selection, notice, thinking};
 mod api;
 mod chatgpt;
 mod copilot;
+mod notice;
 mod numbers;
 mod prompt;
 #[cfg(test)]
@@ -44,6 +45,9 @@ enum Problem {
     #[cfg(any(test, feature = "test-hooks"))]
     #[error("AKASH_TEST_PROVIDER_URL must be a loopback HTTP origin with a port.")]
     TestEndpoint,
+    #[cfg(feature = "test-hooks")]
+    #[error("Only the local project stand-in is available in this test. No model is connected.")]
+    ProjectTest,
     #[error("Choose a supported connection method for this provider.")]
     Method,
     #[error("Open AkashOS on its local port to sign in with ChatGPT.")]
@@ -172,6 +176,8 @@ fn connected(id: ProviderId, access: &Access) -> ProviderState {
 
 pub(super) struct Providers {
     api: Api,
+    #[cfg(feature = "test-hooks")]
+    project_test: bool,
     login: Mutex<Option<copilot::Pending>>,
     gpt: Arc<Mutex<chatgpt::Login>>,
     // Held only while a connection is saved or removed.
@@ -201,6 +207,8 @@ impl Providers {
     pub fn new() -> Result<Self> {
         Ok(Self {
             api: Api::new()?,
+            #[cfg(feature = "test-hooks")]
+            project_test: worker::ProjectTest::enabled().map_err(AgentError::Provider)?,
             login: Mutex::new(None),
             gpt: Arc::default(),
             changing: Mutex::default(),
@@ -232,6 +240,17 @@ impl Agent {
     }
 
     async fn state(&self, id: ProviderId) -> Call<ProviderState> {
+        #[cfg(feature = "test-hooks")]
+        if self.providers.project_test {
+            return Ok(match id {
+                ProviderId::Copilot => ProviderState::Connected {
+                    model: worker::ProjectTest::NAME.into(),
+                    account: None,
+                    method: ConnectMethod::SignIn,
+                },
+                _ => ProviderState::Disconnected,
+            });
+        }
         if id == ProviderId::Gpt
             && let Some(pending) = self
                 .providers
@@ -279,6 +298,10 @@ impl Agent {
         how: Connect,
         port: Option<NonZeroU16>,
     ) -> Result<ProviderStatus> {
+        #[cfg(feature = "test-hooks")]
+        if self.providers.project_test {
+            return Err(Problem::ProjectTest.into());
+        }
         let gpt = if id == ProviderId::Gpt {
             let mut login = self.providers.gpt.lock().await;
             if matches!(how, Connect::SignIn) {
@@ -343,6 +366,10 @@ impl Agent {
     }
 
     pub async fn disconnect(&self, id: ProviderId) -> Result<ProviderStatus> {
+        #[cfg(feature = "test-hooks")]
+        if self.providers.project_test {
+            return Err(Problem::ProjectTest.into());
+        }
         if id == ProviderId::Gpt {
             self.disconnect_gpt().await?;
         } else {
@@ -363,32 +390,41 @@ impl Agent {
         &self,
         provider: ProviderId,
         selection: Selection,
+        memories: &[MemoryCue],
         id: String,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
     ) -> std::result::Result<ViewSpec, Notice> {
-        if provider == ProviderId::Copilot && self.pending_login().await?.is_some() {
-            return Err(Problem::SignIn.into());
-        }
         // Subscribe before reading the credential. Signing out must also
         // stop an in-flight stream or a pending corrective turn.
         let signed_out = self.providers.signed_out.of(provider).notified();
+        let model = self.connected_model(provider).await?;
+        tokio::select! {
+            biased;
+            _ = signed_out => Err(Problem::Missing.into()),
+            result = model.compose(selection, memories, id, || self.kernel.uptime_us(), out, timing) => result,
+        }
+    }
+
+    async fn connected_model(&self, provider: ProviderId) -> Call<Model<'_>> {
+        #[cfg(feature = "test-hooks")]
+        if self.providers.project_test {
+            return Err(Problem::ProjectTest);
+        }
+        if provider == ProviderId::Copilot && self.pending_login().await?.is_some() {
+            return Err(Problem::SignIn);
+        }
         let access = if provider == ProviderId::Gpt {
             self.gpt_access().await?
         } else {
             Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)?
         };
-        let model = Model {
+        Ok(Model {
             provider,
             access,
             api: &self.providers.api,
             kernel: self.kernel.as_ref(),
-        };
-        tokio::select! {
-            biased;
-            _ = signed_out => Err(Problem::Missing.into()),
-            result = model.compose(selection, id, || self.kernel.uptime_us(), out, timing) => result,
-        }
+        })
     }
 }
 
@@ -400,7 +436,7 @@ struct Model<'a> {
 }
 
 impl Model<'_> {
-    async fn request(&self, system: &str, input: &str) -> Call<ViewPlan> {
+    async fn complete(&self, system: &str, input: &str) -> Call<String> {
         let text = match &self.access {
             Access::ApiKey(key) => self.api.complete(self.provider, key, system, input).await?,
             Access::ChatGpt(session) => self.api.complete_plan(session, system, input).await?,
@@ -411,6 +447,11 @@ impl Model<'_> {
         if self.access.echoed_by(&text) {
             return Err(Problem::InvalidOutput);
         }
+        Ok(text)
+    }
+
+    async fn request(&self, system: &str, input: &str) -> Call<ViewPlan> {
+        let text = self.complete(system, input).await?;
         let plan: ViewPlan = serde_json::from_str(&text).map_err(|_| Problem::InvalidOutput)?;
         if plan.cards.iter().all(|card| card.items.is_empty())
             || self
@@ -425,13 +466,14 @@ impl Model<'_> {
     async fn compose(
         &self,
         mut selection: Selection,
+        memories: &[MemoryCue],
         id: String,
         uptime_us: impl Fn() -> u64,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
     ) -> std::result::Result<ViewSpec, Notice> {
         let mut system = prompt::system();
-        let input = prompt::input(&mut selection)?;
+        let input = prompt::input(&mut selection, memories)?;
         let wire = input.to_string();
         for attempt in 0..2 {
             if attempt > 0 {

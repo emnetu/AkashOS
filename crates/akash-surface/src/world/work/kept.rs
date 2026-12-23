@@ -179,6 +179,18 @@ impl Work {
         read(&self.slot(file))
     }
 
+    /// Every file of this project with something kept, also those that aren't open.
+    pub fn kept_files(&self) -> Vec<(String, Kept)> {
+        let Some(store) = store() else {
+            return Vec::new();
+        };
+        let slots = (0..store.length().unwrap_or(0)).filter_map(|at| store.key(at).ok()?);
+        let before = self.slots();
+        let paths = slots.filter_map(|slot| Some(slot.strip_prefix(&before)?.to_owned()));
+        let kept = paths.filter_map(|path| Some((path.clone(), read(&(before.clone() + &path))?)));
+        kept.collect()
+    }
+
     fn keep(&self) {
         let is_kept = |file: &File| !file.private.get_value();
         let files = self.files.get_untracked().into_iter().filter(is_kept);
@@ -242,10 +254,14 @@ impl Work {
     }
 
     fn slot(&self, file: File) -> String {
-        let path = file.path.get_value();
+        file.path.with_value(|path| self.slots() + path)
+    }
+
+    /// How every slot for a draft of this project begins.
+    fn slots(&self) -> String {
         self.place
             .id
-            .with_value(|id| format!("akash.draft.{}/{path}", id.0))
+            .with_value(|id| format!("akash.draft.{}/", id.0))
     }
 }
 
@@ -276,13 +292,13 @@ fn store() -> Option<Storage> {
     window().local_storage().ok().flatten()
 }
 
-fn read<T: DeserializeOwned>(slot: &str) -> Option<T> {
+pub fn read<T: DeserializeOwned>(slot: &str) -> Option<T> {
     let text = store()?.get_item(slot).ok().flatten()?;
     serde_json::from_str(&text).ok()
 }
 
 /// Whether it is there now. The browser only gives so much room.
-fn write<T: Serialize>(slot: &str, what: &T) -> bool {
+pub fn write<T: Serialize>(slot: &str, what: &T) -> bool {
     let put = || {
         store()?
             .set_item(slot, &serde_json::to_string(what).ok()?)

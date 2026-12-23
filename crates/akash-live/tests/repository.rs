@@ -4,7 +4,8 @@ use akash_kernel::LinuxKernel;
 use akash_live::{Error, SaveOutcome, Workspace};
 use akash_proto::{
     ChangeKind, CompareProject, Comparison, DiffIssue, DiffKind, LineEnding, OpenFile,
-    ProjectHistory, ProjectPath, ProjectRef, SaveFile,
+    ProjectHistory, ProjectPath, ProjectRef, ProjectSearch, SaveFile, SearchHit, SearchKind,
+    SearchMore, SearchPage,
 };
 
 fn workspace() -> (tempfile::TempDir, Workspace, ProjectRef) {
@@ -367,6 +368,195 @@ async fn a_real_checkout_before_and_after_packing() {
     assert!(matches!(status().await, Err(Error::Limit)));
 }
 
+async fn search(
+    workspace: &Workspace,
+    project: &ProjectRef,
+    kind: SearchKind,
+    query: &str,
+) -> SearchPage {
+    let project_id = project.project_id.clone();
+    let mut page = workspace
+        .search(ProjectSearch {
+            project_id: project_id.clone(),
+            kind,
+            query: query.into(),
+            case_sensitive: false,
+            include_ignored: false,
+        })
+        .await
+        .unwrap();
+    // On a busy computer a page can end before it has found anything.
+    while let Some(cursor) = page.cursor {
+        let more = workspace
+            .search_more(SearchMore {
+                project_id: project_id.clone(),
+                cursor,
+            })
+            .await
+            .unwrap();
+        page.matches.extend(more.matches);
+        page.partial |= more.partial;
+        page.cursor = more.cursor;
+    }
+    page
+}
+
+#[tokio::test]
+async fn oversized_ignore_files_do_not_hide_the_rest_of_the_checkout() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "main"]);
+    fs::create_dir(work.join("src")).unwrap();
+    let large = format!("*.rs\n#{}", "x".repeat(64 * 1024));
+    fs::write(work.join(".gitignore"), &large).unwrap();
+    fs::write(work.join("src/.gitignore"), &large).unwrap();
+    fs::create_dir_all(work.join(".git/info")).unwrap();
+    fs::write(work.join(".git/info/exclude"), "*.tmp\n").unwrap();
+    fs::write(work.join("tracked"), "before").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Start"]);
+    fs::write(work.join("tracked"), "after").unwrap();
+    fs::write(work.join("src/list.rs"), "a line").unwrap();
+    fs::write(work.join("src/list.tmp"), "ignored").unwrap();
+
+    let status = workspace.repository(project.clone()).await.unwrap();
+    assert!(status.partial);
+    assert_eq!(status.changes.len(), 2);
+    assert_eq!(status.changes[0].path, "src/list.rs");
+    assert_eq!(status.changes[1].unstaged, Some(ChangeKind::Modified));
+    let diff = workspace
+        .diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path: None,
+            comparison: Comparison::Working,
+            allow_private: false,
+        })
+        .await
+        .unwrap();
+    assert!(diff.partial && !diff.reasons.is_empty());
+    assert_eq!(diff.files.len(), 2);
+    assert_eq!(diff.files[0].path, "src/list.rs");
+
+    let page = search(&workspace, &project, SearchKind::Name, "list").await;
+    assert!(page.partial);
+    assert!(matches!(
+        page.matches.as_slice(),
+        [SearchHit::Name { path, .. }] if path == "src/list.rs"
+    ));
+
+    fs::write(work.join(".git/info/exclude"), large).unwrap();
+    let status = workspace.repository(project).await.unwrap();
+    assert!(status.partial && status.changes.iter().any(|c| c.path == "src/list.tmp"));
+}
+
+#[tokio::test]
+async fn working_comparisons_report_files_git_was_told_to_leave_out() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "main"]);
+    for name in ["local", "sparse", "visible"] {
+        fs::write(work.join(name), "before").unwrap();
+    }
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Start"]);
+    git(&["update-index", "--assume-unchanged", "local"]);
+    git(&["update-index", "--skip-worktree", "sparse"]);
+    fs::write(work.join("local"), "different").unwrap();
+    fs::remove_file(work.join("sparse")).unwrap();
+    assert_eq!(git(&["status", "--porcelain"]), "");
+    let status = workspace.repository(project.clone()).await.unwrap();
+    assert!(status.changes.is_empty());
+    assert_eq!(status.skipped, 2);
+
+    fs::write(work.join("visible"), "after").unwrap();
+    let compare = |comparison, path: Option<&str>| {
+        workspace.diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path: path.map(str::to_owned),
+            comparison,
+            allow_private: false,
+        })
+    };
+    for comparison in [Comparison::Working, Comparison::Unstaged] {
+        let diff = compare(comparison.clone(), None).await.unwrap();
+        assert_eq!(diff.skipped, 2);
+        assert_eq!(diff.files.len(), 1);
+        assert_eq!(diff.files[0].path, "visible");
+        let one = compare(comparison, Some("local")).await.unwrap();
+        assert_eq!(one.skipped, 1);
+        assert!(one.files.is_empty());
+    }
+    let staged = compare(Comparison::Staged, None).await.unwrap();
+    assert_eq!(staged.skipped, 0);
+    git(&["update-index", "--no-assume-unchanged", "local"]);
+    let status = workspace.repository(project).await.unwrap();
+    assert_eq!(status.skipped, 1);
+    assert_eq!(status.changes.len(), 2);
+}
+
+#[tokio::test]
+async fn packed_trees_share_one_work_allowance_per_inspection() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "main"]);
+
+    // Git can store either timetable as a delta of the other. Reuse both
+    // trees, without creating thousands of files in the test checkout.
+    let mut trees = Vec::new();
+    for name in ["early-departures", "evening-departures", "last-crossing"] {
+        fs::write(work.join(name), "Every hour\n").unwrap();
+    }
+    for time in ["09:00", "09:30, 10:00"] {
+        fs::write(work.join("first-crossing"), time).unwrap();
+        git(&["add", "."]);
+        let tree = git(&["write-tree"]);
+        trees.push(gix_hash::ObjectId::from_hex(tree.trim().as_bytes()).unwrap());
+    }
+    let mut routes = Vec::new();
+    let count = 3_000;
+    for n in 0..count {
+        routes.extend_from_slice(format!("40000 route-{n:04}\0").as_bytes());
+        routes.extend_from_slice(trees[n % 2].as_slice());
+    }
+    fs::write(root.path().join("routes"), routes).unwrap();
+    let tree = git(&["hash-object", "-wt", "tree", "../routes"]);
+    let commit = git(&["commit-tree", tree.trim(), "-m", "Routes"]);
+    git(&["update-ref", "HEAD", commit.trim()]);
+    git(&["repack", "-adq"]);
+    git(&["prune-packed", "-q"]);
+    let start = std::time::Instant::now();
+    let status = workspace.repository(project.clone()).await.unwrap();
+    let took = start.elapsed();
+    let diff = workspace
+        .diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path: None,
+            comparison: Comparison::Working,
+            allow_private: false,
+        })
+        .await
+        .unwrap();
+    eprintln!(
+        "packed routes: status {took:?}, comparison {:?}",
+        start.elapsed() - took
+    );
+    assert!(status.partial && status.changes.is_empty());
+    assert_eq!(status.branch.as_deref(), Some("main"));
+    assert_eq!(status.commits[0].subject, "Routes");
+    assert!(diff.partial && diff.files.is_empty());
+    assert_eq!(diff.reasons, [DiffIssue::ScanLimit]);
+
+    // The same checkout fits without the repeated delta work. Only now
+    // can we truthfully report the staged replacement of all the routes.
+    git(&["repack", "-adqf", "--window=0"]);
+    let status = workspace.repository(project).await.unwrap();
+    assert!(!status.partial);
+    assert_eq!(status.changes.len(), count * 4 + 4);
+}
+
 #[tokio::test]
 async fn compare_index_head_worktree_and_commits_with_renames() {
     let (root, workspace, project) = workspace();
@@ -710,27 +900,10 @@ async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
         Err(Error::GitGrant)
     ));
     fs::write(root.path().join("work").join("visible.rs"), "sample").unwrap();
-    let mut page = workspace
-        .search(akash_proto::ProjectSearch {
-            project_id: project.project_id.clone(),
-            kind: akash_proto::SearchKind::Text,
-            query: "sample".into(),
-            case_sensitive: false,
-            include_ignored: false,
-        })
-        .await
-        .unwrap();
-    // On a busy computer a page can end before it has found anything.
-    let mut matches = page.matches;
-    while let Some(cursor) = page.cursor {
-        let project_id = project.project_id.clone();
-        let more = akash_proto::SearchMore { project_id, cursor };
-        page = workspace.search_more(more).await.unwrap();
-        matches.extend(page.matches);
-    }
+    let page = search(&workspace, &project, SearchKind::Text, "sample").await;
     assert!(matches!(
-        matches.as_slice(),
-        [akash_proto::SearchHit::Text { path, .. }] if path == "visible.rs"
+        page.matches.as_slice(),
+        [SearchHit::Text { path, .. }] if path == "visible.rs"
     ));
     let git = root.path().join("work").join(".git");
     fs::remove_file(&git).unwrap();

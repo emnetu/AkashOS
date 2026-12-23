@@ -39,6 +39,7 @@ fn answer() -> ViewSpec {
             says: "1 agent".into(),
             read_ms: 5_000,
         }],
+        reply: vec![],
     };
     ViewSpec {
         version: VIEW_VERSION,
@@ -62,8 +63,12 @@ fn evidence(view: &mut ViewSpec) -> &mut Evidence {
 type Spoil = fn(&mut ViewSpec);
 
 fn refuses(all: &[(&str, Spoil)]) {
+    refuses_of(answer, all);
+}
+
+fn refuses_of(one: fn() -> ViewSpec, all: &[(&str, Spoil)]) {
     for (what, spoil) in all {
-        let mut view = answer();
+        let mut view = one();
         spoil(&mut view);
         assert!(check_view(&view).is_err(), "accepted {what}");
     }
@@ -221,4 +226,122 @@ fn words_of_an_agent_or_a_file_never_speak_for_akash_os() {
     let mut view = answer();
     set_quotations_apart(&mut view);
     assert_eq!(view, answer(), "nothing was repeated here");
+}
+
+const SAID: &str = "The board decides which ferries to show by the time they leave.";
+
+/// An agent answered. It repeats the question, and names a file that is called like a
+/// sentence.
+fn reply() -> ViewSpec {
+    let says = |text: &str| Value::Said {
+        text: text.into(),
+        by: None,
+    };
+    let file = "how-the-board-picks-its-ferries.md";
+    let reply = Record::new("reply-1", RecordKind::Reply, "What it answered")
+        .with(FieldName::Says, says(SAID))
+        .with(FieldName::Took, Value::Span { ms: 12_000 });
+    let finding = Record::new("finding-1", RecordKind::Finding, file)
+        .with(
+            FieldName::Says,
+            says(&format!("It is written down in {file}.")),
+        )
+        .with(FieldName::Path, Value::Path(file.into()))
+        .with(FieldName::Line, Value::count(3))
+        .with(
+            FieldName::Code,
+            Value::Code("Ferries leave by time.".into()),
+        );
+    let evidence = Evidence {
+        reply: vec![reply.id.clone()],
+        parts: vec![Part {
+            shows: Shows::Quotes,
+            says: None,
+            rows: vec![finding.id.clone()],
+            fields: vec![FieldName::Says, FieldName::Path],
+        }],
+        mentions: vec![],
+        records: vec![reply, finding],
+        from: vec![Source {
+            says: file.into(),
+            read_ms: 5_000,
+        }],
+    };
+    let question = "How does the board decide which ferries to show?";
+    ViewSpec {
+        request: question.into(),
+        title: question.into(),
+        summary: Some("One file has changed since it was read.".into()),
+        evidence: Some(Box::new(evidence)),
+        followups: vec![],
+        ..answer()
+    }
+}
+
+#[test]
+fn an_agent_may_answer_in_the_words_of_the_question_and_of_the_files() {
+    let mut view = reply();
+    assert_eq!(check_view(&view), Ok(()));
+    set_quotations_apart(&mut view);
+    assert_eq!(view, reply(), "nothing had to go");
+    let long = "Which ferries? ".repeat(30);
+    view.title = format!("{}…", &long[..200]);
+    view.request = long;
+    assert_eq!(
+        check_view(&view),
+        Ok(()),
+        "only the start of a long question"
+    );
+}
+
+#[test]
+fn an_agents_answer_stands_for_nobody_but_the_agent() {
+    refuses_of(
+        reply,
+        &[
+            ("its words as the title", |view| view.title = SAID.into()),
+            ("an answer without words", |view| {
+                evidence(view).records[0].fields.remove(&FieldName::Says);
+            }),
+            ("words of AkashOS as its own", |view| {
+                let own = Field::Known(Value::Words(SAID.into()));
+                evidence(view).records[0]
+                    .fields
+                    .insert(FieldName::Says, own);
+            }),
+            ("the same words twice", |view| {
+                let again = evidence(view).reply[0].clone();
+                evidence(view).reply.push(again);
+            }),
+            ("words that nobody has", |view| {
+                evidence(view).reply[0] = RecordId("reply-2".into());
+            }),
+            ("a link in the question", |view| {
+                evidence(view).mentions.push(Mention {
+                    words: "the board".into(),
+                    record: RecordId("finding-1".into()),
+                });
+            }),
+            ("a button in its words", |view| {
+                view.followups = vec![SAID.into()]
+            }),
+        ],
+    );
+}
+
+#[test]
+fn akash_os_is_silent_rather_than_leave_out_an_answer() {
+    let mut view = reply();
+    view.summary = Some(SAID.into());
+    view.followups = vec![SAID.into(), "Which piers are there?".into()];
+    evidence(&mut view).parts[0].says = Some(SAID.into());
+    assert!(check_view(&view).is_err());
+    set_quotations_apart(&mut view);
+    let kept = ViewSpec {
+        summary: None,
+        followups: vec!["Which piers are there?".into()],
+        ..reply()
+    };
+    assert_eq!(view, kept);
+    assert_eq!(check_view(&view), Ok(()));
 }
