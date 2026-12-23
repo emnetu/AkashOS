@@ -171,6 +171,62 @@ fn a_saved_reference_cannot_choose_a_frame_url_or_policy() {
 }
 
 #[test]
+fn a_dev_pin_is_only_an_exact_loopback_host_and_a_nonzero_port() {
+    for (host, port) in [("localhost", 3000), ("127.0.0.1", 65535), ("localhost", 80)] {
+        let url = format!("http://{host}:{port}");
+        let live = WebAddress::parse(&url).unwrap().live().unwrap();
+        let pin = json!({"kind":"dev_server","host":host,"port":port});
+        assert_eq!(to_value(&live).unwrap(), pin);
+        let Live::DevServer(server) = from_value::<Live>(pin).unwrap() else {
+            panic!("not a dev server");
+        };
+        assert_eq!(server.url(), format!("{url}/"));
+        assert_eq!(WebAddress::parse(&server.url()).unwrap().live(), Some(live));
+        assert!(server.can_preview_on("http://127.0.0.1:7777"));
+        for name in ["localhost", "127.0.0.1", "[::1]"] {
+            assert!(!server.can_preview_on(&format!("http://{name}:{port}")));
+        }
+        assert!(!server.can_preview_on("null"));
+        assert!(!server.can_preview_on("https://example.org"));
+        if port == 80 {
+            assert!(!server.can_preview_on("http://localhost"));
+        }
+    }
+    for pin in [
+        json!({"kind":"dev_server","host":"localhost","port":0}),
+        json!({"kind":"dev_server","host":"127.0.0.1","port":65536}),
+        json!({"kind":"dev_server","host":"localhost","port":"3000"}),
+        json!({"kind":"dev_server","host":"localhost","port":3000,"path":"/other"}),
+        json!({"kind":"dev_server","host":"localhost","port":3000,"open":true}),
+        json!({"kind":"dev_server","host":"localhost.example.org","port":3000}),
+    ] {
+        assert!(from_value::<Live>(pin).is_err());
+    }
+}
+
+#[test]
+fn only_a_literal_http_root_is_a_dev_server() {
+    for text in [
+        "http://127.1:3000",
+        "http://2130706433:3000",
+        "http://local%68ost:3000",
+        "http://localhost.:3000",
+        "http://localhost.example.org:3000",
+        "http://127.0.0.2:3000",
+        "http://[::1]:3000",
+        "http://0.0.0.0:3000",
+        "http://localhost",
+        "http://localhost:0",
+        "http://localhost:3000/api",
+        "http://localhost:3000/?action=open",
+        "http://127.0.0.1:3000/#enter",
+        "https://localhost:3000",
+    ] {
+        assert!(WebAddress::parse(text).unwrap().live().is_none(), "{text}");
+    }
+}
+
+#[test]
 fn items_and_events_survive_the_wire() {
     let item = json!({
         "id": "metric-revenue",

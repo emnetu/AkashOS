@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Video, WebPage};
+use crate::{DevServer, PlaceId, Video, WebPage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -23,6 +23,7 @@ pub enum Live {
     Repository { project_id: ProjectId },
     Video(Video),
     WebPage(WebPage),
+    DevServer(DevServer),
 }
 
 /// The active ids at boot, independent of the pins that reference them.
@@ -36,6 +37,8 @@ pub struct LiveCatalog {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrantedProject {
     pub project_id: ProjectId,
+    /// The same project after a restart, when it has a new `project_id`.
+    pub place: PlaceId,
     pub name: String,
 }
 

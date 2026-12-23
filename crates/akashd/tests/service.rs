@@ -168,6 +168,38 @@ async fn other_websites_get_nothing_and_no_permission_to_ask() {
 }
 
 #[tokio::test]
+async fn a_local_preview_is_not_the_akash_window_even_on_the_same_host() {
+    // The test service attaches a valid window proof. Origin and fetch metadata
+    // must still keep a preview out.
+    let app = service().await;
+    for (origin, site) in [
+        ("http://127.0.0.1:3000", "same-site"),
+        ("http://localhost:3000", "cross-site"),
+    ] {
+        for request in [
+            Request::get("/api/boot").header(header::ORIGIN, origin),
+            Request::get("/")
+                .header("sec-fetch-mode", "navigate")
+                .header("sec-fetch-dest", "iframe"),
+        ] {
+            let request = request
+                .header(header::HOST, "127.0.0.1:7777")
+                .header("sec-fetch-site", site)
+                .body(Body::empty())
+                .unwrap();
+            let answer = send(&app, request).await;
+            assert_eq!(answer.status, StatusCode::FORBIDDEN);
+            assert!(
+                !answer
+                    .headers
+                    .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            );
+            assert_eq!(answer.header(header::X_FRAME_OPTIONS), "DENY");
+        }
+    }
+}
+
+#[tokio::test]
 async fn chatgpt_returns_on_the_browser_port_and_never_echoes_the_callback() {
     let app = service().await;
     let connect = Request::post("/api/providers/gpt/connect")
@@ -227,18 +259,23 @@ async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
     assert_eq!(page.status, StatusCode::OK);
     let policy = page.header(header::CONTENT_SECURITY_POLICY);
     assert!(policy.contains("'wasm-unsafe-eval' 'sha256-"), "{policy}");
-    let frames: Vec<_> = policy
+    let destinations: Vec<_> = policy
         .split("; ")
-        .filter(|directive| directive.starts_with("frame-src "))
+        .filter(|directive| {
+            directive.starts_with("frame-src ") || directive.starts_with("connect-src ")
+        })
         .collect();
     assert_eq!(
-        frames,
+        destinations,
         [
-            "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://open.spotify.com"
+            "connect-src 'self' http://localhost:* http://127.0.0.1:*",
+            "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://open.spotify.com http://localhost:* http://127.0.0.1:*"
         ]
     );
     assert!(policy.contains("frame-ancestors 'none'"));
+    assert_eq!(page.header(header::X_FRAME_OPTIONS), "DENY");
     assert_eq!(page.header(header::REFERRER_POLICY), "no-referrer");
+    assert!(!page.headers.contains_key(header::SET_COOKIE));
     assert_eq!(page.header(header::CACHE_CONTROL), "no-cache");
     let inside = call(&app, Method::GET, "/lab", "").await;
     assert_eq!(inside.body, page.body);
@@ -254,6 +291,13 @@ async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
 
     let script = call(&app, Method::GET, "/akash-surface-1f2e3d4c5b6a7988.js", "").await;
     assert!(script.header(header::CACHE_CONTROL).contains("immutable"));
+    let asset_policy = script.header(header::CONTENT_SECURITY_POLICY);
+    assert!(
+        asset_policy
+            .split("; ")
+            .any(|rule| rule == "connect-src 'self'")
+    );
+    assert!(!asset_policy.contains("frame-src"));
     assert!(
         script
             .header(header::CONTENT_TYPE)
@@ -262,6 +306,7 @@ async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
 
     let boot = call(&app, Method::GET, "/api/boot?utc_offset_min=-480", "").await;
     assert_eq!(boot.header(header::CACHE_CONTROL), "no-store");
+    assert!(!boot.headers.contains_key(header::SET_COOKIE));
     assert!(
         !boot
             .header(header::CONTENT_SECURITY_POLICY)

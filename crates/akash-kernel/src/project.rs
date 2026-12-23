@@ -8,6 +8,7 @@ use std::{
 
 use cap_fs_ext::MetadataExt;
 use cap_std::fs::{Dir, File};
+use sha2::{Digest, Sha256};
 
 use crate::{KernelError, Result};
 
@@ -27,6 +28,9 @@ pub trait Terminal: Send + Sync + 'static {
 #[async_trait::async_trait]
 pub trait Project: Send + Sync + 'static {
     fn name(&self) -> &str;
+    /// The same for this folder after every restart, and never its path. What AkashOS keeps
+    /// about a project is kept under this.
+    fn identity(&self) -> &str;
     /// No host shell fallback. A project without an isolated worker is code-only.
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>>;
     /// Keep writable project files separate from trusted application files.
@@ -47,6 +51,7 @@ pub trait Project: Send + Sync + 'static {
 pub(crate) struct ProjectDir {
     path: PathBuf,
     name: String,
+    identity: String,
     bridge: Option<PathBuf>,
     root: Dir,
     writing: Mutex<()>,
@@ -56,7 +61,9 @@ const MAX_ENTRIES: usize = 4096;
 const DENIED: ErrorKind = ErrorKind::PermissionDenied;
 
 impl ProjectDir {
-    pub(crate) fn open(path: &Path, bridge: Option<PathBuf>) -> Result<Self> {
+    /// `id` is the launcher's word for where the folder really is. In a container every
+    /// project has a path like `/projects/name`, which two different folders can share.
+    pub(crate) fn open(path: &Path, bridge: Option<PathBuf>, id: Option<String>) -> Result<Self> {
         if !path.is_absolute() || !path.symlink_metadata()?.is_dir() {
             return Err(KernelError::UnsafeProject);
         }
@@ -102,6 +109,11 @@ impl ProjectDir {
         if bridge.is_some() {
             return Err(KernelError::UnsafeProject);
         }
+        let identity = match id {
+            Some(id) if hex(&id, 64) => id.to_ascii_lowercase(),
+            Some(_) => return Err(KernelError::UnsafeProject),
+            None => identity(&path),
+        };
         let root = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
         if let Some(dir) = &bridge {
             separate(&path, dir)?;
@@ -109,6 +121,7 @@ impl ProjectDir {
         Ok(Self {
             path,
             name,
+            identity,
             bridge,
             root,
             writing: Mutex::new(()),
@@ -136,6 +149,11 @@ impl ProjectDir {
     }
 }
 
+/// `path` is canonical, so Windows has already settled its upper and lower case.
+fn identity(path: &Path) -> String {
+    format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
+}
+
 fn separate(first: &Path, second: &Path) -> Result<()> {
     if first.starts_with(second) || second.starts_with(first) {
         return Err(KernelError::UnsafeProject);
@@ -155,6 +173,10 @@ fn separate(first: &Path, second: &Path) -> Result<()> {
 impl Project for ProjectDir {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn identity(&self) -> &str {
+        &self.identity
     }
 
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>> {

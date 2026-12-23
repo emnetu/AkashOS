@@ -62,6 +62,7 @@ fn live_kind(live: &Live) -> &'static str {
         Live::Repository { .. } => "a repository",
         Live::Video(_) => "a video",
         Live::WebPage(_) => "a web page",
+        Live::DevServer(_) => "a local development server",
     }
 }
 
