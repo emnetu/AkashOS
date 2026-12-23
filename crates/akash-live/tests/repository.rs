@@ -262,6 +262,34 @@ async fn omitted_hunks_have_reasons_and_private_blobs_require_an_exact_request()
 }
 
 #[tokio::test]
+async fn a_large_change_is_only_returned_when_its_file_opens() {
+    let (root, workspace, project) = workspace();
+    let git = git(&root);
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(
+        root.path().join("work").join("grid"),
+        "one\n".repeat(20_000),
+    )
+    .unwrap();
+    let compare = |path| {
+        workspace.diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path,
+            comparison: Comparison::Working,
+            allow_private: false,
+        })
+    };
+    let preview = compare(None).await.unwrap();
+    assert_eq!(preview.files[0].issue, Some(DiffIssue::FileRequired));
+    assert!(preview.files[0].hunks.is_empty());
+    let opened = compare(Some("grid".into())).await.unwrap();
+    assert!(!opened.partial);
+    let lines = &opened.files[0].hunks[0].lines;
+    assert_eq!(lines.len(), 20_000);
+    assert_eq!(lines[19_999].new_line, Some(20_000));
+}
+
+#[tokio::test]
 async fn a_line_follows_edits_and_moves_without_crediting_uncommitted_or_shallow_lines() {
     let (root, workspace, project) = workspace();
     let work = root.path().join("work");
