@@ -44,9 +44,10 @@ struct Spot {
 
 pub struct Drawn {
     pub picture: Picture,
-    /// "The most was 55, on Thursday 11 December." Where every day has its value
-    /// below it, nobody needs to be told.
-    pub most: Option<String>,
+    /// "The most was 55, on Thursday 11 December."
+    pub most: String,
+    /// Whether every day has its value below it.
+    pub roomy: bool,
 }
 
 /// `None` when there are not two days to hold against each other. Then the number is all
@@ -128,7 +129,7 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     let slot = (spots[last].x - spots[0].x) / last as f64;
     let highest = highest(&spots);
     let every = every(spots.len());
-    let most = (!roomy).then(|| most(asked, &spots[highest]));
+    let most = most(asked, &spots[highest]);
     // Counted from the end, because that is what somebody looks for first.
     let named = spots.iter().enumerate();
     let named = named.filter(|(at, _)| (last - at).is_multiple_of(every));
@@ -136,7 +137,7 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
         let name = asked.below(spot.from);
         Named {
             x: spot.x,
-            text: if roomy && spot.open {
+            text: if spot.open {
                 format!("{name} so far")
             } else {
                 name
@@ -194,7 +195,11 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
         slot,
         form,
     };
-    Some(Drawn { picture, most })
+    Some(Drawn {
+        picture,
+        most,
+        roomy,
+    })
 }
 
 fn most(asked: &Asked, spot: &Spot) -> String {
@@ -279,19 +284,23 @@ fn stretches(spots: &[Spot], slot: f64) -> Vec<(f64, f64)> {
 fn told(spots: &[Spot], highest: usize, floor: Option<f64>) -> Vec<Told> {
     let tell = |at: usize, over| Told {
         at,
-        text: match &spots[at] {
-            spot if spot.open => format!("{} so far", spot.text),
-            spot => spot.text.clone(),
-        },
+        text: spots[at].text.clone(),
         over,
+        near: false,
     };
     let mut told = vec![tell(highest, Some([0.0; 2]))];
     let last = spots.len() - 1;
     let newest = &spots[last];
-    // Closer than this, the words would lie on each other.
-    if newest.x - spots[highest].x > 0.1 {
+    let long = |at: usize| spots[at].text.chars().count() as f64 * LETTER;
+    let long = [long(highest) / 2.0, long(last)];
+    let touch = WIDTHS.map(|width| {
+        let between = (newest.x - spots[highest].x) * width;
+        between < long[0] + long[1] + LETTER
+    });
+    if !touch[0] {
         let mut words = tell(last, None);
-        let long = words.text.chars().count() as f64 * LETTER;
+        words.near = touch[1];
+        let long = long[1];
         // It ends at the edge, so the days before it can stand in its way.
         let beside = WIDTHS.map(|width| {
             let days = spots.iter().filter(|spot| spot.value.is_some());

@@ -72,6 +72,8 @@ pub struct Told {
     /// How much higher than its day it stands, in a wide and in a narrow picture, so that
     /// no other day runs through it. `None` puts it below the line.
     pub over: Option<[f64; 2]>,
+    /// Whether it would touch the one before it in a narrow picture.
+    pub near: bool,
 }
 
 /// A picture of days, measured before it is drawn. Heights are in pixels and places are
@@ -94,7 +96,6 @@ pub struct Picture {
     pub named: Vec<Named>,
     pub scale: Vec<Mark>,
     pub goal: Option<Mark>,
-    /// The highest first.
     pub told: Vec<Told>,
 }
 
@@ -309,13 +310,10 @@ fn words(picture: &Picture) -> impl IntoView + use<> {
             </span>
         }
     });
-    let highest = picture.told.first();
-    let highest = highest.and_then(|told| Some(picture.days.get(told.at)?.x));
+
     let told = picture.told.iter().filter_map(|told| {
         let day = picture.days.get(told.at)?;
-        // Beside somebody's work these words would touch.
-        let apart = (day.x - highest?).abs();
-        let near = apart > 0.0 && apart < 0.25;
+
         let class = match day.x {
             x if x > 0.93 => "at value to",
             x if x < 0.04 => "at value from",
@@ -341,7 +339,7 @@ fn words(picture: &Picture) -> impl IntoView + use<> {
             format!("left:{:.3}%;top:{:.1}px", x * 100.0, day.y + 7.0)
         };
         Some(view! {
-            <span class=class class:near=near style=place>
+            <span class=class class:near=told.near style=place>
                 {told.text.clone()}
             </span>
         })

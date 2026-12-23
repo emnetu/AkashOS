@@ -86,7 +86,7 @@ fn one(asked: &Asked, variant: &str, whole: bool, name: Option<String>) -> AnyVi
     let reading = asked.reading();
     let days = days::draw(asked, variant);
     let known = reading.as_ref().zip(days.as_ref());
-    let about = known.and_then(|(reading, days)| about(asked, reading, days));
+    let about = known.map(|(reading, days)| about(asked, reading, days));
     let head = if whole {
         Head { says: None, about }
     } else {
@@ -124,7 +124,7 @@ fn one(asked: &Asked, variant: &str, whole: bool, name: Option<String>) -> AnyVi
 }
 
 /// What can be seen in the picture and isn't in the sentence over it.
-fn about(asked: &Asked, reading: &Reading, days: &days::Drawn) -> Option<String> {
+fn about(asked: &Asked, reading: &Reading, days: &days::Drawn) -> String {
     let picture = &days.picture;
     let missing = picture.days.iter().filter(|day| day.missing).count();
     let gaps = (missing > 0).then(|| {
@@ -142,8 +142,11 @@ fn about(asked: &Asked, reading: &Reading, days: &days::Drawn) -> Option<String>
             format!("Each grain is one of the {}.", reading.text)
         }
     });
-    let said = [gaps, goal, grains, days.most.clone()];
-    let said = said.into_iter().flatten().take(2);
-    let said = said.reduce(|a, b| format!("{a} {b}"))?;
-    Some(typeset(&capital(&said)))
+    let mut said: Vec<String> = [gaps, goal, grains].into_iter().flatten().collect();
+    // With a value below every day, everybody sees which of them is the highest.
+    if said.is_empty() || !days.roomy {
+        said.push(days.most.clone());
+    }
+    said.truncate(2);
+    typeset(&capital(&said.join(" ")))
 }
