@@ -74,6 +74,7 @@ pub(super) fn mail() -> Selection {
 enum Script {
     Correct,
     Notice,
+    Context,
     Invalid,
     FollowMail,
     Unsupported,
@@ -147,6 +148,16 @@ async fn complete(
     });
     match s.script {
         Script::Notice => unreachable!(),
+        Script::Context => {
+            assert_eq!(
+                data["memories"],
+                json!([{
+                    "sentence":"I prefer mail about lamps first.", "guessed":true
+                }])
+            );
+            assert!(!input.contains("local-id"));
+            assert!(!system.contains("mail about lamps"));
+        }
         Script::Correct if n == 0 => plan["cards"][0]["items"][0] = json!("unknown"),
         Script::Correct => assert!(system.contains("cards[0].items[0]")),
         Script::Invalid => plan["cards"][0]["variant"] = json!("unlisted"),
@@ -273,7 +284,7 @@ async fn run(
         access,
         kernel: &MemoryKernel::new(0).unwrap(),
     }
-    .compose(mail(), "v".into(), || 0, &out, &mut Timing::default())
+    .compose(mail(), &[], "v".into(), || 0, &out, &mut Timing::default())
     .await
 }
 
@@ -294,7 +305,7 @@ fn only_ranked_context_that_fits_can_be_used_and_addresses_are_removed_before_cr
         hit.item.id.0 = format!("item-{i}");
         selected.hits.push(hit.clone());
     }
-    let data = prompt::input(&mut selected).unwrap();
+    let data = prompt::input(&mut selected, &[]).unwrap();
     let encoded = data.to_string();
     assert!(encoded.len() <= prompt::MAX_INPUT_BYTES);
     for secret in ["@", "cutoff", "unmatched", "private.webp", "item-48"] {
@@ -316,7 +327,7 @@ fn only_ranked_context_that_fits_can_be_used_and_addresses_are_removed_before_cr
             m.text = "\u{1f4e8}".repeat(610);
         }
     }
-    let data = prompt::input(&mut selected).unwrap();
+    let data = prompt::input(&mut selected, &[]).unwrap();
     let rows = data["items"].as_array().unwrap();
     let count = rows
         .iter()
@@ -329,7 +340,7 @@ fn only_ranked_context_that_fits_can_be_used_and_addresses_are_removed_before_cr
     for hit in &mut selected.hits {
         hit.item.title = "\"".repeat(280);
     }
-    let data = prompt::input(&mut selected).unwrap();
+    let data = prompt::input(&mut selected, &[]).unwrap();
     assert!(selected.hits.len() < 48);
     assert_eq!(data["items"].as_array().unwrap().len(), selected.hits.len());
     assert!(data.to_string().len() <= prompt::MAX_INPUT_BYTES);
@@ -395,7 +406,7 @@ fn only_the_sent_text_of_shown_items_can_support_a_claim() {
             "x".repeat(600)
         );
     }
-    let input = prompt::input(&mut selected).unwrap();
+    let input = prompt::input(&mut selected, &[]).unwrap();
     let plan = serde_json::from_value(json!({
         "title": "4 days late", "layout": "focus",
         "summary": "Fly forty lamps? Answer by tomorrow at 6 pm. Total 678. Expect 214 guests.",
@@ -448,7 +459,7 @@ fn counts_use_the_shown_subset_not_every_match() {
             },
         )
         .unwrap();
-    let input = prompt::input(&mut selected).unwrap();
+    let input = prompt::input(&mut selected, &[]).unwrap();
     numbers::check(view.clone(), &selected, &input, false).unwrap();
     for text in ["Five emails.", "4 million replies.", "2 days ago."] {
         view.summary = Some(text.into());
@@ -499,7 +510,7 @@ fn prose_checks_units_local_dates_request_values_and_the_exact_shown_window() {
             },
         )
         .unwrap();
-    let input = prompt::input(&mut selected).unwrap();
+    let input = prompt::input(&mut selected, &[]).unwrap();
     numbers::check(view.clone(), &selected, &input, false).unwrap();
     for text in [
         "Total: $1,000.",
@@ -595,6 +606,68 @@ async fn noticing_sends_only_candidate_lines_to_a_connected_provider_once() {
     assert_eq!(server.calls.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test]
+async fn only_a_model_answer_cites_the_ids_of_the_sentences_supplied() {
+    use akash_proto::{
+        AskMemory, Confidence, MemoryAnswer, MemoryId, MemoryInput, MemoryScope, Recall,
+    };
+
+    let id = ProviderId::Gpt;
+    let server = stand_in(id, Script::Context).await;
+    let agent = open(Arc::new(MemoryKernel::new(0).unwrap()), &server);
+    agent.fs.put(mail().hits.remove(0).item).unwrap();
+    agent
+        .connect(
+            id,
+            Connect::ApiKey {
+                key: server.input.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let cue = MemoryCue {
+        id: MemoryId("local-id".into()),
+        sentence: "I prefer mail about lamps first.".into(),
+        guessed: true,
+    };
+    for compose_locally in [false, true] {
+        let request = AskRequest {
+            ask: Ask::Request {
+                request: mail().request,
+            },
+            memory: Some(AskMemory {
+                input: MemoryInput::Typed,
+                scope: MemoryScope::Everywhere,
+                related: vec![],
+            }),
+            utc_offset_min: 0,
+            compose_locally,
+        };
+        let recall = Recall {
+            confidence: Confidence::Clear,
+            memories: vec![cue.clone()],
+            question: None,
+        };
+        let (tx, mut rx) = mpsc::channel(12);
+        agent.ask_with_memory(request, Some(id), recall, tx).await;
+        let mut done = None;
+        while let Some(event) = rx.recv().await {
+            if let AgentEvent::Done { memory, .. } = event {
+                done = Some(memory);
+            }
+        }
+        assert_eq!(
+            done.unwrap(),
+            (!compose_locally).then(|| MemoryAnswer::Matched {
+                ids: vec![cue.id.clone()],
+                confidence: Confidence::Clear,
+                sent_to: Some(id)
+            })
+        );
+    }
+    assert_eq!(server.calls.load(Ordering::SeqCst), 1);
+}
+
 pub(super) fn drill(compose_locally: bool) -> AskRequest {
     AskRequest {
         ask: Ask::Drill {
@@ -627,7 +700,7 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
     let mut hit = selection.hits[0].clone();
     hit.item = bad;
     selection.hits.insert(0, hit);
-    let input = prompt::input(&mut selection).unwrap();
+    let input = prompt::input(&mut selection, &[]).unwrap();
     assert_eq!(selection.hits.len(), 1);
     assert_eq!(selection.hits[0].item, good);
     assert_eq!(input["items"][0]["id"], good.id.as_str());
@@ -962,7 +1035,7 @@ fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
         request: "How are preorders going this week?".into(),
     };
     let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
-    let input = prompt::input(&mut selection).unwrap();
+    let input = prompt::input(&mut selection, &[]).unwrap();
     let facts = &input["items"][0]["facts"];
     let current = &facts["windows"][0];
     assert_eq!(current["value"], 211.0);
@@ -1046,7 +1119,7 @@ fn an_hourly_comparison_is_grounded_in_hours_not_days() {
         hits: vec![crate::tests::hit("orders", "Preorders", metric)],
         aliases: vec![],
     };
-    let input = prompt::input(&mut selection).unwrap();
+    let input = prompt::input(&mut selection, &[]).unwrap();
     let current = &input["items"][0]["facts"]["windows"][0];
     assert_eq!(current["like_for_like"]["over"], "15 h");
     let plan = serde_json::from_value(json!({
@@ -1140,7 +1213,7 @@ async fn signed_in_copilot_weekly_preorders_pass_the_first_check() {
         offset: 0,
     };
     let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
-    let input = prompt::input(&mut selection).unwrap();
+    let input = prompt::input(&mut selection, &[]).unwrap();
     let provider = ProviderId::Copilot;
     let live = Model {
         provider,
@@ -1288,7 +1361,7 @@ async fn signed_in_copilot_receives_a_hostile_email_as_data_in_one_turn() {
         kernel: &MemoryKernel::new(0).unwrap(),
     };
     let mut selected = mail();
-    let input = prompt::input(&mut selected).unwrap().to_string();
+    let input = prompt::input(&mut selected, &[]).unwrap().to_string();
     let plan = timeout(TURN_TIMEOUT, model.request(&prompt::system(), &input))
         .await
         .unwrap()

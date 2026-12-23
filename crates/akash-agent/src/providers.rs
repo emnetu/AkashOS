@@ -2,7 +2,7 @@ use std::{num::NonZeroU16, pin::pin, sync::Arc, time::Duration};
 
 use akash_kernel::Kernel;
 use akash_proto::{
-    AgentEvent, Connect, ConnectMethod, Notice, NoticeReason, Provenance, ProviderId,
+    AgentEvent, Connect, ConnectMethod, MemoryCue, Notice, NoticeReason, Provenance, ProviderId,
     ProviderState, ProviderStatus, Stage, Timing, ViewPlan, ViewSpec,
 };
 use tokio::{
@@ -341,6 +341,7 @@ impl Agent {
         &self,
         provider: ProviderId,
         selection: Selection,
+        memories: &[MemoryCue],
         id: String,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
@@ -352,7 +353,7 @@ impl Agent {
         tokio::select! {
             biased;
             _ = signed_out => Err(Problem::Missing.into()),
-            result = model.compose(selection, id, || self.kernel.uptime_us(), out, timing) => result,
+            result = model.compose(selection, memories, id, || self.kernel.uptime_us(), out, timing) => result,
         }
     }
 
@@ -412,13 +413,14 @@ impl Model<'_> {
     async fn compose(
         &self,
         mut selection: Selection,
+        memories: &[MemoryCue],
         id: String,
         uptime_us: impl Fn() -> u64,
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
     ) -> std::result::Result<ViewSpec, Notice> {
         let mut system = prompt::system();
-        let input = prompt::input(&mut selection)?;
+        let input = prompt::input(&mut selection, memories)?;
         let wire = input.to_string();
         for attempt in 0..2 {
             if attempt > 0 {
