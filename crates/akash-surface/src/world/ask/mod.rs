@@ -168,12 +168,12 @@ fn projects(world: World, words: &Words) -> Vec<Offer> {
     world.places.with(|places| {
         places
             .iter()
-            .filter(|place| !place.desk && place.name.with(|name| words.fit(name)))
+            .filter(|place| !place.desk && words.fit(&place.called()))
             .take(PROJECTS)
             .map(|place| {
                 let line = place.standing.with(|standing| standing.line.clone());
                 Offer {
-                    label: place.name.get(),
+                    label: place.called(),
                     effect: if line.is_empty() {
                         "Go there".into()
                     } else {

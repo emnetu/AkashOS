@@ -47,6 +47,8 @@ impl Process {
 struct Stat {
     parent: u32,
     ticks: Option<u64>,
+    #[cfg(any(feature = "pty-worker", test))]
+    reaped: Option<u64>,
     pages: Option<u64>,
 }
 
@@ -63,15 +65,62 @@ fn stat(file: &mut File) -> Option<Stat> {
         return None;
     }
     let parent = fields.next()?.parse().ok()?; // 4: ppid
-    let user = fields.nth(9)?.parse::<u64>().ok(); // 14: utime
-    let system = fields.next()?.parse::<u64>().ok(); // 15: stime
-    let ticks = user.and_then(|n| n.checked_add(system?));
+    let pair =
+        |user: &str, system: &str| user.parse::<u64>().ok()?.checked_add(system.parse().ok()?);
+    let ticks = pair(fields.nth(9)?, fields.next()?); // 14, 15: utime, stime
+    #[cfg(any(feature = "pty-worker", test))]
+    let reaped = {
+        let mut children = fields.clone();
+        pair(children.next()?, children.next()?) // 16, 17: cutime, cstime
+    };
     let pages = fields.nth(8)?.parse().ok(); // 24: rss
     Some(Stat {
         parent,
         ticks,
+        #[cfg(any(feature = "pty-worker", test))]
+        reaped,
         pages,
     })
+}
+
+/// Only the worker has a subreaper dedicated to one session. Follow its own
+/// descendants, including jobs created by non-main threads, not a PID census.
+#[cfg(any(feature = "pty-worker", test))]
+pub(super) fn session(procfs: &Path, supervisor: u32) -> Option<(Option<u64>, Option<u64>)> {
+    use std::{collections::HashSet, fs};
+
+    const MAX_TASKS: usize = 512;
+    let mut remaining = MAX_TASKS;
+    let mut pending = vec![(supervisor, None)];
+    let mut seen = HashSet::from([supervisor]);
+    let (mut ticks, mut pages) = (Some(0_u64), Some(0_u64));
+    while let Some((pid, parent)) = pending.pop() {
+        let dir = procfs.join(pid.to_string());
+        let mut file = File::open(dir.join("stat")).ok()?;
+        for task in fs::read_dir(dir.join("task")).ok()? {
+            remaining = remaining.checked_sub(1)?;
+            let children = fs::read_to_string(task.ok()?.path().join("children")).ok()?;
+            for child in children.split_ascii_whitespace() {
+                let child = child.parse::<u32>().ok()?;
+                if child == 0 || !seen.insert(child) || seen.len() > MAX_TASKS {
+                    return None;
+                }
+                pending.push((child, Some(pid)));
+            }
+        }
+        let current = stat(&mut file)?;
+        if let Some(parent) = parent {
+            if current.parent != parent {
+                return None;
+            }
+            ticks = ticks.and_then(|sum| sum.checked_add(current.ticks?));
+            pages = pages.and_then(|sum| sum.checked_add(current.pages?));
+        }
+        // When a process is waited for, its CPU time moves to its parent.
+        // Include reaped jobs but not the supervisor's own work or memory.
+        ticks = ticks.and_then(|sum| sum.checked_add(current.reaped?));
+    }
+    (seen.len() > 1).then_some((ticks, pages))
 }
 
 #[cfg(test)]
@@ -105,5 +154,40 @@ mod tests {
         assert_eq!(read(), Some((None, Some(8192))));
         update(95, 'Z');
         assert_eq!(read(), None);
+    }
+
+    #[test]
+    fn a_session_includes_its_jobs_across_threads_and_reaping_but_no_siblings() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let task = |pid: u32, thread: u32, children: &str| {
+            let path = root.join(format!("{pid}/task/{thread}"));
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("children"), children).unwrap();
+        };
+        let process = |pid, parent, own, waited, pages| {
+            task(pid, pid, "");
+            fs::write(
+                root.join(format!("{pid}/stat")),
+                format!("{pid} (p) S {parent} 0 0 0 0 0 0 0 0 0 {own} 0 {waited} 0 0 0 1 0 123 8192 {pages}"),
+            )
+            .unwrap();
+        };
+        process(4, 1, 99, 2, 17);
+        process(5, 4, 11, 3, 2);
+        process(7, 5, 31, 0, 8);
+        process(8, 1, 90, 7, 77);
+        task(4, 4, "5 ");
+        task(5, 6, "7 ");
+        assert_eq!(session(root, 4), Some((Some(47), Some(10))));
+        task(5, 6, "");
+        process(5, 4, 11, 34, 2);
+        assert_eq!(session(root, 4), Some((Some(47), Some(2))));
+        task(5, 6, "8");
+        assert_eq!(session(root, 4), None);
+        task(5, 6, "4");
+        assert_eq!(session(root, 4), None);
+        task(5, 6, "9");
+        assert_eq!(session(root, 4), None);
     }
 }

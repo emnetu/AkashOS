@@ -14,8 +14,10 @@ use tokio::{sync::oneshot, task::spawn_blocking, time::sleep};
 use crate::{
     Answer, Error,
     copy::{Copy, No, Trouble},
-    office::Office,
+    handover::{Finished, Listed},
+    office::{Draft, Office},
     question::used,
+    store::Record,
     tools::{Effect, Then, call},
     walk::{Seen, walk},
 };
@@ -164,13 +166,21 @@ impl Desk {
         };
         draft.withdraw("The agent isn't waiting for the answer any more.", None);
         match how {
-            Ok(()) => {
-                draft.step(RunStepKind::Finished, "Ended its work without a report.");
-                draft.state(
-                    RunState::Ready,
-                    "It ended without saying that it was finished. Check what it changed.",
-                );
-            }
+            Ok(()) => match draft.record.listed.take().map(Listed::finished) {
+                Some(done) => {
+                    let step = "Finished and handed over its work.";
+                    let step = draft.step(RunStepKind::Finished, step);
+                    step.said = Some(done.report.clone());
+                    hand_over(&mut draft, &done);
+                }
+                None => {
+                    draft.step(RunStepKind::Finished, "Ended its work without a report.");
+                    draft.state(
+                        RunState::Ready,
+                        "It ended without saying that it was finished. Check what it changed.",
+                    );
+                }
+            },
             Err(why) => {
                 draft.cut_off();
                 draft.step(RunStepKind::Failed, why.clone());
@@ -213,7 +223,7 @@ impl Desk {
         let Some(before) = self.office.draft_by(&self.run, &self.stop) else {
             return over();
         };
-        let effect = match self.effect(name, input, before.record.calls) {
+        let effect = match self.effect(name, input, &before.record) {
             Ok(effect) => effect,
             Err(Trouble::No(no)) => (*no).into(),
             Err(Trouble::Broken(error)) => {
@@ -221,7 +231,8 @@ impl Desk {
                 return over();
             }
         };
-        let hands_out = matches!(effect.kind, RunStepKind::Looked | RunStepKind::Read);
+        let hands_out = matches!(effect.kind, RunStepKind::Looked | RunStepKind::Read)
+            && !matches!(effect.then, Then::Listed(_));
         let handed_out = before.record.handed_out + effect.tell.len() as u64;
         let effect = if hands_out && handed_out > HANDED_OUT {
             No {
@@ -244,8 +255,8 @@ impl Desk {
         }
     }
 
-    fn effect(&self, name: &str, input: &Value, calls: u32) -> Result<Effect, Trouble> {
-        if calls >= CALLS && name != "finish" {
+    fn effect(&self, name: &str, input: &Value, record: &Record) -> Result<Effect, Trouble> {
+        if record.calls >= CALLS && name != "finish" {
             return Err(No {
                 tell: "You have used as many tools as one run can. Use finish now, and say what \
                        is left."
@@ -256,7 +267,9 @@ impl Desk {
             .into());
         }
         let copy = Copy::open(&*self.project, &self.office.store, &self.run)?;
-        call(&copy, name, input, self.office.kernel.now_ms(), &self.stop)
+        let listed = record.listed.is_some();
+        let now_ms = self.office.kernel.now_ms();
+        call(&copy, name, input, listed, now_ms, &self.stop)
     }
 
     /// Everything a call did becomes true at once, unless the run ended meanwhile.
@@ -266,7 +279,8 @@ impl Desk {
         let Some(mut draft) = office.draft_by(&self.run, &self.stop) else {
             return Ok(None);
         };
-        draft.record.calls += 1;
+        // The list of its changes is the first half of finishing, not a tool it used.
+        draft.record.calls += u32::from(!matches!(effect.then, Then::Listed(_)));
         draft.record.handed_out += effect.tell.len() as u64;
         let step = draft.step(effect.kind, &*effect.step);
         step.path = effect.path.clone();
@@ -296,17 +310,11 @@ impl Desk {
                 asked = true;
                 draft.ask((**question).clone());
             }
-            Then::Finish(report) => {
+            Then::Listed(listed) => draft.record.listed = Some(listed.clone()),
+            Then::Finish(done) => {
                 over = true;
                 draft.settle();
-                draft.record.report = Some(report.clone());
-                draft.state(
-                    RunState::Ready,
-                    match draft.record.changed {
-                        0 => "It is finished and changed nothing.",
-                        _ => "It is finished. Nothing in the project has changed yet.",
-                    },
-                );
+                hand_over(&mut draft, done);
             }
         }
         // Its task would otherwise live on if the agent didn't return.
@@ -327,4 +335,11 @@ impl Desk {
             over,
         })))
     }
+}
+
+fn hand_over(draft: &mut Draft, done: &Finished) {
+    draft.record.listed = None;
+    draft.record.report = Some(done.report.clone());
+    draft.record.handed = Some(done.handed.clone());
+    draft.state(RunState::Ready, &*done.because);
 }
