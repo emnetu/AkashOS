@@ -22,14 +22,15 @@ use tokio::{
         OwnedRwLockReadGuard, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore, mpsc,
         oneshot, watch,
     },
-    time::{Instant, MissedTickBehavior, interval, timeout},
+    time::{Instant, sleep_until, timeout},
 };
 
 use crate::{Error, Result, Workspace, checkpoints::Keeper, random_id};
 use screen::{Display, Frame};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
-const FRAME_TIME: Duration = Duration::from_millis(16);
+const FRAME_TIME: Duration = Duration::from_millis(34);
+const BYTES_PER_FRAME: usize = 512 * 1024;
 /// How often a project is saved while a terminal of it is used.
 const SAVE_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -371,24 +372,24 @@ async fn pump(
     display: &mut Display,
 ) {
     let mut buffer = [0; 8192];
-    let mut frames = interval(FRAME_TIME);
-    frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut dirty = false;
+    let mut next_frame = Instant::now() + FRAME_TIME;
+    let mut read = 0;
     let mut held = 0;
     // User input and query answers must not interleave, even on a short
     // write. Neither is allowed to stop the PTY reader.
     let mut sending: Option<Pin<Box<dyn Future<Output = ()> + Send + '_>>> = None;
     loop {
         tokio::select! {
-            _ = frames.tick(), if dirty => {
+            _ = sleep_until(next_frame), if read != 0 || held != 0 => {
                 // An interrupted synchronized update must not hide the shell.
-                if display.synchronized() && held < 8 {
+                if display.synchronized() && held < 3 {
                     held += 1;
                 } else {
                     publish(output, display);
                     held = 0;
-                    dirty = false;
                 }
+                read = 0;
+                next_frame = Instant::now() + FRAME_TIME;
             }
             _ = async { sending.as_mut().unwrap().await }, if sending.is_some() => sending = None,
             action = incoming.recv(), if sending.is_none() => {
@@ -402,7 +403,8 @@ async fn pump(
                         let result = if let Ok(Ok(())) = result {
                             display.resize(size);
                             publish(output, display);
-                            dirty = false;
+                            next_frame = Instant::now() + FRAME_TIME;
+                            read = 0;
                             held = 0;
                             Ok(())
                         } else {
@@ -417,7 +419,8 @@ async fn pump(
                     }
                 }
             }
-            result = pty.read(&mut buffer) => {
+            // Let the pipe apply backpressure to a busy writer, not to input or resize.
+            result = pty.read(&mut buffer), if read < BYTES_PER_FRAME => {
                 let count = match result {
                     Ok(0) => return,
                     Ok(n) => n,
@@ -427,7 +430,7 @@ async fn pump(
                     }
                 };
                 display.process(&buffer[..count]);
-                dirty = true;
+                read += count;
                 tokio::task::yield_now().await;
             }
         }
