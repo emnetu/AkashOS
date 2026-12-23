@@ -93,8 +93,11 @@ The service listens only on **guest** loopback, port 7804. The guest has
 outbound user-mode networking and no port forwarded to the host.
 
 After `/api/health` answers, Cage gives the whole display to Cog (WPE WebKit)
-under a separate unprivileged account. No display manager, login, desktop or
-browser toolbar runs. Software rendering works without a host GPU passthrough.
+under a separate unprivileged account. Cog opens a private page in `/run/kiosk`
+that redirects it to the service. The single-use ticket stays out of the
+command line and is redacted from the boot log. No display manager, login,
+desktop or browser toolbar runs. Software rendering works without a host GPU
+passthrough.
 The first serial port carries the boot log. The second accepts only `next`
 and an empty line, never shell commands. Both Enter and ACPI power-off close Cog,
 send the service SIGTERM, sync and unmount state.
