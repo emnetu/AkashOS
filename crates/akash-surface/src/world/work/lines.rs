@@ -65,7 +65,7 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
     let wraps = Memo::new(move |_| settings.with(|settings| settings.wrap_lines));
     let look = Memo::new(move |_| settings.with(|now| (now.wrap_lines, now.code_size)));
 
-    Effect::new(move |before: Option<(u32, (bool, u8))>| {
+    Effect::new(move |before: Option<Option<(u32, (bool, u8))>>| {
         let now = (file.turn.get(), look.get());
         file.go.track();
         let node = node.get()?;
@@ -73,7 +73,7 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             sheet.set_value(Some(Rc::new(Sheet::new(file, node.into()))));
         }
         with(&|sheet| {
-            match before {
+            match before.flatten() {
                 Some((turn, _)) if turn == now.0 => sheet.guess(),
                 _ => sheet.draw(),
             }
@@ -83,8 +83,7 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             }
         });
         Some(now)
-    }
-    .into_effect());
+    });
     Effect::new(move |_| {
         file.span.track();
         with(&|sheet| sheet.mark());
