@@ -1,16 +1,19 @@
 //! The person's tools, not agent tools. A grant lasts for the life of the
 //! service. Neither opening a page nor restoring a placement creates a session.
 
+mod diff;
 mod files;
 mod repository;
+mod search;
 mod terminal;
 
+pub use diff::diff_text;
 pub use terminal::Listener;
 
 use std::sync::Arc;
 
 use akash_kernel::{Kernel, Project, SharedKernel};
-use akash_proto::{GrantedProject, LiveCatalog, ProjectId};
+use akash_proto::{GrantedProject, LiveCatalog, PlaceId, ProjectId};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use tokio::sync::Semaphore;
 
@@ -24,24 +27,36 @@ pub enum Error {
     Terminal,
     #[error("Terminal input must contain between 1 and 8192 bytes.")]
     Input,
+    #[error("The terminal accepted {written} of {total} bytes. Check the line before typing more.")]
+    PartialInput { written: usize, total: usize },
     #[error("Choose between 1 and 512 columns and rows.")]
     Size,
     #[error("AkashOS could not assign a workspace id.")]
     Id,
     #[error("That path is not available in this project.")]
     Denied,
+    #[error("This name looks private. Choose to open it explicitly.")]
+    Private,
     #[error("That file or repository isn't here.")]
     Missing,
     #[error("This file changed elsewhere. Read it again before saving.")]
     Conflict,
-    #[error("This file is not UTF-8 text.")]
+    #[error("This is a binary file, not editable text.")]
     Binary,
+    #[error("This text is not encoded as UTF-8.")]
+    Encoding,
+    #[error("This file is too large to edit. The limit is 256 KiB.")]
+    LargeFile,
     #[error("That is too large for this workspace.")]
     Limit,
     #[error("The project could not be read or saved.")]
     Storage,
     #[error("The local repository is damaged or uses an unsupported format.")]
     Repository,
+    #[error("Use a nonempty search of at most 256 bytes and a valid, simple pattern.")]
+    Query,
+    #[error("This search was replaced or its page has already been read.")]
+    Superseded,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -53,6 +68,7 @@ pub struct Workspace {
     workers: Arc<Semaphore>,
     watches: Semaphore,
     inspecting: Arc<Semaphore>,
+    searches: search::Searches,
 }
 
 impl Workspace {
@@ -66,6 +82,7 @@ impl Workspace {
             projects.push((
                 GrantedProject {
                     project_id: id,
+                    place: PlaceId(grant.identity().into()),
                     name: grant.name().into(),
                 },
                 grant.clone(),
@@ -78,6 +95,7 @@ impl Workspace {
             workers: Arc::new(Semaphore::new(3)),
             watches: Semaphore::new(8),
             inspecting: Arc::new(Semaphore::new(1)),
+            searches: search::Searches::new(),
         })
     }
 

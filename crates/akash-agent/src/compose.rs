@@ -12,8 +12,16 @@ use akash_proto::{
 };
 
 use crate::{
-    gather::{Answer, Finder, Gap, Group, facts::Given, world::Lead},
-    intent::{Asks, Clause, Count, Part, Scope, Shape, State},
+    gather::{
+        Answer, Finder, Gap, Group,
+        facts::Given,
+        world::{Lead, little},
+    },
+    intent::{
+        Asks, Clause, Count, Part, Scope, Shape, State,
+        lexicon::{Sense, lexicon},
+        words::{self, Word},
+    },
 };
 
 mod glance;
@@ -26,6 +34,14 @@ mod things;
 
 use text::quoted;
 pub(crate) use text::{capital, spoken};
+
+/// "Deck", "pdfs": what sort of file, and not what it is about.
+fn is_format(word: &str) -> bool {
+    let senses = lexicon()
+        .senses(&[Word::new(word)])
+        .map_or(&[][..], |(_, senses)| senses);
+    senses.contains(&Sense::Format)
+}
 
 /// More than this is a pile, not an answer.
 const CARDS: usize = 4;
@@ -105,6 +121,10 @@ impl Answer {
     /// Why there is no view, in words about this request.
     pub fn notice(&self) -> Notice {
         let (title, detail) = match &self.gap {
+            Some(Gap::Unmatched(words)) if self.there(words) => (
+                self.nothing(),
+                "Something else here does mention it. Try the name alone.",
+            ),
             Some(Gap::Unmatched(_)) => (
                 self.nothing(),
                 "None of your mail, files, notes, tasks, photos or plans mention it.",
@@ -278,25 +298,70 @@ impl Answer {
 
     // ---- Naming
 
-    /// The subject as the person's own things spell it: "Kura Hall".
-    fn subject(&self, clause: &Clause) -> Option<String> {
-        if let Some(who) = clause.who() {
+    /// The subject as the person's own things spell it: "Kura Hall". Only words that are on
+    /// what is shown will do: nobody has "stressed tasks".
+    fn subject(&self, group: &Group) -> Option<String> {
+        if let Some(who) = group.clause.who() {
             let name = self.world.full_name(who);
             return (name.chars().count() <= 60).then_some(name);
         }
-        let words: Vec<String> = clause
-            .topics()
-            .take(4)
-            .map(|p| {
-                if self.world.proper(&p.said) {
-                    capital(&p.said)
-                } else {
-                    p.said.clone()
-                }
-            })
-            .collect();
+        let typed = words::read(&self.request);
+
+        let label = |stem: &str| {
+            let forms = self.world.forms(stem);
+            let on = |i: &usize| forms.iter().any(|form| self.world.labels(*i, form));
+            group.items.iter().any(on)
+        };
+        let mut said: Vec<String> = vec![];
+        for part in group.clause.topics().take(4) {
+            let stem = words::stem(&part.said);
+            if is_format(&part.said) || !label(&stem) {
+                continue;
+            }
+            let at = typed.iter().position(|w| w.text == part.said);
+            // "Small hours" is one name, though "small" alone says nothing.
+            let before = at.filter(|&at| at > 0 && typed[at].gap == words::Gap::Space);
+            let before = before.map(|at| &typed[at - 1]);
+            let before = before.filter(|w| !little(&w.text));
+            if let Some(before) = before.filter(|w| self.world.phrase(&[&w.stem, &stem]))
+                && !said.contains(&before.text)
+            {
+                said.push(before.text.clone());
+            }
+            // "The photos of Moth" are Moth photos.
+            let of = at.is_some_and(|at| at > 1 && typed[at - 1].text == "of");
+            let of = of
+                && said
+                    .last()
+                    .is_some_and(|last| at.is_some_and(|at| typed[at - 2].text == *last));
+            let place = said.len() - usize::from(of);
+            said.insert(place, part.said.clone());
+        }
+        let spell = |word: &String| {
+            if self.world.proper(word) {
+                capital(word)
+            } else {
+                word.clone()
+            }
+        };
+        let words: Vec<String> = said.iter().map(spell).collect();
         let said = capital(&words.join(" "));
         (!words.is_empty() && plain_text(&said, 40)).then_some(said)
+    }
+
+    /// "Decks", "PDFs": the sort of files that were asked for.
+    fn formats(&self, clause: &Clause) -> Option<String> {
+        let formats: Vec<&str> = clause.topics().map(|p| p.said.as_str()).collect();
+        let formats: Vec<&str> = formats.into_iter().filter(|word| is_format(word)).collect();
+        let many = |word: &str| {
+            let one = word.strip_suffix('s').unwrap_or(word);
+            let one = if one == "pdf" { "PDF" } else { one };
+            format!("{one}s")
+        };
+        let last = many(formats.last()?);
+        let before = formats[..formats.len() - 1].iter().map(|w| (*w).to_owned());
+        let said: Vec<String> = before.chain([last]).collect();
+        Some(capital(&said.join(" ")))
     }
 
     /// What a list is: "Due today", "From Kenji", "Kura Hall visit".
@@ -305,7 +370,7 @@ impl Answer {
         let has = |state: State| clause.has(state);
         let when = clause.when().map(|w| w.said.clone());
         let briefing = matches!(self.intent.scope, Scope::Briefing | Scope::Missed);
-        let named = |noun: &str| match self.subject(clause) {
+        let named = |noun: &str| match self.subject(group) {
             Some(subject) if clause.who().is_none() => format!("{subject} {noun}"),
             _ => capital(noun),
         };
@@ -329,7 +394,7 @@ impl Answer {
                     "Important mail".into()
                 } else if let Some(when) = when {
                     format!("Mail {when}")
-                } else if let Some(subject) = self.subject(clause) {
+                } else if let Some(subject) = self.subject(group) {
                     subject
                 } else if senders.len() <= 3 {
                     format!("From {}", text::list(&senders))
@@ -394,7 +459,10 @@ impl Answer {
                     .collect();
                 text::join(&titles)
             }
-            ItemKind::File => named("files"),
+            ItemKind::File => {
+                let formats = self.formats(clause);
+                formats.unwrap_or_else(|| named("files"))
+            }
             ItemKind::Note => named("notes"),
             ItemKind::Metric => {
                 let titles: Vec<String> = group
@@ -428,7 +496,7 @@ impl Answer {
             Scope::Overview => self
                 .groups
                 .first()
-                .and_then(|g| self.subject(&g.clause))
+                .and_then(|g| self.subject(g))
                 .unwrap_or_else(|| "At a glance".into()),
             _ if self.hits.len() == 1 => {
                 let title = self.world.title(self.groups[0].items[0]);

@@ -27,6 +27,8 @@ pub struct LinuxKernel {
     address: String,
     fixed_now: Option<i64>,
     started: Instant,
+    #[cfg(target_os = "linux")]
+    machine: crate::machine::Monitor,
 }
 
 impl LinuxKernel {
@@ -47,6 +49,8 @@ impl LinuxKernel {
             address: address.into(),
             fixed_now: None,
             started: Instant::now(),
+            #[cfg(target_os = "linux")]
+            machine: crate::machine::Monitor::default(),
         })
     }
 
@@ -104,22 +108,23 @@ impl LinuxKernel {
             struct Grant {
                 path: PathBuf,
                 bridge: Option<PathBuf>,
+                id: Option<String>,
             }
             let grants = grants.to_str().ok_or(KernelError::UnsafeProject)?;
             for grant in serde_json::from_str::<Vec<Grant>>(grants)
                 .map_err(|_| KernelError::UnsafeProject)?
             {
-                kernel = kernel.grant(&grant.path, grant.bridge)?;
+                kernel = kernel.grant(&grant.path, grant.bridge, grant.id)?;
             }
         }
         Ok(kernel)
     }
 
     pub fn with_project(self, path: impl AsRef<Path>) -> Result<Self> {
-        self.grant(path.as_ref(), None)
+        self.grant(path.as_ref(), None, None)
     }
 
-    fn grant(mut self, path: &Path, bridge: Option<PathBuf>) -> Result<Self> {
+    fn grant(mut self, path: &Path, bridge: Option<PathBuf>, id: Option<String>) -> Result<Self> {
         if self.projects.len() >= 16 {
             return Err(KernelError::UnsafeProject);
         }
@@ -129,7 +134,14 @@ impl LinuxKernel {
                 existing.require_separate(bridge)?;
             }
         }
-        let project = ProjectDir::open(path, bridge)?;
+        let project = ProjectDir::open(path, bridge, id)?;
+        if self
+            .projects
+            .iter()
+            .any(|p| p.identity() == project.identity())
+        {
+            return Err(KernelError::UnsafeProject);
+        }
         for private in [&self.data, &self.keys].into_iter().chain(&self.scratch) {
             project.require_separate(private)?;
         }
@@ -147,6 +159,12 @@ impl LinuxKernel {
         self.fixed_now = Some(now_ms);
         self
     }
+}
+
+pub(crate) fn wall_time_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 impl Kernel for LinuxKernel {
@@ -167,15 +185,22 @@ impl Kernel for LinuxKernel {
     }
 
     fn now_ms(&self) -> i64 {
-        self.fixed_now.unwrap_or_else(|| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as i64)
-        })
+        self.fixed_now.unwrap_or_else(wall_time_ms)
     }
 
     fn uptime_us(&self) -> u64 {
         self.started.elapsed().as_micros() as u64
+    }
+
+    #[cfg(target_os = "linux")]
+    fn subscribe_machine(&self) -> Result<crate::MachineSubscription> {
+        self.machine
+            .subscribe(&self.data, &self.info().vessel, self.fixed_now)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn workloads(&self) -> crate::Workloads {
+        self.machine.workloads()
     }
 
     fn fill_random(&self, out: &mut [u8]) -> Result<()> {
@@ -565,7 +590,21 @@ mod tests {
         let kernel = start(json!([{"path": a}, {"path": b}])).unwrap();
         assert_eq!(kernel.projects()[0].name(), "a");
         assert_eq!(kernel.projects()[1].name(), "b");
+        let (one, other) = ("a".repeat(64), "b".repeat(64));
+        let told = start(json!([{"path": a, "id": one}, {"path": b, "id": other}])).unwrap();
+        assert_eq!(told.projects()[0].identity(), one);
+        // Without the launcher's word it is the folder itself, the same after a restart.
+        assert_eq!(
+            kernel.projects()[0].identity(),
+            start(json!([{"path": a}])).unwrap().projects()[0].identity()
+        );
+        assert_ne!(
+            kernel.projects()[0].identity(),
+            kernel.projects()[1].identity()
+        );
         for grants in [
+            json!([{"path":a,"id":one},{"path":b,"id":one}]),
+            json!([{"path":a,"id":"river"}]),
             json!([{"path":a},{"path":a.join("child")}]),
             json!([{"path":a.join("child")},{"path":a}]),
             json!([{"path":a,"command":"test"}]),

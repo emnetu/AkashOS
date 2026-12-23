@@ -962,3 +962,112 @@ i want to line up the floor plan and the contract => file:#kura-floorplan,#kura-
 ## what came before the comma
 before i reply to the magazine, show me their request and the quote i drafted => email:#press-embargo + note:#press-quote
 before i forget, when is the dentist => agenda:#dentist
+
+## told to do something that nothing here is about
+call mum => nothing | can't make calls
+what is 17 times 23 => nothing | can't do sums
+how much is 15% of 240 => nothing | can't do sums
+turn off the lights => nothing | can't turn things
+book a table for two tonight => nothing | can't book
+open the terminal => nothing | can't open apps
+open a new tab => nothing | can't open apps
+close everything => nothing | can't close
+order more brass => nothing | can't order
+i want to order more brass => nothing | can't order
+book me a flight to Paris => nothing | can't book
+weather => nothing | can't check the weather
+will it rain tomorrow => nothing | can't check the weather
+write a poem about autumn => nothing | can't write
+undo => nothing | can't undo
+go back => nothing | can't go back
+make it bigger => nothing | can't change the view
+make me a logo => nothing | can't make
+get me a coffee => nothing | can't
+start the washing machine => nothing | can't
+dim the lamp => nothing | can't
+run the tests => nothing | can't run programs
+create a new note => nothing | can't
+remind me to water the plants => nothing | can't set reminders
+translate good morning into Japanese => nothing | can't translate
+search the web for brass hinges => nothing | can't search the web
+delete all my emails => nothing | can't delete
+play a video => nothing | can't play
+send an invoice to Slow Objects => nothing | can't send
+could you please turn off the lights => nothing | can't
+would you mind calling a taxi => nothing | can't make calls
+cancle that => nothing | can't cancel
+
+## told to do something with a thing that is here
+print the floor plan => file:#kura-floorplan | can't print; Kura Hall floor plan
+print out the budget => file:#launch-budget | can't print
+share the contract with Noor => file:#kura-contract | can't share
+email the press kit to Saoirse => file:#press-kit | can't send
+forward the freight quote to Theo => email:#freight-quote | can't send
+delete the flight confirmation => email:#flight-confirmation | can't delete
+crop the photo of the doorway => media:#kura-03 | can't change
+cancel the dentist => agenda:#dentist | can't cancel
+move the call with Theo to four => agenda:#theo-call | can't move
+mark the dentist reminder as read => email:#dentist-reminder | can't mark
+tick off the headcount => todo:#headcount | can't tick
+fix the table => todo:#desk-leg | can't
+pay the photographer => todo:#invoice-ines | can't make payments
+call Dad => todo:#call-dad | can't make calls
+call Theo => agenda:#theo-call | can't make calls
+send Theo an email saying yes => email:#brass-delay | can't send
+tell Theo yes => email:#brass-delay | can't send
+let Saoirse know the pictures are coming => email:#press-embargo | can't send
+book flights for both of us => todo:#book-flights | can't book
+the floor plan >> print it => file:#kura-floorplan | can't print
+
+## only sounds like an order
+call with theo => agenda:#theo-call | Call with Theo is
+mail theo sent => email:from=theo
+book list => note:#reading
+order confirmation for the flights => email:#flight-confirmation
+draw me the revenue for the last quarter => chart:#revenue
+turn preorders into a graph => chart:#preorders
+set my focus hours against my sleep => chart:#focus,#sleep
+put the final shots on screen => media:album=moth
+sort out which emails need a reply => email:reply
+rank my tasks by urgency => todo:open
+walk me through tomorrow => ~ agenda:day=1
+open the launch => agenda:#moth-launch
+open Packing for Tokyo => note:#packing
+who do I have to call => todo:#call-dad
+what do I need to buy for Dad => todo:#dad-present
+answers I still owe => email:reply
+do I have to write to anyone => todo:#white-page
+what do I need to return => todo:#library-books
+is there a chore I keep putting off => todo:overdue
+who is still expecting something from me => email:reply
+has the magazine written lately => email:#press-embargo,#slow-objects-letter | Yes
+theo's question and the drawing it's about => email:#brass-delay + file:#hinge-drawing
+the dentist and the reminder they sent => agenda:#dentist + email:#dentist-reminder
+my flight and what I have to bring => agenda:#flight-tokyo + note:#packing
+the presentation about who we are => file:#studio-deck
+show me the lamp from the top => media:#moth-06
+how did the hall look in the afternoon => ~ media:album=kura
+which present did I think of for Dad => note:#dad-birthday
+what do I want the hinge to do => note:#hinge-ideas
+how long is the visit to the dentist => agenda:#dentist
+what did Theo say the lamp no longer believes => email:#theo-headlights
+who wants three images => email:#press-embargo
+how many new newsletter readers this week => metric:#subscribers || chart:#subscribers
+visits since the newsletter mentioned us => metric:#visits || chart:#visits
+when do we fly => agenda:#flight-tokyo
+i'm so stressed, which tasks are open => todo:open
+I'm late, where is my next meeting => agenda:next | big table
+i'm tired, what can wait until tomorrow => todo:open&day=1..99 | tasks due from tomorrow
+
+## names and periods, said back as they are
+emails from Barack Obama => nothing | Nothing from Barack Obama
+a poem about autumn => nothing | poem about autumn
+that thing we talked about => nothing | Not sure
+the thing from the other day => nothing | Not sure
+mail on the 14th => email:day=-8 | 14 December
+what happened on the 5th => nothing | 5 December
+what's planned for the last day of the year => agenda:#moth-launch
+is something due at noon tomorrow => todo:#care-card-proof
+what comes after the check-in with Noor => ~ agenda:#theo-call | Call with Theo
+preorders since the 1st => metric:#preorders | since 1 December; 22 days before
+sleep since the start of the month => metric:#sleep | since the start of the month; 21 finished nights

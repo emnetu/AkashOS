@@ -2,12 +2,14 @@
 
 mod live;
 mod routes;
+mod subscribe;
 
 use std::sync::Arc;
 
 use akash_proto::{
     AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody, ItemDetail,
-    ItemId, Placement, ProviderId, ProviderStatus, Settings, WindowProof, WindowTicket,
+    ItemId, PlaceId, Placement, ProviderId, ProviderStatus, Settings, Spot, Viewpoint, WindowProof,
+    WindowTicket, World,
 };
 use axum::{
     Json, Router,
@@ -20,9 +22,9 @@ use axum::{
 
 use crate::{
     Services, Surface,
-    guard::{CALLBACK, ENTER, HEALTH, browser_port, guard, reopen},
+    guard::{CALLBACK, ENTER, HEALTH, STREAM, browser_port, guard, reopen},
     reply::{Body, Fault, Reply, file},
-    stream, surface,
+    stream, surface, world as places,
 };
 use routes::Routes;
 
@@ -44,12 +46,17 @@ fn routes() -> Routes {
         .route(HEALTH, get(|| async { "ok" }))
         .route(ENTER, post(enter).layer(DefaultBodyLimit::max(256)))
         .route("/api/boot", get(boot))
+        .route(STREAM, post(subscribe::subscribe).layer(SMALL))
         .route("/api/settings", put(save_settings).layer(SMALL))
         .route("/api/canvas", get(canvas))
         .route(
             "/api/canvas/{id}",
             put(pin).delete(unpin).layer(WHOLE_ITEMS),
         )
+        .route("/api/world", get(world))
+        .route("/api/world/view", put(look_from).layer(SMALL))
+        .route("/api/world/place/{id}", delete(forget_place))
+        .route("/api/world/place/{id}/spot", put(place_at).layer(SMALL))
         .route("/api/glance", post(glance).layer(SMALL))
         .route("/api/ask", post(ask).layer(SMALL))
         .route("/api/item/{id}", get(item))
@@ -168,6 +175,30 @@ async fn unpin(State(services): Shared, Path(id): Path<String>) -> Reply<StatusC
         Ok(StatusCode::NO_CONTENT)
     })
     .await
+}
+
+async fn world(State(services): Shared) -> Reply<Json<World>> {
+    places::look(&services).await;
+    wait(services, |services| Ok(Json(services.world()?))).await
+}
+
+async fn look_from(State(services): Shared, Body(view): Body<Viewpoint>) -> Reply<StatusCode> {
+    wait(services, move |services| services.look_from(view)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn place_at(
+    State(services): Shared,
+    Path(id): Path<PlaceId>,
+    Body(spot): Body<Spot>,
+) -> Reply<StatusCode> {
+    wait(services, move |services| services.place_at(&id, spot)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn forget_place(State(services): Shared, Path(id): Path<PlaceId>) -> Reply<StatusCode> {
+    wait(services, move |services| services.forget_place(&id)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn glance(

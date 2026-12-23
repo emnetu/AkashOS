@@ -6,39 +6,157 @@ use std::{
     sync::Mutex,
 };
 
-use cap_fs_ext::MetadataExt;
+use cap_fs_ext::{DirEntryExt, MetadataExt};
 use cap_std::fs::{Dir, File};
+use sha2::{Digest, Sha256};
 
 use crate::{KernelError, Result};
 
 pub struct Entry {
     pub name: String,
     pub directory: bool,
+    pub private: bool,
+    pub blocked: bool,
+    pub link: bool,
+    pub size: Option<u64>,
+}
+
+/// A short-lived read batch. Keep the validated parent handle while reading
+/// adjacent entries, never file contents or handles across requests.
+pub struct ProjectReader<'a> {
+    project: &'a ProjectDir,
+    parents: Vec<(String, Dir)>,
+}
+
+/// A single explicit editor operation. Automatic clients use `Project`'s
+/// non-private operations instead.
+pub struct ProjectEditor<'a> {
+    project: &'a ProjectDir,
+    allow_private: bool,
+}
+
+impl ProjectReader<'_> {
+    fn directory(&mut self, path: &str) -> io::Result<&Dir> {
+        if path.is_empty() {
+            return Ok(&self.project.root);
+        }
+        let mut depth = 0;
+        for name in path.split('/') {
+            if self
+                .parents
+                .get(depth)
+                .is_none_or(|(cached, _)| cached != name)
+            {
+                self.parents.truncate(depth);
+                let parent = self
+                    .parents
+                    .last()
+                    .map_or(&self.project.root, |(_, dir)| dir);
+                self.parents.push((name.to_owned(), descend(parent, name)?));
+            }
+            depth += 1;
+        }
+        Ok(&self.parents[depth - 1].1)
+    }
+
+    /// No per-file stat for searches. The file is still checked on open.
+    pub fn scan(&mut self, directory: &str) -> io::Result<Vec<Entry>> {
+        if !directory.is_empty() {
+            check_project_path(directory)?;
+        }
+        if private_project_path(directory) {
+            return Err(DENIED.into());
+        }
+        entries(self.directory(directory)?, directory, false)
+    }
+
+    pub fn read_tracked(
+        &mut self,
+        path: &str,
+        limit: usize,
+    ) -> io::Result<(Vec<u8>, Option<bool>)> {
+        if private_project_path(path) {
+            return Err(DENIED.into());
+        }
+        self.read_private(path, limit)
+    }
+
+    /// Includes private names only for an explicitly requested file.
+    pub fn read_private(
+        &mut self,
+        path: &str,
+        limit: usize,
+    ) -> io::Result<(Vec<u8>, Option<bool>)> {
+        check_project_path(path)?;
+        let (parent, name) = split(path);
+        let file = ordinary(self.directory(parent)?, name)?;
+        #[cfg(unix)]
+        let executable = {
+            use cap_std::fs::PermissionsExt;
+            Some(file.metadata()?.permissions().mode() & 0o100 != 0)
+        };
+        #[cfg(not(unix))]
+        let executable = None;
+        Ok((contents(file, limit)?, executable))
+    }
 }
 
 /// The master side of a terminal. Dropping it ends the workspace lease.
 #[async_trait::async_trait]
 pub trait Terminal: Send + Sync + 'static {
     async fn read(&self, buffer: &mut [u8]) -> io::Result<usize>;
-    async fn write(&self, bytes: &[u8]) -> io::Result<()>;
+    /// One write, returning the number of input bytes accepted by the PTY.
+    async fn write(&self, bytes: &[u8]) -> io::Result<usize>;
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
 }
 
 #[async_trait::async_trait]
 pub trait Project: Send + Sync + 'static {
     fn name(&self) -> &str;
+    /// The same for this folder after every restart, and never its path. What AkashOS keeps
+    /// about a project is kept under this.
+    fn identity(&self) -> &str;
     /// No host shell fallback. A project without an isolated worker is code-only.
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>>;
     /// Keep writable project files separate from trusted application files.
     fn require_separate(&self, private: &Path) -> Result<()>;
-    fn list(&self, directory: &str) -> io::Result<Vec<Entry>>;
+    /// Names for the person, including entries that cannot safely be opened.
+    fn browse(&self, directory: &str) -> io::Result<Vec<Entry>>;
+    /// Automatic walks never descend into a private directory or a link.
+    fn list(&self, directory: &str) -> io::Result<Vec<Entry>> {
+        let mut entries = self.browse(directory)?;
+        entries.retain(|entry| !entry.private && !entry.blocked);
+        Ok(entries)
+    }
     fn read(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
         self.read_tracked(path, limit).map(|(bytes, _)| bytes)
     }
+    /// Only after an explicit request from the person. Does not relax link,
+    /// size, path or Git metadata restrictions.
+    fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
+    fn reader(&self) -> ProjectReader<'_>;
     /// Bytes and, on filesystems that have one, the owner's execute bit.
-    fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)>;
+    fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)> {
+        self.reader().read_tracked(path, limit)
+    }
+    fn editor(&self, allow_private: bool) -> ProjectEditor<'_>;
     /// Replace an existing ordinary file only if its contents still match.
-    fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()>;
+    fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
+        self.editor(false).replace(path, expected, data)
+    }
+    /// Put a new file where nothing is yet, with the folders it needs. Never replaces anything.
+    /// `executable` only means something on filesystems that have such a bit.
+    fn create(&self, path: &str, data: &[u8], executable: bool) -> io::Result<()> {
+        self.editor(false).create(path, data, executable)
+    }
+    /// Remove an ordinary file only if its contents still match.
+    fn remove(&self, path: &str, expected: &[u8]) -> io::Result<()> {
+        self.editor(false).remove(path, expected)
+    }
+    /// Remove a folder only if nothing is in it.
+    fn remove_folder(&self, path: &str) -> io::Result<()> {
+        self.editor(false).remove_folder(path)
+    }
     /// Read-only repository metadata. No discovery, config, hooks or alternates.
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
     fn git_packs(&self) -> io::Result<Vec<String>>;
@@ -47,16 +165,19 @@ pub trait Project: Send + Sync + 'static {
 pub(crate) struct ProjectDir {
     path: PathBuf,
     name: String,
+    identity: String,
     bridge: Option<PathBuf>,
     root: Dir,
     writing: Mutex<()>,
 }
 
-const MAX_ENTRIES: usize = 4096;
+const MAX_ENTRIES: usize = 32_768;
 const DENIED: ErrorKind = ErrorKind::PermissionDenied;
 
 impl ProjectDir {
-    pub(crate) fn open(path: &Path, bridge: Option<PathBuf>) -> Result<Self> {
+    /// `id` is the launcher's word for where the folder really is. In a container every
+    /// project has a path like `/projects/name`, which two different folders can share.
+    pub(crate) fn open(path: &Path, bridge: Option<PathBuf>, id: Option<String>) -> Result<Self> {
         if !path.is_absolute() || !path.symlink_metadata()?.is_dir() {
             return Err(KernelError::UnsafeProject);
         }
@@ -102,6 +223,11 @@ impl ProjectDir {
         if bridge.is_some() {
             return Err(KernelError::UnsafeProject);
         }
+        let identity = match id {
+            Some(id) if hex(&id, 64) => id.to_ascii_lowercase(),
+            Some(_) => return Err(KernelError::UnsafeProject),
+            None => identity(&path),
+        };
         let root = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
         if let Some(dir) = &bridge {
             separate(&path, dir)?;
@@ -109,6 +235,7 @@ impl ProjectDir {
         Ok(Self {
             path,
             name,
+            identity,
             bridge,
             root,
             writing: Mutex::new(()),
@@ -120,20 +247,28 @@ impl ProjectDir {
             return self.root.try_clone();
         }
         check_project_path(path)?;
-        if !path.split('/').all(visible) {
-            return Err(DENIED.into());
-        }
         descend(&self.root, path)
     }
 
-    fn parent<'a>(&self, path: &'a str) -> io::Result<(Dir, &'a str)> {
+    fn parent<'a>(&self, path: &'a str, allow_private: bool) -> io::Result<(Dir, &'a str)> {
         check_project_path(path)?;
         let (parent, name) = split(path);
-        if !visible(name) {
+        if !allow_private && private_project_path(path) {
             return Err(DENIED.into());
         }
         Ok((self.directory(parent)?, name))
     }
+
+    fn guard(&self) -> io::Result<std::sync::MutexGuard<'_, ()>> {
+        self.writing
+            .lock()
+            .map_err(|_| io::Error::other("save failed"))
+    }
+}
+
+/// `path` is canonical, so Windows has already settled its upper and lower case.
+fn identity(path: &Path) -> String {
+    format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
 }
 
 fn separate(first: &Path, second: &Path) -> Result<()> {
@@ -157,6 +292,10 @@ impl Project for ProjectDir {
         &self.name
     }
 
+    fn identity(&self) -> &str {
+        &self.identity
+    }
+
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>> {
         #[cfg(target_os = "linux")]
         if let Some(dir) = &self.bridge {
@@ -176,58 +315,28 @@ impl Project for ProjectDir {
         Ok(())
     }
 
-    fn list(&self, directory: &str) -> io::Result<Vec<Entry>> {
-        entries(&self.directory(directory)?)
+    fn browse(&self, directory: &str) -> io::Result<Vec<Entry>> {
+        entries(&self.directory(directory)?, directory, true)
     }
 
-    fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)> {
-        let (dir, name) = self.parent(path)?;
-        let file = ordinary(&dir, name)?;
-        #[cfg(unix)]
-        let executable = {
-            use cap_std::fs::PermissionsExt;
-            Some(file.metadata()?.permissions().mode() & 0o100 != 0)
-        };
-        #[cfg(not(unix))]
-        let executable = None;
-        Ok((contents(file, limit)?, executable))
+    fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
+        self.reader()
+            .read_private(path, limit)
+            .map(|(bytes, _)| bytes)
     }
 
-    fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
-        let _guard = self
-            .writing
-            .lock()
-            .map_err(|_| io::Error::other("save failed"))?;
-        let (dir, name) = self.parent(path)?;
-        let original = ordinary(&dir, name)?;
-        let permissions = original.metadata()?.permissions();
-        if permissions.readonly() {
-            return Err(DENIED.into());
+    fn reader(&self) -> ProjectReader<'_> {
+        ProjectReader {
+            project: self,
+            parents: Vec::new(),
         }
-        #[cfg(unix)]
-        {
-            use cap_std::fs::PermissionsExt;
-            if permissions.mode() & 0o7000 != 0 {
-                return Err(DENIED.into());
-            }
+    }
+
+    fn editor(&self, allow_private: bool) -> ProjectEditor<'_> {
+        ProjectEditor {
+            project: self,
+            allow_private,
         }
-        drop(original);
-        let mut draft = cap_tempfile::TempFile::new(&dir)?;
-        draft.as_file().set_permissions(permissions)?;
-        draft.write_all(data)?;
-        draft.as_file().sync_all()?;
-        // Reopen under the same parent handle *after* flushing the draft.
-        let mut current = Vec::new();
-        ordinary(&dir, name)?
-            .take(expected.len() as u64 + 1)
-            .read_to_end(&mut current)?;
-        if current != expected {
-            return Err(ErrorKind::AlreadyExists.into());
-        }
-        draft.replace(name)?;
-        #[cfg(unix)]
-        dir.open(".")?.sync_all()?;
-        Ok(())
     }
 
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
@@ -254,12 +363,200 @@ impl Project for ProjectDir {
     }
 
     fn git_packs(&self) -> io::Result<Vec<String>> {
-        Ok(entries(&descend(&self.root, ".git/objects/pack")?)?
-            .into_iter()
-            .filter(|e| !e.directory && pack_name(&e.name) && e.name.ends_with(".idx"))
-            .map(|e| e.name)
-            .collect())
+        Ok(
+            entries(&descend(&self.root, ".git/objects/pack")?, "", false)?
+                .into_iter()
+                .filter(|e| {
+                    !e.blocked && !e.directory && pack_name(&e.name) && e.name.ends_with(".idx")
+                })
+                .map(|e| e.name)
+                .collect(),
+        )
     }
+}
+
+impl ProjectEditor<'_> {
+    pub fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        let original = ordinary(&dir, name)?;
+        let permissions = original.metadata()?.permissions();
+        if permissions.readonly() {
+            return Err(DENIED.into());
+        }
+        #[cfg(unix)]
+        {
+            use cap_std::fs::PermissionsExt;
+            if permissions.mode() & 0o7000 != 0 {
+                return Err(DENIED.into());
+            }
+        }
+        drop(original);
+        let mut draft = cap_tempfile::TempFile::new(&dir)?;
+        draft.as_file().set_permissions(permissions.clone())?;
+        draft.write_all(data)?;
+        draft.as_file().sync_all()?;
+        // Reopen under the same parent handle *after* flushing the draft.
+        let current = ordinary(&dir, name)?;
+        if current.metadata()?.permissions() != permissions {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        unchanged(current, expected)?;
+        draft.replace(name)?;
+        sync_parent(&dir)
+    }
+
+    pub fn create(&self, path: &str, data: &[u8], executable: bool) -> io::Result<()> {
+        check_project_path(path)?;
+        if !self.allow_private && private_project_path(path) {
+            return Err(DENIED.into());
+        }
+        let (parent, name) = split(path);
+        let _guard = self.project.guard()?;
+        let mut dir = self.project.root.try_clone()?;
+        for folder in parent.split('/').filter(|folder| !folder.is_empty()) {
+            dir = match descend(&dir, folder) {
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    dir.create_dir(folder)?;
+                    sync_parent(&dir)?;
+                    descend(&dir, folder)?
+                }
+                found => found?,
+            };
+        }
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if executable {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o777);
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
+        let mut file = dir.open_with(name, &options)?;
+        let written = file.write_all(data).and_then(|()| file.sync_all());
+        drop(file);
+        if written.is_err() {
+            dir.remove_file(name)?;
+        }
+        written?;
+        sync_parent(&dir)
+    }
+
+    pub fn create_folder(&self, path: &str) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        dir.create_dir(name)?;
+        sync_parent(&dir)
+    }
+
+    pub fn remove(&self, path: &str, expected: &[u8]) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        let file = ordinary(&dir, name)?;
+        if file.metadata()?.permissions().readonly() {
+            return Err(DENIED.into());
+        }
+        unchanged(file, expected)?;
+        dir.remove_file(name)?;
+        sync_parent(&dir)
+    }
+
+    pub fn remove_folder(&self, path: &str) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        // Windows would remove a junction as if it were an empty folder.
+        drop(descend(&dir, name)?);
+        dir.remove_dir(name)?;
+        sync_parent(&dir)
+    }
+
+    /// `None` is a directory move, never an unchecked file move.
+    pub fn rename(&self, path: &str, to: &str, expected: Option<&[u8]>) -> io::Result<()> {
+        let _guard = self.project.guard()?;
+        let (from, name) = self.project.parent(path, self.allow_private)?;
+        let (into, dest) = self.project.parent(to, self.allow_private)?;
+        if let Some(expected) = expected {
+            unchanged(ordinary(&from, name)?, expected)?;
+        } else {
+            drop(descend(&from, name)?);
+        }
+        move_new(&from, name, &into, dest)?;
+        sync_parent(&into)?;
+        sync_parent(&from)
+    }
+}
+
+fn sync_parent(_dir: &Dir) -> io::Result<()> {
+    #[cfg(unix)]
+    _dir.open(".")?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn move_new(from: &Dir, name: &str, into: &Dir, dest: &str) -> io::Result<()> {
+    use rustix::fs::{RenameFlags, renameat_with};
+    renameat_with(from, name, into, dest, RenameFlags::NOREPLACE)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn move_new(from: &Dir, name: &str, into: &Dir, dest: &str) -> io::Result<()> {
+    use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+    use cap_std::fs::{OpenOptions, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_RENAME_INFORMATION, FileRenameInformation, NtSetInformationFile,
+    };
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .follow(FollowSymlinks::No);
+    let file = from.open_with(name, &options)?;
+    reject_reparse(&file.metadata()?)?;
+    let wide: Vec<_> = dest.encode_utf16().collect();
+    let bytes = wide.len() * size_of::<u16>();
+    let len = size_of::<FILE_RENAME_INFORMATION>() + bytes;
+    let mut storage = vec![0usize; len.div_ceil(size_of::<usize>())];
+    let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+    let mut result = IO_STATUS_BLOCK::default();
+    // The zeroed, pointer-aligned header leaves ReplaceIfExists false. Its
+    // trailing UTF-16 array holds one checked leaf relative to `into`.
+    let status = unsafe {
+        (*info).RootDirectory = into.as_raw_handle();
+        (*info).FileNameLength = bytes as u32;
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr(),
+            (&raw mut (*info).FileName).cast(),
+            wide.len(),
+        );
+        NtSetInformationFile(
+            file.as_raw_handle(),
+            &mut result,
+            info.cast(),
+            len as u32,
+            FileRenameInformation,
+        )
+    };
+    if status < 0 {
+        return Err(io::Error::from_raw_os_error(unsafe {
+            RtlNtStatusToDosError(status) as i32
+        }));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn move_new(_: &Dir, _: &str, _: &Dir, _: &str) -> io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
 }
 
 fn split(path: &str) -> (&str, &str) {
@@ -276,13 +573,17 @@ fn pack_name(name: &str) -> bool {
         .is_some_and(|(hash, ext)| hex(hash, 40) && matches!(ext, "idx" | "pack"))
 }
 
-/// Check a relative name, including names found only in Git metadata. This
-/// is not permission to read it: the editor also filters private files.
+/// Check a relative name, including names found only in Git metadata.
+/// Git administration directories are never ordinary project paths.
 pub fn check_project_path(path: &str) -> io::Result<()> {
-    if path.len() > 1024 || path.split('/').count() > 32 || !path.split('/').all(plain) {
+    if path.len() > 1024 || path.split('/').count() > 32 || !path.split('/').all(project_name) {
         return Err(DENIED.into());
     }
     Ok(())
+}
+
+fn project_name(name: &str) -> bool {
+    !name.eq_ignore_ascii_case(".git") && plain(name)
 }
 
 fn plain(name: &str) -> bool {
@@ -311,47 +612,123 @@ fn plain(name: &str) -> bool {
         })
 }
 
-fn visible(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    (!lower.starts_with('.') || matches!(name, ".gitignore" | ".gitattributes"))
-        && !matches!(
-            lower.as_str(),
-            "keys" | "credentials" | "credentials.json" | "id_rsa" | "id_ed25519"
-        )
-        && ![".key", ".pem", ".p12", ".pfx", ".akv"]
-            .iter()
-            .any(|suffix| lower.ends_with(suffix))
+pub fn private_project_path(path: &str) -> bool {
+    path.split('/').any(private_name)
 }
 
-fn entries(dir: &Dir) -> io::Result<Vec<Entry>> {
+fn private_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    // Public design tokens are CSS values, not sign-ins. Keep hidden names
+    // and more specific names such as auth-tokens.css behind the prompt.
+    if matches!(
+        lower.rsplit_once('.'),
+        Some((
+            "tokens" | "design-tokens" | "design_tokens",
+            "css" | "scss" | "sass" | "less"
+        ))
+    ) {
+        return false;
+    }
+    let name = lower.trim_start_matches('.');
+    matches!(
+        name,
+        "ssh"
+            | "gnupg"
+            | "aws"
+            | "kube"
+            | "docker"
+            | "netrc"
+            | "npmrc"
+            | "pypirc"
+            | "git-credentials"
+            | "gitconfig"
+            | "htpasswd"
+            | "keys"
+            | "id_rsa"
+            | "id_dsa"
+            | "id_ecdsa"
+            | "id_ed25519"
+            | "id_ed25519_sk"
+            | "id_ecdsa_sk"
+    ) || name.split(['.', '-', '_']).any(|part| {
+        matches!(
+            part,
+            "env"
+                | "secret"
+                | "secrets"
+                | "credential"
+                | "credentials"
+                | "password"
+                | "passwords"
+                | "token"
+                | "tokens"
+        )
+    }) || [
+        ".key", ".pem", ".p12", ".pfx", ".akv", ".kdbx", ".jks", ".ppk",
+    ]
+    .iter()
+    .any(|suffix| lower.ends_with(suffix))
+}
+
+fn entries(dir: &Dir, parent: &str, details: bool) -> io::Result<Vec<Entry>> {
     let mut result = Vec::new();
+    let private = private_project_path(parent);
+    let depth = parent.split('/').count();
+    let mut name_bytes = 0;
     for (i, entry) in dir.entries()?.enumerate() {
         if i >= MAX_ENTRIES {
             return Err(ErrorKind::FileTooLarge.into());
         }
         let entry = entry?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
+        let (name, valid) = match entry.file_name().into_string() {
+            Ok(name) => (name, true),
+            Err(raw) => (raw.as_encoded_bytes().escape_ascii().to_string(), false),
         };
-        if plain(&name) && visible(&name) {
-            let kind = entry.file_type()?;
-            if kind.is_dir() || kind.is_file() {
-                result.push(Entry {
-                    name,
-                    directory: kind.is_dir(),
-                });
+        name_bytes += name.len();
+        if name_bytes > 2 << 20 {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        let kind = entry.file_type()?;
+        let mut blocked = !valid
+            || !project_name(&name)
+            || (!kind.is_dir() && !kind.is_file())
+            || depth >= 32
+            || parent.len() + 1 + name.len() > 1024;
+        let mut link = kind.is_symlink();
+        let mut size = None;
+        if details && !blocked {
+            match entry.full_metadata() {
+                Ok(meta) => {
+                    #[cfg(windows)]
+                    if reject_reparse(&meta).is_err() {
+                        link = true;
+                    }
+                    link |= meta.is_symlink() || (meta.is_file() && meta.nlink() != 1);
+                    blocked |= link;
+                    size = (meta.is_file() && !link).then(|| meta.len());
+                }
+                Err(_) => blocked = true,
             }
         }
+        result.push(Entry {
+            directory: kind.is_dir(),
+            private: private || private_name(&name),
+            blocked,
+            link,
+            size,
+            name,
+        });
     }
     result.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(result)
 }
 
 fn contents(file: File, limit: usize) -> io::Result<Vec<u8>> {
-    if file.metadata()?.len() > limit as u64 {
+    let len = file.metadata()?.len();
+    if len > limit as u64 {
         return Err(ErrorKind::FileTooLarge.into());
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(len as usize);
     file.take(limit.saturating_add(1) as u64)
         .read_to_end(&mut bytes)?;
     if bytes.len() > limit {
@@ -360,13 +737,21 @@ fn contents(file: File, limit: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn unchanged(file: File, expected: &[u8]) -> io::Result<()> {
+    let mut current = Vec::new();
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut current)?;
+    if current != expected {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    Ok(())
+}
+
 fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
-    let link = dir.symlink_metadata(name)?;
-    if !link.is_file() {
+    #[cfg(not(windows))]
+    if !dir.symlink_metadata(name)?.is_file() {
         return Err(DENIED.into());
     }
-    #[cfg(windows)]
-    reject_reparse(&link)?;
     #[cfg(target_os = "linux")]
     let file = File::from_std(open_beneath(dir, name, rustix::fs::OFlags::NONBLOCK)?);
     #[cfg(not(target_os = "linux"))]
@@ -374,6 +759,12 @@ fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
         use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
         let mut options = cap_std::fs::OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No);
+        #[cfg(windows)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
         dir.open_with(name, &options)?
     };
     let meta = file.metadata()?;

@@ -27,6 +27,7 @@ fn a_plan_has_no_room_for_anything_else() {
         ("/", "provenance", json!({ "by": "local" })),
         ("/cards/0", "data", json!({ "value": 9000 })),
         ("/cards/0/drill", "url", json!("https://example.com")),
+        ("/cards/0", "offer", json!({ "deed": { "do": "help" } })),
     ];
     for (at, field, value) in smuggled {
         let mut plan = plan();
@@ -170,6 +171,62 @@ fn a_saved_reference_cannot_choose_a_frame_url_or_policy() {
 }
 
 #[test]
+fn a_dev_pin_is_only_an_exact_loopback_host_and_a_nonzero_port() {
+    for (host, port) in [("localhost", 3000), ("127.0.0.1", 65535), ("localhost", 80)] {
+        let url = format!("http://{host}:{port}");
+        let live = WebAddress::parse(&url).unwrap().live().unwrap();
+        let pin = json!({"kind":"dev_server","host":host,"port":port});
+        assert_eq!(to_value(&live).unwrap(), pin);
+        let Live::DevServer(server) = from_value::<Live>(pin).unwrap() else {
+            panic!("not a dev server");
+        };
+        assert_eq!(server.url(), format!("{url}/"));
+        assert_eq!(WebAddress::parse(&server.url()).unwrap().live(), Some(live));
+        assert!(server.can_preview_on("http://127.0.0.1:7777"));
+        for name in ["localhost", "127.0.0.1", "[::1]"] {
+            assert!(!server.can_preview_on(&format!("http://{name}:{port}")));
+        }
+        assert!(!server.can_preview_on("null"));
+        assert!(!server.can_preview_on("https://example.org"));
+        if port == 80 {
+            assert!(!server.can_preview_on("http://localhost"));
+        }
+    }
+    for pin in [
+        json!({"kind":"dev_server","host":"localhost","port":0}),
+        json!({"kind":"dev_server","host":"127.0.0.1","port":65536}),
+        json!({"kind":"dev_server","host":"localhost","port":"3000"}),
+        json!({"kind":"dev_server","host":"localhost","port":3000,"path":"/other"}),
+        json!({"kind":"dev_server","host":"localhost","port":3000,"open":true}),
+        json!({"kind":"dev_server","host":"localhost.example.org","port":3000}),
+    ] {
+        assert!(from_value::<Live>(pin).is_err());
+    }
+}
+
+#[test]
+fn only_a_literal_http_root_is_a_dev_server() {
+    for text in [
+        "http://127.1:3000",
+        "http://2130706433:3000",
+        "http://local%68ost:3000",
+        "http://localhost.:3000",
+        "http://localhost.example.org:3000",
+        "http://127.0.0.2:3000",
+        "http://[::1]:3000",
+        "http://0.0.0.0:3000",
+        "http://localhost",
+        "http://localhost:0",
+        "http://localhost:3000/api",
+        "http://localhost:3000/?action=open",
+        "http://127.0.0.1:3000/#enter",
+        "https://localhost:3000",
+    ] {
+        assert!(WebAddress::parse(text).unwrap().live().is_none(), "{text}");
+    }
+}
+
+#[test]
 fn items_and_events_survive_the_wire() {
     let item = json!({
         "id": "metric-revenue",
@@ -201,4 +258,84 @@ fn a_key_never_shows_up_in_debug_output() {
         key: "sk-not-a-real-key".into(),
     };
     assert!(!format!("{connect:?}").contains("sk-"));
+}
+
+#[test]
+fn a_deed_says_exactly_what_it_does() {
+    let dark: Deed = from_value(json!({
+        "do": "set",
+        "to": { "setting": "appearance", "value": "dark" },
+        "was": { "setting": "appearance", "value": "auto" },
+    }))
+    .unwrap();
+    assert_eq!(
+        dark,
+        Deed::Set {
+            to: Setting::Appearance(Appearance::Dark),
+            was: Setting::Appearance(Appearance::Auto),
+        }
+    );
+    for unclear in [
+        json!({ "do": "open_terminal", "project": "p", "command": "rm -rf ." }),
+        json!({ "do": "prepare_run", "task": "tidy up", "start": true }),
+        json!({ "do": "run", "command": "ls" }),
+    ] {
+        assert!(from_value::<Deed>(unclear.clone()).is_err(), "{unclear}");
+    }
+}
+
+#[test]
+fn the_history_says_who_did_what_and_whether_it_can_be_undone() {
+    let deleted = json!({
+        "kind": "change",
+        "seq": 7,
+        "at_ms": 1,
+        "by": { "who": "agent", "run": "run-1" },
+        "sentence": "Deleted Lease draft",
+        "name": "Lease draft",
+        "target": { "what": "item", "id": "file-lease", "kind": "file" },
+        "can_undo": true,
+        "undoes": null,
+        "bin_until_ms": 2,
+    });
+    let HistoryEntry::Change(change) = from_value(deleted.clone()).unwrap();
+    assert_eq!(change.by.who(), Who::Agent);
+    assert_eq!(to_value(HistoryEntry::Change(change)).unwrap(), deleted);
+
+    for (by, who) in [
+        (Actor::Person, "person"),
+        (Actor::Terminal, "terminal"),
+        (Actor::AkashOs, "akash_os"),
+    ] {
+        assert_eq!(to_value(by.who()).unwrap(), who);
+        assert_eq!(to_value(by).unwrap(), json!({ "who": who }));
+    }
+}
+
+#[test]
+fn only_four_settings_have_a_history() {
+    for recorded in ["name", "appearance", "theme", "motion"] {
+        assert!(from_value::<RecordedSetting>(recorded.into()).is_ok());
+    }
+    for left_out in ["provider", "onboarded", "chatgpt_plan_seen"] {
+        assert!(
+            from_value::<RecordedSetting>(left_out.into()).is_err(),
+            "{left_out}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_undo_shows_both_versions() {
+    let refused = UndoOutcome::ChangedSince {
+        now: Some(HistoryVersion::Settings {
+            settings: Settings::default(),
+        }),
+        before: None,
+    };
+    let sent = to_value(&refused).unwrap();
+    assert_eq!(sent["outcome"], "changed_since");
+    assert_eq!(sent["now"]["what"], "settings");
+    assert_eq!(sent["before"], Value::Null);
+    assert_eq!(from_value::<UndoOutcome>(sent).unwrap(), refused);
 }
