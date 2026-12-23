@@ -8,7 +8,9 @@
 //! That way a flight ends on the card of the project it came from, and a hand that zooms
 //! into a card arrives in what the card is about.
 
+mod activity;
 mod rows;
+mod tile;
 
 use akash_space::{Camera, Direction, Point, Rect, toward};
 use leptos::prelude::*;

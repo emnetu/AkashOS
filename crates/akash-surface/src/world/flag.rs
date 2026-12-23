@@ -101,7 +101,7 @@ pub fn next(world: World, backwards: bool) {
 }
 
 /// Goes to a need, with the first answer ready to be pressed.
-fn show(world: World, place: Place, need: &Need) {
+pub fn show(world: World, place: Place, need: &Need) {
     // A trip through different kinds of need still has just one way back.
     if let Some((id, Why::Opened(key))) = world.flag.current(world)
         && id != need.id
@@ -162,7 +162,7 @@ fn clock(world: World) -> Clock {
 
 // A project's line already counts the agents. Open the whole decision rather
 // than offering a shortcut that would only answer the first of several runs.
-fn run_action(need: &Need) -> Option<&'static str> {
+pub fn run_action(need: &Need) -> Option<&'static str> {
     matches!(need.from, NeedFrom::Run { .. }).then(|| {
         if need
             .offers
