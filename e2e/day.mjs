@@ -54,8 +54,6 @@ async function openPlace(page, dir, row, line) {
   ]);
   assert(boot.ok(), `Window boot returned HTTP ${boot.status()}`);
   await page.goto(`${origin}/#next`);
-  await page.reload();
-  assert.equal(page.url(), `${origin}/#next`, "Did not reach the #next window");
   const welcome = page.getByRole("button", { name: "Try the sample studio", exact: true });
   const sample = page.getByRole("button", { name: "Appearance and connections" });
   const lab = page.getByRole("heading", { name: "Workspace test", exact: true });
@@ -63,13 +61,17 @@ async function openPlace(page, dir, row, line) {
   const place = projects.getByRole("button", { name: new RegExp(projectName, "i") });
   const desk = projects.getByRole("button", { name: /^Desk\b/ });
   const alert = page.getByRole("alert");
-  const ready = place.or(desk).or(sample).or(lab).or(alert).first();
-  await welcome.or(ready).first().waitFor();
-  if (await welcome.isVisible()) {
+  // The hash change starts its own reload. The old welcome screen can still be
+  // visible until then, so only consider it if the new window never appears.
+  try {
+    await place.or(desk).or(lab).or(alert).first().waitFor();
+  } catch (error) {
+    if (error.name !== "TimeoutError" || !await welcome.isVisible()) throw error;
     await photo(page, dir, row, "01-welcome");
     await welcome.click();
-    await ready.waitFor();
+    await sample.waitFor();
   }
+  assert.equal(page.url(), `${origin}/#next`, "Did not reach the #next window");
   if (await lab.isVisible()) {
     await photo(page, dir, row, "01-lab");
     throw new NotBuilt('Only the "Workspace test" lab appeared, not the product.');
