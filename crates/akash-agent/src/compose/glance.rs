@@ -87,6 +87,8 @@ impl Answer {
                 let missing = other.and_then(|found| found.missing());
                 let mut glance =
                     Self::read(world, "What needs me today?", day, None).into_glance("", seq);
+                // It is worth knowing, but it isn't what the words are about.
+                glance.hits.iter_mut().for_each(|hit| hit.score = 0.0);
                 if let Some(words) = missing {
                     glance.detail = Some(format!("Nothing here mentions {words} so far."));
                 } else if query.split_whitespace().count() > 3 {
@@ -171,12 +173,17 @@ impl Answer {
             Some(Gap::Cannot(what)) => vec![not_possible(what, WhyNot::Yet)],
             _ => self.opened(query).into_iter().collect(),
         };
+        let mut hits = self.best_hits();
+        // The nearest things, when a word fits none of them, are no match for the words.
+        if matches!(&self.gap, Some(gap) if !matches!(gap, Gap::Cannot(_))) {
+            hits.iter_mut().for_each(|hit| hit.score = 0.0);
+        }
         Glance {
             seq,
             offers,
             headline,
             detail: said.detail.filter(|line| self.plain(line, 4 * MAX_TITLE)),
-            hits: self.best_hits(),
+            hits,
             suggestions,
             took_us: 0,
         }

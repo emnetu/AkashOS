@@ -30,7 +30,7 @@ pub struct Asked {
     question: String,
     /// Who answered what stood there when this was asked. They know what they read for it.
     before: Option<RunId>,
-    /// Who may read for it, although another model was chosen, or none.
+    /// Who may read for it, although no model was chosen.
     pub allowed: Option<ProviderId>,
 }
 
