@@ -129,6 +129,18 @@ impl<'a> Series<'a> {
         if adds_up { self.running - 1 } else { i64::MAX }
     }
 
+    /// How long a window has to be to go back to the first recording.
+    pub fn days(&self) -> u16 {
+        let first = self.cells[0];
+        let days = if self.metric.step_ms >= DAY {
+            let count = i128::from(self.running - first.slot + 1);
+            steps(narrow(count * i128::from(self.metric.step_ms)), DAY)
+        } else {
+            self.today - self.now.day(first.at_ms) + 1
+        };
+        days.clamp(1, u16::MAX.into()) as u16
+    }
+
     /// The part of the series a window covers. `None` when nothing was recorded in it.
     pub fn view(&self, window: Window) -> Option<View<'_>> {
         let step = self.metric.step_ms;

@@ -34,9 +34,12 @@ pub struct Reading {
     pub from_ms: i64,
     pub to_ms: i64,
     /// Days with a recording, out of the days asked for. Weeks or hours when that is how
-    /// often the metric is recorded. "Last 90 days" is only true when these are equal.
+    /// often the metric is recorded.
     pub recorded: usize,
     pub asked: usize,
+    /// How long the days in the value are together, such as "21 days", when some are
+    /// missing. "The last 30 days" is only true without this.
+    pub over: Option<Written>,
 }
 
 impl Reading {
@@ -52,6 +55,8 @@ impl Reading {
             text: Written::full(view.cells[i].value, unit),
         };
         let (best, worst) = extremes(&series, view.values()).unzip();
+        let (recorded, asked) = (view.cells.len(), view.asked());
+        let partly = recorded < asked && metric.rollup != Rollup::Last;
         Some(Self {
             value,
             text: Written::full(value, unit),
@@ -67,10 +72,16 @@ impl Reading {
             moment: moment::find(&view).map(|found| Moment::of(&view, found)),
             from_ms: view.cells[0].at_ms,
             to_ms: view.cells[view.cells.len() - 1].at_ms,
-            recorded: view.cells.len(),
-            asked: view.asked(),
+            recorded,
+            asked,
+            over: partly.then(|| covering(recorded, metric)),
         })
     }
+}
+
+/// How long so many recordings are together.
+fn covering(recordings: usize, metric: &Metric) -> Written {
+    Written::length((recordings as i64).saturating_mul(metric.step_ms))
 }
 
 /// One day worth pointing at.
@@ -203,7 +214,6 @@ impl Change {
                 pairs.len(),
             )
         };
-        let compared_ms = (days as i64).saturating_mul(metric.step_ms);
         let text = size(now, before, &metric.unit);
         let direction = match &text {
             None => Direction::Level,
@@ -214,7 +224,7 @@ impl Change {
             now,
             before,
             days,
-            over: (days < asked).then(|| Written::length(compared_ms)),
+            over: (days < asked).then(|| covering(days, metric)),
             direction,
             better: (direction != Direction::Level)
                 .then_some((direction == Direction::Up) == metric.higher_is_better),
@@ -250,10 +260,60 @@ pub struct Goal {
     pub met: bool,
     /// How far the value is from the target, on either side. `None` when it is there.
     pub apart: Option<Written>,
-    /// Days that met the goal, out of those whose result is known.
+    /// Days that met the goal, out of those whose result is known. 0 out of 0 when there is
+    /// only today and that can still change.
     pub days_met: usize,
     pub days: usize,
     value: f64,
+}
+
+/// Days that pass a test, out of those whose result is known. A day that is not over is
+/// one of them once more of it cannot change the outcome.
+fn count(view: &View, rising: bool, passes: impl Fn(f64) -> bool) -> (usize, usize) {
+    let settled = |passed: bool| passed == rising && !view.series.falls();
+    let known: Vec<bool> = view
+        .values()
+        .map(|(value, unfinished)| (passes(value), unfinished))
+        .filter(|(passed, unfinished)| !unfinished || settled(*passed))
+        .map(|(passed, _)| passed)
+        .collect();
+    (known.iter().filter(|passed| **passed).count(), known.len())
+}
+
+/// How many days were on one side of a line, as in "12 of 30 nights were above 7 h".
+/// Counted in the same way as the days of a [`Goal`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tally {
+    pub days: usize,
+    /// Days whose result is known. Today can be left out until it is over.
+    pub out_of: usize,
+    /// "7 h".
+    pub line: Written,
+}
+
+impl Tally {
+    /// `None` when there is no day to count.
+    pub fn above(metric: &Metric, window: Window, line: f64) -> Option<Self> {
+        Self::of(metric, window, line, true)
+    }
+
+    /// `None` when there is no day to count.
+    pub fn below(metric: &Metric, window: Window, line: f64) -> Option<Self> {
+        Self::of(metric, window, line, false)
+    }
+
+    fn of(metric: &Metric, window: Window, line: f64, above: bool) -> Option<Self> {
+        let series = Series::new(metric, window.now)?;
+        let view = series.view(window).filter(|_| line.is_finite())?;
+        let (days, out_of) = count(&view, above, |value| {
+            (value > line) == above && Written::between(value, line, &metric.unit).is_some()
+        });
+        (out_of > 0).then(|| Self {
+            days,
+            out_of,
+            line: Written::full(line, &metric.unit),
+        })
+    }
 }
 
 /// Lengths along a goal's track.
@@ -280,22 +340,14 @@ impl Goal {
             };
             there || Written::between(value, target, &metric.unit).is_none()
         };
-        // A day that is not over counts once more of it cannot change the outcome.
-        let settled = |met: bool| met == metric.higher_is_better && !view.series.falls();
-        let known: Vec<bool> = view
-            .cells
-            .iter()
-            .map(|c| (reaches(c.value, goal), view.series.unfinished(c.slot)))
-            .filter(|(met, unfinished)| !unfinished || settled(*met))
-            .map(|(met, _)| met)
-            .collect();
+        let (days_met, days) = count(view, metric.higher_is_better, |v| reaches(v, goal));
         Self {
             target,
             text: Written::full(target, &metric.unit),
             met: reaches(value, target),
             apart: Written::between(value, target, &metric.unit),
-            days_met: known.iter().filter(|met| **met).count(),
-            days: known.len(),
+            days_met,
+            days,
             value,
         }
     }
