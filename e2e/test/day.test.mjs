@@ -4,7 +4,7 @@ import test from "node:test";
 import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
 import { servicePractice } from "../day-practice.mjs";
 import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
-import { serviceExplanation, serviceHistory } from "../day-system.mjs";
+import { serviceExplanation, serviceHistory, terminalRefusal } from "../day-system.mjs";
 import { checkStep, dayHtml } from "../day.mjs";
 import { checkDiff, edits, serviceConflict } from "../day-work.mjs";
 import { use } from "../day-ui.mjs";
@@ -113,6 +113,23 @@ test("no hidden save shortcut substitutes for a missing control", async () => {
   assert.equal(pressed, undefined);
 });
 
+test("Windows requires the specific worker refusal and no terminal session", async t => {
+  let message = "The isolated terminal is unavailable for this project.";
+  const terminals = [];
+  await service(t, (path, body) => {
+    if (path === "/api/boot") return Response.json({ live: { terminals } });
+    assert.equal(path, "/api/live/terminal/open");
+    assert.deepEqual(Object.keys(body).sort(), ["project_id", "size"]);
+    return Response.json({ message }, { status: 503 });
+  }, async () => {
+    await terminalRefusal(boot);
+    terminals.push({});
+    await assert.rejects(terminalRefusal(boot), /started despite/);
+    message = "The workspace is busy. Try again in a moment.";
+    await assert.rejects(terminalRefusal(boot), /did not explain/);
+  });
+});
+
 const repo = { original: "use crate::Clock;\n/// One column.\npub struct Day;\n" };
 
 test("a conflict must return the exact unsaved text and leave the other writer's version intact", async t => {
@@ -176,8 +193,11 @@ test("practice requires disclosure, exact review, and undo of both additions", a
           files: [path, extra].map(path => ({ path, kind: "added" })),
           blocks: [extra, path].map(path => ({ path, standing: { is: "fits" } })),
           handed: { unsaid: fault === "hidden" ? [] : [0], sentences: [] } });
+      case "/api/run/get":
+        return Response.json({ run, changed: [path, extra].map(path => ({ path, kind: "added" })) });
       case "/api/run/file":
-        return Response.json({ start: { is: "missing" }, now: { is: "missing" },
+        return Response.json({ path: fault === "same file" ? path : body.path,
+          start: { is: "missing" }, now: { is: "missing" },
           agent: { is: "text", text: body.path === extra ? other : fault === "different" ? "Another change." : text } });
       case "/api/run/apply":
         assert.deepEqual(body, { run_id, revision: "read", blocks: [1, 0] });
@@ -196,7 +216,8 @@ test("practice requires disclosure, exact review, and undo of both additions", a
     }
   }, async () => {
     await servicePractice(boot);
-    for (const [scenario, reason] of [["unbuilt", NotBuilt], ["different", /reviewed change/],
+    const summaryOnly = error => error instanceof NotBuilt && error.message.includes(`${path}, ${extra}`);
+    for (const [scenario, reason] of [["unbuilt", summaryOnly], ["same file", /new text file/], ["different", /reviewed change/],
       ["hidden", /unrequested/], ["partial", /did not write/], ["left behind", /should not be in the project/]]) {
       run = undefined;
       onDisk = false;

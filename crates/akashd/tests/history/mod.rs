@@ -3,7 +3,8 @@
 use std::{slice::from_ref, time::Duration};
 
 use akash_proto::{
-    Actor, Glance, History, HistoryEntry, HistoryVersion, Item, PastChange, UndoOutcome,
+    Actor, Appearance, Glance, History, HistoryEntry, HistoryVersion, Item, PastChange, Since,
+    UndoOutcome,
 };
 use tokio::{sync::Barrier, task::JoinSet, time::sleep};
 
@@ -51,8 +52,17 @@ async fn changes(app: &Router, path: &str) -> Vec<PastChange> {
     entries.map(|HistoryEntry::Change(change)| change).collect()
 }
 
+async fn next(app: &Router, back: bool) -> Option<PastChange> {
+    let path = format!("/api/history/next?back={back}");
+    call(app, Method::GET, &path, "").await.json()
+}
+
 async fn canvas(app: &Router) -> Vec<Placement> {
     call(app, Method::GET, "/api/canvas", "").await.json()
+}
+
+async fn set(app: &Router, change: Value) -> Option<PastChange> {
+    done(app, Method::POST, "/api/setting", change).await.json()
 }
 
 async fn settings(app: &Router) -> Settings {
@@ -193,6 +203,79 @@ async fn undoing_everything_asks_no_provider_that_was_disconnected() {
     let history = String::from_utf8_lossy(&history.body).to_lowercase();
     assert!(history.contains("your name"), "{history}");
     assert!(!history.contains("claude") && !history.contains("provider"));
+}
+
+#[tokio::test]
+async fn changing_one_setting_keeps_what_another_window_changed() {
+    let app = service().await;
+    let size = |value: u8, continues| {
+        let to = json!({ "setting": "text_size", "value": value });
+        json!({ "to": to, "continues": continues })
+    };
+    let first = set(&app, size(16, None)).await.unwrap();
+    let dark = json!({ "to": { "setting": "appearance", "value": "dark" } });
+    let dark = set(&app, dark).await.unwrap();
+    assert_eq!(
+        (dark.sentence.as_str(), &dark.by),
+        ("AkashOS is now dark", &Actor::Person)
+    );
+    let larger = set(&app, size(17, Some(first.seq))).await.unwrap();
+    let largest = set(&app, size(18, Some(larger.seq))).await.unwrap();
+    assert_eq!(largest.seq, larger.seq);
+    assert_eq!(largest.sentence, "Text size is now 18. It was 16");
+    assert_eq!(set(&app, size(18, None)).await, None);
+    let made = changes(&app, MINE).await;
+    assert_eq!(
+        made.iter().map(|change| change.seq).collect::<Vec<_>>(),
+        [3, 2, 1]
+    );
+
+    // Who answers isn't part of the history, so no undo changes it.
+    let provider = json!({ "to": { "setting": "provider", "value": "claude" } });
+    assert_eq!(set(&app, provider).await, None);
+    assert_eq!(changes(&app, MINE).await, made);
+    undo(&app, largest.seq).await;
+    let expected = Settings {
+        appearance: Appearance::Dark,
+        text_size: 16,
+        provider: Some(ProviderId::Claude),
+        ..Settings::default()
+    };
+    assert_eq!(settings(&app).await, expected);
+}
+
+#[tokio::test]
+async fn undo_without_saying_more_goes_further_back_and_everything_can_come_back() {
+    let app = service_on(with_item(&todo("todo-tickets"))).await;
+    // AkashOS put the item there, and nobody means that.
+    assert_eq!(next(&app, false).await, None);
+    set_done(&app, true).await;
+    delete(&app, TICKETS).await;
+    let mut made = [
+        "Deleted Book the tickets",
+        "Marked Book the tickets as done",
+    ];
+    for expected in made {
+        let change = next(&app, false).await.unwrap();
+        assert_eq!(change.sentence, expected);
+        undo(&app, change.seq).await;
+    }
+    assert_eq!(next(&app, false).await, None);
+    let without_undos = "/api/history?by=person&without_undos=true&words=tickets%20del";
+    let [deleted] = changes(&app, without_undos).await.try_into().unwrap();
+    assert!(deleted.removed && matches!(deleted.since, Some(Since::Undone { by: None, .. })));
+
+    made.reverse();
+    for expected in made {
+        let change = next(&app, true).await.unwrap();
+        let UndoOutcome::Done { change, .. } = undo(&app, change.seq).await else {
+            panic!("nothing stands in the way")
+        };
+        assert_eq!(change.sentence, expected);
+    }
+    assert_eq!(next(&app, true).await, None);
+    let [deleted] = changes(&app, BIN).await.try_into().unwrap();
+    assert_eq!(next(&app, false).await.unwrap().target, deleted.target);
 }
 
 #[tokio::test]

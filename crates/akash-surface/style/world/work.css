@@ -1,1 +1,299 @@
-/* Work: files, terminals and servers. Class names begin with `w-work`. */
+/* The files of a project. Only layout: the look is in `tokens.css` and `parts.css`.
+   Class names begin with `w-work`. */
+
+/* A file says itself what it is called, so the frame's own bar has nothing to add. */
+
+/* It never grows with a long line. */
+.w-full[data-work] {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.w-full[data-work] > .w-bar {
+  display: none;
+}
+
+/* Without an open file the project itself shows, with nothing around it. */
+.w-thing .w-full[data-work="project"] {
+  overflow: visible;
+  border-color: transparent;
+  background: none;
+}
+
+.w-work {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.w-work[data-empty] {
+  padding: var(--space-3) var(--inset) 0;
+}
+
+.w-work :is(h3, ul) {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  list-style: none;
+}
+
+/* How to get to a file: beside the project's name, or below the code */
+
+.w-work-ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: var(--space-1) var(--space-6);
+  margin-left: auto;
+  font-size: var(--size-control);
+}
+
+.w-work[data-empty] > .w-work-ways {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-5));
+}
+
+.w-work-ways button {
+  min-height: var(--height-quiet);
+}
+
+/* What changed */
+
+.w-work-brief {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  width: min(100%, 34em);
+  min-height: 0;
+  overflow: auto;
+  color: var(--body);
+}
+
+.w-work-brief h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  margin-bottom: var(--space-1);
+  color: var(--quiet);
+  font: var(--weight-action) var(--size-control) / var(--leading-body) var(--plain);
+}
+
+.w-work-brief h3::after {
+  content: "";
+  flex: 1;
+  height: var(--hairline);
+  background: var(--rule);
+}
+
+.w-work-brief h3:not(:first-child) {
+  margin-top: var(--space-8);
+}
+
+.w-work-brief h3 code {
+  color: var(--ink);
+  font-weight: var(--weight-text);
+}
+
+.w-work-change,
+.w-work-more,
+.w-work-brief li {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: var(--space-3);
+  min-height: var(--height-control);
+  max-width: 100%;
+}
+
+.w-work-change code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.w-work-change .link {
+  color: var(--action);
+}
+
+.w-work-brief time {
+  color: var(--quiet);
+  font-size: var(--size-meta);
+}
+
+/* The open files. One of them shows its lines, and the others keep to one row. */
+
+.w-work-files {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.w-work-file {
+  flex: none;
+}
+
+.w-work-file + .w-work-file,
+.w-work > footer {
+  border-top: var(--hairline) solid var(--rule);
+}
+
+.w-work-file[data-current] {
+  position: relative;
+  display: flex;
+  flex: 1 0 14em;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.w-work-file > header,
+.w-work > footer {
+  flex: none;
+  min-height: var(--height-row);
+  padding: 0 var(--space-4);
+  font-size: var(--size-control);
+}
+
+.w-work-file[data-current] > header {
+  border-bottom: var(--hairline) solid var(--rule);
+}
+
+.w-work-file > header .tail {
+  flex: none;
+  gap: var(--space-6);
+}
+
+.w-work-file > header :is(h3, button:first-child) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-work-file h3 {
+  color: var(--ink);
+}
+
+.w-work-file small {
+  white-space: nowrap;
+}
+
+.w-work-file > .notice {
+  flex: none;
+  padding: var(--space-3) var(--space-4);
+}
+
+.w-work-refused {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.w-work-refused .link {
+  margin: 0;
+}
+
+.w-work-opening {
+  position: absolute;
+  top: calc(var(--height-row) + var(--space-3));
+  left: var(--space-4);
+}
+
+/* Most answers are there at once, and then this never shows. */
+.w-work-late {
+  color: var(--quiet);
+  animation: w-work-late 0.3s step-end;
+}
+
+@keyframes w-work-late {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* The lines. `--digits` says how many the last number has. */
+
+.w-work-lines {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  color: var(--body);
+  cursor: text;
+  user-select: text;
+  scrollbar-width: thin;
+}
+
+.w .w-work-lines:focus-visible {
+  outline: none;
+}
+
+.w-work-block {
+  content-visibility: auto;
+}
+
+.w-work-block[data-near] {
+  content-visibility: visible;
+}
+
+/* Whatever the browser may leave out counts for itself, so the numbers go on in there. */
+.w-work-block::before {
+  content: "";
+  display: block;
+  counter-reset: w-line var(--from);
+}
+
+.w-work-line {
+  --numbers: calc((var(--digits) + 2) * 1ch);
+  padding: 0 1ch 0 var(--numbers);
+  counter-increment: w-line;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+.w-work-line::before {
+  content: counter(w-line);
+  display: inline-block;
+  width: calc((var(--digits) + 1) * 1ch);
+  margin: 0 1ch 0 calc(-1 * var(--numbers));
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+}
+
+.w-work-line[data-here] {
+  background: var(--wash);
+}
+
+/* Where the keyboard is */
+.w-work-lines:focus .w-work-line[data-here]::before {
+  color: var(--action);
+  font-weight: bold;
+}
+
+/* Everything is selected */
+.w-work-lines[data-all] .w-work-line {
+  color: var(--on-action);
+  background: var(--action) content-box;
+}
+
+/* Long lines go on to the right. */
+
+.w-work-lines:not([data-wrap]) .w-work-block {
+  width: max-content;
+  min-width: max(100%, (var(--digits) + var(--widest) + 3) * 1ch);
+}
+
+.w-work-lines:not([data-wrap]) .w-work-line {
+  white-space: pre;
+}
+
+.w-work-probe {
+  position: absolute;
+  width: max-content;
+  visibility: hidden;
+  white-space: pre;
+}

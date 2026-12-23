@@ -134,20 +134,27 @@ fn works(world: World, element: &Element, writes: bool) {
     }
 }
 
+/// Goes closer to what a hand points at, or farther from it.
+fn zoom(world: World, pointer: Point, factor: f64) {
+    if factor > 1.0 && !world.near.get_untracked() {
+        world.far.reach(world, pointer);
+    }
+    world.view.zoom_about(pointer, factor);
+}
+
 /// The view follows a caret that has gone somewhere it can't be seen.
 fn bring_into_sight(world: World, at: At) {
+    if !world.inside.get_untracked() {
+        world.view.fly(world.far.view(world, at.place));
+        return;
+    }
     let rect = match (at.thing.and_then(|key| world.thing(key)), at.place) {
         (Some(thing), _) => world.rect(thing),
         (None, Some(place)) => {
             let Some(place) = world.place(place) else {
                 return;
             };
-            let spot = place.spot.get_untracked();
-            if world.inside.get_untracked() {
-                layout::frame(spot)
-            } else {
-                layout::cell(spot)
-            }
+            layout::frame(place.spot.get_untracked())
         }
         _ => return,
     };
@@ -228,6 +235,15 @@ fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStora
             event.prevent_default();
         }
     });
+    // Neither does one that presses something on the lines around it.
+    if let Some(window) = sky.parent_element() {
+        on(&window, "mousedown", false, move |event: MouseEvent| {
+            let lines = ":is(.w-rail, .w-foot) button";
+            if target(&event).is_some_and(|at| at.closest(lines).ok().flatten().is_some()) {
+                event.prevent_default();
+            }
+        });
+    }
     on(sky, "click", false, move |event: MouseEvent| {
         let Some(element) = target(&event).filter(is_ground) else {
             return;
@@ -274,9 +290,10 @@ fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStora
             Some(((to.x - was.x, to.y - was.y), None))
         });
         if let Some(((dx, dy), pinch)) = moved.flatten() {
+            world.view.hold(true);
             world.view.nudge(|camera| camera.dragged(dx, dy));
             if let Some((middle, factor)) = pinch {
-                world.view.zoom_about(middle, factor);
+                zoom(world, middle, factor);
             }
         }
     });
@@ -293,6 +310,9 @@ fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStora
                 let _ = own.class_list().remove_1("w-held");
             }
         });
+        if hands.with_value(|hands| hands.fingers.is_empty()) {
+            world.view.hold(false);
+        }
         // A drag that ended over nothing has no click to spend.
         set_timeout(
             move || {
@@ -336,13 +356,15 @@ fn wheel(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStorage
         event.prevent_default();
         let pointer = local(&own, &event);
         if event.ctrl_key() {
-            world.view.zoom_about(pointer, (-down * PINCH).exp());
+            zoom(world, pointer, (-down * PINCH).exp());
         } else if event.shift_key() || across.abs() > down.abs() {
             let across = if across == 0.0 { down } else { across };
             let down = if event.shift_key() { 0.0 } else { down };
             world.view.nudge(|camera| camera.dragged(-across, -down));
+        } else if !world.near.get_untracked() && world.far.is_long(world) {
+            world.far.turn(world, down);
         } else {
-            world.view.zoom_about(pointer, (-down * WHEEL).exp());
+            zoom(world, pointer, (-down * WHEEL).exp());
         }
     });
 }
@@ -378,13 +400,25 @@ fn keys(world: World, hands: StoredValue<Hands, LocalStorage>) {
 
 const TEXTS: &str = "input, textarea, select, [contenteditable='true']";
 
+/// Whether the focus is in something that wants every key, like a terminal.
+fn keeps_keys(event: &KeyboardEvent) -> bool {
+    target(event)
+        .and_then(|element| element.closest("[data-keys='own']").ok().flatten())
+        .is_some()
+}
+
 /// The keys that work wherever the focus is.
 fn leads_out(world: World, event: &KeyboardEvent) -> bool {
     let command = event.ctrl_key() || event.meta_key();
     let key = event.key();
     match key.as_str() {
         "F8" => flag::next(world, event.shift_key()),
-        "k" | "K" | " " if command && !event.alt_key() && !event.shift_key() => {
+        "k" | "K" | " "
+            if command
+                && !event.alt_key()
+                && !event.shift_key()
+                && !(key == " " && keeps_keys(event)) =>
+        {
             world.asking.begin_again(world);
         }
         "Escape" if event.shift_key() => world.escape(),
@@ -412,7 +446,7 @@ fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &Keyboard
             .and_then(|element| element.closest(selector).ok().flatten())
             .is_some()
     };
-    if inside("[data-keys='own']") {
+    if keeps_keys(event) {
         return false;
     }
     let command = event.ctrl_key() || event.meta_key();
@@ -467,10 +501,15 @@ fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &Keyboard
         world.arrow(direction);
         return true;
     }
-    let middle = Point {
+    // From far away a key goes closer to the card that is chosen.
+    let chosen = world.at.get_untracked().place;
+    let card = chosen
+        .filter(|_| !world.near.get_untracked())
+        .and_then(|key| world.far.on_screen(world, key));
+    let middle = card.unwrap_or(Point {
         x: world.view.screen().w / 2.0,
         y: world.view.screen().h / 2.0,
-    };
+    });
     match key.as_str() {
         "Enter" if !pressable && !in_contents => {
             world.enter();
@@ -485,11 +524,11 @@ fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &Keyboard
             true
         }
         "+" | "=" => {
-            world.view.zoom_about(middle, 1.25);
+            zoom(world, middle, 1.25);
             true
         }
         "-" => {
-            world.view.zoom_about(middle, 0.8);
+            zoom(world, middle, 0.8);
             true
         }
         number if matches!(number.as_bytes(), [b'1'..=b'9']) => {

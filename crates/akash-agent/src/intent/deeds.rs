@@ -195,7 +195,7 @@ const DEEDS: &[(&str, About, &str)] = &[
         Nothing,
         "zoom_in zoom_out scroll pin unpin maximise maximize enlarge shrink resize rotate swap align",
     ),
-    ("undo things", Nothing, "undo redo revert"),
+    ("undo that", Nothing, "undo redo revert"),
     (
         "do that",
         New,
@@ -534,15 +534,11 @@ fn special<'a>(words: &'a [Word], world: &World) -> Option<Order<'a>> {
     if any("web internet online google wikipedia") && has("search look find check browse", verb) {
         return does("search the web", Nothing);
     }
-    if any("volume brightness wifi bluetooth fullscreen") && has("turn set switch make put", verb)
-        || rest.windows(2).any(|w| {
-            matches!(w[0].text.as_str(), "dark" | "light" | "night") && w[1].text == "mode"
-        })
-    {
+    if any("volume brightness wifi bluetooth fullscreen") && has("turn set switch make put", verb) {
         return does("control this computer", Nothing);
     }
     if has("git npm cargo pip ssh sudo cd docker", verb) && words.len() > 1 {
-        return does("run programs", Nothing);
+        return does("run programs from here", Nothing);
     }
     if has("increase decrease raise lower reduce", verb) {
         let settings = "font text size zoom contrast speed volume brightness";
@@ -699,7 +695,7 @@ fn special<'a>(words: &'a [Word], world: &World) -> Option<Order<'a>> {
             let programs = "tests test script command commands program server code build job query
                 pipeline workflow backup update scan npm cargo python docker";
             if any(programs) && rest.len() < 6 {
-                does("run programs", Nothing)
+                does("run programs from here", Nothing)
             } else {
                 finds
             }

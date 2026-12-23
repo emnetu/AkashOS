@@ -1,0 +1,368 @@
+//! What people can have done by saying so, and what only sounds like it. The cases are in
+//! `offers.txt`.
+
+use std::sync::Arc;
+
+use akash_kernel::MemoryKernel;
+use akash_proto::*;
+
+use super::{
+    requests::{self, Case as Request},
+    world::{TODAY, planted},
+};
+use crate::{
+    Agent,
+    offer::{Here, explained, offers},
+};
+
+/// Names, and where the ones lie that have the same.
+const PLACES: [(&str, Option<&str>); 7] = [
+    ("Harbor", None),
+    ("Kite", None),
+    ("akash-notes", None),
+    ("akash-surface", None),
+    ("Paper Boats", None),
+    ("Pier", Some("old")),
+    ("Pier", Some("work")),
+];
+
+fn deleted() -> Option<PastChange> {
+    Some(PastChange {
+        seq: 7,
+        at_ms: 0,
+        by: Actor::Person,
+        sentence: "Deleted Lease draft".into(),
+        name: None,
+        target: HistoryTarget::Pin { id: "pin".into() },
+        can_undo: true,
+        since: None,
+        removed: true,
+        undoes: None,
+        bin_until_ms: None,
+    })
+}
+
+/// What is offered for these words, when nothing else is known but `here`.
+fn offered(text: &str, here: &Here) -> Vec<Offer> {
+    offers(text, here, &deleted)
+}
+
+/// What is so when someone asks, as `offers.txt` says it.
+pub(crate) fn here(so: &str) -> Here {
+    let id = |name: &str, hint: Option<&str>| {
+        let hint = hint.map_or(String::new(), |hint| format!(" in {hint}"));
+        name.to_lowercase() + &hint
+    };
+    let place = |(name, hint): &(&str, Option<&str>)| Place {
+        id: PlaceId(id(name, *hint)),
+        name: (*name).into(),
+        hint: hint.map(str::to_owned),
+        project: (*name != "Kite").then(|| ProjectId(id(name, *hint))),
+        spot: None,
+        standing: Standing {
+            line: "Everything is committed on main.".into(),
+            since_ms: None,
+            pace: Pace::Quiet,
+            needs: vec![],
+        },
+    };
+    let mut here = Here {
+        settings: Settings {
+            appearance: Appearance::Light,
+            ..Settings::default()
+        },
+        places: PLACES.iter().map(place).collect(),
+        at: None,
+        in_code: false,
+    };
+    for so in so.split(", ").filter(|so| !so.is_empty()) {
+        match so.split_once(' ') {
+            Some(("text", size)) => here.settings.text_size = size.parse().unwrap(),
+            Some(("code", size)) => here.settings.code_size = size.parse().unwrap(),
+            _ if so == "dark" => here.settings.appearance = Appearance::Dark,
+            _ if so == "auto" => here.settings.appearance = Appearance::Auto,
+            _ if so == "runs on" => here.settings.wrap_lines = false,
+            _ if so == "in code" => here.in_code = true,
+            _ if so == "new" => {}
+            _ => {
+                let place = here.places.iter().find(|p| p.id.0 == so);
+                here.at = Some(place.unwrap_or_else(|| panic!("no place {so}")).id.clone());
+            }
+        }
+    }
+    here
+}
+
+/// An offer in a few words, as `offers.txt` writes it.
+fn brief(offer: &Offer) -> String {
+    let word = |value: serde_json::Value| value.as_str().unwrap().replace('_', " ");
+    match &offer.deed {
+        Deed::Set { to, .. } => match to {
+            Setting::Appearance(Appearance::Dark) => "dark".into(),
+            Setting::Appearance(Appearance::Light) => "light".into(),
+            Setting::Appearance(Appearance::Auto) => "like the computer".into(),
+            Setting::Theme(id) => format!("theme {id}"),
+            Setting::Motion(MotionPreference::Calm) => "calm".into(),
+            Setting::Motion(_) => "full motion".into(),
+            Setting::TextSize(size) => format!("text {size}"),
+            Setting::CodeSize(size) => format!("code {size}"),
+            Setting::WrapLines(true) => "wrap".into(),
+            Setting::WrapLines(false) => "run on".into(),
+            Setting::Provider(_) => "provider".into(),
+        },
+        Deed::ShowSettings { about: None } => "settings".into(),
+        Deed::ShowSettings { about: Some(about) } => {
+            format!("settings {}", word(serde_json::to_value(about).unwrap()))
+        }
+        Deed::Help => "help".into(),
+        Deed::Undo { change } => {
+            assert_eq!(*change, Some(7), "{offer:?}");
+            "undo".into()
+        }
+        Deed::ShowHistory => "history".into(),
+        Deed::ShowWorld => "world".into(),
+        Deed::Go { place } => format!("go {}", place.0),
+        Deed::Compare { project, .. } => format!("compare {}", project.0),
+        Deed::OpenTerminal { project } => format!("terminal {}", project.0),
+        Deed::OpenServer { port } => format!("server {port}"),
+        Deed::PrepareRun { project, task } => {
+            let place = project
+                .as_ref()
+                .map_or(String::new(), |p| format!(" {}", p.0));
+            let task = if task.is_empty() {
+                String::new()
+            } else {
+                format!(": {task}")
+            };
+            format!("agent{place}{task}")
+        }
+        Deed::ShowMachine { about } => {
+            format!("machine {}", word(serde_json::to_value(about).unwrap()))
+        }
+        Deed::Connect { provider } => {
+            format!("connect {}", word(serde_json::to_value(provider).unwrap()))
+        }
+        Deed::Disconnect { provider } => {
+            assert!(!offer.way_back);
+            format!(
+                "disconnect {}",
+                word(serde_json::to_value(provider).unwrap())
+            )
+        }
+        Deed::NotPossible { what, why } => match why {
+            WhyNot::Yet => format!("can't {what} yet"),
+            WhyNot::OutOfReach => format!("can't {what}"),
+        },
+        deed => panic!("{deed:?}"),
+    }
+}
+
+struct Case {
+    group: String,
+    here: Here,
+    /// Nothing was changed yet.
+    new: bool,
+    asked: String,
+    wanted: String,
+}
+
+fn cases() -> Vec<Case> {
+    let text = match std::env::var("AKASH_OFFERS") {
+        Ok(path) => std::fs::read_to_string(path).unwrap(),
+        Err(_) => include_str!("offers.txt").into(),
+    };
+    let mut group = String::new();
+    let mut cases = vec![];
+    for line in text.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix("## ") {
+            group = name.into();
+        }
+        let Some((asked, wanted)) = line.split_once(" => ").filter(|_| !line.starts_with('#'))
+        else {
+            continue;
+        };
+        let (so, asked) = match asked
+            .strip_prefix('[')
+            .and_then(|rest| rest.split_once("] "))
+        {
+            Some((so, asked)) => (so, asked),
+            None => ("", asked),
+        };
+        cases.push(Case {
+            group: group.clone(),
+            here: here(so),
+            new: so == "new",
+            asked: asked.trim_end_matches("...").into(),
+            wanted: wanted.into(),
+        });
+    }
+    cases
+}
+
+#[test]
+fn what_is_said_is_offered_and_what_only_sounds_like_it_is_not() {
+    let mut wrong = vec![];
+    for case in cases() {
+        let newest = || deleted().filter(|_| !case.new);
+        let offered = offers(&case.asked, &case.here, &newest);
+        let offered: Vec<String> = offered.iter().map(brief).collect();
+        let offered = if offered.is_empty() {
+            "nothing".into()
+        } else {
+            offered.join("; ")
+        };
+        if offered != case.wanted {
+            wrong.push(format!(
+                "[{}] {} => {}, not {offered}",
+                case.group, case.asked, case.wanted
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// The glance as a window gets it. An instruction brings up nothing that only shares a word
+/// with it, and a thing that was named stays.
+#[test]
+fn a_glance_offers_what_can_be_done_and_keeps_what_was_named() {
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let glance = |query: &str| {
+        let request = GlanceRequest {
+            query: query.into(),
+            utc_offset_min: TODAY.offset,
+            ..GlanceRequest::default()
+        };
+        let glance = agent.glance(&request, here("")).unwrap();
+        let hits: Vec<String> = glance
+            .hits
+            .iter()
+            .map(|hit| hit.item.id.0.clone())
+            .collect();
+        let offers: Vec<String> = glance.offers.iter().map(brief).collect();
+        (offers.join("; "), hits, glance.headline)
+    };
+    for (query, wanted) in [
+        ("make it dark", "dark"),
+        ("settings", "settings"),
+        ("help", "help"),
+    ] {
+        let (offers, hits, headline) = glance(query);
+        assert_eq!(
+            (offers.as_str(), hits.len(), headline),
+            (wanted, 0, None),
+            "{query}"
+        );
+    }
+    let (offers, hits, headline) = glance("turn up the volume");
+    assert_eq!(
+        (offers.as_str(), hits.len()),
+        ("can't change the volume", 0)
+    );
+    assert_eq!(headline.as_deref(), Some("AkashOS can't change the volume"));
+    // It is here, and can't be printed.
+    let (offers, hits, _) = glance("print the floor plan");
+    assert_eq!(
+        (offers.as_str(), hits),
+        ("can't print yet", vec!["file-kura-floorplan".into()])
+    );
+    // A setting, and what some of their photos are about.
+    let (offers, hits, _) = glance("light");
+    assert_eq!(offers, "settings appearance");
+    assert!(!hits.is_empty());
+    let (offers, hits, _) = glance("which emails need a reply?");
+    assert_eq!((offers.as_str(), hits.len()), ("", 3));
+}
+
+/// `AKASH_SAY="make it dark / undo" cargo test -p akash-agent read_aloud -- --ignored --nocapture`
+#[test]
+#[ignore = "prints how the instructions in AKASH_SAY are read"]
+fn read_aloud() {
+    for say in std::env::var("AKASH_SAY").unwrap().split(" / ") {
+        let here = here("");
+        println!("\n{}", explained(say, &here));
+        for offer in offered(say, &here) {
+            println!("  => {}. {}", offer.label, offer.effect);
+        }
+    }
+}
+
+/// Everything else people ask about their things. None of it is something to do, also where
+/// it says "dark", "open" or "last change".
+#[test]
+fn questions_about_things_are_never_taken_for_something_to_do() {
+    let text = match std::env::var("AKASH_REQUESTS") {
+        Ok(path) => std::fs::read_to_string(path).unwrap(),
+        Err(_) => include_str!("requests.txt").into(),
+    };
+    let mut taken = vec![];
+    for request in requests::cases(&text, TODAY)
+        .iter()
+        .filter(|r: &&Request| !r.refused())
+    {
+        for asked in &request.turns {
+            let offered = offered(asked, &here(""));
+            if !offered.is_empty() {
+                let offered: Vec<String> = offered.iter().map(brief).collect();
+                taken.push(format!("{asked} => {}", offered.join("; ")));
+            }
+        }
+    }
+    assert!(
+        taken.is_empty(),
+        "{} taken:\n{}",
+        taken.len(),
+        taken.join("\n")
+    );
+}
+
+/// `cargo test -p akash-agent while_typing -- --ignored --nocapture`
+#[test]
+#[ignore = "types every case letter by letter and prints how the offers come and go"]
+fn while_typing() {
+    let (mut keys, mut flashed, mut asked, mut soon, mut all, mut back) = (0, 0, 0, 0.0, 0, 0);
+    let mut seen = std::collections::BTreeMap::<String, usize>::new();
+    for case in cases() {
+        let ends = case.asked.char_indices().map(|(at, c)| at + c.len_utf8());
+        let on_the_way: Vec<String> = ends
+            .map(|end| {
+                offered(&case.asked[..end], &case.here)
+                    .first()
+                    .map_or(String::new(), brief)
+            })
+            .collect();
+        let n = on_the_way.len();
+        if case.wanted == "nothing" {
+            asked += 1;
+            keys += n;
+            let shown: Vec<&String> = on_the_way.iter().filter(|o| !o.is_empty()).collect();
+            flashed += shown.len();
+            for offer in shown {
+                *seen.entry(offer.clone()).or_default() += 1;
+            }
+            continue;
+        }
+        let first = &on_the_way[n - 1];
+        let from = on_the_way
+            .iter()
+            .rposition(|offer| offer != first)
+            .map_or(0, |at| at + 1);
+        soon += (from + 1) as f64 / n as f64;
+        let again = on_the_way[..from].contains(first);
+        if again && all % 9 == 0 {
+            println!("{}: {on_the_way:?}", case.asked);
+        }
+        back += usize::from(again);
+        all += 1;
+    }
+    println!(
+        "{all} instructions: right from {:.0}% of the letters on, {back} went away again",
+        100.0 * soon / f64::from(all)
+    );
+    println!("{asked} other sentences: an offer at {flashed} of {keys} letters: {seen:?}");
+}

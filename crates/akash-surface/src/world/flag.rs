@@ -12,6 +12,7 @@ use super::{
     areas,
     deeds::Offers,
     focus::{self, Why},
+    icon::{Icon, Sign},
     state::{Key, Place, World},
 };
 use crate::canvas::cards::format::{Clock, capital};
@@ -101,7 +102,7 @@ pub fn next(world: World, backwards: bool) {
 }
 
 /// Goes to a need, with the first answer ready to be pressed.
-fn show(world: World, place: Place, need: &Need) {
+pub fn show(world: World, place: Place, need: &Need) {
     // A trip through different kinds of need still has just one way back.
     if let Some((id, Why::Opened(key))) = world.flag.current(world)
         && id != need.id
@@ -133,29 +134,46 @@ pub fn Mark() -> impl IntoView {
     let world = World::expect();
     let all = Memo::new(move |_| needs(world));
     view! {
-        <Show when=move || !all.with(Vec::is_empty)>
+        <Show
+            when=move || !all.with(Vec::is_empty)
+            fallback=move || {
+                view! {
+                    <Show when=move || world.ready.get()>
+                        <span class="w-flag">"Nothing needs you."</span>
+                    </Show>
+                }
+            }
+        >
             <button
-                class="w-flag"
+                class="flag w-flag"
                 data-testid="flag"
                 data-count=move || all.with(Vec::len)
                 on:mousedown=|event| event.prevent_default()
                 on:click=move |_| next(world, false)
             >
-                <strong>
+                <Sign icon=Icon::Flag />
+                <span aria-live="polite">
                     {move || match all.with(Vec::len) {
                         1 => "1 needs you".to_owned(),
                         n => format!("{n} need you"),
                     }}
-                </strong>
+                </span>
                 <kbd>"F8"</kbd>
             </button>
         </Show>
     }
 }
 
+fn clock(world: World) -> Clock {
+    Clock {
+        now_ms: world.shell.now_ms.get(),
+        offset_min: world.shell.offset_min,
+    }
+}
+
 // A project's line already counts the agents. Open the whole decision rather
 // than offering a shortcut that would only answer the first of several runs.
-fn run_action(need: &Need) -> Option<&'static str> {
+pub fn run_action(need: &Need) -> Option<&'static str> {
     matches!(need.from, NeedFrom::Run { .. }).then(|| {
         if need
             .offers
@@ -169,14 +187,7 @@ fn run_action(need: &Need) -> Option<&'static str> {
     })
 }
 
-fn clock(world: World) -> Clock {
-    Clock {
-        now_ms: world.shell.now_ms.get(),
-        offset_min: world.shell.offset_min,
-    }
-}
-
-/// How a place stands.
+/// How a place stands, and the way into what its agents ask.
 #[component]
 pub fn Standing(place: Place) -> impl IntoView {
     let world = World::expect();
@@ -208,6 +219,7 @@ pub fn Standing(place: Place) -> impl IntoView {
                 })
             }}
         </p>
+        <areas::ProjectLine place />
     }
 }
 
@@ -278,47 +290,5 @@ fn at(clock: &Clock, ms: i64) -> String {
             "Today" | "Yesterday" | "Tomorrow" => day.to_lowercase(),
             _ => format!("on {}", clock.day(ms)),
         }
-    }
-}
-
-/// On the short form of a place: that it needs someone, and the suggested answer.
-#[component]
-pub fn ShortNeeds(place: Place) -> impl IntoView {
-    let world = World::expect();
-    let first = move || {
-        place
-            .standing
-            .with(|standing| standing.needs.first().cloned())
-    };
-    move || {
-        first().and_then(|need| {
-            if let Some(label) = run_action(&need) {
-                return Some(
-                    view! {
-                        <button class="w-offer" data-testid="short-offer" title=need.asks.clone()
-                            on:click=move |_| show(world, place, &need)>{label}</button>
-                    }
-                    .into_any(),
-                );
-            }
-            let offer = need.offers.first()?.clone();
-            let (label, asks) = (offer.label.clone(), need.asks.clone());
-            let press = move |_| {
-                if offer.way_back {
-                    world.run(offer.deed.clone());
-                } else {
-                    // What can't be undone is decided where all of it can be read.
-                    show(world, place, &need);
-                }
-            };
-            Some(
-                view! {
-                    <button class="w-offer" data-testid="short-offer" title=asks on:click=press>
-                        {label}
-                    </button>
-                }
-                .into_any(),
-            )
-        })
     }
 }

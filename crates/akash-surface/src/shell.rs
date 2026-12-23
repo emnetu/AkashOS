@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use akash_proto::{Boot, MotionPreference, ProviderStatus, Settings, Stage};
+use akash_proto::{Boot, MotionPreference, ProviderStatus, Settings, Stage, TerminalSession};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, prelude::Closure};
 
@@ -26,6 +26,8 @@ pub struct Shell {
     pub connection: Connection,
     pub settings: RwSignal<Settings>,
     pub providers: RwSignal<Vec<ProviderStatus>>,
+    /// Terminals that were already running when this window opened.
+    pub terminals: RwSignal<Vec<TerminalSession>>,
     /// The service's clock, moved along by the surface.
     pub now_ms: RwSignal<i64>,
     /// Minutes to add to UTC for the person's local time.
@@ -53,6 +55,7 @@ impl Shell {
             connection: Connection::new(),
             settings,
             providers: RwSignal::new(Vec::new()),
+            terminals: RwSignal::new(Vec::new()),
             now_ms: RwSignal::new(0),
             offset_min: if crate::live::preview() {
                 0
@@ -101,6 +104,7 @@ impl Shell {
         self.now_ms.set(boot.now_ms);
         self.settings.set(boot.settings);
         self.providers.set(boot.providers);
+        self.terminals.set(boot.live.terminals);
         self.canvas.restore(boot.canvas);
         self.booted.set(true);
     }

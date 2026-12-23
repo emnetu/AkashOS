@@ -6,14 +6,15 @@ use akash_cards::{MAX_REQUEST, typed_text};
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_proto::{
-    AgentEvent, Ask, AskRequest, DrillTarget, Glance, GlanceRequest, Notice, NoticeReason,
-    Provenance, ProviderId, Stage, Timing, ViewSpec,
+    AgentEvent, Ask, AskRequest, Deed, DrillTarget, Glance, GlanceRequest, Notice, NoticeReason,
+    Offer, Provenance, ProviderId, Stage, Timing, ViewSpec,
 };
 use tokio::sync::mpsc;
 
 mod compose;
 mod gather;
 mod intent;
+mod offer;
 mod providers;
 mod resolve;
 #[cfg(test)]
@@ -21,6 +22,7 @@ mod tests;
 
 use gather::{Answer, Recent, world::World};
 use intent::Day;
+pub use offer::Here;
 pub use providers::Workers;
 
 #[derive(Debug, thiserror::Error)]
@@ -55,8 +57,8 @@ impl Agent {
         })
     }
 
-    /// The launcher's as-you-type answer. Local only.
-    pub fn glance(&self, request: &GlanceRequest) -> Result<Glance> {
+    /// The as-you-type answer, and what the words ask to be done. Local only.
+    pub fn glance(&self, request: &GlanceRequest, here: Here) -> Result<Glance> {
         let start = self.kernel.uptime_us();
         let day = Day {
             now: self.kernel.now_ms(),
@@ -69,7 +71,40 @@ impl Agent {
         };
         let world = self.world()?;
         let recent = self.recent();
-        let mut glance = Answer::glance(&world, query, day, recent.as_ref(), request.seq);
+        let here = Here {
+            at: request.at.clone(),
+            in_code: request.in_code,
+            ..here
+        };
+        let newest = || self.fs.newest_undoable().ok().flatten();
+        let offers = offer::offers(query, &here, &newest);
+        // "Light" by itself is a setting, and may be a subject of theirs as well.
+        let named = || world.labelled(&intent::words::stem(&query.to_lowercase()));
+        // The wall can't do what is offered, so only what is true there as well is a headline.
+        let refused = |offer: &&Offer| matches!(offer.deed, Deed::NotPossible { .. });
+        let refusal = offers.first().filter(refused);
+        let mut glance = match offers.first() {
+            Some(_) if !named() => Glance {
+                seq: request.seq,
+                headline: refusal.map(|offer| offer.label.clone()),
+                detail: refusal
+                    .map(|offer| offer.effect.clone())
+                    .filter(|s| !s.is_empty()),
+                hits: vec![],
+                suggestions: vec![],
+                took_us: 0,
+                offers,
+            },
+            _ => {
+                let read = Answer::glance(&world, query, day, recent.as_ref(), request.seq);
+                let offers = if offers.is_empty() {
+                    read.offers
+                } else {
+                    offers
+                };
+                Glance { offers, ..read }
+            }
+        };
         glance.took_us = self.kernel.uptime_us().saturating_sub(start);
         Ok(glance)
     }

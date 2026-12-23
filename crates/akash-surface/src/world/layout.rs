@@ -5,8 +5,7 @@
 use akash_space::{Camera, Point, Rect, Size, Table, columns};
 
 /// The ground one place has to itself. Larger than the place, so what is opened there finds
-/// room beside it, and flat, so that the short forms are wide enough for a sentence. Both
-/// sides are multiples of 600, see `STEP`.
+/// room beside it.
 pub const CELL: Size = Size {
     w: 3000.0,
     h: 1200.0,
@@ -16,16 +15,18 @@ pub const FRAME: Size = Size {
     w: 1296.0,
     h: 704.0,
 };
-/// Below this the short forms take over from the places themselves.
+/// How far away one stands to see everything. The sheet that shows it is laid out in screen
+/// pixels and drawn larger by as much, so its text is sharp from there.
+pub const FAR: f64 = 0.25;
+/// Below this the sheet takes over from the places themselves.
 pub const NEAR: f64 = 0.42;
 /// Text drawn smaller than this isn't worth reading, so a thing shows its short form.
 pub const READABLE: f64 = 0.68;
 pub const GAP: f64 = 24.0;
 
-/// Rows and columns of the short forms land on whole pixels at multiples of this.
-const STEP: f64 = 1.0 / 600.0;
 const MARGIN: Size = Size { w: 24.0, h: 16.0 };
-/// A short form has a name and a sentence, and looks lost if it is any larger.
+/// How far apart the places stand when all of them are seen, which says how many of them
+/// share a row.
 const CARD_MOST: f64 = 0.12;
 /// No nearer than this for a place, and a little nearer for a single thing.
 const PLACE_MOST: f64 = 1.0;
@@ -125,16 +126,6 @@ pub fn settle(spots: &[Option<Point>], sky: Size) -> Vec<Point> {
         .collect()
 }
 
-/// Everything at once. The short forms get whole pixels, so their text is sharp.
-pub fn everything(spots: impl IntoIterator<Item = Point>, sky: Size) -> Camera {
-    let all = Rect::around(spots.into_iter().map(cell)).unwrap_or_else(|| cell(Point::default()));
-    let fits = Camera::framing(all, sky, MARGIN, CARD_MOST);
-    Camera {
-        zoom: ((fits.zoom / STEP + 1e-6).floor() * STEP).max(STEP),
-        ..fits
-    }
-}
-
 pub fn place(spot: Point, sky: Size) -> Camera {
     let rect = frame(spot);
     let whole = Camera::framing(rect, sky, MARGIN, PLACE_MOST);
@@ -161,27 +152,6 @@ mod tests {
         w: 1440.0,
         h: 780.0,
     };
-
-    #[test]
-    fn fifty_places_fill_the_window_and_none_covers_another() {
-        let spots = settle(&vec![None; 50], SKY);
-        for (at, spot) in spots.iter().enumerate() {
-            for other in &spots[at + 1..] {
-                assert!(!cell(*spot).touches(&cell(*other)));
-            }
-        }
-        let camera = everything(spots.clone(), SKY);
-        assert!(spots.iter().all(|spot| camera.eye(SKY).holds(&cell(*spot))));
-        let wide = CELL.w * camera.zoom;
-        assert!(wide > 200.0 && (wide - wide.round()).abs() < 1e-6, "{wide}");
-    }
-
-    #[test]
-    fn a_few_places_stand_in_one_row_and_stay_small() {
-        let spots = settle(&[None; 3], SKY);
-        assert!(spots.iter().all(|spot| spot.y == spots[0].y));
-        assert!((everything(spots, SKY).zoom - CARD_MOST).abs() < 1e-9);
-    }
 
     #[test]
     fn a_new_place_takes_the_first_free_spot_and_moves_nobody() {

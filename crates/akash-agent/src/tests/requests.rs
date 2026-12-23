@@ -22,6 +22,13 @@ pub(crate) struct Case {
     known_gap: bool,
 }
 
+impl Case {
+    /// Whether the answer is that AkashOS doesn't do that.
+    pub fn refused(&self) -> bool {
+        self.says.iter().any(|needle| needle.contains("can't"))
+    }
+}
+
 struct Answer {
     /// Anything else may be there too, in at most four cards.
     loose: bool,

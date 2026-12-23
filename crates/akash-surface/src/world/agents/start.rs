@@ -107,6 +107,7 @@ pub(super) fn Prepare(
         let key = selected.get()?;
         projects.with(|all| all.iter().find(|(id, _)| *id == key).cloned())
     });
+    let only = move || projects.with(Vec::len) == 1 && target.with(Option::is_some);
     let task = RwSignal::new(task);
     let pending = RwSignal::new(false);
     let missing = move || target.get().is_none() || task.with(|s| s.trim().is_empty());
@@ -188,16 +189,20 @@ pub(super) fn Prepare(
     view! {
         <section class="w-agents-follow" aria-label="Before the agent starts">
             <div class="w-agents-roll w-agents-stack">
-                <label class="w-agents-field">
-                    "In"
-                    <select class="field" aria-label="Project" disabled=pending
-                        on:change=move |event| selected.set(event_target_value(&event).parse().ok())>
-                        <option value="">"Choose a project"</option>
-                        {move || projects.get().into_iter().map(|(key, name)| view! {
-                            <option value=key selected=move || selected.get() == Some(key)>{name}</option>
-                        }).collect_view()}
-                    </select>
-                </label>
+                <p class="w-agents-project">
+                    "In "
+                    <Show when=only fallback=move || view! {
+                        <select class="link" aria-label="Project" disabled=pending
+                            on:change=move |event| selected.set(event_target_value(&event).parse().ok())>
+                            <option value="">"Choose a project"</option>
+                            {move || projects.get().into_iter().map(|(key, name)| view! {
+                                <option value=key selected=move || selected.get() == Some(key)>{name}</option>
+                            }).collect_view()}
+                        </select>
+                    }>
+                        <strong><bdi>{move || target.get().map(|(_, name)| name)}</bdi></strong>
+                    </Show>
+                </p>
                 <label class="w-agents-field">
                     "What should the agent do?"
                     <input class="field" type="text" data-first data-field="task" aria-label="What should the agent do?"
@@ -209,7 +214,7 @@ pub(super) fn Prepare(
                     None if projects.with(Vec::is_empty) => "Share a project first.".into(),
                     None => "Choose the project the agent may read.".into(),
                 }}</p>
-                <p>"It follows a script instead of doing your task. It asks one question and can add a practice file. Nothing in your project changes until you review it and put it in."</p>
+                <p>"It follows a script instead of doing your task. It asks one question and can add practice files. Nothing in your project changes until you review it and put it in."</p>
             </div>
             <footer class="w-agents-actions">
                 <button class="primary" disabled=move || pending.get() || missing()
