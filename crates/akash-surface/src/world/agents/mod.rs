@@ -412,80 +412,70 @@ fn receive(runs: &mut Vec<Run>, after: u64, updates: &RunUpdates) {
     runs.sort_by(|a, b| (b.started_ms, &b.run_id.0).cmp(&(a.started_ms, &a.run_id.0)));
 }
 
-pub fn needs(world: World) -> Vec<(Need, Key)> {
+fn question_id(run: &RunId, q: &RunQuestion) -> String {
+    format!("run:{}:{}", run.0, q.first.0)
+}
+
+/// The project standing has one need per run. The stream also has the checked
+/// places and choices, so it can replace those needs with one per decision.
+pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
     let crew = Crew::of(world);
     let places = world.places.get();
     crew.runs.with(|runs| {
-        together::waiting(runs)
-            .into_iter()
-            .filter_map(|group| {
-                let run = group[0];
-                let q = run.question.as_ref()?;
-                let place = places
-                    .iter()
-                    .find(|p| crew.in_place(run, **p))
-                    .or_else(|| places.iter().find(|p| p.desk))?;
-                let need = Need {
-                    id: format!("run:{}:{}", run.run_id.0, q.first.0),
-                    asks: format!("{} asks: “{}…{}”", crew.label(run), q.before.0, q.after.0),
-                    since_ms: q.asked_ms,
-                    by_ms: None,
-                    holds_up: group.iter().map(|r| crew.label(r)).collect(),
-                    from: NeedFrom::Run {
-                        run: run.run_id.clone(),
-                    },
-                    offers: Vec::new(),
-                };
-                Some((need, place.key))
-            })
-            .collect()
-    })
+        let questions: HashSet<_> = runs
+            .iter()
+            .filter_map(|run| Some(question_id(&run.run_id, run.question.as_ref()?)))
+            .collect();
+        all.retain(|(need, _)| !questions.contains(&need.id));
+        let mut groups = together::waiting(runs);
+        if history {
+            groups.extend(
+                runs.iter()
+                    .filter(|r| {
+                        r.question
+                            .as_ref()
+                            .is_some_and(|q| q.state != QuestionState::Open)
+                    })
+                    .map(|run| vec![run]),
+            );
+        }
+        all.extend(groups.into_iter().filter_map(|group| {
+            let run = group[0];
+            let q = run.question.as_ref()?;
+            let place = places
+                .iter()
+                .find(|p| crew.in_place(run, **p))
+                .or_else(|| places.iter().find(|p| p.desk))?;
+            let need = Need {
+                id: question_id(&run.run_id, q),
+                asks: format!("{} asks: “{}…{}”", crew.label(run), q.before.0, q.after.0),
+                since_ms: q.asked_ms,
+                by_ms: None,
+                holds_up: group.iter().map(|r| crew.label(r)).collect(),
+                from: NeedFrom::Run {
+                    run: run.run_id.clone(),
+                },
+                offers: Vec::new(),
+            };
+            Some((need, place.key))
+        }));
+    });
 }
 
-pub fn open_need(world: World, need: &Need) -> bool {
+pub fn open_need(world: World, need: &Need) -> Option<Key> {
     let NeedFrom::Run { run } = &need.from else {
-        return false;
+        return None;
     };
     let crew = Crew::of(world);
-    if let Some(asked) = crew.find(run).as_ref().and_then(Asked::of) {
-        crew.show(asked);
-        return true;
+    let run = crew.find(run)?;
+    if need.id != question_id(&run.run_id, run.question.as_ref()?) {
+        return None;
     }
-    false
-}
-
-pub fn next(world: World, backwards: bool) -> bool {
-    let crew = Crew::of(world);
-    let mut open = crew.runs.with_untracked(|runs| {
-        let mut open = together::waiting(runs)
-            .iter()
-            .filter_map(|group| Asked::of(group[0]))
-            .collect::<Vec<_>>();
-        if backwards {
-            open.extend(runs.iter().filter_map(|run| {
-                (run.question.as_ref()?.state != QuestionState::Open).then(|| Asked::of(run))?
-            }));
-        }
-        open
-    });
-    if open.is_empty() {
-        return false;
+    if world.trail.is(focus::Why::Needs) {
+        world.trail.back_to(world, focus::Why::Needs);
     }
-    if backwards {
-        open.reverse();
-    }
-    let here = world
-        .at
-        .get_untracked()
-        .thing
-        .and_then(|key| world.thing(key));
-    let at = here
-        .filter(|t| t.id.with_value(|id| id == ATTENTION))
-        .and_then(|_| crew.current.get_untracked())
-        .and_then(|group| open.iter().position(|other| *other == group.lead))
-        .map_or(0, |i| (i + 1) % open.len());
-    crew.show(open.swap_remove(at));
-    true
+    crew.show(Asked::of(&run)?);
+    world.at.get_untracked().thing
 }
 
 pub const KEYS: &[(&str, &str)] = &[("F9", "Stop an agent or let it go on")];
