@@ -35,11 +35,28 @@ pub struct Words {
     pub whole: bool,
 }
 
-pub fn read(asked: &str) -> Query {
+/// Whether somebody wrote down a place in a file and nothing around it. That is never a
+/// question, not even if there is no such place.
+pub fn is_place(asked: &str) -> bool {
+    match read(asked) {
+        Query::Line(line) => {
+            line.sure && (line.path.is_none() || !meant(asked).contains(char::is_whitespace))
+        }
+        Query::LineOf(_) => true,
+        _ => false,
+    }
+}
+
+/// Without the words that only say to go there.
+fn meant(asked: &str) -> &str {
     let asked = asked.trim();
-    let asked = after(asked, "open")
+    after(asked, "open")
         .or_else(|| after(asked, "go to"))
-        .unwrap_or(asked);
+        .unwrap_or(asked)
+}
+
+pub fn read(asked: &str) -> Query {
+    let asked = meant(asked);
     if asked.is_empty() {
         return Query::Nothing;
     }
@@ -365,6 +382,22 @@ mod tests {
         );
         assert_eq!(read("src/board.rs:"), Query::LineOf("src/board.rs".into()));
         assert_eq!(read("error:"), words("error:", true, false, false));
+    }
+
+    #[test]
+    fn a_place_alone_is_never_a_question() {
+        for text in [
+            "src/gone.rs:22",
+            "go to a.rs:8:21",
+            "a.rs:",
+            "line 8",
+            ":8:21",
+        ] {
+            assert!(is_place(text), "{text}");
+        }
+        for text in ["why does a.rs:8 fail", "localhost:8080", "a.rs", "error:"] {
+            assert!(!is_place(text), "{text}");
+        }
     }
 
     #[test]

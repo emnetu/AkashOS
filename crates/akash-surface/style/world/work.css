@@ -331,6 +331,14 @@
   background: var(--wash);
 }
 
+/* What someone changed before they went away. A sign wider than one letter reaches into the
+   gap before the text and moves nothing. */
+.w-work-line[data-last]::before {
+  content: "▸" counter(w-line);
+  color: var(--ink);
+  font-weight: bold;
+}
+
 /* Where the keyboard is */
 .w-work-lines:focus .w-work-line[data-here]::before {
   color: var(--action);
