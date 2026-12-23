@@ -266,3 +266,39 @@ fn answers_do_not_depend_on_the_day_they_were_written_on() {
         }
     }
 }
+
+/// "Six tasks, four photos and three emails" has to lead to all of them.
+#[test]
+fn whatever_an_answer_counts_is_shown_or_a_question_away() {
+    let world = world(TODAY);
+    let answer = Answer::read(&world, "What do I need for Tokyo?", TODAY, None);
+    let plan = answer.plan().unwrap();
+    let last = plan.cards.last().unwrap();
+    assert_eq!(last.kind, CardKind::Media, "Pictures are seen at a glance");
+    assert_eq!(last.emphasis, Emphasis::Quiet);
+    assert!(
+        plan.summary
+            .unwrap()
+            .ends_with("four photos and three emails.")
+    );
+    assert_eq!(plan.followups[0], "Show the three Tokyo emails");
+    let emails = Answer::read(&world, &plan.followups[0], TODAY, None);
+    let kinds: Vec<ItemKind> = emails.hits.iter().map(|hit| hit.item.kind()).collect();
+    assert_eq!(kinds, [ItemKind::Email; 3]);
+}
+
+#[test]
+fn many_numbers_say_what_moved_and_the_period_once() {
+    let world = world(TODAY);
+    let said = |asked: &str| Answer::read(&world, asked, TODAY, None).plan().unwrap();
+    let plan = said("Show my numbers");
+    assert_eq!(
+        plan.summary.unwrap(),
+        "Site visits and Moth preorders about doubled, sleep is down. Of your eight numbers, \
+         four are up, one down and three level. Over the 29 finished days, compared with the \
+         30 days before."
+    );
+    // Nobody needs to be offered what they just asked for.
+    let again = "Chart Sleep for 90 days";
+    assert!(!said(again).followups.contains(&again.to_owned()));
+}
