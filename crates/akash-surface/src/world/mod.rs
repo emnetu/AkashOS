@@ -14,7 +14,7 @@
 //! | `icon.rs` | the signs |
 //! | `source.rs`, `stream.rs` | the service: how everything stands, and what changes by itself |
 //! | `areas.rs` | the only file that knows the areas |
-//! | `system/`, `agents/`, `work/` | the areas |
+//! | `system/`, `agents/`, `work/`, `memory/` | the areas |
 
 mod agents;
 mod answers;
@@ -32,6 +32,7 @@ mod keys;
 mod layout;
 mod look;
 mod measure;
+mod memory;
 mod place;
 mod rail;
 mod sample;
@@ -61,6 +62,7 @@ pub fn Next(sample: bool) -> impl IntoView {
     source::follow(world);
     look::follow(world);
     stream::follow(world);
+    memory::listen(world);
     live::boot(shell);
     view! {
         <Show when=live::window_open fallback=live::Reopen>

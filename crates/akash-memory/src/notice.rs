@@ -26,7 +26,7 @@ impl Memories {
             return Ok(None);
         };
         let book = self.lock()?;
-        if book.consent.enabled
+        if book.consent.notices()
             && let Some(line) = Candidate::submitted(&request.ask, context)
             && !book.declined.contains_key(&fingerprint(&line.fact)?)
         {
@@ -53,6 +53,9 @@ impl Memories {
     /// Check again under the same lock as a correction or a change of consent.
     pub fn notice(&self, candidate: Candidate) -> Result<Option<Remembered>> {
         let mut book = self.enabled()?;
+        if !book.consent.automatic {
+            return Ok(None);
+        }
         let fact = candidate.fact;
         if book.declined.contains_key(&fingerprint(&fact)?) {
             return Ok(None);

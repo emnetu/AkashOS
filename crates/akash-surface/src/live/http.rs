@@ -15,6 +15,7 @@ use super::{
 const OFFLINE: &str = "Could not reach AkashOS. Check the connection and try again.";
 const UNREADABLE: &str = "This surface could not read the reply from AkashOS.";
 const UNPREPARED: &str = "The request could not be prepared.";
+const LEAVE: &str = "/api/memory/leave";
 /// Longer than any screen of a terminal, and short enough to hold.
 const LONGEST_LINE: usize = 8 * 1024 * 1024;
 
@@ -66,14 +67,21 @@ pub async fn send(request: Result<Request, gloo_net::Error>) -> Result<Response,
 
 async fn reach(request: Result<Request, gloo_net::Error>) -> Result<Response, Refused> {
     let request = request.map_err(|_| UNPREPARED)?;
-    let options = RequestInit::new();
-    options.set_mode(RequestMode::SameOrigin);
-    options.set_redirect(RequestRedirect::Error);
-    let request = web_sys::Request::new_with_request_and_init(&request.into(), &options)
-        .map_err(|_| UNPREPARED)?;
     let path = web_sys::Url::new(&request.url())
         .map_err(|_| UNPREPARED)?
         .pathname();
+    let options = RequestInit::new();
+    options.set_mode(RequestMode::SameOrigin);
+    options.set_redirect(RequestRedirect::Error);
+    // web-sys doesn't expose this RequestInit member.
+    if path == LEAVE
+        && !js_sys::Reflect::set(&options, &"keepalive".into(), &wasm_bindgen::JsValue::TRUE)
+            .map_err(|_| UNPREPARED)?
+    {
+        return Err(UNPREPARED.into());
+    }
+    let request = web_sys::Request::new_with_request_and_init(&request.into(), &options)
+        .map_err(|_| UNPREPARED)?;
     if path.starts_with("/api/") && path != "/api/enter" {
         request
             .headers()
@@ -98,6 +106,12 @@ async fn reach(request: Result<Request, gloo_net::Error>) -> Result<Response, Re
             body,
         })
     }
+}
+
+/// A last, authenticated POST on pagehide. A beacon couldn't carry the window header.
+pub async fn leave() -> Result<(), Refused> {
+    reach(Request::post(LEAVE).json(&serde_json::json!({}))).await?;
+    Ok(())
 }
 
 #[allow(dead_code)]
