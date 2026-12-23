@@ -65,6 +65,29 @@ fn volumes_on_a_real_system() {
     keeps_the_volume_promises(&folder.start());
 }
 
+#[test]
+fn a_volume_knows_the_room_around_it() {
+    let folder = Folder::new("room");
+    let volume = folder.start().volume("store").unwrap();
+    let before = volume.room().unwrap();
+    assert!((1..=before.size).contains(&before.free), "{before:?}");
+
+    let data: Vec<_> = (0u32..8 << 20).map(|at| (at ^ (at >> 9)) as u8).collect();
+    volume.write_at(0, &data).unwrap();
+    volume.sync().unwrap();
+    let after = volume.room().unwrap();
+    println!("{before:?}\n{after:?}");
+    assert_eq!(after.size, before.size);
+    let grown = after.taken - before.taken;
+    assert!((8 << 20..16 << 20).contains(&grown), "{grown}");
+
+    // What was never written takes nothing.
+    volume.set_len(1 << 30).unwrap();
+    if cfg!(target_os = "linux") {
+        assert_eq!(volume.room().unwrap().taken, after.taken);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn other_users_can_read_neither_volumes_nor_keys() {

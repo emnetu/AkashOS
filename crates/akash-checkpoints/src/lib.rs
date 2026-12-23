@@ -12,6 +12,7 @@ mod plan;
 mod preview;
 mod progress;
 mod restore;
+mod room;
 mod seal;
 mod store;
 mod tree;
@@ -19,7 +20,8 @@ mod tree;
 use std::{
     collections::HashMap,
     io,
-    sync::{Arc, Mutex, PoisonError, RwLock, TryLockError},
+    sync::{Arc, Mutex, PoisonError, RwLock},
+    thread,
 };
 
 use akash_kernel::{
@@ -34,6 +36,7 @@ use plan::Plan;
 use progress::{Meter, Works};
 pub use progress::{Waiting, Work};
 use restore::Sides;
+pub use room::Limits;
 use store::{Going, Row, Store};
 use tokio::sync::watch;
 use tree::{DEEPEST, Node, Walk, Whole};
@@ -88,9 +91,10 @@ pub struct Checkpoints {
     kernel: SharedKernel,
     open: Mutex<HashMap<String, Arc<Shelf>>>,
     works: Works,
+    limits: Mutex<Limits>,
 }
 
-/// One project's store. Empty until it is needed, and again after a disk error.
+/// One project's store. Empty until it is needed.
 type Shelf = RwLock<Option<Store>>;
 
 impl Checkpoints {
@@ -99,7 +103,17 @@ impl Checkpoints {
             kernel,
             open: Mutex::default(),
             works: Works::default(),
+            limits: Mutex::default(),
         }
+    }
+
+    /// How much is kept from now on. What is too much goes with the next one that is kept.
+    pub fn limit(&self, limits: Limits) {
+        *self.limits.lock().unwrap_or_else(PoisonError::into_inner) = limits;
+    }
+
+    fn limits(&self) -> Limits {
+        *self.limits.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The projects that are being saved or put back, and how far each of them is. When one
@@ -152,6 +166,7 @@ impl Checkpoints {
                     note: note.into(),
                     files: Vec::with_capacity(paths.len()),
                     became: None,
+                    by_hand: false,
                     whole: None,
                 };
                 for path in paths {
@@ -167,8 +182,27 @@ impl Checkpoints {
                 }
                 change.checkpoint(&*self.kernel, &row)
             })?;
+            let now_ms = self.kernel.now_ms();
+            if room::is_too_much(store, self.limits(), now_ms).unwrap_or(false) {
+                self.make_room_later(project);
+            }
             Ok(id(project, number))
         })
+    }
+
+    /// Whoever saves a file doesn't wait for this.
+    fn make_room_later(&self, project: &dyn Project) {
+        let shelf = self.shelf(project.identity());
+        let (limits, now_ms) = (self.limits(), self.kernel.now_ms());
+        thread::spawn(move || {
+            let store = shelf.read().unwrap_or_else(PoisonError::into_inner);
+            // Whoever saves all of the project does the same at the end.
+            if let Some(store) = &*store
+                && let Some(_saving) = store.try_saving()
+            {
+                make_room(store, limits, now_ms);
+            }
+        });
     }
 
     /// Saves the whole project as it is now: every file, also the hidden ones and those Git
@@ -178,9 +212,38 @@ impl Checkpoints {
     /// When nothing changed since the newest one, that one is the answer. Files that change
     /// meanwhile are read again, so this can run while someone works.
     pub fn save(&self, project: &dyn Project, note: &str) -> Result<Checkpoint> {
+        self.save_whole(project, note, false)
+    }
+
+    /// The same for a person who asks for it. That one stays, see [`Self::stay`], so another
+    /// one is only the answer when it does too.
+    pub fn save_by_hand(&self, project: &dyn Project, note: &str) -> Result<Checkpoint> {
+        self.save_whole(project, note, true)
+    }
+
+    fn save_whole(&self, project: &dyn Project, note: &str, by_hand: bool) -> Result<Checkpoint> {
         self.on_whole(project, |store, marks, folder, meter| {
-            let (number, row) = self.save_in(store, marks, folder, note, meter)?;
+            let (number, row) = self.save_in(store, marks, folder, (note, by_hand), meter)?;
+            make_room(store, self.limits(), self.kernel.now_ms());
             Ok(shown(project, number, row))
+        })
+    }
+
+    /// Whether a checkpoint stays until the person says otherwise. All others go when room
+    /// is needed.
+    pub fn stay(
+        &self,
+        project: &dyn Project,
+        checkpoint: &CheckpointId,
+        stays: bool,
+    ) -> Result<()> {
+        let number = number(project, checkpoint)?;
+        self.on(project.identity(), false, |store| {
+            store.write(|change| {
+                let mut row = change.row(number)?;
+                row.by_hand = stays;
+                change.describe(&*self.kernel, number, &row)
+            })
         })
     }
 
@@ -194,7 +257,8 @@ impl Checkpoints {
     ) -> Result<RestorePreview> {
         let (to, history) = (number(project, to)?, history(scope)?);
         self.on_whole(project, |store, marks, folder, meter| {
-            let (seen, now) = self.save_in(store, marks, folder, LOOKED, meter)?;
+            let (seen, now) = self.save_in(store, marks, folder, (LOOKED, false), meter)?;
+            store.use_now([to, seen]);
             let view = store.view()?;
             let (now, then) = (whole(now)?, whole(view.row(to)?)?);
             let plan = Plan {
@@ -223,7 +287,7 @@ impl Checkpoints {
         let recovery = self.recovery(project)?;
         self.on_whole(project, |store, marks, folder, meter| {
             let _going_back = store.go_back();
-            let (undo, now) = self.save_in(store, marks, folder, BEFORE_RESTORE, meter)?;
+            let (undo, now) = self.save_in(store, marks, folder, (BEFORE_RESTORE, false), meter)?;
             meter.start(CheckpointDoing::GoingBack {
                 to: id(project, to),
             });
@@ -285,6 +349,8 @@ impl Checkpoints {
                 change.drafts(&drafts)?;
                 change.going(left.as_ref())
             })?;
+            store.use_now([to, undo]);
+            make_room(store, self.limits(), self.kernel.now_ms());
             Ok(done)
         })
     }
@@ -336,7 +402,7 @@ impl Checkpoints {
         store: &Store,
         marks: &mut Marks,
         folder: &RecoveryFolder,
-        note: &str,
+        (note, by_hand): (&str, bool),
         meter: &Meter,
     ) -> Result<(u64, Row)> {
         let rows = store.view()?.rows()?;
@@ -351,28 +417,27 @@ impl Checkpoints {
         let saved = walk.save(folder, newest.as_ref().map(|(_, whole)| whole.root))?;
         let (whole, rest) = saved.ok_or(Error::NoFolder)?;
         let newest = newest.map(|(number, _)| number);
-        let last = rows.first().map(|(number, _)| *number);
+        let same = |row: &Row| row.whole.as_ref().is_some_and(|it| it.root == whole.root);
+        // Something follows from that look, so it gets another name and time.
+        let looked = rows
+            .first()
+            .filter(|(_, row)| note != LOOKED && is_look(row) && same(row));
+        let looked = looked.map(|(number, _)| *number);
         let found = rows.into_iter().find(|(number, row)| {
-            // One from a look only gets another name and time while nothing follows it.
-            let named = note == LOOKED || row.note != LOOKED || Some(*number) == last;
-            named
-                && (matches!(note, LOOKED | BEFORE_RESTORE) || Some(*number) == newest)
-                && row.whole.as_ref().is_some_and(|it| it.root == whole.root)
+            let will_do = match note {
+                LOOKED => true,
+                _ if is_look(row) => false,
+                BEFORE_RESTORE => true,
+                _ => Some(*number) == newest && (row.by_hand || !by_hand),
+            };
+            will_do && same(row)
         });
-        if let Some((number, mut row)) = found {
-            let renamed = row.note == LOOKED && note != LOOKED;
-            if renamed {
-                (row.at_ms, row.note) = (at_ms, note.into());
-            }
+        if looked.is_none()
+            && let Some((number, row)) = found
+        {
             // Repairs what was damaged of it. Usually, nothing is left.
-            if renamed || !rest.is_empty() {
-                store.write(|change| {
-                    change.pieces(&rest)?;
-                    match renamed {
-                        true => change.describe(&*self.kernel, number, &row),
-                        false => Ok(()),
-                    }
-                })?;
+            if !rest.is_empty() {
+                store.write(|change| change.pieces(&rest))?;
             }
             return Ok((number, row));
         }
@@ -381,11 +446,19 @@ impl Checkpoints {
             note: note.into(),
             files: Vec::new(),
             became: None,
+            by_hand,
             whole: Some(whole),
         };
         let number = store.write(|change| {
             change.pieces(&rest)?;
-            change.checkpoint(&*self.kernel, &row)
+            match looked {
+                // Unless a file was saved meanwhile, or the person kept it.
+                Some(number) if change.newest()? == looked && is_look(&change.row(number)?) => {
+                    change.describe(&*self.kernel, number, &row)?;
+                    Ok(number)
+                }
+                _ => change.checkpoint(&*self.kernel, &row),
+            }
         })?;
         Ok((number, row))
     }
@@ -396,12 +469,21 @@ impl Checkpoints {
             // Read before the marker, which nobody writes until all is saved.
             let on_its_way = store.is_going_back();
             let view = store.view()?;
-            Ok((view.rows()?, view.going()?.filter(|_| !on_its_way)))
+            let going = view.going()?.filter(|_| !on_its_way);
+            Ok((view.rows()?, going, view.gone()?))
         });
-        let (rows, going) = match listed {
+        let (rows, going, gone) = match listed {
             Err(Error::Gone) => return Ok(Vec::new()),
             listed => listed?,
         };
+        // Whoever looked doesn't see that one, so it can't say anything.
+        let next = gone.and_then(|gone| {
+            let newer = rows.iter().take_while(|(number, _)| *number > gone);
+            newer
+                .filter(|(_, row)| !is_look(row))
+                .last()
+                .map(|(number, _)| *number)
+        });
         let shown = rows.into_iter().map(|(number, row)| Checkpoint {
             interrupted: going
                 .as_ref()
@@ -413,6 +495,7 @@ impl Checkpoints {
                         false => RestoreScope::Files,
                     },
                 }),
+            older_gone: Some(number) == next,
             ..shown(project, number, row)
         });
         Ok(shown.collect())
@@ -465,23 +548,22 @@ impl Checkpoints {
     pub fn forget(&self, checkpoint: &CheckpointId) -> Result<()> {
         let (identity, number) = parts(checkpoint)?;
         let forgotten = self.on(identity, false, |store| {
+            store.write(|change| change.remove(number))?;
             // While a project is saved, its pieces have to stay for the next one to tidy up.
-            let alone = store.saving.try_lock();
-            let done = store.write(|change| {
-                change.remove(number)?;
-                match alone {
-                    Err(TryLockError::WouldBlock) => Ok(()),
-                    _ => change.tidy(),
-                }
-            });
-            // Not before all of it is written.
-            drop(alone);
-            done
+            match store.try_saving() {
+                Some(_saving) => room::tidy(store),
+                None => Ok(()),
+            }
         });
         match forgotten {
             Err(Error::Gone) => Ok(()),
             forgotten => forgotten,
         }
+    }
+
+    fn shelf(&self, project: &str) -> Arc<Shelf> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.entry(project.into()).or_default().clone()
     }
 
     /// [`Error::Gone`] when nothing was ever kept for this project and `create` is false.
@@ -491,30 +573,31 @@ impl Checkpoints {
         create: bool,
         work: impl FnOnce(&Store) -> Result<T>,
     ) -> Result<T> {
-        let shelf = {
-            let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-            open.entry(project.into()).or_default().clone()
-        };
-        let done = loop {
+        let shelf = self.shelf(project);
+        loop {
             let store = shelf.read().unwrap_or_else(PoisonError::into_inner);
-            if let Some(store) = &*store {
-                break work(store);
+            if let Some(store) = store.as_ref().filter(|store| !store.has_failed()) {
+                return work(store);
             }
             drop(store);
             let mut store = shelf.write().unwrap_or_else(PoisonError::into_inner);
-            if store.is_none() {
+            // Someone else may have opened it anew already.
+            if store.as_ref().is_none_or(Store::has_failed) {
+                // A volume has one holder at a time.
+                *store = None;
                 let opened = Store::open(&*self.kernel, project, create)?;
                 *store = Some(opened.ok_or(Error::Gone)?);
             }
-        };
-        if matches!(done, Err(Error::Full | Error::Storage)) {
-            // The database refuses everything after a disk error until it is opened again.
-            *shelf.write().unwrap_or_else(PoisonError::into_inner) = None;
         }
-        done
     }
 }
 
+/// What was kept is kept, also when this fails. Then it is tried again with the next one.
+fn make_room(store: &Store, limits: Limits, now_ms: i64) {
+    if let Err(error) = room::make_room(store, limits, now_ms) {
+        tracing::warn!(%error, "could not make room for more checkpoints");
+    }
+}
 /// Removes what an interrupted [`Checkpoints::restore`] left half done. What can't be removed
 /// now is tried again the next time.
 fn clear(store: &Store, recovery: &ProjectRecovery) -> Result<()> {
@@ -546,11 +629,16 @@ fn id(project: &dyn Project, number: u64) -> CheckpointId {
     CheckpointId(format!("{}-{number}", project.identity()))
 }
 
+/// Nothing has followed from the look that saved this.
+fn is_look(row: &Row) -> bool {
+    row.note == LOOKED && !row.by_hand
+}
+
 fn shown(project: &dyn Project, number: u64, row: Row) -> Checkpoint {
     Checkpoint {
         id: id(project, number),
         at_ms: row.at_ms,
-        by_look: row.note == LOOKED,
+        by_look: is_look(&row),
         note: row.note,
         covers: match row.whole {
             Some(Whole { inside, .. }) => Covers::Project {
@@ -563,7 +651,7 @@ fn shown(project: &dyn Project, number: u64, row: Row) -> Checkpoint {
                 paths: row.files.into_iter().map(|(path, _)| path).collect(),
             },
         },
-        by_hand: false,
+        by_hand: row.by_hand,
         older_gone: false,
         interrupted: None,
     }

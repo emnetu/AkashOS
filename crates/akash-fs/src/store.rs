@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashMap,
-    io,
     sync::{
         Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
         atomic::{AtomicBool, Ordering},
@@ -12,8 +11,8 @@ use std::{
 use akash_kernel::{OnVolume, Volume};
 use akash_proto::{Item, ItemBody, ItemId};
 use redb::{
-    BackendError, Builder, CompactionMode, Database, ReadTransaction, ReadableDatabase,
-    ReadableTable, StorageBackend, TableDefinition, TableHandle, WriteTransaction,
+    Builder, CompactionMode, Database, ReadTransaction, ReadableDatabase, ReadableTable,
+    TableDefinition, TableHandle, WriteTransaction,
 };
 
 use crate::{FsError, LOGINS, MAX_ITEM_BYTES, Result, history, logins::Logins};
@@ -42,11 +41,8 @@ struct Opened {
 
 impl Opened {
     fn new(volume: &Arc<dyn Volume>) -> Result<Self> {
-        let failed = Arc::new(AtomicBool::new(false));
-        let volume = UntilFailure {
-            volume: OnVolume::new(volume.clone())?,
-            failed: failed.clone(),
-        };
+        let volume = OnVolume::new(volume.clone())?;
+        let failed = volume.failed();
         let db = Builder::new()
             .set_cache_size(CACHE_BYTES)
             .create_with_backend(volume)
@@ -56,47 +52,6 @@ impl Opened {
 
     fn has_failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
-    }
-}
-
-/// Lets nothing through after a step that failed. `redb` gives up then anyway, and nothing
-/// it still had to write may reach the volume once the database has been opened again.
-#[derive(Debug)]
-struct UntilFailure {
-    volume: OnVolume,
-    failed: Arc<AtomicBool>,
-}
-
-type Done<T> = std::result::Result<T, BackendError>;
-
-impl UntilFailure {
-    fn step<T>(&self, step: impl FnOnce(&OnVolume) -> Done<T>) -> Done<T> {
-        if self.failed.load(Ordering::Acquire) {
-            return Err(io::Error::other("an earlier step failed").into());
-        }
-        step(&self.volume).inspect_err(|_| self.failed.store(true, Ordering::Release))
-    }
-}
-
-impl StorageBackend for UntilFailure {
-    fn len(&self) -> Done<u64> {
-        self.step(StorageBackend::len)
-    }
-
-    fn read(&self, offset: u64, out: &mut [u8]) -> Done<()> {
-        self.step(|volume| volume.read(offset, out))
-    }
-
-    fn set_len(&self, len: u64) -> Done<()> {
-        self.step(|volume| volume.set_len(len))
-    }
-
-    fn sync_data(&self) -> Done<()> {
-        self.step(StorageBackend::sync_data)
-    }
-
-    fn write(&self, offset: u64, data: &[u8]) -> Done<()> {
-        self.step(|volume| volume.write(offset, data))
     }
 }
 
