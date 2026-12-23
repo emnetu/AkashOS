@@ -206,6 +206,18 @@ function Remove-Containers {
     # Asks nicely first, so the last change is safely on disk.
     $null = Invoke-Docker stop akashos
     $null = Invoke-Docker rm --force akashos akashos-tools
+    foreach ($container in 'akashos', 'akashos-tools') {
+        $null = Invoke-Docker container inspect $container
+        if ($LASTEXITCODE -ne 0) { continue }
+        $problem = Invoke-Docker rm --force $container
+        if ($LASTEXITCODE -ne 0) {
+            Stop-Because @"
+Docker couldn't stop AkashOS. It said:
+$problem
+Wait a minute and try again. If that doesn't help, restart the computer.
+"@
+        }
+    }
     foreach ($bridge in (Invoke-Docker volume ls --quiet --filter name=akashos-bridge-) -split "`n") {
         if ($bridge) { $null = Invoke-Docker volume rm $bridge }
     }

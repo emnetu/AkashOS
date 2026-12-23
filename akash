@@ -213,6 +213,14 @@ remove_containers() {
   # Asks nicely first, so the last change is safely on disk.
   docker stop akashos >/dev/null 2>&1
   docker rm --force akashos akashos-tools >/dev/null 2>&1
+  for container in akashos akashos-tools; do
+    docker container inspect "$container" >/dev/null 2>&1 || continue
+    problem=$(docker rm --force "$container" 2>&1 >/dev/null) || give_up <<END
+Docker couldn't stop AkashOS. It said:
+$problem
+Wait a minute and try again. If that doesn't help, restart the computer.
+END
+  done
   for bridge in $(docker volume ls --quiet --filter name=akashos-bridge-); do
     docker volume rm "$bridge" >/dev/null 2>&1
   done
