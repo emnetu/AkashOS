@@ -70,9 +70,27 @@ ENTRYPOINT ["/akashd"]
 FROM debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea AS worker
 RUN apt-get update -q \
  && apt-get install -yq --no-install-recommends \
-      bash ca-certificates curl git htop less openssh-client procps python3 vim \
+      bash ca-certificates curl file g++ gcc git htop jq less libc6-dev libssl-dev make \
+      openssh-client pkg-config procps python3 python3-venv ripgrep unzip vim xz-utils \
  && rm -rf /var/lib/apt/lists/* \
  && git config --system --add safe.directory /work
+# Debian 13 stays with Node 20, which gets no more updates from Node itself. The root is
+# read-only, so npm install -g goes to the home folder.
+RUN set -eu; \
+    case "$(uname -m)" in \
+        x86_64) arch=x64 sum=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd ;; \
+        aarch64) arch=arm64 sum=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5 ;; \
+        *) echo "There is no Node for $(uname -m)." >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-$arch.tar.gz" -o /tmp/node.tgz; \
+    echo "$sum  /tmp/node.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/node.tgz -C /usr/local --strip-components=1 --no-same-owner; \
+    rm /tmp/node.tgz; \
+    mkdir -p /usr/local/etc; \
+    echo 'prefix=${HOME}/.local' >/usr/local/etc/npmrc; \
+    node --version; npm --version
+COPY crates/akash-live/limits.bash /etc/limits.bash
+RUN echo '. /etc/limits.bash' >>/etc/bash.bashrc
 ARG WORKSPACE_UID=65531
 ARG WORKSPACE_GID=65532
 RUN set -eu; \
