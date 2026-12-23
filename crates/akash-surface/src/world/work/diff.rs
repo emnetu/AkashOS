@@ -9,20 +9,26 @@ use leptos::prelude::*;
 
 use super::{super::areas::grouped, Area, Thing, Words, World, state::Work, text};
 
+pub(super) const FIELD: &str = "comparison";
+
 #[derive(Clone, Copy)]
 pub struct Reading {
+    /// Keep the comparison mounted behind a file opened from one of its lines.
+    pub(super) open: RwSignal<bool>,
     wanted: RwSignal<Option<String>>,
 }
 
 impl Reading {
     pub(super) fn new() -> Self {
         Self {
+            open: RwSignal::new(false),
             wanted: RwSignal::new(None),
         }
     }
 
     pub(super) fn start(self, path: Option<String>) {
         self.wanted.set(path);
+        self.open.set(true);
     }
 
     pub(super) fn draw(self, world: World, thing: Thing) -> AnyView {
@@ -170,17 +176,21 @@ fn reveal(rows: &mut Vec<Row>, at: usize, saved: &str) -> Result<(), &'static st
     let between = lines.get(start..start + count as usize).ok_or(STALE)?;
     let context = (0..count).zip(between).map(|(i, line)| Row::Line {
         to: new + i,
-        line: DiffLine {
-            kind: DiffLineKind::Context,
-            old_line: Some(old + i),
-            new_line: Some(new + i),
-            text: line.text.to_string(),
-            ending: ending(line.ending),
-            changed: Vec::new(),
-        },
+        line: DiffLine::new(
+            &line.text,
+            ending(line.ending),
+            Some(old + i),
+            Some(new + i),
+        ),
     });
     rows.splice(at..=at, context);
     Ok(())
+}
+
+fn word_note(rows: &[Row]) -> Option<impl IntoView + use<>> {
+    rows.iter()
+        .any(|row| matches!(row, Row::Line { line, .. } if line.words_omitted))
+        .then(|| view! { <small>"Some changes are too large to mark individual words."</small> })
 }
 
 fn read(rows: Vec<Row>) -> AnyView {
@@ -195,8 +205,9 @@ fn read(rows: Vec<Row>) -> AnyView {
     let body = move || {
         let start = page.get() * PAGE;
         let end = count.min(start + PAGE);
-        let lines = rows.with_value(|rows| {
-            rows[start..end]
+        let (note, lines) = rows.with_value(|rows| {
+            let page = &rows[start..end];
+            let lines = page
                 .iter()
                 .map(|item| match item {
                     Row::Line { line, .. } => row(line),
@@ -206,9 +217,11 @@ fn read(rows: Vec<Row>) -> AnyView {
                             .into_any()
                     }
                 })
-                .collect_view()
+                .collect_view();
+            (word_note(page), lines)
         });
         view! {
+            {note}
             <div class="source" tabindex="0" aria-label="Changed lines"
                 style="overflow:auto;max-width:100%;tab-size:4;user-select:text">
                 <div style="width:max-content;min-width:100%">{lines}</div>
@@ -311,18 +324,7 @@ mod tests {
     }
 
     fn change(old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
-        DiffLine {
-            kind: if old.is_some() {
-                DiffLineKind::Removal
-            } else {
-                DiffLineKind::Addition
-            },
-            old_line: old,
-            new_line: new,
-            text: text.into(),
-            ending: LineEnding::Lf,
-            changed: vec![],
-        }
+        DiffLine::new(text, LineEnding::Lf, old, new)
     }
 
     #[test]

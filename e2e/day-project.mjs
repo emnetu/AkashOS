@@ -114,5 +114,5 @@ export async function findInProject(boot, lines) {
   });
   assert.deepEqual(found.sort(), lines, "The matching lines differ from git grep on the copy");
   return { matches: found.length, files: new Set(text.hits.map(hit => hit.path)).size,
-    partial: names.partial || text.partial };
+    namesPartial: names.partial, textPartial: text.partial };
 }
