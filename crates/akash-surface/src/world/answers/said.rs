@@ -113,8 +113,8 @@ impl Top {
     }
 }
 
-/// "Three messages, two tasks". An answer in words has nothing to count.
-fn counted(view: &ViewSpec) -> Option<String> {
+/// How many things of each kind there are.
+fn kinds(view: &ViewSpec) -> Vec<(ItemKind, usize)> {
     let mut seen = HashSet::new();
     let mut kinds: Vec<(ItemKind, usize)> = Vec::new();
     for item in view.cards.iter().flat_map(|card| &card.items) {
@@ -126,9 +126,37 @@ fn counted(view: &ViewSpec) -> Option<String> {
             None => kinds.push((item.kind(), 1)),
         }
     }
+    kinds
+}
+
+/// What somebody has in front of them who says something about it: "these three messages".
+pub fn these(view: &ViewSpec) -> String {
+    let kinds = kinds(view);
+    let kind = match kinds.as_slice() {
+        [] => return "this".into(),
+        [(kind, _)] => Some(*kind),
+        _ => None,
+    };
+    let some = kinds.iter().map(|(_, count)| count).sum();
+    let what = rows::noun(kind, some);
+    // Nobody is given the pictures themselves, only what is known about them.
+    let about = if kind == Some(ItemKind::Media) {
+        "about "
+    } else {
+        ""
+    };
+    match some {
+        1 => format!("{about}this {what}"),
+        _ => format!("{about}these {} {what}", count(some as i64)),
+    }
+}
+
+/// "Three messages, two tasks". An answer in words has nothing to count.
+fn counted(view: &ViewSpec) -> Option<String> {
     let words = |kind: Option<ItemKind>, items: usize| {
         format!("{} {}", count(items as i64), rows::noun(kind, items))
     };
+    let kinds = kinds(view);
     let said = match kinds.as_slice() {
         [] => return None,
         [(kind, items)] => words(Some(*kind), *items),
@@ -139,7 +167,7 @@ fn counted(view: &ViewSpec) -> Option<String> {
                 words(Some(*other), *more)
             )
         }
-        _ => words(None, seen.len()),
+        _ => words(None, kinds.iter().map(|(_, count)| count).sum()),
     };
     Some(capital(&said))
 }
@@ -221,6 +249,8 @@ pub fn maker(view: &ViewSpec) -> String {
         };
     }
     match &view.provenance {
+        // Whoever says something about it is named there.
+        Provenance::Local if view.words.is_some() => "Put together on this computer".to_owned(),
         Provenance::Local => "On this computer, without a model".to_owned(),
         Provenance::Model { provider, model } if model.is_empty() => {
             format!("Composed by {}", name(*provider))

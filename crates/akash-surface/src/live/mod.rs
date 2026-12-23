@@ -6,6 +6,8 @@ mod http;
 mod picture;
 mod stream;
 
+use std::sync::Arc;
+
 use akash_proto::{
     Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemId, Notice,
     NoticeReason, PastChange, PlaceId, Placement, PlacementContent, ProviderId, ProviderStatus,
@@ -24,7 +26,7 @@ use crate::{
 pub use entry::{Reopen, window_open};
 pub use http::{Refused, leave};
 pub use picture::{Picture, picture};
-pub use stream::Answer;
+pub use stream::{Answer, Heard, why};
 
 const NO_SERVICE: &str = "A preview has no service to ask.";
 
@@ -136,12 +138,14 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
     shell.connection.active.set_value(Some(controller));
     let has_model = shell.settings.with_untracked(|s| s.provider.is_some());
     spawn_local(async move {
-        let stage = |stage| {
-            if !signal.aborted() {
+        let heard = |heard| {
+            if let Heard::Stage(stage) = heard
+                && !signal.aborted()
+            {
                 shell.phase.set(Phase::Thinking(stage));
             }
         };
-        let answer = answer(&request, &signal, has_model, stage).await;
+        let answer = answer(&request, &signal, has_model, heard).await;
         if !signal.aborted() {
             shell.connection.active.set_value(None);
             finish(shell, request, from, answer);
@@ -152,7 +156,7 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
 fn finish(shell: Shell, request: AskRequest, from: Option<Rect>, answer: Answer) {
     shell.phase.set(Phase::Presenting);
     match answer {
-        Answer::View(view, _) => shell.canvas.present(view, from),
+        Answer::View(view, _) => shell.canvas.present(Arc::unwrap_or_clone(view), from),
         Answer::Notice(notice, _) => {
             let retry = (notice.can_compose_locally && !request.compose_locally).then_some(Retry {
                 ask: request.ask,
@@ -163,25 +167,32 @@ fn finish(shell: Shell, request: AskRequest, from: Option<Rect>, answer: Answer)
     }
 }
 
-/// Asks, and tells each stage. What comes back can be shown: a view whose pieces fit their
-/// contents, or a few words about why there is none. `has_model` says whether the same
-/// question could still be answered without one.
+/// Asks, and tells what it hears at once. What is heard and what comes back can be shown: a
+/// view whose pieces fit their contents, or a few words about why there is none.
+/// `has_model` says whether the same question could still be answered without one.
 pub async fn answer(
     request: &AskRequest,
     signal: &AbortSignal,
     has_model: bool,
-    stage: impl FnMut(Stage),
+    mut heard: impl FnMut(Heard),
 ) -> Answer {
+    let mut fits = true;
+    let mut heard = |what| {
+        if let Heard::View(view) = &what {
+            fits = akash_cards::check_view(view).is_ok();
+        }
+        if fits {
+            heard(what);
+        }
+    };
     let answer = if preview() {
-        fixture::ask(request, signal, stage).await
+        fixture::ask(request, signal, &mut heard).await
     } else {
-        http::ask(request, signal, stage).await
+        http::ask(request, signal, &mut heard).await
     };
     let can_retry = has_model && !request.compose_locally;
     match answer {
-        Ok(Answer::View(view, _)) if akash_cards::check_view(&view).is_err() => {
-            Answer::Notice(invalid_view(can_retry), None)
-        }
+        Ok(Answer::View(..)) if !fits => Answer::Notice(invalid_view(can_retry), None),
         Ok(answer) => answer,
         Err(detail) => Answer::Notice(
             Notice {

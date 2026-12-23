@@ -44,7 +44,7 @@ pub fn Asking(body: Body) -> impl IntoView {
     };
     view! {
         <header class="w-answer-head" data-reading="on">
-            <Asked />
+            <Asked body />
             <h1 data-size="sentence" aria-live="polite">
                 {doing}
             </h1>
@@ -109,7 +109,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
     view! {
         <section class="w-answer-view">
         <header class="w-answer-head" role="alert" data-testid="notice" data-reason=named(reason)>
-            <Asked />
+            <Asked body />
             <h1 data-size=size(&title)>{title.clone()}</h1>
             {says}
         </header>
@@ -186,9 +186,24 @@ pub fn Connect(
 
 /// The question stands where it will stand above the answer.
 #[component]
-pub fn Asked() -> impl IntoView {
+pub fn Asked(body: Body) -> impl IntoView {
     let Here { thing, .. } = Here::expect();
-    view! { <p class="w-answer-about">{move || thing.title.get()}</p> }
+    let asked = match body.question() {
+        Some(words) => view! { <Typed body words /> }.into_any(),
+        None => (move || thing.title.get()).into_any(),
+    };
+    view! { <p class="w-answer-about">{asked}</p> }
+}
+
+/// The question in the letters it was typed in. It is what stood in the field, and has come
+/// to rest here.
+#[component]
+pub fn Typed(body: Body, words: String) -> impl IntoView {
+    view! {
+        <span class="w-answer-asked" data-asked=body.asked.then_some("")>
+            {words}
+        </span>
+    }
 }
 
 fn named(reason: NoticeReason) -> &'static str {

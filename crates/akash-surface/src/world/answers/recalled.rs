@@ -30,7 +30,7 @@ pub fn Recalled(body: Body, notice: Notice, from: Option<AnyView>) -> impl IntoV
     view! {
         <section class="w-answer-view">
             <header class="w-answer-head" data-testid="notice" data-reason="memory">
-                <Asked />
+                <Asked body />
                 <h1 data-size=size(theirs)>
                     {own.to_owned()} <q dir="auto">{theirs.to_owned()}</q>
                 </h1>

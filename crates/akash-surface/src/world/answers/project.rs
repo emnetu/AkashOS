@@ -27,7 +27,7 @@ use crate::{
 #[derive(Clone)]
 pub struct Asked {
     project: ProjectId,
-    question: String,
+    pub question: String,
     /// Who answered what stood there when this was asked. They know what they read for it.
     before: Option<RunId>,
     /// Who may read for it, although no model was chosen.
