@@ -13,7 +13,7 @@ use super::super::{
     state::{Key, Place, World},
 };
 use super::{
-    rows::{MANY, Rows},
+    rows::{self, MANY, Rows},
     share::Shares,
     tile::{Card, Shared},
 };
@@ -148,19 +148,24 @@ fn Few(shared: Shared, count: Memo<usize>) -> impl IntoView {
     }
 }
 
-/// Three across at the most, and below them the others in columns.
+/// What needs someone goes across the whole window, and below it are the others in columns.
 #[component]
 fn Many(shared: Shared) -> impl IntoView {
     let world = World::expect();
     let rows = world.far.rows;
     let urgent = Memo::new(move |_| rows.with(|rows| rows.needs.clone()));
+    let across = Memo::new(move |_| rows::across(world));
+    Effect::new(move |_| {
+        let across = across.get();
+        rows.maybe_update(|rows| rows.deal(across));
+    });
     view! {
         <Show when=move || !urgent.with(Vec::is_empty)>
             <div
                 class="w-urgent"
                 role="list"
                 aria-label="What needs you"
-                style=("--across", move || urgent.with(|all| all.len().min(3)).to_string())
+                style=("--across", move || urgent.with(Vec::len).min(across.get()).to_string())
             >
                 <For each=move || urgent.get() key=|place| place.key let:place>
                     <Card place shared />
@@ -171,6 +176,7 @@ fn Many(shared: Shared) -> impl IntoView {
             class="w-lower"
             role="list"
             aria-label="Projects"
+            style=("--main", move || across.get().to_string())
             style=("--work-rows", move || longest(world, |rows| &rows.working).to_string())
             style=("--quiet-rows", move || longest(world, |rows| &rows.quiet).to_string())
             style=("--work-across", move || rows.with(|rows| rows.working.len()).to_string())

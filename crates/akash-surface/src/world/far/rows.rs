@@ -6,15 +6,16 @@
 use akash_proto::Pace;
 use leptos::prelude::*;
 
-use super::super::{
-    flag,
-    state::{Place, World},
+use super::{
+    super::{
+        flag,
+        state::{Place, World},
+    },
+    share,
 };
 
 /// From this many on, a quiet project is only its name.
 pub const MANY: usize = 10;
-/// The sheet is this many quiet columns wide. One of projects with a sentence takes two.
-const WIDE: usize = 6;
 /// As many of them one below the other before a second column starts.
 const LEAST_ROWS: usize = 4;
 const MOST_WORKING: usize = 8;
@@ -27,6 +28,14 @@ pub struct Rows {
     pub working: Vec<Vec<Place>>,
     /// Everything else, in columns. The desk is the last of them.
     pub quiet: Vec<Vec<Place>>,
+    /// So many columns of projects with a sentence fit in the window. A quiet one takes half.
+    across: usize,
+}
+
+/// How many projects with a sentence stand side by side in this window.
+pub fn across(world: World) -> usize {
+    let text = world.shell.settings.with(|settings| settings.text_size);
+    share::across(&world.room.get(), text.into())
 }
 
 impl Rows {
@@ -56,22 +65,35 @@ impl Rows {
                 .standing
                 .with_untracked(|now| now.pace != Pace::Quiet || !now.needs.is_empty())
         });
-        if first {
-            self.working = columns(working, 2, MOST_WORKING);
-            self.quiet = columns(quiet, self.quiet_across(), LEAST_ROWS);
-        } else {
-            add(&mut self.working, working);
-            add(&mut self.quiet, quiet);
-        }
+        add(&mut self.working, working);
+        add(&mut self.quiet, quiet);
         add(&mut self.quiet, desk);
         if let Some(last) = self.quiet.last_mut() {
             last.sort_by_key(|place| place.desk);
         }
+        if first {
+            self.deal(untrack(|| across(world)));
+        }
+    }
+
+    /// Spreads them over a window that is so many columns wide. Says whether that changed
+    /// anything, which only another window can do.
+    pub fn deal(&mut self, across: usize) -> bool {
+        if self.across == across {
+            return false;
+        }
+        self.across = across;
+        self.working = columns(self.working.concat(), across - 1, MOST_WORKING);
+        let quiet = self.quiet.concat().into_iter();
+        let (desk, quiet) = quiet.partition(|place| place.desk);
+        self.quiet = columns(quiet, self.quiet_across(), LEAST_ROWS);
+        add(&mut self.quiet, desk);
+        true
     }
 
     /// How many quiet columns fit beside those with sentences.
     pub fn quiet_across(&self) -> usize {
-        WIDE - 2 * self.working.len()
+        2 * self.across - 2 * self.working.len()
     }
 
     /// In the order one reads them.

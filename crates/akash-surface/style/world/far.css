@@ -218,7 +218,7 @@
   --work-least: calc(var(--size-body) * 3.8);
   flex: 1 1 0;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--main), minmax(0, 1fr));
   column-gap: var(--project-gap);
   min-height: max(var(--quiet-rows) * var(--row-least), var(--work-rows) * var(--work-least));
   max-height: max(var(--quiet-rows) * 56px, var(--work-rows) * 84px, 28em);

@@ -9,6 +9,8 @@ use super::super::layout::Room;
 /// One more stands beside the others as soon as each still has this much, in letters.
 const CARD: f64 = 32.0;
 const MOST_ACROSS: usize = 6;
+/// The same for one of many, which is told in a sentence.
+const COLUMN: f64 = 29.0;
 /// Between two cards, in pixels.
 const BETWEEN: f64 = 40.0;
 /// A line about what goes on, in pixels, however large its letters are.
@@ -97,6 +99,11 @@ impl Shares {
     }
 }
 
+/// How many of many projects stand side by side, each with its sentence.
+pub fn across(room: &Room, text: f64) -> usize {
+    (((room.size().w + BETWEEN) / text / COLUMN) as usize).clamp(3, 7)
+}
+
 /// As even as it goes, and the first rows have one more.
 fn deal(cards: usize, across: usize) -> Vec<usize> {
     let rows = cards.div_ceil(across);
@@ -153,6 +160,16 @@ mod tests {
         assert_eq!(rows(9, (3440.0, 1440.0), 15.0), [5, 4]);
         assert_eq!(rows(5, (3440.0, 1440.0), 22.0), [3, 2]);
         assert_eq!(rows(3, (1000.0, 700.0), 22.0), [2, 1]);
+    }
+
+    #[test]
+    fn many_projects_use_more_columns_in_a_wider_window() {
+        let columns = |w, h, text| across(&window(w, h), text);
+        assert_eq!(columns(1280.0, 720.0, 15.0), 3);
+        assert_eq!(columns(1440.0, 900.0, 15.0), 3);
+        assert_eq!(columns(1920.0, 1080.0, 15.0), 4);
+        assert_eq!(columns(3440.0, 1440.0, 15.0), 7);
+        assert_eq!(columns(3440.0, 1440.0, 22.0), 5);
     }
 
     #[test]
