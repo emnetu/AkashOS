@@ -123,6 +123,11 @@ pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView>
     }
 }
 
+/// Whether that already says how a quiet project stands, so its sentence can stay away.
+pub fn tells(world: World, place: Place) -> bool {
+    !world.sample && work::tells(world, place)
+}
+
 /// What the sheet shows while there is no project: how to begin. Without it, one sentence
 /// says where projects come from.
 pub fn first_start(_world: World) -> Option<AnyView> {
