@@ -44,6 +44,9 @@ enum Problem {
     #[cfg(any(test, feature = "test-hooks"))]
     #[error("AKASH_TEST_PROVIDER_URL must be a loopback HTTP origin with a port.")]
     TestEndpoint,
+    #[cfg(feature = "test-hooks")]
+    #[error("Only the local project stand-in is available in this test. No model is connected.")]
+    ProjectTest,
     #[error("Choose a supported connection method for this provider.")]
     Method,
     #[error("Open AkashOS on its local port to sign in with ChatGPT.")]
@@ -172,6 +175,8 @@ fn connected(id: ProviderId, access: &Access) -> ProviderState {
 
 pub(super) struct Providers {
     api: Api,
+    #[cfg(feature = "test-hooks")]
+    project_test: bool,
     login: Mutex<Option<copilot::Pending>>,
     gpt: Arc<Mutex<chatgpt::Login>>,
     // Held only while a connection is saved or removed.
@@ -201,6 +206,8 @@ impl Providers {
     pub fn new() -> Result<Self> {
         Ok(Self {
             api: Api::new()?,
+            #[cfg(feature = "test-hooks")]
+            project_test: worker::ProjectTest::enabled().map_err(AgentError::Provider)?,
             login: Mutex::new(None),
             gpt: Arc::default(),
             changing: Mutex::default(),
@@ -232,6 +239,17 @@ impl Agent {
     }
 
     async fn state(&self, id: ProviderId) -> Call<ProviderState> {
+        #[cfg(feature = "test-hooks")]
+        if self.providers.project_test {
+            return Ok(match id {
+                ProviderId::Copilot => ProviderState::Connected {
+                    model: worker::ProjectTest::NAME.into(),
+                    account: None,
+                    method: ConnectMethod::SignIn,
+                },
+                _ => ProviderState::Disconnected,
+            });
+        }
         if id == ProviderId::Gpt
             && let Some(pending) = self
                 .providers
@@ -279,6 +297,10 @@ impl Agent {
         how: Connect,
         port: Option<NonZeroU16>,
     ) -> Result<ProviderStatus> {
+        #[cfg(feature = "test-hooks")]
+        if self.providers.project_test {
+            return Err(Problem::ProjectTest.into());
+        }
         let gpt = if id == ProviderId::Gpt {
             let mut login = self.providers.gpt.lock().await;
             if matches!(how, Connect::SignIn) {
@@ -343,6 +365,10 @@ impl Agent {
     }
 
     pub async fn disconnect(&self, id: ProviderId) -> Result<ProviderStatus> {
+        #[cfg(feature = "test-hooks")]
+        if self.providers.project_test {
+            return Err(Problem::ProjectTest.into());
+        }
         if id == ProviderId::Gpt {
             self.disconnect_gpt().await?;
         } else {
@@ -367,6 +393,10 @@ impl Agent {
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
     ) -> std::result::Result<ViewSpec, Notice> {
+        #[cfg(feature = "test-hooks")]
+        if self.providers.project_test {
+            return Err(Problem::ProjectTest.into());
+        }
         if provider == ProviderId::Copilot && self.pending_login().await?.is_some() {
             return Err(Problem::SignIn.into());
         }
