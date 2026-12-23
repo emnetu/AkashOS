@@ -74,8 +74,8 @@ pub fn sentence(asked: &Asked) -> (String, Option<String>) {
 fn one(asked: &Asked, variant: &str, whole: bool, name: Option<String>) -> AnyView {
     let id = asked.item.id.0.clone();
     let reading = asked.reading();
-    let drawn = reading.as_ref().zip(days::draw(asked, variant));
-    let known = drawn.as_ref();
+    let days = days::draw(asked, variant);
+    let known = reading.as_ref().zip(days.as_ref());
     let about = known.and_then(|(reading, days)| about(asked, reading, days));
     let head = if whole {
         Head { says: None, about }
@@ -94,8 +94,8 @@ fn one(asked: &Asked, variant: &str, whole: bool, name: Option<String>) -> AnyVi
             about: rest.or(about),
         }
     };
-    let shown = match (drawn, reading) {
-        (Some((_, days)), _) => view! { <Change head picture=days.picture /> }.into_any(),
+    let shown = match (days, reading) {
+        (Some(days), _) => view! { <Change head picture=days.picture /> }.into_any(),
         // Without days there is only the figure, and over the page it is said already.
         (None, Some(reading)) if !whole => {
             let (says, more) = asked.told(&reading);

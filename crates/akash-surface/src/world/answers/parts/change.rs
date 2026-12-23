@@ -227,12 +227,13 @@ fn marks(picture: &Picture, walk: Walk) -> AnyView {
                     left(day, 0.66),
                     bottom - top
                 );
+                let below = day.y > picture.base;
                 view! {
                     <i
                         class="column"
                         class:main=day.main
                         class:open=day.open
-                        class:below=day.y > picture.base
+                        class:below=below
                         class:read=move || walk.at.get() == Some(at)
                         style=style
                     ></i>
