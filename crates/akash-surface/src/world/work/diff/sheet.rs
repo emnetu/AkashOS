@@ -8,10 +8,10 @@ use leptos::{html, prelude::*, task::spawn_local};
 use super::{
     super::{
         super::focus,
-        service,
+        merge, service,
         spot::quantity,
         state::{File, Work},
-        text::{Target, join},
+        text::{Moved, Spot, Target, join},
     },
     FIELD, Row, Source, painted, reveal, rows, word_note,
 };
@@ -217,7 +217,17 @@ impl Sheet {
                     Some(n) => format!("See line {n} in file"),
                     None => "See where this line was removed".into(),
                 };
-                let open = move |_| self.work.open(&self.path.get_value(), Some(target));
+                let open = move |_| {
+                    let path = self.path.get_value();
+                    let mut target = target;
+                    if self.draft.is_none()
+                        && let Some(file) = self.work.known(&path)
+                        && file.draft.is_open()
+                    {
+                        target.line = in_draft(file, target.line);
+                    }
+                    self.work.open(&path, Some(target));
+                };
                 view! {
                     <button style="display:block;width:100%;height:1lh;user-select:text"
                         title=title data-field=format!("change-{at}") on:click=open>
@@ -271,9 +281,44 @@ impl Sheet {
     }
 }
 
+// A Git comparison numbers the saved file. The editor may already have more
+// or fewer lines. Apply its edits from the bottom so the old offsets still fit.
+fn in_draft(file: File, line: u32) -> u32 {
+    let saved = untrack(|| file.draft.on_disk());
+    let edits = file
+        .text
+        .with_value(|text| merge::hunks(&saved, text.lines()));
+    let mut spot = Spot::new(line.saturating_sub(1) as usize, 0);
+    for edit in edits.iter().rev() {
+        let moved = Moved {
+            line: edit.old.start,
+            old: edit.old.len(),
+            new: edit.new.len(),
+        };
+        spot = moved.map(spot);
+    }
+    spot.line as u32 + 1
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::super::text::{Text, split};
     use super::*;
+
+    #[test]
+    fn jumping_from_git_follows_the_saved_line_through_unsaved_edits() {
+        let owner = Owner::new();
+        owner.set();
+        let file = File::new(1, "pier.rs");
+        file.resume(
+            Text::new("note\none\ntwo\nfour\nextra\nline\nfive\n"),
+            split("one\ntwo\nthree\nfour\nfive\n").0,
+        );
+        assert_eq!(in_draft(file, 2), 3);
+        assert_eq!(in_draft(file, 3), 4);
+        assert_eq!(in_draft(file, 4), 4);
+        assert_eq!(in_draft(file, 5), 7);
+    }
 
     #[test]
     fn a_draft_has_one_action_per_change_even_after_expanding_context() {
