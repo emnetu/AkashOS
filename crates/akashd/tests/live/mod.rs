@@ -352,7 +352,7 @@ async fn a_failed_checkpoint_blocks_the_save_and_undo_survives_a_new_grant() {
 async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
     let (tmp, kernel) = projects();
     let root = tmp.path().join("river");
-    let app = granted(kernel, tmp.path()).await;
+    let app = granted(kernel.clone(), tmp.path()).await;
     let id = &boot(&app).await.live.projects[0].project_id;
     let folder = json!({"project_id":id,"path":"src","directory":true});
     assert_eq!(
@@ -385,6 +385,12 @@ async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
     );
     assert_eq!(fs::read(root.join("src/moved")).unwrap(), b"first");
     delete["revision"] = moved["revision"].clone();
+    let mut invalid = delete.clone();
+    invalid["recursive"] = json!(true);
+    assert_eq!(
+        post(&app, "/api/live/delete", invalid).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     assert_eq!(
         post(&app, "/api/live/delete", delete).await.status,
         StatusCode::NO_CONTENT
@@ -401,6 +407,66 @@ async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
         StatusCode::NO_CONTENT
     );
     assert!(fs::read_dir(root).unwrap().next().is_none());
+    drop(app);
+    let kept = akash_live::Workspace::new(kernel.clone())
+        .unwrap()
+        .checkpoints();
+    let saved = kept.list(&*kernel.projects()[0]).unwrap();
+    let prior = kept.version(&saved[0].id, "src/moved").unwrap().unwrap();
+    assert_eq!(prior.data, b"first");
+}
+
+#[tokio::test]
+async fn deleting_contents_requires_consent_and_a_checkpoint_covering_the_entire_folder() {
+    let (tmp, kernel) = projects();
+    let root = tmp.path().join("river");
+    let src = root.join("src");
+    let project = &*kernel.projects()[0];
+    project.create("src/tools/run", b"run", true).unwrap();
+    fs::create_dir(src.join("empty")).unwrap();
+    fs::create_dir(src.join("node_modules")).unwrap();
+    fs::write(src.join("image"), [0, 255]).unwrap();
+    fs::write(src.join(".env.example"), "sample").unwrap();
+    let app = granted(kernel.clone(), tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    let delete = |allow_private: bool| {
+        post(
+            &app,
+            "/api/live/delete",
+            json!({"project_id":id, "path":"src", "directory":true,
+                   "recursive":true, "allow_private":allow_private}),
+        )
+    };
+    assert_eq!(delete(false).await.status, StatusCode::FORBIDDEN);
+    let busy = kernel
+        .volume(&format!("checkpoints-{}", project.identity()))
+        .unwrap();
+    assert_eq!(delete(true).await.status, StatusCode::INTERNAL_SERVER_ERROR);
+    drop(busy);
+    let skipped = delete(true).await;
+    assert_eq!(skipped.status, StatusCode::CONFLICT);
+    assert!(skipped.json::<ApiError>().message.contains("checkpoint"));
+    assert_eq!(fs::read(src.join("tools/run")).unwrap(), b"run");
+    assert!(src.join("empty").is_dir());
+    assert_eq!(fs::read(src.join("image")).unwrap(), [0, 255]);
+
+    fs::rename(src.join("node_modules"), root.join("node_modules")).unwrap();
+    assert_eq!(delete(true).await.status, StatusCode::NO_CONTENT);
+    assert!(!src.exists());
+    assert!(root.join("node_modules").is_dir());
+    drop(app);
+    let kept = akash_live::Workspace::new(kernel.clone())
+        .unwrap()
+        .checkpoints();
+    let saved = kept.list(project).unwrap();
+    assert!(matches!(
+        saved[0].covers,
+        akash_proto::Covers::Project { .. }
+    ));
+    let prior = |path| kept.version(&saved[0].id, path).unwrap().unwrap();
+    assert_eq!(prior("src/image").data, [0, 255]);
+    assert_eq!(prior("src/.env.example").data, b"sample");
+    assert_eq!(prior("src/tools/run").executable, cfg!(unix));
 }
 
 #[tokio::test]

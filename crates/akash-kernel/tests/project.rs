@@ -291,6 +291,46 @@ fn a_new_file_replaces_nothing_and_only_known_contents_are_removed() {
 }
 
 #[test]
+fn a_folder_removal_rechecks_every_name_and_file_before_removing_anything() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let grant = project(tmp.path());
+    let edit = grant.editor(false);
+    grant.create("src/a", b"first", false).unwrap();
+    grant.create("src/z/b", b"other", false).unwrap();
+    let src = tmp.path().join("work").join("src");
+    let plan = edit.plan_folder_removal("src").unwrap();
+    fs::write(src.join("z/b"), b"newer").unwrap();
+    assert_eq!(plan.remove().unwrap_err().kind(), ErrorKind::AlreadyExists);
+    assert_eq!(grant.read("src/a", 10).unwrap(), b"first");
+    assert_eq!(grant.read("src/z/b", 10).unwrap(), b"newer");
+
+    let plan = edit.plan_folder_removal("src").unwrap();
+    fs::create_dir(src.join("new")).unwrap();
+    assert_eq!(plan.remove().unwrap_err().kind(), ErrorKind::AlreadyExists);
+    assert!(src.join("new").is_dir());
+    assert!(src.join("a").is_file());
+
+    let outside = tmp.path().join("other");
+    fs::write(&outside, "outside").unwrap();
+    fs::hard_link(&outside, src.join("alias")).unwrap();
+    assert!(grant.editor(true).plan_folder_removal("src").is_err());
+    fs::remove_file(src.join("alias")).unwrap();
+    fs::create_dir(src.join(".git")).unwrap();
+    assert!(grant.editor(true).plan_folder_removal("src").is_err());
+    fs::remove_dir(src.join(".git")).unwrap();
+    fs::File::create(src.join("large"))
+        .unwrap()
+        .set_len((16 << 20) + 1)
+        .unwrap();
+    assert!(matches!(
+        edit.plan_folder_removal("src"),
+        Err(e) if e.kind() == ErrorKind::FileTooLarge
+    ));
+    assert_eq!(fs::read(outside).unwrap(), b"outside");
+    assert!(edit.plan_folder_removal("").is_err());
+}
+
+#[test]
 fn moves_never_replace_another_entry_or_change_which_bytes_are_private() {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let grant = project(tmp.path());

@@ -8,7 +8,7 @@ use std::{
 };
 
 use cap_fs_ext::{DirEntryExt, MetadataExt};
-use cap_std::fs::{Dir, File, Metadata};
+use cap_std::fs::{Dir, File, Metadata, Permissions};
 use sha2::{Digest, Sha256};
 
 use crate::{KernelError, Result};
@@ -34,6 +34,20 @@ pub struct ProjectReader<'a> {
 pub struct ProjectEditor<'a> {
     project: &'a ProjectDir,
     allow_private: bool,
+}
+
+/// A bounded, post-order list of exactly what the editor is about to remove.
+pub struct FolderRemoval<'a> {
+    editor: &'a ProjectEditor<'a>,
+    entries: Vec<Removal>,
+}
+
+#[derive(PartialEq)]
+struct Removal {
+    path: String,
+    place: (u64, u64),
+    permissions: Permissions,
+    data: Option<Vec<u8>>,
 }
 
 impl ProjectReader<'_> {
@@ -92,10 +106,7 @@ impl ProjectReader<'_> {
         let (parent, name) = split(path);
         let file = ordinary(self.directory(parent)?, name)?;
         #[cfg(unix)]
-        let executable = {
-            use cap_std::fs::PermissionsExt;
-            Some(file.metadata()?.permissions().mode() & 0o100 != 0)
-        };
+        let executable = Some(executable(&file.metadata()?.permissions()));
         #[cfg(not(unix))]
         let executable = None;
         Ok((contents(file, limit)?, executable))
@@ -606,23 +617,57 @@ impl ProjectEditor<'_> {
 
     pub fn remove(&self, path: &str, expected: &[u8]) -> io::Result<()> {
         let _guard = self.project.guard()?;
-        let (dir, name) = self.project.parent(path, self.allow_private)?;
-        let file = ordinary(&dir, name)?;
-        if file.metadata()?.permissions().readonly() {
-            return Err(DENIED.into());
-        }
-        unchanged(file, expected)?;
-        dir.remove_file(name)?;
-        sync_parent(&dir)
+        self.remove_one(path, Some(expected), None)
     }
 
     pub fn remove_folder(&self, path: &str) -> io::Result<()> {
         let _guard = self.project.guard()?;
+        self.remove_one(path, None, None)
+    }
+
+    fn remove_one(
+        &self,
+        path: &str,
+        expected: Option<&[u8]>,
+        planned: Option<&Removal>,
+    ) -> io::Result<()> {
         let (dir, name) = self.project.parent(path, self.allow_private)?;
-        // Windows would remove a junction as if it were an empty folder.
-        drop(descend(&dir, name)?);
-        dir.remove_dir(name)?;
+        if let Some(expected) = expected {
+            let file = ordinary(&dir, name)?;
+            let meta = file.metadata()?;
+            if meta.permissions().readonly() {
+                return Err(DENIED.into());
+            }
+            if let Some(entry) = planned {
+                entry.check(&meta)?;
+            }
+            unchanged(file, expected)?;
+            dir.remove_file(name)?;
+        } else {
+            // Windows would remove a junction as if it were an empty folder.
+            let folder = descend(&dir, name)?;
+            if let Some(entry) = planned {
+                entry.check(&folder.dir_metadata()?)?;
+            }
+            drop(folder);
+            dir.remove_dir(name)?;
+        }
         sync_parent(&dir)
+    }
+
+    pub fn plan_folder_removal(&self, path: &str) -> io::Result<FolderRemoval<'_>> {
+        let (parent, name) = self.project.parent(path, self.allow_private)?;
+        if parent.dir_metadata()?.permissions().readonly() {
+            return Err(DENIED.into());
+        }
+        let mut plan = FolderRemoval {
+            editor: self,
+            entries: Vec::new(),
+        };
+        let mut room = 1024;
+        let mut bytes = 16 << 20;
+        plan.visit(descend(&parent, name)?, path.into(), &mut room, &mut bytes)?;
+        Ok(plan)
     }
 
     /// `None` is a directory move, never an unchecked file move.
@@ -638,6 +683,99 @@ impl ProjectEditor<'_> {
         move_new(&from, name, &into, dest)?;
         sync_parent(&into)?;
         sync_parent(&from)
+    }
+}
+
+fn executable(_permissions: &Permissions) -> bool {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::PermissionsExt;
+        _permissions.mode() & 0o100 != 0
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+impl Removal {
+    fn new(path: String, meta: Metadata, data: Option<Vec<u8>>) -> Self {
+        Self {
+            path,
+            place: (meta.dev(), meta.ino()),
+            permissions: meta.permissions(),
+            data,
+        }
+    }
+
+    fn check(&self, meta: &Metadata) -> io::Result<()> {
+        if self.place != (meta.dev(), meta.ino()) || self.permissions != meta.permissions() {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        Ok(())
+    }
+}
+
+impl FolderRemoval<'_> {
+    fn visit(
+        &mut self,
+        dir: Dir,
+        path: String,
+        room: &mut usize,
+        bytes: &mut usize,
+    ) -> io::Result<()> {
+        let meta = dir.dir_metadata()?;
+        if meta.permissions().readonly() {
+            return Err(DENIED.into());
+        }
+        let children = entries(&dir, &path, false)?;
+        *room = room
+            .checked_sub(children.len())
+            .ok_or(ErrorKind::FileTooLarge)?;
+        for child in children {
+            if child.blocked || child.private && !self.editor.allow_private {
+                return Err(DENIED.into());
+            }
+            let next = format!("{path}/{}", child.name);
+            if child.directory {
+                self.visit(descend(&dir, child.name)?, next, room, bytes)?;
+            } else {
+                let file = ordinary(&dir, &child.name)?;
+                let meta = file.metadata()?;
+                if meta.permissions().readonly() {
+                    return Err(DENIED.into());
+                }
+                let data = contents(file, *bytes)?;
+                *bytes -= data.len();
+                self.entries.push(Removal::new(next, meta, Some(data)));
+            }
+        }
+        self.entries.push(Removal::new(path, meta, None));
+        Ok(())
+    }
+
+    /// The checkpoint must cover each of these files, including the execute bit.
+    pub fn files(&self) -> impl Iterator<Item = (&str, &[u8], bool)> {
+        self.entries.iter().filter_map(|entry| {
+            Some((
+                entry.path.as_str(),
+                entry.data.as_deref()?,
+                executable(&entry.permissions),
+            ))
+        })
+    }
+
+    pub fn remove(self) -> io::Result<()> {
+        let _guard = self.editor.project.guard()?;
+        let root = &self.entries.last().expect("plan includes its root").path;
+        if self.editor.plan_folder_removal(root)?.entries != self.entries {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        // An outside writer can still race the check. Never remove an unlisted
+        // name, a changed file or a folder which is no longer empty.
+        for entry in &self.entries {
+            self.editor
+                .remove_one(&entry.path, entry.data.as_deref(), Some(entry))?;
+        }
+        Ok(())
     }
 }
 
