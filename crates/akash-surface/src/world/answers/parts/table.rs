@@ -10,11 +10,21 @@ use crate::world::answers::{Here, Way};
 
 /// A list this long can be searched.
 const LONG: usize = 15;
-/// So many are shown at first, and with every press on what is left.
-const SHOWN: usize = 12;
+/// What a press on the rest adds.
 const MORE: usize = 20;
 /// A name this short stays on one line.
 const SHORT: usize = 24;
+/// And so does a name with what is small beside it.
+const TOGETHER: usize = 48;
+
+/// So many rows are shown at first that the whole answer is seen at its reading size, in a
+/// window of this height.
+fn at_first(window: f64) -> usize {
+    /// What an answer has above and below its rows.
+    const AROUND: f64 = 380.0;
+    const ROW: f64 = 44.0;
+    ((window - AROUND) / ROW).clamp(5.0, 12.0) as usize
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Column {
@@ -150,7 +160,8 @@ pub fn Table(
     let sorted = RwSignal::new(None::<(usize, bool)>);
     let count = rows.with_untracked(Vec::len);
     // Two or three rows more are no reason for a button.
-    let shown = RwSignal::new(if count > SHOWN + 3 { SHOWN } else { count });
+    let most = at_first(here.world.view.screen().h);
+    let shown = RwSignal::new(if count > most + 3 { most } else { count });
     let found = Memo::new(move |_| {
         rows.with(|rows| words.with(|words| arrange(rows, words, sorted.get())))
     });
@@ -253,7 +264,15 @@ pub fn Table(
                 }
                 None => text.into_any(),
             };
-            let short = move || column == 0 && cell.with(|cell| cell.text.chars().count() < SHORT);
+            let length = Memo::new(move |_| {
+                cell.with(|cell| {
+                    let small = cell.small.as_deref().unwrap_or_default();
+                    (cell.text.chars().count(), small.chars().count())
+                })
+            });
+            let short = move || column == 0 && length.get().0 < SHORT;
+            // Further on, what is small follows the words like more of them.
+            let beside = move || column > 0 || length.get().0 + length.get().1 < TOGETHER;
             let (name_of, number) =
                 named.with_value(|named| named.get(column).copied().unwrap_or_default());
             view! {
@@ -264,6 +283,7 @@ pub fn Table(
                     class:missing=move || cell.with(|cell| cell.missing)
                     class:strong=move || cell.with(|cell| cell.strong)
                     class:short=short
+                    class:beside=beside
                 >
                     {name}
                     {move || {
@@ -359,6 +379,14 @@ mod tests {
         assert_eq!(arrange(&rows(), "", Some((1, true))), [2, 0, 1]);
         assert_eq!(arrange(&rows(), "", Some((1, false))), [0, 2, 1]);
         assert_eq!(arrange(&rows(), "", Some((0, false))), [2, 1, 0]);
+    }
+
+    #[test]
+    fn a_low_window_shows_fewer_rows_but_never_none() {
+        assert_eq!(at_first(690.0), 7);
+        assert_eq!(at_first(790.0), 9);
+        assert_eq!(at_first(300.0), 5);
+        assert_eq!(at_first(2000.0), 12);
     }
 
     #[test]

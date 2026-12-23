@@ -139,6 +139,25 @@
   gap: var(--space-2) var(--space-5);
 }
 
+/* What is small follows its words where there is room for both. */
+
+.w-answer .part.table {
+  @container (min-width: 50em) {
+    & td.beside small {
+      display: inline;
+    }
+
+    & td.beside:first-child {
+      white-space: nowrap;
+    }
+
+    & td.beside > * + small,
+    & td.beside:not(:first-child) small {
+      margin-left: var(--space-2-half);
+    }
+  }
+}
+
 /* While it is being made, and when there is no answer. */
 
 .w-answer-doing,
