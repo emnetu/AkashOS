@@ -226,11 +226,7 @@ async fn repeated_invalid_output_or_echo_is_a_redacted_notice_and_failures_are_n
             ProviderRejected,
             1,
         ),
-        (
-            Script::Status(StatusCode::TOO_MANY_REQUESTS),
-            ProviderRejected,
-            1,
-        ),
+        (Script::Status(StatusCode::TOO_MANY_REQUESTS), UsageLimit, 1),
         (
             Script::Status(StatusCode::GATEWAY_TIMEOUT),
             ProviderUnreachable,

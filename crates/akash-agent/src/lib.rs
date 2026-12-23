@@ -187,6 +187,7 @@ fn notice(reason: NoticeReason, detail: &str, can_compose_locally: bool) -> Noti
         NoticeReason::NothingFound => "Nothing found",
         NoticeReason::ProviderUnreachable => "Couldn't reach the provider",
         NoticeReason::ProviderRejected => "The provider declined the request",
+        NoticeReason::UsageLimit => "You've reached a usage limit",
         NoticeReason::Internal => "Couldn't build the view",
     };
     Notice {

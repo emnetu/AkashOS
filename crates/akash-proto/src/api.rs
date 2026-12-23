@@ -27,6 +27,8 @@ pub struct Settings {
     pub motion: MotionPreference,
     /// The provider answering requests. `None` means the local composer.
     pub provider: Option<ProviderId>,
+    /// The one-time "You're using your ChatGPT plan" message has been dismissed.
+    pub chatgpt_plan_seen: bool,
 }
 
 impl Default for Settings {
@@ -38,6 +40,7 @@ impl Default for Settings {
             theme: "akasha".into(),
             motion: MotionPreference::Auto,
             provider: None,
+            chatgpt_plan_seen: false,
         }
     }
 }
@@ -174,6 +177,8 @@ pub enum NoticeReason {
     NothingFound,
     ProviderUnreachable,
     ProviderRejected,
+    /// Too many requests, or a plan's allowance is used up. Trying later can work.
+    UsageLimit,
     Internal,
 }
 
@@ -223,7 +228,7 @@ pub struct ProviderStatus {
 pub enum ConnectMethod {
     ApiKey,
     /// The provider's own sign-in page. Some show a short code to type, others return
-    /// to `GET /auth/callback` when the person is done.
+    /// to `GET /auth/callback`, which leads on to `/#connected` or `/#connection-failed`.
     SignIn,
 }
 
@@ -241,6 +246,9 @@ pub enum ProviderState {
     Connected {
         model: String,
         account: Option<String>,
+        /// How this connection was made. `Gpt` with `SignIn` means requests use the
+        /// person's ChatGPT plan. With `ApiKey` they never do.
+        method: ConnectMethod,
     },
     Failed {
         message: String,

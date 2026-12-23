@@ -80,6 +80,7 @@ impl From<Problem> for Notice {
             }
             Problem::InvalidOutput => NoticeReason::InvalidView,
             Problem::Storage => NoticeReason::Internal,
+            Problem::RateLimit => NoticeReason::UsageLimit,
             _ => NoticeReason::ProviderRejected,
         };
         notice(reason, &problem.to_string(), true)
@@ -105,6 +106,10 @@ fn connected(id: ProviderId, access: &Access) -> ProviderState {
     ProviderState::Connected {
         model: model(id).into(),
         account: access.account(),
+        method: match access {
+            Access::ApiKey(_) => ConnectMethod::ApiKey,
+            Access::Copilot(_) => ConnectMethod::SignIn,
+        },
     }
 }
 
