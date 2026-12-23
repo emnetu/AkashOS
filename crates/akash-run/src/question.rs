@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use akash_live::diff_text;
+use akash_diff::diff_text;
 use akash_proto::{
     DiffHunk, DiffLine, DiffLineKind, QuestionId, QuestionState, RunChoice, RunFinding, RunLines,
     RunPlace, RunQuestion, RunReply, RunStepKind, Said,
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     copy::{Changed, Copy, No, Text, Tried, Trouble, now_in, path_of},
-    store::digest,
+    store::{digest, digest_of},
     tools::{Effect, LINE_CHARS, Then, around, clean, edit, lines_of, said, write},
 };
 
@@ -243,7 +243,7 @@ pub(crate) fn cause(project: &str, question: &RunQuestion) -> String {
         &question.choices,
         question.suggestion.is_some(),
     );
-    digest(&serde_json::to_vec(&asks).unwrap_or_default())
+    digest_of(&asks)
 }
 
 /// Whether both ask for the same thing, so that the person can go on where they were.
