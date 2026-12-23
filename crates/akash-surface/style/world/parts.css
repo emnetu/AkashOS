@@ -95,7 +95,7 @@
     font-size:var(--size-meta); padding:var(--pad-key) var(--space-3);
     line-height:1.2; border-radius:var(--radius-option);
   }
-  .select [aria-pressed=true] { background:var(--glass); font-weight:var(--weight-action); box-shadow:var(--stroke-inside); }
+  .select :is([aria-pressed=true],[aria-checked=true]) { background:var(--glass); font-weight:var(--weight-action); box-shadow:var(--stroke-inside); }
   .select button:is(:active,[data-state=pressed]) { background:var(--pressed); }
   .select button:is(:focus-visible,[data-state=focus]) { outline-offset:0; }
 
