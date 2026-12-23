@@ -34,6 +34,22 @@ pub fn thing(_world: World, _place: Place) -> New {
     }
 }
 
+impl Page {
+    fn show(self, world: World, thing: Thing, server: Option<DevServer>) {
+        thing
+            .line
+            .set(server.map_or_else(|| "Your local server".into(), DevServer::url));
+        self.server.set(server);
+        leptos::task::spawn_local(async move {
+            leptos::task::tick().await;
+            if world.at.get_untracked().thing == Some(thing.key) && !world.asking.is_open() {
+                thing.last.set_value(None);
+                focus::into(world, thing);
+            }
+        });
+    }
+}
+
 fn address(text: &str, origin: &str) -> Result<DevServer, &'static str> {
     let text = text.trim();
     let url = if text.bytes().all(|b| b.is_ascii_digit()) {
@@ -91,7 +107,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     });
     if let Some((thing, page)) = page {
         world.trail.interrupt(world, Why::Opened(thing.key));
-        page.server.set(Some(server));
+        page.show(world, thing, Some(server));
         world.approach(thing);
     } else {
         world.trouble("Open a project to see its page.");
@@ -110,15 +126,14 @@ pub fn draw(page: Page, thing: Thing) -> AnyView {
         match address(&field.value(), &window().origin()) {
             Ok(server) => {
                 problem.set(None);
-                page.server.set(Some(server));
-                focus::into(world, thing);
+                page.show(world, thing, Some(server));
             }
             Err(message) => problem.set(Some(message)),
         }
     };
     view! {
         <section class="w-work-page" aria-label="Local page"
-            style="display:flex;flex-direction:column;height:100%;gap:var(--space-3)">
+            style="display:flex;flex-direction:column;height:100%;gap:var(--space-2);padding:var(--space-2) var(--space-3) var(--space-3)">
             <div hidden=move || page.server.get().is_some()>
                 <div class="line">
                     <input class="field" node_ref=field data-field="address"
@@ -161,17 +176,9 @@ fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
             frame.set_src(&server.url());
         }
     };
-    let close = move |_| {
-        page.server.set(None);
-        thing.line.set("Your local server".into());
-        focus::into(world, thing);
-    };
-    let site = server.url();
-    thing.line.set(site.clone());
     view! {
         <div class="line" style="flex-wrap:wrap">
-            <code>{site}</code>
-            <button class="link tail" on:click=reload disabled=move || state.get() != WebState::Answered>
+            <button class="link" on:click=reload disabled=move || state.get() != WebState::Answered>
                 "Reload"
             </button>
             <a class="link" data-first data-field="outside" href=server.url() target="_blank" rel="noopener noreferrer"
@@ -179,7 +186,7 @@ fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
                 on:keydown=move |event| if event.key() == "Enter" && event.repeat() { event.prevent_default(); }>
                 "Open outside"
             </a>
-            <button class="link" on:click=close>"Close preview"</button>
+            <button class="link tail" on:click=move |_| page.show(world, thing, None)>"Close preview"</button>
         </div>
         <ServerCheck server state />
         <Show when=move || state.get() == WebState::Answered fallback=move || view! {
@@ -194,7 +201,7 @@ fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
                 prop:credentialless=true referrerpolicy="no-referrer"
                 style="border:0;flex:1;min-height:0;width:100%;border-radius:var(--inner)"
                 src=server.url()></iframe>
-            <small>"If the page needs its own storage or blocks previews, open it outside."</small>
+            <small>"If this page needs storage or blocks previews, open it outside."</small>
         </Show>
     }
 }
