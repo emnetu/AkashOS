@@ -154,7 +154,7 @@ impl StandIn {
                 "connect" => json!({"ok": true, "protocolVersion": 4, "version": "stand-in"}),
                 "session.create" => json!({"sessionId": id}),
                 "session.account.getActive" => json!({
-                    "accountId": "stand-in", "host": "https://github.com", "kind": "github",
+                    "accountId": "stand-in", "host": "https://github.com", "kind": "gitHub",
                     "login": "stand-in", "supportsInference": true
                 }),
                 ASKING => {
