@@ -4,7 +4,7 @@ use leptos::prelude::*;
 use super::Panel;
 use crate::live;
 
-fn sign_in_url(id: ProviderId, value: &str) -> Option<String> {
+pub(crate) fn sign_in_url(id: ProviderId, value: &str) -> Option<String> {
     let host = match id {
         ProviderId::Gpt => "auth.openai.com",
         ProviderId::Copilot => "github.com",

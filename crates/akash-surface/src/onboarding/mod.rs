@@ -12,6 +12,7 @@ use wasm_bindgen_futures::spawn_local;
 use crate::{live, shell::Shell};
 use connections::{Connection, Providers};
 use preferences::Preferences;
+pub(crate) use sign_in::sign_in_url;
 
 #[derive(Clone, Copy)]
 struct Panel {

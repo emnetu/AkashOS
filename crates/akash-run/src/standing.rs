@@ -1,7 +1,7 @@
 //! How a project stands because of its agents, and what they need from the person.
 
 use akash_proto::{
-    Deed, Need, NeedFrom, Offer, Pace, ProjectId, ProviderId, QuestionState, RunAgent, RunQuestion,
+    AskedBy, Deed, Need, NeedFrom, Offer, Pace, ProjectId, QuestionState, RunAgent, RunQuestion,
     RunState, Standing,
 };
 
@@ -104,19 +104,19 @@ fn count(runs: &[Record], what: &str) -> Option<(String, i64)> {
     Some((format!("{}.", parts.join(", ")), since_ms))
 }
 
-fn name(by: &RunAgent) -> &'static str {
-    match by {
-        RunAgent::Practice => "a practice run",
-        RunAgent::Model { provider, .. } => match provider {
-            ProviderId::Claude => "Claude",
-            ProviderId::Gpt => "GPT",
-            ProviderId::Copilot => "Copilot",
-        },
+/// What it is called. A practice run says each time that it is one.
+pub(crate) fn name(run: &Record) -> String {
+    match run.by {
+        RunAgent::Practice => format!("practice run {}", run.name),
+        RunAgent::Model { .. } => run.name.clone(),
     }
 }
 
 fn at_the_start(name: &str) -> String {
-    name.replacen("a practice", "A practice", 1)
+    match name.strip_prefix("practice") {
+        Some(rest) => format!("Practice{rest}"),
+        None => name.into(),
+    }
 }
 
 /// What the agents ask. One answer fits all who ask with the same cause, so that is one
@@ -154,35 +154,54 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
         1 => Some(format!("1 {what}")),
         n => Some(format!("{n} {what}s")),
     };
-    let who = if asking.len() == 1 {
-        format!("{} asks", at_the_start(name(&run.by)))
-    } else {
-        let agents = some(asking.len() - practice, "agent");
-        let all = agents.into_iter().chain(some(practice, "practice run"));
-        format!("{} ask the same", all.collect::<Vec<_>>().join(" and "))
+    let names: Vec<String> = asking.iter().map(|(run, _)| name(run)).collect();
+    let who = match &names[..] {
+        [one] => format!("{one} asks"),
+        [others @ .., last] if others.len() < 3 => {
+            format!("{} and {last} ask the same", others.join(", "))
+        }
+        _ => {
+            let agents = some(asking.len() - practice, "agent");
+            let all = agents.into_iter().chain(some(practice, "practice run"));
+            format!("{} ask the same", all.collect::<Vec<_>>().join(" and "))
+        }
+    };
+    let also = asking[1..].iter().map(|(run, question)| AskedBy {
+        run: run.run_id.clone(),
+        question: question.question_id.clone(),
+    });
+    let also: Vec<_> = also.collect();
+    let words = match asking.len() {
+        1 => "In the agent's words".into(),
+        n => format!("Answers all {n}. In their words"),
     };
     let offers = question.choices.iter().zip(0..).map(|(choice, i)| Offer {
         label: format!("“{}”", one_line(&choice.answer.0)),
-        effect: format!("In the agent's words: “{}”", one_line(&choice.effect.0)),
+        effect: format!("{words}: “{}”", one_line(&choice.effect.0)),
         way_back: true,
         deed: Deed::AnswerRun {
             run: run.run_id.clone(),
             question: question.question_id.clone(),
             choice: i,
+            also: also.clone(),
         },
     });
     Need {
         id: format!("run:{}:{}", run.run_id.0, question.first.0),
-        asks: format!("{who}: “{}”", one_line(&sentence(question))),
+        asks: format!(
+            "{}: “{}”",
+            at_the_start(&who),
+            one_line(&sentence(question))
+        ),
         since_ms: question.asked_ms,
         by_ms: None,
-        holds_up: asking.iter().map(|(run, _)| name(&run.by).into()).collect(),
+        holds_up: names,
         from: NeedFrom::Run {
             run: run.run_id.clone(),
         },
-        // A deed answers one agent, and what an outdated question shows is no longer true.
-        // Both are only right where the whole question is shown.
-        offers: if asking.len() == 1 && question.outdated.is_empty() {
+        // What an outdated question shows is no longer true. That is only said where the
+        // whole question is shown.
+        offers: if question.outdated.is_empty() {
             offers.collect()
         } else {
             Vec::new()
@@ -194,7 +213,7 @@ fn review(run: &Record) -> Option<Need> {
     if stands(run) != Some(Stands::Finished) {
         return None;
     }
-    let name = at_the_start(name(&run.by));
+    let name = at_the_start(&name(run));
     let files = match run.changed {
         1 => "1 changed file waits".into(),
         n => format!("{n} changed files wait"),
@@ -210,8 +229,7 @@ fn review(run: &Record) -> Option<Need> {
         },
         offers: vec![Offer {
             label: "Review it".into(),
-            effect: "Shows every change. Nothing in the project is different until you apply them."
-                .into(),
+            effect: "Shows every change. Your project is untouched until you apply them.".into(),
             way_back: true,
             deed: Deed::ReviewRun {
                 run: run.run_id.clone(),
