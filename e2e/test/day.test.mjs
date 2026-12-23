@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
-import { enterWindow, origin, withWindows } from "../contract.mjs";
+import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
 import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
+import { checkStep, dayHtml } from "../day.mjs";
 
 const project = { name: projectName, place: "the-place", project_id: "the-project" };
 const boot = { live: { projects: [project] } };
@@ -64,4 +65,35 @@ test("missing routes are different from failed service calls", async t => {
     status = 500;
     await assert.rejects(findInProject(boot, []), /HTTP 500/);
   });
+});
+
+test("a service answer cannot earn an interface pass or hide a failed interaction", async () => {
+  const missing = () => { throw new NotBuilt("No named control."); };
+  const service = () => "Found the file.";
+  const click = () => "Opened the file.";
+  for (const [probe, interact, expected] of [
+    [missing, missing, "not built yet"],
+    [service, missing, "service only"],
+    [service, click, "works"],
+    [service, () => { throw new Error("The click failed"); }, "fails"],
+    [() => { throw new ProtocolError("HTTP 500"); }, click, "fails"],
+  ]) {
+    const row = { status: "not built yet" };
+    await checkStep(row, probe, interact);
+    assert.equal(row.status, expected);
+    assert(row.ms >= row.serviceMs && row.serviceMs >= 0);
+    assert(row.seen && row.service);
+  }
+});
+
+test("a failed navigation preserves safe observations, not driver URLs, in both reports", async () => {
+  const marker = randomBytes(32).toString("base64url");
+  const row = { step: 1, task: "Project", pictures: ["01-place.png"] };
+  await checkStep(row, () => "A < B", () => { throw new Error(`${origin}/#enter=${marker}`); });
+  const report = { revision: "revision", binarySha256: "build", steps: [row] };
+  const html = dayHtml(report, import.meta.dirname);
+  assert.equal(row.status, "fails");
+  assert(!JSON.stringify(report).includes(marker) && !html.includes(marker));
+  assert.match(html, /A &lt; B/);
+  assert.match(html, /<img src="file:[^"]+01-place\.png"/);
 });

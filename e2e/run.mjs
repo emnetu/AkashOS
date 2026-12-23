@@ -46,7 +46,8 @@ async function run() {
 const result = await run();
 await writeFile(join(dir, "report.json"), JSON.stringify(result, null, 2));
 if (command === "day") {
-  console.table(result.steps.map(({ task, status, ms, seen }) => ({ task, status, ms: ms ?? "-", seen })));
+  console.table(Object.fromEntries(result.steps.map(({ step, task, status, ms, seen }) =>
+    [step, { task, status, ms: ms ?? "-", seen }])));
   console.log(join(dir, "day.html"));
   if (!result.pass) process.exitCode = result.steps.some(step => step.status === "fails") ? 1 : 2;
 } else {

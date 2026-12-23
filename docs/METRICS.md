@@ -6,6 +6,7 @@ Run from the checkout root in PowerShell with Node 26. No browser download.
 ```powershell
 $env:CARGO_TARGET_DIR = 'D:\akash-build\target-quality'
 $env:CARGO_BUILD_JOBS = '4'
+$env:CARGO_INCREMENTAL = '0'
 $env:npm_config_cache = 'D:\akash-build\npm-quality'
 $env:TEMP = $env:TMP = 'D:\akash-build'
 npm ci --prefix e2e --no-audit --no-fund
@@ -49,7 +50,7 @@ calls. Each new page gets its own ticket in `/#enter=...`; the surface
 exchanges it and clears the fragment. Keep tickets, proofs and protocol
 debug logs out of reports. The standalone `proof` animation needs no service.
 
-`score`, `learn`, `daily`, `lookup`, `measure`, `persistence` and `demo`
+`score`, `learn`, `daily`, `lookup`, `measure`, `persistence`, `demo` and `day`
 require a shipping build: the test item route must return 404. Only `hostile`
 uses `test-hooks`. Runs fail on protocol/infrastructure errors and return
 nonzero on missed gates.
@@ -62,6 +63,36 @@ attributions to Chrome. The report includes samples before Chrome launches,
 during its lifetime and after exit. Match Unix millisecond timestamps to trial
 or recording intervals. Repeat contested runs in full rather than removing
 individual bad frames or substituting the best trial.
+
+## Developer day
+
+After a merge, point `day` at a **shipping executable with its surface embedded**
+(`AKASH_EMBED_SURFACE` set to the finished surface directory at build time).
+Live projects cannot use an external `AKASH_SURFACE` directory.
+
+```powershell
+node e2e\run.mjs day 'D:\akash-build\target-main\release\akashd.exe'
+```
+
+One process and one Chrome window, on `#next`, not `#next/fixture`. The runner
+copies the executable, shallow-clones local `main` without hard links, removes
+the remote and calls the clean branch `day`. Only the copy is granted. The
+clone, executable, keys and store are removed after the run. Keep `day.html`,
+the PNGs and `report.json` together. The revision identifies the project copy;
+the SHA-256 identifies the executable, not a claim about its source revision.
+
+Steps 1 and 2 check the place against repository status and compare a partial
+filename and a paged text search with Git on the copy. The report keeps any
+partial-scan warning. Only visible results reached by real clicks and keys
+count as **works**. A verified response without the corresponding controls is
+**service only**. Missing routes or controls are **not built yet**; a broken
+response or interaction **fails**. Neither the sample studio nor the workspace
+lab counts as a project. Steps 3–11 are not exercised yet; the terminal needs
+Linux. A dash means not run, not a zero-time success.
+
+Times include the check and pictures; step 1 includes service and browser
+startup. Service times measure just the probes. Exit 0 requires every step to
+work through the interface, 1 signals a failure and 2 an incomplete day.
 
 ## Pre-rewrite baseline, 2026-12-22
 
