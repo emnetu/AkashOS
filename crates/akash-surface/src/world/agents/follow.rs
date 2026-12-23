@@ -177,7 +177,7 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
 /// Put projects with questions first on entry. After that, changes stay in
 /// their rows and new agents join at the end, away from the person's hand.
 fn order(runs: &[Run], previous: &[RunId]) -> Vec<RunId> {
-    let mut rows: Vec<_> = runs.iter().collect();
+    let mut rows = super::reader::without_read(runs);
     let waiting = runs
         .iter()
         .filter(|run| run.state == RunState::NeedsYou)
@@ -208,7 +208,7 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
     let working = Memo::new(move |_| {
         crew.runs.with(|runs| {
             let at_work = runs.iter().filter(|r| r.state == RunState::Working).count();
-            (at_work, runs.len())
+            (at_work, super::reader::without_read(runs).len())
         })
     });
     Effect::new(move |_| {

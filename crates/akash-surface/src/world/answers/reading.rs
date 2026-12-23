@@ -8,7 +8,10 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use super::{Body, Here, State, WHOLE, project, waiting::Asked};
-use crate::world::agents::reader;
+use crate::world::{
+    agents::reader,
+    keys::{self, Keys},
+};
 
 const BEGIN: &str = "Working out what to read";
 /// Nobody stops what is over sooner.
@@ -131,13 +134,13 @@ pub fn Reading(body: Body) -> impl IntoView {
                 <button
                     type="button"
                     class="link"
-                    aria-keyshortcuts="F9"
+                    aria-keyshortcuts=keys::spoken("F9")
                     data-field=WHOLE
                     data-soon=move || (!moment.get()).then_some("")
                     on:click=turn
                 >
                     {move || if cut() { "Read on" } else { "Stop" }}
-                    <kbd aria-hidden="true">"F9"</kbd>
+                    <Keys of="F9" attr:aria-hidden="true" />
                 </button>
             </p>
         </header>
