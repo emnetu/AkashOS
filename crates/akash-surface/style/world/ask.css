@@ -1,6 +1,10 @@
 /* The asking field with what it finds, and what was just done. */
 
 /* At rest it is two words. Asked, it is a line to write on, and what it finds lies above. */
+.w-ask {
+  --ask-width: min(max(610px, 40 * var(--size-body)), 92vw);
+}
+
 .w-ask-line {
   display: flex;
   align-items: center;
@@ -31,7 +35,7 @@
 }
 
 .w-ask[data-open] .w-ask-line {
-  width: max(448px, 30 * var(--size-body));
+  width: var(--ask-width);
   max-width: 100%;
   padding: 3px 0 6px;
   border-bottom: 1px solid var(--focus);
@@ -58,7 +62,7 @@
   position: absolute;
   bottom: calc(100% + var(--space-3));
   left: 50%;
-  width: min(max(610px, 40 * var(--size-body)), 92vw);
+  width: var(--ask-width);
   padding-bottom: var(--space-2);
   border-radius: var(--radius-bar);
   background: var(--surface), var(--base);
