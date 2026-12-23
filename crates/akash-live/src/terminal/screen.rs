@@ -12,6 +12,7 @@ use vt100::{Color, MouseProtocolEncoding, MouseProtocolMode, Parser, Screen};
 use super::filter::Filter;
 
 const HISTORY: usize = 512;
+const LOG_BATCH: usize = 128 * 1024;
 
 #[derive(Default)]
 struct Controls {
@@ -131,6 +132,8 @@ pub(super) struct Display {
     parser: Parser<Controls>,
     filter: Filter,
     drawing: Vec<u8>,
+    scrolling: bool,
+    pending: Vec<u8>,
 }
 
 impl Display {
@@ -144,10 +147,14 @@ impl Display {
             ),
             filter: Filter::default(),
             drawing: Vec::new(),
+            scrolling: false,
+            pending: Vec::new(),
         }
     }
 
     pub(super) fn resize(&mut self, size: TerminalSize) {
+        self.flush();
+        self.scrolling = false;
         self.parser
             .set_size(dimension(size.rows), dimension(size.cols));
         self.filter.reset = true;
@@ -156,7 +163,35 @@ impl Display {
     pub(super) fn process(&mut self, bytes: &[u8]) {
         self.drawing.clear();
         self.filter.push(bytes, &mut self.drawing);
+        let lines = self.drawing.contains(&b'\r')
+            && self.drawing.contains(&b'\n')
+            && self
+                .drawing
+                .iter()
+                .all(|b| matches!(b, b'\r' | b'\n' | b' '..=b'~'));
+        if self.scrolling && lines {
+            if self.pending.len() + self.drawing.len() > LOG_BATCH {
+                self.flush();
+            }
+            self.pending.extend_from_slice(&self.drawing);
+            return;
+        }
+
+        // A plain write that evicted history proves the cursor is scrolling.
+        // Cursor motion, alternate screens and queries must go through VT in order.
+        self.flush();
+        let dropped = self.parser.callbacks().dropped;
         self.parser.process(&self.drawing);
+        self.scrolling = lines && self.parser.callbacks().dropped != dropped;
+    }
+
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let rows = usize::from(self.parser.screen().size().0.get());
+        self.parser.process(visible_tail(&self.pending, rows));
+        self.pending.clear();
     }
 
     pub(super) fn replies(&mut self) -> Vec<u8> {
@@ -168,6 +203,7 @@ impl Display {
     }
 
     pub(super) fn capture(&mut self, previous: Option<&Frame>) -> Frame {
+        self.flush();
         let (screen, controls) = self.parser.screen_and_callbacks_mut();
         let (rows, cols) = screen.size();
         let size = TerminalSize {
@@ -231,6 +267,22 @@ impl Display {
             history,
         }
     }
+}
+
+// From this carriage return the column is known, and enough lines follow to
+// replace both the grid and its history. REP also needs the last printed byte.
+fn visible_tail(bytes: &[u8], rows: usize) -> &[u8] {
+    let Some((start, _)) = bytes
+        .windows(2)
+        .enumerate()
+        .rev()
+        .filter(|(_, pair)| *pair == b"\r\n")
+        .nth(rows + HISTORY - 1)
+    else {
+        return bytes;
+    };
+    let last = bytes.iter().rposition(|&b| b >= b' ').unwrap_or(start);
+    &bytes[start.min(last)..]
 }
 
 fn dimension(value: u16) -> NonZeroU16 {
