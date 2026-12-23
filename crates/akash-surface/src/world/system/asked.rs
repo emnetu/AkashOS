@@ -84,23 +84,35 @@ const MOST: usize = 3;
 pub fn asked(text: &str, now: &Settings, in_code: bool, last: Option<SettingName>) -> Vec<Meant> {
     let words = words(text);
     let said: Vec<&str> = words.iter().map(String::as_str).collect();
-    let (said, polite) = match said.as_slice() {
+    // Who asks how to change something is shown where, and does it there.
+    let (said, polite, only_shown) = match said.as_slice() {
         [] => return vec![Meant::Show(None)],
         ["what", "can", "i", "change" | "set", ..] => return vec![Meant::Show(None)],
-        ["can" | "could" | "would" | "will", "you", wish @ ..] => (wish, true),
-        said => (said, false),
+        ["how" | "where", "do" | "can" | "could", "i", wish @ ..] | ["how", "to", wish @ ..] => {
+            (wish, true, true)
+        }
+        ["where", "are" | "is", page @ ..] if is_page(page) => (page, true, true),
+        ["can" | "could" | "would" | "will", "you", wish @ ..] => (wish, true, false),
+        said => (said, false, false),
     };
     let asks = |first: &&str| ASKING.contains(first);
     if !polite && (text.contains('?') || said.first().is_some_and(asks)) {
         return Vec::new();
     }
     let mut meant = wishes(said, now, in_code, last);
+    if only_shown {
+        meant = meant
+            .iter()
+            .filter_map(Meant::name)
+            .map(Meant::sentence)
+            .collect();
+    }
     if is_page(said) {
         meant.push(Meant::Show(None));
     }
     let named: Vec<_> = meant.iter().filter_map(Meant::name).collect();
     let begun = sentences::all().filter(|name| !named.contains(name) && begins(said, *name));
-    meant.extend(begun.take(MOST).map(|name| Meant::Show(Some(name))));
+    meant.extend(begun.take(MOST).map(Meant::sentence));
     meant
 }
 
@@ -162,6 +174,10 @@ pub fn offer(meant: Meant, now: &Settings, providers: &[ProviderStatus]) -> Offe
 }
 
 impl Meant {
+    fn sentence(name: SettingName) -> Self {
+        Self::Show(Some(name))
+    }
+
     fn name(&self) -> Option<SettingName> {
         match self {
             Self::To(setting) => Some(setting.name()),
@@ -538,6 +554,13 @@ mod tests {
         );
         assert_eq!(shown("claude"), [show(Name::Provider)]);
         assert_eq!(shown("text size 40"), [show(Name::TextSize)]);
+        assert_eq!(
+            shown("How do I change the text size?"),
+            [show(Name::TextSize), show(Name::CodeSize)]
+        );
+        assert_eq!(shown("how to make it dark"), [show(Name::Appearance)]);
+        assert_eq!(shown("where are the settings"), [Meant::Show(None)]);
+        assert_eq!(shown("where is the code"), []);
         assert_eq!(shown("d"), []);
         assert_eq!(shown("terminal"), []);
         // What is offered as a change isn't there a second time.
