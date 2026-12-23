@@ -224,8 +224,11 @@ pub fn ordered(
     found: Option<&Found>,
 ) -> Lines {
     // The page about the computer is offered only when every word is about that, and there
-    // someone can do something about it.
-    let page = |offer: &Offer| matches!(offer.deed, Deed::ShowMachine { .. });
+    // someone can do something about it. An amount of memory is an answer of its own.
+    let page = |offer: &Offer| match offer.deed {
+        Deed::ShowMachine { about } => about != MachineQuestion::Memory,
+        _ => false,
+    };
     let (exact, others): (Vec<_>, Vec<_>) = others
         .into_iter()
         .partition(|offer| page(offer) || words.are(&offer.label));
