@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withChrome, withPage } from "./browser.mjs";
 import { origin, ProtocolError } from "./contract.mjs";
 import { practice, resumeEditing, servicePractice } from "./day-practice.mjs";
-import { copyProject, NotBuilt, projectName, standing } from "./day-project.mjs";
+import { NotBuilt, projectName, standing, withProjectCopy } from "./day-project.mjs";
 import {
   restartWindow, serviceExplanation, serviceHistory, terminal, terminalRefusal, undoAndRestore, whySlow,
 } from "./day-system.mjs";
@@ -182,16 +180,9 @@ export function dayHtml({ revision, binarySha256, steps }, dir) {
     <tbody>${rows.join("")}</tbody></table></section>${images.join("")}</html>`;
 }
 
-export async function developerDay(executable, dir) {
-  const sandbox = await mkdtemp(join(dir, "work-"));
-  const steps = itinerary();
-  try {
-    const repo = await copyProject(sandbox);
-    // Don't lock another developer's build output on Windows.
-    const binary = join(sandbox, "akashd.exe");
-    await copyFile(executable, binary);
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(binary)) hash.update(chunk);
+export function developerDay(executable, dir) {
+  return withProjectCopy(executable, dir, async ({ binary, sandbox, repo, binarySha256 }) => {
+    const steps = itinerary();
     const started = performance.now();
     try {
       await withService(binary, sandbox, service => withChrome(browser =>
@@ -203,11 +194,9 @@ export async function developerDay(executable, dir) {
       row.ms ??= Math.round(performance.now() - started);
       row.seen += ` Run interrupted: ${failure(error)}`;
     }
-    const result = { revision: repo.revision, binarySha256: hash.digest("hex"), steps,
+    const result = { revision: repo.revision, binarySha256, steps,
       pass: steps.every(row => row.status === "works") };
     await writeFile(join(dir, "day.html"), dayHtml(result, dir));
     return result;
-  } finally {
-    await rm(sandbox, { recursive: true, maxRetries: 3 });
-  }
+  });
 }

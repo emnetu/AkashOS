@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { nextSummary, zoomIntervals } from "../next.mjs";
 import { cadence, pacingSummary } from "../stats.mjs";
 import { analyze } from "../trace.mjs";
 
@@ -79,6 +80,45 @@ test("a saved pin without final presentation feedback cannot count as finished",
   const trace = sample(50_000, true);
   trace.pop();
   assert.throws(() => analyze(trace), /No presented frame for pin-complete/);
+});
+
+test("zoom counts a missed frame in motion but not the still pause before zooming out", () => {
+  const names = new Map([["launcher", "in-moving"], ["forming", "in-still"],
+    ["pinned", "out-moving"], ["pin-complete", "out-still"]]);
+  const trace = sample(1_000_000, true).filter(e => e.name !== "DrawFrame" ||
+    ![6, 9, 10, 11, 12, 13].includes(e.args.frameSeqId));
+  for (const e of trace) {
+    const name = names.get(e.name.slice(3));
+    if (name) e.name = `qa-${name}`;
+  }
+  for (const key of ["in", "out"]) {
+    const moving = trace.find(e => e.name === `qa-${key}-moving`);
+    trace.push({ ...moving, name: `qa-${key}`, ts: moving.ts - 1000 });
+  }
+  const result = zoomIntervals(trace);
+  assert.equal(result.in.missedSlots, 1);
+  assert.equal(result.out.missedSlots, 0);
+  assert.equal(result.out.frames, 3);
+  assert.throws(() => zoomIntervals(trace.filter(e => e.name !== "qa-out-moving")), /Missing out-moving/);
+  assert.throws(() => zoomIntervals(trace.filter(e => e.ts !== 1_000_000 + 11 * 16_667)),
+    /No presented frame for out-still/);
+});
+
+test("#next reports the worst direction and never times a file or refusal as an answer", () => {
+  const zoom = gap => ({ ...cadence([0, gap]), dropped: 0 });
+  const trial = { firstContentMs: 500, askMs: 56, firstWordsMs: null,
+    fixtureZoom: { in: zoom(20), out: zoom(17) }, outcome: "project file" };
+  const refusal = { ...trial, outcome: "unavailable", fixtureZoom: { in: zoom(18), out: zoom(40) } };
+  const missing = nextSummary(4, [trial, refusal]);
+  assert.equal(missing.firstWordsMs, null);
+  assert.equal(missing.answered, 0);
+  assert.equal(missing.fixtureZoom.worstTrial, 2);
+  assert.equal(missing.fixtureZoom.direction, "out");
+  assert.equal(missing.fixtureZoom.worstFrameMs, 40);
+  const partial = nextSummary(1, [trial, { ...trial, outcome: "answer", firstWordsMs: 81 }]);
+  assert.equal(partial.askMs.n, 2);
+  assert.deepEqual(partial.firstWordsMs, { n: 1, p50: 81, p95: 81, max: 81 });
+  assert.throws(() => nextSummary(1, [{ ...trial, outcome: "answer" }]), /invalid samples/);
 });
 
 test("combined fps weights by elapsed time and excludes gaps between trials", () => {
