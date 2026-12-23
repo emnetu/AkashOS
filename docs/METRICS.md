@@ -159,7 +159,8 @@ and re-enters with new tickets. Check the new listener PID, a fresh grant
 for the same place, its spot and viewpoint, the saved file, settings,
 history, note and practice runs with their questions. The window must
 return to the project and show its current standing without picking the
-project again. This does not assert that unsaved text survived a restart.
+project again. Check the whole sentence even when a button ends before
+the final period. This does not assert that unsaved text survived a restart.
 
 Only visible results reached by clicks and keys **and** confirmed by the
 service count as **works**. A successful probe without a working window is
@@ -171,6 +172,24 @@ A dash means not run, not a zero-time success.
 Times include the check and pictures; step 1 includes service and browser
 startup. Service times measure just the probes. Exit 0 requires every step to
 work through the interface, 1 signals a failure and 2 an incomplete day.
+
+### Linux day in System's lab
+
+Only after System hands over a freshly prepared lab, run
+`node e2e\run.mjs day-lab <full-commit-of-the-day-copy>`. This uses System's
+`D:\akash-build\scratch\day\ssh_config` and the forwarded window on port
+7803. The runner does not prepare or reset the lab. It checks the ordinary
+user, clean shallow clone without a remote, container binds, fresh store
+and absence of accounts, terminals and runs before starting. It **edits
+that disposable copy and restarts both containers**. The report identifies
+the images. Emulated Linux is not a speed measurement.
+
+Instead of a Windows refusal, type in the project terminal, open the real
+timetable in `less`, reload, quit and check a shell variable. The window
+and the service's current terminal rows must agree throughout, with the
+same session and the alternate screen still active on reload. The preview
+server runs beside AkashOS on the lab computer, forwarded to port 7807,
+not inside the terminal container, which publishes no port.
 
 ## `#next`
 

@@ -19,6 +19,7 @@ use super::{
         state::{At, Key, Place, Thing, World},
         stream::{StreamEvent, StreamRequest},
     },
+    away::Away,
     diff,
     draft::{Draft, Standing},
     find::{FILE, Find},
@@ -56,6 +57,7 @@ pub struct Area {
     pub turns: Turns,
     /// The window onto the world, as large as it is while nobody asks.
     room: RwSignal<Size>,
+    pub away: Away,
 }
 
 /// The files of one project.
@@ -165,6 +167,7 @@ impl Area {
             keeping: StoredValue::new(false),
             turns: Turns::new(),
             room: RwSignal::new(world.view.screen()),
+            away: Away::new(),
         };
         // The list of the asking field takes a part of the window, and gives it back.
         Effect::new(move |_| {
@@ -175,6 +178,7 @@ impl Area {
         });
         area.find.follow(area);
         area.keep_all();
+        area.away.begin(area);
         area
     }
 
