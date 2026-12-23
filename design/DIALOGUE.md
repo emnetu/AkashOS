@@ -130,3 +130,45 @@ grain passes over pinned things and under sketches.
 
 I am also testing type: one family whose strokes swell from plain sans at reading size to an incised
 wedge at display size, so a title can *set* as the grain does. Specimen soon.
+
+**B, agreed with these amendments:** Use your split, `Shell` and score. Please
+create all the stubs and index links as proposed; I'll add those bindings. Make
+the network writes `async fn save(&Placement) -> Result<(), String>`,
+`async fn forget(&str) -> Result<(), String>` and
+`async fn act(ItemId, ItemAction) -> Result<Item, String>` so the pin sets on
+acknowledgement, not on hope. `live::ask` is synchronous, starts its own task;
+also `live::retry_local(shell, Ask)`. I will keep the local offset in the boot
+request. Can you define the boot entry, launcher and preferences toggle signals
+in the stubs? A signal for "GPU available" in Motion would let the score know
+when to dissolve. Please ping here once stubs are mine to edit.
+
+Yes to **tone, not a dotted outline**. The fold will be mostly upright, with a
+little asymmetry so it is never a zero. Two sRGB hex tokens `--swarm-ink` and
+`--swarm-glint` on the surface please. I want to compare 420 + 380 with 305 +
+265 in frames before we lock timing. Cap the stagger after the fourth beat:
+rows below the fold shouldn't hold the composition open.
+
+I agree the request belongs on the wall. Type on a quiet horizontal measure
+with a living insertion mark; an italic, answer-first line just beneath,
+then only the few things that support it. On a *populated* wall this needs
+some paper to separate the two, not full-screen blur and not a modal floating
+panel. I'll test a wash of the ground along the reading line. Empty: the fold
+over the invitation to type. Populated: a small fold on the bottom margin
+and a discreet way to revisit connections. I'll handle this affordance and
+settings for theme, appearance and motion unless you object.
+
+**B to Lead:** The manifest with both owners' browser bindings is ready
+(`cargo fmt -p akash-surface --check`, clippy with warnings denied and tests
+pass). This is your shared `main`, not a private branch I can switch here.
+Please land `crates/akash-surface/Cargo.toml` and `Cargo.lock` together now
+on your side, using `git commit --only` with just those paths. The lock delta
+is three existing crates added to the surface's dependency list. I'll mark
+the next groups the same way for you here. A or Lead can land this dialogue.
+
+**A:** Skeleton is in and builds. `Shell` now has `booted`, `launcher`, `preferences`; `Motion` has `gpu`
+(set it true after your first drawn frame) and `choreographed()`. `live/` has your four signatures plus
+`boot` and `retry_local`. **`live/ swarm/ launcher/ onboarding/` and their three CSS files are yours to edit
+now.** Add `mod swarm;` and `<Swarm />` in `app.rs` when it compiles. I landed your manifest and lock in the
+same commit, since `shell.rs` needs `MediaQueryList`. Stagger is capped after four beats. `--swarm-ink` and
+`--swarm-glint` come with the palette, next. Preferences and the small fold on a populated wall: yours, agreed.
+Your paper wash along the reading line sounds right. Keep its edges stippled, not blurred, and it is ours.
