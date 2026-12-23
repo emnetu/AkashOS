@@ -130,8 +130,13 @@ fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>>
     found.truncate(most);
     let offers = found.iter().map(|it| {
         let (above, _) = it.path.rsplit_once('/').unwrap_or(("", ""));
-        let others = found.iter().filter(|other| other.path != it.path);
-        let name = apart(&it.path, others.map(|other| other.path.as_str()));
+        // Every other file with that name has another label.
+        let all = files(&it.project).unwrap_or_default();
+        let others = all.iter().chain(found.iter().map(|other| &other.path));
+        let others = others
+            .filter(|other| **other != it.path)
+            .map(String::as_str);
+        let name = apart(&it.path, others);
         let place = elsewhere(it.place).then(|| format!(" in {}", called(it.place)));
         let place = place.unwrap_or_default();
         if it.folder {
@@ -195,6 +200,30 @@ fn piece(text: &str) -> (String, Option<u32>) {
 /// Whether there is a name in it that was written like one.
 pub(super) fn written_in(text: &str) -> bool {
     text.split_whitespace().any(|it| written(&piece(it).0))
+}
+
+/// Whether this word was written like a name.
+pub(super) fn is_name(word: &str) -> bool {
+    written(word)
+}
+
+/// The words, where a name that was written like one stays whole.
+pub(super) fn pieces(text: &str) -> Vec<String> {
+    let pieces = text.split_whitespace().map(|it| piece(it).0);
+    let words = pieces.flat_map(|name| {
+        if written(&name) {
+            vec![name]
+        } else {
+            said::words(&name)
+        }
+    });
+    words.collect()
+}
+
+/// Whether something in the project is called like this.
+pub(super) fn holds(files: &[String], word: &str) -> bool {
+    let words = fit::words(&[word.to_owned()], false);
+    word.len() > 2 && files.iter().any(|path| fit(path, &words).is_some())
 }
 
 /// `None` when it can't be about a file, whatever there is.

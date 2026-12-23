@@ -132,7 +132,7 @@ pub fn nothing(bin: bool, words: &str) -> String {
         ("", false) => "Nothing has changed yet. Whatever changes will be listed here, and you \
                         can put it back."
             .into(),
-        (words, true) => format!("Nothing deleted says “{words}”."),
+        (words, true) => format!("Nothing called “{words}” is deleted."),
         (words, false) => format!("No change says “{words}”."),
     }
 }

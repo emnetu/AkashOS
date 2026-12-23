@@ -15,6 +15,7 @@ use crate::{
     handover::{Finish, Finished, Listed, finish},
     question::{AskPerson, Asked, ask},
     store::{Mark, Record, Side, Write, digest_of_text},
+    unseen::readable,
     walk::{Seen, walk},
 };
 
@@ -307,10 +308,7 @@ pub(crate) fn said(text: &str, limit: usize) -> Said {
 }
 
 pub(crate) fn clean(text: &str, limit: usize) -> String {
-    let turns = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let mut chars = text
-        .chars()
-        .filter(|c| *c == '\n' || !c.is_control() && !turns(*c));
+    let mut chars = text.chars().filter(|c| *c == '\n' || readable(*c));
     let mut clean: String = chars.by_ref().take(limit).collect();
     if chars.next().is_some() {
         clean.push('…');
@@ -712,7 +710,8 @@ mod tests {
 
     #[test]
     fn an_agents_words_can_not_change_how_the_page_reads() {
-        assert_eq!(said(" a\u{202e}b\u{1b}[31m\nc ", 100).0, "ab[31m\nc");
+        let words = " a\u{202e}b\u{1b}[31m\nc\u{3164}\u{e0041} ✔\u{fe0f} ";
+        assert_eq!(said(words, 100).0, "ab[31m\nc ✔\u{fe0f}");
         assert_eq!(said("abcdef", 3).0, "abc…");
     }
 

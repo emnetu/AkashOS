@@ -6,7 +6,7 @@
 
 use akash_proto::{Deed, ItemId, PastChange, UndoOutcome};
 
-use super::{bin::Bin, past, saving::Saving};
+use super::{bin::Bin, past, recall::SEE, saving::Saving};
 use crate::{
     live::{self, Refused},
     world::deeds::Said,
@@ -135,14 +135,21 @@ fn too_late(is_as_before: bool) -> Said {
 }
 
 fn nothing(which: Which) -> Said {
+    if let Which::Deletion(_) = which {
+        return Said {
+            text: "Nothing is left of this to bring back.".into(),
+            wrong: true,
+            ..Said::default()
+        };
+    }
     let text = match which {
-        Which::Undone => "Nothing is undone.",
-        Which::Deletion(_) => "Nothing is left of this to bring back.",
-        _ => "Nothing left to undo here.",
+        Which::Undone => "Nothing was undone just now.",
+        _ => "Nothing left to undo.",
     };
+    // What went longer ago has its way back in the list.
     Said {
         text: text.into(),
-        wrong: matches!(which, Which::Deletion(_)),
+        more: vec![(SEE.into(), Deed::ShowHistory)],
         ..Said::default()
     }
 }

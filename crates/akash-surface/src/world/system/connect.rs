@@ -19,6 +19,7 @@ use flow::Flow;
 use sign_in::{Methods, Waiting};
 
 const ORDER: [ProviderId; 3] = [ProviderId::Copilot, ProviderId::Claude, ProviderId::Gpt];
+const WITHOUT_AI: &str = "Without an AI, AkashOS answers from what's on this computer.";
 
 fn name(id: ProviderId) -> String {
     Setting::Provider(Some(id)).value()
@@ -126,7 +127,7 @@ pub fn first_start(world: World) -> impl IntoView {
                     "Try the sample projects"
                 </button>
                 {ways(world)}
-                <p>"Without an AI, AkashOS answers from what's on this computer."</p>
+                <p>{WITHOUT_AI}</p>
                 {folder.is_none().then(|| view! {
                     <small style="display:block;margin-top:var(--space-3)">
                         "Opening your own folder comes with the next version of the start script."
@@ -188,7 +189,6 @@ pub(super) fn draw(world: World, id: ProviderId) -> AnyView {
     view! {
         <section class="w-system-connect"
             style="display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:var(--space-3);padding:var(--space-4);overflow-wrap:anywhere">
-            <p>{name(id)} " gets the question and short extracts from what matches when you ask it to answer."</p>
             {move || busy().map(|(_, text)| view! { <p role="status">{text}</p> })}
             {move || problem().map(|(_, text)| view! { <p role="alert">{text}</p> })}
             {details}
@@ -198,7 +198,7 @@ pub(super) fn draw(world: World, id: ProviderId) -> AnyView {
 
 fn show(flow: Flow, status: ProviderStatus) -> AnyView {
     let id = status.id;
-    match status.state {
+    let controls = match status.state {
         ProviderState::Connected { model, account, .. } => {
             let active = move || flow.world.shell.settings.with(|s| s.provider == Some(id));
             view! {
@@ -218,7 +218,7 @@ fn show(flow: Flow, status: ProviderStatus) -> AnyView {
             url,
             code,
             expires_ms,
-        } => view! { <Waiting flow id url code expires_ms /> }.into_any(),
+        } => return view! { <Waiting flow id url code expires_ms /> }.into_any(),
         state => view! {
             {match state {
                 ProviderState::Failed { message } => Some(view! { <p role="alert">{message}</p> }),
@@ -227,5 +227,19 @@ fn show(flow: Flow, status: ProviderStatus) -> AnyView {
             <Methods flow id methods=status.methods />
         }
         .into_any(),
-    }
+    };
+    view! {
+        <p>
+            "When you ask, " {status.maker} " gets your question plus names, titles, facts and short extracts from matching items. "
+            "That request never includes email addresses or items that don't match."
+        </p>
+        {(id == ProviderId::Copilot).then(|| view! {
+            <p>
+                "A Copilot agent can read files in a copy of your project. "
+                "What it reads in the copy goes to the provider."
+            </p>
+        })}
+        <p>"Your provider may charge for requests. " {WITHOUT_AI}</p>
+        {controls}
+    }.into_any()
 }
