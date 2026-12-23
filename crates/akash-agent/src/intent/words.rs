@@ -161,6 +161,8 @@ fn push(token: &str, words: &mut Vec<Word>) {
             "im" => return add(&["i", "am"]),
             "ive" => return add(&["i", "have"]),
             "lets" => return add(&["let"]),
+            "gimme" => return add(&["give", "me"]),
+            "lemme" => return add(&["let", "me"]),
             _ => {
                 if let Some(head) = token.strip_suffix("nt")
                     && NEGATED.contains(&head)

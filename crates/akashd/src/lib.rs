@@ -39,7 +39,7 @@ struct Services {
     conversation: conversation::Conversation,
     memory_saves: tokio::sync::broadcast::Sender<u64>,
     kernel: SharedKernel,
-    agent: Agent,
+    agent: Arc<Agent>,
     live: Workspace,
     runs: Runs,
     standings: world::Standings,
@@ -63,13 +63,13 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
     }
     let live = Workspace::new(kernel.clone())?;
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
-    let agent = Agent::new(fs.clone(), kernel.clone())?;
+    let agent = Arc::new(Agent::new(fs.clone(), kernel.clone())?);
     let services = Services {
         memories: Memories::open(fs.clone(), kernel.clone())?,
         conversation: conversation::Conversation::new(),
         memory_saves: tokio::sync::broadcast::Sender::new(32),
         window: Window::open(kernel.clone())?,
-        runs: runs::open(&kernel, &live, &live.checkpoints())?,
+        runs: runs::open(&kernel, &live, &live.checkpoints(), &agent)?,
         fs,
         kernel,
         agent,

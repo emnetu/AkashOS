@@ -2,7 +2,8 @@
 //!
 //! Above it stands what can be done and fits the words. `Enter` takes the chosen line,
 //! which is the first unless someone went to another. Below that stands what an area found,
-//! which can be a lot more.
+//! which can be a lot more. The words can also be asked: a whole sentence before anything
+//! that was found, one or two words after it.
 
 pub mod found;
 pub mod words;
@@ -13,10 +14,10 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
 
 use super::{
-    areas, flag,
+    answers, areas, flag,
     focus::Why,
     icon::{Icon, Sign},
-    state::World,
+    state::{Key, Place, World},
 };
 use found::PAGE;
 use words::Words;
@@ -26,6 +27,8 @@ const MOST: usize = 8;
 /// The same above what was found.
 const FEW: usize = 3;
 const PROJECTS: usize = 4;
+/// Fewer letters than this are in nearly every sentence.
+const SAID_LEAST: usize = 3;
 
 #[derive(Clone, Copy)]
 pub struct Asking {
@@ -56,6 +59,15 @@ impl Asking {
 
     pub fn is_open(&self) -> bool {
         self.open.get_untracked()
+    }
+
+    /// The projects somebody is asking for right now, if the words fit any.
+    pub fn names(&self, world: World) -> Option<Vec<Key>> {
+        if !self.open.get() {
+            return None;
+        }
+        let named = named(world, &Words::new(&self.text.get()));
+        (!named.is_empty()).then(|| named.iter().map(|place| place.key).collect())
     }
 
     /// The caret is in the field when this returns, so the letter that led here goes into
@@ -165,33 +177,47 @@ fn entries(world: World, most: usize) -> Vec<Offer> {
     all
 }
 
-fn projects(world: World, words: &Words) -> Vec<Offer> {
+/// The projects with this name. If there is none, those that say something with these words.
+fn named(world: World, words: &Words) -> Vec<Place> {
     let words = words.after(&["go to", "open", "show"]);
     if words.is_empty() {
         return Vec::new();
     }
+    let says = |place: &Place| {
+        place.standing.with(|standing| {
+            let asks = standing.needs.iter().map(|need| &need.asks);
+            asks.chain([&standing.line]).any(|said| words.fit(said))
+        })
+    };
     world.places.with(|places| {
-        places
-            .iter()
-            .filter(|place| !place.desk && words.fit(&place.called()))
-            .take(PROJECTS)
-            .map(|place| {
-                let line = place.standing.with(|standing| standing.line.clone());
-                Offer {
-                    label: place.called(),
-                    effect: if line.is_empty() {
-                        "Go there".into()
-                    } else {
-                        line
-                    },
-                    way_back: true,
-                    deed: Deed::Go {
-                        place: place.id.get_value(),
-                    },
-                }
-            })
-            .collect()
+        let projects = places.iter().filter(|place| !place.desk).copied();
+        let (mut found, others): (Vec<_>, Vec<_>) =
+            projects.partition(|place| words.fit(&place.called()));
+        if found.is_empty() && words.text.len() >= SAID_LEAST {
+            found = others.into_iter().filter(says).collect();
+        }
+        found
     })
+}
+
+fn projects(world: World, words: &Words) -> Vec<Offer> {
+    let go = |place: Place| {
+        let line = place.standing.with(|standing| standing.line.clone());
+        Offer {
+            label: place.called(),
+            effect: if line.is_empty() {
+                "Go there".into()
+            } else {
+                line
+            },
+            way_back: true,
+            deed: Deed::Go {
+                place: place.id.get_value(),
+            },
+        }
+    };
+    let named = named(world, words);
+    named.into_iter().take(PROJECTS).map(go).collect()
 }
 
 /// What the world itself can do.
@@ -227,29 +253,39 @@ fn own(world: World, words: &Words) -> Vec<Offer> {
 pub fn Field() -> impl IntoView {
     let world = World::expect();
     let asking = world.asking;
+    let sentence = Memo::new(move |_| Words::new(&asking.text.get()).is_sentence());
     let found = Memo::new(move |_| {
         let open = asking.open.get();
-        open.then(|| areas::found(world)).flatten()
+        let found = open.then(|| areas::found(world)).flatten();
+        // No file has to match a sentence, so nothing is said about it.
+        found.filter(|found| !found.rows.is_empty() || !sentence.get())
+    });
+    let question = Memo::new(move |_| {
+        let looks = found.with(|found| found.as_ref().is_some_and(|found| found.asks.is_some()));
+        let asks = asking.open.get() && !looks;
+        asks.then(|| answers::offer(world, &Words::new(&asking.text.get())))
+            .flatten()
     });
     let entries = Memo::new(move |_| {
-        if asking.open.get() {
-            entries(
-                world,
-                if found.with(Option::is_some) {
-                    FEW
-                } else {
-                    MOST
-                },
-            )
-        } else {
-            Vec::new()
+        if !asking.open.get() {
+            return Vec::new();
         }
+        let few = found.with(Option::is_some);
+        let mut entries = entries(world, if few { FEW } else { MOST });
+        entries.extend(question.get().filter(|_| sentence.get()));
+        entries
     });
+    let last = Memo::new(move |_| question.get().filter(|_| !sentence.get()));
     let rows = move || found.with(|found| found.as_ref().map_or(0, |found| found.rows.len()));
     let above = move || entries.with(Vec::len);
-    let count = move || above() + rows();
+    let fits = move || above() + rows();
+    let count = move || fits() + usize::from(last.with(Option::is_some));
     let chosen = Signal::derive(move || asking.chosen.get().min(count().saturating_sub(1)));
-    let row = Signal::derive(move || chosen.get().saturating_sub(above()));
+    // The rows in sight stay when someone goes on to the question.
+    let row = Memo::<usize>::new(move |before: Option<&usize>| match chosen.get() {
+        at if at < fits() => at.saturating_sub(above()),
+        _ => before.copied().unwrap_or_default(),
+    });
     let page = Memo::new(move |_| {
         found
             .with(|found| {
@@ -261,7 +297,8 @@ pub fn Field() -> impl IntoView {
     });
     let take = move |at: usize| {
         let entry = entries.with_untracked(|entries| entries.get(at).cloned());
-        match entry {
+        let last = last.get_untracked().filter(|_| at == untrack(fits));
+        match entry.or(last) {
             Some(offer) => asking.take(world, offer),
             None => asking.take_found(world, at - untrack(above)),
         }
@@ -270,13 +307,15 @@ pub fn Field() -> impl IntoView {
         let last = untrack(count).saturating_sub(1);
         asking.choose(chosen.get_untracked().saturating_add_signed(by).min(last));
     };
-    // `Enter` was quicker than the answer.
+    // Until it's known whether anything was found, `Enter` waits and no line is marked.
+    let waits = Memo::new(move |_| {
+        let looks = found.with(|found| found.as_ref().is_some_and(|found| found.looking));
+        looks && fits() == 0
+    });
     Effect::new(move |_| {
-        let looking = found.with(|found| found.as_ref().is_some_and(|found| found.looking));
-        let any = count() > 0;
-        if (any || !looking) && asking.soon.get_value() {
+        if !waits.get() && asking.soon.get_value() {
             asking.soon.set_value(false);
-            if any {
+            if untrack(count) > 0 {
                 untrack(|| take(0));
             }
         }
@@ -288,19 +327,15 @@ pub fn Field() -> impl IntoView {
         let (count, at) = untrack(|| (count(), chosen.get()));
         let command = event.ctrl_key() || event.meta_key();
         let long = found.with_untracked(Option::is_some);
+        let asks = last.with_untracked(Option::is_some);
         match event.key().as_str() {
-            "Enter"
-                if count == 0
-                    && found.with_untracked(|f| f.as_ref().is_some_and(|f| f.looking)) =>
-            {
-                asking.soon.set_value(true);
-            }
+            "Enter" if waits.get_untracked() => asking.soon.set_value(true),
             // A key held down doesn't mean it twice.
             "Enter" if event.repeat() => {}
             _ if count == 0 => return,
             "Enter" => take(at),
             "ArrowDown" if long => turn(1),
-            "ArrowUp" if long => turn(-1),
+            "ArrowUp" if long && !(asks && at == 0) => turn(-1),
             "PageDown" if long => turn(PAGE as isize),
             "PageUp" if long => turn(-(PAGE as isize)),
             "End" if long && command => turn(isize::MAX),
@@ -319,9 +354,8 @@ pub fn Field() -> impl IntoView {
             asking.leave(world);
         }
     };
-    let nothing = move || asking.open.get() && count() == 0 && found.with(Option::is_none);
     let asks = move || found.with(|found| found.as_ref()?.asks);
-    let shows = move || count() > 0 || nothing() || found.with(Option::is_some);
+    let shows = move || count() > 0 || found.with(Option::is_some);
     // In a text a stroke is one, so there it takes two keys.
     let key = move || match world.at.get().thing {
         Some(_) => "Ctrl K",
@@ -330,7 +364,7 @@ pub fn Field() -> impl IntoView {
     view! {
         <div class="w-ask" data-open=move || asking.open.get() on:focusout=left>
             <div class="w-ask-more" hidden=move || !asking.open.get() || !shows()>
-                <found::Line found chosen=row turn=turn />
+                <found::Line found chosen=row.into() turn=turn />
                 <div
                     class="w-entries"
                     id="w-entries"
@@ -361,15 +395,12 @@ pub fn Field() -> impl IntoView {
                             })
                             .collect_view()
                     }}
-                </div>
-                <p class="w-nothing" role="status">
                     {move || {
-                        nothing()
-                            .then_some(
-                                "Nothing here has that name. This window can't answer questions yet.",
-                            )
+                        let at = fits();
+                        let chosen = Signal::derive(move || chosen.get() == at && !waits.get());
+                        last.get().map(|offer| view! { <Entry at offer chosen /> })
                     }}
-                </p>
+                </div>
             </div>
             <label class="w-ask-line" on:pointerdown=move |_| asking.open(world)>
                 <input
@@ -381,7 +412,9 @@ pub fn Field() -> impl IntoView {
                     aria-autocomplete="list"
                     aria-controls="w-entries"
                     aria-expanded=move || (count() > 0).to_string()
-                    aria-activedescendant=move || (count() > 0).then(|| format!("w-entry-{}", chosen.get()))
+                    aria-activedescendant=move || {
+                        (count() > 0 && !waits.get()).then(|| format!("w-entry-{}", chosen.get()))
+                    }
                     placeholder=move || {
                         if asking.open.get() { "A project, or what to do" } else { "Type to ask" }
                     }

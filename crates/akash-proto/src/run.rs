@@ -23,7 +23,26 @@ pub struct RunStart {
     pub project_id: ProjectId,
     /// What the agent should do, in the person's words.
     pub task: String,
+    /// Where they were when they wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<RunAbout>,
     pub with: RunWith,
+}
+
+/// The place a task is about, as it stands on the person's screen. The agent gets it with the
+/// task and reads the file first. Nothing starts when no agent may have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunAbout {
+    pub path: String,
+    /// The first of the lines, counted from 1.
+    pub line: u32,
+    /// Without line breaks, and at most 200. Empty when it is about the file as a whole.
+    pub lines: Vec<String>,
+    /// The revision `/api/live/read` gave for this file. AkashOS keeps it for the window, and
+    /// compares the lines themselves.
+    #[serde(default)]
+    pub revision: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,10 +105,14 @@ pub enum RunState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub run_id: RunId,
+    /// What the agent is called. AkashOS gives it, and no other run in the list has the same.
+    pub name: String,
     /// `None` when the project isn't granted any more. The run can still be read.
     pub project_id: Option<ProjectId>,
     pub project: String,
     pub task: String,
+    /// Leads back to where the person was. The project can have other lines there by now.
+    pub about: Option<RunAbout>,
     pub by: RunAgent,
     pub state: RunState,
     pub since_ms: i64,
@@ -298,7 +321,7 @@ pub struct RunDetail {
 pub struct RunRead {
     pub path: String,
     pub at_ms: i64,
-    /// Found by searching: only the matching lines were handed out.
+    /// Only some lines were handed out: a search found them, or the task is about them.
     pub in_part: bool,
 }
 

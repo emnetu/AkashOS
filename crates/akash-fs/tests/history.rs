@@ -205,7 +205,7 @@ fn a_deleted_item_is_found_again_as_soon_as_it_is_back() {
 
     let revision = fs.revision();
     let outcome = me.undo(deleted.seq).unwrap();
-    let Some(UndoOutcome::Done { change, now }) = outcome else {
+    let Some(UndoOutcome::Done { change, now, .. }) = outcome else {
         panic!("nothing stands in the way");
     };
     assert_eq!((change.undoes, now), (Some(deleted.seq), is(&lease())));
@@ -351,7 +351,7 @@ fn undoing_one_setting_leaves_the_others_alone() {
     assert_eq!(entries.len(), undone_alone.len());
     for (entry, (says, says_back, settings)) in entries.iter().zip(undone_alone) {
         assert_eq!(entry.sentence, says);
-        let Some(UndoOutcome::Done { change, now }) = me.undo(entry.seq).unwrap() else {
+        let Some(UndoOutcome::Done { change, now, .. }) = me.undo(entry.seq).unwrap() else {
             panic!("{says} can be undone");
         };
         assert_eq!(change.sentence, says_back);

@@ -12,8 +12,8 @@ use std::sync::Arc;
 use akash_agent::Here;
 use akash_proto::{
     Actor, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody,
-    ItemDetail, ItemId, PlaceId, Placement, ProviderId, ProviderStatus, Settings, Spot, Viewpoint,
-    WindowProof, WindowTicket, World,
+    ItemDetail, ItemId, PlaceId, Placement, ProjectId, ProviderId, ProviderStatus, Settings, Spot,
+    Viewpoint, WindowProof, WindowTicket, World,
 };
 use axum::{
     Json, Router,
@@ -223,7 +223,8 @@ async fn glance(
             places: services.world()?.places,
             ..Here::default()
         };
-        Ok(Json(services.agent.glance(&request, here)?))
+        let files = |project: &ProjectId| services.live.names(project);
+        Ok(Json(services.agent.glance(&request, here, &files)?))
     })
     .await
 }

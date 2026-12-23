@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -11,6 +13,21 @@ export const projectName = "AkashOS-day";
 export const file = "crates/akash-figures/src/timetable.rs";
 export const halfName = "timeta";
 export const word = "HourTick";
+
+export async function withProjectCopy(executable, dir, run) {
+  const sandbox = await mkdtemp(join(dir, "work-"));
+  try {
+    const repo = await copyProject(sandbox);
+    // Don't lock another developer's build output on Windows.
+    const binary = join(sandbox, "akashd.exe");
+    await copyFile(executable, binary);
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(binary)) hash.update(chunk);
+    return await run({ binary, sandbox, repo, binarySha256: hash.digest("hex") });
+  } finally {
+    await rm(sandbox, { recursive: true, maxRetries: 3 });
+  }
+}
 
 export async function copyProject(dir) {
   const path = join(dir, projectName);
@@ -114,5 +131,5 @@ export async function findInProject(boot, lines) {
   });
   assert.deepEqual(found.sort(), lines, "The matching lines differ from git grep on the copy");
   return { matches: found.length, files: new Set(text.hits.map(hit => hit.path)).size,
-    partial: names.partial || text.partial };
+    namesPartial: names.partial, textPartial: text.partial };
 }

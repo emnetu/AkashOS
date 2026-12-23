@@ -7,8 +7,8 @@ mod stream;
 
 use akash_proto::{
     Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemId, Notice,
-    NoticeReason, PlaceId, Placement, PlacementContent, ProviderId, ProviderStatus, Settings, Spot,
-    Stage, StreamEvent, StreamRequest, Viewpoint, World,
+    NoticeReason, PastChange, PlaceId, Placement, PlacementContent, ProviderId, ProviderStatus,
+    Settings, Spot, Stage, StreamEvent, StreamRequest, Viewpoint, World,
 };
 use gloo_net::http::Request;
 use leptos::prelude::*;
@@ -22,7 +22,7 @@ use crate::{
 };
 pub use entry::{Reopen, window_open};
 pub use http::Refused;
-use stream::Answer;
+pub use stream::Answer;
 
 const NO_SERVICE: &str = "A preview has no service to ask.";
 
@@ -126,27 +126,19 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
         memory: None,
     };
     let Ok(controller) = AbortController::new() else {
-        finish(
-            shell,
-            request,
-            from,
-            Err("The browser could not start the request.".into()),
-        );
+        finish(shell, request, from, Answer::Notice(not_started()));
         return;
     };
     let signal = controller.signal();
     shell.connection.active.set_value(Some(controller));
+    let has_model = shell.settings.with_untracked(|s| s.provider.is_some());
     spawn_local(async move {
         let stage = |stage| {
             if !signal.aborted() {
                 shell.phase.set(Phase::Thinking(stage));
             }
         };
-        let answer = if preview() {
-            fixture::ask(&request, &signal, stage).await
-        } else {
-            http::ask(&request, &signal, stage).await
-        };
+        let answer = answer(&request, &signal, has_model, stage).await;
         if !signal.aborted() {
             shell.connection.active.set_value(None);
             finish(shell, request, from, answer);
@@ -154,37 +146,64 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
     });
 }
 
-fn finish(shell: Shell, request: AskRequest, from: Option<Rect>, answer: Result<Answer, String>) {
-    let can_retry =
-        !request.compose_locally && shell.settings.with_untracked(|s| s.provider.is_some());
+fn finish(shell: Shell, request: AskRequest, from: Option<Rect>, answer: Answer) {
     shell.phase.set(Phase::Presenting);
-    let notice = match answer {
-        Ok(Answer::View(view)) if akash_cards::check_view(&view).is_ok() => {
-            shell.canvas.present(view, from);
-            return;
+    match answer {
+        Answer::View(view) => shell.canvas.present(view, from),
+        Answer::Notice(notice) => {
+            let retry = (notice.can_compose_locally && !request.compose_locally).then_some(Retry {
+                ask: request.ask,
+                from,
+            });
+            shell.canvas.decline(notice, retry);
         }
-        Ok(Answer::View(_)) => invalid_view(can_retry),
-        Ok(Answer::Notice(notice)) => notice,
-        Err(detail) => Notice {
+    }
+}
+
+/// Asks, and tells each stage. What comes back can be shown: a view whose pieces fit their
+/// contents, or a few words about why there is none. `has_model` says whether the same
+/// question could still be answered without one.
+pub async fn answer(
+    request: &AskRequest,
+    signal: &AbortSignal,
+    has_model: bool,
+    stage: impl FnMut(Stage),
+) -> Answer {
+    let answer = if preview() {
+        fixture::ask(request, signal, stage).await
+    } else {
+        http::ask(request, signal, stage).await
+    };
+    let can_retry = has_model && !request.compose_locally;
+    match answer {
+        Ok(Answer::View(view)) if akash_cards::check_view(&view).is_err() => {
+            Answer::Notice(invalid_view(can_retry))
+        }
+        Ok(answer) => answer,
+        Err(detail) => Answer::Notice(Notice {
             reason: NoticeReason::Internal,
             title: "The answer didn't arrive".into(),
             detail,
             can_compose_locally: can_retry,
-        },
-    };
-    let retry = (notice.can_compose_locally && !request.compose_locally).then_some(Retry {
-        ask: request.ask,
-        from,
-    });
-    shell.canvas.decline(notice, retry);
+        }),
+    }
+}
+
+/// The browser has no way to stop a request, so none is begun.
+pub fn not_started() -> Notice {
+    Notice {
+        reason: NoticeReason::Internal,
+        title: "The question wasn't asked".into(),
+        detail: "The browser could not start the request.".into(),
+        can_compose_locally: false,
+    }
 }
 
 fn invalid_view(can_compose_locally: bool) -> Notice {
     Notice {
         reason: NoticeReason::InvalidView,
         title: "This view couldn't be drawn".into(),
-        detail: "One of the pieces didn't match its contents. Nothing on your canvas was changed."
-            .into(),
+        detail: "One of the pieces didn't match its contents. Nothing else was changed.".into(),
         can_compose_locally,
     }
 }
@@ -213,6 +232,14 @@ pub async fn act(id: ItemId, action: ItemAction) -> Result<Item, String> {
     }
     let path = format!("/api/item/{}/act", http::segment(id.as_str()));
     http::json(Request::post(&path).json(&action)).await
+}
+
+/// Puts something into the bin, and says which change took it there.
+pub async fn delete(id: &ItemId) -> Result<PastChange, Refused> {
+    if preview() {
+        return Err(NO_SERVICE.into());
+    }
+    http::delete(&format!("/api/item/{}", http::segment(id.as_str()))).await
 }
 
 /// Every place, and how it stands. A preview has none.

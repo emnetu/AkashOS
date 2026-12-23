@@ -1,0 +1,152 @@
+//! Before there is an answer, and when there is none.
+
+use std::time::Duration;
+
+use akash_proto::{Notice, NoticeReason, Stage};
+use leptos::prelude::*;
+
+use super::{Body, Here, State, question::name};
+use crate::onboarding::plan;
+
+/// Someone who waits longer than this is told for whom, and how to go on without it.
+const LONG: Duration = Duration::from_secs(8);
+
+#[component]
+pub fn Asking(body: Body) -> impl IntoView {
+    let Here { world, thing, .. } = Here::expect();
+    let long = RwSignal::new(false);
+    let timer = set_timeout_with_handle(
+        move || {
+            long.try_set(true);
+        },
+        LONG,
+    );
+    on_cleanup(move || {
+        if let Ok(timer) = timer {
+            timer.clear();
+        }
+    });
+    let late = Memo::new(move |_| {
+        let locally = body
+            .state
+            .with(|state| matches!(state, State::Asking { locally: true, .. }));
+        let provider = world.shell.settings.with(|settings| settings.provider)?;
+        (long.get() && !locally).then(|| name(provider))
+    });
+    let doing = move || match late.get() {
+        Some(name) => format!("Still waiting for {name}"),
+        None => body.state.with(|state| match state {
+            State::Asking { stage, .. } => doing(*stage).into(),
+            _ => String::new(),
+        }),
+    };
+    view! {
+        <Asked />
+        <p class="w-answer-doing" role="status">
+            {doing}
+        </p>
+        <p class="line">
+            {move || {
+                late.get()
+                    .map(|_| {
+                        view! {
+                            <button
+                                type="button"
+                                class="secondary"
+                                on:click=move |_| body.begin(world, true, || {})
+                            >
+                                "Ask without a model"
+                            </button>
+                        }
+                    })
+            }}
+            <button type="button" class="link" on:click=move |_| world.close(thing)>
+                "Cancel"
+            </button>
+        </p>
+    }
+}
+
+fn doing(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Listening => "Listening",
+        Stage::Gathering => "Finding the pieces",
+        Stage::Composing => "Laying them out",
+        Stage::Checking => "Checking the view",
+    }
+}
+
+#[component]
+pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
+    let Here { world, .. } = Here::expect();
+    let Notice {
+        reason,
+        title,
+        detail,
+        can_compose_locally,
+    } = notice;
+    let shell = world.shell;
+    let limited = move || reason == NoticeReason::UsageLimit && plan::using(shell);
+    view! {
+        <Asked />
+        <div class="w-answer-nothing" role="alert" data-testid="notice" data-reason=named(reason)>
+            <h1 data-size="sentence">{title}</h1>
+            <p>{detail}</p>
+        </div>
+        <p class="line">
+            {can_compose_locally
+                .then(|| {
+                    view! {
+                        <button
+                            type="button"
+                            class="secondary"
+                            on:click=move |_| body.begin(world, true, || {})
+                        >
+                            "Ask without a model"
+                        </button>
+                    }
+                })}
+            <button
+                type="button"
+                class="link"
+                on:click=move |_| body.begin(world, false, || {})
+            >
+                "Ask again"
+            </button>
+            {move || {
+                limited()
+                    .then(|| {
+                        view! {
+                            <a
+                                class="link"
+                                href=plan::USAGE
+                                target="_blank"
+                                rel="noopener noreferrer"
+                            >
+                                "See what is left in ChatGPT"
+                            </a>
+                        }
+                    })
+            }}
+        </p>
+    }
+}
+
+/// The question stands where it will stand above the answer.
+#[component]
+fn Asked() -> impl IntoView {
+    let Here { thing, .. } = Here::expect();
+    view! { <p class="w-answer-about">{move || thing.title.get()}</p> }
+}
+
+fn named(reason: NoticeReason) -> &'static str {
+    match reason {
+        NoticeReason::InvalidView => "invalid_view",
+        NoticeReason::NothingFound => "nothing_found",
+        NoticeReason::ProviderUnreachable => "provider_unreachable",
+        NoticeReason::ProviderRejected => "provider_rejected",
+        NoticeReason::UsageLimit => "usage_limit",
+        NoticeReason::Memory => "memory",
+        NoticeReason::Internal => "internal",
+    }
+}

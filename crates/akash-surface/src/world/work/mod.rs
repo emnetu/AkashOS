@@ -9,6 +9,7 @@ pub(crate) mod diff;
 mod find;
 mod hits;
 mod lines;
+mod page;
 mod query;
 mod service;
 mod spot;
@@ -22,6 +23,7 @@ use leptos::prelude::*;
 
 use super::{
     areas::{self, Found, Pressed, Words},
+    icon::{Icon, Sign},
     layout::{FRAME, Takes, table},
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
@@ -34,7 +36,7 @@ use text::Target;
 pub enum Body {
     /// The files of the project with this key.
     Code(Key),
-    Diff(diff::Reading),
+    Page(page::Page),
 }
 
 impl Body {
@@ -47,7 +49,7 @@ impl Body {
                     h: table.front - table.head,
                 }
             }
-            Self::Diff(_) => Size { w: 960.0, h: 600.0 },
+            Self::Page(_) => page::SIZE,
         }
     }
 
@@ -57,26 +59,71 @@ impl Body {
                 let work = world.place(place).map(|place| Area::of(world).work(place));
                 work.map(|work| view! { <code::Code work /> }).into_any()
             }
-            Self::Diff(reading) => reading.draw(world, thing),
+            Self::Page(page) => page::draw(page, thing),
         }
     }
 }
 
 /// What stands in a project, the work itself first.
-pub fn things_in(_world: World, place: Place) -> Vec<New> {
+pub fn things_in(world: World, place: Place) -> Vec<New> {
     if place.project.with_untracked(Option::is_none) {
         return Vec::new();
     }
-    vec![New {
+    let code = New {
         id: THING.to_owned(),
         title: TITLE.to_owned(),
         line: "No files open".to_owned(),
         body: areas::Body::Work(Body::Code(place.key)),
-    }]
+    };
+    vec![code, page::thing(world, place)]
+}
+
+/// What changed in a project and its latest commits, for the sheet with all of them.
+pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
+    place.project.with_untracked(Option::is_some).then(|| {
+        let work = Area::of(world).work(place);
+        let alone = Signal::derive(move || {
+            let is_project = |place: &&Place| !place.desk;
+            world
+                .places
+                .with(|all| all.iter().filter(is_project).count() == 1)
+        });
+        view! { <start::Brief work room alone /> }.into_any()
+    })
+}
+
+/// Whether that says all there is to say about a project nobody works in.
+pub fn tells(world: World, place: Place) -> bool {
+    place.project.with(Option::is_some) && Area::of(world).work(place).start.tells()
+}
+
+/// The way to any file from further away. In a project its code says so itself.
+pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
+    let is_open = |place: &Place| place.project.with(Option::is_some);
+    let any = match place {
+        Some(place) => is_open(&place),
+        None => world.places.with(|all| all.iter().any(is_open)),
+    };
+    (any && !world.sample).then(|| {
+        let area = Area::of(world);
+        let ask = move |_| match place {
+            Some(place) => area.work(place).ask(FILE),
+            None => area.ask(FILE),
+        };
+        view! {
+            <button class="link" on:click=ask>
+                <Sign icon=Icon::Folder />
+                "Find a file "
+                <kbd>"Ctrl P"</kbd>
+            </button>
+        }
+        .into_any()
+    })
 }
 
 /// Carries out what belongs here, and gives back what doesn't.
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
+    let deed = page::run(world, deed)?;
     let area = Area::of(world);
     let work = |project: &ProjectId| {
         let place = world.place_of(project);
@@ -103,16 +150,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         }
         Deed::Compare { project, path } => {
             if let Some(work) = work(&project) {
-                let comparison = New {
-                    id: format!("changes/{}", work.place.key),
-                    title: "Changes since the last commit".into(),
-                    line: work.place.name.get_untracked(),
-                    body: areas::Body::Work(Body::Diff(diff::Reading::new())),
-                };
-                let thing = world.open_in(work.place, comparison, work.thing().map(|t| t.key));
-                if let areas::Body::Work(Body::Diff(reading)) = thing.body.get_value() {
-                    reading.start(path);
-                }
+                work.compare(path);
             }
             None
         }
@@ -197,6 +235,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
             },
         })
         .chain(diff::offer(words, &project))
+        .chain(page::offer(words))
         .collect()
 }
 
@@ -209,28 +248,5 @@ pub fn found(world: World) -> Option<Found> {
 pub fn open_found(world: World, row: usize) {
     if let Some((work, goal)) = Area::of(world).find.goal(row) {
         work.open(&goal.path, goal.target);
-    }
-}
-
-/// How to get to a file from further away. In a project its code says so itself.
-#[component]
-pub fn Foot() -> impl IntoView {
-    let world = World::expect();
-    let area = Area::of(world);
-    let shows = move || {
-        let is_open = |place: &Place| place.project.with(Option::is_some);
-        !world.sample && !world.inside.get() && world.places.with(|all| all.iter().any(is_open))
-    };
-    view! {
-        <Show when=shows>
-            <button class="link" on:click=move |_| area.ask(FILE)>
-                "Find a file "
-                <kbd>"Ctrl P"</kbd>
-            </button>
-            <button class="link" on:click=move |_| area.ask(FIND)>
-                "Find in files "
-                <kbd>"Ctrl Shift F"</kbd>
-            </button>
-        </Show>
     }
 }

@@ -4,15 +4,20 @@ use akash_proto::{Need, Offer, Pace};
 use leptos::{either::Either, prelude::*};
 
 use super::super::{
-    areas, flag, focus,
+    answers, areas, flag, focus,
     icon::{Icon, Sign},
     place::Name,
     state::{Key, Place, World},
 };
 use super::activity::Activity;
 
-/// What needs someone, once for the whole sheet.
-pub type Needs = Memo<Vec<(Need, Key)>>;
+/// What every card looks at, worked out once for the whole sheet.
+#[derive(Clone, Copy)]
+pub struct Shared {
+    pub needs: Memo<Vec<(Need, Key)>>,
+    /// The projects somebody is asking for right now. The others step back.
+    pub named: Memo<Option<Vec<Key>>>,
+}
 
 /// How a project looks from far away. One that needed someone and has its answer keeps the
 /// room it had, so nothing below it moves twice.
@@ -43,13 +48,13 @@ impl Looks {
 #[component]
 pub fn Card(
     place: Place,
-    needs: Needs,
+    shared: Shared,
     #[prop(optional, into)] room: Option<Signal<usize>>,
 ) -> impl IntoView {
     let world = World::expect();
     let all = move || room.is_some_and(|room| room.get() > 3);
     let need = Memo::new(move |_| {
-        needs.with(|needs| {
+        shared.needs.with(|needs| {
             let own = needs.iter().find(|(_, at)| *at == place.key);
             own.map(|(need, _)| need.clone())
         })
@@ -64,12 +69,14 @@ pub fn Card(
             Pace::Quiet => Looks::Quiet,
         }
     });
+    // Nothing is said twice: not above a list that says it.
+    let is_told = Memo::new(move |_| {
+        room.is_some() && looks.get() == Looks::Quiet && areas::tells(world, place)
+    });
     let line = Memo::new(move |_| match need.get() {
         Some(need) => need.asks,
-        None if place.desk => match place.things.with(Vec::len) {
-            1 => "One answer you kept".to_owned(),
-            n => format!("{n} answers you kept"),
-        },
+        None if is_told.get() => String::new(),
+        None if place.desk => answers::on_desk(world, place).unwrap_or_default(),
         None => place.standing.with(|standing| standing.line.clone()),
     });
     let number = move || {
@@ -85,9 +92,18 @@ pub fn Card(
         Looks::Answered => Some(Icon::Check),
         _ => None,
     };
+    let missed = move || {
+        let named = shared.named;
+        named.with(|named| {
+            named
+                .as_ref()
+                .is_some_and(|named| !named.contains(&place.key))
+        })
+    };
     // The desk is only there while something lies on it.
-    let bare =
-        move || place.desk && place.things.with(Vec::is_empty) && looks.get() == Looks::Quiet;
+    let bare = move || {
+        place.desk && answers::on_desk(world, place).is_none() && looks.get() == Looks::Quiet
+    };
     view! {
         <article
             class="w-card"
@@ -97,6 +113,8 @@ pub fn Card(
             data-id=place.id.get_value().0
             data-looks=move || looks.get().name()
             data-chosen=move || world.at.get().place == Some(place.key)
+            data-missed=missed
+            inert=missed
             hidden=bare
         >
             <div class="w-tile">

@@ -53,15 +53,16 @@ calls. Each new page gets its own ticket in `/#enter=...`; the surface
 exchanges it and clears the fragment. Keep tickets, proofs and protocol
 debug logs out of reports. The standalone `proof` animation needs no service.
 
-`score`, `learn`, `daily`, `lookup`, `measure`, `persistence`, `demo` and `day`
+`score`, `learn`, `daily`, `lookup`, `measure`, `measure-next`, `persistence`, `demo` and `day`
 require a shipping build: the test item route must return 404. Only `hostile`
 uses `test-hooks`. Runs fail on protocol/infrastructure errors and return
 nonzero on missed gates.
 Do not publish stores, provider exchanges or raw request logs.
 
-`measure`, `persistence` and `demo` also write `load.json`. One `nvidia-smi`
+`measure`, `measure-next`, `persistence` and `demo` also write `load.json`. One `nvidia-smi`
 process samples GPU 0 (the RTX 3070) every 500 ms; CPU usage is the busy share
-of elapsed OS CPU ticks across all logical cores. Both are system-wide, not
+of elapsed OS CPU ticks across all logical cores. Free physical memory is
+sampled in bytes at the same time. These are system-wide readings, not
 attributions to Chrome. The report includes samples before Chrome launches,
 during its lifetime and after exit. Match Unix millisecond timestamps to trial
 or recording intervals. Repeat contested runs in full rather than removing
@@ -86,12 +87,15 @@ the PNGs and `report.json` together. The revision identifies the project copy;
 the SHA-256 identifies the executable, not a claim about its source revision.
 
 Steps 1–4 check the place against repository status, compare file and word
-searches with Git (including every page and any partial-scan warning), then
-edit a real line. The runner plays the other writer while a second edit is
+searches with Git, then edit a real line. Keep the `file ` and `find `
+prefixes supplied by the named controls. Wait for the expected line count
+and any partial-scan warning before reading the matches on every page.
+The runner plays the other writer while a second edit is
 unsaved. The window must warn without dropping the draft, the competing
 version must survive on disk, and the comparison must show the original
-and replacement lines. Without an editor, a separate service check requires
-a stale save to return both versions and HTTP 409.
+and replacement lines with their respective numbers and minus/plus signs.
+Scroll to photograph any clipped ends. Without an editor, a separate
+service check requires a stale save to return both versions and HTTP 409.
 
 On Windows, step 5 checks **the explanation**, not a working shell. The
 window has to say why the terminal is unavailable. The unbridged project
@@ -101,7 +105,8 @@ and reattachment on reload in Docker; this day does not claim those results.
 
 Step 6 adds `day-preview.html` to the disposable copy. A loopback server on
 an ephemeral port serves just that file, with a one-second refresh and no
-cache. The real page and the named editor must be in sight side by side
+cache. Use **Local address or port** and **Open page**, or ask `open page`
+with the port. The real page and the named editor must be in sight side by side
 both before and after editing and saving the heading. The project service
 must read back the new source. A link, a screenshot or a saved file alone
 does not count.
@@ -109,9 +114,11 @@ does not count.
 Step 7 starts **practice only**, not a provider. The reply must be read and
 used. Open the review from its receipt, the visible flag or the project,
 never from a control outside the camera. The warning must lead to the
-unrequested note's lines. Press Enter on
+unrequested note's lines. Scroll to read and photograph the ends of long
+lines. Press Enter on
 **Put it all into AkashOS-day**. Both files must be absent before apply,
-match the reviewed text on disk afterwards, and disappear on undo. A summary
+match the reviewed text on disk afterwards, and disappear on undo. Require
+both filenames in sight with **Put in** and then **Taken out**. A summary
 listing the files is not a review or a pass, even for the service. A picture
 of a missing interaction is taken before a service-only check can change
 the screen.
@@ -128,7 +135,8 @@ a sample note. History must link each undo to the right change. The note
 must really be gone, appear in the bin, and come back intact. The service
 probe changes appearance directly; it does **not** prove the request was
 understood. Step 10 asks why the computer is slow and looks for the actual
-explanation from a dated reading, including when no cause is known.
+explanation from a dated reading, including when no cause is known. Neither
+an editor showing the test code nor a search hit is a system explanation.
 
 Step 11 leaves the document, restarts the same binary on the same store
 and re-enters with new tickets. Check the new listener PID, a fresh grant
@@ -147,6 +155,64 @@ A dash means not run, not a zero-time success.
 Times include the check and pictures; step 1 includes service and browser
 startup. Service times measure just the probes. Exit 0 requires every step to
 work through the interface, 1 signals a failure and 2 an incomplete day.
+
+## `#next`
+
+```powershell
+node e2e\run.mjs measure-next 'D:\akash-build\target-main\release\akashd.exe'
+```
+
+Use the same embedded shipping executable and disposable project as `day`.
+The service stays up for ten fresh Chrome processes at native speed, then
+ten at 4x renderer CPU slowdown. No GPU or service throttling. A separate
+process samples for build tools every 250 ms, including during browser
+startup and exit. Any overlap makes the **whole run** diagnostic only:
+`builds.clean` and `pass` are false, and `builds` lists the tools and
+number of affected samples. Never remove individual slow trials. A lost
+monitor invalidates the measurement. Each trial in `report.json` retains
+`minFreeBytes` from its own interval in `load.json`, alongside the
+whole-series minimum.
+
+| Reading | Start and end |
+| --- | --- |
+| First content | Navigation to `#next` through Chrome's first contentful paint. The single-use ticket has already been exchanged in the same tab. Navigate away, clear Chrome's cache and require a new Wasm transfer. This excludes launching Chrome, the service and ticket entry. |
+| Open Ask | Ctrl+K (shown in Keys) to the first presented frame with the field focused and expanded and a visible nonempty option. The collapsed field is already on screen. |
+| First words | Enter to the first presented, nonempty email item, alternating the reply digest and headcount questions from `measure`. Require the matching local `/api/ask` result. A project file or refusal is **not an answer**: `firstWordsMs` stays null, and the command exits nonzero. |
+| Longest zoom frame | Only this part uses `#next/fixture`: **50 sample projects**, not 50 live grants. Count projects in both lists, excluding Desk. Press 1 to enter Harbor and 0 to return. Take the largest gap between presentations within either move, through the frame showing its settled state. Exclude the motionless pause between keys. |
+
+`trace-{rate}x-{trial}-ask.json` and `-zoom.json` use the same Chrome
+presentation feedback as the default window. Require Ask to be presented
+before typing; the pause before typing is not part of either latency.
+`firstGapMs` records the wait from a zoom key to the first presentation
+separately. A missing motion marker, presentation or return to the overview
+invalidates the trial.
+
+### `c83d48a`, 2026-12-23 (diagnostic: builds overlapped)
+
+Neither complete series was build-free. The first (`measure-next-cr3NmE`)
+saw build tools in 591/591 checks, CPU p95 of 100% and only 3.23 GiB free at
+the low point. Below is the **entire quieter repeat** (`measure-next-ATtpyv`,
+07:17:46–07:20:04 local), not the fastest trials across both. Cargo, rustc,
+Clippy or Trunk appeared in 496/496 checks. System reported its lab paused.
+Host CPU p50/p95 was 17.0/24.5%, GPU 7/26%, minimum free memory 11.90 GiB.
+Chrome 159.0.8154.113, RTX 3070, 1920 × 1080. Not an idle-machine baseline.
+
+| Renderer | First content p50 / p95 | Open Ask p50 / p95 | Longest zoom frame, 50 sample projects | First words |
+| --- | --- | --- | --- | --- |
+| Native, 10 profiles | 388 / 428 ms | 182.3 / 208.4 ms | 166.7 ms, out, trial 3 | No answers (0/10) |
+| 4x slower, 10 profiles | 656 / 820 ms | 209.7 / 256.2 ms | 350.0 ms, out, trial 4 | No answers (0/10) |
+
+The longest key-to-first-zoom-frame waits were 259.5 and 296.6 ms
+respectively. The reply question opened `crates/akash-agent/README.md`;
+the headcount question opened `e2e/requests.mjs`. No `/api/ask` request
+was made. There is no first-word latency to report, not a zero.
+
+Minimum free GiB by trial, in order:
+
+| Renderer | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Native | 12.10 | 12.07 | 11.90 | 12.10 | 12.16 | 12.32 | 12.22 | 12.77 | 12.47 | 12.44 |
+| 4x slower | 12.76 | 12.76 | 12.69 | 13.06 | 12.96 | 12.64 | 13.17 | 13.38 | 13.22 | 12.98 |
 
 ## Pre-rewrite baseline, 2026-12-22
 

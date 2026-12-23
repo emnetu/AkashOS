@@ -21,9 +21,11 @@ mod prompt;
 #[cfg(test)]
 mod tests;
 mod vault;
+mod worker;
 
 use api::Api;
 use vault::Access;
+pub use worker::Workers;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 const COPILOT_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -77,6 +79,10 @@ enum Problem {
     Disconnected,
     #[error("Install a compatible GitHub Copilot CLI and make it available on PATH.")]
     Cli,
+    #[error("The GitHub code expired. Start again for a new code.")]
+    CodeExpired,
+    #[error("GitHub didn't confirm the sign-in. Try again with an account that can use Copilot.")]
+    NotApproved,
     #[error("Copilot needs a private memory filesystem. Check AKASH_SCRATCH.")]
     Scratch,
     #[error(
@@ -91,7 +97,7 @@ enum Problem {
     Offline,
     #[error("The AI service is down for the moment. Try again later, or ask without a model.")]
     Outage,
-    #[error("The model took too long to answer. Try again, or ask without a model.")]
+    #[error("The AI service took too long to respond. Try again, or ask without a model.")]
     Timeout,
     #[error("Your AI account won't take more questions right now. Try again in a while.")]
     RateLimit,
@@ -103,6 +109,16 @@ enum Problem {
         "The model answered twice with something AkashOS can't show. Try asking without a model."
     )]
     InvalidOutput,
+}
+
+impl Problem {
+    fn github_sign_in(self, expired: bool) -> Self {
+        match self {
+            Self::Timeout | Self::Rejected if expired => Self::CodeExpired,
+            Self::Rejected => Self::NotApproved,
+            other => other,
+        }
+    }
 }
 
 impl From<Problem> for AgentError {
@@ -204,8 +220,14 @@ impl Agent {
             return Ok(Some(login.state.clone()));
         }
         let result = (&mut login.task).await;
+        let expired = matches!(
+            login.state,
+            ProviderState::AwaitingSignIn { expires_ms, .. } if self.kernel.now_ms() >= expires_ms
+        );
         *guard = None;
-        let record = result.map_err(|_| Problem::SignIn)??;
+        let record = result
+            .map_err(|_| Problem::SignIn)?
+            .map_err(|problem| problem.github_sign_in(expired))?;
         record.save(&self.fs)?;
         Ok(None)
     }
@@ -296,7 +318,8 @@ impl Agent {
                     copilot::connect(self.kernel.clone()),
                 )
                 .await
-                .map_err(|_| Problem::Timeout)??
+                .map_err(|_| Problem::Timeout)?
+                .map_err(|problem| problem.github_sign_in(false))?
                 {
                     copilot::Connection::Ready(access) => access,
                     copilot::Connection::Waiting(login) => {

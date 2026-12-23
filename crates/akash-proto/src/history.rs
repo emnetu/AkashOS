@@ -180,6 +180,8 @@ pub enum UndoOutcome {
     Done {
         /// The undo itself. To undo that, use its number.
         change: PastChange,
+        /// What was undone, as the history shows it from now on.
+        undone: PastChange,
         /// `None` also for a pin with nothing left to show. The canvas leaves it out as
         /// well, until what it shows is back.
         now: Option<HistoryVersion>,

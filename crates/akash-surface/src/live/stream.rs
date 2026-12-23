@@ -3,7 +3,8 @@ use akash_proto::{AgentEvent, Notice, Stage, ViewSpec};
 const BROKEN: &str = "The answer was interrupted. Please ask again.";
 const INVALID: &str = "The service sent an answer this surface could not read.";
 
-pub(super) enum Answer {
+/// What came of a question.
+pub enum Answer {
     View(ViewSpec),
     Notice(Notice),
 }

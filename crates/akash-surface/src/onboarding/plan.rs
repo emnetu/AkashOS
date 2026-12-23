@@ -92,10 +92,13 @@ pub fn ReturnPage(connected: bool) -> impl IntoView {
     }
 }
 
+/// Where OpenAI says how much of a plan is left.
+pub const USAGE: &str = "https://chatgpt.com/settings/usage";
+
 #[component]
 pub fn ManageUsage() -> impl IntoView {
     view! {
-        <a class="pen-link" href="https://chatgpt.com/settings/usage"
+        <a class="pen-link" href=USAGE
             target="_blank" rel="noopener noreferrer">"Manage usage"</a>
     }
 }

@@ -194,8 +194,10 @@ For two texts outside a repository, use
 Each hunk has three lines of context per side. `old_line` and `new_line`
 are one-based; `changed` marks half-open Unicode scalar ranges within a
 line's `text`. `ending` records `lf`, `cr_lf` or `none` separately. Limits:
-2 MiB and 65,536 lines on either side, 16,384 output lines and spans
-combined, and 16,384 word tokens per paired line.
+2 MiB and 65,536 lines on either side, and 16,384 output lines and spans
+combined for previews. Above 16,384 word tokens in a replacement pair,
+both lines still appear in full, with `words_omitted: true` and no spans.
+Absent `words_omitted` means false.
 
 `POST /api/live/diff` takes `{project_id, path?, comparison, allow_private?}`.
 `comparison.kind` selects `unstaged` (index to working copy), `staged`
@@ -210,6 +212,9 @@ eight deletions it also compares word sequences in short text files.
 `partial` comes with `reasons`: do not present omitted lines as unchanged.
 The whole-project preview caps hunks at 64 files and about 1 MiB in total;
 request a path separately for `file_required`. At most 4,096 changed paths.
+An explicit path uses `akash_diff::diff_file`, allowing 40,000 output lines
+(a complete replacement of 20,000 lines) and 80,000 spans. A pair whose
+marks would exceed the remaining span budget also sets `words_omitted`.
 
 `POST /api/live/repository` with `{project_id}` returns `branch` (null for a
 detached HEAD), `changes` (path, staged and unstaged states), `commits` (up
