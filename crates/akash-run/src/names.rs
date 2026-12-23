@@ -1,50 +1,7 @@
-//! What a file's name says: that it is private, or that it takes effect by itself later.
+//! What a file's name or its text says: that it holds a key, that it can mislead, or that it
+//! takes effect by itself later.
 
-use akash_kernel::private_project_path;
 use akash_proto::{RunsLater, RunsLaterKind};
-
-/// Stricter than the kernel. The person may open such a file after confirming it;
-/// an agent never gets it, because what it reads goes to its provider.
-pub(crate) fn private(path: &str) -> bool {
-    private_project_path(path) || path.split('/').any(private_name)
-}
-
-fn private_name(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    let joined: String = name
-        .chars()
-        .filter(|c| !matches!(c, '-' | '_' | ' '))
-        .collect();
-    name.starts_with(".env")
-        || ["privatekey", "apikey", "serviceaccount"]
-            .iter()
-            .any(|word| joined.contains(word))
-        || [
-            "_netrc",
-            ".pgpass",
-            ".my.cnf",
-            ".dockercfg",
-            ".s3cfg",
-            ".boto",
-            ".vault-pass",
-            ".terraformrc",
-        ]
-        .contains(&name.as_str())
-        || [
-            ".keystore",
-            ".jceks",
-            ".p8",
-            ".pkcs12",
-            ".gpg",
-            ".ovpn",
-            ".tfstate",
-            ".tfstate.backup",
-            ".tfvars",
-            ".tfvars.json",
-        ]
-        .iter()
-        .any(|ending| name.ends_with(ending))
-}
 
 /// A private key under an ordinary name. Code that only mentions the header is fine:
 /// what gives a key away is the header with a line of the key below it.
@@ -330,29 +287,6 @@ pub(crate) fn runs_later(path: &str, text: Option<&[u8]>) -> Option<RunsLater> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn private_names_are_wider_for_an_agent_than_for_the_person() {
-        for path in [
-            ".env",
-            ".envrc",
-            "config/.env.local",
-            "deploy/prod.tfstate",
-            "deploy/prod.tfvars",
-            "android/release.keystore",
-            "certs/server.pem",
-            "a/.ssh/config",
-            "ops/service-account-prod.json",
-            "private_key.txt",
-            "API-Key.txt",
-            ".pgpass",
-        ] {
-            assert!(private(path), "{path}");
-        }
-        for path in ["src/main.rs", "docs/environment.md", "src/keyboard.rs"] {
-            assert!(!private(path), "{path}");
-        }
-    }
 
     #[test]
     fn a_key_is_recognized_by_its_content_and_code_about_keys_is_not() {

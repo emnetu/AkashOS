@@ -1002,6 +1002,8 @@ fn plain(name: &str) -> bool {
         })
 }
 
+/// Whether a file probably holds a sign-in or a key, or lies in a folder for them. The person
+/// is asked before AkashOS opens it, and an agent never gets it.
 pub fn private_project_path(path: &str) -> bool {
     path.split('/').any(private_name)
 }
@@ -1019,8 +1021,19 @@ fn private_name(name: &str) -> bool {
     ) {
         return false;
     }
+    let joined = lower.replace(['-', '_', ' '], "");
     let name = lower.trim_start_matches('.');
     matches!(
+        &*lower,
+        "_netrc"
+            | ".pgpass"
+            | ".my.cnf"
+            | ".dockercfg"
+            | ".s3cfg"
+            | ".boto"
+            | ".vault-pass"
+            | ".terraformrc"
+    ) || matches!(
         name,
         "ssh"
             | "gnupg"
@@ -1053,11 +1066,32 @@ fn private_name(name: &str) -> bool {
                 | "token"
                 | "tokens"
         )
-    }) || [
-        ".key", ".pem", ".p12", ".pfx", ".akv", ".kdbx", ".jks", ".ppk",
-    ]
-    .iter()
-    .any(|suffix| lower.ends_with(suffix))
+    }) || lower.starts_with(".env")
+        || ["privatekey", "apikey", "serviceaccount"]
+            .iter()
+            .any(|word| joined.contains(word))
+        || [
+            ".key",
+            ".pem",
+            ".p8",
+            ".p12",
+            ".pkcs12",
+            ".pfx",
+            ".akv",
+            ".kdbx",
+            ".jks",
+            ".jceks",
+            ".keystore",
+            ".ppk",
+            ".gpg",
+            ".ovpn",
+            ".tfstate",
+            ".tfstate.backup",
+            ".tfvars",
+            ".tfvars.json",
+        ]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
 }
 
 fn entries(dir: &Dir, parent: &str, details: bool) -> io::Result<Vec<Entry>> {

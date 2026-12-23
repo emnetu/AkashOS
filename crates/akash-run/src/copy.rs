@@ -6,7 +6,7 @@
 
 use std::{collections::BTreeMap, io::ErrorKind};
 
-use akash_kernel::{Project, check_project_path};
+use akash_kernel::{Project, check_project_path, private_project_path};
 use akash_proto::{LeftOutWhy, MayChange, RunId};
 
 use crate::{
@@ -148,7 +148,7 @@ pub(crate) fn path_of(asked: &str) -> Tried<String> {
         )
         .into());
     }
-    if names::private(path) {
+    if private_project_path(path) {
         return Err(No::private(path).into());
     }
     Ok(path.into())
@@ -408,7 +408,7 @@ impl<'a> Copy<'a> {
         };
         for entry in entries {
             let path = join(folder, &entry.name);
-            if entry.blocked || entry.private || names::private(&path) {
+            if entry.blocked || entry.private {
                 left_out += 1;
             } else if self
                 .changes

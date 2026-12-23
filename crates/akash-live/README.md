@@ -164,8 +164,8 @@ Names, including dotfiles, are untrusted display text. Do not turn them into
 markup or commands. `blocked` entries (including `.git` and unsupported names)
 cannot be opened. Private-looking names such as `.env.example`, private keys
 and descendants of `.ssh` require an explicit choice **for that path**. A
-name is a hint, not proof that a file contains no secrets. No editor action
-sends files to a model. No absolute paths, traversal, links or alternate data
+name is a hint, not proof that a file contains no secrets. The same names never
+reach an agent. No editor action sends files to a model. No absolute paths, traversal, links or alternate data
 streams. Linux also requires `openat2` without symlinks or mount crossings.
 Limit: 32,768 names or 2 MiB of names per directory. A regular file over
 256 KiB returns 413; binary (NUL) and non-UTF-8 data return distinct 422s.

@@ -1,6 +1,6 @@
 use std::{fs, io::ErrorKind, path::Path, sync::Arc};
 
-use akash_kernel::{Kernel, LinuxKernel, Project};
+use akash_kernel::{Kernel, LinuxKernel, Project, private_project_path};
 
 fn kernel(root: &Path, address: &str) -> LinuxKernel {
     LinuxKernel::new(root.join("data"), root.join("keys"), address).unwrap()
@@ -228,6 +228,45 @@ fn directory_and_file_links_are_not_grants() {
         assert!(grant.replace(path, b"outside", b"changed").is_err());
     }
     assert_eq!(fs::read(private.join("other")).unwrap(), b"outside");
+}
+
+#[test]
+fn what_probably_holds_a_sign_in_or_a_key_is_private_and_ordinary_code_is_not() {
+    for path in [
+        ".env",
+        ".envrc",
+        "config/.env.local",
+        "prod.env",
+        "API-Key.txt",
+        "private_key.txt",
+        "ops/service-account-prod.json",
+        "a/.ssh/config",
+        ".aws/config",
+        "home/_netrc",
+        ".pgpass",
+        ".my.cnf",
+        ".boto",
+        "certs/server.pem",
+        "certs/AuthKey.p8",
+        "android/release.keystore",
+        "office.ovpn",
+        "deploy/prod.tfstate",
+        "deploy/prod.tfstate.backup",
+        "deploy/PROD.tfvars",
+        "deploy/prod.tfvars.json",
+    ] {
+        assert!(private_project_path(path), "{path}");
+    }
+    for path in [
+        "src/main.rs",
+        "src/keyboard.rs",
+        "docs/environment.md",
+        "design/tokens.css",
+        "deploy/main.tf",
+        "boto/session.py",
+    ] {
+        assert!(!private_project_path(path), "{path}");
+    }
 }
 
 #[test]

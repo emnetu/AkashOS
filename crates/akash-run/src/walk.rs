@@ -11,10 +11,7 @@ use akash_proto::LeftOutWhy;
 use bstr::ByteSlice;
 use gix_glob::pattern::Case;
 
-use crate::{
-    copy::{below, join},
-    names,
-};
+use crate::copy::{below, join};
 
 const ENTRIES: usize = 100_000;
 const RULES_BYTES: usize = 256 << 10;
@@ -92,7 +89,7 @@ impl Walk<'_> {
                 Some(LeftOutWhy::Git)
             } else if entry.blocked {
                 Some(LeftOutWhy::Unsafe)
-            } else if entry.private || names::private(&path) {
+            } else if entry.private {
                 Some(LeftOutWhy::Private)
             } else {
                 None
