@@ -515,7 +515,7 @@ impl Work {
     }
 
     /// Brings the view and the caret to what shows now.
-    fn go_in(&self) {
+    pub fn go_in(&self) {
         let world = self.area.world;
         if world.here() != Some(self.place) || !world.inside.get_untracked() {
             world.visit(self.place);
