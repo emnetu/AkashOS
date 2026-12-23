@@ -331,6 +331,10 @@
 /* The cards of one row are equally high, so what goes on begins at one height. */
 .w-few {
   --below: var(--space-8);
+  --name: var(--size-sentence);
+  --said: var(--size-control);
+  --between: var(--space-1);
+  --least: var(--height-decision);
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   column-gap: var(--project-gap);
@@ -356,7 +360,7 @@
 
 .w-few .w-tile {
   flex: none;
-  min-height: var(--height-decision);
+  min-height: var(--least);
   background: var(--surface);
   box-shadow: var(--rim);
 }
@@ -366,15 +370,36 @@
   padding: var(--space-2) var(--space-4);
 }
 
+/* A name with one line below it stands in the middle. One with more begins at the same
+   height, so names of one row stand on one line and stay there when a sentence changes. */
+.w-few:has(.w-card:not([hidden]) .w-words > small:not(:empty)) .w-card {
+  --words: calc(var(--name) * var(--leading-project) + var(--between) + var(--said) * var(--leading-compact));
+
+  .w-way-in {
+    align-content: start;
+    align-items: flex-start;
+    padding-top: max(var(--space-2), calc((var(--least) - var(--words)) / 2));
+  }
+
+  .w-marker {
+    align-items: center;
+    height: var(--words);
+  }
+
+  .activity {
+    align-self: center;
+  }
+}
+
 .w-few .w-card .project-name {
-  font-size: var(--size-sentence);
+  font-size: var(--name);
 }
 
 /* Here a quiet one has room for its sentence too. */
 .w-few .w-card .w-words > small {
-  margin-top: var(--space-1);
+  margin-top: var(--between);
   color: var(--body);
-  font-size: var(--size-control);
+  font-size: var(--said);
   opacity: 1;
   -webkit-line-clamp: 4;
 }
@@ -420,23 +445,13 @@
   }
 }
 
-/* Names of one row stand on one line, with a sentence below them or without. */
-.w-few:has(.w-card:nth-child(n + 4) .w-words > small:not(:empty)) .w-card:nth-child(n + 4) .w-words > small:empty::before {
-  content: "\a0";
-}
-
 /* The rows below the first are plain, unless somebody is needed there. */
 .w-few:not([data-count="4"]) .w-card:nth-child(n + 4) {
-  &:not([data-looks="asks"], [data-looks="answered"]) {
-    .w-tile {
-      background: none;
-      box-shadow: none;
-    }
+  --name: var(--size-summary);
 
-  }
-
-  .project-name {
-    font-size: var(--size-summary);
+  &:not([data-looks="asks"], [data-looks="answered"]) .w-tile {
+    background: none;
+    box-shadow: none;
   }
 
   .w-nearby {
@@ -485,18 +500,18 @@
   column-gap: var(--space-12);
 }
 
+.w-few:is([data-count="1"], [data-count="2"]) {
+  --name: var(--size-clock);
+  --said: var(--size-body);
+  --least: 94px;
+}
+
 .w-few:is([data-count="1"], [data-count="2"]) .w-tile {
-  min-height: 94px;
-  padding-block: var(--space-2);
+  padding-bottom: var(--space-2);
 }
 
-.w-few:is([data-count="1"], [data-count="2"]) .w-card .project-name {
-  font-size: var(--size-clock);
-}
-
-.w-few:is([data-count="1"], [data-count="2"]) .w-card .w-words > small,
 .w-few:is([data-count="1"], [data-count="2"]) .w-answer.link {
-  font-size: var(--size-body);
+  font-size: var(--said);
 }
 
 .w-few[data-count="1"] .w-card {
@@ -540,8 +555,13 @@
   box-shadow: none;
 }
 
-.w-few[data-count="1"] .w-card .project-name {
-  font-size: var(--size-title);
+.w-few[data-count="1"] {
+  --name: var(--size-title);
+}
+
+/* The lines of both columns stand beside each other. */
+.w-few[data-count="1"] .w-brief > h3 {
+  column-span: all;
 }
 
 /* A small window: less air between the parts */
@@ -558,6 +578,7 @@
 
   .w-few {
     --below: var(--space-6);
+    --between: 1px;
   }
 
   .w-card:is([data-looks="asks"], [data-looks="answered"]) .w-way-in {
@@ -569,8 +590,7 @@
     padding-right: var(--space-3);
   }
 
-  .w-card:not([data-looks="quiet"]) .w-words > small,
-  .w-few .w-card .w-words > small {
+  .w-card:not([data-looks="quiet"]) .w-words > small {
     margin-top: 1px;
   }
 }
@@ -591,26 +611,36 @@
 
   .w-few {
     --below: var(--space-4);
+    --name: var(--size-name);
+    --said: var(--size-meta);
+    --between: 0px;
+    --apart: var(--space-2);
+  }
+
+  .w-few:not([data-count="4"]) .w-card:nth-child(n + 4) {
+    --name: var(--size-name);
+  }
+
+  /* One or two keep their large names. */
+  .w-few:is([data-count="1"], [data-count="2"]) {
+    --between: 1px;
+    --least: calc(var(--height-decision) + var(--space-3));
+    --apart: var(--space-3);
+    --under: var(--space-1);
   }
 
   .w-few[data-count="2"] {
     column-gap: var(--space-6);
   }
 
-  .w-few:is([data-count="1"], [data-count="2"]) .w-tile {
-    min-height: var(--height-decision);
-  }
-
   .w-card:is([data-looks="asks"], [data-looks="answered"]) .project-name,
-  .w-few .w-card .project-name,
   .w-card:is([data-looks="working"], [data-looks="broken"]) .project-name {
-    font-size: var(--size-name);
+    font-size: var(--name, var(--size-name));
   }
 
-  .w-card:not([data-looks="quiet"]) .w-words > small,
-  .w-few .w-card .w-words > small {
-    margin-top: 0;
-    font-size: var(--size-meta);
+  .w-card:not([data-looks="quiet"]) .w-words > small {
+    margin-top: var(--between, 0);
+    font-size: var(--said, var(--size-meta));
   }
 
   .w-card[data-looks="working"] .w-way-in {
@@ -631,12 +661,6 @@
   .w-card[data-looks="working"] .activity {
     grid-area: 1 / 2;
     width: 100%;
-  }
-
-  .w-few,
-  .w-few:is([data-count="1"], [data-count="2"]) {
-    --apart: var(--space-2);
-    --under: var(--space-1);
   }
 
   .w-nearby {
@@ -664,6 +688,13 @@
 @container window (width < 57em) or (height < 35em) {
   .w-far {
     --side: 3%;
+  }
+
+  .w-few:is([data-count="1"], [data-count="2"]) {
+    --name: var(--size-sentence);
+    --said: var(--size-meta);
+    --least: var(--height-decision);
+    --apart: var(--space-2);
   }
 
   .w-card:is([data-looks="asks"], [data-looks="answered"]) .w-way-in {
