@@ -17,7 +17,7 @@ use akash_proto::{
 use crate::{
     Error, Result, Runs,
     blocks::{Compared, Data, Edits, Stands, ended_like},
-    copy::{FILE_BYTES, Found, look, now_in},
+    copy::{FILE_BYTES, Found, look, now_in_applied},
     handover::Places,
     office::Draft,
     review::{Looked, not_now},
@@ -68,7 +68,7 @@ impl Part {
 
     /// Every other change in the file stays, also one that another agent made.
     fn out(&self, project: &dyn Project) -> Out {
-        let now = match now_in(project, &self.file.path) {
+        let now = match now_in_applied(project, &self.file.path) {
             Ok(now) => now.map(|(data, _)| data),
             Err(why) => return Out::Blocked(why),
         };
