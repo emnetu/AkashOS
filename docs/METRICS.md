@@ -272,16 +272,18 @@ individual Rust costs or establish that the newer drawing path still stalls.
 
 The lead ran the **last blind evaluation** on `main` `52bac6b`
 (`score-DIXwDW`): **40/40 public, 21/26 on the first exam**.
-There were four `card_kinds` misses and one
-`missing_items`. The five misses have been opened for review. The original
-mark stands; all 26 cases are now **practice**, not a held-out measure.
+The five misses (`card_kinds`: 4, `missing_items`: 1) are open for review.
+The original mark stands; all 26 cases are now **practice**, not a held-out
+measure.
 
-Scores depend on the local clock. The first two runs below used the same
-binary; the higher morning score was not a code change.
+Scores depend on the local clock. The expected answers assume morning.
+At 22:05 the three tasks due at 17:00, 18:00 and 19:30 were correctly
+overdue. The lead reran the same `main` binary with `TZ` set for 10:06,
+before those deadlines. Neither the code nor the expected answers changed.
 
 | Run | Build | Local time | Public | First exam |
 | --- | --- | ---: | ---: | ---: |
-| `score-iC3g9f` | Same binary | 22:05 | 38/40 | 20/26 |
+| `score-iC3g9f` | `main` | 22:05 | 38/40 | 20/26 |
 | `score-59WqLR` | Same binary | 10:06 | 40/40 | 21/26 |
 | `score-Xdwdoz` | `main` `999589a` | 10:31 | 40/40 | 21/26 |
 
@@ -340,6 +342,10 @@ responses as transport or HTTP failures. A service-only check
 (`diagnostic-envelope-nFUV4p`) distinguished these from a broken socket.
 Corrected the proxy and retry assertions, then reran all cases without
 changing either product binary.
+
+**Planned final run:** Once the release revision is fixed, repeat `hostile`
+once with that revision's `test-hooks` service and matching release surface.
+Record the revision, run directory and result here separately from `3234982`.
 
 ### Method
 
