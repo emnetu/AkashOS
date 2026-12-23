@@ -156,15 +156,16 @@ impl Along {
                 return;
             };
             let (whole, screen) = (world.rect(thing), world.view.screen());
+            let margin = world.room.get_untracked().margin();
             let Some(part) = place_of(&at, whole) else {
                 return;
             };
             let from = if inside {
                 was
             } else {
-                was.showing(whole, screen, GAP, was.zoom)
+                was.showing(whole, screen, margin, was.zoom)
             };
-            let to = from.showing(part, screen, GAP, was.zoom);
+            let to = from.showing(part, screen, margin, was.zoom);
             if !world.view.is_at(to) {
                 world.view.fly(to);
             }
