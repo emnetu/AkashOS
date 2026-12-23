@@ -108,6 +108,56 @@ fn only_project_files_can_be_read_or_replaced() {
 }
 
 #[test]
+fn a_hard_link_does_not_turn_arbitrary_bytes_into_a_git_object() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    let grant = project(root);
+    let git = root.join("work").join(".git");
+    let outside = root.join("outside");
+    fs::write(&outside, "ordinary bytes").unwrap();
+    for path in [
+        "HEAD".to_owned(),
+        "index".into(),
+        "refs/heads/trunk".into(),
+        format!("objects/ab/{}", "1".repeat(38)),
+        format!("objects/pack/pack-{}.idx", "2".repeat(40)),
+        format!("objects/pack/pack-{}.pack", "2".repeat(40)),
+    ] {
+        let name = git.join(&path);
+        fs::create_dir_all(name.parent().unwrap()).unwrap();
+        fs::hard_link(&outside, name).unwrap();
+        assert_eq!(
+            grant.git_file(&path, 128).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+    }
+}
+
+#[test]
+fn a_shared_loose_object_must_match_both_its_name_and_its_entire_stream() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    let grant = project(root);
+    let git = root.join("work").join(".git");
+    let object = "objects/b6/fc4c620b67d95f953a5c1c1230aaab5db5a1b0";
+    let wrong = "objects/b6/fc4c620b67d95f953a5c1c1230aaab5db5a1b1";
+    let outside = root.join("shared");
+    let mut stream = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    stream.write_all(b"blob 5\0hello").unwrap();
+    let mut bytes = stream.finish().unwrap();
+    fs::write(&outside, &bytes).unwrap();
+    fs::create_dir_all(git.join(object).parent().unwrap()).unwrap();
+    fs::hard_link(&outside, git.join(object)).unwrap();
+    fs::hard_link(&outside, git.join(wrong)).unwrap();
+    assert_eq!(grant.git_file(object, 256).unwrap(), bytes);
+    assert!(grant.git_file(wrong, 256).is_err());
+    bytes.extend_from_slice(b"trailing bytes");
+    fs::write(outside, bytes).unwrap();
+    assert!(grant.git_file(object, 256).is_err());
+}
+
+#[test]
 fn dotfiles_are_visible_and_only_the_editor_can_opt_into_private_bytes() {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let grant = project(tmp.path());

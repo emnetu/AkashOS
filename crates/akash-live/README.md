@@ -20,7 +20,7 @@ Grant a dedicated local checkout, not a home directory or a parent of other
 projects. A terminal can read and change **everything in its grant**, including
 `.git`, hidden files and any sign-ins you placed there. The editor's file
 filters do not apply to commands. Keep credentials, private state, runtime
-sockets, hard links to outside files and nested mounts out of that folder.
+sockets, hard links to ordinary outside files and nested mounts out of that folder.
 
 Use the same launcher and ticket exchange as the rest of AkashOS. Every live
 request needs the `X-Akash-Window` proof and a matching `Origin`, including
@@ -172,7 +172,9 @@ complete search, not that another page is available.
 ## Local repository
 
 For two texts outside a repository, use
-`akash_live::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash_diff::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash-diff` builds for WebAssembly without the service or kernel.
+`akash_live::diff_text` keeps the same result with the workspace error type.
 Each hunk has three lines of context per side. `old_line` and `new_line`
 are one-based; `changed` marks half-open Unicode scalar ranges within a
 line's `text`. `ending` records `lf`, `cr_lf` or `none` separately. Limits:
@@ -231,7 +233,10 @@ select the linked HEAD and index inside the grant. Without it repository
 calls explain the missing grant (422); ordinary editing and search still work.
 
 This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
-local ignore files. Working bytes are compared literally: no filters or
+local ignore files. For `git clone --local` the kernel permits shared
+object files only after verifying the loose object ID or the pack and
+v2 pack-index checksums against their names. Hard-linked working files,
+refs and Git indexes are still refused. Working bytes are compared literally: no filters or
 line-ending conversion. The compact status reports both paths of a rename
 as delete/add; `diff` pairs them. Only editor-visible
 untracked files are listed. No split or sparse indexes, recursive submodule

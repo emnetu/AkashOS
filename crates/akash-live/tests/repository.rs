@@ -388,6 +388,65 @@ async fn log_pages_and_loose_heads_supersede_packed_tips() {
 }
 
 #[tokio::test]
+async fn local_clones_read_shared_loose_objects_and_packs() {
+    let (root, _, _) = workspace();
+    let git = git(&root);
+    git(&["init", "-q", "-b", "trunk"]);
+    fs::write(root.path().join("work").join("source"), "before").unwrap();
+    git(&["add", "source"]);
+    git(&["commit", "-qm", "Start"]);
+    git(&["clone", "--local", "-q", ".", "../loose"]);
+    git(&["repack", "-adq"]);
+    git(&["prune-packed", "-q"]);
+    git(&["clone", "--local", "-q", ".", "../packed"]);
+    for name in ["loose", "packed"] {
+        let copy = root.path().join(name);
+        let objects = copy.join(".git").join("objects");
+        // Also exercise the shared-file path when Git chose to copy a file.
+        for folder in fs::read_dir(objects).unwrap() {
+            let folder = folder.unwrap();
+            if folder.file_name() == "info" {
+                continue;
+            }
+            for item in fs::read_dir(folder.path()).unwrap() {
+                let item = item.unwrap();
+                fs::hard_link(item.path(), root.path().join(item.file_name())).unwrap();
+            }
+        }
+        let kernel = LinuxKernel::new(
+            root.path().join("data"),
+            root.path().join("keys"),
+            "127.0.0.1:0",
+        )
+        .unwrap()
+        .with_project(&copy)
+        .unwrap();
+        let workspace = Workspace::new(Arc::new(kernel)).unwrap();
+        let project_id = workspace.catalog().projects[0].project_id.clone();
+        let status = workspace
+            .repository(ProjectRef {
+                project_id: project_id.clone(),
+            })
+            .await
+            .unwrap();
+        assert!(status.changes.is_empty() && !status.partial);
+        assert_eq!(status.commits[0].subject, "Start");
+        fs::write(copy.join("source"), "after").unwrap();
+        let diff = workspace
+            .diff(CompareProject {
+                project_id,
+                path: Some("source".into()),
+                comparison: Comparison::Working,
+                allow_private: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(diff.files[0].hunks[0].lines[0].text, "before");
+        assert_eq!(diff.files[0].hunks[0].lines[1].text, "after");
+    }
+}
+
+#[tokio::test]
 async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
     let (root, workspace, project) = workspace();
     fs::create_dir(root.path().join(".git")).unwrap();

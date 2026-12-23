@@ -1,13 +1,14 @@
 //! A grant to an already-open directory, not permission to open host paths.
 
 use std::{
+    ffi::OsStr,
     io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
 use cap_fs_ext::{DirEntryExt, MetadataExt};
-use cap_std::fs::{Dir, File};
+use cap_std::fs::{Dir, File, Metadata};
 use sha2::{Digest, Sha256};
 
 use crate::{KernelError, Result};
@@ -197,7 +198,7 @@ impl GrantedGit {
                 if !project_name(name) {
                     return Err(KernelError::UnsafeProject);
                 }
-                let dir = descend(&common, &format!("worktrees/{name}"))?;
+                let dir = descend(&common, format!("worktrees/{name}"))?;
                 let back = contents(ordinary(&dir, "commondir")?, 32)?;
                 if !matches!(back.trim_ascii(), b"../.." | b"..\\..") {
                     return Err(KernelError::UnsafeProject);
@@ -225,7 +226,7 @@ fn git_pointer(root: &Dir) -> io::Result<String> {
 }
 
 const MAX_ENTRIES: usize = 32_768;
-const DENIED: ErrorKind = ErrorKind::PermissionDenied;
+pub(crate) const DENIED: ErrorKind = ErrorKind::PermissionDenied;
 
 fn local_root(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() {
@@ -350,9 +351,13 @@ impl ProjectDir {
         }
     }
 
+    pub(crate) fn root(&self) -> io::Result<Dir> {
+        self.root.try_clone()
+    }
+
     fn directory(&self, path: &str) -> io::Result<Dir> {
         if path.is_empty() {
-            return self.root.try_clone();
+            return self.root();
         }
         check_project_path(path)?;
         descend(&self.root, path)
@@ -367,7 +372,7 @@ impl ProjectDir {
         Ok((self.directory(parent)?, name))
     }
 
-    fn guard(&self) -> io::Result<std::sync::MutexGuard<'_, ()>> {
+    pub(crate) fn guard(&self) -> io::Result<std::sync::MutexGuard<'_, ()>> {
         self.writing
             .lock()
             .map_err(|_| io::Error::other("save failed"))
@@ -471,6 +476,14 @@ impl Project for ProjectDir {
         } else {
             descend(&git, parent)?
         };
+        if parent.starts_with("objects/") {
+            let (file, meta) = plain_file(&dir, name.as_ref())?;
+            let raw = contents(file, limit.min(32 << 20))?;
+            if meta.nlink() != 1 {
+                verify_shared_object(parent, name, &raw)?;
+            }
+            return Ok(raw);
+        }
         contents(ordinary(&dir, name)?, limit)
     }
 
@@ -628,7 +641,7 @@ impl ProjectEditor<'_> {
     }
 }
 
-fn sync_parent(_dir: &Dir) -> io::Result<()> {
+pub(crate) fn sync_parent(_dir: &Dir) -> io::Result<()> {
     #[cfg(unix)]
     _dir.open(".")?.sync_all()?;
     Ok(())
@@ -712,6 +725,63 @@ fn pack_name(name: &str) -> bool {
     name.strip_prefix("pack-")
         .and_then(|s| s.rsplit_once('.'))
         .is_some_and(|(hash, ext)| hex(hash, 40) && matches!(ext, "idx" | "pack"))
+}
+
+// A local clone can share immutable Git objects, not ordinary files, refs
+// or an index. Do not release even their raw bytes on the name alone.
+fn verify_shared_object(parent: &str, name: &str, raw: &[u8]) -> io::Result<()> {
+    let digest = |bytes: &[u8]| {
+        let mut hash = gix_hash::hasher(gix_hash::Kind::Sha1);
+        hash.update(bytes);
+        hash.try_finalize().map_err(|_| DENIED)
+    };
+    if parent == "objects/pack" {
+        let (body, checksum) = raw.split_last_chunk::<20>().ok_or(DENIED)?;
+        let (id, ext) = name
+            .strip_prefix("pack-")
+            .and_then(|s| s.split_once('.'))
+            .ok_or(DENIED)?;
+        let pack = match ext {
+            "pack"
+                if body.len() >= 12
+                    && matches!(&body[..8], b"PACK\0\0\0\x02" | b"PACK\0\0\0\x03") =>
+            {
+                checksum
+            }
+            "idx" if body.len() >= 8 + 256 * 4 + 20 && body.starts_with(b"\xfftOc\0\0\0\x02") => {
+                body.last_chunk::<20>().ok_or(DENIED)?
+            }
+            _ => return Err(DENIED.into()),
+        };
+        if gix_hash::ObjectId::Sha1(*pack) != id || digest(body)?.as_slice() != checksum {
+            return Err(DENIED.into());
+        }
+    } else {
+        let fan = parent.strip_prefix("objects/").ok_or(DENIED)?;
+        let mut decoder = flate2::bufread::ZlibDecoder::new(raw);
+        let mut data = Vec::new();
+        decoder
+            .by_ref()
+            .take((2 << 20) + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| DENIED)?;
+        if data.len() > 2 << 20 {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        let end = data.iter().position(|&b| b == 0).ok_or(DENIED)?;
+        let (kind, size) = std::str::from_utf8(&data[..end])
+            .ok()
+            .and_then(|s| s.split_once(' '))
+            .ok_or(DENIED)?;
+        if decoder.total_in() != raw.len() as u64
+            || !matches!(kind, "commit" | "tree" | "blob" | "tag")
+            || size != (data.len() - end - 1).to_string()
+            || digest(&data)? != format!("{fan}{name}")
+        {
+            return Err(DENIED.into());
+        }
+    }
+    Ok(())
 }
 
 /// Check a relative name, including names found only in Git metadata.
@@ -889,6 +959,15 @@ fn unchanged(file: File, expected: &[u8]) -> io::Result<()> {
 }
 
 fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
+    let (file, meta) = plain_file(dir, name.as_ref())?;
+    if meta.nlink() != 1 {
+        return Err(DENIED.into());
+    }
+    Ok(file)
+}
+
+/// Can have several names, which [`ordinary`] refuses.
+pub(crate) fn plain_file(dir: &Dir, name: &OsStr) -> io::Result<(File, Metadata)> {
     #[cfg(not(windows))]
     if !dir.symlink_metadata(name)?.is_file() {
         return Err(DENIED.into());
@@ -911,10 +990,10 @@ fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
     let meta = file.metadata()?;
     #[cfg(windows)]
     reject_reparse(&meta)?;
-    if !meta.is_file() || meta.nlink() != 1 {
+    if !meta.is_file() || meta.nlink() == 0 {
         return Err(DENIED.into());
     }
-    Ok(file)
+    Ok((file, meta))
 }
 
 #[cfg(windows)]
@@ -928,16 +1007,20 @@ fn reject_reparse(meta: &cap_std::fs::Metadata) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn descend(dir: &Dir, path: &str) -> io::Result<Dir> {
+pub(crate) fn descend(dir: &Dir, path: impl AsRef<Path>) -> io::Result<Dir> {
     Ok(Dir::from_std_file(open_beneath(
         dir,
-        path,
+        path.as_ref(),
         rustix::fs::OFlags::DIRECTORY,
     )?))
 }
 
 #[cfg(target_os = "linux")]
-fn open_beneath(dir: &Dir, path: &str, flags: rustix::fs::OFlags) -> io::Result<std::fs::File> {
+fn open_beneath(
+    dir: &Dir,
+    path: impl rustix::path::Arg,
+    flags: rustix::fs::OFlags,
+) -> io::Result<std::fs::File> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
     // NO_XDEV also excludes bind mounts, even on the same device.
     let file = openat2(
@@ -955,10 +1038,10 @@ fn open_beneath(dir: &Dir, path: &str, flags: rustix::fs::OFlags) -> io::Result<
 }
 
 #[cfg(not(target_os = "linux"))]
-fn descend(dir: &Dir, path: &str) -> io::Result<Dir> {
+pub(crate) fn descend(dir: &Dir, path: impl AsRef<Path>) -> io::Result<Dir> {
     use cap_fs_ext::DirExt;
     let mut current = dir.try_clone()?;
-    for name in path.split('/') {
+    for name in path.as_ref() {
         #[cfg(windows)]
         reject_reparse(&current.symlink_metadata(name)?)?;
         current = current.open_dir_nofollow(name)?;

@@ -8,7 +8,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use akash_kernel::{Kernel, KernelInfo, MemoryKernel, Result, Volume};
+use akash_kernel::{
+    Kernel, KernelInfo, LinuxKernel, MemoryKernel, ProjectRecovery, Result, Volume,
+};
 
 pub const NOW: i64 = 1_760_000_000_000;
 
@@ -16,6 +18,8 @@ pub struct Machine(Arc<Inner>);
 
 struct Inner {
     kernel: MemoryKernel,
+    /// Real folders, unlike the disk.
+    projects: Mutex<Vec<Arc<LinuxKernel>>>,
     state: Mutex<State>,
 }
 
@@ -28,15 +32,20 @@ struct State {
     most_bytes: Option<u64>,
     /// How many more steps until the power fails.
     power_until: Option<usize>,
-    survivors: Vec<Arc<MemoryKernel>>,
+    survivors: Vec<Arc<Machine>>,
 }
 
 impl Machine {
     pub fn new() -> Arc<Self> {
         Arc::new(Self(Arc::new(Inner {
             kernel: MemoryKernel::new(NOW).unwrap(),
+            projects: Mutex::default(),
             state: Mutex::default(),
         })))
+    }
+
+    pub fn open(&self, project: Arc<LinuxKernel>) {
+        self.0.projects.lock().unwrap().push(project);
     }
 
     pub fn set_now_ms(&self, now_ms: i64) {
@@ -61,12 +70,12 @@ impl Machine {
     }
 
     /// What the power failing at that step could have left. Empty when it wasn't reached.
-    pub fn survivors(&self) -> Vec<Arc<MemoryKernel>> {
+    pub fn survivors(&self) -> Vec<Arc<Machine>> {
         std::mem::take(&mut self.0.state.lock().unwrap().survivors)
     }
 
     /// What the power failing right now could leave.
-    pub fn without_power(&self) -> Vec<Arc<MemoryKernel>> {
+    pub fn without_power(&self) -> Vec<Arc<Machine>> {
         self.0.without_power()
     }
 
@@ -85,8 +94,14 @@ impl Machine {
 }
 
 impl Inner {
-    fn without_power(&self) -> Vec<Arc<MemoryKernel>> {
-        let after = |luck| Arc::new(self.kernel.after_power_cut(luck));
+    fn without_power(&self) -> Vec<Arc<Machine>> {
+        let after = |luck| {
+            Arc::new(Machine(Arc::new(Inner {
+                kernel: self.kernel.after_power_cut(luck),
+                projects: Mutex::new(self.projects.lock().unwrap().clone()),
+                state: Mutex::default(),
+            })))
+        };
         (0..8).map(after).collect()
     }
 
@@ -141,6 +156,10 @@ impl Kernel for Machine {
     }
     fn surface_listener(&self) -> Result<TcpListener> {
         self.0.kernel.surface_listener()
+    }
+    fn recovery(&self, project: &str) -> Option<ProjectRecovery> {
+        let projects = self.0.projects.lock().unwrap();
+        projects.iter().find_map(|kernel| kernel.recovery(project))
     }
 }
 
