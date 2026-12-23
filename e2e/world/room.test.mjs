@@ -29,6 +29,7 @@ function agents(place) {
     may_change: { is: "everything" },
     by: { agent: "model", provider: "copilot", model: "a-model" },
     state,
+    cut_off: false,
     since_ms: now - 4 * minute,
     because: state === "ready" ? "It is done, and nobody has looked at it yet." : "It is working.",
     started_ms: now - 20 * minute,
