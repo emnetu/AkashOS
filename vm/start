@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+umask 077
+qemu=${QEMU:-qemu-system-x86_64}
+available=$("$qemu" -accel help)
+set -- -accel tcg,thread=multi
+case "$(uname -s):$(uname -m)" in
+    Linux:x86_64)
+        if [ -w /dev/kvm ] && printf '%s\n' "$available" | grep -qx kvm; then
+            set -- -accel kvm "$@"
+        fi ;;
+    Darwin:x86_64)
+        if printf '%s\n' "$available" | grep -qx hvf; then
+            set -- -accel hvf "$@"
+        fi ;;
+esac
+
+while IFS= read -r arg; do set -- "$@" "$arg"; done <qemu.args
+case "$("$qemu" -display help)" in
+    *sdl*) display=sdl,gl=off,window-close=off ;;
+    *gtk*) display=gtk,gl=off,show-menubar=off,window-close=off ;;
+    *cocoa*) display=cocoa ;;
+    *) echo 'AkashOS needs a QEMU build with a graphical display.' >&2; exit 1 ;;
+esac
+if [ ! -e state.qcow2 ]; then (set -C; cat empty.qcow2 >state.qcow2); fi
+echo 'To shut down, leave fullscreen (Ctrl+Alt+F in SDL), type system_powerdown here and press Enter.'
+"$qemu" "$@" -display "$display"
+if ! grep -q 'AkashOS: service ready' boot.log || grep -q 'AkashOS: session ended' boot.log; then
+    echo 'AkashOS could not keep the session running. See boot.log.' >&2
+    exit 1
+fi
+if ! grep -q 'AkashOS: state unmounted' boot.log; then
+    echo 'AkashOS did not shut down cleanly. See boot.log.' >&2
+    exit 1
+fi
