@@ -1,14 +1,62 @@
 //! An offer can only prepare. The request is made from the confirmation itself.
 
-use akash_proto::{Deed, Offer, ProjectId, Run, RunAgent, RunStart, RunWith};
+use akash_proto::{Deed, Offer, ProjectId, Run, RunAgent, RunStart, RunState, RunWith};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::KeyboardEvent;
 
-use super::{Body, Crew, Key, New, Thing, Words, areas, follow::reach, question};
+use super::{Body, Crew, Key, New, Place, Thing, Words, World, areas, follow::reach, question};
 use crate::live;
 
 const START: &str = "Start a practice agent";
+const WAY: &str = "Have an agent do something";
+
+#[component]
+pub fn StartWay(place: Place) -> impl IntoView {
+    let world = World::expect();
+    view! {
+        <button class="link" aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
+            title="See what the practice agent may do before it starts"
+            on:mousedown=|event| event.prevent_default()
+            on:keydown=|event| if super::held_enter(&event) { event.prevent_default(); }
+            on:click=move |event| if event.is_trusted() && event.detail() < 2 {
+                begin(world, Some(place));
+            }>
+            {WAY} " " <kbd>"Ctrl Shift Enter"</kbd>
+        </button>
+    }
+}
+
+pub(super) fn begin(world: World, place: Option<Place>) {
+    world.run(Deed::PrepareRun {
+        project: place.and_then(|p| p.project.get_untracked()),
+        task: String::new(),
+    });
+}
+
+pub(super) fn watch(crew: Crew) {
+    let world = crew.world;
+    Effect::new(move |_| {
+        let Some((id, at, text)) = crew.started.get() else {
+            return;
+        };
+        if world
+            .said
+            .with(|said| said.as_ref().is_none_or(|s| s.text != text))
+        {
+            crew.started.set(None);
+        } else if world.at.get() != at
+            || !crew.runs.with(|runs| {
+                runs.iter().any(|run| {
+                    run.run_id == id && matches!(run.state, RunState::Working | RunState::NeedsYou)
+                })
+            })
+        {
+            crew.started.set(None);
+            world.said.set(None);
+        }
+    });
+}
 
 /// Keep the person's spelling and case, in particular in paths and names.
 fn task(words: &Words) -> Option<&str> {
@@ -30,7 +78,7 @@ fn task(words: &Words) -> Option<&str> {
             return Some(rest.strip_prefix("to ").unwrap_or(rest));
         }
     }
-    words.fit(START).then_some("")
+    (words.fit(START) || words.fit(WAY)).then_some("")
 }
 
 pub(super) fn offer(crew: Crew, words: &Words) -> Option<Offer> {
@@ -40,7 +88,11 @@ pub(super) fn offer(crew: Crew, words: &Words) -> Option<Offer> {
     let task = task(words)?;
     let project = crew.world.here().and_then(|p| p.project.get());
     Some(Offer {
-        label: START.into(),
+        label: if task.is_empty() {
+            START.into()
+        } else {
+            format!("{START} to {task}")
+        },
         effect: "See what it may do before it starts. No model takes part.".into(),
         way_back: true,
         deed: Deed::PrepareRun {
@@ -56,17 +108,31 @@ pub(super) fn prepare(crew: Crew, project: Option<ProjectId>, task: String) {
         world.trouble("You can’t start an agent in these sample projects.");
         return;
     }
-    let project = match project {
+    let available = |p: &Place| !p.desk && (world.sample || p.project.get_untracked().is_some());
+    let place = match project {
         Some(id) => {
             let Some(place) = world.place_of(&id) else {
                 world.trouble("That project isn’t shared any more.");
                 return;
             };
-            Some(place.key)
+            Some(place)
         }
-        None => world.here().filter(|p| !p.desk).map(|p| p.key),
+        None => world.here().filter(available).or_else(|| {
+            world.places.with_untracked(|all| {
+                let mut projects = all.iter().copied().filter(available);
+                let first = projects.next()?;
+                projects.next().is_none().then_some(first)
+            })
+        }),
     };
-    world.open(
+    open(crew, place, task);
+}
+
+fn open(crew: Crew, place: Option<Place>, task: String) {
+    let world = crew.world;
+    let project = place.map(|p| p.key);
+    crew.open(
+        place,
         New {
             id: format!("agents/prepare/{}", world.key()),
             title: if world.sample {
@@ -78,7 +144,6 @@ pub(super) fn prepare(crew: Crew, project: Option<ProjectId>, task: String) {
             line: "Before it starts".into(),
             body: areas::Body::Agents(Body::Prepare { project, task }),
         },
-        None,
     );
 }
 
@@ -94,23 +159,26 @@ pub(super) fn Prepare(
         world.places.with(|all| {
             all.iter()
                 .filter(|p| !p.desk && (world.sample || p.project.get().is_some()))
-                .map(|p| (p.key, p.name.get()))
+                .map(|p| (p.key, p.called()))
                 .collect::<Vec<_>>()
         })
     });
-    let first = match projects.get_untracked().as_slice() {
-        [(only, _)] if project.is_none() => Some(*only),
-        _ => project,
-    };
-    let selected = RwSignal::new(first);
     let target = Memo::new(move |_| {
-        let key = selected.get()?;
+        let key = project?;
         projects.with(|all| all.iter().find(|(id, _)| *id == key).cloned())
     });
     let only = move || projects.with(Vec::len) == 1 && target.with(Option::is_some);
     let task = RwSignal::new(task);
     let pending = RwSignal::new(false);
     let missing = move || target.get().is_none() || task.with(|s| s.trim().is_empty());
+    let choose = move |event| {
+        let selected = event_target_value(&event).parse().ok();
+        if selected != project && !pending.get_untracked() {
+            let words = task.get_untracked();
+            world.close(thing);
+            open(crew, selected.and_then(|key| world.place(key)), words);
+        }
+    };
     let press = move || {
         if pending.get_untracked() {
             return;
@@ -167,7 +235,8 @@ pub(super) fn Prepare(
                     }
                 }
             };
-            let project = run.project.clone();
+            let text = format!("Started a practice agent in {}.", run.project);
+            let id = run.run_id.clone();
             crew.runs.update(|runs| {
                 if !runs.iter().any(|r| r.run_id == run.run_id) {
                     runs.insert(0, run);
@@ -177,7 +246,9 @@ pub(super) fn Prepare(
             if world.thing(thing.key).is_some() {
                 world.close(thing);
             }
-            world.say(format!("Started a practice agent in {project}."), None);
+            crew.started
+                .set(Some((id, world.at.get_untracked(), text.clone())));
+            world.say(text, None);
         });
     };
     let key = move |event: KeyboardEvent| {
@@ -194,11 +265,10 @@ pub(super) fn Prepare(
                 <p class="w-agents-project">
                     "In "
                     <Show when=only fallback=move || view! {
-                        <select class="link" aria-label="Project" disabled=pending
-                            on:change=move |event| selected.set(event_target_value(&event).parse().ok())>
+                        <select class="link" aria-label="Project" disabled=pending on:change=choose>
                             <option value="">"Choose a project"</option>
                             {move || projects.get().into_iter().map(|(key, name)| view! {
-                                <option value=key selected=move || selected.get() == Some(key)>{name}</option>
+                                <option value=key selected=project == Some(key)>{name}</option>
                             }).collect_view()}
                         </select>
                     }>
@@ -246,5 +316,6 @@ mod tests {
         );
         assert_eq!(task(&Words::new("agent.rs")), None);
         assert_eq!(task(&Words::new("How many agents are working?")), None);
+        assert_eq!(task(&Words::new("Have an agent do something")), Some(""));
     }
 }

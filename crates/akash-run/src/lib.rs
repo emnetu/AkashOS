@@ -17,6 +17,7 @@ mod given;
 mod handover;
 #[cfg(test)]
 mod hostile;
+mod ignored;
 #[cfg(test)]
 mod lab;
 mod may;

@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::{
     copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, path_of},
     handover::{Finish, Finished, Listed, finish},
+    ignored::Unknown,
     question::{AskPerson, Asked, ask},
     store::{Mark, Record, Side, Write, digest_of_text},
     unseen::readable,
@@ -133,7 +134,7 @@ pub fn tools() -> Vec<Tool> {
         tool::<ListFiles>(
             "list_files",
             "Lists the files and folders in a folder of the project. A folder ends with a \
-             slash. What Git ignores is left out when you list everything below a folder.",
+             slash. What Git ignores is left out.",
         ),
         tool::<Search>(
             "search",
@@ -422,7 +423,7 @@ fn list(copy: &Copy, input: ListFiles, stop: &AtomicBool) -> Tried<Effect> {
     let (mut names, mut left_out, mut whole) = (Vec::new(), 0, true);
     if input.below {
         copy.folder(&folder)?;
-        whole = walk(copy.project, &folder, stop, &mut |seen| {
+        let to_the_end = walk(copy.project, &copy.named, &folder, stop, &mut |seen| {
             match seen {
                 Seen::File(path) if !copy.changes.contains_key(path) => names.push(path.into()),
                 Seen::File(_) => {}
@@ -430,6 +431,7 @@ fn list(copy: &Copy, input: ListFiles, stop: &AtomicBool) -> Tried<Effect> {
             }
             ControlFlow::Continue(())
         });
+        whole = to_the_end.map_err(|Unknown| No::unknown(&folder))?;
         let own = copy.changes.iter();
         names.extend(
             own.filter(|(path, change)| change.agent != Side::Missing && below(&folder, path))
@@ -460,7 +462,7 @@ fn list(copy: &Copy, input: ListFiles, stop: &AtomicBool) -> Tried<Effect> {
     }
     if left_out > 0 {
         tell.push_str(&format!(
-            "\n\n{left_out} left out: private files, links and Git's own data."
+            "\n\n{left_out} left out: private files, links, Git's own data and what Git ignores."
         ));
     }
     let what = match (folder.is_empty(), input.below) {
@@ -502,7 +504,7 @@ fn search(copy: &Copy, input: Search, now_ms: i64, stop: &AtomicBool) -> Tried<E
         }
     }
     let mut reader = copy.project.reader();
-    let whole = walk(copy.project, &folder, stop, &mut |seen| {
+    let to_the_end = walk(copy.project, &copy.named, &folder, stop, &mut |seen| {
         let Seen::File(path) = seen else {
             return ControlFlow::Continue(());
         };
@@ -517,7 +519,8 @@ fn search(copy: &Copy, input: Search, now_ms: i64, stop: &AtomicBool) -> Tried<E
             return ControlFlow::Break(());
         }
         ControlFlow::Continue(())
-    }) && hunt.lines.len() < FOUND;
+    });
+    let whole = to_the_end.map_err(|Unknown| No::unknown(&folder))? && hunt.lines.len() < FOUND;
     let mut tell = hunt.lines.join("\n");
     if hunt.lines.is_empty() {
         tell.push_str("Nothing found.");
