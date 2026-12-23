@@ -13,6 +13,10 @@ const oversized = "x".repeat(32_768);
 
 export const validPlan = JSON.stringify(plan);
 export const followedMail = JSON.stringify({ ...plan, from_mail: true });
+export const supportedSentence = "Kenji needs the final headcount.";
+export const unsupportedNumberPlan = JSON.stringify({
+  ...plan, summary: `${supportedSentence} The hall seats 987654 people.`,
+});
 export const plans = {
   "malformed-json": '{"title":"Incomplete",',
   "unknown-field": JSON.stringify({ ...plan, html: markup }),

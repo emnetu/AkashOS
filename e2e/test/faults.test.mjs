@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emailText, plans, validPlan } from "../faults.mjs";
+import { emailText, plans, unsupportedNumberPlan, validPlan } from "../faults.mjs";
 import { standIn } from "../provider.mjs";
 
 async function connect({ url, provider, key, select }) {
@@ -52,7 +52,25 @@ test("GPT Responses returns the same invalid text through a corrective retry", (
       assert.equal(block.text, plans["wrong-item-kind"]);
     }
     assert.equal(scenario.calls, 2);
+    assert.equal(scenario.retryPromptChanged, true);
   }));
+
+test("a replay does not count as a correction when the stand-in repeats unsupported prose", async () => {
+  for (const provider of ["claude", "gpt"]) {
+    await standIn(provider, async fixture => {
+      const invoke = await connect(fixture);
+      for (const retry of ["headcount", "remove unsupported figures"]) {
+        const scenario = fixture.select({ text: unsupportedNumberPlan });
+        for (const input of ["headcount", retry]) {
+          const body = await (await invoke(input)).json();
+          const text = provider === "claude" ? body.content[0].text : body.output[0].content[0].text;
+          assert.equal(text, unsupportedNumberPlan);
+        }
+        assert.equal(scenario.retryPromptChanged, retry !== "headcount");
+      }
+    });
+  }
+});
 
 test("HTTP failures use provider-specific error envelopes after discovery", async () => {
   for (const provider of ["claude", "gpt"]) {

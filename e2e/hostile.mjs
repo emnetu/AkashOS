@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { withChrome, withPage } from "./browser.mjs";
 import { api, ask, bootPath, events, origin, ProtocolError } from "./contract.mjs";
 import {
-  emailId, emailText, interrupted, invalidViews, plans,
+  emailId, emailText, interrupted, invalidViews, plans, supportedSentence, unsupportedNumberPlan,
 } from "./faults.mjs";
 import { standIn } from "./provider.mjs";
 import { skipOnboarding, withService } from "./service.mjs";
@@ -16,7 +16,7 @@ const unreachable = ["provider_unreachable"];
 const wireFailure = [...rejected, ...unreachable];
 const providerFaults = [
   ["truncated", wireFailure], ["dropped", unreachable], ["over-limit", wireFailure],
-  ["slow", unreachable], [500, unreachable], [429, rejected], [403, rejected], [401, rejected],
+  ["slow", unreachable], [500, unreachable], [429, ["usage_limit"]], [403, rejected], [401, rejected],
 ];
 
 async function submit(page, url = origin) {
@@ -78,6 +78,11 @@ async function notice(page, dir, name, reasons, wire) {
   return { reason };
 }
 
+function assertCorrectiveRetry(scenario) {
+  assert.equal(scenario.calls, 2, "Expected exactly one corrective retry");
+  assert(scenario.retryPromptChanged, "The adapter replayed the same prompt without a correction");
+}
+
 async function modelFailure(page, dir, name, scenario, reasons = ["invalid_view"]) {
   if (scenario.fault === "slow") page.setDefaultTimeout(45_000);
   const [response] = await Promise.all([askResponse(page), submit(page)]);
@@ -86,7 +91,7 @@ async function modelFailure(page, dir, name, scenario, reasons = ["invalid_view"
   const answer = events(await response.text());
   assert(!scenario.protocolError, scenario.protocolError);
   assert(scenario.calls > 0, "Stand-in was not called");
-  if (!scenario.fault) assert.equal(scenario.calls, 2, "Expected exactly one corrective retry");
+  if (!scenario.fault) assertCorrectiveRetry(scenario);
   if (scenario.inject) assert(scenario.sawMail, "Stand-in never saw the implanted email");
   assert(answer.notice, "Provider fault did not produce a Notice and Done");
   const result = await notice(page, dir, name, reasons, answer.notice);
@@ -135,6 +140,17 @@ async function putMail(item) {
     "PUT /api/test/item did not update the stored email");
 }
 
+async function modelMail(provider, scenario) {
+  const { view } = await ask(query, false);
+  assert(!scenario.protocolError, scenario.protocolError);
+  assert(view?.provenance?.by === "model" && view.provenance.provider === provider,
+    "Expected a view from the connected adapter, not a notice or local fallback");
+  const hydrated = view.cards?.some(card =>
+    card.kind === "email" && card.items?.some(i => i.id === emailId && i.body?.kind === "email"));
+  assert(hydrated, "Expected the hydrated headcount email");
+  return view;
+}
+
 async function adapterCases(browser, dir, check, boot, { provider, key, select }) {
   const original = await getMail();
   const injected = {
@@ -153,6 +169,7 @@ async function adapterCases(browser, dir, check, boot, { provider, key, select }
     assert(!probe.protocolError && probe.probes > 0 && !probe.calls,
       probe.protocolError ?? "Expected model discovery on connect");
     assert(status.id === provider && status.state?.state === "connected", "Stand-in connection failed");
+    assert.equal(status.state.method, "api_key");
   });
   if (!connected) return false;
   try {
@@ -163,15 +180,17 @@ async function adapterCases(browser, dir, check, boot, { provider, key, select }
       const scenario = select();
       const local = await ask(query);
       assert(local.view?.provenance.by === "local" && !scenario.calls, "Local composition hit the adapter");
-      const { view } = await ask(query, false);
-      assert(!scenario.protocolError && scenario.calls === 1, scenario.protocolError ?? "Expected one inference call");
-      assert(view?.provenance.by === "model" && view.provenance.provider === provider,
-        "Expected the connected adapter, not local fallback");
-      const hydrated = view.cards.some(card =>
-        card.kind === "email" && card.items.some(i => i.id === emailId && i.body.kind === "email"));
-      assert(hydrated, "Stand-in control was not hydrated");
+      await modelMail(provider, scenario);
+      assert.equal(scenario.calls, 1, "Expected one inference call");
     });
     if (!active) return false;
+    await check(`${provider}-unsupported-number`, async () => {
+      const scenario = select({ text: unsupportedNumberPlan });
+      const view = await modelMail(provider, scenario);
+      assertCorrectiveRetry(scenario);
+      assert.equal(view.summary, supportedSentence, "Expected only the unsupported sentence to be dropped");
+      return { calls: scenario.calls };
+    });
     async function exercise(label, options, reasons) {
       const name = `${provider}-${label}`;
       await check(name, () => withPage(browser, page =>

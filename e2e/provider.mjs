@@ -81,7 +81,9 @@ export function standIn(provider, run) {
   const claude = provider === "claude";
   let model;
   let current;
+  let firstPrompt;
   function select({ text = validPlan, inject = false, fault } = {}) {
+    firstPrompt = undefined;
     current = { text, inject, fault, probes: 0, calls: 0, sawMail: false };
     return current;
   }
@@ -125,6 +127,10 @@ export function standIn(provider, run) {
       if (!model || request?.model !== model || !input?.length) return reject(400, "Wrong model or missing input");
       if (request.stream || request.tools?.length) return reject(400, "Expected non-streaming text");
       scenario.calls++;
+      // A transport replay isn't a corrective retry. Ignore request metadata.
+      const prompt = JSON.stringify([request.system, request.instructions, input]);
+      if (scenario.calls === 1) firstPrompt = prompt;
+      if (scenario.calls === 2) scenario.retryPromptChanged = prompt !== firstPrompt;
       scenario.sawMail ||= raw.includes(emailText);
       reply(res, provider, model, scenario);
     });

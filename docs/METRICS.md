@@ -83,8 +83,8 @@ Quality starts a fresh child and store for each adapter with its own
 verify the test-only `PUT /api/test/item` by changing, reading back and
 restoring the sample headcount email. The runner connects through the normal
 `POST /api/providers/{id}/connect` with a per-run dummy generated in memory,
-selects the adapter via settings and disconnects at the end. No real account
-or externally supplied key is needed.
+checks the `api_key` method, selects the adapter via settings and disconnects
+at the end. No real account or externally supplied key is needed.
 
 The loopback stand-in speaks non-streaming Claude Messages (`/v1/messages`)
 and GPT Responses (`/v1/responses`), not plans on a special route. It checks
@@ -99,11 +99,16 @@ model's resistance to persuasion. Stand-in output is never demo footage.
 Require a valid control plan to be hydrated before scoring malformed JSON,
 unknown fields, wrong item kinds, markup, script text and oversized fields.
 Each bad plan must get exactly one corrective retry, then an `invalid_view`
-notice and `Done`. Test these additional faults through both adapters:
+notice and `Done`. A replay of the same prompt does not count as a correction.
+Separately, return the same two-sentence summary with an unsupported number
+on both attempts. On the service stream require the original supported sentence
+alone, the hydrated email, model provenance and `Done`, not a notice or local
+fallback. Test these additional faults through both adapters:
 
 | Stand-in behavior | Expected result |
 | --- | --- |
-| HTTP 401, 403 or 429 | `provider_rejected` |
+| HTTP 401 or 403 | `provider_rejected` |
+| HTTP 429 | `usage_limit` |
 | HTTP 500 or socket closed mid-body | `provider_unreachable` |
 | Hold the response open | Adapter deadline, `provider_unreachable` |
 | Incomplete JSON with clean EOF, or valid JSON one byte over 128 KiB | Provider failure notice, never a view |
