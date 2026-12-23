@@ -139,7 +139,7 @@ impl Memories {
 fn turn_on() -> Offer {
     Offer {
         label: "Turn on memory".into(),
-        effect: "Save only what you choose. A few relevant memories can go to your chosen provider with a question. You can turn this off.".into(),
+        effect: "AkashOS will also save useful things you type as guesses without asking each time. After a pause, your connected provider may see short candidate lines to help choose. A few relevant memories may go with a question. You can undo a save, forget memories or turn this off.".into(),
         way_back: true,
         deed: Deed::EnableMemory,
     }

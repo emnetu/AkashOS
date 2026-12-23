@@ -14,12 +14,17 @@ impl Memories {
         self.create(fact, MemorySource::RememberThis)
     }
 
-    /// The person accepted a suggestion. That doesn't make it a fact.
-    pub fn confirm_guess(&self, fact: Remember) -> Result<Remembered> {
-        self.create(fact, MemorySource::ConfirmedGuess)
+    pub fn confirm_guess(&self, id: &MemoryId) -> Result<Remembered> {
+        let mut book = self.enabled()?;
+        let mut memory = self.existing(&mut book, id)?;
+        if !memory.source.guessed() {
+            return Err(Error::NotAGuess);
+        }
+        memory.source = MemorySource::ConfirmedGuess;
+        self.replace(&book, memory)
     }
 
-    fn create(&self, fact: Remember, source: MemorySource) -> Result<Remembered> {
+    pub(super) fn create(&self, fact: Remember, source: MemorySource) -> Result<Remembered> {
         let mut book = self.enabled()?;
         let mut random = [0; 16];
         self.kernel.fill_random(&mut random)?;
@@ -38,16 +43,22 @@ impl Memories {
     /// the old version, which is sealed under this same memory's key.
     pub fn correct(&self, id: MemoryId, fact: Remember) -> Result<Remembered> {
         let mut book = self.enabled()?;
-        if !self.read(&mut book)?.iter().any(|memory| memory.id == id) {
-            return Err(Error::Missing);
-        }
-        let key = book.keys.get(&id).ok_or(Error::Missing)?;
-        let memory = Memory {
-            id,
-            at_ms: self.kernel.now_ms(),
-            source: MemorySource::Correction,
-            fact,
-        };
+        let mut memory = self.existing(&mut book, &id)?;
+        memory.source = MemorySource::Correction;
+        memory.fact = fact;
+        self.replace(&book, memory)
+    }
+
+    fn existing(&self, book: &mut Book, id: &MemoryId) -> Result<Memory> {
+        self.read(book)?
+            .into_iter()
+            .find(|m| m.id == *id)
+            .ok_or(Error::Missing)
+    }
+
+    fn replace(&self, book: &Book, mut memory: Memory) -> Result<Remembered> {
+        memory.at_ms = self.kernel.now_ms();
+        let key = book.keys.get(&memory.id).ok_or(Error::Missing)?;
         let revision = self.revision(&memory, key)?;
         let undo = self.fs.save_memories(&[revision])?[0];
         Ok(receipt((memory, undo)))
@@ -154,6 +165,7 @@ fn validate(memory: &Memory, now: i64) -> Result<()> {
         return Err(Error::Secret);
     }
     if !akash_cards::typed_text(&fact.sentence, 280)
+        || matches!(&memory.source, MemorySource::Noticed { words } if words != &fact.sentence)
         || memory.id.0.len() != 32
         || !memory.id.0.bytes().all(|b| b.is_ascii_hexdigit())
         || matches!(&fact.scope, MemoryScope::Project(place) if !id(&place.0))

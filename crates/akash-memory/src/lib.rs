@@ -1,4 +1,4 @@
-//! Only what the person deliberately saves. Nothing observes activity or the screen.
+//! Opt-in memories from the person's words. Nothing observes activity or the screen.
 
 mod forget;
 mod recall;
@@ -34,6 +34,8 @@ pub enum Error {
     Expired,
     #[error("That memory already exists. Correct it instead.")]
     Exists,
+    #[error("That memory is already something you said.")]
+    NotAGuess,
     #[error("That memory is no longer here.")]
     Missing,
     #[error("Your memories have changed. Check what you want to forget again.")]
@@ -183,7 +185,10 @@ mod tests {
         guess.scope = MemoryScope::Project(PlaceId("canal".into()));
         guess.related = vec!["note-ink".into()];
         guess.expires_ms = Some(9000);
-        from.confirm_guess(guess).unwrap();
+        let noticed = MemorySource::Noticed {
+            words: guess.sentence.clone(),
+        };
+        from.create(guess, noticed.clone()).unwrap();
         from.remember(fact("Keep the spare pens.")).unwrap();
         let file = serde_json::to_vec(&from.export().unwrap()).unwrap();
         let (_, to) = on();
@@ -192,16 +197,23 @@ mod tests {
         assert!(matches!(to.import(bad), Err(Error::Secret)));
         assert!(to.export().unwrap().is_empty());
         let imported = to.import(serde_json::from_slice(&file).unwrap()).unwrap();
-        assert!(
-            imported
-                .iter()
-                .any(|r| r.memory.source == MemorySource::ConfirmedGuess)
-        );
+        let guess = imported
+            .iter()
+            .find(|r| r.memory.source == noticed)
+            .unwrap();
+        assert!(guess.memory.source.guessed());
         assert_eq!(file, serde_json::to_vec(&to.export().unwrap()).unwrap());
         assert!(matches!(
             to.import(from.export().unwrap()),
             Err(Error::Exists)
         ));
+        let id = &guess.memory.id;
+        let yes = to.confirm_guess(id).unwrap();
+        assert!(!yes.memory.source.guessed());
+        assert!(yes.memory.id == *id && yes.memory.fact == guess.memory.fact);
+        assert!(matches!(to.confirm_guess(id), Err(Error::NotAGuess)));
+        to.fs.by(Actor::Person).undo(yes.undo).unwrap().unwrap();
+        assert_eq!(file, serde_json::to_vec(&to.export().unwrap()).unwrap());
     }
 
     #[test]

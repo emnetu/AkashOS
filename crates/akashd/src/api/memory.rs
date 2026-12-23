@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use akash_memory::{Error, Memories};
-use akash_proto::{ConfirmForget, Forget, Memory, MemoryConsent, MemoryId, MemoryQuery, Remember};
+use akash_proto::{
+    ConfirmForget, ConfirmGuess, Forget, Memory, MemoryConsent, MemoryId, MemoryQuery, Remember,
+};
 use axum::{
     Json,
     extract::{Path, State},
@@ -35,7 +37,7 @@ impl From<Error> for Fault {
     fn from(error: Error) -> Self {
         let status = match error {
             Error::Missing => StatusCode::NOT_FOUND,
-            Error::Exists | Error::Changed | Error::Off => StatusCode::CONFLICT,
+            Error::Exists | Error::Changed | Error::Off | Error::NotAGuess => StatusCode::CONFLICT,
             Error::Secret | Error::Invalid | Error::Expired | Error::Full => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
@@ -87,8 +89,8 @@ async fn remember(State(s): Shared, Body(fact): Body<Remember>) -> Reply<Respons
     access(s, move |m| m.remember(fact).map(Json)).await
 }
 
-async fn guess(State(s): Shared, Body(fact): Body<Remember>) -> Reply<Response> {
-    access(s, move |m| m.confirm_guess(fact).map(Json)).await
+async fn guess(State(s): Shared, Body(yes): Body<ConfirmGuess>) -> Reply<Response> {
+    access(s, move |m| m.confirm_guess(&yes.id).map(Json)).await
 }
 
 async fn correct(

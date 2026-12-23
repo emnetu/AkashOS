@@ -1,5 +1,7 @@
-//! Off until the person opts in. No screen capture or activity log. Only the
-//! person can save, confirm a guess, correct or import, never content or an agent.
+//! Off until the person opts in, including to automatic noticing. No screen
+//! capture or activity log. The trusted window distinguishes typed submissions
+//! from pastes; the service cannot prove physical keystrokes. A provider can
+//! select a submitted line, never write a memory or supply its words.
 //! Secret detection can miss things. Forgetting removes the record and its undo
 //! history, not exported files, backups or words already sent to a provider.
 //! A planned key change needs the old key; losing it is not a rotation.
@@ -51,19 +53,32 @@ pub struct Remember {
 }
 
 /// Supplied by the service. An imported guess must stay a guess.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MemorySource {
     RememberThis,
     Correction,
+    /// A guess until confirmed. Exactly the submitted line, not a paraphrase.
+    Noticed {
+        words: String,
+    },
     ConfirmedGuess,
-    Import { guessed: bool },
+    Import {
+        guessed: bool,
+    },
 }
 
 impl MemorySource {
-    pub fn guessed(self) -> bool {
-        matches!(self, Self::ConfirmedGuess | Self::Import { guessed: true })
+    pub fn guessed(&self) -> bool {
+        matches!(self, Self::Noticed { .. } | Self::Import { guessed: true })
     }
+}
+
+/// Confirms an existing guess. No new words or changes of scope.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmGuess {
+    pub id: MemoryId,
 }
 
 /// Plain JSON for the person to read, search or export. Not a model instruction.

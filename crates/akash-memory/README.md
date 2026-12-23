@@ -15,7 +15,7 @@ authenticated window. The window does not present these actions yet.
 | `status` | `{}` | State, message and any offer |
 | `consent` | `{"enabled":true}` or `{"enabled":false}` | New state; when turning off, an offer to forget everything kept |
 | `remember` | `Remember` | `Remembered`, with an undo number |
-| `confirm-guess` | `Remember` | Same, marked as a guess |
+| `confirm-guess` | `{"id":"..."}` | Same words and scope, no longer a guess, with undo |
 | `correct/{id}` | Replacement `Remember` | Same id, new undo number |
 | `search` | `{}` or `{"words":"labels"}`, optional `scope` | Matching memories, newest first |
 | `export` | `{}` | A plain JSON file, **not encrypted** |

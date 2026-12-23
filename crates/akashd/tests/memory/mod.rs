@@ -112,8 +112,22 @@ async fn the_download_is_a_plain_importable_file_and_a_guess_is_still_a_guess() 
     let app = service().await;
     enable(&app).await;
     let guess = "/api/memory/confirm-guess";
+    let line = "I prefer ink for labels.";
     assert_eq!(
-        post(&app, guess, fact("Maybe use ink.")).await.status,
+        post(&app, guess, fact(line)).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let id = "abcde0123456789fabcde0123456789f";
+    let mut entry = json!({"id":id,"source":{"from":"noticed","words":"Other words."},
+        "at_ms":NOW,"fact":fact(line)});
+    let import = "/api/memory/import";
+    assert_eq!(
+        post(&app, import, json!([entry])).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    entry["source"]["words"] = json!(line);
+    assert_eq!(
+        post(&app, import, json!([entry])).await.status,
         StatusCode::OK
     );
     let file = post(&app, EXPORT, json!({})).await;
@@ -124,11 +138,13 @@ async fn the_download_is_a_plain_importable_file_and_a_guess_is_still_a_guess() 
     );
     let other = service().await;
     enable(&other).await;
-    let imported = post(&other, "/api/memory/import", file.json())
-        .await
-        .json::<Value>();
-    assert_eq!(imported[0]["memory"]["source"]["from"], "confirmed_guess");
+    let imported = post(&other, import, file.json()).await.json::<Value>();
+    assert_eq!(imported[0]["memory"]["source"]["from"], "noticed");
     assert_eq!(post(&other, EXPORT, json!({})).await.body, file.body);
+    let yes = post(&other, guess, json!({"id":id})).await.json::<Value>();
+    assert_eq!(yes["memory"]["source"]["from"], "confirmed_guess");
+    assert_eq!(yes["memory"]["id"], id);
+    assert_eq!(yes["memory"]["fact"]["sentence"], line);
 }
 
 #[tokio::test]
