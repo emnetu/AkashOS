@@ -65,6 +65,26 @@ fn volumes_on_a_real_system() {
     keeps_the_volume_promises(&folder.start());
 }
 
+#[cfg(unix)]
+#[test]
+fn other_users_can_read_neither_volumes_nor_keys() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = Folder::new("rights");
+    let kernel = folder.start();
+    kernel.volume("store").unwrap();
+    kernel.sealing_key().unwrap();
+    for (name, rights) in [
+        ("volumes", 0o700),
+        ("volumes/store.akv", 0o600),
+        ("keys", 0o700),
+        ("keys/seal.key", 0o600),
+    ] {
+        let found = fs::metadata(folder.0.join(name)).unwrap().permissions();
+        assert_eq!(found.mode() & 0o777, rights, "{name}");
+    }
+}
+
 #[test]
 fn volumes_in_memory() {
     keeps_the_volume_promises(&MemoryKernel::new(0).unwrap());
