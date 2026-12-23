@@ -30,14 +30,27 @@ pub(super) fn open(crew: Crew, id: &RunId) {
         crew.world.trouble("That agent isn’t here any more.");
         return;
     };
-    crew.world.open(
+    // A row about past work can lead here while the agent is still working.
+    if run.state == RunState::NeedsYou
+        && let Some(asked) = super::Asked::of(&run)
+    {
+        return crew.show(asked);
+    }
+    if !available(&run) {
+        return crew.follow(id);
+    }
+    let task = match run.task.char_indices().nth(40) {
+        Some((end, _)) => format!("{}…", run.task[..end].trim_end()),
+        None => run.task.clone(),
+    };
+    crew.open(
+        crew.project(&run),
         New {
             id: format!("agents/review/{}", id.0),
-            title: crew.label(&run),
+            title: format!("{task} · {}", crew.label(&run)),
             line: format!("{} · Result", run.project),
             body: areas::Body::Agents(Body::Review(id.clone())),
         },
-        None,
     );
 }
 
