@@ -27,7 +27,7 @@ use crate::{
 };
 
 #[component]
-pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
+pub fn Frame(view: Arc<ViewSpec>, fresh: bool, children: Children) -> impl IntoView {
     let here = Here::expect();
     let clock = here.clock;
     let (whole, told) = (only(&view, &WHOLE), only(&view, &TOLD));
@@ -127,7 +127,7 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
             </header>
             {proof}
             <footer class="w-answer-foot line">
-                {deletion} {next} <small class="tail">{made} {connect}</small>
+                {deletion} {next} <small class="tail">{made} {children()} {connect}</small>
             </footer>
         </section>
     }

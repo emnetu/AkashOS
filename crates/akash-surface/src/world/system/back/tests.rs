@@ -167,6 +167,9 @@ fn keeping_says_when_there_was_nothing_new_to_keep() {
             not_saved: Vec::new(),
             not_saved_count: 0,
         },
+        by_hand: false,
+        by_look: false,
+        older_gone: false,
         interrupted: None,
     };
     let kept = |saved: &str| kept("harbour", &version(saved), &[version("morning")], &CLOCK).text;

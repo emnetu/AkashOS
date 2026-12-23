@@ -22,7 +22,7 @@ use crate::{
     shell::{Phase, Shell},
 };
 pub use entry::{Reopen, window_open};
-pub use http::Refused;
+pub use http::{Refused, leave};
 pub use picture::{Picture, picture};
 pub use stream::Answer;
 
@@ -129,7 +129,7 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
         memory: None,
     };
     let Ok(controller) = AbortController::new() else {
-        finish(shell, request, from, Answer::Notice(not_started()));
+        finish(shell, request, from, Answer::Notice(not_started(), None));
         return;
     };
     let signal = controller.signal();
@@ -152,8 +152,8 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
 fn finish(shell: Shell, request: AskRequest, from: Option<Rect>, answer: Answer) {
     shell.phase.set(Phase::Presenting);
     match answer {
-        Answer::View(view) => shell.canvas.present(view, from),
-        Answer::Notice(notice) => {
+        Answer::View(view, _) => shell.canvas.present(view, from),
+        Answer::Notice(notice, _) => {
             let retry = (notice.can_compose_locally && !request.compose_locally).then_some(Retry {
                 ask: request.ask,
                 from,
@@ -179,16 +179,19 @@ pub async fn answer(
     };
     let can_retry = has_model && !request.compose_locally;
     match answer {
-        Ok(Answer::View(view)) if akash_cards::check_view(&view).is_err() => {
-            Answer::Notice(invalid_view(can_retry))
+        Ok(Answer::View(view, _)) if akash_cards::check_view(&view).is_err() => {
+            Answer::Notice(invalid_view(can_retry), None)
         }
         Ok(answer) => answer,
-        Err(detail) => Answer::Notice(Notice {
-            reason: NoticeReason::Internal,
-            title: "The answer didn't arrive".into(),
-            detail,
-            can_compose_locally: can_retry,
-        }),
+        Err(detail) => Answer::Notice(
+            Notice {
+                reason: NoticeReason::Internal,
+                title: "The answer didn't arrive".into(),
+                detail,
+                can_compose_locally: can_retry,
+            },
+            None,
+        ),
     }
 }
 

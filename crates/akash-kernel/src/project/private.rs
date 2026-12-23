@@ -26,11 +26,11 @@ pub fn private_project_path(path: &str) -> bool {
 /// Whether everything in a folder is private. A folder called `secrets` isn't: most of what lies
 /// in one is code, so each of its files is judged by itself.
 pub fn private_project_folder(path: &str) -> bool {
-    path.to_ascii_lowercase().split('/').any(holds_secrets)
+    folded(path).split('/').any(holds_secrets)
 }
 
 pub(super) fn says(path: &str) -> Says {
-    let path = path.to_ascii_lowercase();
+    let path = folded(path);
     let is_at = |place: &&str| {
         path.strip_suffix(place)
             .is_some_and(|above| above.is_empty() || above.ends_with('/'))
@@ -39,6 +39,9 @@ pub(super) fn says(path: &str) -> Says {
         return Says::Private;
     }
     let (above, name) = split(&path);
+    if above.is_empty() && is_a_list(name) {
+        return Says::Private;
+    }
     let named = name_says(name);
     let mut said = above.split('/').map(folder_says).fold(named, Says::max);
     if is_code(name) || named != Says::Private && MANIFESTS.contains(&name) {
@@ -53,7 +56,20 @@ pub(super) fn says(path: &str) -> Says {
     said
 }
 
-/// A file or a folder. All names here are in lower case.
+/// In lower case, without marks that nobody sees: some file systems take `.ſsh` for `.ssh`, and
+/// some compare names without such marks.
+pub(super) fn folded(path: &str) -> String {
+    if path.is_ascii() {
+        return path.to_ascii_lowercase();
+    }
+    path.chars()
+        .filter(|c| !matches!(c, '\u{200c}'..='\u{200f}' | '\u{206a}'..='\u{206f}'))
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// A file or a folder. All names here are folded.
 fn holds_secrets(name: &str) -> bool {
     let bare = name.trim_start_matches('.');
     name.starts_with(".env")
@@ -61,6 +77,17 @@ fn holds_secrets(name: &str) -> bool {
         || HOLDERS_WITHOUT_DOT.contains(&bare)
         || HOLDER_ENDINGS.iter().any(|ending| name.ends_with(ending))
         || KEYS.iter().any(|key| bare.starts_with(key)) && !name.ends_with(".pub") && !is_code(name)
+}
+
+/// At the top of a project, `passwords.md` is somebody's list. Anywhere else it's a page about them.
+fn is_a_list(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, ending)| {
+        matches!(ending, "md" | "markdown" | "rst" | "adoc" | "asciidoc")
+            && matches!(
+                stem.replace(APART, "").trim_end_matches('s'),
+                "password" | "credential" | "secret" | "apikey" | "privatekey"
+            )
+    })
 }
 
 fn name_says(name: &str) -> Says {
@@ -91,6 +118,18 @@ fn folder_says(name: &str) -> Says {
     {
         return Says::Private;
     }
+    // `user_api_keys`, `service-accounts-old`, but not `api-key-storage`.
+    let spaced = name.replace(APART, " ");
+    let is_the_keys = |word: &&str| {
+        let mut found = spaced.match_indices(word);
+        found.any(|(at, _)| {
+            let rest = &spaced[at + word.len()..];
+            matches!(rest, "" | "s") || rest.starts_with("s ")
+        })
+    };
+    if KEY_FOLDERS.iter().any(is_the_keys) {
+        return Says::Private;
+    }
     match name {
         // Where design systems keep their colours and sizes.
         "token" | "tokens" => Says::Perhaps,
@@ -119,6 +158,15 @@ const WORDS: &[&str] = &[
     "passwords",
     "token",
     "tokens",
+];
+
+const KEY_FOLDERS: &[&str] = &[
+    "private key",
+    "privatekey",
+    "api key",
+    "apikey",
+    "service account",
+    "serviceaccount",
 ];
 
 /// With a dot these belong to the person. A project's own `docker/` is ordinary.

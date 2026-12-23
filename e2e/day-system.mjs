@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { api, bootPath, ProtocolError, send, windowTimeout } from "./contract.mjs";
 import { currentStanding, file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, enterNext, onScreen, show, textInSight, undoKey, use } from "./day-ui.mjs";
+import { action, answer, ask, crowdedPanels, enterNext, onScreen, show, textInSight, undoKey, use } from "./day-ui.mjs";
+import { still } from "./world/window.mjs";
 
 const notePath = "/api/item/note-packing";
 const history = async () => (await route("/api/history")).entries;
@@ -194,6 +195,13 @@ export async function bringBack(page, title) {
 }
 
 export async function undoAndRestore({ page, photo, confirm, probe }) {
+  let crowding;
+  async function capture(name) {
+    await still(page);
+    await photo(name);
+    const [problem] = await crowdedPanels(page);
+    if (problem) crowding ??= `${name}: ${problem}`;
+  }
   const original = await settings();
   assert(original.appearance === "auto", "This fresh window is not following the computer's appearance.");
   const target = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark";
@@ -201,16 +209,16 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
   const changed = new RegExp(`(?:AkashOS|appearance) is (?:now )?${target}\\b|changed (?:appearance )?to ${target}`, "i");
   await answer(page, responseText(page, changed), `a sentence confirming ${target} appearance`);
   const change = await changedAppearance(target);
-  await photo(target);
+  await capture(target);
   await use(page, undoButton(page), "Undo appearance", undoKey);
   await show(page.getByText(/as before:.*(?:light|dark|computer)|appearance (?:restored|undone)/i),
     "the original appearance restored");
   await appearanceBack(change, original.appearance);
-  await photo("appearance-back");
+  await capture("appearance-back");
 
   const { item } = await route(notePath);
   const card = await openNote(page, item);
-  await photo("note");
+  await capture("note");
   const remove = action(card, /^delete(?: (?:this )?note)?$/i);
   if (await onScreen(remove)) await remove.click();
   else await ask(page, `Delete my note "${item.title}"`);
@@ -231,12 +239,13 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
     throw new NotBuilt(`Asked for ${target}, undid it and opened "${item.title}". ${reason}`);
   }
   const seq = await deleted(item);
-  await photo("deleted");
+  await capture("deleted");
   await bringBack(page, item.title);
   await openNote(page, item);
   await confirm(() => restored(seq, item));
-  await photo("restored");
-  return `Asked for ${target}, undid it, deleted "${item.title}" and opened the recovered note.`;
+  await capture("restored");
+  assert(!crowding, `Appearance and note restored, but ${crowding}`);
+  return `Asked for ${target}, undid it, deleted "${item.title}" and opened the recovered note. No empty panel crowded out another.`;
 }
 
 // The runner has its own admitted window. Read just its first update, then

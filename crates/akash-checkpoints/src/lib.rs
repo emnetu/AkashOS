@@ -550,6 +550,7 @@ fn shown(project: &dyn Project, number: u64, row: Row) -> Checkpoint {
     Checkpoint {
         id: id(project, number),
         at_ms: row.at_ms,
+        by_look: row.note == LOOKED,
         note: row.note,
         covers: match row.whole {
             Some(Whole { inside, .. }) => Covers::Project {
@@ -562,6 +563,8 @@ fn shown(project: &dyn Project, number: u64, row: Row) -> Checkpoint {
                 paths: row.files.into_iter().map(|(path, _)| path).collect(),
             },
         },
+        by_hand: false,
+        older_gone: false,
         interrupted: None,
     }
 }

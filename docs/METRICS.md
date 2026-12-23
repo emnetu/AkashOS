@@ -115,8 +115,9 @@ Step 6 adds `day-preview.html` to the disposable copy. A loopback server on
 an ephemeral port serves just that file, with a one-second refresh and no
 cache. Use **Show a page** when offered, **Local address or port**
 and **Open page**, or ask `open page`
-with the port. The real page and the named editor must be in sight side by side
-both before and after editing and saving the heading. The project service
+with the port. Once the camera stops, the heading on the real page and
+its full source line in the named editor must be in sight side by side
+both before and after the edit. An empty edge of the editor does not count. The project service
 must read back the new source. A link, a screenshot or a saved file alone
 does not count.
 
@@ -153,7 +154,10 @@ Step 9 asks for the opposite appearance, uses **Undo** (not **Undo save**
 in the editor), then opens a sample note and reads its first line.
 Use Delete on the note or ask to delete it. Use **Put it back** at the
 note when it is in sight, otherwise the general **Undo**. Require the
-recovery notice to name this note, not just any earlier "Undone".
+recovery notice to name this note, not just any earlier "Undone". In
+each settled picture, fail if a blank vertical band in sight takes more
+than half a panel's height while another panel in the same column has
+content outside the camera. Text, media and input areas count as occupied.
 An explicit refusal must leave the note intact; it is not a successful
 deletion. History must link each undo to the right change. The note
 must really be gone, appear in the bin, and come back intact. The service

@@ -193,7 +193,9 @@ test("Nothing is read before someone who works without a model has said yes", as
 
 test("It may ask back first, and answers once it knows", async () => {
   const back = { doing: "Finding out what is meant.", sentence: "It's about the one ___.", waiting: "I read nothing until I know." };
-  const page = await desk(() => [wait(300), use("ask_person", back), wait(300), says("The one on the left comes first.")]);
+  const page = await desk(() => [wait(300), use("ask_person", back), wait(2500), says("The one on the left comes first.")]);
+  // What had the focus goes twice, and the keys go to the answer all the same.
+  const held = () => page.waitForFunction(() => document.activeElement?.closest(".w-answer-body"), null, { timeout: 3000 });
   await ask(page, "What comes first?");
   await page.locator(answer).getByRole("button", { name: "See the question" }).click();
   await still(page);
@@ -201,6 +203,11 @@ test("It may ask back first, and answers once it knows", async () => {
   await page.keyboard.press("Enter");
   await still(page);
   await page.keyboard.press("Escape");
+  await held();
+  const stop = page.locator(answer).getByRole("button", { name: "Stop" });
+  await stop.waitFor();
+  await stop.focus();
   await heading(page, "The one on the left comes first.");
+  await held();
   await done(page);
 });
