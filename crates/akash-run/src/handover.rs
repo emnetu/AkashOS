@@ -233,7 +233,7 @@ fn answered(handed: &Handed) -> String {
         1 => " It says that it could not find out 1 thing.".into(),
         n => format!(" It says that it could not find out {n} things."),
     };
-    format!("It answered your question. Your project is untouched.{left}")
+    format!("It looked into your question. Your project is untouched.{left}")
 }
 
 fn long(text: &str, limit: usize) -> bool {

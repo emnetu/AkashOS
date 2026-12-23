@@ -1,7 +1,8 @@
 use std::fs;
 
 use akash_proto::{
-    MayChange, PracticeStep, ProviderId, Run, RunResume, RunStart, RunState, RunStepKind, RunWith,
+    MayChange, PracticeStep, ProviderId, Run, RunReply, RunResume, RunStart, RunState, RunStepKind,
+    RunWith,
 };
 use serde_json::json;
 
@@ -194,4 +195,63 @@ async fn a_model_hears_what_it_may_change() {
             None => assert!(!opening.contains("change"), "{opening}"),
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_waits_until_the_person_has_opened_it() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let provider = ProviderId::Claude;
+    let run = start_held(&runs, MayChange::Nothing, RunWith::Model { provider }).unwrap();
+    let done = until_it(&runs, &run, RunState::Ready).await;
+    assert_eq!(
+        done.because,
+        "It looked into your question. Your project is untouched."
+    );
+    let standing = runs.standing(&shop()).unwrap();
+    assert_eq!(standing.line, "1 agent has looked into your question.");
+    assert_eq!(standing.needs[0].asks, "Kite has answered: “Done.”");
+
+    assert!(runs.seen(&run.run_id).unwrap().seen);
+    assert!(runs.standing(&shop()).is_none());
+    let more = RunResume {
+        run_id: run.run_id.clone(),
+        words: Some("And on Sundays?".into()),
+        may_change: None,
+    };
+    assert!(!runs.resume(more).unwrap().seen);
+    until_it(&runs, &run, RunState::Ready).await;
+    assert_eq!(runs.standing(&shop()).unwrap().needs.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_practice_run_shows_every_limit() {
+    let lab = with_booking();
+    fs::write(lab.project().join("README.md"), "# Shop\n").unwrap();
+    let runs = lab.open().await;
+    let [asks, held, looks] = [
+        only(&["booking/"]),
+        only(&["hours.toml"]),
+        MayChange::Nothing,
+    ]
+    .map(|may| practice(&runs, may, Vec::new()));
+
+    let asking = until_it(&runs, &asks, RunState::NeedsYou).await;
+    answer(&runs, &asking, RunReply::Choice { choice: 0 }).unwrap();
+    until_it(&runs, &asks, RunState::Ready).await;
+    let own = ["practice-run.md", "practice-run.unmentioned.md"];
+    assert_eq!(
+        changed(&runs, &asks),
+        own.map(|own| format!("booking/{own}"))
+    );
+
+    let held = until_it(&runs, &held, RunState::Ready).await;
+    assert!(changed(&runs, &held).is_empty());
+    assert!(kinds(&runs, &held).contains(&RunStepKind::Refused));
+
+    until_it(&runs, &looks, RunState::Ready).await;
+    let found = runs.review(&looks.run_id).unwrap().handed.unwrap().found;
+    let places = found.iter().map(|found| found.place.as_ref());
+    let lines = places.map(|place| place.map(|place| place.lines.join("\n")));
+    assert_eq!(lines.collect::<Vec<_>>(), [None, Some("# Shop".into())]);
 }
