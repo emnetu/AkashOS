@@ -1,8 +1,5 @@
 //! The person's settings and what they pinned, kept as private records.
 
-use std::sync::PoisonError;
-
-use akash_cards::check_view;
 use akash_fs::Result;
 use akash_proto::{Placement, PlacementContent, ProviderId, Settings};
 use axum::http::StatusCode;
@@ -33,7 +30,7 @@ impl Services {
 
     /// Requests stop going to a provider the person disconnected.
     pub fn forget_provider(&self, id: ProviderId) -> Result<()> {
-        let _alone = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _alone = self.alone();
         let mut settings = self.settings()?;
         if settings.provider == Some(id) {
             settings.provider = None;
@@ -72,9 +69,12 @@ impl Services {
     }
 
     pub fn pin(&self, placement: &Placement) -> Reply<()> {
-        // Said now, because an invalid view would silently be missing after a restart.
+        // Said now, because a view that can't be shown would silently be missing later, and
+        // would take the place of the one pinned here before.
         let valid = match &placement.content {
-            PlacementContent::View { view } => check_view(view).is_ok(),
+            PlacementContent::View { view } => {
+                !matches!(self.agent.refresh(view.clone()), Ok(None))
+            }
             PlacementContent::Live { height, .. } => *height > 0.0 && placement.width > 0.0,
         };
         if !valid {

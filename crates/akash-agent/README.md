@@ -39,8 +39,9 @@ for plan access and selects a listed model from this account's catalog.
 [Plan requests](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 use the public Responses API and require a completed stream, not just text.
 An interrupted stream, refusal or usage limit is a notice, not a request
-charged to another account. Refreshes are serialized and rotate the protected
-credentials together.
+charged to another account. Refreshes are serialized. New tokens are saved
+before they are checked, so an outage in between cannot lose them. **Tokens that
+are not kept are revoked**, for example after a refused sign-in.
 
 AkashOS supports one ChatGPT registration at a time.
 [Disconnect](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
@@ -94,11 +95,13 @@ and the remaining view is validated again. This checks values, not what the
 model says about them. Other invalid output after one correction is a notice.
 
 Connection and turn deadlines are 12 and 35 seconds respectively. Dropping
-the response cancels the operation.
+the response cancels the operation, and so does disconnecting its provider.
 
 Provider records are sealed with XChaCha20-Poly1305, a fresh kernel nonce,
-`Kernel::sealing_key` and the provider as authenticated context. Never include
-credentials, prompts or provider response bodies in diagnostics.
+`Kernel::sealing_key` and the provider as authenticated context. A record
+restored without its key cannot be opened. Its provider says so, and the next
+sign-in or API key replaces it. Never include credentials, prompts or provider
+response bodies in diagnostics.
 
 ## Verification
 

@@ -106,6 +106,17 @@ fn records_are_kept_apart_by_space() {
     assert_eq!(fs.record("canvas-old", "a").unwrap().unwrap(), b"other");
 }
 
+/// Changes what is on the disk while no store is open.
+fn overwrite(kernel: &dyn Kernel, old: &str, new: &str) {
+    let volume = kernel.volume("akash").unwrap();
+    let mut bytes = vec![0; volume.len().unwrap() as usize];
+    volume.read_at(0, &mut bytes).unwrap();
+    let is_old = |bytes: &[u8]| bytes == old.as_bytes();
+    let start = bytes.windows(old.len()).position(is_old).unwrap();
+    volume.write_at(start as u64, new.as_bytes()).unwrap();
+    volume.sync().unwrap();
+}
+
 #[test]
 fn a_damaged_id_costs_nobody_an_item() {
     let kernel = Arc::new(MemoryKernel::new(0).unwrap());
@@ -113,22 +124,35 @@ fn a_damaged_id_costs_nobody_an_item() {
     fs.put_all(vec![note(0), note(1)]).unwrap();
     drop(fs);
 
-    // One flipped bit: inside the item it now says "note-0", its key still says "note-1".
-    let volume = kernel.volume("akash").unwrap();
-    let mut bytes = vec![0; volume.len().unwrap() as usize];
-    volume.read_at(0, &mut bytes).unwrap();
-    let id = br#""id":"note-1"#;
-    let start = bytes.windows(id.len()).position(|w| w == id).unwrap();
-    volume
-        .write_at((start + id.len() - 1) as u64, b"0")
-        .unwrap();
-    volume.sync().unwrap();
-    drop(volume);
-
+    // One flipped bit. The key still says "note-1".
+    overwrite(&*kernel, r#""id":"note-1""#, r#""id":"note-0""#);
     let fs = AkashFs::open(kernel).unwrap();
     for n in [0, 1] {
         assert_eq!(fs.get(&note(n).id).unwrap(), Some(note(n)));
     }
+}
+
+#[test]
+fn an_unreadable_item_costs_only_itself_and_the_log_does_not_quote_it() {
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    let mut diary = note(1);
+    diary.title = "Dear diary".into();
+    fs.put_all(vec![note(0), diary]).unwrap();
+    drop(fs);
+
+    // As after an update that expects something else in a field.
+    overwrite(&*kernel, r#""title":"Dear"#, r#""links""#);
+    let log = Path::new(env!("CARGO_TARGET_TMPDIR")).join("unreadable-item.log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(fs::File::create(&log).unwrap())
+        .finish();
+    let fs = tracing::subscriber::with_default(subscriber, || AkashFs::open(kernel)).unwrap();
+    assert_eq!(fs.get(&note(0).id).unwrap(), Some(note(0)));
+    assert_eq!(fs.get(&note(1).id).unwrap(), None);
+    let said = fs::read_to_string(&log).unwrap();
+    assert!(said.contains("note-1") && !said.contains("diary"), "{said}");
+    fs::remove_file(log).unwrap();
 }
 
 fn reading(at_ms: i64, value: f64) -> Item {

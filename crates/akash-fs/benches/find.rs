@@ -81,7 +81,9 @@ fn main() {
         let items: Vec<Item> = (others..others + more).map(|n| writer.item(n)).collect();
         others += more;
         println!("\nThe sample world and {others} other items");
-        once("save the others together", || store.put_all(items)).unwrap();
+        if more > 0 {
+            import(&store, items);
+        }
         measure(&store, &mut writer);
         drop(store);
         once("open", open);
@@ -140,6 +142,29 @@ fn measure(store: &AkashFs, writer: &mut Writer) {
         answers("find while items are saved", 3_300, |n| find(n, &[], 0));
         is_done.store(true, Ordering::Relaxed);
     });
+}
+
+/// Saves thousands of items as one change while somebody searches without a pause.
+fn import(store: &AkashFs, items: Vec<Item>) {
+    let mut slowest = Duration::ZERO;
+    thread::scope(|scope| {
+        let saving = || once("save the others together", || store.put_all(items)).unwrap();
+        let saving = scope.spawn(saving);
+        for text in REQUESTS.iter().cycle() {
+            if saving.is_finished() {
+                break;
+            }
+            let query = Query {
+                text: text.to_string(),
+                ..Query::default()
+            };
+            let start = Instant::now();
+            black_box(store.find(&query).unwrap());
+            slowest = slowest.max(start.elapsed());
+        }
+    });
+    println!("{:<32}{:>10.3}", "slowest find meanwhile", ms(slowest));
+    assert!(slowest < Duration::from_secs(1), "an import holds up finds");
 }
 
 /// Times many answers and holds them to what AkashOS promises.
