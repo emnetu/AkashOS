@@ -22,11 +22,11 @@ wasm-streams = "0.5"
 web-sys = { version = "0.3", features = [
     "AbortController", "AbortSignal", "AddEventListenerOptions", "CanvasRenderingContext2d",
     "CssStyleDeclaration", "Document", "DomRect", "DomRectList", "DomTokenList", "Element",
-    "EventTarget", "FocusEvent", "FocusOptions", "HtmlCanvasElement", "HtmlDialogElement", "HtmlElement",
+    "EventTarget", "FocusEvent", "FocusOptions", "History", "HtmlCanvasElement", "HtmlDialogElement", "HtmlElement",
     "HtmlImageElement", "HtmlInputElement", "ImageData", "KeyboardEvent", "Location",
     "MediaQueryList", "MediaQueryListEvent", "MouseEvent", "Navigator", "Node", "NodeList",
-    "Performance", "PointerEvent", "Range", "RequestRedirect", "ResizeObserver",
-    "ResizeObserverEntry", "ScrollBehavior", "ScrollIntoViewOptions", "SvgElement", "TreeWalker", "UrlSearchParams",
+    "Performance", "PointerEvent", "Range", "Request", "RequestInit", "RequestMode", "RequestRedirect", "ResizeObserver",
+    "ResizeObserverEntry", "ScrollBehavior", "ScrollIntoViewOptions", "Storage", "SvgElement", "TreeWalker", "Url", "UrlSearchParams",
     "WebGl2RenderingContext", "WebGlProgram", "WebGlShader", "WebGlUniformLocation", "WheelEvent",
     "Window",
 ] }

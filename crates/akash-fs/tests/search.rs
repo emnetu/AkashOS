@@ -214,6 +214,7 @@ fn a_pasted_key_is_answered_as_fast_as_anything_else() {
         assert!(took < Duration::from_secs(1), "{took:?}");
     }
 }
+
 #[test]
 fn links_reach_what_the_words_do_not() {
     let hits = ask(&world(), "photos for Saoirse", &[ItemKind::Media]);
@@ -251,6 +252,24 @@ fn reasons_are_short_plain_text() {
 }
 
 #[test]
+fn reasons_carry_no_address() {
+    let fs = empty();
+    for (tag, shown) in [
+        ("lamp.shop", "lamp shop"),
+        ("lamp．zip", "lamp zip"),
+        ("lamp\u{2060}.\u{e0041}xyz now.", "lamp xyz now."),
+        ("lamp https://moth.example", "lamp"),
+        ("lamp No.5, 2.50 at 3 a.m.", "lamp No.5, 2.50 at 3 a.m."),
+    ] {
+        let mut tagged = note("tagged", "Untitled", "");
+        tagged.tags.push(tag.into());
+        fs.put(tagged).unwrap();
+        let hits = ask(&fs, "lamp", &[]);
+        assert_eq!(hits[0].why, Some(format!("Tagged “{shown}”")));
+    }
+}
+
+#[test]
 fn related_starts_with_links() {
     let fs = world();
     let id = ItemId::from("email-venue-headcount");
@@ -268,6 +287,26 @@ fn related_starts_with_links() {
     assert!(!found.contains(&id.as_str()));
     assert_eq!(fs.related(&id, 2).unwrap().len(), 2);
     assert!(fs.related(&"nobody".into(), 0).unwrap().is_empty());
+}
+
+#[test]
+fn a_link_leads_both_ways() {
+    let fs = world();
+    let [email, idea] = ["email-brass-delay", "note-hinge-ideas"].map(ItemId::from);
+    let why = |from: &ItemId, to: &ItemId| {
+        let hits = fs.related(from, 0).unwrap();
+        hits.into_iter().find(|hit| hit.item.id == *to)?.why
+    };
+    // Like most links, this one is stored at one end only.
+    let links = fs.get(&idea).unwrap().unwrap().links;
+    assert!(links.iter().all(|link| link.to != email));
+    assert_eq!(why(&email, &idea).as_deref(), Some("What this is about"));
+    assert_eq!(why(&idea, &email).as_deref(), Some("About this"));
+
+    let mut unlinked = fs.get(&email).unwrap().unwrap();
+    unlinked.links.clear();
+    fs.put(unlinked).unwrap();
+    assert_ne!(why(&idea, &email).as_deref(), Some("About this"));
 }
 
 #[test]

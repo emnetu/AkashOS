@@ -1,5 +1,6 @@
 //! The only surface boundary with the service. Fixtures are opt-in, never a fallback.
 
+mod entry;
 mod fixture;
 mod http;
 mod stream;
@@ -17,6 +18,7 @@ use crate::{
     motion::{Cue, Rect},
     shell::{Phase, Shell},
 };
+pub use entry::{Reopen, window_open};
 use stream::Answer;
 
 #[derive(Clone, Copy)]
@@ -39,17 +41,13 @@ pub fn preview() -> bool {
 }
 
 pub fn boot(shell: Shell) {
+    let ticket = entry::take_ticket();
     shell.connection.boot_error.set(None);
     spawn_local(async move {
         let result: Result<Boot, String> = if preview() {
             fixture::boot().await
         } else {
-            http::json(
-                Request::get("/api/boot")
-                    .query([("utc_offset_min", shell.offset_min.to_string())])
-                    .build(),
-            )
-            .await
+            http::boot(ticket, shell.offset_min).await
         };
         match result {
             Ok(mut boot) => {

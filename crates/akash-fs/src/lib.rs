@@ -14,23 +14,39 @@ mod words;
 
 use std::{
     collections::BTreeMap,
+    fmt,
     sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
 use akash_kernel::SharedKernel;
 use akash_proto::{Hit, Item, ItemId, ItemKind};
-use index::Index;
+use describe::said;
+use index::{Entry, Index};
 use sample::Today;
 use store::Store;
 
-#[derive(Debug, thiserror::Error)]
+/// Errors end up in the log. The parser quotes what it was reading, so none of these
+/// passes on its words, only the kind of damage and where it is.
+#[derive(thiserror::Error)]
 pub enum FsError {
     #[error(transparent)]
     Kernel(#[from] akash_kernel::KernelError),
     #[error("store: {0}")]
     Store(String),
-    #[error("damaged record: {0}")]
-    Damaged(#[from] serde_json::Error),
+    #[error("damaged record: {:?} error at line {}, column {}", .0.classify(), .0.line(), .0.column())]
+    Damaged(serde_json::Error),
+}
+
+impl From<serde_json::Error> for FsError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Damaged(error)
+    }
+}
+
+impl fmt::Debug for FsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "FsError({self})")
+    }
 }
 
 pub type Result<T> = std::result::Result<T, FsError>;
@@ -83,14 +99,20 @@ impl AkashFs {
                 items.push(item);
             }
             // One unreadable item must not keep the person from everything else.
-            Err(error) => tracing::error!(id, %error, "left out an item that cannot be read"),
+            Err(error) => {
+                let error = FsError::from(error);
+                tracing::error!(id, %error, "left out an item that cannot be read");
+            }
         })?;
-        Ok(Self {
+        let fs = Self {
             kernel,
             store,
-            index: RwLock::new(Index::new(items)?),
+            index: RwLock::new(Index::new()?),
             changing: Mutex::default(),
-        })
+        };
+        let entries = fs.understand(items);
+        fs.write().insert(entries);
+        Ok(fs)
     }
 
     /// Plants the bundled sample world in an empty store, around the person's local
@@ -134,8 +156,9 @@ impl AkashFs {
                 .try_for_each(|item| change.plant_sample(item))?;
             retired.iter().try_for_each(|id| change.uproot_sample(id))
         })?;
+        let entries = self.understand(changed);
         let mut index = self.write();
-        index.insert(changed);
+        index.insert(entries);
         for id in &retired {
             index.remove(id);
         }
@@ -156,12 +179,16 @@ impl AkashFs {
     /// Saves an item, replacing any with the same id. Once this returns, the item
     /// survives a power cut. An item that could not be read back is refused, such as a
     /// metric with an infinite value.
+    ///
+    /// Every item is kept whole, however large. For finding it, only its first 100 KB
+    /// of text count, and only the first 200 of its tags and of its people.
     pub fn put(&self, item: Item) -> Result<()> {
         self.put_all(vec![item])
     }
 
     /// Saves several items as one change: all of them, or none. Where an id comes up
-    /// more than once, the last item counts.
+    /// more than once, the last item counts. Finding goes on meanwhile, but other
+    /// changes wait, so thousands of items are better saved in several parts.
     pub fn put_all(&self, items: Vec<Item>) -> Result<()> {
         let _changing = self.change();
         // Settled before leaving out what is stored already. Otherwise only the older
@@ -185,7 +212,8 @@ impl AkashFs {
             }
             Ok(())
         })?;
-        self.write().insert(items);
+        let entries = self.understand(items);
+        self.write().insert(entries);
         Ok(())
     }
 
@@ -248,6 +276,29 @@ impl AkashFs {
     /// Returns whether there was such a record.
     pub fn remove_record(&self, space: &str, key: &str) -> Result<bool> {
         self.store.write(|change| change.remove_record(space, key))
+    }
+
+    /// Works out what items say and mean, which takes far longer than storing them. In
+    /// parts, because whoever searches meanwhile has to wait while words are learned.
+    fn understand(&self, items: Vec<Item>) -> Vec<Entry> {
+        const MOST_WORDS: usize = 50_000;
+        let directions: Vec<_> = items
+            .chunks(1_000)
+            .flat_map(|items| self.read().directions(items))
+            .collect();
+        let mut entries = Vec::with_capacity(items.len());
+        let (mut part, mut words) = (Vec::new(), 0);
+        for (item, directions) in items.into_iter().zip(directions) {
+            let said = said(&item);
+            words += said.len();
+            part.push((item, said, directions));
+            if words >= MOST_WORDS {
+                entries.extend(self.write().learn(std::mem::take(&mut part)));
+                words = 0;
+            }
+        }
+        entries.extend(self.write().learn(part));
+        entries
     }
 
     fn change(&self) -> MutexGuard<'_, ()> {
