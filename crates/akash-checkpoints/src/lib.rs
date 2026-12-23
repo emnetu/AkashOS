@@ -9,16 +9,18 @@
 
 mod seal;
 mod store;
+mod tree;
 
 use std::{
     collections::HashMap,
     io,
-    sync::{Arc, Mutex, PoisonError, RwLock},
+    sync::{Arc, Mutex, PoisonError, RwLock, TryLockError},
 };
 
 use akash_kernel::{KernelError, Project, ProjectReader, SharedKernel};
-use akash_proto::CheckpointId;
+use akash_proto::{Checkpoint, CheckpointId, Covers};
 use store::{Row, Store};
+use tree::{Node, Walk, Whole};
 
 /// A larger file isn't kept.
 const MOST_FILE_BYTES: usize = 100 << 20;
@@ -34,6 +36,12 @@ pub enum Error {
     Unreadable(String),
     #[error("{0} is too large to be kept.")]
     TooLarge(String),
+    #[error("The folder of this project can't be read.")]
+    NoFolder,
+    #[error("This project has too many files to be saved as a whole.")]
+    TooMany,
+    #[error("AkashOS can't save this project as a whole.")]
+    Unsupported,
     #[error("There isn't enough room to keep earlier versions.")]
     Full,
     #[error("The earlier versions of this project were kept with another key than this machine's.")]
@@ -110,6 +118,7 @@ impl Checkpoints {
                     note: note.into(),
                     files: Vec::with_capacity(paths.len()),
                     became: None,
+                    whole: None,
                 };
                 for path in paths {
                     let found = read(&mut reader, path)?;
@@ -126,6 +135,56 @@ impl Checkpoints {
             })?;
             Ok(id(project, number))
         })
+    }
+
+    /// Saves the whole project as it is now: every file, also the hidden ones and those Git
+    /// ignores, and what Git itself stores. What is left out is named in the answer. When
+    /// this returns, all of it is on disk.
+    ///
+    /// When nothing changed since the newest one, that one is the answer. Files that change
+    /// meanwhile are read again, so this can run while someone works.
+    pub fn save(&self, project: &dyn Project, note: &str) -> Result<Checkpoint> {
+        let recovery = self.kernel.recovery(project.identity());
+        let recovery = recovery.ok_or(Error::Unsupported)?;
+        let folder = recovery.root().map_err(|_| Error::NoFolder)?;
+        self.on(project.identity(), true, |store| {
+            let _saving = store.saving.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut rows = store.rows()?.into_iter();
+            let newest = rows.find_map(|(number, row)| Some((number, row.whole.clone()?, row)));
+            let before = newest.as_ref().map(|(_, whole, _)| whole.root);
+            let at_ms = self.kernel.now_ms();
+            let saved = Walk::new(store, before)?.save(&folder)?;
+            let (whole, rest) = saved.ok_or(Error::NoFolder)?;
+            if let Some((number, newest, row)) = newest
+                && newest.root == whole.root
+            {
+                return Ok(shown(project, number, row));
+            }
+            let row = Row {
+                at_ms,
+                note: note.into(),
+                files: Vec::new(),
+                became: None,
+                whole: Some(whole),
+            };
+            let number = store.write(|change| {
+                change.pieces(&rest)?;
+                change.checkpoint(&*self.kernel, &row)
+            })?;
+            Ok(shown(project, number, row))
+        })
+    }
+
+    /// All checkpoints of a project, the newest first.
+    pub fn list(&self, project: &dyn Project) -> Result<Vec<Checkpoint>> {
+        let rows = match self.on(project.identity(), false, Store::rows) {
+            Err(Error::Gone) => Vec::new(),
+            rows => rows?,
+        };
+        let rows = rows.into_iter();
+        Ok(rows
+            .map(|(number, row)| shown(project, number, row))
+            .collect())
     }
 
     /// The newest checkpoint of what this file was before it became `now`. `None` when it
@@ -148,11 +207,21 @@ impl Checkpoints {
         let (identity, number) = parts(checkpoint)?;
         self.on(identity, false, |store| {
             let row = store.row(number)?;
+            if let Some(whole) = &row.whole {
+                return match tree::find(store, whole.root, path)? {
+                    None => Ok(None),
+                    Some(Node::File(file)) => Ok(Some(Version {
+                        data: store.contents(file.bytes, &file.pieces)?,
+                        executable: file.mode & 0o100 != 0,
+                    })),
+                    Some(_) => Err(Error::NotKept(path.into())),
+                };
+            }
             let kept = row.files.iter().find(|(kept, _)| kept == path);
             let (_, file) = kept.ok_or_else(|| Error::NotKept(path.into()))?;
-            let version = |file| {
+            let version = |file: &store::File| {
                 Ok(Version {
-                    data: store.contents(file)?,
+                    data: store.contents(file.bytes, &file.pieces)?,
                     executable: file.executable,
                 })
             };
@@ -164,7 +233,18 @@ impl Checkpoints {
     pub fn forget(&self, checkpoint: &CheckpointId) -> Result<()> {
         let (identity, number) = parts(checkpoint)?;
         let forgotten = self.on(identity, false, |store| {
-            store.write(|change| change.remove(number))
+            // While a project is saved, its pieces have to stay for the next one to tidy up.
+            let alone = store.saving.try_lock();
+            let done = store.write(|change| {
+                change.remove(number)?;
+                match alone {
+                    Err(TryLockError::WouldBlock) => Ok(()),
+                    _ => change.tidy(),
+                }
+            });
+            // Not before all of it is written.
+            drop(alone);
+            done
         });
         match forgotten {
             Err(Error::Gone) => Ok(()),
@@ -224,6 +304,25 @@ fn id(project: &dyn Project, number: u64) -> CheckpointId {
     CheckpointId(format!("{}-{number}", project.identity()))
 }
 
+fn shown(project: &dyn Project, number: u64, row: Row) -> Checkpoint {
+    Checkpoint {
+        id: id(project, number),
+        at_ms: row.at_ms,
+        note: row.note,
+        covers: match row.whole {
+            Some(Whole { inside, .. }) => Covers::Project {
+                files: inside.files,
+                bytes: inside.bytes,
+                not_saved: inside.not_saved,
+                not_saved_count: inside.not_saved_count,
+            },
+            None => Covers::Files {
+                paths: row.files.into_iter().map(|(path, _)| path).collect(),
+            },
+        },
+    }
+}
+
 fn parts(checkpoint: &CheckpointId) -> Result<(&str, u64)> {
     let (project, number) = checkpoint.0.rsplit_once('-').ok_or(Error::Gone)?;
     let plain = project.len() == 64
@@ -264,7 +363,7 @@ macro_rules! from_redb {
     };
 }
 
-from_redb!(DatabaseError TransactionError TableError StorageError CommitError);
+from_redb!(DatabaseError TransactionError TableError StorageError CommitError SetDurabilityError);
 
 fn full(error: &io::Error) -> bool {
     use io::ErrorKind::{QuotaExceeded, StorageFull};
