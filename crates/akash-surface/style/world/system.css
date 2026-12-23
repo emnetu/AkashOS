@@ -116,6 +116,19 @@
   padding: 0 var(--w-2);
 }
 
+/* The name of a project can be longer than the page is wide. */
+.w :is(.w-system-filters, .w-system-answers, .w-system-change) :is(.primary, .secondary) {
+  max-width: 100%;
+  padding-block: var(--w-1);
+  line-height: var(--w-tight);
+  text-align: left;
+  white-space: normal;
+}
+
+.w :is(.w-system-filters, .w-system-answers, .w-system-change) kbd {
+  flex: none;
+}
+
 .w .w-system-filters [aria-pressed="true"] {
   background: var(--action-wash);
   box-shadow: inset 0 0 0 1px var(--pressable);
