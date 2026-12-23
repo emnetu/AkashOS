@@ -124,6 +124,7 @@ impl Lab {
         *self.played.how.lock().unwrap() = how;
         self.played.model.play(lines);
         let run = self.runs.start(RunStart {
+            about: None,
             project_id: ProjectId("shop".into()),
             task: "Open later on Saturdays.".into(),
             with: RunWith::Model {

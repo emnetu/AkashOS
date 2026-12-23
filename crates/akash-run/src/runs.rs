@@ -17,11 +17,12 @@ use tokio::{sync::watch, task::spawn_blocking, time::sleep};
 use crate::{
     Agents, Before, Brief, Error, Place, Result, called,
     copy::{Copy, Trouble},
+    given,
     handover::in_its_copy,
     office::{Draft, Office, active},
     question::{Look, cause, choice_of, look_again, make},
     random_id,
-    store::{Record, Store},
+    store::{Mark, Record, Store},
 };
 
 /// Runs that are kept, finished ones included.
@@ -102,13 +103,21 @@ impl Runs {
         let place = place.ok_or(Error::Missing("This project isn't there any more."))?;
         let agent = office.agent(request.with.clone())?;
         let by = agent.by();
+        let run_id = RunId(random_id(&*office.kernel)?);
+        let (about, saved) = match request.about {
+            Some(about) => {
+                let copy = Copy::open(&*place.project, &office.store, &run_id)?;
+                let (about, saved) = given::about(&copy, about)?;
+                (Some(about), saved)
+            }
+            None => (None, true),
+        };
 
         // An old run may have to go, and not while it is being undone.
         let _applying = (office.records(|_| true).len() >= KEPT).then(|| self.applying());
         let _alone = office.alone();
         office.room()?;
         let old = self.dispensable()?;
-        let run_id = RunId(random_id(&*office.kernel)?);
         let now_ms = office.kernel.now_ms();
         let (because, first) = match by {
             RunAgent::Practice => (
@@ -126,6 +135,8 @@ impl Runs {
             project: place.project.identity().into(),
             project_name: place.project.name().into(),
             task: task.clone(),
+            about: about.clone(),
+            unsaved: !saved,
             by,
             script: match request.with {
                 RunWith::Practice { script } => script,
@@ -160,7 +171,20 @@ impl Runs {
             applied: None,
         });
         draft.step(RunStepKind::Started, first);
-        let run = office.save(draft, |write, _| {
+        if let Some(about) = about.as_ref().filter(|_| !saved) {
+            let step = "Its copy has other lines there than you: the file as it was saved last.";
+            draft.step(RunStepKind::Started, step).path = Some(about.path.clone());
+        }
+        let run = office.save(draft, |write, record| {
+            // The lines go to the agent with the task.
+            if let Some(about) = about.as_ref().filter(|about| !about.lines.is_empty()) {
+                let mark = Mark {
+                    at_ms: now_ms,
+                    found: true,
+                    ..Mark::default()
+                };
+                record.read += u32::from(write.mark(&run_id, &about.path, &mark)?);
+            }
             old.iter().try_for_each(|old| write.remove(&old.run_id))
         })?;
         for old in &old {
@@ -169,6 +193,8 @@ impl Runs {
         let brief = Brief {
             project: place.project.name().into(),
             task,
+            about,
+            unsaved: !saved,
             before: None,
         };
         office.employ(&run_id, place.project.clone(), agent, brief);
@@ -346,6 +372,8 @@ impl Runs {
         Ok(Brief {
             project: record.project_name.clone(),
             task: record.task.clone(),
+            about: record.about.clone(),
+            unsaved: record.unsaved,
             before: Some(Before {
                 steps: self.0.store.steps(&record.run_id)?,
                 calls: record.calls,

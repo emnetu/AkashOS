@@ -369,6 +369,7 @@ impl Office {
             project_id: place.map(|place| place.id.clone()),
             project: record.project_name.clone(),
             task: record.task.clone(),
+            about: record.about.clone(),
             by: record.by.clone(),
             state: record.state,
             since_ms: record.since_ms,

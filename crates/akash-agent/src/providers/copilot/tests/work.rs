@@ -52,6 +52,7 @@ impl Shop {
 
     fn start(&self) -> RunId {
         let run = self.runs.start(RunStart {
+            about: None,
             project_id: ProjectId("shop".into()),
             task: "Open later on Saturdays.".into(),
             with: RunWith::Model {

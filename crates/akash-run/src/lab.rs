@@ -175,6 +175,7 @@ pub(crate) fn start(runs: &Runs, script: Vec<PracticeStep>) -> Run {
 
 pub(crate) fn start_with(runs: &Runs, with: RunWith) -> crate::Result<Run> {
     runs.start(RunStart {
+        about: None,
         project_id: shop(),
         task: "Correct the opening hours.".into(),
         with,
