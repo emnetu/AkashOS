@@ -260,14 +260,17 @@ async fn saves_keep_terminators_and_undo_only_the_revision_the_person_saw() {
     let app = granted(kernel, tmp.path()).await;
     let id = &boot(&app).await.live.projects[0].project_id;
     for (path, before, proposed, after) in [
-        ("no-final", "one\r\ntwo", "one\nchange\n", "one\r\nchange"),
-        ("lf", "first\n", "two\r\nthree", "two\nthree\n"),
+        ("no-final", "one\r\ntwo", "changed\ntwo", "changed\r\ntwo"),
+        ("enter", "one\r\ntwo", "one\ntwo\n", "one\r\ntwo\r\n"),
+        ("backspace", "first\n", "first", "first"),
+        ("lf", "first\n", "two\r\nthree", "two\nthree"),
         (
             "mixed",
             "a\r\nb\nc\r\n",
             "a\nnew\nb\nc\n",
             "a\r\nnew\r\nb\nc\r\n",
         ),
+        ("mixed-end", "a\r\nb\nc", "a\nb\nc\n", "a\r\nb\nc\r\n"),
         (".env.example", "example", "sample", "sample"),
     ] {
         fs::write(root.join(path), before).unwrap();

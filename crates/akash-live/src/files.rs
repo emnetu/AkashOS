@@ -354,14 +354,7 @@ fn keep_endings(previous: &str, proposed: String) -> Result<String> {
     if previous.is_empty() || proposed.is_empty() || previous == proposed {
         return Ok(proposed);
     }
-    let mut text = proposed.replace("\r\n", "\n");
-    match (previous.ends_with('\n'), text.ends_with('\n')) {
-        (true, false) => text.push('\n'),
-        (false, true) => {
-            text.pop();
-        }
-        _ => {}
-    }
+    let text = proposed.replace("\r\n", "\n");
     if !previous.contains("\r\n") {
         return Ok(text);
     }
@@ -375,9 +368,13 @@ fn keep_endings(previous: &str, proposed: String) -> Result<String> {
     // In mixed files match unchanged lines before assigning terminators, so
     // inserting a line doesn't change the convention of every line below it.
     let normalized = previous.replace("\r\n", "\n");
+    // Like the editor, use the first break for a line that had none.
+    let usual = previous
+        .split_once('\n')
+        .is_some_and(|(first, _)| first.ends_with('\r'));
     let original = previous
         .split_inclusive('\n')
-        .map(|line| line.ends_with("\r\n"))
+        .map(|line| line.strip_suffix('\n').map_or(usual, |s| s.ends_with('\r')))
         .collect::<Vec<_>>();
     let mut endings = Vec::new();
     let mut last = 0;

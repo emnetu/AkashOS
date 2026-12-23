@@ -129,7 +129,8 @@ files and empty folders. An outside writer can still interrupt deletion
 partway through; inspect what remains before retrying. The checkpoint
 stays available for project recovery. `undo` below is for saves.
 
-Saves preserve LF/CRLF, the final-newline convention and execute bits.
+Saves preserve the file's LF/CRLF style and execute bits. The submitted
+text determines whether the last line has a newline.
 On 409 `{message, current: {text, revision}, proposed}` keep the editor
 buffer and compare it to `current`; never retry automatically. Undo also
 checks the current revision. Before a save or undo the previous bytes are
