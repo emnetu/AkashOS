@@ -191,6 +191,10 @@ pub fn ordered(
     let inside: Vec<Offer> = rest
         .extract_if(.., |offer| looks_in_files(&offer.deed))
         .collect();
+    // A project that only says something with these words isn't what they are about.
+    let name = words.after(&["go to", "open", "show"]);
+    let said = |offer: &Offer| matches!(offer.deed, Deed::Go { .. }) && !name.fit(&offer.label);
+    let said: Vec<Offer> = rest.extract_if(.., |offer| said(offer)).collect();
     let refuses = |offer: &Offer| matches!(offer.deed, Deed::NotPossible { .. });
     let can = [&exact, &begun, &rest]
         .into_iter()
@@ -209,7 +213,7 @@ pub fn ordered(
         false => (None, question),
     };
     let mut above = exact;
-    for more in [understood, begun, asked.into_iter().collect(), rest] {
+    for more in [understood, begun, rest, asked.into_iter().collect(), said] {
         let new = |offer: &Offer| !above.iter().any(|other| is_same(&other.deed, &offer.deed));
         let new: Vec<Offer> = more.into_iter().filter(new).collect();
         above.extend(new);
@@ -373,6 +377,11 @@ mod tests {
             let understood = vec![offer("Help", Deed::Help)];
             assert_eq!(first(&lower, understood, lines()), line.label);
         }
+        // An area may know more than the beginning of a sentence.
+        let typed = "start a practice agent to check the ticket rules";
+        let question = Some(offer("Ask", Deed::Help));
+        let all = ordered(&Words::new(typed), vec![refusal()], lines(), question, None);
+        assert_eq!(labels(&all.above)[0], "Start a practice agent");
         // When both say no, the one that understood the sentence says it.
         let other = Deed::NotPossible {
             what: "change the volume".into(),

@@ -164,7 +164,7 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
         "start run launch prepare get have let ask tell put send use give assign make
         set need want could can would should";
     const AROUND: &str =
-        "a an the new another one more some my our please you i we like to let's us now
+        "a an the new another one more some practice my our please you i we like to let's us now
         just hey ok okay so and this that it on strat";
     const NEXT: &[&str] = &[
         "and have it",
@@ -184,6 +184,7 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
     ];
     let has = |row: &str, word: &str| row.split_whitespace().any(|w| w == word);
     let mut verb = false;
+    let mut practice = false;
     let mut rest = text.trim_start();
     let (word, after) = loop {
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
@@ -196,6 +197,7 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
             break (word, after);
         }
         verb |= has(FIRST, &small);
+        practice |= small == "practice";
         if !has(FIRST, &small) && !has(AROUND, &small) {
             return None;
         }
@@ -253,7 +255,7 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
         })
     });
     if named.is_none() {
-        return Some(vec![prepared(task, here.place(), false)]);
+        return Some(vec![prepared(task, here.place(), false, practice)]);
     }
     // Nobody can work in a folder that isn't open.
     let places = here
@@ -262,27 +264,33 @@ fn agent(text: &str, here: &Here) -> Option<Vec<Offer>> {
         .map(|place| match place.project {
             Some(_) => {
                 let known = task.to_lowercase().contains(&called(place).to_lowercase());
-                prepared(task, Some(place), known)
+                prepared(task, Some(place), known, practice)
             }
             None => go_to(place),
         });
     Some(places.collect())
 }
 
-/// `known` when the task itself says where, so that it need not be said again.
-fn prepared(task: &str, place: Option<&Place>, known: bool) -> Offer {
+/// `known` when the task itself says where, so that it need not be said again. Whoever asked for
+/// a practice agent reads that it is one.
+fn prepared(task: &str, place: Option<&Place>, known: bool, practice: bool) -> Offer {
+    let agent = if practice {
+        "a practice agent"
+    } else {
+        "an agent"
+    };
     let project = place.and_then(|place| place.project.clone());
     let within = place.filter(|_| project.is_some() && !known);
     let within = within.map_or(String::new(), |place| format!(" in {}", called(place)));
     let (label, effect) = if task.is_empty() {
         (
-            format!("Prepare an agent{within}"),
+            format!("Prepare {agent}{within}"),
             "Say what it should do, and see what it may do first.",
         )
     } else {
         let short = shortened(task);
         (
-            format!("Prepare an agent for “{short}”{within}"),
+            format!("Prepare {agent} for “{short}”{within}"),
             "See what it may do before it starts.",
         )
     };

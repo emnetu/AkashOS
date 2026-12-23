@@ -326,6 +326,11 @@ fn a_label_says_which_file_and_where() {
             "",
             "Show the files in src/world/ask in Harbor",
         ),
+        (
+            "start a practice agent to Check it",
+            "",
+            "Prepare a practice agent for “Check it”",
+        ),
     ] {
         assert_eq!(labels(asked, at), wanted, "{asked}");
     }
