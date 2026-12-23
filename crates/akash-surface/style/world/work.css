@@ -3,8 +3,9 @@
 
 /* A file says itself what it is called, so the frame's own bar has nothing to add. */
 
+/* It never grows with a long line. */
 .w-full[data-work] {
-  grid-template-rows: minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
 
 .w-full[data-work] > .w-bar {
@@ -182,6 +183,7 @@
   flex: none;
   padding: var(--space-3) var(--space-4);
 }
+
 .w-work-refused {
   display: grid;
   justify-items: start;
