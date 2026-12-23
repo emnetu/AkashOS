@@ -12,7 +12,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlElement, KeyboardEvent};
 
 use super::{Controls, Crew, Desk, Reading, decision::Part, question};
-use crate::live;
+use crate::{live, world::work::diff};
 
 fn answered(crew: Crew, run: &Run) -> Option<AnyView> {
     let q = run.question.as_ref()?;
@@ -141,7 +141,14 @@ pub(super) fn show(
         event.prevent_default();
     };
     let back = move |event: KeyboardEvent| {
-        if question::plain(&event) && event.key() == "ArrowLeft" && count > 0 {
+        if question::plain(&event)
+            && event.key() == "ArrowLeft"
+            && count > 0
+            && event
+                .target()
+                .and_then(|t| t.dyn_into::<HtmlElement>().ok())
+                .is_some_and(|t| t.scroll_left() == 0)
+        {
             event.prevent_default();
             go(selected.get_untracked());
         }
@@ -212,11 +219,11 @@ pub(super) fn show(
                     <span class="w-agents-quiet">" · " <kbd>"↑ ↓"</kbd> " Choose " <kbd>"→"</kbd> " Into its lines"</span>
                 })}
             </p>
-            {run.report.as_ref().map(|report| view! { <p class="w-agents-said"><q dir="auto">{report.0.clone()}</q></p> })}
             {(count > 0).then(|| view! {
                 <ol class="choices">{rows}</ol>
             })}
             {not_done}
+            {run.report.as_ref().map(|report| view! { <p class="w-agents-said"><q dir="auto">{report.0.clone()}</q></p> })}
             <p class="w-agents-quiet">"Nobody has tried it yet: agents can’t run anything."</p>
         </div>
     }.into_any();
@@ -284,7 +291,7 @@ fn comparison(lines: &[DiffLine]) -> AnyView {
     if lines.is_empty() {
         return view! { <p>"No text to show here."</p> }.into_any();
     }
-    super::super::lines::excerpt(lines)
+    diff::excerpt(lines.to_vec())
 }
 
 #[component]
@@ -320,8 +327,8 @@ fn Whole(id: RunId, path: String, more: u32) -> impl IntoView {
                 .map(|(who, hunks)| view! {
                     <strong>{who}</strong>
                     {match hunks {
-                        None => "It can’t be compared as text.".into_any(),
-                        Some(hunks) => hunks.iter().map(|h| comparison(&h.lines)).collect_view().into_any(),
+                        None => "It can’t be shown as text.".into_any(),
+                        Some(hunks) => diff::lines(hunks.clone()),
                     }}
                 }).collect_view().into_any()),
             Err(message) => Some(view! { <p role="alert">{message.clone()}</p> }.into_any()),
