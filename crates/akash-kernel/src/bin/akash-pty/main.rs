@@ -1,6 +1,6 @@
 //! Only in the optional Linux workspace image. No command argument.
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 mod sandbox;
 
 #[cfg(not(target_os = "linux"))]
@@ -46,7 +46,6 @@ mod worker {
     use akash_kernel::{SERVICE_UID, WORKER_UID};
     use nix::{
         sys::{
-            prctl,
             signal::{Signal, kill},
             stat::{Mode, umask},
             wait::{WaitPidFlag, WaitStatus, waitpid},
@@ -76,7 +75,7 @@ mod worker {
         }
         let listener = UnixListener::bind(SOCKET)?;
         fs::set_permissions(SOCKET, fs::Permissions::from_mode(0o660))?;
-        let slots = Arc::new(Semaphore::new(8));
+        let slots = Arc::new(Semaphore::new(16));
         let mut stop = signal(SignalKind::terminate())?;
         loop {
             let (socket, _) = tokio::select! {
@@ -109,9 +108,7 @@ mod worker {
     pub fn supervise() -> io::Result<()> {
         // One subreaper per lease: even a job which starts a new session
         // is our child when its parent exits, never another terminal's job.
-        prctl::set_child_subreaper(true)?;
         let children = "/proc/thread-self/children";
-        File::open(children)?;
         let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
         let result = session(socket);
         loop {

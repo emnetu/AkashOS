@@ -25,6 +25,7 @@ use api::Api;
 use vault::Access;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const COPILOT_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(30);
 const TURN_TIMEOUT: Duration = Duration::from_secs(35);
 
 fn model(id: ProviderId) -> &'static str {
@@ -289,9 +290,12 @@ impl Agent {
             (ProviderId::Copilot, Connect::SignIn) => {
                 let mut guard = self.providers.login.lock().await;
                 *guard = None;
-                match timeout(CONNECT_TIMEOUT, copilot::connect(self.kernel.clone()))
-                    .await
-                    .map_err(|_| Problem::Timeout)??
+                match timeout(
+                    COPILOT_SIGN_IN_TIMEOUT,
+                    copilot::connect(self.kernel.clone()),
+                )
+                .await
+                .map_err(|_| Problem::Timeout)??
                 {
                     copilot::Connection::Ready(access) => access,
                     copilot::Connection::Waiting(login) => {

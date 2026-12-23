@@ -114,8 +114,10 @@ period. After one correction, sentences with unsupported figures are dropped
 and the remaining view is validated again. This checks values, not what the
 model says about them. Other invalid output after one correction is a notice.
 
-Connection and turn deadlines are 12 and 35 seconds respectively. Dropping
-the response cancels the operation, and so does disconnecting its provider.
+Connection checks take up to 12 seconds, except for starting Copilot and
+getting its initial sign-in challenge, which can take up to 30 seconds.
+Turns have a 35-second deadline. Dropping the response cancels the operation,
+and so does disconnecting its provider.
 
 Provider records are sealed with XChaCha20-Poly1305, a fresh kernel nonce,
 `Kernel::sealing_key` and the provider as authenticated context. A record

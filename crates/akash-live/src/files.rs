@@ -1,12 +1,14 @@
 use std::{io, time::Duration};
 
-use akash_kernel::Project;
-use akash_proto::{ProjectEntry, ProjectFile, ProjectId, ProjectPath, SaveFile, WatchFile};
+use akash_kernel::{Project, private_project_path};
+use akash_proto::{
+    OpenFile, ProjectEntry, ProjectFile, ProjectId, ProjectPath, SaveFile, WatchFile,
+};
 use sha2::{Digest, Sha256};
 
 use crate::{Error, Result, Workspace};
 
-const MAX_TEXT: usize = 256 * 1024;
+pub(crate) const MAX_TEXT: usize = 256 * 1024;
 
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
@@ -42,24 +44,45 @@ impl Workspace {
     }
 
     pub async fn list(&self, request: ProjectPath) -> Result<Vec<ProjectEntry>> {
+        let inspecting = self.inspecting.clone();
         self.work(request.project_id, move |project, _| {
-            Ok(project
-                .list(&request.path)?
+            let mut entries: Vec<_> = project
+                .browse(&request.path)?
                 .into_iter()
                 .map(|e| ProjectEntry {
+                    reason: if e.link {
+                        Some("Links cannot be opened from a project.".into())
+                    } else if e.name.eq_ignore_ascii_case(".git") {
+                        Some("Git metadata is not available in the editor.".into())
+                    } else if e.blocked {
+                        Some("This name or file type cannot be opened safely.".into())
+                    } else {
+                        None
+                    },
                     name: e.name,
                     directory: e.directory,
+                    private: e.private,
+                    blocked: e.blocked,
+                    size: e.size,
+                    link: e.link,
+                    changed: None,
                 })
-                .collect())
+                .collect();
+            if let Ok(_slot) = inspecting.try_acquire()
+                && let Err(error) =
+                    crate::repository::mark_changes(project, &request.path, &mut entries)
+                && !matches!(error, Error::Missing)
+            {
+                tracing::debug!(%error, "Git decorations unavailable for project listing");
+            }
+            Ok(entries)
         })
         .await
     }
 
-    pub async fn read(&self, request: ProjectPath) -> Result<ProjectFile> {
+    pub async fn read(&self, request: OpenFile) -> Result<ProjectFile> {
         self.work(request.project_id, move |project, id| {
-            let bytes = project.read(&request.path, MAX_TEXT)?;
-            let text = String::from_utf8(bytes).map_err(|_| Error::Binary)?;
-            file(id, &request.path, text)
+            read_file(project, id, &request.path, request.allow_private)
         })
         .await
     }
@@ -85,9 +108,10 @@ impl Workspace {
     pub async fn watch(&self, request: WatchFile) -> Result<Option<ProjectFile>> {
         self.project(&request.project_id)?;
         let _watch = self.watches.try_acquire().map_err(|_| Error::Busy)?;
-        let path = ProjectPath {
+        let path = OpenFile {
             project_id: request.project_id,
             path: request.path,
+            allow_private: false,
         };
         for tick in 0..=20 {
             if tick != 0 {
@@ -100,6 +124,34 @@ impl Workspace {
         }
         Ok(None)
     }
+}
+
+fn read_file(
+    project: &dyn Project,
+    id: &ProjectId,
+    path: &str,
+    allow_private: bool,
+) -> Result<ProjectFile> {
+    let bytes = if private_project_path(path) {
+        if !allow_private {
+            return Err(Error::Private);
+        }
+        project.read_private(path, MAX_TEXT)
+    } else {
+        project.read(path, MAX_TEXT)
+    }
+    .map_err(|e| match e.kind() {
+        io::ErrorKind::FileTooLarge => Error::LargeFile,
+        _ => e.into(),
+    })?;
+    if bytes.contains(&0) {
+        return Err(Error::Binary);
+    }
+    file(
+        id,
+        path,
+        String::from_utf8(bytes).map_err(|_| Error::Encoding)?,
+    )
 }
 
 fn revision(id: &ProjectId, path: &str, bytes: &[u8]) -> String {
@@ -115,7 +167,7 @@ fn revision(id: &ProjectId, path: &str, bytes: &[u8]) -> String {
 
 fn file(id: &ProjectId, path: &str, text: String) -> Result<ProjectFile> {
     if text.len() > MAX_TEXT {
-        return Err(Error::Limit);
+        return Err(Error::LargeFile);
     }
     if text.contains('\0') {
         return Err(Error::Binary);

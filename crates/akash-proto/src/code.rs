@@ -1,0 +1,183 @@
+//! Direct requests from the person's editor. Never part of a view plan.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ProjectId;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenFile {
+    pub project_id: ProjectId,
+    pub path: String,
+    /// Set only after the person chooses to open this private path.
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectSearch {
+    pub project_id: ProjectId,
+    pub kind: SearchKind,
+    pub query: String,
+    #[serde(default)]
+    pub include_ignored: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchKind {
+    Name,
+    Text,
+    Regex,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchMore {
+    pub project_id: ProjectId,
+    pub cursor: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SearchPage {
+    pub matches: Vec<SearchHit>,
+    /// Single-use. Continue even after an empty page while this is present.
+    pub cursor: Option<u64>,
+    /// Some entries were inaccessible or a resource limit was reached.
+    pub partial: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SearchHit {
+    Name {
+        path: String,
+        private: bool,
+        /// Higher scores first, also across pages.
+        score: u8,
+        /// Zero-based Unicode scalar offsets in the full path.
+        positions: Vec<u32>,
+    },
+    Text {
+        path: String,
+        /// One-based line and Unicode scalar column in the file.
+        line: u32,
+        column: u32,
+        length: u32,
+        snippet: String,
+        /// The visible part of the match in the snippet.
+        highlight: TextSpan,
+    },
+}
+
+/// Zero-based, half-open Unicode scalar offsets, not byte indexes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextSpan {
+    pub start: u32,
+    pub end: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffHunk {
+    /// One-based first lines, including context.
+    pub old_start: u32,
+    pub new_start: u32,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffLine {
+    pub kind: DiffLineKind,
+    pub old_line: Option<u32>,
+    pub new_line: Option<u32>,
+    /// The terminator is represented separately, including a missing final LF.
+    pub text: String,
+    pub ending: LineEnding,
+    pub changed: Vec<TextSpan>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffLineKind {
+    Context,
+    Removal,
+    Addition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineEnding {
+    Lf,
+    CrLf,
+    None,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompareProject {
+    pub project_id: ProjectId,
+    pub path: Option<String>,
+    pub comparison: Comparison,
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Comparison {
+    /// Index to working files.
+    Unstaged,
+    /// Last commit to index.
+    Staged,
+    /// Last commit to working files.
+    Working,
+    /// Full local commit IDs, never revision expressions.
+    Commits { from: String, to: String },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ProjectDiff {
+    pub files: Vec<FileDiff>,
+    pub partial: bool,
+    pub reasons: Vec<DiffIssue>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FileDiff {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub kind: DiffKind,
+    pub old_executable: Option<bool>,
+    pub new_executable: Option<bool>,
+    pub hunks: Vec<DiffHunk>,
+    pub issue: Option<DiffIssue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffKind {
+    Added,
+    Deleted,
+    Modified,
+    Renamed,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffIssue {
+    /// Request this file separately to see its hunks.
+    FileRequired,
+    Private,
+    Link,
+    Submodule,
+    Conflict,
+    Binary,
+    NotUtf8,
+    TooLarge,
+    Inaccessible,
+    ScanLimit,
+}
