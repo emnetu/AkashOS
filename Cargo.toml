@@ -25,6 +25,7 @@ akash-agent = { path = "crates/akash-agent" }
 anyhow = "1"
 axum = "0.8"
 getrandom = "0.3"
+image-webp = "0.2"
 redb = "5"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
