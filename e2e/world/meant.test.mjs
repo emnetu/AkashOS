@@ -213,7 +213,7 @@ test("A setting is changed by saying it, and undone the same way", async () => {
   window.clean(page);
 });
 
-test("Typing over a recalled search can make a memory, pasting over it cannot", async () => {
+test("Typing over a recalled search can make a memory, pasting or dropping over it cannot", async () => {
   await say("timeta");
   await enter();
   const field = page.getByTestId("ask");
@@ -228,12 +228,14 @@ test("Typing over a recalled search can make a memory, pasting over it cannot", 
   await page.getByRole("button", { name: "Only when I say so" }).click({ timeout: 5000 });
   await page.getByTestId("said").getByText("Remembered: we always use pnpm here").waitFor({ timeout: 5000 });
 
-  await recall();
-  // Even if the browser reports the insertion after a paste as ordinary insertText.
-  await field.dispatchEvent("paste");
-  await page.keyboard.insertText("remember that we always use yarn here");
-  await enter();
-  assert.match(await said(), /I can only remember words you type/);
+  for (const transfer of ["paste", "drop"]) {
+    await recall();
+    // The browser may report the following insertion as ordinary insertText.
+    await field.dispatchEvent(transfer);
+    await page.keyboard.insertText("remember that we always use yarn here");
+    await enter();
+    assert.match(await said(), /I can only remember words you type/, transfer);
+  }
 });
 
 test("A silent field change cannot save the old words or the new ones", async () => {
