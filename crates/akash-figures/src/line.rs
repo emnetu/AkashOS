@@ -77,7 +77,7 @@ impl Line {
             .cells
             .iter()
             .map(|c| Spot {
-                x: across.x(series.ms(c.slot)),
+                x: across.x(c.at_ms),
                 y: scale.y(c.value),
                 at_ms: c.at_ms,
                 value: c.value,

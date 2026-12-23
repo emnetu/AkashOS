@@ -5,7 +5,7 @@ use crate::{
     frame::Frame,
     line::{Line, nearest},
     series::{Series, View},
-    window::Window,
+    window::{DAY, Window},
 };
 
 /// Several metrics over the same window, a chart for each. A day is in the same place in
@@ -43,36 +43,37 @@ impl Compare {
             .map(|series| series.as_ref()?.view(window))
             .collect();
         let shown = || views.iter().flatten();
-        let finest = shown().map(|v| v.series).min_by_key(|s| s.metric.step_ms)?;
         let across = Across {
             from_ms: shown().map(|v| v.series.ms(v.begins())).min()?,
             to_ms: shown().map(|v| v.series.ms(v.last)).max()?,
-            step_ms: finest.metric.step_ms,
+            step_ms: shown().map(|v| v.series.metric.step_ms).min()?,
             now: window.now,
             frame: frame.usable(),
         };
-        let mut slots: Vec<i64> = shown()
-            .flat_map(|v| v.cells.iter().map(|c| finest.from(v.series.ms(c.slot))))
-            .collect();
-        slots.sort_unstable();
-        slots.dedup();
-        let stop = |slot: i64| {
-            let ms = finest.ms(slot).min(across.to_ms);
+        // Days all begin at midnight, but hours from two services rarely at the same
+        // second. A recording up to half a step earlier shares the stop of the later one.
+        let close = across.step_ms.min(DAY) / 2;
+        let mut times: Vec<i64> = shown().flat_map(|v| v.cells).map(|c| c.at_ms).collect();
+        times.sort_unstable_by(|a, b| b.cmp(a));
+        times.dedup_by(|earlier, kept| *kept - *earlier <= close);
+        times.reverse();
+        let stop = |at_ms: i64| {
             let spot = |view: &Option<View>| {
                 let view = view.as_ref()?;
-                let slot = view.series.during(ms);
-                view.cells.binary_search_by_key(&slot, |c| c.slot).ok()
+                let begun = view.cells.partition_point(|c| c.at_ms <= at_ms);
+                let i = begun.checked_sub(1)?;
+                (at_ms < view.series.ms(view.cells[i].slot + 1)).then_some(i)
             };
             Stop {
-                x: across.x(ms),
-                at_ms: finest.at(slot).map_or(ms, |c| c.at_ms),
+                x: across.x(at_ms),
+                at_ms,
                 spots: views.iter().map(spot).collect(),
             }
         };
         let draw = |view: &Option<View>| Some(Line::draw(view.as_ref()?, across));
         Some(Self {
             lines: views.iter().map(draw).collect(),
-            stops: slots.into_iter().map(stop).collect(),
+            stops: times.into_iter().map(stop).collect(),
             across,
         })
     }

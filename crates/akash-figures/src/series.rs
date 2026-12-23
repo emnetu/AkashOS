@@ -77,18 +77,21 @@ impl<'a> Series<'a> {
         })
     }
 
-    /// When an interval starts.
+    /// When an interval starts: at its recording if it has one, since months differ in
+    /// length.
     pub fn ms(&self, slot: i64) -> i64 {
-        narrow(i128::from(self.newest_ms) + i128::from(slot) * i128::from(self.metric.step_ms))
+        let even =
+            || i128::from(self.newest_ms) + i128::from(slot) * i128::from(self.metric.step_ms);
+        self.at(slot).map_or_else(|| narrow(even()), |c| c.at_ms)
     }
 
     /// The interval a time is in.
-    pub fn during(&self, ms: i64) -> i64 {
+    fn during(&self, ms: i64) -> i64 {
         (ms - self.newest_ms).div_euclid(self.metric.step_ms)
     }
 
     /// The first interval that starts at a time or after it.
-    pub fn from(&self, ms: i64) -> i64 {
+    fn from(&self, ms: i64) -> i64 {
         -(self.newest_ms - ms).div_euclid(self.metric.step_ms)
     }
 
