@@ -15,6 +15,7 @@ mod project;
 #[cfg(target_os = "linux")]
 mod pty;
 mod recovery;
+mod room;
 mod window;
 
 #[cfg(feature = "redb")]
@@ -31,6 +32,7 @@ pub use pty::{identity::WorkspaceIds, worker::WorkerPty};
 pub use recovery::{
     Fingerprint, ProjectRecovery, RecoveryBatch, RecoveryFile, RecoveryFolder, RecoveryKind,
 };
+pub use room::Room;
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 
@@ -93,6 +95,10 @@ pub trait Volume: Debug + Send + Sync + 'static {
     fn write_at(&self, offset: u64, data: &[u8]) -> Result<()>;
     /// Returns once everything written so far would survive a power cut.
     fn sync(&self) -> Result<()>;
+    /// An error where nobody can tell.
+    fn room(&self) -> Result<Room> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
+    }
 
     fn is_empty(&self) -> Result<bool> {
         Ok(self.len()? == 0)

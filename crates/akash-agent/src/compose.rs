@@ -24,6 +24,7 @@ use crate::{
     },
 };
 
+mod delete;
 mod glance;
 mod mail;
 mod numbers;
@@ -127,7 +128,7 @@ impl Answer {
             ),
             Some(Gap::Unmatched(_)) => (
                 self.nothing(),
-                "None of your mail, files, notes, tasks, photos or plans mention it.",
+                "None of your documents, photos or numbers mention it either. Projects weren't searched.",
             ),
             Some(Gap::Cannot(what)) => (
                 format!("AkashOS can't {what} yet"),

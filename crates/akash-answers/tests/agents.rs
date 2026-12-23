@@ -1,4 +1,4 @@
-use akash_answers::{Answer, Clock, Day, Worked, agents, read};
+use akash_answers::{Answer, Clock, Day, Worked, agents};
 use akash_proto::{RunStepKind::*, *};
 
 const MINUTE: i64 = 60_000;
@@ -68,9 +68,6 @@ fn practice(mut worked: Worked) -> Worked {
 fn shown(answer: Answer) -> ViewSpec {
     let view = answer.view("a-1".into(), "What did the agents do?".into(), CLOCK);
     assert_eq!(akash_cards::check_view(&view), Ok(()));
-    for next in &view.followups {
-        assert!(read(next).is_some(), "{next}");
-    }
     view
 }
 

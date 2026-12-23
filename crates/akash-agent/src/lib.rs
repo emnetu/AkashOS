@@ -84,8 +84,11 @@ impl Agent {
             in_code: request.in_code,
             ..here
         };
-        let newest = || self.fs.newest_undoable().ok().flatten();
-        let mut offers = offer::offers(query, &here, &newest, files);
+        let past = offer::Past {
+            undoable: &|| self.fs.newest_undoable().ok().flatten(),
+            undone: &|| self.fs.newest_undone().ok().flatten(),
+        };
+        let mut offers = offer::offers(query, &here, past, files);
         if offers.is_empty() {
             offers = offer::kept(query, &here);
         }

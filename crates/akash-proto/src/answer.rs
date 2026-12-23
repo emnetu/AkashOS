@@ -22,6 +22,8 @@ pub const MAX_SENTENCE: usize = 240;
 pub const MAX_NAME: usize = 300;
 /// Letters of a single value.
 pub const MAX_VALUE: usize = 1_000;
+/// Lines of a file in a single value.
+pub const MAX_LINES: usize = 5;
 /// Bytes of all names and values together.
 pub const MAX_TEXT: usize = 256 * 1024;
 
@@ -186,8 +188,14 @@ pub enum Value {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },
-    /// Lines of a file, exactly as they stand there. They are quotations too.
+    /// A line of a file. It is a quotation too.
     Code(String),
+    /// Lines of a file that follow each other, with the number of the first. They stand below
+    /// each other as they do there, also the empty ones.
+    Lines {
+        from: u32,
+        lines: Vec<String>,
+    },
     /// Where a file is in its project.
     Path(String),
     Number {

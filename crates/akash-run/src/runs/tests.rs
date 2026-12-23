@@ -81,7 +81,7 @@ async fn an_answer_brings_its_lines_and_is_seen_to_be_read() {
     let need = runs.standing(&shop()).unwrap().needs.remove(0);
     assert_eq!(
         need.asks,
-        "Practice run Kite asks: “On Saturdays the shop opens at ….”"
+        "“Correct the opening hours”: practice run Kite asks “On Saturdays the shop opens at ….”"
     );
     assert_eq!(need.offers[1].label, "“7”");
     let deed = Deed::AnswerRun {
@@ -117,6 +117,11 @@ async fn an_answer_brings_its_lines_and_is_seen_to_be_read() {
     let steps = [Started, Looked, Asked, Answered, Changed, Looked, Finished];
     assert_eq!(kinds(&runs, &done), steps);
     assert_eq!(done.changed, 1);
+    let need = runs.standing(&shop()).unwrap().needs.remove(0);
+    assert_eq!(
+        need.asks,
+        "“Correct the opening hours”: practice run Kite is finished. 1 changed file waits for your review."
+    );
     let hours = fs::read_to_string(lab.project().join("hours.toml")).unwrap();
     assert_eq!(hours, HOURS);
 }
@@ -161,10 +166,9 @@ async fn agents_that_ask_the_same_are_one_need() {
     };
     assert_eq!(both.offers[1].deed, deed);
     assert_eq!(both.since_ms, first.asked_ms);
-    assert!(
-        sunday
-            .asks
-            .starts_with("Practice run Teal asks: “On Sundays")
+    assert_eq!(
+        sunday.asks,
+        "“Correct the opening hours”: practice run Teal asks “On Sundays it opens at ….”"
     );
 
     answer(&runs, &asking[0], RunReply::Choice { choice: 1 }).unwrap();

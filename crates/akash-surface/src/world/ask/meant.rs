@@ -206,13 +206,16 @@ fn theirs(glance: &Glance, clock: Clock) -> Vec<Theirs> {
         .collect()
 }
 
-/// What the computer is doing is an answer here, so its line asks for it.
+/// Where this window can't show what the computer is doing, its line asks for it instead.
 fn answered(mut offers: Vec<Offer>, text: &str) -> Vec<Offer> {
     for offer in &mut offers {
-        if let Deed::ShowMachine {
-            about: MachineQuestion::Memory | MachineQuestion::Processor,
-        } = offer.deed
-        {
+        let measured = matches!(
+            offer.deed,
+            Deed::ShowMachine {
+                about: MachineQuestion::Memory | MachineQuestion::Processor
+            }
+        );
+        if measured && areas::missing(&offer.deed).is_some() {
             offer.deed = Deed::Ask {
                 request: text.trim().to_owned(),
             };
