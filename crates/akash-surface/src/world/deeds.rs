@@ -5,7 +5,7 @@ use leptos::{either::Either, html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{FocusOptions, HtmlElement};
 
-use super::{areas, ask::meant::is_why_slow, flag, focus, help, state::World};
+use super::{areas, ask::meant::is_why_slow, flag, focus, help, keys::Keys, state::World};
 
 /// What was just done, in one sentence, with the way back beside it.
 #[derive(Clone, Default, PartialEq)]
@@ -210,7 +210,7 @@ pub fn Told() -> impl IntoView {
                     view! {
                         <button class="w-offer" on:click=undo>
                             "Undo "
-                            <kbd>"Alt Z"</kbd>
+                            <Keys of="Alt Z" />
                         </button>
                     }
                 })}
