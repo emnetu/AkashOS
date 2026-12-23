@@ -102,14 +102,21 @@ async fn the_beginning_of_a_new_file_is_not_the_persons() {
 
     let runs = lab.open().await;
     let shown = now(&runs, &run.run_id);
-    assert!(shown.because.ends_with("It is in 2 of 3 files."), "{}", shown.because);
+    assert!(
+        shown.because.ends_with("It is in 2 of 3 files."),
+        "{}",
+        shown.because
+    );
     runs.undo(&run.run_id).unwrap();
     assert_eq!(all(&lab), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_while_a_result_is_undone_leaves_the_rest_to_undo() {
-    for (out, how_far) in [(1, "It is in 2 of 3 files."), (3, "Nothing of it is there.")] {
+    for (out, how_far) in [
+        (1, "It is in 2 of 3 files."),
+        (3, "Nothing of it is there."),
+    ] {
         let lab = Lab::new();
         let runs = lab.open().await;
         let run = three_files(&lab, &runs).await;
@@ -155,6 +162,10 @@ async fn how_far_it_came_can_wait_until_the_project_is_open_again() {
 
     let runs = lab.open().await;
     let shown = now(&runs, &run.run_id);
-    assert!(shown.because.ends_with("It is in 2 of 3 files."), "{}", shown.because);
+    assert!(
+        shown.because.ends_with("It is in 2 of 3 files."),
+        "{}",
+        shown.because
+    );
     assert!(shown.can_undo);
 }
