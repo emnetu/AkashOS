@@ -72,75 +72,74 @@ the all-correct gate; the run completed without protocol or transport failures.
 | Service `took_us` converted to ms | 0.558 | 1.111 | 1.223 |
 | Loopback including JSON parsing | 1.177 | 1.865 | 2.758 |
 
-## Understanding rewrite, 2026-12-22
+## Understanding rewrite and preview fix, 2026-12-22
 
-`main` at `e3ce37c`, release without `test-hooks`. Same cases, order and
-grader as the baseline. Two fresh worlds gave the same scores and failure
-categories; the Tokyo deck still ranked first.
+Three revisions of `main`, release without `test-hooks`. Same cases, order
+and grader as the baseline. Two fresh worlds per newer build gave identical
+scores. The Tokyo deck still ranked first. The five remaining held-out
+failures were `card_kinds` (4) and `missing_items` (1) on both builds.
 
-| Set | Before | Rewrite | Remaining failures |
-| --- | ---: | ---: | --- |
-| Public | 29/40 (72.50%) | 40/40 (100%) | None |
-| Held-out | 10/26 (38.46%) | 21/26 (80.77%) | `card_kinds` (4), `missing_items` (1) |
+| Set | Original `1e8cd55` | Rewrite `e3ce37c` | Integrated fix `8417a0f` |
+| --- | ---: | ---: | ---: |
+| Public | 29/40 (72.50%) | 40/40 (100%) | 40/40 (100%) |
+| Held-out | 10/26 (38.46%) | 21/26 (80.77%) | 21/26 (80.77%) |
 
-The original run above did not measure prefixes. Below is the last of four
-pairs comparing the archived binary (`lookup-53vcg9`) and the rewrite
-(`lookup-7mnxCw`). No browser. Median system CPU/GPU use was 46%/94%
-and 38%/94% respectively. Each cell is **p50 / p95 / max in ms**.
+### Unfinished requests
 
-| `/api/glance` | `1e8cd55` rerun | `e3ce37c` |
-| --- | ---: | ---: |
-| Complete, service (120) | 0.759 / 1.623 / 2.015 | 5.537 / 8.498 / 9.960 |
-| Complete, loopback | 1.826 / 2.922 / 5.089 | 6.767 / 10.059 / 11.448 |
-| Every keystroke, service (1,734) | 0.528 / 2.374 / 5.750 | 5.958 / 9.547 / 15.839 |
-| Every keystroke, loopback | 1.317 / 3.405 / 6.867 | 7.397 / 11.118 / 17.359 |
-| Unfinished only, service (1,694) | 0.521 / 2.400 / 5.750 | 5.951 / 9.618 / 15.839 |
-| Unfinished only, loopback | 1.313 / 3.448 / 6.867 | 7.387 / 11.124 / 17.359 |
+**Premature negatives fell from 83/3,388 (2.45%) to 0/3,388.** Each pass
+included 1,694 unfinished keystrokes across 40 public requests. The original
+binary also made no explicit claims of absence, but left 377 previews silent
+per pass. Every unfinished lookup on the integrated fix had a headline and hits.
 
-In these four pairs on a shared host, the rewrite's median service time
-ranged from 5.537 to 7.094 ms for complete requests and 5.958 to 6.282 ms
-across all keystrokes. The slowest keystroke took 17.766 ms in the service;
-the longest loopback was 40.256 ms (6.028 ms in the service).
+| Rewrite pass | Negative headlines | Requests affected | Bare "Nothing." | Other negatives |
+| --- | ---: | ---: | ---: | ---: |
+| First | 42 (2.48%) | 31/40 | 38 | 4 |
+| Reverse order | 41 (2.42%) | 30/40 | 37 | 4 |
 
-**Premature negatives, before a fix:** 0/1,694 on the old binary versus
-42/1,694 (2.48%) across 31/40 requests on the rewrite. The same positions
-produced negatives in all four pairs. Those 42 keystrokes covered 27 distinct
-prefix strings: 38 headlines said just "Nothing.", three said "Nothing
-about ..." and one said "Nothing here mentions ..." above a hit. All 31
-requests had hits when complete. Counting zero hits alone would give 377
-before (all silent) and 41 after.
+Each pass had three "Nothing about ..." headlines and one "Nothing here
+mentions ..." above a hit. Every affected request had hits when complete.
+Four earlier original/rewrite pairs also gave 0 versus 42 negatives. The
+isolated fix (`5057b8f`) gave zero in both passes before integration.
 
-In a separate probe, `what` and `what needs` each returned "Nothing." ten
-times out of ten; `what needs a reply?` returned three replies every time.
-Two other public prefixes, `How many peop` and `How many people re`, each
-gave two different headlines and hit counts within one process.
+Separate probes repeated the same inputs 20 times in one process per build
+(`diagnostic-repeat-H0hPC3` and `diagnostic-repeat-fXTM53`):
 
-### Preview fix candidate, 2026-12-22
+- `what` and `what needs` each changed from "Nothing." 20/20 times to
+  Kenji's headcount 20/20 times. `what needs a reply?` always had three hits.
+- `How many people` explains the one-count difference. On the rewrite it
+  alternated between "Nothing." (14) and a file and an email (6). The fix
+  still varied between Kenji's headcount (14) and a file and an email (6).
+  The complete newsletter question returned 3,503 readers every time.
+  Removing negatives does not establish preview relevance or stability.
 
-Tested `5057b8f` separately, not as a build of `main`. The same release
-settings, oracle and fresh worlds gave **40/40 public and 21/26 held-out**
-twice, with the same failure categories. The Tokyo deck remained first.
+### Lookup timings
 
-**42/1,694 to 0/1,694 premature negatives** in both pairs, reversing
-the run order for the second pair. Every unfinished candidate lookup had
-a headline and hits. `what` and `what needs` both led with Kenji's headcount
-ten times out of ten, with five hits each; the complete question had three.
-This is not proof of relevance or stability: `How many people re` gave
-different headlines and hit counts in the two candidate processes.
+The original baseline did not measure prefixes. Ran the three release
+binaries in order, then in reverse, each in a new process and store. No
+browser. Wrapped `lookups` in `withLoad` to record system CPU/GPU use.
+These are shared-host measurements, not a cleared-machine comparison.
 
-The second pair below had less CPU contention than the original baseline
-comparison. Median system CPU/GPU use was 11%/96% on the rewrite
-(`lookup-NMnGA5`) and 17%/96% on the candidate (`lookup-er7xaY`). Compare
-within the pair, not across host loads. **p50 / p95 / max in ms**:
+| Build | First run (median CPU/GPU) | Reverse run (median CPU/GPU) |
+| --- | --- | --- |
+| Original | `lookup-UMGewH` (48.8%/95%) | `lookup-ZmfjSz` (29.1%/96%) |
+| Rewrite | `lookup-NJPwSC` (38.9%/96%) | `lookup-tcdDGF` (30.6%/96%) |
+| Integrated fix | `lookup-J5E0XD` (28.7%/96%) | `lookup-0yRufT` (36.4%/96%) |
 
-| `/api/glance` | `e3ce37c` rerun | `5057b8f` |
-| --- | ---: | ---: |
-| Complete, service (120) | 4.711 / 6.039 / 6.662 | 4.594 / 6.087 / 7.899 |
-| Complete, loopback | 5.507 / 6.858 / 7.532 | 5.272 / 6.871 / 8.959 |
-| Every keystroke, service (1,734) | 4.446 / 7.248 / 9.856 | 4.107 / 6.540 / 13.030 |
-| Every keystroke, loopback | 5.230 / 7.997 / 10.969 | 4.846 / 7.363 / 13.786 |
-| Unfinished only, service (1,694) | 4.430 / 7.249 / 9.856 | 4.096 / 6.543 / 13.030 |
-| Unfinished only, loopback | 5.220 / 8.020 / 10.969 | 4.820 / 7.380 / 13.786 |
+**p50 / p95 / max in ms**, computed from both runs' individual samples,
+not averages of percentiles. Counts are per build.
+
+| `/api/glance` | Original | Rewrite | Integrated fix |
+| --- | ---: | ---: | ---: |
+| Complete, service (240) | 0.637 / 1.477 / 2.490 | 5.582 / 8.134 / 9.305 | 4.623 / 6.644 / 7.248 |
+| Complete, loopback | 1.182 / 2.628 / 4.493 | 6.603 / 9.347 / 10.634 | 5.491 / 7.796 / 8.462 |
+| Every keystroke, service (3,468) | 0.396 / 2.047 / 6.619 | 4.838 / 7.993 / 12.143 | 4.282 / 6.436 / 9.302 |
+| Every keystroke, loopback | 0.867 / 2.705 / 7.653 | 5.665 / 8.997 / 13.227 | 5.058 / 7.514 / 10.189 |
+| Unfinished only, service (3,388) | 0.392 / 2.082 / 6.619 | 4.838 / 8.010 / 12.143 | 4.273 / 6.436 / 9.302 |
+| Unfinished only, loopback | 0.861 / 2.737 / 7.653 | 5.661 / 9.028 / 13.227 | 5.050 / 7.508 / 10.189 |
+
+In the four earlier pairs, the rewrite's median service time ranged from
+5.537 to 7.094 ms for complete requests and 5.958 to 6.282 ms across all
+keystrokes. The longest loopback was 40.256 ms (6.028 ms in the service).
 
 ## First surface run, 2026-12-22 (diagnostic)
 
