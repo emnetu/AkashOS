@@ -1,15 +1,18 @@
 //! The only surface boundary with the service. Fixtures are opt-in, never a fallback.
 
+mod entry;
 mod fixture;
 mod http;
 mod stream;
 
 use akash_proto::{
     Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemId, Notice,
-    NoticeReason, Placement, ProviderId, ProviderStatus, Settings, Stage,
+    NoticeReason, PlaceId, Placement, PlacementContent, ProviderId, ProviderStatus, Settings, Spot,
+    Stage, StreamEvent, StreamRequest, Viewpoint, World,
 };
 use gloo_net::http::Request;
 use leptos::prelude::*;
+use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController, AbortSignal};
 
@@ -17,7 +20,11 @@ use crate::{
     motion::{Cue, Rect},
     shell::{Phase, Shell},
 };
+pub use entry::{Reopen, window_open};
+pub use http::Refused;
 use stream::Answer;
+
+const NO_SERVICE: &str = "A preview has no service to ask.";
 
 #[derive(Clone, Copy)]
 pub struct Connection {
@@ -39,23 +46,21 @@ pub fn preview() -> bool {
 }
 
 pub fn boot(shell: Shell) {
+    let ticket = entry::take_ticket();
     shell.connection.boot_error.set(None);
     spawn_local(async move {
         let result: Result<Boot, String> = if preview() {
             fixture::boot().await
         } else {
-            http::json(
-                Request::get("/api/boot")
-                    .query([("utc_offset_min", shell.offset_min.to_string())])
-                    .build(),
-            )
-            .await
+            http::boot(ticket, shell.offset_min).await
         };
         match result {
             Ok(mut boot) => {
                 let initial = boot.canvas.len();
-                boot.canvas
-                    .retain(|p| akash_cards::check_view(&p.view).is_ok());
+                boot.canvas.retain(|p| match &p.content {
+                    PlacementContent::View { view } => akash_cards::check_view(view).is_ok(),
+                    PlacementContent::Live { .. } => true,
+                });
                 let rejected = initial != boot.canvas.len();
                 shell.apply_boot(boot);
                 if rejected {
@@ -109,7 +114,10 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
     cancel(shell);
     shell.motion.cue(Cue::Stir { from });
     shell.launcher.set(false);
-    shell.first_question.set(false);
+    if shell.first_question.get_untracked() {
+        shell.first_question.set(false);
+        shell.canvas.introduce();
+    }
     shell.phase.set(Phase::Thinking(Stage::Listening));
     let request = AskRequest {
         ask,
@@ -204,6 +212,70 @@ pub async fn act(id: ItemId, action: ItemAction) -> Result<Item, String> {
     }
     let path = format!("/api/item/{}/act", http::segment(id.as_str()));
     http::json(Request::post(&path).json(&action)).await
+}
+
+/// Every place, and how it stands. A preview has none.
+pub async fn world() -> Result<World, String> {
+    if preview() {
+        return Ok(World::default());
+    }
+    http::json(Request::get("/api/world").build()).await
+}
+
+pub async fn look_at(view: Viewpoint) -> Result<(), String> {
+    if preview() {
+        return Ok(());
+    }
+    http::send(Request::put("/api/world/view").json(&view))
+        .await
+        .map(|_| ())
+}
+
+pub async fn put_place(id: &PlaceId, spot: Spot) -> Result<(), String> {
+    if preview() {
+        return Ok(());
+    }
+    let path = format!("/api/world/place/{}/spot", http::segment(&id.0));
+    http::send(Request::put(&path).json(&spot))
+        .await
+        .map(|_| ())
+}
+
+/// Everything that changes by itself, one event at a time. Returns when the service has
+/// nothing left to say. A window has one of these open at most: `world/stream.rs`.
+pub async fn follow(
+    request: &StreamRequest,
+    signal: &AbortSignal,
+    heard: impl FnMut(StreamEvent),
+) -> Result<(), String> {
+    if preview() {
+        return Err(NO_SERVICE.into());
+    }
+    http::follow(request, signal, heard).await
+}
+
+/// A route that has no function of its own here, for the areas of the world. An empty
+/// reply reads as `()`, or as `None`.
+#[allow(dead_code)]
+pub async fn get<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {
+    if preview() {
+        return Err(NO_SERVICE.into());
+    }
+    http::get(path).await
+}
+
+/// The same for a question with a body: `post("/api/live/read", &OpenFile { .. }, None)`.
+/// Aborting `signal` stops the work in the service too.
+#[allow(dead_code)]
+pub async fn post<A: DeserializeOwned>(
+    path: &str,
+    question: &impl Serialize,
+    signal: Option<&AbortSignal>,
+) -> Result<A, Refused> {
+    if preview() {
+        return Err(NO_SERVICE.into());
+    }
+    http::post(path, question, signal).await
 }
 
 pub async fn settings(settings: &Settings) -> Result<(), String> {

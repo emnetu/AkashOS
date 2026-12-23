@@ -2,9 +2,11 @@
 
     python design/artwork/make.py --blender <blender.exe> --cache <a roomy folder> [id ...]
 
-With no ids it makes all of them. `--print-only` skips rendering and develops the
-frames already in the cache again, which is how a grade is adjusted. `--through`
-puts another command in front of Blender, such as a queue for a shared graphics card.
+With no ids it makes all of them. `--quality draft` takes seconds and leaves its
+pictures in the cache, never in the seed folder. `--print-only` skips rendering and
+develops the frames already in the cache again, which is how a grade is adjusted.
+`--through` puts another command in front of Blender, such as a queue for a shared
+graphics card.
 
 Needs Python with numpy, scipy and Pillow, an NVIDIA RTX card and Blender 5.3. The
 committed pictures were made with blender-5.3.1-windows-x64.zip, whose SHA-256 is
@@ -52,11 +54,13 @@ def render(ids, options):
         print(f"rendered {name}", flush=True)
 
 
-def finish(name, cache):
+def finish(name, cache, folder):
     picture = PICTURES[name]
     frame = np.load(cache / "linear" / f"{name}.npy")
+    if folder == MEDIA and frame.shape[1] < picture.size[0]:
+        sys.exit(f"The cache only holds a draft of {name}. Render it again first.")
     shown = darkroom.resize(darkroom.develop(frame, picture.grade), picture.size)
-    path = MEDIA / f"{name}.webp"
+    path = folder / f"{name}.webp"
     quality, size = darkroom.write_webp(darkroom.picture(np.clip(shown, 0, 1)), path)
     print(f"{path.name}  {picture.size[0]}x{picture.size[1]}  {size / 1024:.0f} KB at quality {quality}")
 
@@ -84,9 +88,9 @@ def contact_sheet(path, width=2400, gap=26, small=140):
             draw.text((x, top + height + 8), name, fill=INK, font=font)
             x += copy.width + gap
     x = gap
-    for image in pictures.values():
+    for i, image in enumerate(pictures.values()):
         image.thumbnail((small, small), Image.LANCZOS)
-        if x + image.width > width - gap:
+        if i == (len(pictures) + 1) // 2:
             x, y = gap, y + small + 10
         sheet.paste(image, (x, y))
         x += image.width + 10
@@ -116,10 +120,12 @@ def main():
 
             textures.main(options.cache / "textures")
         render(ids, options)
-    MEDIA.mkdir(parents=True, exist_ok=True)
+    folder = MEDIA if options.quality == "final" else options.cache / options.quality
+    folder.mkdir(parents=True, exist_ok=True)
     for name in ids:
-        finish(name, options.cache)
-    contact_sheet(HERE / "contact-sheet.webp")
+        finish(name, options.cache, folder)
+    if folder == MEDIA:
+        contact_sheet(HERE / "contact-sheet.webp")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,337 @@
+use std::collections::HashSet;
+
+use akash_space::{
+    Camera, Direction, Distance, Flight, Point, Reach, Rect, Size, Table, Wanted, clear_spot,
+    columns, toward,
+};
+
+const SCREEN: Size = Size {
+    w: 1440.0,
+    h: 900.0,
+};
+const DAY: Camera = Camera {
+    x: 1000.0,
+    y: 700.0,
+    zoom: 0.4,
+};
+const DESK: Camera = Camera {
+    x: 5200.0,
+    y: -300.0,
+    zoom: 2.5,
+};
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6 * a.abs().max(b.abs()).max(1.0)
+}
+
+/// The same unplanned canvas every time: things of all sizes, none of them overlapping.
+fn crowd(count: usize) -> Vec<Rect> {
+    let mut seed = 0x2545_f491_u64;
+    let mut roll = |most: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) % most) as f64
+    };
+    let mut things: Vec<Rect> = Vec::new();
+    while things.len() < count {
+        let next = Rect::new(roll(6000), roll(4000), 80.0 + roll(600), 60.0 + roll(500));
+        if !things.iter().any(|thing| thing.touches(&next.grown(20.0))) {
+            things.push(next);
+        }
+    }
+    things
+}
+
+#[test]
+fn zooming_keeps_what_is_under_the_pointer() {
+    let pointer = Point { x: 1210.0, y: 88.0 };
+    let limits = 0.2..=4.0;
+    for factor in [0.001, 0.8, 1.0, 1.3, 900.0] {
+        let zoomed = DAY.zoomed_about(pointer, factor, &limits, SCREEN);
+        assert!(limits.contains(&zoomed.zoom));
+        let (before, after) = (
+            DAY.to_world(pointer, SCREEN),
+            zoomed.to_world(pointer, SCREEN),
+        );
+        assert!(
+            close(before.x, after.x) && close(before.y, after.y),
+            "{factor}"
+        );
+    }
+}
+
+#[test]
+fn framing_shows_all_of_a_thing_even_in_a_window_without_a_size() {
+    let film = Rect::new(-300.0, 40.0, 1600.0, 500.0);
+    let margin = Size { w: 60.0, h: 80.0 };
+    let eye = Camera::framing(film, SCREEN, margin, 9.0).eye(SCREEN);
+    assert!(eye.x <= film.x && eye.right() >= film.right());
+    assert!(eye.y <= film.y && eye.bottom() >= film.bottom());
+
+    let hidden = Camera::framing(film, Size::default(), margin, 9.0);
+    assert!(hidden.zoom > 0.0);
+    let shown = Flight::new(hidden, DESK, Size::default()).at(0.5);
+    assert!(shown.x.is_finite() && shown.y.is_finite() && shown.zoom > 0.0);
+}
+
+#[test]
+fn a_resting_camera_starts_the_world_on_a_whole_device_pixel() {
+    let settled = Camera { x: 1000.37, ..DAY }.settled(SCREEN, 1.5);
+    let origin = settled.to_screen(Point::default(), SCREEN);
+    for at in [origin.x, origin.y] {
+        assert!(close(at * 1.5, (at * 1.5).round()));
+    }
+    assert!((settled.x - 1000.37).abs() * settled.zoom < 1.0);
+}
+
+#[test]
+fn a_flight_rises_to_cross_and_arrives_exactly() {
+    let near_there = Camera { x: 5200.0, ..DESK };
+    let near_here = Camera {
+        x: 1000.0,
+        y: 700.0,
+        zoom: 2.5,
+    };
+    let flight = Flight::new(near_here, near_there, SCREEN);
+    assert_eq!((flight.at(0.0), flight.at(1.0)), (near_here, near_there));
+    assert!(flight.at(0.5).zoom < 1.0, "it should see where it is going");
+
+    let steps: Vec<Camera> = (0..=200)
+        .map(|step| flight.at(f64::from(step) / 200.0))
+        .collect();
+    for pair in steps.windows(2) {
+        assert!(pair[1].x >= pair[0].x, "it never turns back");
+        // In screens per step: no jump at either end or on the way.
+        let moved = (pair[1].x - pair[0].x) * pair[0].zoom / SCREEN.w;
+        assert!(moved < 0.05, "{moved}");
+    }
+}
+
+#[test]
+fn a_flight_that_barely_moves_only_zooms() {
+    let closer = Camera {
+        x: DAY.x + 0.1,
+        zoom: 1.6,
+        ..DAY
+    };
+    let half = Flight::new(DAY, closer, SCREEN).at(0.5);
+    assert!(close(half.zoom, 0.8));
+
+    let nowhere = Flight::new(DAY, DAY, SCREEN);
+    assert_eq!((nowhere.length(), nowhere.at(0.5)), (0.0, DAY));
+}
+
+#[test]
+fn longer_flights_feel_longer() {
+    let to = |x: f64| {
+        Flight::new(
+            DESK,
+            Camera {
+                x: DESK.x + x,
+                ..DESK
+            },
+            SCREEN,
+        )
+        .length()
+    };
+    assert!(to(200.0) < to(2_000.0) && to(2_000.0) < to(20_000.0));
+    assert!(
+        to(20_000.0) < 10.0 * to(2_000.0),
+        "distance is cheap once it is up"
+    );
+}
+
+#[test]
+fn resting_on_a_border_does_not_flicker() {
+    let reach = Reach {
+        mid: 0.6,
+        near: 1.4,
+    };
+    for was in [Distance::Mid, Distance::Near] {
+        assert_eq!(reach.distance(1.4, was), was);
+    }
+    for (zoom, now) in [
+        (0.2, Distance::Far),
+        (1.0, Distance::Mid),
+        (3.0, Distance::Near),
+    ] {
+        for was in [Distance::Far, Distance::Mid, Distance::Near] {
+            assert_eq!(reach.distance(zoom, was), now);
+        }
+    }
+}
+
+#[test]
+fn something_out_of_sight_is_pointed_at_from_the_edge() {
+    let eye = DAY.eye(SCREEN);
+    assert_eq!(DAY.edge_towards(eye.center(), SCREEN, 20.0), None);
+    let right = Point {
+        x: eye.right() + 900.0,
+        y: eye.center().y,
+    };
+    let at = DAY.edge_towards(right, SCREEN, 20.0).unwrap();
+    assert!(close(at.x, SCREEN.w - 20.0) && close(at.y, SCREEN.h / 2.0));
+}
+
+#[test]
+fn arrows_go_straight_ahead_and_can_reach_everything() {
+    let ahead = Rect::new(700.0, 0.0, 100.0, 100.0);
+    let nearly_below = Rect::new(10.0, 300.0, 100.0, 100.0);
+    let here = Point { x: 50.0, y: 50.0 };
+    assert_eq!(
+        toward(here, Direction::Right, &[nearly_below, ahead]),
+        Some(1)
+    );
+    assert_eq!(toward(here, Direction::Left, &[nearly_below, ahead]), None);
+
+    let things = crowd(48);
+    let (mut seen, mut next) = (HashSet::from([0]), vec![0]);
+    while let Some(at) = next.pop() {
+        for way in [
+            Direction::Left,
+            Direction::Right,
+            Direction::Up,
+            Direction::Down,
+        ] {
+            if let Some(to) = toward(things[at].center(), way, &things)
+                && seen.insert(to)
+            {
+                next.push(to);
+            }
+        }
+    }
+    assert_eq!(seen.len(), things.len());
+}
+
+#[test]
+fn a_new_answer_lands_beside_its_subject_without_moving_anything() {
+    let things = crowd(48);
+    for subject in &things {
+        let wanted = Wanted {
+            size: Size { w: 420.0, h: 300.0 },
+            beside: Some(*subject),
+            eye: Camera {
+                x: subject.center().x,
+                y: subject.center().y,
+                zoom: 0.8,
+            }
+            .eye(SCREEN),
+            gap: 24.0,
+        };
+        let spot = clear_spot(wanted, &things);
+        assert!(things.iter().all(|thing| !thing.touches(&spot.grown(23.9))));
+        assert!(spot.center().distance(subject.center()) < 2_400.0);
+    }
+}
+
+#[test]
+fn a_new_answer_prefers_the_clear_patch_being_looked_at() {
+    let code = Rect::new(0.0, 0.0, 500.0, 400.0);
+    let eye = Rect::new(-40.0, -40.0, 1100.0, 700.0);
+    let wanted = Wanted {
+        size: Size { w: 400.0, h: 300.0 },
+        beside: Some(code),
+        eye,
+        gap: 24.0,
+    };
+    let spot = clear_spot(wanted, &[code]);
+    assert_eq!((spot.x, spot.w, spot.h), (524.0, 400.0, 300.0));
+    assert!(spot.y == 0.0 || spot.bottom() == code.bottom());
+
+    let empty = clear_spot(
+        Wanted {
+            beside: None,
+            ..wanted
+        },
+        &[],
+    );
+    assert_eq!(empty.center(), eye.center());
+}
+
+#[test]
+fn a_view_moves_no_further_than_showing_something_takes() {
+    let here = Camera {
+        x: 700.0,
+        y: 450.0,
+        zoom: 1.0,
+    };
+    let in_sight = Rect::new(100.0, 100.0, 600.0, 400.0);
+    assert_eq!(here.showing(in_sight, SCREEN, 24.0, 0.4), here);
+
+    let half_out = Rect::new(1200.0, 100.0, 500.0, 300.0);
+    let moved = here.showing(half_out, SCREEN, 24.0, 0.4);
+    assert_eq!((moved.y, moved.zoom), (here.y, here.zoom));
+    assert!(close(moved.eye(SCREEN).right(), half_out.right() + 24.0));
+
+    let wide = Rect::new(0.0, 0.0, 2600.0, 300.0);
+    let stepped_back = here.showing(wide, SCREEN, 24.0, 0.4);
+    assert!(stepped_back.eye(SCREEN).holds(&wide) && stepped_back.zoom < 1.0);
+
+    let endless = Rect::new(300.0, 200.0, 500.0, 90_000.0);
+    let top = here.showing(endless, SCREEN, 24.0, 1.0);
+    assert_eq!(top.zoom, 1.0);
+    assert!(close(top.eye(SCREEN).y, endless.y - 24.0));
+}
+
+#[test]
+fn something_new_is_seen_whole_with_what_it_is_about() {
+    let work = Rect::new(0.0, 0.0, 700.0, 600.0);
+    let here = Camera {
+        x: 350.0,
+        y: 300.0,
+        zoom: 1.0,
+    };
+    let answer = Rect::new(724.0, 0.0, 500.0, 600.0);
+    let both = here.making_room(answer, Some(work), SCREEN, 24.0, 0.9);
+    assert_eq!(both.zoom, 1.0);
+    assert!(both.eye(SCREEN).holds(&work) && both.eye(SCREEN).holds(&answer));
+
+    let too_wide = Rect::new(724.0, 0.0, 1300.0, 600.0);
+    let new_first = here.making_room(too_wide, Some(work), SCREEN, 24.0, 0.9);
+    assert!(new_first.eye(SCREEN).holds(&too_wide));
+    assert!(new_first.eye(SCREEN).touches(&work));
+}
+
+#[test]
+fn things_in_a_place_share_it_without_covering_each_other() {
+    let table = Table {
+        width: 1296.0,
+        head: 112.0,
+        front: 560.0,
+        sheet: 144.0,
+        gap: Size { w: 48.0, h: 24.0 },
+    };
+    for count in 0..=14 {
+        let sizes: Vec<Size> = (0..count)
+            .map(|index| Size {
+                w: 500.0 + f64::from(index % 4) * 200.0,
+                h: 640.0,
+            })
+            .collect();
+        let slots = table.arrange(&sizes);
+        assert_eq!(slots.len(), sizes.len());
+        let all = table.extent(&slots);
+        let whole = Rect::new(0.0, 0.0, all.w, all.h);
+        for (index, slot) in slots.iter().enumerate() {
+            assert!(whole.holds(&slot.rect), "{count}: {slot:?} in {all:?}");
+            for other in &slots[index + 1..] {
+                assert!(!slot.rect.touches(&other.rect), "{slot:?} {other:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn everything_is_as_large_as_it_can_be_at_once() {
+    let cell = Size {
+        w: 3000.0,
+        h: 1800.0,
+    };
+    let sky = Size {
+        w: 1440.0,
+        h: 760.0,
+    };
+    let laid = [1, 2, 4, 9, 50].map(|count| columns(count, cell, sky, 1.0));
+    assert_eq!(laid, [1, 2, 2, 3, 8]);
+}

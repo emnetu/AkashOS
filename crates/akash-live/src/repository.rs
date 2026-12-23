@@ -1,0 +1,317 @@
+//! Git's data formats, not a Git process. All parsers get bytes from the
+//! project capability. A checkout cannot supply config, hooks or programs.
+
+mod compare;
+mod history;
+mod index;
+mod objects;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{self, ErrorKind},
+};
+
+use akash_kernel::{Project, ProjectReader};
+use akash_proto::{
+    BranchList, Change, ChangeKind, CompareProject, HistoryPage, ProjectDiff, ProjectEntry,
+    ProjectHistory, ProjectRef, RecentCommit, Repository,
+};
+use gix_hash::{Kind::Sha1, ObjectId};
+use gix_object::{CommitRef, Kind, TreeRefIter, bstr::ByteSlice, tree::EntryMode};
+
+use crate::{
+    Error, Result, Workspace,
+    search::walk::{Step, Walk},
+};
+use objects::Objects;
+
+const FILES: usize = 16_384;
+const INDEX: usize = 4 * 1024 * 1024;
+const WORKTREE: usize = 64 * 1024 * 1024;
+type Tree = BTreeMap<String, (ObjectId, EntryMode)>;
+
+impl Workspace {
+    async fn inspect<T: Send + 'static>(
+        &self,
+        id: akash_proto::ProjectId,
+        operation: impl FnOnce(&dyn Project) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let inspecting = self.inspecting.clone();
+        self.work(id, move |project, _| {
+            let _slot = inspecting.try_acquire().map_err(|_| Error::Busy)?;
+            operation(project)
+        })
+        .await
+    }
+
+    pub async fn repository(&self, request: ProjectRef) -> Result<Repository> {
+        self.inspect(request.project_id, |project| inspect(project, FILES))
+            .await
+    }
+
+    pub async fn diff(&self, request: CompareProject) -> Result<ProjectDiff> {
+        self.inspect(request.project_id, move |project| {
+            compare::compare(
+                project,
+                request.comparison,
+                request.path.as_deref(),
+                request.allow_private,
+            )
+        })
+        .await
+    }
+
+    pub async fn history(&self, request: ProjectHistory) -> Result<HistoryPage> {
+        self.inspect(request.project_id.clone(), move |project| {
+            history::page(project, request)
+        })
+        .await
+    }
+
+    pub async fn branches(&self, request: ProjectRef) -> Result<BranchList> {
+        self.inspect(request.project_id, history::branches).await
+    }
+}
+
+pub(super) fn mark_changes(
+    project: &dyn Project,
+    dir: &str,
+    entries: &mut [ProjectEntry],
+) -> Result<()> {
+    // Do not make opening a directory depend on an unbounded status scan.
+    let status = inspect(project, 1024)?;
+    let prefix = if dir.is_empty() {
+        String::new()
+    } else {
+        format!("{dir}/")
+    };
+    let changed = status
+        .changes
+        .iter()
+        .filter_map(|change| change.path.strip_prefix(&prefix)?.split('/').next())
+        .collect::<BTreeSet<_>>();
+    for entry in entries {
+        if entry.blocked || entry.private {
+            continue;
+        }
+        if changed.contains(entry.name.as_str()) {
+            entry.changed = Some(true);
+        } else if !status.partial {
+            entry.changed = Some(false);
+        }
+    }
+    Ok(())
+}
+
+fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
+    let (branch, head) = head(project)?;
+    let (commits, mut tree) = recent(project, head)?;
+    let mut changes = BTreeMap::new();
+    let mut tracked = BTreeSet::new();
+    let mut budget = Budget {
+        bytes: WORKTREE,
+        partial: false,
+    };
+    if let Some(bytes) = optional(project.git_file("index", INDEX))? {
+        let mut reader = project.reader();
+        let index = index::read(&bytes)?;
+        if index.len() > limit {
+            return Err(Error::Limit);
+        }
+        for entry in index {
+            let staged = match tree.remove(&entry.path) {
+                _ if entry.stage != 0 => Some(ChangeKind::Conflict),
+                _ if entry.intent => None,
+                None => Some(ChangeKind::Added),
+                Some(old) if old != (entry.id, entry.mode) => Some(ChangeKind::Modified),
+                _ => None,
+            };
+            let unstaged = budget.compare(&mut reader, &entry)?;
+            let path = entry.path;
+            tracked.insert(path.clone());
+            if staged.is_some() || unstaged.is_some() {
+                changes.insert(
+                    path.clone(),
+                    Change {
+                        path,
+                        staged,
+                        unstaged,
+                    },
+                );
+            }
+        }
+    }
+    for path in tree.into_keys() {
+        changes.insert(
+            path.clone(),
+            Change {
+                path,
+                staged: Some(ChangeKind::Deleted),
+                unstaged: None,
+            },
+        );
+    }
+    let mut walk = Walk::start(project, false, limit)?;
+    let mut reader = project.reader();
+    loop {
+        match walk.step(&mut reader, |path| tracked.contains(path))? {
+            Step::File { path, .. } => {
+                changes
+                    .entry(path.clone())
+                    .or_insert(Change {
+                        path,
+                        staged: None,
+                        unstaged: None,
+                    })
+                    .unstaged = Some(ChangeKind::Untracked);
+            }
+            Step::Continue => {}
+            Step::Done => break,
+        }
+    }
+    Ok(Repository {
+        branch,
+        changes: changes.into_values().collect(),
+        commits,
+        partial: budget.partial || walk.partial,
+    })
+}
+
+fn optional<T>(value: io::Result<T>) -> Result<Option<T>> {
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn oid(bytes: &[u8]) -> Result<ObjectId> {
+    ObjectId::from_hex(bytes).map_err(|_| Error::Repository)
+}
+
+fn head(project: &dyn Project) -> Result<(Option<String>, Option<ObjectId>)> {
+    let head = project.git_file("HEAD", 4096)?;
+    let head = std::str::from_utf8(&head)
+        .map_err(|_| Error::Repository)?
+        .trim();
+    let Some(name) = head.strip_prefix("ref: ") else {
+        return Ok((None, Some(oid(head.as_bytes())?)));
+    };
+    let branch = name.strip_prefix("refs/heads/").ok_or(Error::Repository)?;
+    let id = if let Some(loose) = optional(project.git_file(name, 128))? {
+        Some(oid(loose.trim())?)
+    } else if let Some(packed) = optional(project.git_file("packed-refs", INDEX))? {
+        packed
+            .lines()
+            .filter_map(|line| line.split_once_str(" "))
+            .find(|(_, reference)| *reference == name.as_bytes())
+            .map(|(hash, _)| oid(hash))
+            .transpose()?
+    } else {
+        None // An unborn branch.
+    };
+    Ok((Some(branch.to_owned()), id))
+}
+
+fn recent(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<RecentCommit>, Tree)> {
+    let shallow = optional(project.git_file("shallow", 64 * 1024))?.unwrap_or_default();
+    let mut objects = Objects::new(project);
+    let mut commits = Vec::new();
+    let mut root = None;
+    while let Some(id) = head {
+        let data = objects.read(id, Kind::Commit)?;
+        let commit = CommitRef::from_bytes(&data, Sha1).map_err(|_| Error::Repository)?;
+        if commits.is_empty() {
+            root = Some(oid(commit.tree)?);
+        }
+        let subject = commit
+            .message_summary()
+            .to_str_lossy()
+            .chars()
+            .take(256)
+            .collect();
+        let hex = id.to_string();
+        let boundary = shallow.lines().any(|line| line == hex.as_bytes());
+        commits.push(RecentCommit { id: hex, subject });
+        if commits.len() == 10 || boundary {
+            break;
+        }
+        head = commit.parents.first().map(|id| oid(id)).transpose()?;
+    }
+
+    Ok((commits, read_tree(&mut objects, root)?))
+}
+
+fn read_tree(objects: &mut Objects<'_>, root: Option<ObjectId>) -> Result<Tree> {
+    let mut pending = root
+        .into_iter()
+        .map(|id| (String::new(), id))
+        .collect::<Vec<_>>();
+    let mut tree = Tree::new();
+    let mut budget = FILES;
+    while let Some((prefix, id)) = pending.pop() {
+        let data = objects.read(id, Kind::Tree)?;
+        for entry in TreeRefIter::from_bytes(&data, Sha1) {
+            budget = budget.checked_sub(1).ok_or(Error::Limit)?;
+            let entry = entry.map_err(|_| Error::Repository)?;
+            let name = entry.filename.to_str().map_err(|_| Error::Repository)?;
+            let path = format!("{prefix}{name}");
+            if path.len() > 1024 {
+                return Err(Error::Limit);
+            }
+            if name.contains('/') || akash_kernel::check_project_path(&path).is_err() {
+                return Err(Error::Repository);
+            }
+            if entry.mode.is_tree() {
+                pending.push((format!("{path}/"), entry.oid.to_owned()));
+            } else {
+                tree.insert(path, (entry.oid.to_owned(), entry.mode.normalized()));
+            }
+        }
+    }
+    Ok(tree)
+}
+
+struct Budget {
+    bytes: usize,
+    partial: bool,
+}
+
+impl Budget {
+    fn compare(
+        &mut self,
+        reader: &mut ProjectReader<'_>,
+        entry: &index::Entry,
+    ) -> Result<Option<ChangeKind>> {
+        if entry.stage != 0 || entry.skip {
+            return Ok(None);
+        }
+        if !entry.mode.is_blob() {
+            self.partial = true;
+            return Ok(None);
+        }
+        match reader.read_tracked(&entry.path, self.bytes.min(8 * 1024 * 1024)) {
+            Ok((bytes, executable)) => {
+                self.bytes -= bytes.len();
+                if entry.intent {
+                    return Ok(Some(ChangeKind::Added));
+                }
+                let id = gix_object::compute_hash(Sha1, Kind::Blob, &bytes)
+                    .map_err(|_| Error::Repository)?;
+                let changed = executable.is_some_and(|x| x != entry.mode.is_executable());
+                Ok((changed || id != entry.id).then_some(ChangeKind::Modified))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Some(ChangeKind::Deleted)),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::PermissionDenied | ErrorKind::FileTooLarge
+                ) =>
+            {
+                self.partial = true;
+                Ok(None)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+}

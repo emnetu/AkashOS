@@ -14,8 +14,8 @@ COPY packages .
 RUN sh packages
 COPY guest guest/
 COPY pack .
-COPY --from=product /akashd /akashd
-RUN sh pack /work/root /work/kernel / /out
+RUN --mount=type=bind,from=product,target=/product \
+    sh pack /work/root /work/kernel /product /out
 
 FROM scratch
 COPY --from=build /out/ /

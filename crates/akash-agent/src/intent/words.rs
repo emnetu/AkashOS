@@ -98,6 +98,28 @@ pub(crate) fn read(text: &str) -> Vec<Word> {
     words
 }
 
+/// The words of a request, where an address is one word.
+pub(crate) fn request(text: &str) -> Vec<Word> {
+    let mut words = read(text);
+    for piece in text.split_whitespace().filter(|piece| piece.contains('@')) {
+        let address = piece.trim_matches(|c: char| !c.is_alphanumeric());
+        let parts = read(address);
+        let said = |at: &[Word]| at.iter().zip(&parts).all(|(a, b)| a.text == b.text);
+        if address.contains('@')
+            && let Some(at) = words.windows(parts.len().max(1)).position(said)
+        {
+            let whole = Word {
+                text: address.to_lowercase(),
+                stem: address.to_lowercase(),
+                proper: true,
+                ..words[at].clone()
+            };
+            words.splice(at..at + parts.len(), [whole]);
+        }
+    }
+    words
+}
+
 /// The "a.m." after a clock time, and where it ends: "3 a.m." reads as "3am".
 fn half_day(token: &str, chars: &[char], from: usize) -> Option<(&'static str, usize)> {
     if !token.starts_with(|c: char| c.is_ascii_digit()) || token.ends_with(char::is_alphabetic) {
@@ -146,7 +168,8 @@ fn push(token: &str, words: &mut Vec<Word>) {
                     return add(&[head, "not"]);
                 }
                 match token.strip_suffix('s') {
-                    Some(head) if ASKING.contains(&head) => (head, "s"),
+                    // "Its" is a word of its own.
+                    Some(head) if ASKING.contains(&head) && head != "it" => (head, "s"),
                     _ => return add(&[token]),
                 }
             }
@@ -195,11 +218,14 @@ const IRREGULAR: &[(&str, &str)] = &[
     ("spoke", "speak"),
     ("came", "come"),
     ("went", "go"),
+    ("goes", "go"),
+    ("dos", "do"),
     ("gone", "go"),
     ("heard", "hear"),
     ("held", "hold"),
     ("fell", "fall"),
     ("rose", "rise"),
+    ("risen", "rise"),
     ("grew", "grow"),
     ("grown", "grow"),
     ("broke", "break"),
@@ -221,6 +247,9 @@ const IRREGULAR: &[(&str, &str)] = &[
     ("rating", "rating"),
     ("ratings", "rating"),
     ("people", "person"),
+    // Not a plan.
+    ("plane", "airplane"),
+    ("planes", "airplane"),
     ("children", "child"),
 ];
 
@@ -237,6 +266,10 @@ pub(crate) fn stem(word: &str) -> String {
         return word.into();
     }
     let mut w = singular(word);
+    // "His seventieth" is when he turns seventy.
+    if let Some(tens) = w.strip_suffix("ieth") {
+        return format!("{tens}y");
+    }
     for suffix in ["ing", "ed"] {
         if let Some(rest) = w.strip_suffix(suffix)
             && rest.len() >= 3
@@ -347,9 +380,10 @@ pub(crate) fn slip(typed: &str, word: &str) -> Option<usize> {
         letters.retain(|c| !"aeiou".contains(*c));
         (all - letters.len(), letters)
     };
-    if typed.len() > 3 && typed.len() < word.len() {
+    if typed.len() > 2 && typed.len() < word.len() {
         let ((few, a), (many, b)) = (bones(typed), bones(word));
-        if a == b && a.len() > 2 && few < 2 && few < many {
+        let brief = typed.len() > 3 || few == 0;
+        if a == b && a.len() > 2 && brief && few < 2 && few < many {
             return Some(1);
         }
     }

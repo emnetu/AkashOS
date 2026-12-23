@@ -32,6 +32,8 @@ pub(crate) enum Sense {
     Missed,
     /// Wants what is connected as well: "prep me for".
     Around,
+    /// Wants what is connected and not the thing itself: "what goes with".
+    Company,
     Not,
     Only,
     All,
@@ -114,21 +116,22 @@ pub(crate) enum Points {
 const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Kind(Email),
-        "email mail inbox message msg mailbox correspondence e_mail come_in came_in",
+        "email mail inbox message msg mailbox correspondence e_mail come_in came_in thread exchange",
     ),
     (
         Sense::Kind(Todo),
         "todo task to_do to_dos chore errand checklist reminder to_do_list todo_list task_list deadline
-         thing_to_do have_to_do",
+         thing_to_do have_to_do job assignment action_item on_my_list",
     ),
     (
         Sense::Kind(Event),
         "event meeting appointment calendar schedule agenda appt mtg diary itinerary cal
-         what_is_on",
+         what_is_on be_at engagement",
     ),
     (
         Sense::Kind(Media),
-        "photo picture pic image img photograph snapshot snap shot gallery album video",
+        "photo picture pic image img photograph snapshot snap shot gallery album video footage
+         portrait imagery visuals stills",
     ),
     (Sense::Kind(Note), "note memo jotting journal notebook"),
     (Sense::Kind(File), "file document doc"),
@@ -144,16 +147,17 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Leans(Email),
         "write say ask tell send hear mention offer want contact correspond forward sender
-         subject touch reply respond promise newsletter receipt",
+         subject touch reply respond promise newsletter receipt letter request enquiry inquiry
+         receive",
     ),
     (
         Sense::Leans(Event),
         "meet call chat visit fly flight attend lunch dinner breakfast coffee session conference
-         talk trip join plan happen going_on set_up party",
+         talk speak trip join plan happen going_on set_up party rehearsal",
     ),
     (
         Sense::Leans(Todo),
-        "buy pay renew book promise finish",
+        "buy pay renew book promise finish owe",
     ),
     (Sense::Ought, "need_to have_to got_to should must ought supposed_to remember_to"),
     (
@@ -161,13 +165,17 @@ const WORDS: &[(Sense, &str)] = &[
         "how_do_i how_to how_do_you edit version attach attachment sign contract agreement budget floor_plan floorplan kit
          manual brochure certificate instruction guideline",
     ),
-    (Sense::Leans(Note), "idea thought jot scribble speech list how_do_i how_to how_do_you"),
-    (Sense::Leans(Media), "landscape camera"),
+    (
+        Sense::Leans(Note),
+        "idea thought thoughts jot scribble speech text list should_be_in must_be_in how_do_i how_to how_do_you observation
+         impression reflection musing consider reasoning rationale go_in go_into",
+    ),
+    (Sense::Leans(Media), "landscape camera close_up closeup spot scene"),
     (Sense::Leans(Metric), "rate percentage percent average total"),
     (
         Sense::State(State::Reply),
-        "reply respond response answer unanswered owe waiting write_back get_back get_back_to
-         hear_back rsvp ignore wait_for_me wait_on_me",
+        "reply respond response answer unanswered waiting write_back get_back get_back_to
+         hear_back rsvp ignore wait_for_me wait_on_me hear_from_me hear_from_us awaiting",
     ),
     (
         Sense::State(State::Unread),
@@ -178,10 +186,16 @@ const WORDS: &[(Sense, &str)] = &[
         "important urgent priority critical crucial pressing essential vital serious matter
          high_priority top_priority not_wait",
     ),
-    (Sense::State(State::Minor), "low_priority unimportant minor trivial"),
+    (
+        Sense::State(State::Minor),
+        "low_priority unimportant minor trivial can_wait could_wait can_ignore can_i_ignore
+         could_i_ignore could_ignore safely_ignore safe_to_ignore can_skip can_i_skip",
+    ),
     (
         Sense::State(State::Overdue),
-        "overdue late past_due behind let_slip slip lapsed miss_deadline deadline_miss",
+        "overdue late past_due behind let_slip slip lapsed miss_deadline deadline_miss
+         behind_schedule let_slide past_their_due past_its_due past_the_due past_their_deadline
+         past_its_deadline past_the_deadline past_deadline by_now fail_to failed_to fail_todo",
     ),
     (Sense::State(State::Due), "due deadline"),
     (
@@ -195,35 +209,45 @@ const WORDS: &[(Sense, &str)] = &[
     ),
     (
         Sense::Asks(Asks::When),
-        "when what_time what_day what_date which_day time_of time_is what_hour eta",
+        "when what_time what_day what_date which_day time_of time_is what_hour eta by_when
+         which_date on_which_day on_what_day date_of",
     ),
     (Sense::Asks(Asks::Where), "where whereabouts"),
     (Sense::Asks(Asks::Who), "who whose whom"),
     (Sense::Asks(Asks::Why), "why how_come reason"),
-    (Sense::Asks(Asks::HowMany), "how_many number_of count how_many_of"),
-    (Sense::Asks(Asks::HowMuch), "how_much"),
+    (Sense::Asks(Asks::HowMany), "how_many number_of count how_many_of count_of tally"),
+    (
+        Sense::Asks(Asks::HowMuch),
+        "how_much amount_of sum_of what_does_it_cost what_would_it_cost what_did_it_cost what_do_we_charge
+         what_do_they_cost what_does_one_cost",
+    ),
     (
         Sense::Asks(Asks::HowLong),
-        "how_long duration how_far",
+        "how_long duration how_far how_much_time",
     ),
     (
         Sense::Asks(Asks::Until),
-        "how_soon how_far_off how_far_away countdown day_to day_until day_till how_long_until
+        "how_much_longer how_much_time_until how_much_time_till how_much_time_before
+         how_much_time_left how_long_left
+         how_soon how_far_off how_far_away countdown day_to day_until day_till how_long_until
          how_long_till how_long_before how_many_day_until how_many_day_to how_many_day_till
          how_many_day_before how_many_day_left week_until week_to how_many_week_until
          how_many_sleep_until how_many_sleep_till how_many_sleep_to how_many_night_until
          how_many_night_till",
     ),
-    (Sense::Asks(Asks::HowBig), "how_big how_large how_heavy size"),
+    (
+        Sense::Asks(Asks::HowBig),
+        "how_big how_large size",
+    ),
     (
         Sense::Asks(Asks::Doing),
         "how_is how_are how_do how_have how_am how_did how_does how_has how_was progress",
     ),
     (
         Sense::Asks(Asks::Contact),
-        "email_address address phone_number contact_detail reach get_hold_of",
+        "email_address address phone_number contact_detail reach get_hold_of get_in_touch",
     ),
-    (Sense::Asks(Asks::Attached), "attached attachment enclosed"),
+    (Sense::Asks(Asks::Attached), "attached attachment attach enclosed"),
     (
         Sense::Asks(Asks::Goal),
         "goal target on_track enough quota on_course how_far_from how_close how_ready how_far_along",
@@ -237,7 +261,8 @@ const WORDS: &[(Sense, &str)] = &[
         Sense::Asks(Asks::Trend),
         "trend change grow growth improve worse better rise fall drop climb increase decrease
          decline go_up go_down up_or_down down_or_up dip jump spike direction slow_down
-         vary fluctuate move better_or_worse worse_or_better",
+         vary fluctuate move better_or_worse worse_or_better develop evolve shift up_and_down
+         ups_and_downs high_and_low",
     ),
     (Sense::Asks(Asks::Free), "free busy available availability"),
     (Sense::Asks(Asks::Else), "else more other another"),
@@ -248,12 +273,13 @@ const WORDS: &[(Sense, &str)] = &[
     ),
     (
         Sense::Shape(Shape::Bars),
-        "bar histogram day_by_day each_day every_day daily nightly every_night",
+        "bar histogram day_by_day by_day by_the_day each_day every_day daily nightly every_night
+         night_by_night by_night each_night week_by_week by_week",
     ),
     (
         Sense::Shape(Shape::Compare),
         "compare comparison versus vs against side_by_side affect influence impact correlate
-         correlation relationship relate",
+         correlation relationship relate overlay superimpose",
     ),
     (
         Sense::Order(Order::Newest),
@@ -284,7 +310,12 @@ const WORDS: &[(Sense, &str)] = &[
         Sense::Missed,
         "miss catch_up catch_me_up up_to_speed forget while_i_was_away what_is_new",
     ),
-    (Sense::Around, "prep prepare ready background context connected related"),
+    (Sense::Around, "prep prepare ready background context"),
+    (
+        Sense::Company,
+        "go_with goes_with going_with belong_with belongs_with related_to related connected_to
+         connected linked_to linked",
+    ),
     (
         Sense::Not,
         "not no without except excluding exclude other_than apart_from aside_from besides minus
@@ -318,11 +349,13 @@ const WORDS: &[(Sense, &str)] = &[
         "thing stuff item info information detail situation status update issue topic matter
          data bit piece something nothing someone anyone somebody anybody everyone everybody
          person place way kind sort type lot list set group number time version question name
-         part amount minute hour matching corresponding relevant word",
+         part amount minute hour matching corresponding relevant word date entry record guy man
+         woman lady folks spot copy unpaid single official product",
     ),
     (
         Sense::Quiet,
-        "before_i_forget by_the_way i_was_wondering just_wondering quick_question no_rush
+        "ugh argh uh um erm wow gosh yikes haha
+         before_i_forget by_the_way i_was_wondering just_wondering quick_question no_rush
          when_you_can if_you_can if_possible out_of_curiosity
          a an the of to in on at for from by with about as into onto off up down out over under
          is are am be been being was were do does did have has had can could will would shall
@@ -338,84 +371,12 @@ const WORDS: &[(Sense, &str)] = &[
          want_to like_to love_to going able trying need must should ought doing us cause
          say write ask tell send hear mention want contact forward touch promise happen edit
          matter thought work start stop finish away look_like coming_in
-         good nice great big small little long short whole
-         who's let's gonna wanna gotta cannot
+         good nice great big small little long short whole urgency importance
+         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out together mark flag label begin commence occur take_place in_front in_front_of
+         in_front_of_me whatever whoever whichever sender behind where when who whom whose why
          aren isn wasn weren doesn didn don won haven hasn hadn couldn shouldn wouldn",
     ),
 ];
-
-/// What AkashOS would have to do for these, and does not. It finds and shows things.
-const CANNOT: &[(&str, &str)] = &[
-    ("book", "book things"),
-    ("order", "order things"),
-    ("buy", "buy things"),
-    ("send", "send things"),
-    ("forward", "send things"),
-    ("pay", "make payments"),
-    ("call", "make calls"),
-    ("ring", "make calls"),
-    ("text", "send messages"),
-    ("play", "play anything"),
-    ("translate", "translate"),
-    ("delete", "delete things"),
-    ("remove", "delete things"),
-    ("create", "make things for you"),
-    ("add", "make things for you"),
-    ("draft", "write for you"),
-    ("cancel", "cancel things"),
-    ("move", "move things"),
-    ("rename", "rename things"),
-    ("print", "print"),
-    ("share", "share things"),
-    ("turn", "do that"),
-    ("set", "do that"),
-    ("remind", "set reminders"),
-    ("schedule", "add to your calendar"),
-];
-
-/// What a request that starts with `verb` asks to be done. "Call with Theo" and "book
-/// list" are things, and "send me the deck" only wants to see it.
-pub(crate) fn cannot(verb: &str, next: &str, person: bool) -> Option<&'static str> {
-    const OBJECTS: &[&str] = &[
-        "a",
-        "an",
-        "the",
-        "some",
-        "this",
-        "that",
-        "it",
-        "my",
-        "our",
-        "all",
-        "everything",
-        "him",
-        "her",
-        "them",
-    ];
-    // Words that are only ever something to do.
-    const DEEDS: &[&str] = &[
-        "send",
-        "buy",
-        "pay",
-        "play",
-        "translate",
-        "delete",
-        "remove",
-        "create",
-        "add",
-        "cancel",
-        "rename",
-    ];
-    let me = matches!(next, "me" | "us");
-    let ordered = match verb {
-        "send" | "forward" if me => false,
-        "remind" => me,
-        _ if DEEDS.contains(&verb) => true,
-        _ => me || person || OBJECTS.contains(&next),
-    };
-    let (_, what) = CANNOT.iter().find(|(word, _)| *word == verb)?;
-    ordered.then_some(what)
-}
 
 /// Shorthand, and what it is short for.
 const SHORT: &[(&str, &str)] = &[
@@ -438,6 +399,32 @@ const SHORT: &[(&str, &str)] = &[
 /// Verbs that mean something else together, and a plain word for it.
 const TOGETHER: &[(&str, &str)] = &[
     ("look after", "care"),
+    ("keep putting off", "overdue"),
+    ("kept putting off", "overdue"),
+    ("been putting off", "overdue"),
+    ("keep avoiding", "overdue"),
+    ("been avoiding", "overdue"),
+    ("supposed to be ready", "due"),
+    ("supposed to be done", "due"),
+    ("supposed to be finished", "due"),
+    ("need to be ready", "due"),
+    ("need to be done", "due"),
+    ("have to be ready", "due"),
+    ("have to be done", "due"),
+    ("has to be ready", "due"),
+    ("has to be done", "due"),
+    ("must be ready", "due"),
+    ("must be done", "due"),
+    ("expecting something from me", "awaiting"),
+    ("want something from me", "awaiting"),
+    ("need something from me", "awaiting"),
+    ("waiting for something from me", "awaiting"),
+    ("bad nights", "sleep"),
+    ("bad night", "sleep"),
+    ("sleepless nights", "sleep"),
+    ("sleepless night", "sleep"),
+    ("press pack", "press kit"),
+    ("media kit", "press kit"),
     ("set aside", "reserve"),
     ("put aside", "reserve"),
     ("put by", "reserve"),
@@ -456,7 +443,41 @@ const TOGETHER: &[(&str, &str)] = &[
     ("come back", "return"),
     ("be back", "return"),
     ("fly back", "return"),
+    ("left over", "profit"),
+    ("mailing list", "subscribers"),
+    ("switch on", "lit"),
+    ("turn on", "lit"),
+    ("been called", "names"),
+    ("be called", "names"),
+    ("no date", "no due"),
+    ("no deadline", "no due"),
+    ("without a deadline", "without due"),
+    ("without deadline", "without due"),
+    ("without date", "without due"),
+    ("without a date", "without due"),
+    ("middle of the night", "awake"),
+    ("bring in", "earn"),
+    ("we take in", "we earn"),
+    ("advance order", "preorder"),
+    ("i bring", "i packing"),
+    ("i take with me", "i packing"),
+    ("should i take", "should i packing"),
+    ("put in touch", "introduce"),
+    ("sign off", "approve"),
+    ("hand luggage", "luggage"),
+    ("deep work", "focus"),
+    ("turn down", "reject"),
+    ("set off", "depart"),
     ("wake up", "sleep"),
+    ("people buy", "orders"),
+    ("customer buy", "orders"),
+    ("people work", "staff"),
+    ("how heavy", "how much weigh"),
+    ("how tall", "how much height"),
+    ("how wide", "how much width"),
+    ("how old", "when birthday"),
+    ("make on", "profit"),
+    ("make per", "profit"),
 ];
 
 /// Days are read elsewhere, but have to be known here so slips in them can be undone.
@@ -471,86 +492,175 @@ const PLAIN: &str = "opening reading rating setting building reader answers";
 /// Everyday words that mean nearly the same.
 const ALIKE: &str = "
     invoice bill payment pay fee owe
+    quote quotation estimate
+    refund reimburse repay
+    apology sorry apologise apologize
+    announce announcement notice notify notification alert
+    complaint complain grievance
+    request ask enquiry inquiry
+    reserve buffer contingency leftover
+    cheap affordable inexpensive
+    debt loan borrow lend
+    discount coupon voucher
+    customs import
     budget cost expense spend spending
     price pricing cost charge
+    charge fee invoice bill
+    profit margin leftover left
+    power electricity energy watt wattage volt
+    weight weigh kilo gram
+    fit hold seat stand capacity
     money revenue sale sell income earning earn cash turnover finance make
     preorder order sale sell
     contract agreement lease paperwork
     rent landlord lease tenancy
     venue hall location
     deck slide presentation keynote slideshow powerpoint ppt
-    spreadsheet sheet excel workbook xlsx csv
+    spreadsheet sheet excel workbook xlsx csv export
+    send post dispatch submit
     talk speech word toast remark say
     opening intro introduction beginning
     idea thought brainstorm concept
     gift present
     birthday bday
     dentist dental teeth tooth
-    flight fly plane airport airline
-    trip travel journey
-    travel pack luggage suitcase
-    hotel stay accommodation room
+    flight fly airplane airport airline
+    trip travel journey getaway vacation holiday
+    depart departure leave takeoff flight
+    passport visa
+    taxi cab
+    arrive arrival land landing
+    abroad overseas
+    travel pack luggage suitcase baggage bag
+    pass badge permit ticket
+    hotel stay accommodation room lodging lodge inn hostel guesthouse motel
     booking reservation book confirm
     lunch meal food
-    dinner meal food
+    dinner meal food supper
+    breakfast meal food
     swim exercise workout gym
-    garden plant flower
-    sea ocean beach coast seaside shore
+    garden plant flower vegetable yard
+    sea ocean beach coast seaside shore seashore bay wave
+    cold chilly freezing
     hillside hill mountain
-    path trail walk hike
+    path trail walk hike track footpath stroll
+    door doorway entrance threshold gate
+    shadow shade silhouette
+    window pane
     train rail railway station
-    dusk sunset twilight
-    dawn sunrise
-    lamp light lantern
+    car vehicle automobile headlight
+    dusk sunset twilight nightfall evening
+    dawn sunrise daybreak
+    lamp light lantern bulb
+    leg foot
+    tool equipment gear
+    chair stool seat
     glow lit bright shine
     close closeup detail macro
+    above overhead aerial top
+    off unlit dark
     drawing sketch blueprint schematic diagram
     plan layout map
     floorplan floor plan layout
-    press media journalist magazine publicity
-    guest attendee invitee headcount rsvp attendance
+    press media journalist magazine publicity reporter editor
+    article feature story coverage
+    guest attendee invitee headcount rsvp attendance visitor
+    colleague coworker teammate partner cofounder
+    friend mate pal
+    boss manager
+    kit package pack bundle
+    leaflet brochure flyer pamphlet booklet card insert
+    manual handbook guide instruction
+    office studio workshop workplace
+    repair fix mend
+    broken break fail failure outage crash down
+    defect fault bug problem
+    prototype sample trial test
+    supplier vendor manufacturer mill factory
+    approve approval authorise authorize accept
     delay late behind slow
     ship freight courier delivery send parcel
+    arrive delivery ship freight land transit
     parcel package delivery shipment
     receipt purchase
+    buy purchase order
     newsletter subscriber reader audience mailing subscription
     subscriber subscribe signup follower reader
     checkout payment cart
     website site web webpage online shop store
+    book novel paperback read
+    borrow loan library
+    author writer
     visit traffic visitor pageview hit
+    visit tour walkthrough walkaround
     conversion convert
-    sleep rest bed asleep insomnia tired
+    sleep rest bed asleep insomnia tired slumber snooze nap awake
     focus concentration productive productivity concentrate
-    rating review star satisfaction score feedback
+    rating review star satisfaction score feedback satisfy happy happiness
     insurance cover policy
     client customer
     customer owner buyer
-    rule guideline principle
-    brand identity style logo
+    rule guideline principle standard guide
+    brand identity style logo voice tone
     care maintenance clean instruction
     interview question
-    worry worried anxious afraid stress nervous
+    worry worried anxious anxiety afraid fear stress nervous dread nightmare scare scary frighten terrify
+    reject discard drop abandon refuse decline unused
+    observation impression reflection
     return back home
     dad father papa
     mum mother mom
-    call phone ring talk chat conversation
-    choose pick select decide
-    setup install
+    call phone ring talk chat conversation speak
+    choose pick select decide opt
+    final finish last
+    setup install assemble installation
     rehearsal rehearse practise practice
-    launch release debut premiere
-    crate box
+    rehearse talk speech
+    launch release debut premiere unveil
+    crate box carton
     retailer shop store stockist
-    introduce intro introduction
+    introduce intro introduction connect
+    electrician electronics
     tokyo japan
     kyoto japan
     kamakura japan
     investor advisor
     engineer electronics
     photographer photography
-    photo picture image shot snap
+    photo picture image shot snap photographer photograph
+    company firm business studio agency
     expensive costly
     water plant
-    study studies
+    study studies experiment
+    test try attempt experiment
+    grey gray
+    colour color
+    hallway hall corridor
+    crowd audience
+    expect await
+";
+
+/// A verb and its noun, where one does not simply grow out of the other.
+const SAME: &str = "
+    fly flight
+    pay payment
+    weigh weight
+    choose choice
+    sell sale
+    think thought
+    speak speech
+    sing song
+    lose loss
+    give gift
+    lend loan
+    prove proof
+    decide decision
+    respond response
+    advise advice
+    long length
+    high height
+    wide width
+    deep depth
 ";
 
 /// The first word takes in the others, but not the other way round: a trip has flights,
@@ -563,11 +673,23 @@ const WIDER: &str = "
     trip flight pack hotel
     travel flight pack hotel
     family dad mum
-    people headcount guest
+    people headcount guest yes
+    rehearsal talk speech
+    guest yes
     party launch opening
+    celebration launch birthday party
+    parent dad mum
+    buyer order preorder
+    relative family dad mum
+    doctor dentist health
+    medical dentist health
+    journalist press
+    reader subscriber
     personal home
     private home
     house home
+    household home
+    domestic home
     paperwork contract invoice receipt
     legal contract
     finances revenue budget invoice
@@ -583,6 +705,7 @@ pub(crate) struct Lexicon {
     /// Every word used in a row that joins several.
     joined: HashSet<String>,
     alike: HashMap<String, Vec<String>>,
+    same: HashMap<String, String>,
     /// The words of those rows, as written.
     likened: HashSet<&'static str>,
     /// Ordinary English, so a word that is spelled right is left alone.
@@ -642,8 +765,21 @@ pub(crate) fn lexicon() -> &'static Lexicon {
                 alike.entry(wide).or_default().extend(words);
             }
         }
+        let mut same = HashMap::new();
+        for line in SAME.lines() {
+            if let [verb, noun] = line
+                .split_whitespace()
+                .map(stem)
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
+                same.insert(verb.clone(), noun.clone());
+                same.insert(noun.clone(), verb.clone());
+            }
+        }
         Lexicon {
             exact,
+            same,
             stems,
             joined,
             alike,
@@ -715,12 +851,27 @@ impl Lexicon {
     pub fn plain(&self, words: &[Word]) -> Option<(usize, &'static str)> {
         TOGETHER.iter().find_map(|(said, plain)| {
             let n = said.split(' ').count();
+            // "Sign it off"
+            if let ([first, it, last, ..], Some((a, b))) = (words, said.split_once(' '))
+                && matches!(it.text.as_str(), "it" | "them")
+                && !b.contains(' ')
+                && matches!(b, "off" | "back" | "down" | "aside")
+                && (first.text == a || first.stem == a)
+                && last.text == b
+            {
+                return Some((3, *plain));
+            }
             let run = words.get(..n)?;
             let same = said.split(' ').zip(run).enumerate().all(|(i, (s, word))| {
                 (i == 0 || word.gap == Gap::Space) && (word.text == s || word.stem == s)
             });
             same.then_some((n, *plain))
         })
+    }
+
+    /// The noun of a verb, or the verb of a noun: "flight" for "fly".
+    pub fn same(&self, stem: &str) -> Option<&String> {
+        self.same.get(stem)
     }
 
     pub fn alike(&self, stem: &str) -> &[String] {

@@ -1,39 +1,21 @@
 # Exercises the built image over HTTP and checks what a person relies on. Run lab.ps1
 # first. Uses its own container, volumes and port, and removes them afterwards.
-$lab = 'D:\akash-build\lab'
-$ssh = "$env:SystemRoot\System32\OpenSSH\ssh.exe"
+$container = 'akashos-proof'
 $port = 7804
-$url = "http://127.0.0.1:$port"
-$failed = 0
+. "$PSScriptRoot\checks.ps1"
 
-# No double quotes in here: Windows PowerShell 5.1 loses them on the way out.
-function There([string]$Command) { & $ssh -F "$lab\ssh_config" akash-lab $Command }
-
-function Check([string]$What, [bool]$Holds, [string]$Seen = '') {
-    if (-not $Holds) { $script:failed++ }
-    Write-Host ('{0}  {1}{2}' -f $(if ($Holds) { 'ok  ' } else { 'FAIL' }), $What, $(if ($Seen) { "  [$Seen]" }))
-}
-
-# Status, headers and body of one request.
-function Send([string]$Method, [string]$Path, [string]$Body, [string[]]$Headers) {
-    $more = @()
-    foreach ($header in $Headers) { $more += '-H', $header }
-    if ($Body) {
-        [IO.File]::WriteAllText("$env:TEMP\akash-proof.json", $Body)
-        $more += '-H', 'Content-Type: application/json', '--data-binary', "@$env:TEMP\akash-proof.json"
-    }
-    $text = (& curl.exe -s -i -m 20 -X $Method @more "$url$Path") -join "`n"
-    $head, $rest = $text -split "`n`n", 2
-    [pscustomobject]@{ Status = [int]($head -split ' ')[1]; Head = $head; Body = $rest }
-}
-
-$run = "docker run -d --name akashos-proof --pull never -p 127.0.0.1:${port}:7777 " +
+$run = "docker run -d --name akashos-proof --pull never --network akashos-proof -p 127.0.0.1:${port}:7777 " +
     '-v akashos-proof-data:/data -v akashos-proof-keys:/keys ' +
-    '--read-only --cap-drop ALL --security-opt no-new-privileges akashos'
+    '--tmpfs /run/akash:noexec,nosuid,nodev,size=64m,mode=0700,uid=65532,gid=65532 ' +
+    '--read-only --cap-drop ALL --security-opt no-new-privileges ' +
+    '--memory 2g --memory-swap 2g --pids-limit 512 akashos'
 $ready = "until wget -q -O /dev/null $url/api/health 2>/dev/null; do :; done"
-$clean = 'docker rm -f akashos-proof; docker volume rm akashos-proof-data akashos-proof-keys'
+$clean = 'docker rm -f akashos-proof; docker volume rm akashos-proof-data akashos-proof-keys; ' +
+    'docker network rm akashos-proof akashos-neighbour'
+$busybox = 'busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d'
 
 There "$clean" 2>&1 | Out-Null
+There "docker network create akashos-proof; docker network create akashos-neighbour; docker pull -q $busybox" | Out-Null
 $tunnel = Start-Process $ssh -PassThru -WindowStyle Hidden -ArgumentList `
     '-N', '-o', 'ExitOnForwardFailure=yes', '-L', "127.0.0.1:${port}:127.0.0.1:${port}",
     '-F', "$lab\ssh_config", 'akash-lab'
@@ -44,9 +26,14 @@ try {
     Check 'built and present' ($id -like 'sha256:*') $id.Substring(0, 19)
     Check 'not root' ($user -eq '65532:65532') $user
     # Measured here, because what docker calls the size depends on how it stores images.
+    # Copilot is everything in /usr and /lib, and by far the biggest layer.
     There 'docker create --name akashos-proof akashos >/dev/null'
-    $files, $download = There 'docker export akashos-proof | wc -c; docker save akashos | wc -c; docker rm -v akashos-proof >/dev/null'
-    Check 'small' ([long]$files -lt 60MB) ('{0:n1} MB unpacked, {1:n1} MB compressed' -f ([long]$files / 1e6), ([long]$download / 1e6))
+    $sizes = There ('docker export akashos-proof | tar -tv | awk ''{ all += $3 } $6 ~ /^(usr|lib)/ { cli += $3 } END { print all; print cli + 0 }'';' +
+        'docker save akashos | tar -tv | awk ''{ all += $3 } $3 + 0 > cli { cli = $3 } END { print all; print cli }'';' +
+        'docker rm -v akashos-proof >/dev/null')
+    $all, $cli, $packed, $packedCli = $sizes | ForEach-Object { [long]$_ / 1e6 }
+    Check 'small, apart from Copilot' ($all - $cli -lt 60) ('{0:n1} MB unpacked, {1:n1} MB compressed' -f ($all - $cli), ($packed - $packedCli))
+    Check 'and Copilot is in it' ($cli -gt 100) ('{0:n1} MB unpacked, {1:n1} MB compressed in all' -f $all, $packed)
 
     'The first start'
     # Timed inside the emulated computer, from asking docker to the first answer.
@@ -58,8 +45,27 @@ try {
         "$status" -match 'CapEff:\s+0+ ' -and "$status" -match 'NoNewPrivs:\s+1') ("$status" -replace '\s+', ' ')
     $shell = There 'docker exec akashos-proof /bin/sh -c true 2>&1'
     Check 'has no shell inside' ("$shell" -match 'no such file')
+    # This container stands in for the one that akash.cmd started, so it has to be like it.
+    $alike = There ("docker inspect -f '{{with .HostConfig}}{{.ReadonlyRootfs}} {{.CapDrop}} {{.SecurityOpt}} {{.Tmpfs}} " +
+        "{{.Memory}} {{.MemorySwap}} {{.PidsLimit}}{{end}}' akashos-proof akashos")
+    Check 'is set up like the one akash.cmd started' (@($alike).Count -eq 2 -and $alike[0] -eq $alike[1]) $alike[0]
+    $refused = There 'timeout 20 docker run --rm -e AKASH_VESSEL=host akashos 2>&1'
+    Check 'listens beyond its computer only in a container' ("$refused" -match "can't listen on")
     $until = (Get-Date).AddSeconds(15)
     while ((& curl.exe -s -m 2 "$url/api/health") -ne 'ok' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+
+    'The window'
+    $status = (Send GET '/api/boot').Status
+    Check 'without one, nothing is told' ($status -eq 401) $status
+    Enter-Window
+    $status = (Send GET '/api/boot').Status
+    Check 'a ticket opens it' ($proof -and $status -eq 200) $status
+    $status = (Send POST '/api/enter' "{`"ticket`":`"$ticket`"}").Status
+    Check 'and only once' ($status -eq 401) $status
+
+    # An end-to-end test build can plant items. The one people get must not.
+    $plant = Send PUT '/api/test/item' '{}'
+    Check 'has no way to plant items' ($plant.Status -eq 404) $plant.Status
 
     'The surface'
     $page = Send GET '/'
@@ -76,6 +82,29 @@ try {
     Check 'another page is refused' ($stranger.Status -eq 403)
     $stranger = Send OPTIONS '/api/settings' '' @('Origin: https://evil.example', 'Access-Control-Request-Method: PUT')
     Check 'and gets no permission to ask' ($stranger.Status -eq 403 -and $stranger.Head -notmatch 'access-control-allow')
+
+    'Other containers'
+    # A container that joins the network gets an answer, so silence for the others counts.
+    $ip = There "docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' akashos-proof"
+    function Read-From([string]$Network, [string]$Address) {
+        "$(There ("docker run --rm --network $Network --add-host host.docker.internal:host-gateway $busybox " +
+            "wget -q -T 4 -O - --header 'Host: 127.0.0.1:7777' http://$Address 2>&1"))"
+    }
+    $seen = Read-From 'akashos-proof' "${ip}:7777/api/health"
+    Check 'one on its own network gets an answer' ($seen -eq 'ok') $seen
+    # It borrows the name a browser would use, but it can't know a window's proof.
+    $paths = '/', '/api/boot', '/api/item/note-three-am', '/api/settings', '/api/live/read', '/api/enter'
+    $said = There ("docker run --rm --network akashos-proof $busybox sh -c 'for p in $paths; do " +
+        "wget -S -T 4 -O /dev/null --header Host:127.0.0.1:7777 http://${ip}:7777`$p 2>&1 | grep -o -m 1 HTTP/.*; done'")
+    $codes = @($said | ForEach-Object { ($_ -split ' ')[1] })
+    Check 'and the empty page' ($codes[0] -eq '200') $codes[0]
+    Check 'but is told nothing without a window' ($codes.Count -eq 6 -and "$($codes[1..5])" -match '^(401 ?)+$') "$($codes[1..5])"
+    foreach ($network in 'bridge', 'akashos-neighbour') {
+        foreach ($at in "${ip}:7777", "host.docker.internal:$port") {
+            $seen = Read-From $network "$at/api/health"
+            Check "one on $network gets none from $at" ($seen -match 'timed out|refused') $seen
+        }
+    }
 
     'The sample life'
     $null = Send GET '/api/boot?utc_offset_min=0'
@@ -113,10 +142,13 @@ try {
     Check 'both pins are there, back to front' (($before.canvas.id -join ' ') -eq 'back front')
     Check 'and the pinned todo shows as finished' ($before.canvas[1].view.cards[0].items[0].body.done -eq $true)
     function Test-Kept([string]$After) {
+        $status = (Send GET '/api/boot').Status
+        Enter-Window
         $now = (Send GET '/api/boot').Body | ConvertFrom-Json
         $same = ($now.settings, $now.canvas | ConvertTo-Json -Depth 20) -eq
             ($before.settings, $before.canvas | ConvertTo-Json -Depth 20)
         Check "all of it survives $After" ($same -and $now.canvas.Count -eq 2)
+        Check 'but the window has to be opened again' ($status -eq 401) $status
     }
     There "docker restart akashos-proof >/dev/null; $ready"
     Test-Kept 'a restart'
@@ -134,9 +166,15 @@ try {
     $returned = Send GET "/auth/callback?state=$state&error=access_denied"
     Check 'and saying no there is understood' ($state -and $returned.Head -match '(?m)^location: /#connection-failed$') $returned.Status
 
+    # Up to the code a person would type on GitHub, and no further.
+    $started = (Send POST '/api/providers/copilot/connect' '{"method":"sign_in"}').Body
+    $code = [regex]::Match($started, '"code":"([^"]+)"').Groups[1].Value
+    Check 'Copilot answers with a code to type at GitHub' ($code -and $started -match 'https://github\.com/login/device') $(if (-not $code) { $started })
+
     'Saying goodbye'
     # The log covers everything above, and goes away with the container.
-    $said = There "docker logs akashos-proof >/tmp/proof.log 2>&1; cat /tmp/proof.log; grep -c -e $word -e '$state' /tmp/proof.log"
+    $private = ($word, $state, $code, $ticket, $proof | Where-Object { $_ } | ForEach-Object { "-e '$_'" }) -join ' '
+    $said = There "docker logs akashos-proof >/tmp/proof.log 2>&1; cat /tmp/proof.log; grep -c $private /tmp/proof.log"
     Check 'the log never repeats what a person wrote' ($said.Count -gt 3 -and $said[-1] -eq '0') "$($said.Count - 1) lines"
     $code = There "docker stop akashos-proof >/dev/null; docker inspect -f '{{.State.ExitCode}}' akashos-proof"
     Check 'stops cleanly when asked' ($code -eq '0') "exit $code"
@@ -145,7 +183,5 @@ try {
 } finally {
     There "$clean" 2>&1 | Out-Null
     Stop-Process -Id $tunnel.Id -ErrorAction SilentlyContinue
-    Remove-Item "$env:TEMP\akash-proof.json" -ErrorAction SilentlyContinue
 }
-if ($failed) { "`nDid not hold: $failed"; exit 1 }
-"`nEverything held."
+Complete-Checks

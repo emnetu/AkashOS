@@ -15,7 +15,8 @@ provider failure is a notice, not a silent switch to local output.
   for [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
   Disconnect before changing paths. Both use Responses with `store: false`.
   For both API-key providers, connection checks access with
-  `GET /v1/models/{model}` before storing the key.
+  `GET /v1/models/{model}` before storing the key. Disconnecting during that
+  check wins: the key is not kept.
 - **GitHub Copilot:** install **GitHub Copilot CLI 1.0.129** as `copilot` on the
   service's `PATH`. The pinned
   [Rust SDK 2.0.16](https://docs.rs/crate/copilot-sdk/2.0.16) uses **protocol 4**.
@@ -39,8 +40,9 @@ for plan access and selects a listed model from this account's catalog.
 [Plan requests](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 use the public Responses API and require a completed stream, not just text.
 An interrupted stream, refusal or usage limit is a notice, not a request
-charged to another account. Refreshes are serialized and rotate the protected
-credentials together.
+charged to another account. Refreshes are serialized. New tokens are saved
+before they are checked, so an outage in between cannot lose them. **Tokens that
+are not kept are revoked**, for example after a refused sign-in.
 
 AkashOS supports one ChatGPT registration at a time.
 [Disconnect](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
@@ -67,18 +69,37 @@ handler, a replacement system prompt and no project working directory or
 configuration discovery. The CLI itself still needs its own configuration
 and network; this is not an OS sandbox.
 
+The CLI keeps every conversation on the disk until it is told to delete it.
+AkashOS has it deleted when a request ends, **also after an error, a timeout or
+a cancellation**, and shows no answer before the CLI confirms this. In a private
+home, it goes with the folder. A conversation can still remain if the CLI or
+AkashOS is killed during a request.
+
 ## What is sent and checked
 
-The model receives the request, card catalog, schema and up to 48 matching
-items as untrusted JSON. This includes titles, people's names, typed facts,
-short descriptions and, for the first 16 matches, up to 600 characters of
-message, note or detail text each. The request and item data together are
-capped at 32 KiB; the lowest-ranked extracts go first. Email addresses are
-removed even from prose and the request. Media paths, links to other items,
-tags and unrelated items are not included.
+The model receives the request, card catalog, schema and the items that match
+the request, at most 48, as untrusted JSON. This includes titles, people's
+names, typed facts, short descriptions and, for the first 16 matches, up to 600
+characters of message, note or detail text each. The request and item data
+together are capped at 32 KiB; the lowest-ranked extracts go first. Email
+addresses are removed even from prose and the request. Media paths, links to
+other items, tags and items that did not match are not included.
 
-Only IDs in that prompt can populate cards. The provider has no tools and a
-plan cannot take actions. Hostile text could still influence the model's
+**Nothing is sent when nothing matched**, when the closest thing is only a guess,
+when the number asked for is not written down, or when AkashOS cannot do what
+was asked. Those answers are local and say so.
+
+People are known by address, in the order they first turned up in the store. A
+letter or an invitation that uses the name of somebody known, from another
+address, is not theirs: it is left out of "mail from Theo", the answer says so,
+and the model is told that it comes from "someone using the name". The same goes
+for a sender who calls themselves AkashOS.
+
+Only IDs in that prompt can populate cards. Generated copy cannot contain an
+address: any word with a dot inside is refused, whatever its ending and however
+the dot is written, except numbers, the name of a file on the card and the
+address of whoever wrote or takes part in what is on it. The provider has no
+tools and a plan cannot take actions. Hostile text could still influence the model's
 wording or choice of items; the view identifies the provider and model.
 
 Generated copy is checked for unsupported numbers (including English number
@@ -93,12 +114,16 @@ period. After one correction, sentences with unsupported figures are dropped
 and the remaining view is validated again. This checks values, not what the
 model says about them. Other invalid output after one correction is a notice.
 
-Connection and turn deadlines are 12 and 35 seconds respectively. Dropping
-the response cancels the operation.
+Connection checks take up to 12 seconds, except for starting Copilot and
+getting its initial sign-in challenge, which can take up to 30 seconds.
+Turns have a 35-second deadline. Dropping the response cancels the operation,
+and so does disconnecting its provider.
 
 Provider records are sealed with XChaCha20-Poly1305, a fresh kernel nonce,
-`Kernel::sealing_key` and the provider as authenticated context. Never include
-credentials, prompts or provider response bodies in diagnostics.
+`Kernel::sealing_key` and the provider as authenticated context. A record
+restored without its key cannot be opened. Its provider says so, and the next
+sign-in or API key replaces it. Never include credentials, prompts or provider
+response bodies in diagnostics.
 
 ## Verification
 
@@ -108,8 +133,12 @@ Anthropic or OpenAI API key was available. ChatGPT sign-in, JWKS, token rotation
 revocation, model discovery and streaming also use local stand-ins and fresh
 test signing keys, **not a live ChatGPT account**.
 
+Copilot requests use a stand-in for the CLI that runs inside the test. Only the
+ignored live tests can start the installed one. Deleting the conversation of a
+failed or stopped request was tried with the stand-in, **not with the real CLI**.
+
 Normal builds ignore `AKASH_TEST_PROVIDER_URL`. For Quality, build with
-`cargo build -p akashd --features akash-agent/test-hooks` and set
+`cargo build -p akashd --features test-hooks` and set
 `AKASH_TEST_PROVIDER_URL=http://127.0.0.1:<port>` (no path). Both API-key
 adapters check `GET /v1/models/{model}` there, then use `POST /v1/messages`
 for Claude or `POST /v1/responses` for GPT. This does not redirect ChatGPT

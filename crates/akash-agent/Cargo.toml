@@ -32,6 +32,7 @@ sha2.workspace = true
 text2num = { version = "2.8", default-features = false, features = ["en", "std"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
+unicode-normalization.workspace = true
 unicode-segmentation = "1"
 uuid = { version = "1", default-features = false }
 zeroize = { version = "1", features = ["serde"] }
@@ -40,5 +41,6 @@ zeroize = { version = "1", features = ["serde"] }
 axum.workspace = true
 rand_chacha = "0.3"
 rsa = { version = "0.9", default-features = false, features = ["u64_digit"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true

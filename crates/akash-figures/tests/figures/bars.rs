@@ -160,6 +160,17 @@ fn a_goal_is_for_as_many_days_as_a_bar_has() {
 }
 
 #[test]
+fn a_bar_that_just_meets_the_goal_ends_on_its_line() {
+    let mut metric = sales([7.0, -4.0]);
+    metric.goal = Some(7.0);
+    for tenths in 400..2000 {
+        let frame = Frame::new(400.0, f64::from(tenths) / 10.0).inset(3.3, 0.0, 3.3, 0.0);
+        let chart = Bars::of(&metric, last(2), frame, 2.0).unwrap();
+        assert_eq!(chart.goal, Some(chart.bars[0].y), "{frame:?}");
+    }
+}
+
+#[test]
 fn a_bar_on_its_own_is_no_block_and_is_rounded_away_from_zero() {
     let outline = |value| bars(&sales([value]), 1, 400.0).bars[0].path(4.0);
     assert_eq!(

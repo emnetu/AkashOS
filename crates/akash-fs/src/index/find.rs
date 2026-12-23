@@ -7,7 +7,7 @@ use akash_proto::{Hit, ItemId, Relation};
 use super::{Entry, Index, USUAL, why};
 use crate::{
     Query,
-    describe::Field,
+    describe::{Field, MOST_READ, start},
     meaning::{Direction, NOWHERE, toward},
     vocabulary::{Asked, MOST_TERMS, Reading},
     words::{Age, is_filler, is_particle, is_time, repeats_period, words},
@@ -41,7 +41,7 @@ struct Ranked<'a> {
 impl Index {
     pub fn find(&self, query: &Query, now_ms: i64) -> Vec<Hit> {
         let limit = if query.limit == 0 { USUAL } else { query.limit };
-        let said = words(&query.text);
+        let said = words(start(&query.text, MOST_READ));
         if said.is_empty() && !query.text.trim().is_empty() {
             return Vec::new();
         }
@@ -222,7 +222,8 @@ impl Entry {
     fn passes(&self, query: &Query) -> bool {
         let (from, until) = self.moment;
         (query.kinds.is_empty() || query.kinds.contains(&self.item.kind()))
-            && query.since_ms.is_none_or(|since| until >= since)
+            // What ends at midnight is not on the new day.
+            && query.since_ms.is_none_or(|since| from >= since || until > since)
             && query.until_ms.is_none_or(|end| from < end)
     }
 
@@ -232,24 +233,28 @@ impl Entry {
         let mut named = 0;
         // Where the last word was that the request could mean, and which it could be.
         let mut before = (0, Field::Title, 0u16);
-        for (at, (word, field)) in self.said.iter().enumerate() {
-            let alike = reading.of(*word);
+        for (at, said) in self.said.iter().enumerate() {
+            let alike = reading.of(said.word());
             if alike.is_empty() {
                 continue;
             }
+            let field = said.field();
             let mut here = 0u16;
             for (term, likely) in alike {
                 let weight = field.weight(reading.terms[*term].is_name);
                 sure[*term] = sure[*term].max(likely * weight);
                 here |= 1 << term;
             }
-            named += i32::from(*field == Field::Title);
-            if (before.0 + 1, before.1) == (at, *field) {
+            named += i32::from(field == Field::Title);
+            if (before.0 + 1, before.1) == (at, field) {
                 pairs |= here & (before.2 << 1) | before.2 & (here << 1);
             }
-            before = (at, *field, here);
+            before = (at, field, here);
         }
-        let title = self.said.iter().take_while(|(_, f)| *f == Field::Title);
+        let title = self
+            .said
+            .iter()
+            .take_while(|said| said.field() == Field::Title);
         Coverage {
             sure,
             pairs,

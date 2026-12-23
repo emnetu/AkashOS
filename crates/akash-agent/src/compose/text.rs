@@ -1,5 +1,7 @@
 //! Small pieces of plain English.
 
+use akash_cards::plain_text;
+
 use crate::gather::facts::split;
 
 /// "three" up to ten, digits from there.
@@ -56,6 +58,21 @@ pub(super) fn list(names: &[String]) -> String {
     format!("{} and {others} others", names[..3].join(", "))
 }
 
+/// As many of these as fit on a line, and how many more there are.
+pub(super) fn some_of(names: &[String]) -> String {
+    let most = if names.len() > 5 { 3 } else { 5 };
+    let mut length = 0;
+    let fits = names.iter().take(most).take_while(|name| {
+        length += name.chars().count() + 2;
+        length <= LARGEST
+    });
+    let fits = fits.count().max(1);
+    match names.len() - fits.min(names.len()) {
+        0 => join(names),
+        more => format!("{} and {}", names[..fits].join(", "), count(more, "other")),
+    }
+}
+
 pub(crate) fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -100,6 +117,42 @@ fn abbreviated(text: &str) -> bool {
 
 pub(super) fn quoted(title: &str) -> String {
     format!("“{}”", title.trim())
+}
+
+/// A name as it can be said. Letters come from anyone, and a name is no place for an address:
+/// "Booking.com" is Booking.
+pub(crate) fn spoken(name: &str) -> String {
+    const MOST: usize = 60;
+    let odd = |c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '<' | '>' | '`' | '*' | '_' | '~' | '[' | ']' | '/' | '\\'
+            )
+    };
+    let kept = name
+        .split(odd)
+        .filter(|word| !word.contains('@'))
+        .map(|word| {
+            if plain_text(word, 4 * MOST) {
+                return word.to_owned();
+            }
+            let dots = |c: char| !c.is_alphanumeric() && !matches!(c, '-' | '\'' | '’' | '&' | ',');
+            let parts: Vec<&str> = word.split(dots).filter(|part| !part.is_empty()).collect();
+            match parts.as_slice() {
+                [first, ..] if first.chars().count() > 2 => (*first).into(),
+                parts => parts.join(" "),
+            }
+        });
+    let kept: Vec<String> = kept.filter(|word| !word.is_empty()).collect();
+    let name = kept.join(" ");
+    if !plain_text(&name, 4 * MOST) {
+        return "someone without a name".into();
+    }
+    if name.chars().count() > MOST {
+        return cut(&name, MOST);
+    }
+    name
 }
 
 /// "in 9 days", "yesterday"

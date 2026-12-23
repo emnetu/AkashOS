@@ -4,6 +4,15 @@ use std::borrow::Cow;
 
 use akash_proto::{FileRef, Item, ItemBody, Metric, Person, Unit};
 
+use crate::words::{is_filler, words};
+
+/// How much of an item counts for finding it, in bytes, and how much of a request. A
+/// mail can carry a whole log file, and reading all of that would take seconds and
+/// hundreds of megabytes.
+pub(crate) const MOST_READ: usize = 100_000;
+/// How many of its tags count, and how many of its people.
+const MOST_NAMES: usize = 200;
+
 /// Where in an item something is said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Field {
@@ -23,7 +32,32 @@ pub(crate) enum Field {
     Body,
 }
 
+/// The index keeps a field as its place in [`Field::ALL`].
+const _: () = {
+    let mut at = 0;
+    while at < Field::ALL.len() {
+        assert!(Field::ALL[at] as usize == at);
+        at += 1;
+    }
+};
+
 impl Field {
+    pub const ALL: [Self; 13] = [
+        Self::From,
+        Self::With,
+        Self::By,
+        Self::To,
+        Self::Role,
+        Self::Kind,
+        Self::Title,
+        Self::Album,
+        Self::Place,
+        Self::Project,
+        Self::Tag,
+        Self::Gist,
+        Self::Body,
+    ];
+
     /// How much a word here tells about the whole item. Asked for a person, what they
     /// sent or attend says more than where they are mentioned.
     pub fn weight(self, is_name: bool) -> f32 {
@@ -53,17 +87,24 @@ pub(crate) struct Piece<'a> {
 
 pub(crate) fn pieces<'a>(item: &'a Item) -> Vec<Piece<'a>> {
     let mut pieces = Vec::new();
-    let mut add =
-        |field, text: Cow<'a, str>, name: &'a str| pieces.push(Piece { field, text, name });
+    let mut left = MOST_READ;
+    let mut add = |field, text: Cow<'a, str>, name: &'a str| {
+        let text = match text {
+            Cow::Borrowed(text) => Cow::Borrowed(start(text, left)),
+            Cow::Owned(text) => Cow::Owned(start(&text, left).into()),
+        };
+        left -= text.len();
+        pieces.push(Piece { field, text, name });
+    };
     add(Field::Title, (&item.title).into(), &item.title);
-    for tag in &item.tags {
+    for tag in item.tags.iter().take(MOST_NAMES) {
         add(Field::Tag, tag.into(), tag);
     }
     match &item.body {
         ItemBody::Email(email) => {
             add(Field::Kind, "email mail message".into(), "an email");
             add(Field::From, person(&email.from), &email.from.name);
-            for to in &email.to {
+            for to in email.to.iter().take(MOST_NAMES) {
                 add(Field::To, person(to), &to.name);
             }
             add(Field::Gist, (&email.gist).into(), "");
@@ -120,7 +161,7 @@ pub(crate) fn pieces<'a>(item: &'a Item) -> Vec<Piece<'a>> {
             if let Some(place) = &event.place {
                 add(Field::Place, place.into(), place);
             }
-            for with in &event.people {
+            for with in event.people.iter().take(MOST_NAMES) {
                 add(Field::With, person(with), &with.name);
             }
             add(
@@ -131,6 +172,34 @@ pub(crate) fn pieces<'a>(item: &'a Item) -> Vec<Piece<'a>> {
         }
     }
     pieces
+}
+
+pub(crate) fn start(text: &str, most: usize) -> &str {
+    &text[..text.floor_char_boundary(most)]
+}
+
+/// Its words in reading order, except those that say nothing.
+pub(crate) fn said(item: &Item) -> Vec<(String, Field)> {
+    let mut said = Vec::new();
+    for piece in pieces(item) {
+        let mut words = words(&piece.text).into_iter().peekable();
+        while let Some(word) = words.next() {
+            let field = match piece.field {
+                field if field.is_person() && word.at.start >= piece.name.len() => Field::Role,
+                field => field,
+            };
+            // "Check-in" is also "checkin".
+            let joined = words
+                .peek()
+                .filter(|next| piece.text[word.at.end..next.at.start] == *"-")
+                .map(|next| format!("{}{}", word.plain, next.plain));
+            if !is_filler(&word.plain) {
+                said.push((word.plain, field));
+            }
+            said.extend(joined.map(|joined| (joined, field)));
+        }
+    }
+    said
 }
 
 fn person(person: &Person) -> Cow<'_, str> {
@@ -200,9 +269,10 @@ pub(crate) fn passages(item: &Item) -> Vec<String> {
         ItemBody::Note(note) => &note.text,
         _ => "",
     };
-    let mut passages = vec![item.title.clone()];
+    let [title, gist, text] = [&item.title, gist, text].map(|text| start(text, MOST_READ));
+    let mut passages = vec![title.to_owned()];
     if !gist.is_empty() {
-        passages.push(format!("{}. {gist}", item.title));
+        passages.push(format!("{title}. {gist}"));
     }
     let mut open = String::new();
     for paragraph in text.split("\n\n").map(str::trim) {
@@ -228,7 +298,7 @@ pub(crate) fn moment(item: &Item) -> (i64, i64) {
         ItemBody::Media(_) => at(item.created_ms),
         ItemBody::Todo(todo) if !todo.done => at(todo.due_ms.unwrap_or(item.updated_ms)),
         ItemBody::Metric(metric) => match (metric.points.first(), metric.points.last()) {
-            (Some(first), Some(last)) => (first.at_ms, last.at_ms + metric.step_ms),
+            (Some(first), Some(last)) => (first.at_ms, last.at_ms.saturating_add(metric.step_ms)),
             _ => at(item.updated_ms),
         },
         _ => at(item.updated_ms),

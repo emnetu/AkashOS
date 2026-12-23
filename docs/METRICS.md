@@ -2,6 +2,8 @@
 
 Run from the checkout root in PowerShell with Node 26. No browser download.
 `score`, `learn`, `daily` and `lookup` use only the service; they need no compiled surface.
+`npm test --prefix e2e` runs the isolated tests in `e2e\test`. The separate
+`e2e\world` browser suite needs its own live service and store.
 
 ```powershell
 $env:CARGO_TARGET_DIR = 'D:\akash-build\target-quality'

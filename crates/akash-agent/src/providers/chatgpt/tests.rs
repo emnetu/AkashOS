@@ -4,7 +4,7 @@ use std::{
 };
 
 use akash_fs::AkashFs;
-use akash_kernel::MemoryKernel;
+use akash_kernel::{KernelError, KernelInfo, MemoryKernel, Volume};
 use akash_proto::{AgentEvent, Connect, ConnectMethod, NoticeReason, Provenance, ProviderStatus};
 use axum::{
     Form, Json, Router,
@@ -120,6 +120,15 @@ enum Reply {
     Stall,
 }
 
+// How the published signing keys answer.
+#[derive(Clone, Copy, Default)]
+enum Keys {
+    #[default]
+    Listed,
+    Down,
+    Stall,
+}
+
 #[derive(Default)]
 struct Script {
     challenge: String,
@@ -131,10 +140,15 @@ struct Script {
     scope: &'static str,
     exchanges: usize,
     expired_code: bool,
+    no_lifetime: bool,
+    keys: Keys,
+    catalog_down: bool,
     catalogs: usize,
     rotations: usize,
     refresh_error: Option<StatusCode>,
+    refresh_kept: bool,
     refresh_scope: Option<&'static str>,
+    refresh_identity: Option<String>,
     revocations: usize,
     revoke_failures: usize,
     turns: usize,
@@ -165,11 +179,14 @@ async fn issue(State(state): State<Shared>, Form(form): Form<HashMap<String, Str
                 )
                     .into_response();
             }
-            Json(json!({
+            let mut grant = json!({
                 "id_token":s.identity, "access_token":s.access, "refresh_token":s.refresh,
-                "token_type":"Bearer", "expires_in":3600, "scope":s.scope,
-            }))
-            .into_response()
+                "token_type":"Bearer", "scope":s.scope,
+            });
+            if !s.no_lifetime {
+                grant["expires_in"] = json!(3600);
+            }
+            Json(grant).into_response()
         }
         "refresh_token" => {
             assert!(form["refresh_token"] == s.refresh);
@@ -183,12 +200,18 @@ async fn issue(State(state): State<Shared>, Form(form): Form<HashMap<String, Str
             }
             s.rotations += 1;
             s.access = generated_input();
-            s.refresh = generated_input();
             let mut grant = json!({
-                "access_token":s.access, "refresh_token":s.refresh, "token_type":"Bearer", "expires_in":3600,
+                "access_token":s.access, "token_type":"Bearer", "expires_in":3600,
             });
+            if !s.refresh_kept {
+                s.refresh = generated_input();
+                grant["refresh_token"] = json!(s.refresh);
+            }
             if let Some(scope) = s.refresh_scope {
                 grant["scope"] = json!(scope);
+            }
+            if let Some(identity) = &s.refresh_identity {
+                grant["id_token"] = json!(identity);
             }
             Json(grant).into_response()
         }
@@ -201,8 +224,13 @@ async fn revoke(
     Form(form): Form<HashMap<String, String>>,
 ) -> StatusCode {
     let mut s = state.lock().unwrap();
-    assert!(s.client_id == form["client_id"] && s.refresh == form["token"]);
-    assert_eq!(form["token_type_hint"], "refresh_token");
+    let (token, hint) = if s.refresh.is_empty() {
+        (&s.access, "access_token")
+    } else {
+        (&s.refresh, "refresh_token")
+    };
+    assert!(s.client_id == form["client_id"] && *token == form["token"]);
+    assert_eq!(form["token_type_hint"], hint);
     s.revocations += 1;
     if s.revocations <= s.revoke_failures {
         StatusCode::SERVICE_UNAVAILABLE
@@ -211,14 +239,33 @@ async fn revoke(
     }
 }
 
-async fn catalog(State(state): State<Shared>, headers: HeaderMap) -> Json<Value> {
+async fn keys(State(state): State<Shared>) -> Response {
+    let (keys, stalled) = {
+        let s = state.lock().unwrap();
+        (s.keys, s.stalled.clone())
+    };
+    match keys {
+        Keys::Listed => Json(ISSUING_KEY.1.clone()).into_response(),
+        Keys::Down => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        Keys::Stall => {
+            stalled.notify_one();
+            std::future::pending().await
+        }
+    }
+}
+
+async fn catalog(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let mut s = state.lock().unwrap();
     assert!(headers[header::AUTHORIZATION] == format!("Bearer {}", s.access));
     s.catalogs += 1;
+    if s.catalog_down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     Json(json!({"models":[
         {"visibility":"hide","slug":"gpt-hidden"},
         {"visibility":"list","slug":"gpt-studio"}
     ]}))
+    .into_response()
 }
 
 async fn respond(
@@ -313,10 +360,7 @@ impl Server {
         let app = Router::new()
             .route("/api/accounts/oauth/token", post(issue))
             .route("/api/accounts/oauth/revoke", post(revoke))
-            .route(
-                "/.well-known/jwks.json",
-                get(|| async { Json(ISSUING_KEY.1.clone()) }),
-            )
+            .route("/.well-known/jwks.json", get(keys))
             .route("/v1/models", get(catalog))
             .route("/v1/responses", post(respond))
             .with_state(state.clone());
@@ -585,6 +629,53 @@ async fn sign_out_keeps_only_the_sealed_identifiers_and_a_new_account_requires_a
 }
 
 #[tokio::test]
+async fn records_from_a_backup_without_their_key_need_only_a_new_sign_in() {
+    let server = Server::new().await;
+    let old = server.agent(Arc::new(MemoryKernel::new(NOW).unwrap()));
+    let old_host = start(&old).await["ext_agent_host_id"].clone();
+    let query = server.prepare(&old, json!({})).await;
+    old.finish_sign_in(PORT, &query).await.unwrap();
+    let records = old.fs.records("provider-credentials").unwrap();
+    assert_eq!(records.len(), 2);
+
+    for disconnect_first in [false, true] {
+        let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+        let agent = server.agent(kernel.clone());
+        for (name, sealed) in &records {
+            agent
+                .fs
+                .set_record("provider-credentials", name, sealed)
+                .unwrap();
+        }
+        assert!(matches!(
+            status(&agent).await.state,
+            ProviderState::Failed { .. }
+        ));
+        if disconnect_first {
+            // Nobody can revoke a token that cannot be read.
+            let error = agent.disconnect(GPT).await.unwrap_err();
+            assert_eq!(error.to_string(), Problem::Revocation.to_string());
+            start(&agent).await;
+            agent.disconnect(GPT).await.unwrap();
+        }
+        let host = start(&agent).await["ext_agent_host_id"].clone();
+        assert_ne!(host, old_host);
+        let query = server.prepare(&agent, json!({})).await;
+        assert!(query.contains("client_id="));
+        agent.finish_sign_in(PORT, &query).await.unwrap();
+        drop(agent);
+
+        let agent = server.agent(kernel);
+        assert!(matches!(
+            status(&agent).await.state,
+            ProviderState::Connected { .. }
+        ));
+        agent.disconnect(GPT).await.unwrap();
+        assert_eq!(start(&agent).await["ext_agent_host_id"], host);
+    }
+}
+
+#[tokio::test]
 async fn partial_text_cannot_override_a_limit_outage_or_truncated_stream() {
     let server = Server::new().await;
     let agent = server.agent(Arc::new(MemoryKernel::new(NOW).unwrap()));
@@ -695,7 +786,167 @@ async fn a_refresh_outage_keeps_the_grant_but_invalid_grant_clears_it() {
         script.refresh_scope = Some("openid offline_access resource.invoke");
     }
     assert!(matches!(agent.gpt_access().await, Err(Problem::Permission)));
+    assert_eq!(server.state.lock().unwrap().revocations, 1);
     assert_eq!(start(&agent).await["prompt"], "consent");
+}
+
+#[tokio::test]
+async fn a_refresh_that_cannot_be_checked_yet_is_kept_until_it_can() {
+    let later = NOW + 3_600_000;
+    for (subject, kept) in [("studio", true), ("another", false)] {
+        let server = Server::new().await;
+        let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+        let agent = server.agent(kernel.clone());
+        let query = server.prepare(&agent, json!({})).await;
+        agent.finish_sign_in(PORT, &query).await.unwrap();
+        kernel.set_now_ms(later);
+        {
+            let mut s = server.state.lock().unwrap();
+            s.keys = Keys::Down;
+            s.refresh_identity = Some(sign(&json!({
+                "sub":subject, "iss":ISSUER, "aud":s.client_id,
+                "iat":later/1000, "exp":later/1000+3600,
+            })));
+        }
+        assert!(matches!(agent.gpt_access().await, Err(Problem::Outage)));
+        {
+            let mut s = server.state.lock().unwrap();
+            s.keys = Keys::Listed;
+            s.refresh_identity = None;
+        }
+        // The stand-in accepts only the latest refresh token.
+        assert_eq!(agent.gpt_access().await.is_ok(), kept);
+        let s = server.state.lock().unwrap();
+        assert_eq!((s.rotations, s.revocations), (2, usize::from(!kept)));
+        let record = agent.fs.record("provider-credentials", "gpt").unwrap();
+        assert_eq!(record.is_some(), kept);
+    }
+}
+
+#[tokio::test]
+async fn a_refresh_without_a_new_refresh_token_keeps_the_old_one() {
+    let server = Server::new().await;
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let agent = server.agent(kernel.clone());
+    let query = server.prepare(&agent, json!({})).await;
+    agent.finish_sign_in(PORT, &query).await.unwrap();
+    server.state.lock().unwrap().refresh_kept = true;
+    for hours in 1..=2 {
+        kernel.set_now_ms(NOW + hours * 3_600_000);
+        assert!(agent.gpt_access().await.is_ok());
+    }
+    agent.disconnect(GPT).await.unwrap();
+    let s = server.state.lock().unwrap();
+    assert_eq!((s.rotations, s.revocations), (2, 1));
+}
+
+#[tokio::test]
+async fn tokens_from_a_refused_sign_in_are_revoked() {
+    type Change = fn(&mut Script);
+    let cases: [(Value, Change); 6] = [
+        (json!({"sub":"another"}), |_| {}),
+        (json!({"nonce":"other"}), |_| {}),
+        (json!({}), |s| {
+            s.scope = "openid offline_access resource.invoke"
+        }),
+        (json!({}), |s| s.refresh.clear()),
+        (json!({}), |s| s.no_lifetime = true),
+        (json!({}), |s| s.catalog_down = true),
+    ];
+    for (claims, change) in cases {
+        let server = Server::new().await;
+        let agent = server.agent(Arc::new(MemoryKernel::new(NOW).unwrap()));
+        let query = server.prepare(&agent, json!({})).await;
+        agent.finish_sign_in(PORT, &query).await.unwrap();
+        agent.disconnect(GPT).await.unwrap();
+        let query = server.prepare(&agent, claims).await;
+        change(&mut server.state.lock().unwrap());
+        assert!(agent.finish_sign_in(PORT, &query).await.is_err());
+        let s = server.state.lock().unwrap();
+        assert_eq!((s.exchanges, s.revocations), (2, 2));
+    }
+}
+
+#[tokio::test]
+async fn tokens_from_a_sign_in_that_runs_out_of_time_are_revoked() {
+    let server = Server::new().await;
+    let agent = server.agent(Arc::new(MemoryKernel::new(NOW).unwrap()));
+    let query = server.prepare(&agent, json!({})).await;
+    let stalled = {
+        let mut s = server.state.lock().unwrap();
+        s.keys = Keys::Stall;
+        s.stalled.clone()
+    };
+    let (result, ()) = tokio::join!(agent.finish_sign_in(PORT, &query), async {
+        stalled.notified().await;
+        tokio::time::pause();
+        tokio::time::advance(CONNECT_TIMEOUT).await;
+        tokio::time::resume();
+    });
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        Problem::Timeout.to_string()
+    );
+    let s = server.state.lock().unwrap();
+    assert_eq!((s.exchanges, s.revocations), (1, 1));
+}
+
+// Reads what is there, but cannot seal anything new.
+struct ReadOnly(Arc<MemoryKernel>);
+
+impl Kernel for ReadOnly {
+    fn info(&self) -> KernelInfo {
+        self.0.info()
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.0.now_ms()
+    }
+
+    fn uptime_us(&self) -> u64 {
+        self.0.uptime_us()
+    }
+
+    fn fill_random(&self, _: &mut [u8]) -> akash_kernel::Result<()> {
+        Err(KernelError::Entropy("none left".into()))
+    }
+
+    fn volume(&self, name: &str) -> akash_kernel::Result<Box<dyn Volume>> {
+        self.0.volume(name)
+    }
+
+    fn sealing_key(&self) -> akash_kernel::Result<[u8; 32]> {
+        self.0.sealing_key()
+    }
+
+    fn set_window_ticket(&self, ticket: Option<&str>) -> akash_kernel::Result<()> {
+        self.0.set_window_ticket(ticket)
+    }
+
+    fn surface_listener(&self) -> akash_kernel::Result<std::net::TcpListener> {
+        self.0.surface_listener()
+    }
+}
+
+#[tokio::test]
+async fn tokens_that_cannot_be_saved_are_revoked() {
+    let server = Server::new().await;
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let mut agent = server.agent(kernel.clone());
+    let query = server.prepare(&agent, json!({})).await;
+    agent.kernel = Arc::new(ReadOnly(kernel.clone()));
+    let error = agent.finish_sign_in(PORT, &query).await.unwrap_err();
+    assert_eq!(error.to_string(), Problem::Storage.to_string());
+    assert_eq!(server.state.lock().unwrap().revocations, 1);
+
+    agent.kernel = kernel.clone();
+    let query = server.prepare(&agent, json!({})).await;
+    agent.finish_sign_in(PORT, &query).await.unwrap();
+    kernel.set_now_ms(NOW + 3_600_000);
+    agent.kernel = Arc::new(ReadOnly(kernel));
+    assert!(matches!(agent.gpt_access().await, Err(Problem::Storage)));
+    let s = server.state.lock().unwrap();
+    assert_eq!((s.rotations, s.revocations), (1, 2));
 }
 
 #[tokio::test]

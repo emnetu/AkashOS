@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     Agent,
-    gather::{Answer, world::World},
+    gather::{Answer, Gap, world::World},
 };
 
 fn first(hits: &[Hit]) -> Option<&str> {
@@ -74,6 +74,36 @@ fn a_finished_request_reads_the_same_in_the_launcher_and_on_the_wall() {
         }
     }
     assert!(apart.is_empty(), "{apart:#?}");
+}
+
+/// Somebody who tells the launcher to do something hears there that it can't, and does not see
+/// whatever shares a word with it.
+#[test]
+fn the_launcher_says_what_cannot_be_done() {
+    let world = world(TODAY);
+    let mut told = 0;
+    for case in all() {
+        let [request] = case.turns.as_slice() else {
+            continue;
+        };
+        let answer = Answer::read(&world, request, TODAY, None);
+        let Some(Gap::Cannot(what)) = answer.gap else {
+            continue;
+        };
+        told += 1;
+        let glance = Answer::glance(&world, request, TODAY, None, 0);
+        let headline = glance.headline.as_deref();
+        assert_eq!(headline, Some(format!("AkashOS can't {what} yet").as_str()));
+        assert_eq!(first(&glance.hits), first(&answer.hits), "{request}");
+    }
+    assert!(told > 40, "{told}");
+    // Not understood, and it says so above whatever else is worth knowing.
+    let lost = Answer::glance(&world, "the thing from the other day", TODAY, None, 0);
+    assert!(
+        lost.detail
+            .unwrap()
+            .starts_with("Not sure yet what you mean.")
+    );
 }
 
 /// "What", "what needs": the answer to half a question is never that there is nothing.

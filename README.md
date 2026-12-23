@@ -54,8 +54,9 @@ made again. Docker Desktop itself, and `./akash` on a Mac, have not been tried y
   numbers and dates are checked against those items too. The rest of that sentence is
   the model's own words and can be wrong, so AkashOS always shows who wrote it.
 - **You know what an AI sees.** Connect one, and it gets your question plus names, titles
-  and short extracts from the items that match. It never gets email addresses or anything
-  that doesn't match. With no AI connected, nothing leaves your computer.
+  and short extracts from the items that match, 48 at most. It never gets email addresses
+  or items that don't match. If nothing matches, nothing is sent. With no AI connected,
+  nothing leaves your computer.
 - **Every generated view is checked before it is drawn.** If something is wrong with
   it, you get a calm message and never a broken screen.
 - **It works without an AI account.** AkashOS includes an invented sample life, and it

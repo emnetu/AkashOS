@@ -5,14 +5,14 @@ import math
 import numpy as np
 from mathutils import Matrix
 
-from kit import matter, stage
+from kit import matter, nature, stage
 
 from .props import clear_glass, leather, linen, shoe
 
 
 def footprint(x, y, shod=False):
     """How deep a left foot presses, 0 to 1. Heel at the origin, toes towards +y, metres."""
-    blob = lambda cx, cy, rx, ry, power=2.0: np.clip(1 - (np.abs((x - cx) / rx) ** power + np.abs((y - cy) / ry) ** power), 0, 1) ** 0.6
+    blob = lambda cx, cy, rx, ry, power=2.0: np.clip(1 - (np.abs((x - cx) / rx) ** power + np.abs((y - cy) / ry) ** power), 0, 1) ** 0.9
     if shod:
         return np.maximum(np.maximum(blob(0, 0.040, 0.034, 0.046, 3), blob(0.004, 0.185, 0.046, 0.085, 2.4)), 0.7 * blob(-0.002, 0.10, 0.030, 0.07, 3))
     sole = np.maximum(blob(0, 0.030, 0.029, 0.036), blob(0.004, 0.172, 0.043, 0.036))
@@ -56,8 +56,8 @@ def kamakura_01():
         height = (waterline(x) - y) * slope
         height = np.where(y > waterline(x), height * 1.4, height)
         loose = np.clip((height - 0.060) / 0.05, 0, 1)
-        height += 0.0050 * stage.ripples(x, y, 1.7, 3) + 0.0011 * stage.ripples(x * 0.6, y, 0.16, 4)
-        height += loose * (0.0060 * stage.ripples(x, y, 0.42, 9) + 0.0030 * stage.ripples(x, y, 0.13, 10))
+        # The last wave left the wet sand flat. Only the dry sand is dented.
+        height += 0.0045 * stage.ripples(x, y, 1.7, 3) + 0.0030 * loose * stage.ripples(x, y, 0.42, 9)
         for fx, fy, heading, side, depth, size, shod in feet:
             near = (np.abs(x - fx) < 0.26) & (np.abs(y - fy) < 0.34)
             if not near.any():
@@ -69,11 +69,12 @@ def kamakura_01():
             # Sand that is pushed out stands up around the foot.
             wide = footprint(across / 1.22, (ahead - 0.12) / 1.10 + 0.12, shod)
             fade = np.clip((waterline(np.array(fx)) + 0.45 - fy) / 0.9, 0.0, 1.0)
-            height[near] += fade * depth * (0.0060 * np.clip(wide - press, 0, 1) - 0.0165 * press)
+            soft = 0.45 + 0.55 * np.clip(((waterline(np.array(fx)) - fy) * slope - 0.060) / 0.05, 0, 1)
+            height[near] += fade * depth * soft * (0.0060 * np.clip(wide - press, 0, 1) - 0.0165 * press)
         return height
 
     ground = lambda x, y: float(sand_height(np.array([[x]]), np.array([[y]]))[0, 0])
-    hide, stacked = leather("Leather", (0.085, 0.040, 0.026), 0.34), leather("Stacked sole", (0.050, 0.030, 0.022), 0.5)
+    hide, stacked = leather("Leather", (0.062, 0.027, 0.016), 0.6, shine=0.12), leather("Stacked sole", (0.050, 0.030, 0.022), 0.5)
     canvas, rubber = linen("Canvas", (0.52, 0.485, 0.43), weave=2600, thin=0.0), leather("Rubber", (0.42, 0.39, 0.35), 0.55)
     for left, x, y, turn in ((True, -0.985, 1.80, 1.50), (False, -0.865, 1.835, 1.38)):
         shoe((x, y, ground(x, y) - 0.004), turn, left, hide, stacked, long=0.285, rise=1.08)
@@ -82,15 +83,21 @@ def kamakura_01():
 
     wet_sand, g = stage.material("Wet sand")
     spot = g.coords().outputs["Object"]
-    grains = g.noise(Vector=spot, Scale=900, Detail=3, Roughness=0.7).outputs["Factor"]
     patch = g.noise(Vector=g.mapping(Vector=spot, Scale=(0.7, 1.6, 1)), Scale=1.0, Detail=5, Roughness=0.55, Distortion=0.5).outputs["Factor"]
-    above = g.value("above")
-    dry = g.fit(g.plus(above, g.fit(patch, 0.3, 0.7, -0.020, 0.020)), 0.058, 0.100, 0, 1, smooth=True)
-    tone = g.mix(g.mix((0.115, 0.102, 0.100), (0.175, 0.155, 0.150), g.fit(patch, 0.3, 0.7)), g.mix((0.32, 0.285, 0.255), (0.42, 0.375, 0.335), grains), dry)
-    speck = g.fit(g.noise(Vector=spot, Scale=2600, Detail=1).outputs["Factor"], 0.68, 0.74)
-    tone = g.mix(tone, (0.035, 0.030, 0.034), g.times(speck, 0.5))
-    bump = g.bump(Strength=g.fit(dry, 0, 1, 0.10, 0.55), Distance=0.0016, Height=grains)
-    g.surface(g.principled(**{"Base Color": tone, "Roughness": g.fit(dry, 0, 1, 0.17, 0.80), "Specular IOR Level": g.fit(dry, 0, 1, 0.75, 0.25), "Normal": bump}))
+    dry = g.fit(g.plus(g.value("above"), g.fit(patch, 0.3, 0.7, -0.011, 0.011)), 0.058, 0.100, 0, 1, smooth=True)
+    grains = g.noise(Vector=spot, Scale=340, Detail=3, Roughness=0.8).outputs["Factor"]
+    dents = g.noise(Vector=spot, Scale=7, Detail=12, Roughness=0.66).outputs["Factor"]
+    wet = g.mix((0.115, 0.102, 0.100), (0.165, 0.147, 0.143), g.fit(patch, 0.3, 0.7))
+    loose = g.mix((0.27, 0.238, 0.212), (0.43, 0.385, 0.345), g.plus(g.fit(grains, 0.32, 0.68, 0, 0.62), g.fit(dents, 0.3, 0.7, 0, 0.38)))
+    tone = g.mix(wet, loose, dry)
+    # Here and there a crumb of shell or of something darker.
+    crumb = g.voronoi(Vector=spot, Scale=46).outputs
+    luck = g.split(Vector=crumb["Color"]).outputs
+    fleck = g.times(g.fit(luck["X"], 0.84, 0.85), g.fit(crumb["Distance"], 0.06, 0.11, 1, 0))
+    tone = g.mix(tone, g.mix((0.055, 0.048, 0.050), (0.66, 0.62, 0.58), g.fit(luck["Y"], 0.60, 0.61)), g.times(fleck, 0.85))
+    relief = g.plus(g.times(dents, 0.030), g.plus(g.times(grains, 0.0011), g.times(fleck, 0.0010)))
+    bump = g.bump(Strength=g.fit(dry, 0, 1, 0.035, 0.9), Distance=1.0, Height=relief)
+    g.surface(g.principled(**{"Base Color": tone, "Roughness": g.fit(dry, 0, 0.7, 0.13, 0.85), "Specular IOR Level": g.fit(dry, 0, 1, 0.75, 0.2), "Normal": bump}))
 
     # One sheet, finer where the lens is close, that carries on well under the water.
     y = np.concatenate([np.arange(0.7, 6.6, 0.0062), np.arange(6.6, 16, 0.035)])
@@ -99,12 +106,12 @@ def kamakura_01():
     z = sand_height(x, y)
     stage.sheet("Sand", np.stack([x, y, z], -1), wet_sand, values={"above": z})
 
-    sea()
+    sea(sand_height)
     milky_sky()
     stage.camera((0.35, -2.05, 1.56), (0.12, 7.5, 0.42), 31, stop=5.6, focus=(-0.6, 1.9, 0), size=(16, 9), clip=(0.05, 9000))
 
 
-def sea():
+def sea(sand_height):
     """Thin water running up the sand, foam where it stopped, and small waves behind it."""
     y = np.concatenate([np.arange(3.6, 12, 0.03), 12 * 1.012 ** np.arange(0, 555)])
     fan = np.linspace(-1, 1, 1500)
@@ -129,6 +136,8 @@ def sea():
         ragged = np.clip(0.5 + 0.6 * stage.ripples(x, 3.0 * y, 1.6 * stretch, seed + 6), 0, 1)
         trail = np.maximum(trail, 0.44 * roll * ragged * step(d, -0.2, 0.1) * np.exp(-((np.clip(d, 0, None) / 1.4) ** 2)))
     shore = y - waterline(x)
+    thin = 1 - step(shore, 0.05, 0.9)
+    z = z * (1 - thin) + (sand_height(x, y) + 0.0012) * thin
 
     water, g = stage.material("Water")
     spot = g.coords().outputs["Object"]
@@ -200,54 +209,6 @@ def path_middle(y):
     return 0.75 * np.sin(0.23 * y + 0.35) - 0.26 + 0.012 * np.clip(y, 0, None) ** 1.5
 
 
-def rough_stone(name, seed, material):
-    """A block split from the hill and worn by feet: flat enough on top, round at every edge."""
-    u, v = np.meshgrid(np.linspace(-math.pi, math.pi, 96, endpoint=False), np.linspace(-math.pi / 2, math.pi / 2, 60))
-    curve = lambda w, e: np.sign(w) * np.abs(w) ** e
-    x, y, z = curve(np.cos(v), 0.20) * curve(np.cos(u), 0.20), curve(np.cos(v), 0.20) * curve(np.sin(u), 0.20), curve(np.sin(v), 0.26)
-    lump = 0.040 * stage.ripples(x + 3 * z, y - 2 * z, 1.5, seed) + 0.022 * stage.ripples(x * 2 + z, y * 2 + z, 0.6, seed + 50) + 0.008 * stage.ripples(x * 4 + z, y * 4 - z, 0.5, seed + 90)
-    grid = np.stack([x * (1 + lump), y * (1 + lump), z * (1 + 0.8 * lump) + 0.10 * lump], -1) * 0.5
-    thing = stage.sheet(name, grid[:, ::-1], material, closed=True)
-    thing.location = (0, 0, -60)
-    return thing
-
-
-def fern(name, seed, material):
-    """One plant: arching fronds, each with two rows of leaflets."""
-    rng = np.random.default_rng(seed)
-    points, faces = [], []
-    for k in range(rng.integers(8, 12)):
-        turn, reach, rise = k * 2.4 + rng.normal(0, 0.3), rng.uniform(0.32, 0.58), rng.uniform(0.18, 0.40)
-        t = np.linspace(0, 1, 34)
-        out = reach * t
-        up = rise * np.sin(t * 2.2) - 0.16 * t**3
-        c, s = math.cos(turn), math.sin(turn)
-        for i in range(3, 33):
-            wide = 0.115 * math.sin(math.pi * t[i] ** 0.72) ** 0.8 * (1 - 0.35 * t[i]) + 0.004
-            for side in (-1, 1):
-                base = np.array([out[i], 0, up[i]])
-                tip = base + [0.030 + 0.25 * wide, side * wide, -0.22 * wide + rng.normal(0, 0.004)]
-                half = np.array([0.0068, 0, 0.003])
-                middle = (base + tip) / 2 + [0, 0, 0.006]
-                n = len(points)
-                for p in (base - half, middle - half * 1.3, tip, middle + half * 1.3, base + half):
-                    points.append((p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]))
-                faces.append((n, n + 1, n + 2, n + 3, n + 4))
-    thing = stage.mesh(name, points, faces, material, smooth=False)
-    thing.location = (0, 0, -60)
-    return thing
-
-
-def leaves(name, low, high):
-    made, g = stage.material(name)
-    tint = g.mix(low, high, g.object().outputs["Random"])
-    both = g.both()
-    g.feed(both.inputs[0], g.diffuse(Color=tint))
-    g.feed(both.inputs[1], g.translucent(Color=tint))
-    g.surface(both)
-    return made
-
-
 def lantern(at, stone, turn=0.3):
     """A garden lantern: six-sided, squat, older than the path."""
     def six(profile, z, sides=6):
@@ -271,18 +232,7 @@ def kamakura_02():
     rng = np.random.default_rng(44)
     tread, rise = 0.44, 0.168
     climb = lambda y: np.maximum(y, -4) * rise / tread
-    stone, g = stage.material("Step stone")
-    spot = g.coords().outputs["Object"]
-    place = g.geometry().outputs["Position"]
-    cloud = g.noise(Vector=place, Scale=3.5, Detail=7, Roughness=0.62).outputs["Factor"]
-    grit = g.noise(Vector=place, Scale=130, Detail=4, Roughness=0.7).outputs["Factor"]
-    top = g.split(Vector=g.geometry().outputs["Normal"]).outputs["Z"]
-    tone = g.mix((0.080, 0.078, 0.084), (0.215, 0.206, 0.208), g.plus(g.fit(cloud, 0.3, 0.7, 0, 0.6), g.fit(grit, 0.3, 0.7, 0, 0.4)))
-    lichen = g.fit(g.noise(Vector=place, Scale=8, Detail=6, Roughness=0.7).outputs["Factor"], 0.52, 0.62)
-    # Moss keeps to the sides of a step, where nobody treads.
-    mossy = g.times(g.fit(g.noise(Vector=place, Scale=2.1, Detail=6, Roughness=0.65).outputs["Factor"], 0.44, 0.60), g.fit(top, -0.2, 0.95, 1.0, 0.45))
-    tone = g.mix(g.mix(tone, (0.33, 0.325, 0.30), g.times(lichen, 0.35)), (0.066, 0.080, 0.028), mossy)
-    g.surface(g.principled(**{"Base Color": tone, "Roughness": g.fit(cloud, 0.3, 0.7, 0.75, 0.42), "Normal": g.bump(Strength=1.0, Distance=0.016, Height=g.plus(cloud, g.times(grit, 0.45)))}))
+    stone = nature.weathered("Step stone", (0.070, 0.068, 0.066), (0.225, 0.216, 0.205), moss=0.66, wet=0.55)
 
     ground, g = stage.material("Forest floor")
     place = g.geometry().outputs["Position"]
@@ -301,19 +251,22 @@ def kamakura_02():
     x, y = np.meshgrid(np.linspace(-16, 18, 700), np.concatenate([np.linspace(-4, 9, 420), np.linspace(9.05, 48, 380)]))
     stage.sheet("Hill", np.stack([x, y, land(x, y)], -1), ground)
 
-    blocks = [rough_stone(f"Block.{k}", 70 + k, stone) for k in range(9)]
+    widths = (0.40, 0.55, 0.70, 0.85, 1.0, 1.15)
+    blocks = [nature.split_stone(f"Block.{k}", (widths[k % 6], 0.54, 0.24), 70 + k, stone, fine=0.0095) for k in range(18)]
+    for block in blocks:
+        block.location = (0, 0, -60)
     for i in range(-5, 74):
         y = i * tread
-        middle, wide = float(path_middle(np.array(y))), rng.uniform(1.42, 1.62)
+        middle, wide = float(path_middle(np.array(y))), rng.uniform(1.44, 1.62)
         ahead = float(path_middle(np.array(y + 0.2)) - path_middle(np.array(y - 0.2))) / 0.4
-        cuts = np.sort(rng.uniform(0.28, 0.72, rng.integers(1, 3)))
-        edges = np.concatenate([[0], cuts, [1]])
-        for a, b in zip(edges, edges[1:]):
-            if b - a < 0.14:
-                continue
-            at = (middle - wide / 2 + wide * (a + b) / 2, y + rng.normal(0, 0.022) - ahead * wide * ((a + b) / 2 - 0.5), climb(np.array(y)) - 0.115 + rng.normal(0, 0.010))
-            size = (wide * (b - a) * 1.01, tread * rng.uniform(1.12, 1.30), 0.27)
-            stage.copies("Step", blocks[rng.integers(9)], [stage.place(at, (rng.normal(0, 0.022), rng.normal(0, 0.022), -math.atan(ahead) + rng.normal(0, 0.03)), size)])
+        cuts = [0, *np.sort(rng.choice((0.30, 0.36, 0.44, 0.56, 0.63, 0.70), 1, replace=False)), 1] if rng.random() < 0.72 else [0, 0.32, 0.67, 1]
+        for a, b in zip(cuts, cuts[1:]):
+            long = wide * (b - a) - 0.012
+            fit = int(np.argmin(np.abs(np.array(widths) - long)))
+            block = blocks[fit + 6 * rng.integers(3)]
+            at = (middle - wide / 2 + wide * (a + b) / 2, y + rng.normal(0, 0.016) - ahead * wide * ((a + b) / 2 - 0.5), climb(np.array(y)) - 0.105 + rng.normal(0, 0.006))
+            flip = math.pi * rng.integers(2)
+            stage.copies("Step", block, [stage.place(at, (rng.normal(0, 0.012), rng.normal(0, 0.014), flip - math.atan(ahead) + rng.normal(0, 0.018)), (long / widths[fit], 1, 1))])
 
     bark, g = stage.material("Cedar bark")
     spot = g.coords().outputs["Object"]
@@ -321,28 +274,15 @@ def kamakura_02():
     low = g.split(Vector=g.coords().outputs["Object"]).outputs["Z"]
     wood = g.mix((0.045, 0.034, 0.031), (0.185, 0.140, 0.122), g.fit(strips, 0.32, 0.68))
     g.surface(g.diffuse(Color=g.mix(wood, (0.075, 0.088, 0.034), g.times(g.fit(low, 0.0, 1.8, 0.65, 0), g.fit(strips, 0.35, 0.6))), Normal=g.bump(Strength=1.0, Distance=0.035, Height=strips)))
-    needles = leaves("Cedar needles", (0.030, 0.042, 0.020), (0.060, 0.074, 0.030))
-    sprays = []
-    for k in range(5):
-        points, faces = [], []
-        for _ in range(1500):
-            t = rng.uniform(0, 1)
-            root_ = np.array([rng.normal(0, 0.09 + 0.22 * t), rng.normal(0, 0.09 + 0.22 * t), -0.30 * t**1.5]) + [1.15 * t, 0, 0]
-            way = np.array([rng.normal(0.5, 0.5), rng.normal(0, 0.6), rng.normal(-0.5, 0.3)])
-            way *= rng.uniform(0.05, 0.11) / np.linalg.norm(way)
-            wide = np.cross(way, rng.normal(0, 1, 3))
-            wide *= 0.0050 / np.linalg.norm(wide)
-            n = len(points)
-            points += [root_ - wide, root_ + wide, root_ + way]
-            faces.append((n, n + 1, n + 2))
-        sprays.append(stage.mesh(f"Spray.{k}", points, faces, needles, smooth=False))
-        sprays[-1].location = (0, 0, -60)
+    needles = nature.foliage("Cedar needles", [(0.022, 0.036, 0.015), (0.046, 0.062, 0.024), (0.105, 0.082, 0.034)], shine=0.10)
+    boughs = [nature.cedar_bough(f"Bough.{k}", 120 + k, needles) for k in range(6)]
     spots = []
     for _ in range(900):
         y = rng.uniform(1.6, 44)
         x = float(path_middle(np.array(y))) + rng.choice([-1, 1], p=(0.5, 0.5)) * rng.uniform(1.45, 4 + 0.32 * y)
         if all((x - a) ** 2 + (y - b) ** 2 > (1.25 + 0.022 * y) ** 2 for a, b in spots):
             spots.append((x, y))
+    hung = []
     for x, y in spots[:92]:
         foot, thick, tall = float(land(np.array(x), np.array(y))) - 0.2, rng.uniform(0.13, 0.30), rng.uniform(19, 26)
         z = np.concatenate([np.linspace(0, 1.2, 14), np.linspace(1.5, tall, 30)])
@@ -353,28 +293,27 @@ def kamakura_02():
         lean = rng.normal(0, 0.012, 2)
         grid = np.stack([radius * np.cos(around) + lean[0] * z[:, None], radius * np.sin(around) + lean[1] * z[:, None], np.repeat(z[:, None], 64, 1)], -1)
         stage.sheet("Cedar", grid, bark, closed=True).location = (x, y, foot)
-        for _ in range(rng.integers(16, 30)):
-            up = rng.uniform(5.5, tall)
-            size = rng.uniform(1.0, 1.9) * (1 - 0.5 * up / tall)
-            stage.copies("Bough", sprays[rng.integers(5)], [stage.place((x, y, foot + up), (0, rng.uniform(0.15, 0.55), rng.uniform(0, 6.3)), size)])
-    fronds = leaves("Fern", (0.044, 0.062, 0.022), (0.105, 0.120, 0.044))
-    ferns = [fern(f"Fern.{k}", 90 + k, fronds) for k in range(5)]
-    for _ in range(360):
-        y = rng.uniform(-1.4, 15)
-        off = rng.choice([-1, 1], p=(0.66, 0.34)) * (0.86 + rng.gamma(1.4, 0.55))
+        for _ in range(rng.integers(26, 44)):
+            up = rng.uniform(5.0, tall)
+            hung.append((x, y, foot + up, rng.normal(0, 0.2), rng.uniform(0.05, 0.50), rng.uniform(0, 6.3), rng.uniform(1.2, 2.3) * (1 - 0.5 * up / tall)))
+    stage.scatter("Boughs", boughs, hung)
+    fronds = nature.foliage("Fern", [(0.050, 0.082, 0.020), (0.110, 0.150, 0.038), (0.20, 0.205, 0.058)], shine=0.06)
+    ferns = []
+    for _ in range(620):
+        y = -1.6 + 17 * rng.uniform(0, 1) ** 1.35
+        off = rng.choice([-1, 1], p=(0.66, 0.34)) * (0.88 + rng.gamma(1.5, 0.45))
         x = float(path_middle(np.array(y))) + off
-        stage.copies("Fern", ferns[rng.integers(5)], [stage.place((x, y, float(land(np.array(x), np.array(y))) - 0.01), (rng.normal(0, 0.12), rng.normal(0, 0.12) + (0.25 if off < 0 else -0.1), rng.uniform(0, 6.3)), rng.uniform(0.65, 1.25))])
-    dead = leaves("Fallen", (0.115, 0.060, 0.034), (0.40, 0.235, 0.085))
-    one = stage.mesh("Leaf", [(0, -0.026, 0.004), (0.016, 0.0, 0.010), (0, 0.032, 0.003), (-0.016, 0.0, 0.008), (0, 0.0, 0.001)], [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)], dead, smooth=False)
-    one.location = (0, 0, -60)
+        ferns.append((x, y, float(land(np.array(x), np.array(y))) - 0.01, rng.normal(0, 0.12), rng.normal(0, 0.12) + (0.25 if off < 0 else -0.1), rng.uniform(0, 6.3), rng.uniform(0.60, 1.15)))
+    stage.scatter("Ferns", [nature.fern(f"Fern.{k}", 90 + k, fronds) for k in range(6)], ferns)
+    dead = nature.foliage("Fallen", [(0.075, 0.040, 0.024), (0.20, 0.105, 0.045), (0.42, 0.235, 0.075)], through=0.25)
     scattered = []
-    for _ in range(1500):
-        y = rng.uniform(-1.5, 11)
+    for _ in range(1300):
+        y = rng.uniform(-1.5, 12)
         side = rng.normal(0, 0.62)
         x = float(path_middle(np.array(y))) + side
-        z = climb(np.array(math.floor(y / tread + 0.55) * tread)) + 0.028 if abs(side) < 0.74 else float(land(np.array(x), np.array(y))) + 0.012
-        scattered.append(stage.place((x, y, z), (rng.normal(0, 0.35), rng.normal(0, 0.35), rng.uniform(0, 6.3)), rng.uniform(0.6, 1.25)))
-    stage.copies("Fallen", one, scattered)
+        z = climb(np.array(math.floor(y / tread + 0.55) * tread)) + 0.030 if abs(side) < 0.72 else float(land(np.array(x), np.array(y))) + 0.012
+        scattered.append((x, y, z, rng.normal(0, 0.3), rng.normal(0, 0.3), rng.uniform(0, 6.3), rng.uniform(0.022, 0.042)))
+    stage.scatter("Fallen leaves", [nature.fallen(f"Fallen.{k}", 90 + k, dead) for k in range(7)], scattered)
     side = 7.6
     lantern((float(path_middle(np.array(side))) + 1.12, side, float(land(np.array(float(path_middle(np.array(side))) + 1.12), np.array(side))) - 0.03), stone)
 
@@ -463,9 +402,19 @@ def evening_outside():
     g.feed(out.inputs["Surface"], g.background(Color=g.mix(sky, (0.40, 0.30, 0.44), g.times(g.fit(bar, 0.50, 0.70), 0.45)), Strength=0.62))
     water, g = stage.material("Evening water")
     spot = g.geometry().outputs["Position"]
-    chop = g.noise(Vector=g.mapping(Vector=spot, Scale=(0.015, 0.16, 1)), Scale=1, Detail=4).outputs["Factor"]
-    g.surface(g.gloss(Color=(0.70, 0.72, 0.80), Roughness=0.34, Normal=g.bump(Strength=0.5, Distance=1.6, Height=chop)))
-    stage.plane("Bay", 40000, 20000, (0, -10030, -7.0), water)
+    # Waves shrink towards the horizon, so they are drawn by angle and not by distance.
+    parts = g.split(Vector=spot).outputs
+    near = g.math("DIVIDE", 1.0, g.math("MULTIPLY", parts["Y"], -1.0))
+    seen = g.join(X=g.times(g.times(parts["X"], near), 9.0), Y=g.times(near, 2600.0), Z=0.0)
+    chop = g.noise(Vector=seen, Scale=1, Detail=5, Roughness=0.62).outputs["Factor"]
+    swell = g.noise(Vector=g.mapping(Vector=seen, Scale=(0.35, 0.22, 1)), Scale=1, Detail=2).outputs["Factor"]
+    facing = g.times(g.fit(chop, 0.40, 0.60, 0.10, 1.0, smooth=True), g.fit(swell, 0.3, 0.7, 0.55, 1.0))
+    # Each wave leans its own way, so the sun's path is narrow far out and breaks up as it comes closer.
+    lean = g.noise(Vector=g.mapping(Vector=seen, Location=(7.0, 3.0, 0), Scale=(0.55, 0.26, 1)), Scale=1, Detail=3, Roughness=0.6).outputs["Color"]
+    sides = g.split(Vector=lean).outputs
+    tilt = g.vector("NORMALIZE", g.join(X=g.fit(sides["X"], 0.25, 0.75, -0.17, 0.17), Y=g.fit(sides["Y"], 0.25, 0.75, -0.05, 0.05), Z=1.0))
+    g.surface(g.gloss(Color=g.mix((0.13, 0.13, 0.19), (0.60, 0.61, 0.70), facing), Roughness=g.fit(chop, 0.35, 0.65, 0.27, 0.15), Normal=tilt))
+    bay = stage.plane("Bay", 40000, 20000, (0, -10030, -7.0), water)
     rng = np.random.default_rng(9)
     for middle, far, wide, tall, tone, seed in ((2600, 5200, 2600, 330, (0.225, 0.170, 0.250), 4), (-2900, 4200, 1700, 190, (0.165, 0.125, 0.200), 6)):
         x = np.linspace(-1, 1, 600)
@@ -477,32 +426,24 @@ def evening_outside():
             at = rng.normal(0, 0.45)
             size = rng.uniform(5, 9)
             stage.box("Far light", (size * rng.uniform(3, 6), 1, size), (middle + at * wide, -far + 8, rng.uniform(4, 34)), stage.glow("Far light", (1.0, 0.72, 0.42), rng.lognormal(0.9, 0.7)), edge=0)
-    # Hedges, roofs and lamps close to the track, all in one long smear.
+    # Hedges close to the track, all in one long smear.
     made, g = stage.material("Rush")
     uv = g.split(Vector=g.coords().outputs["UV"]).outputs
     band = g.noise(Vector=g.join(X=g.times(uv["X"], 0.045), Y=g.times(uv["Y"], 2.6), Z=0.0), Scale=1, Detail=5, Roughness=0.62).outputs["Factor"]
-    tone = g.mix((0.020, 0.018, 0.034), (0.115, 0.092, 0.130), g.fit(band, 0.35, 0.72))
+    tone = g.mix((0.012, 0.011, 0.022), (0.066, 0.052, 0.080), g.fit(band, 0.35, 0.72))
     height = g.plus(uv["Y"], g.fit(g.noise(Vector=g.join(X=g.times(uv["X"], 0.10), Y=0.0, Z=0.0), Scale=1, Detail=2).outputs["Factor"], 0.3, 0.7, -0.35, 0.35))
     skin = g.blend(Factor=g.fit(height, 0.95, 1.75, 1, 0, smooth=True))
     g.feed(skin.inputs[1], g.clear())
     g.feed(skin.inputs[2], g.emission(Color=tone, Strength=1.0))
     g.surface(skin)
-    blur = stage.plane("Rush", 90, 6.0, (0, -26, -1.05), made, turn=(math.pi / 2, 0, 0))
+    blur = stage.plane("Rush", 90, 6.0, (0, -26, -2.35), made, turn=(math.pi / 2, 0, 0))
     blur.visible_shadow = False
-    for x, z, long, tall, colour, bright in ((-4.6, 0.02, 2.2, 0.045, (1.0, 0.66, 0.34), 3.2), (1.2, 0.30, 3.0, 0.035, (1.0, 0.76, 0.46), 2.2), (-9.5, 0.42, 2.6, 0.040, (0.80, 0.88, 1.0), 1.8), (6.6, -0.12, 2.0, 0.055, (1.0, 0.60, 0.30), 3.6), (3.6, 0.52, 1.7, 0.030, (0.86, 0.90, 1.0), 1.4)):
-        made, g = stage.material("Streak")
-        uv = g.split(Vector=g.coords().outputs["UV"]).outputs
-        soft = g.times(g.fit(g.math("ABSOLUTE", uv["X"]), 0.25 * long, 0.5 * long, 1, 0, smooth=True), g.fit(g.math("ABSOLUTE", uv["Y"]), 0.0, 0.5 * tall, 1, 0, smooth=True))
-        skin = g.blend(Factor=g.times(soft, 0.85))
-        g.feed(skin.inputs[1], g.clear())
-        g.feed(skin.inputs[2], g.emission(Color=colour, Strength=bright))
-        g.surface(skin)
-        stage.plane("Streak", long, tall, (x, -25, z + 1.2), made, turn=(math.pi / 2, 0, 0)).visible_shadow = False
+    return bay
 
 
 def kamakura_03():
     """The train back. A year spent trying to make this light, and here it was for free."""
-    evening_outside()
+    outside = evening_outside()
     enamel, g = stage.material("Enamel")
     spot = g.coords().outputs["Object"]
     dents = g.noise(Vector=spot, Scale=7, Detail=3).outputs["Factor"]
@@ -554,7 +495,9 @@ def kamakura_03():
     stage.plane("Far side", 12, 2.6, (0, 3.4, 1.3), dark, turn=(math.pi / 2, 0, 0))
     eye, spot = np.array([0.36, 2.50, 1.30]), np.array([1.52, 0.0, 1.60])
     ray = eye - spot
-    stage.sun("Sun", ray, 5.6, (1.0, 0.70, 0.42), softness=2.2)
+    stage.reach(stage.sun("Sun", ray, 5.6, (1.0, 0.70, 0.42), softness=2.2), [outside], spare=True)
+    # The haze over the bay takes most of the sun before it gets to the water.
+    stage.reach(stage.sun("Sun on the bay", ray, 0.060, (1.0, 0.66, 0.40), softness=0.6), [outside])
     pole = stage.tube("Pole", [(2.16, -0.62, -2), (2.16, -0.62, 1), (2.16, -0.62, 4)], 0.040, dark, sides=16)
     pole.visible_camera = False
     stage.area("Car light", (0.0, 1.5, 2.5), (0.0, 0.4, 0.8), (3.0, 0.2), 2.2, (0.82, 0.88, 1.0))

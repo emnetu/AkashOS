@@ -1,0 +1,198 @@
+//! Where places stand, how a place is laid out, and from where each is best seen.
+//!
+//! World units are CSS pixels at zoom 1, the distance at which a place is read.
+
+use akash_space::{Camera, Point, Rect, Size, Table, columns};
+
+/// The ground one place has to itself. Larger than the place, so what is opened there finds
+/// room beside it, and flat, so that the short forms are wide enough for a sentence. Both
+/// sides are multiples of 600, see `STEP`.
+pub const CELL: Size = Size {
+    w: 3000.0,
+    h: 1200.0,
+};
+/// What is seen of a place when you go to it.
+pub const FRAME: Size = Size {
+    w: 1296.0,
+    h: 704.0,
+};
+/// Below this the short forms take over from the places themselves.
+pub const NEAR: f64 = 0.42;
+/// Text drawn smaller than this isn't worth reading, so a thing shows its short form.
+pub const READABLE: f64 = 0.68;
+pub const GAP: f64 = 24.0;
+
+/// Rows and columns of the short forms land on whole pixels at multiples of this.
+const STEP: f64 = 1.0 / 600.0;
+const MARGIN: Size = Size { w: 24.0, h: 16.0 };
+/// A short form has a name and a sentence, and looks lost if it is any larger.
+const CARD_MOST: f64 = 0.12;
+/// No nearer than this for a place, and a little nearer for a single thing.
+const PLACE_MOST: f64 = 1.0;
+const THING_MOST: f64 = 1.3;
+/// A window too small for a whole place shows part of it rather than tiny text.
+const PLACE_LEAST: f64 = 0.8;
+
+/// How the things in a place share it. What it needs from someone takes room at the top.
+pub fn table(needs: usize) -> Table {
+    Table {
+        width: FRAME.w,
+        head: if needs == 0 { 112.0 } else { 216.0 },
+        front: 548.0,
+        sheet: 132.0,
+        gap: Size { w: 40.0, h: GAP },
+    }
+}
+
+/// The top left corner of a place. More things make it grow down, never sideways or up.
+pub fn corner(spot: Point) -> Point {
+    Point {
+        x: spot.x - FRAME.w / 2.0,
+        y: spot.y - FRAME.h / 2.0,
+    }
+}
+
+pub fn frame(spot: Point) -> Rect {
+    let Point { x, y } = corner(spot);
+    Rect::new(x, y, FRAME.w, FRAME.h)
+}
+
+/// What a place says about itself.
+pub fn head(spot: Point, needs: usize) -> Rect {
+    let Point { x, y } = corner(spot);
+    let table = table(needs);
+    Rect::new(x, y, table.lead(), table.head - GAP)
+}
+
+pub fn cell(spot: Point) -> Rect {
+    Rect::new(spot.x - CELL.w / 2.0, spot.y - CELL.h / 2.0, CELL.w, CELL.h)
+}
+
+/// The first spot of all belongs to the desk, however many projects come and go.
+pub fn desk() -> Point {
+    Point {
+        x: CELL.w / 2.0,
+        y: CELL.h / 2.0,
+    }
+}
+
+/// A spot for every place. Those that have one keep it. The others fill the rows from the
+/// top left, in the shape that makes all of them largest in this window.
+pub fn settle(spots: &[Option<Point>], sky: Size) -> Vec<Point> {
+    let across = columns(spots.len(), CELL, sky, CARD_MOST);
+    let mut taken: Vec<Rect> = spots.iter().flatten().map(|spot| cell(*spot)).collect();
+    let mut next = 0;
+    spots
+        .iter()
+        .map(|spot| {
+            spot.unwrap_or_else(|| {
+                loop {
+                    let free = Point {
+                        x: ((next % across) as f64 + 0.5) * CELL.w,
+                        y: ((next / across) as f64 + 0.5) * CELL.h,
+                    };
+                    next += 1;
+                    let ground = cell(free);
+                    if !taken.iter().any(|other| other.touches(&ground)) {
+                        taken.push(ground);
+                        return free;
+                    }
+                }
+            })
+        })
+        .collect()
+}
+
+/// Everything at once. The short forms get whole pixels, so their text is sharp.
+pub fn everything(spots: impl IntoIterator<Item = Point>, sky: Size) -> Camera {
+    let all = Rect::around(spots.into_iter().map(cell)).unwrap_or_else(|| cell(Point::default()));
+    let fits = Camera::framing(all, sky, MARGIN, CARD_MOST);
+    Camera {
+        zoom: ((fits.zoom / STEP + 1e-6).floor() * STEP).max(STEP),
+        ..fits
+    }
+}
+
+pub fn place(spot: Point, sky: Size) -> Camera {
+    let rect = frame(spot);
+    let whole = Camera::framing(rect, sky, MARGIN, PLACE_MOST);
+    if whole.zoom >= PLACE_LEAST {
+        return whole;
+    }
+    Camera {
+        zoom: PLACE_LEAST,
+        ..whole
+    }
+    .showing(rect, sky, MARGIN.h, PLACE_LEAST)
+}
+
+/// One thing, as close as its text is meant to be read.
+pub fn thing(rect: Rect, scale: f64, sky: Size) -> Camera {
+    Camera::framing(rect, sky, MARGIN, THING_MOST / scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SKY: Size = Size {
+        w: 1440.0,
+        h: 780.0,
+    };
+
+    #[test]
+    fn fifty_places_fill_the_window_and_none_covers_another() {
+        let spots = settle(&vec![None; 50], SKY);
+        for (at, spot) in spots.iter().enumerate() {
+            for other in &spots[at + 1..] {
+                assert!(!cell(*spot).touches(&cell(*other)));
+            }
+        }
+        let camera = everything(spots.clone(), SKY);
+        assert!(spots.iter().all(|spot| camera.eye(SKY).holds(&cell(*spot))));
+        let wide = CELL.w * camera.zoom;
+        assert!(wide > 200.0 && (wide - wide.round()).abs() < 1e-6, "{wide}");
+    }
+
+    #[test]
+    fn a_few_places_stand_in_one_row_and_stay_small() {
+        let spots = settle(&[None; 3], SKY);
+        assert!(spots.iter().all(|spot| spot.y == spots[0].y));
+        assert!((everything(spots, SKY).zoom - CARD_MOST).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_new_place_takes_the_first_free_spot_and_moves_nobody() {
+        let before = settle(&[None; 4], SKY);
+        let known: Vec<Option<Point>> = before.iter().copied().map(Some).chain([None]).collect();
+        let after = settle(&known, SKY);
+        assert_eq!(after[..4], before[..]);
+        assert!(
+            before
+                .iter()
+                .all(|spot| !cell(*spot).touches(&cell(after[4])))
+        );
+    }
+
+    #[test]
+    fn a_place_is_read_at_full_size_and_never_shrinks_far_below_it() {
+        let spot = Point {
+            x: 1500.0,
+            y: 600.0,
+        };
+        assert_eq!(place(spot, SKY).zoom, 1.0);
+        let laptop = Size {
+            w: 1280.0,
+            h: 680.0,
+        };
+        let seen = place(spot, laptop);
+        assert!(seen.zoom > 0.9 && seen.eye(laptop).holds(&frame(spot)));
+        let small = Size { w: 800.0, h: 480.0 };
+        let part = place(spot, small);
+        assert_eq!(part.zoom, 0.8);
+        assert!(
+            part.eye(small)
+                .holds(&Rect::new(frame(spot).x, frame(spot).y, 100.0, 100.0))
+        );
+    }
+}

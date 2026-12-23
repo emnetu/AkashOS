@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test test"
   },
   "devDependencies": {
     "playwright-core": "1.66.1"

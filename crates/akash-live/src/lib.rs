@@ -1,0 +1,141 @@
+//! The person's tools, not agent tools. A grant lasts for the life of the
+//! service. Neither opening a page nor restoring a placement creates a session.
+
+mod diff;
+mod files;
+mod repository;
+mod search;
+mod terminal;
+
+pub use diff::diff_text;
+pub use files::{FileListener, SaveCheckpoints, SaveOutcome};
+pub use terminal::Listener;
+
+use std::sync::Arc;
+
+use akash_kernel::{Kernel, Project, SharedKernel};
+use akash_proto::{GrantedProject, LiveCatalog, PlaceId, ProjectId};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use tokio::sync::Semaphore;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("This project or terminal session has ended.")]
+    Ended,
+    #[error("The workspace is busy. Try again in a moment.")]
+    Busy,
+    #[error("The isolated terminal is unavailable for this project.")]
+    Terminal,
+    #[error("Terminal input must contain between 1 and 8192 bytes.")]
+    Input,
+    #[error("The terminal accepted {written} of {total} bytes. Check the line before typing more.")]
+    PartialInput { written: usize, total: usize },
+    #[error(
+        "The terminal did not confirm how much it accepted. Check the line before typing more."
+    )]
+    UnconfirmedInput,
+    #[error("Choose between 1 and 512 columns and rows.")]
+    Size,
+    #[error("AkashOS could not assign a workspace id.")]
+    Id,
+    #[error("That path is not available in this project.")]
+    Denied,
+    #[error("This name looks private. Choose to open it explicitly.")]
+    Private,
+    #[error("That file or repository isn't here.")]
+    Missing,
+    #[error("This file changed elsewhere. Read it again before saving.")]
+    Conflict,
+    #[error("Something is already at that destination. Choose another name.")]
+    NameTaken,
+    #[error("Only empty folders can be deleted until project checkpoints are available.")]
+    NotEmpty,
+    #[error("Supply the current revision for a file. Folders take neither revisions nor text.")]
+    InvalidEdit,
+    #[error("There is no earlier save for this revision.")]
+    NoUndo,
+    #[error("Choose up to 32 different files and their current revisions.")]
+    InvalidWatch,
+    #[error("This is a binary file, not editable text.")]
+    Binary,
+    #[error("This text is not encoded as UTF-8.")]
+    Encoding,
+    #[error("This file is too large to edit. The limit is 256 KiB.")]
+    LargeFile,
+    #[error("That is too large for this workspace.")]
+    Limit,
+    #[error("The project could not be read or saved.")]
+    Storage,
+    #[error("The local repository is damaged or uses an unsupported format.")]
+    Repository,
+    #[error("Choose a line in a text file to see its history.")]
+    HistoryLine,
+    #[error("Use a nonempty search of at most 256 bytes and a valid, simple pattern.")]
+    Query,
+    #[error("This search was replaced or its page has already been read.")]
+    Superseded,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+pub struct Workspace {
+    kernel: SharedKernel,
+    projects: Vec<(GrantedProject, Arc<dyn Project>)>,
+    terminals: terminal::Sessions,
+    workers: Arc<Semaphore>,
+    checkpoints: Arc<dyn SaveCheckpoints>,
+    watches: Arc<Semaphore>,
+    inspecting: Arc<Semaphore>,
+    searches: search::Searches,
+}
+
+impl Workspace {
+    pub fn new(kernel: SharedKernel) -> Result<Self> {
+        let mut projects: Vec<(GrantedProject, Arc<dyn Project>)> = Vec::new();
+        for grant in kernel.projects() {
+            let id = ProjectId(random_id(kernel.as_ref())?);
+            if projects.iter().any(|(p, _)| p.project_id == id) {
+                return Err(Error::Id);
+            }
+            projects.push((
+                GrantedProject {
+                    project_id: id,
+                    place: PlaceId(grant.identity().into()),
+                    name: grant.name().into(),
+                },
+                grant.clone(),
+            ));
+        }
+        Ok(Self {
+            kernel,
+            projects,
+            terminals: terminal::Sessions::new(),
+            workers: Arc::new(Semaphore::new(3)),
+            checkpoints: Arc::new(files::RecentSaves::default()),
+            watches: Arc::new(Semaphore::new(8)),
+            inspecting: Arc::new(Semaphore::new(1)),
+            searches: search::Searches::new(),
+        })
+    }
+
+    pub fn catalog(&self) -> LiveCatalog {
+        LiveCatalog {
+            projects: self.projects.iter().map(|(p, _)| p.clone()).collect(),
+            terminals: self.terminals.catalog(),
+        }
+    }
+
+    fn project(&self, id: &ProjectId) -> Result<&Arc<dyn Project>> {
+        self.projects
+            .iter()
+            .find(|(p, _)| p.project_id == *id)
+            .map(|(_, grant)| grant)
+            .ok_or(Error::Ended)
+    }
+}
+
+fn random_id(kernel: &dyn Kernel) -> Result<String> {
+    let mut bytes = [0; 16];
+    kernel.fill_random(&mut bytes).map_err(|_| Error::Id)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}

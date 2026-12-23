@@ -1,6 +1,9 @@
 //! Chooses the fewest cards that answer, one of them in the lead.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, PoisonError},
+};
 
 use akash_cards::{MAX_TITLE, plain_text, variant};
 use akash_proto::{
@@ -9,8 +12,16 @@ use akash_proto::{
 };
 
 use crate::{
-    gather::{Answer, Finder, Gap, Group},
-    intent::{Asks, Clause, Count, Scope, Shape, State},
+    gather::{
+        Answer, Finder, Gap, Group,
+        facts::Given,
+        world::{Lead, little},
+    },
+    intent::{
+        Asks, Clause, Count, Part, Scope, Shape, State,
+        lexicon::{Sense, lexicon},
+        words::{self, Word},
+    },
 };
 
 mod glance;
@@ -21,7 +32,16 @@ mod say;
 mod text;
 mod things;
 
-pub(crate) use text::capital;
+use text::quoted;
+pub(crate) use text::{capital, spoken};
+
+/// "Deck", "pdfs": what sort of file, and not what it is about.
+fn is_format(word: &str) -> bool {
+    let senses = lexicon()
+        .senses(&[Word::new(word)])
+        .map_or(&[][..], |(_, senses)| senses);
+    senses.contains(&Sense::Format)
+}
 
 /// More than this is a pile, not an answer.
 const CARDS: usize = 4;
@@ -68,14 +88,17 @@ impl Answer {
             || clause.states().next().is_some()
             || clause.when().is_some()
             || self.intent.pressing
-            || self.intent.missed;
+            || self.intent.missed
+            || self.gap == Some(Gap::Unknown);
         if !understood || matches!(self.gap, Some(Gap::Unmatched(_) | Gap::Cannot(_))) {
             return None;
         }
-        let title = match clause.when() {
-            Some(when) => capital(when.said.trim_start_matches("on ")),
-            None => "Nothing there".into(),
-        };
+        let named = clause
+            .when()
+            .map(|w| capital(w.said.trim_start_matches("on ")));
+        let named = named.filter(|title| self.plain(title, MAX_TITLE));
+        let title = named.unwrap_or_else(|| "Nothing there".into());
+        let nothing = Some(self.nothing()).filter(|said| self.plain(said, 280));
         Some(ViewPlan {
             title,
             summary: None,
@@ -85,7 +108,7 @@ impl Answer {
                 variant: Some("headline".into()),
                 emphasis: Emphasis::Hero,
                 title: None,
-                note: Some(self.nothing()),
+                note: nothing.or_else(|| Some("Nothing here fits that".into())),
                 items: vec![],
                 window_days: None,
                 window_ended_days_ago: None,
@@ -98,6 +121,10 @@ impl Answer {
     /// Why there is no view, in words about this request.
     pub fn notice(&self) -> Notice {
         let (title, detail) = match &self.gap {
+            Some(Gap::Unmatched(words)) if self.there(words) => (
+                self.nothing(),
+                "Something else here does mention it. Try the name alone.",
+            ),
             Some(Gap::Unmatched(_)) => (
                 self.nothing(),
                 "None of your mail, files, notes, tasks, photos or plans mention it.",
@@ -105,6 +132,10 @@ impl Answer {
             Some(Gap::Cannot(what)) => (
                 format!("AkashOS can't {what} yet"),
                 "It finds what you have and answers questions about it.",
+            ),
+            _ if !self.left_out.is_empty() => (
+                self.nothing(),
+                "Its data is damaged or incomplete, so there is nothing to draw.",
             ),
             _ => (
                 "Not sure what you're after".into(),
@@ -151,7 +182,9 @@ impl Answer {
                 1 => Emphasis::Regular,
                 _ => Emphasis::Quiet,
             },
-            title: (items.len() > 1).then(|| self.heading(group)),
+            title: (items.len() > 1)
+                .then(|| self.heading(group))
+                .filter(|title| self.plain(title, MAX_TITLE)),
             note: (shown < items.len()).then(|| format!("The first {shown} of {}.", items.len())),
             items: items.iter().take(shown).map(|i| i.id.clone()).collect(),
             window_days: window.map(|(days, _)| days),
@@ -220,23 +253,27 @@ impl Answer {
             Asks::Average,
             Asks::Goal,
         ];
+        let shape = self.shape(&group.clause);
         let along = days >= 14
             && group.clause.when().is_some_and(|w| w.rolling)
             && !sums.iter().any(|a| group.clause.asks(*a));
+        // "The percentage of visitors who order" is a figure, whatever the days.
+        let share = |p: &Part| Given::asked(&p.said) == Some(Given::Share);
+        let along = along && !group.clause.parts.iter().any(share);
         // Two numbers in one question are held against each other.
         let together = items.len() > 1 && self.apart(&group.clause);
         // One day is a figure, not a line.
         let moving = days > 1
             && (along
                 || together
-                || self.intent.shape.is_some()
+                || shape.is_some()
                 || group.clause.asks(Asks::Trend)
                 || group.clause.asks(Asks::Why)
                 || self.extreme(group).is_some()
                 || self.intent.scope == Scope::Item);
         match (moving, items.len()) {
             (true, 1) => {
-                let bars = self.intent.shape == Some(Shape::Bars) || days <= 14;
+                let bars = shape == Some(Shape::Bars) || days <= 14;
                 (CardKind::Chart, if bars { "bars" } else { "line" })
             }
             (true, 2..=4) => (CardKind::Chart, "compare"),
@@ -246,6 +283,14 @@ impl Answer {
         }
     }
 
+    /// How some numbers are to be drawn. Of several things asked for, each has its own way.
+    pub(crate) fn shape(&self, clause: &Clause) -> Option<Shape> {
+        if self.groups.len() > 1 && self.intent.shape != Some(Shape::Compare) {
+            return clause.shape;
+        }
+        self.intent.shape
+    }
+
     fn apart(&self, clause: &Clause) -> bool {
         let finder = Finder::new(&self.world, self.day, false);
         clause.count != Count::One && finder.apart(clause).is_some()
@@ -253,25 +298,70 @@ impl Answer {
 
     // ---- Naming
 
-    /// The subject as the person's own things spell it: "Kura Hall".
-    fn subject(&self, clause: &Clause) -> Option<String> {
-        if let Some(who) = clause.who() {
-            let person = &self.world.people[who].person;
-            return plain_text(&person.name, 40).then(|| person.name.clone());
+    /// The subject as the person's own things spell it: "Kura Hall". Only words that are on
+    /// what is shown will do: nobody has "stressed tasks".
+    fn subject(&self, group: &Group) -> Option<String> {
+        if let Some(who) = group.clause.who() {
+            let name = self.world.full_name(who);
+            return (name.chars().count() <= 60).then_some(name);
         }
-        let words: Vec<String> = clause
-            .topics()
-            .take(4)
-            .map(|p| {
-                if self.world.proper(&p.said) {
-                    capital(&p.said)
-                } else {
-                    p.said.clone()
-                }
-            })
-            .collect();
+        let typed = words::read(&self.request);
+
+        let label = |stem: &str| {
+            let forms = self.world.forms(stem);
+            let on = |i: &usize| forms.iter().any(|form| self.world.labels(*i, form));
+            group.items.iter().any(on)
+        };
+        let mut said: Vec<String> = vec![];
+        for part in group.clause.topics().take(4) {
+            let stem = words::stem(&part.said);
+            if is_format(&part.said) || !label(&stem) {
+                continue;
+            }
+            let at = typed.iter().position(|w| w.text == part.said);
+            // "Small hours" is one name, though "small" alone says nothing.
+            let before = at.filter(|&at| at > 0 && typed[at].gap == words::Gap::Space);
+            let before = before.map(|at| &typed[at - 1]);
+            let before = before.filter(|w| !little(&w.text));
+            if let Some(before) = before.filter(|w| self.world.phrase(&[&w.stem, &stem]))
+                && !said.contains(&before.text)
+            {
+                said.push(before.text.clone());
+            }
+            // "The photos of Moth" are Moth photos.
+            let of = at.is_some_and(|at| at > 1 && typed[at - 1].text == "of");
+            let of = of
+                && said
+                    .last()
+                    .is_some_and(|last| at.is_some_and(|at| typed[at - 2].text == *last));
+            let place = said.len() - usize::from(of);
+            said.insert(place, part.said.clone());
+        }
+        let spell = |word: &String| {
+            if self.world.proper(word) {
+                capital(word)
+            } else {
+                word.clone()
+            }
+        };
+        let words: Vec<String> = said.iter().map(spell).collect();
         let said = capital(&words.join(" "));
         (!words.is_empty() && plain_text(&said, 40)).then_some(said)
+    }
+
+    /// "Decks", "PDFs": the sort of files that were asked for.
+    fn formats(&self, clause: &Clause) -> Option<String> {
+        let formats: Vec<&str> = clause.topics().map(|p| p.said.as_str()).collect();
+        let formats: Vec<&str> = formats.into_iter().filter(|word| is_format(word)).collect();
+        let many = |word: &str| {
+            let one = word.strip_suffix('s').unwrap_or(word);
+            let one = if one == "pdf" { "PDF" } else { one };
+            format!("{one}s")
+        };
+        let last = many(formats.last()?);
+        let before = formats[..formats.len() - 1].iter().map(|w| (*w).to_owned());
+        let said: Vec<String> = before.chain([last]).collect();
+        Some(capital(&said.join(" ")))
     }
 
     /// What a list is: "Due today", "From Kenji", "Kura Hall visit".
@@ -280,7 +370,7 @@ impl Answer {
         let has = |state: State| clause.has(state);
         let when = clause.when().map(|w| w.said.clone());
         let briefing = matches!(self.intent.scope, Scope::Briefing | Scope::Missed);
-        let named = |noun: &str| match self.subject(clause) {
+        let named = |noun: &str| match self.subject(group) {
             Some(subject) if clause.who().is_none() => format!("{subject} {noun}"),
             _ => capital(noun),
         };
@@ -304,7 +394,7 @@ impl Answer {
                     "Important mail".into()
                 } else if let Some(when) = when {
                     format!("Mail {when}")
-                } else if let Some(subject) = self.subject(clause) {
+                } else if let Some(subject) = self.subject(group) {
                     subject
                 } else if senders.len() <= 3 {
                     format!("From {}", text::list(&senders))
@@ -369,7 +459,10 @@ impl Answer {
                     .collect();
                 text::join(&titles)
             }
-            ItemKind::File => named("files"),
+            ItemKind::File => {
+                let formats = self.formats(clause);
+                formats.unwrap_or_else(|| named("files"))
+            }
             ItemKind::Note => named("notes"),
             ItemKind::Metric => {
                 let titles: Vec<String> = group
@@ -394,19 +487,30 @@ impl Answer {
             Scope::Briefing => when.map_or("Today".into(), |w| {
                 capital(w.said.trim_start_matches("on "))
             }),
-            Scope::Related => self.request.clone(),
+            Scope::Related => match self.about.map(|i| &self.item(i).title) {
+                Some(title) if plain_text(title, MAX_TITLE - 18) => {
+                    format!("What goes with {}", quoted(title))
+                }
+                _ => "What goes with it".into(),
+            },
             Scope::Overview => self
                 .groups
                 .first()
-                .and_then(|g| self.subject(&g.clause))
+                .and_then(|g| self.subject(g))
                 .unwrap_or_else(|| "At a glance".into()),
-            _ if self.hits.len() == 1 => self.hits[0].item.title.clone(),
+            _ if self.hits.len() == 1 => {
+                let title = self.world.title(self.groups[0].items[0]);
+                title.unwrap_or_default()
+            }
             _ => {
                 let names: Vec<String> = self
                     .groups
                     .iter()
                     .map(|g| match g.items.as_slice() {
-                        [one] => self.item(*one).title.clone(),
+                        [one] => match &self.item(*one).body {
+                            ItemBody::Email(m) => format!("Mail from {}", self.sender(m)),
+                            _ => self.item(*one).title.clone(),
+                        },
                         _ => self.heading(g),
                     })
                     .collect();
@@ -417,11 +521,39 @@ impl Answer {
                 }
             }
         };
-        if plain_text(&title, MAX_TITLE) {
+        if self.plain(&title, MAX_TITLE) {
             title
         } else {
             "Here it is".into()
         }
+    }
+
+    /// Where a next step would lead. People type faster than that changes, so it is worked
+    /// out once a minute at most.
+    fn lead(&self, ask: &str) -> Arc<Lead> {
+        const MOST: usize = 256;
+        let known = || {
+            let leads = self.world.leads.lock();
+            leads.unwrap_or_else(PoisonError::into_inner)
+        };
+        let key = (ask.to_owned(), self.day.now.div_euclid(60_000));
+        if let Some(lead) = known().get(&key) {
+            return lead.clone();
+        }
+        let found = Self::read(&self.world, ask, self.day, None);
+        let lead = Arc::new(Lead {
+            shown: found.hits.iter().map(|hit| hit.item.id.clone()).collect(),
+            days: found.intent.days,
+            shaped: found.intent.shape.is_some(),
+            numbers: found.groups.iter().all(|g| g.kind == ItemKind::Metric),
+            whole: found.gap.is_none(),
+        });
+        let mut known = known();
+        if known.len() >= MOST {
+            known.clear();
+        }
+        known.insert(key, lead.clone());
+        lead
     }
 
     // ---- What next
@@ -438,12 +570,19 @@ impl Answer {
             for (other, _) in self.world.linked(i) {
                 let title = &self.item(other).title;
                 if title.chars().count() <= 48 && next.len() < 2 {
-                    next.push(format!("Open {title}"));
+                    next.push(format!("Open “{title}”"));
                 }
             }
         }
-        if let Some(who) = self.person().filter(|_| lead.is_some()) {
-            let name = self.called(&self.world.people[who].person.name);
+        if lead.is_none() && self.lapsed() > 0 {
+            next.push("What's overdue?".into());
+        }
+        let known = self.person().filter(|who| self.world.goes_by(*who));
+        if let Some(who) = known.filter(|_| lead.is_some()) {
+            let name = self.world.called(who);
+            if self.namesake().is_some() {
+                next.push(format!("Mail from the other {name}"));
+            }
             if self.hits.len() > 1 && self.intent.scope != Scope::Overview {
                 next.push(format!("What does {name} want?"));
             }
@@ -463,7 +602,10 @@ impl Answer {
                     next.push(format!("What was the best day for {title}?"));
                 }
                 ItemKind::Event => {
-                    next.insert(0, format!("How long until {title}?"));
+                    let item = self.item(group.items[0]);
+                    if matches!(&item.body, ItemBody::Event(e) if e.start_ms > self.day.now) {
+                        next.insert(0, format!("How long until {}?", plans::titled(item)));
+                    }
                     next.push("What's on this week?".into());
                 }
                 ItemKind::Media => next.push("All my photos".into()),
@@ -484,10 +626,8 @@ impl Answer {
         );
         // Only what leads somewhere new. "Which emails need a reply?" is no follow-up to
         // "What needs a reply?"
-        let ids = |answer: &Self| -> BTreeSet<ItemId> {
-            answer.hits.iter().map(|hit| hit.item.id.clone()).collect()
-        };
-        let mut seen = vec![ids(self)];
+        let mut seen: Vec<BTreeSet<ItemId>> =
+            vec![self.hits.iter().map(|hit| hit.item.id.clone()).collect()];
         let mut fresh = vec![];
         for ask in next {
             if fresh.len() == 3 {
@@ -496,14 +636,12 @@ impl Answer {
             if fresh.contains(&ask) || !plain_text(&ask, 120) {
                 continue;
             }
-            let found = Self::read(&self.world, &ask, self.day, None);
-            let shown = ids(&found);
+            let lead = self.lead(&ask);
             // The same number over other days is something new.
-            let moved = found.intent.days != self.intent.days || found.intent.shape.is_some();
-            let numbers = found.groups.iter().all(|g| g.kind == ItemKind::Metric);
-            let new = !seen.contains(&shown) || numbers && moved && !shown.is_empty();
-            if new && !shown.is_empty() && found.gap.is_none() {
-                seen.push(shown);
+            let moved = lead.days != self.intent.days || lead.shaped;
+            let new = !seen.contains(&lead.shown) || lead.numbers && moved;
+            if new && !lead.shown.is_empty() && lead.whole {
+                seen.push(lead.shown.clone());
                 fresh.push(ask);
             }
         }

@@ -130,13 +130,16 @@ impl World {
             })
             .collect(),
             canvas: self.pins.clone(),
+            live: Default::default(),
             now_ms: NOW,
             vessel: "Preview".into(),
         }
     }
 
     pub fn save(&mut self, placement: &Placement) -> Result<(), String> {
-        akash_cards::check_view(&placement.view).map_err(|_| "This sketch can't be pinned.")?;
+        if let PlacementContent::View { view } = &placement.content {
+            akash_cards::check_view(view).map_err(|_| "This sketch can't be pinned.")?;
+        }
         self.pins.retain(|p| p.id != placement.id);
         self.pins.push(placement.clone());
         Ok(())

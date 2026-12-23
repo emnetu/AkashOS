@@ -65,6 +65,26 @@ fn volumes_on_a_real_system() {
     keeps_the_volume_promises(&folder.start());
 }
 
+#[cfg(unix)]
+#[test]
+fn other_users_can_read_neither_volumes_nor_keys() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = Folder::new("rights");
+    let kernel = folder.start();
+    kernel.volume("store").unwrap();
+    kernel.sealing_key().unwrap();
+    for (name, rights) in [
+        ("volumes", 0o700),
+        ("volumes/store.akv", 0o600),
+        ("keys", 0o700),
+        ("keys/seal.key", 0o600),
+    ] {
+        let found = fs::metadata(folder.0.join(name)).unwrap().permissions();
+        assert_eq!(found.mode() & 0o777, rights, "{name}");
+    }
+}
+
 #[test]
 fn volumes_in_memory() {
     keeps_the_volume_promises(&MemoryKernel::new(0).unwrap());
@@ -116,6 +136,26 @@ fn a_damaged_sealing_key_is_refused_and_left_alone() {
     fs::write(&path, b"too short").unwrap();
     assert!(kernel.sealing_key().is_err());
     assert_eq!(fs::read(&path).unwrap(), b"too short");
+}
+
+#[test]
+fn a_surface_folder_never_gives_out_what_is_next_to_it() {
+    let folder = Folder::new("surface");
+    let (dist, secret) = (folder.0.join("dist"), folder.0.join("secret.txt"));
+    fs::create_dir_all(dist.join("snippets")).unwrap();
+    fs::write(dist.join("snippets/a.js"), "a").unwrap();
+    fs::write(&secret, "private").unwrap();
+    let kernel = folder.start().with_surface(dist);
+    let script = kernel.surface_file("snippets/a.js");
+    assert_eq!(script.as_deref(), Some(&b"a"[..]));
+    for name in [
+        "../secret.txt",
+        "snippets/../../secret.txt",
+        "/../secret.txt",
+        secret.to_str().unwrap(),
+    ] {
+        assert_eq!(kernel.surface_file(name), None, "{name}");
+    }
 }
 
 #[test]

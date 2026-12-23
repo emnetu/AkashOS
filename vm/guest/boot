@@ -33,7 +33,8 @@ seat=$!
 
 export AKASH_ADDR=127.0.0.1:7804 AKASH_VESSEL=vm
 export AKASH_DATA=/state/data AKASH_KEYS=/state/keys AKASH_SCRATCH=/run/akash
-/usr/bin/setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/akashd &
+HOME=$AKASH_SCRATCH COPILOT_CLI_DIST_DIR=/usr/lib/copilot \
+    /usr/bin/setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/akashd &
 service=$!
 echo "$service" >/run/akashd.pid
 url="http://$AKASH_ADDR"
@@ -53,6 +54,6 @@ export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/kiosk/bus
 /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
 /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
-    cage -d -- cog --platform=wl --webprocess-failure=exit "$url/" &
+    cage -d -- cog --platform=wl --webprocess-failure=exit "$url/#enter=$(/usr/bin/akashd window-ticket)" &
 echo "$!" >/run/kiosk.pid
 wait -n

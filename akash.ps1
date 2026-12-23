@@ -1,16 +1,19 @@
 # Builds AkashOS from the source next to this file, starts it and opens its window.
 # Run it through akash.cmd. The Mac and Linux twin is akash: keep their words and steps
 # the same. Plain ASCII, because Windows PowerShell 5.1 misreads anything else.
-param([string]$Do = 'start')
 
 $PSNativeCommandUseErrorActionPreference = $false
 
-$usage = @'
+# Whether akash.cmd <folder> lets AkashOS work in a folder. Off until changes there can be
+# undone. The lab tries it with AKASH_FOLDERS=1.
+$folders = $env:AKASH_FOLDERS
+
+$usage = @"
 akash.cmd         build AkashOS, start it and open its window
 akash.cmd stop    stop it, keeping everything you pinned
-
+$(if ($folders) { "akash.cmd FOLDER  the same, and let AkashOS work in that folder until you stop it`n" })
 Set AKASH_PORT to use another port, and AKASH_NO_WINDOW to start without a window.
-'@
+"@
 
 function Stop-Because([string]$Words) {
     Write-Host "`n$Words`n"
@@ -19,7 +22,10 @@ function Stop-Because([string]$Words) {
 
 # What docker printed, as plain text. $LASTEXITCODE says whether it worked.
 function Invoke-Docker {
-    (& docker @args 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    (& docker @args 2>&1 | ForEach-Object {
+        # As text, an empty line on the error stream would be the name of its type.
+        if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ }
+    }) -join "`n"
 }
 
 function Confirm-Docker {
@@ -66,13 +72,111 @@ Then run this again.
     }
 }
 
-function Get-Image {
-    $id = Invoke-Docker image inspect --format '{{.Id}}' akashos
+# What a running AkashOS was given: the folder it works in, or that folder's repository.
+# Asked for as numbers, because this window would garble a letter like an umlaut.
+function Get-Given([string]$What) {
+    $hex = Invoke-Docker container inspect --format `
+        ('{{if .State.Running}}{{printf `%x` (index .Config.Labels `akashos.' + $What + '`)}}{{end}}') akashos
+    if ($LASTEXITCODE -ne 0) { return '' }
+    $hex = ($hex -split "`n")[-1]   # A warning can come before it.
+    $bytes = @($hex -split '(..)' -ne '' | ForEach-Object { [Convert]::ToByte($_, 16) })
+    [Text.Encoding]::UTF8.GetString([byte[]]$bytes)
+}
+
+# The real place of a folder. A link to it is only another name for it.
+function Get-RealPath([string]$Path) {
+    $inside = ''
+    for ($at = Get-Item -LiteralPath $Path -Force; $at; $at = $at.Parent) {
+        if ($at.LinkType) {
+            $target = [IO.Path]::Combine($at.Parent.FullName, @($at.Target)[0])
+            # Anything else, such as a disk that appears as a folder, is a real place.
+            if ($target -like '[a-z]:*' -and [IO.Directory]::Exists($target)) {
+                return Get-RealPath "$([IO.Path]::GetFullPath($target).TrimEnd('\'))$inside\"
+            }
+        }
+        $inside = "\$($at.Name)$inside"
+    }
+    $Path
+}
+
+function Confirm-Folder {
+    if ("$HOME\".StartsWith("$folder\", 'OrdinalIgnoreCase') -or -not (Split-Path $folder)) {
+        Stop-Because 'That folder holds more than one project. Choose the folder of a single project.'
+    }
+}
+
+# What belongs to a folder is kept under this, because two folders can have the same name.
+# Windows doesn't mind upper and lower case, so this doesn't either.
+function Get-Id {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($folder.ToLowerInvariant())
+    -join ([Security.Cryptography.SHA256]::Create().ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+}
+
+# The path in a small file of Git's, as seen from the folder $From. Never one on another
+# computer, because even looking there would tell it who is asking.
+function Get-Path([string]$From, [string]$File, [string]$Before = '^') {
+    $note = [IO.FileInfo]$File
+    if (-not $note.Exists -or $note.LinkType -eq 'SymbolicLink' -or $note.Length -gt 1MB) { return }
+    if ([IO.File]::ReadAllText($File) -match "(?m)$Before(.+?)\s*$") {
+        $path = [IO.Path]::Combine($From, $Matches[1])
+        if ($path -like '[a-z]:*') { [IO.Path]::GetFullPath($path).TrimEnd('\') }
+    }
+}
+
+# A second working copy of a repository, and a submodule, keep their history in another
+# folder. A note in this one says where, but tools here could change that note. So it only
+# counts if the other folder names this one too.
+function Find-Repository {
+    try {
+        $at = Get-Path $folder "$folder\.git" '^gitdir: '
+        # Tools here could have prepared anything inside the folder, so nothing there is read.
+        if (-not $at -or "$at\".StartsWith("$folder\", 'OrdinalIgnoreCase')) { return '' }
+        $common = Get-Path $at "$at\commondir"
+        if ($common) { $at = $common }
+        $back = @(Get-Path $at "$at\config" '^\s*worktree = ')
+        foreach ($copy in Get-ChildItem -LiteralPath "$at\worktrees" -Directory -ErrorAction Ignore) {
+            $note = Get-Path $copy.FullName "$($copy.FullName)\gitdir"
+            if ($note) { $back += Split-Path $note }
+        }
+        if ($back -contains $folder) { return $at }
+    } catch { }   # Whatever this can't read isn't a repository of this folder.
+    ''
+}
+
+function Confirm-Wish {
+    $history = if ($repository) {
+        "`nIt can also read the Git history of this folder, which is kept in:`n$repository`n"
+    }
+    Write-Host @"
+
+You are letting AkashOS work in this folder until you stop it:
+$folder
+$history
+Tools here can change every file in this folder and reach the internet and other
+programs on this computer, just like programs you run yourself.
+
+"@
+    if ((Read-Host 'Type yes to go on') -notmatch '^(y|yes)$') { Stop-Because 'Nothing was changed.' }
+}
+
+function Get-Image([string]$Name = 'akashos') {
+    $id = Invoke-Docker image inspect --format '{{.Id}}' $Name
     if ($LASTEXITCODE -eq 0) { $id }
 }
 
+function Build-Tools {
+    Write-Host 'Building the tools for your folder. The first time takes several minutes.'
+    & docker build --provenance=false --tag akashos-tools `
+        --file "$PSScriptRoot\crates\akash-live\Dockerfile" --target worker $PSScriptRoot
+    if ($LASTEXITCODE -eq 0) { return }
+    Stop-Because @"
+The tools for your folder couldn't be built. The lines above say why.
+If your internet connection dropped, run this again. It carries on where it stopped.
+"@
+}
+
 function Build-Image {
-    Write-Host 'Building AkashOS from source. The first time takes several minutes.'
+    Write-Host 'Building AkashOS from source. The first time downloads up to 1 GB and takes several minutes.'
     & docker build --provenance=false --tag akashos $PSScriptRoot
     if ($LASTEXITCODE -eq 0) { return }
     if (-not $before) {
@@ -86,30 +190,86 @@ If your internet connection dropped, run this again. It carries on where it stop
 
 # The port, if this very version is already running where it was asked to be.
 function Get-RunningPort {
-    $state = Invoke-Docker container inspect --format '{{.State.Running}} {{.Image}}' akashos
-    if ($state -ne "true $(Get-Image)") { return }
+    $state = Invoke-Docker container inspect `
+        --format '{{.State.Running}} {{.HostConfig.NetworkMode}} {{.Image}}' akashos
+    if ($state -ne "true akashos $(Get-Image)") { return }
+    if ((Get-Given folder) -ne $folder -or (Get-Given repository) -ne $repository) { return }
+    if ($folder) {
+        $state = Invoke-Docker container inspect --format '{{.State.Running}} {{.Image}}' akashos-tools
+        if ($state -ne "true $(Get-Image akashos-tools)") { return }
+    }
     $at = (Invoke-Docker port akashos 7777/tcp) -replace '.*:'
     if ($at -and (-not $env:AKASH_PORT -or $env:AKASH_PORT -eq $at)) { $at }
 }
 
-function Remove-Container {
+function Remove-Containers {
     # Asks nicely first, so the last change is safely on disk.
     $null = Invoke-Docker stop akashos
-    $null = Invoke-Docker rm --force akashos
+    $null = Invoke-Docker rm --force akashos akashos-tools
+    foreach ($bridge in (Invoke-Docker volume ls --quiet --filter name=akashos-bridge-) -split "`n") {
+        if ($bridge) { $null = Invoke-Docker volume rm $bridge }
+    }
+}
+
+function Stop-Unstarted([string]$Problem) {
+    Stop-Because "Docker couldn't start AkashOS. It said:`n$Problem"
+}
+
+# A network of its own, apart from every other container.
+function Confirm-Network([string]$Name) {
+    $null = Invoke-Docker network inspect $Name
+    if ($LASTEXITCODE -eq 0) { return }
+    $problem = Invoke-Docker network create $Name
+    if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
+}
+
+# The folder's tools get a container and a network of their own, and a home that stays.
+# They meet AkashOS only in the folder and at a socket.
+function Start-Tools {
+    Confirm-Network akashos-tools
+    $problem = Invoke-Docker volume create --label "akashos.folder=$folder" "akashos-home-$id"
+    if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
+    $cpus = [math]::Min(2, [int](Invoke-Docker info --format '{{.NCPU}}'))
+    $problem = Invoke-Docker run --detach --name akashos-tools --pull never `
+        --network akashos-tools --volume "${folder}:/work" --volume "akashos-home-${id}:/home/workspace" `
+        --volume "akashos-bridge-${id}:/bridge" --tmpfs '/tmp:rw,nosuid,nodev,mode=1777,size=128m' `
+        --read-only --cap-drop ALL --security-opt no-new-privileges `
+        --memory 1g --memory-swap 1g --pids-limit 256 --cpus $cpus akashos-tools
+    if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
+    Wait-UntilReady akashos-tools "AkashOS can't work in that folder. To start it without, run akash.cmd." {
+        Invoke-Docker exec akashos-tools test -S /bridge/pty.sock
+    }
 }
 
 function Start-Container {
-    Remove-Container
+    Remove-Containers
+    Confirm-Network akashos
+    $more = @()
+    if ($folder) {
+        Start-Tools
+        $name = Split-Path $folder -Leaf
+        $project = @{ path = "/projects/$name"; id = $id; bridge = '/bridge' }
+        $more = '--label', "akashos.folder=$folder", '--volume', "${folder}:/projects/$name",
+            '--volume', "akashos-bridge-${id}:/bridge:ro", '--env', 'AKASH_PROJECTS'
+        if ($repository) {
+            $project.git_dir = '/git'
+            $more += '--label', "akashos.repository=$repository", '--volume', "${repository}:/git:ro"
+        }
+        # Through the environment, because PowerShell 5.1 loses quotes on the command line.
+        $env:AKASH_PROJECTS = ConvertTo-Json -Compress @($project)
+    }
     $ports = if ($env:AKASH_PORT) { $env:AKASH_PORT } else { 7777..7786 }
     foreach ($port in $ports) {
         $problem = Invoke-Docker run --detach --name akashos --pull never `
-            --publish "127.0.0.1:${port}:7777" `
+            --network akashos --publish "127.0.0.1:${port}:7777" `
             --volume akashos-data:/data --volume akashos-keys:/keys `
-            --read-only --cap-drop ALL --security-opt no-new-privileges akashos
+            --tmpfs '/run/akash:noexec,nosuid,nodev,size=64m,mode=0700,uid=65532,gid=65532' `
+            --read-only --cap-drop ALL --security-opt no-new-privileges `
+            --memory 2g --memory-swap 2g --pids-limit 512 @more akashos
         if ($LASTEXITCODE -eq 0) { return $port }
         $null = Invoke-Docker rm --force akashos
         if ($problem -notmatch 'already allocated|already in use|ports are not available') {
-            Stop-Because "Docker couldn't start AkashOS. It said:`n$problem"
+            Stop-Unstarted $problem
         }
     }
     Stop-Because @"
@@ -118,17 +278,30 @@ Close that program, or choose another port by setting AKASH_PORT.
 "@
 }
 
-function Wait-UntilReady([string]$Url) {
+# Waits for a container until a command succeeds, or gives up with these words.
+function Wait-UntilReady([string]$Container, [string]$Words, [scriptblock]$Ready) {
     for ($tries = 0; $tries -lt 60; $tries++) {
-        & curl.exe --silent --fail --noproxy '*' --max-time 2 --output NUL "$Url/api/health"
+        $null = & $Ready
         if ($LASTEXITCODE -eq 0) { return }
-        $running = Invoke-Docker container inspect --format '{{.State.Running}}' akashos
+        $running = Invoke-Docker container inspect --format '{{.State.Running}}' $Container
         if ($running -ne 'true') { break }
         Start-Sleep -Milliseconds 500
     }
     Stop-Because @"
-AkashOS started but isn't answering. This is the last thing it said:
-$(Invoke-Docker logs --tail 5 akashos)
+$Words
+This is the last thing it said:
+$(Invoke-Docker logs --tail 5 $Container)
+"@
+}
+
+# AkashOS only answers windows opened from here. This ticket lets one in. It works once and
+# not for long, so it is asked for at the last moment and never shown.
+function Get-Entry([string]$Url) {
+    $ticket = Invoke-Docker exec akashos /akashd window-ticket
+    if ($LASTEXITCODE -eq 0 -and $ticket -match '^[A-Za-z0-9_-]+$') { return "$Url/#enter=$ticket" }
+    Stop-Because @"
+AkashOS is running, but it didn't let this window in.
+Run akash.cmd stop, then akash.cmd again. Everything you pinned is kept.
 "@
 }
 
@@ -147,36 +320,65 @@ function Open-Window([string]$Url) {
             $key = "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$browser"
             $path = "$((Get-ItemProperty $key -ErrorAction SilentlyContinue).'(default)')".Trim('"')
             if (-not $path -or -not (Test-Path $path)) { continue }
-            Start-Process $path -ArgumentList (@("--app=$Url") + $window)
+            Start-Process $path -ArgumentList (@("--app=$(Get-Entry $Url)") + $window)
             return
         }
     }
-    Start-Process $Url
+    Start-Process (Get-Entry $Url)
+}
+
+$folder = $repository = ''
+$Do = if ($args) { [string]$args[0] } else { 'start' }
+if ($Do -notin 'start', 'stop') {
+    if (-not $folders -or $Do -match '^(-|/\?)') {
+        Write-Host $usage
+        exit
+    }
+    # A path that ends in a backslash arrives with the quote that followed it.
+    $folder = $Do.TrimEnd('"')
+    if (-not [IO.Directory]::Exists($folder)) { Stop-Because "There is no folder called $folder." }
+    $folder = (Get-RealPath ([IO.Path]::GetFullPath("$folder\"))).TrimEnd('\')
+    $Do = 'start'
 }
 
 switch ($Do) {
     'start' {
         Confirm-Docker
+        if ($folders) {
+            $inUse = Get-Given folder
+            if (-not $folder -or $folder -eq $inUse) { $folder = $inUse }
+            if ($folder) {
+                Confirm-Folder
+                $id = Get-Id
+                $repository = Find-Repository
+            }
+            if ($folder -ne $inUse -or $repository -ne (Get-Given repository)) { Confirm-Wish }
+        }
         $before = Get-Image
         Build-Image
+        if ($folder) { Build-Tools }
         $port = Get-RunningPort
         if (-not $port) { $port = Start-Container }
         $url = "http://127.0.0.1:$port"
-        Wait-UntilReady $url
+        Wait-UntilReady akashos "AkashOS started but isn't answering." {
+            & curl.exe --silent --fail --noproxy '*' --max-time 2 --output NUL "$url/api/health"
+        }
         if ($before -and $before -ne (Get-Image)) { $null = Invoke-Docker image rm $before }
         if ($env:AKASH_NO_WINDOW) {
-            Write-Host "`nAkashOS is ready. Open $url in a browser on this computer."
+            Write-Host "`nAkashOS is ready. To open its window, run akash.cmd."
+            Write-Host "To use another browser on this computer, open $url/#enter="
+            Write-Host 'followed by what this prints: docker exec akashos /akashd window-ticket'
         } else {
             Open-Window $url
-            Write-Host "`nAkashOS is open. You can also find it at $url"
+            Write-Host "`nAkashOS is open. To open its window again, run akash.cmd again."
         }
         Write-Host 'It keeps what you pinned when you close its window.'
+        if ($folder) { Write-Host "Until you stop it, it can work in $folder" }
         Write-Host 'To stop it: akash.cmd stop'
     }
     'stop' {
         Confirm-Docker
-        Remove-Container
+        Remove-Containers
         Write-Host 'AkashOS has stopped. Everything you pinned is kept for next time.'
     }
-    default { Write-Host $usage }
 }

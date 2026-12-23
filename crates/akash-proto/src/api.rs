@@ -1,6 +1,23 @@
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
-use crate::{DrillTarget, Item, ItemId, ViewSpec};
+use crate::{DrillTarget, Item, ItemId, Live, LiveCatalog, ViewSpec};
+
+/// `POST /api/enter`. Delivered by the launcher in the window's URL fragment.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowTicket {
+    pub ticket: String,
+}
+
+/// Returned only by the ticket exchange. Send on API calls until the service restarts.
+#[derive(Serialize, Deserialize)]
+pub struct WindowProof {
+    pub proof: String,
+}
+
+pub const WINDOW_HEADER: &str = "x-akash-window";
 
 /// `GET /api/boot?utc_offset_min=-480`
 ///
@@ -11,6 +28,8 @@ pub struct Boot {
     pub settings: Settings,
     pub providers: Vec<ProviderStatus>,
     pub canvas: Vec<Placement>,
+    #[serde(default)]
+    pub live: LiveCatalog,
     pub now_ms: i64,
     pub vessel: String,
 }
@@ -25,10 +44,26 @@ pub struct Settings {
     /// Palette theme id, defined by the design system.
     pub theme: String,
     pub motion: MotionPreference,
+    /// In CSS pixels, within [`Settings::TEXT_SIZES`].
+    pub text_size: u8,
+    /// For code, differences and terminals, within [`Settings::CODE_SIZES`].
+    pub code_size: u8,
+    /// Long lines of code continue below instead of running on.
+    pub wrap_lines: bool,
     /// The provider answering requests. `None` means the local composer.
     pub provider: Option<ProviderId>,
     /// The one-time "You're using your ChatGPT plan" message has been dismissed.
     pub chatgpt_plan_seen: bool,
+}
+
+impl Settings {
+    /// Beyond these the window would no longer be usable.
+    pub const TEXT_SIZES: RangeInclusive<u8> = 12..=22;
+    pub const CODE_SIZES: RangeInclusive<u8> = 10..=24;
+
+    pub fn usable(&self) -> bool {
+        Self::TEXT_SIZES.contains(&self.text_size) && Self::CODE_SIZES.contains(&self.code_size)
+    }
 }
 
 impl Default for Settings {
@@ -39,6 +74,9 @@ impl Default for Settings {
             appearance: Appearance::Auto,
             theme: "akasha".into(),
             motion: MotionPreference::Auto,
+            text_size: 15,
+            code_size: 15,
+            wrap_lines: true,
             provider: None,
             chatgpt_plan_seen: false,
         }
@@ -75,7 +113,16 @@ pub struct Placement {
     pub y: f64,
     pub width: f64,
     pub z: i32,
-    pub view: ViewSpec,
+    /// `view` stays at the top level so existing stored pins still load.
+    #[serde(flatten)]
+    pub content: PlacementContent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum PlacementContent {
+    View { view: ViewSpec },
+    Live { height: f64, live: Live },
 }
 
 /// `POST /api/glance`: the launcher's as-you-type answer. Never calls a model.

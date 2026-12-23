@@ -1,14 +1,20 @@
 //! Every address the service answers. The shapes are in `akash_proto`.
 
-use std::sync::{Arc, PoisonError};
+mod history;
+mod live;
+mod routes;
+mod subscribe;
+
+use std::sync::Arc;
 
 use akash_proto::{
-    AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody, ItemDetail,
-    ItemId, Placement, ProviderId, ProviderStatus, Settings,
+    Actor, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody,
+    ItemDetail, ItemId, PlaceId, Placement, ProviderId, ProviderStatus, Settings, Spot, Viewpoint,
+    WindowProof, WindowTicket, World,
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, RawQuery, State},
+    extract::{DefaultBodyLimit, Path, Query, RawQuery, State},
     http::{HeaderMap, StatusCode},
     middleware,
     response::{Redirect, Response},
@@ -17,12 +23,18 @@ use axum::{
 
 use crate::{
     Services, Surface,
-    guard::{CALLBACK, browser_port, guard},
-    reply::{Body, Fault, Reply, describe, file},
-    stream, surface,
+    guard::{CALLBACK, ENTER, HEALTH, STREAM, browser_port, guard, reopen},
+    reply::{Body, Fault, Reply, file},
+    stream, surface, world as places,
 };
+use routes::Routes;
 
 const RELATED: usize = 8;
+
+/// Far more than any request needs, apart from a pin or file save.
+const SMALL: DefaultBodyLimit = DefaultBodyLimit::max(64 << 10);
+/// A pinned view carries its items in full, and a mail can be very long.
+const WHOLE_ITEMS: DefaultBodyLimit = DefaultBodyLimit::max(16 << 20);
 
 /// A picture may be replaced under the same name by an update, so the browser asks
 /// again after a while, and shows its own copy while it does.
@@ -30,27 +42,62 @@ const MEDIA_CACHE: &str = "private, max-age=300, stale-while-revalidate=604800";
 
 type Shared = State<Arc<Services>>;
 
-pub fn router(services: Arc<Services>, surface: Surface) -> Router {
-    let api = Router::new()
-        .route("/api/health", get(|| async { "ok" }))
+fn routes() -> Routes {
+    let api = Routes::default()
+        .route(HEALTH, get(|| async { "ok" }))
+        .route(ENTER, post(enter).layer(DefaultBodyLimit::max(256)))
         .route("/api/boot", get(boot))
-        .route("/api/settings", put(save_settings))
+        .route(STREAM, post(subscribe::subscribe).layer(SMALL))
+        .route("/api/settings", put(save_settings).layer(SMALL))
         .route("/api/canvas", get(canvas))
-        .route("/api/canvas/{id}", put(pin).delete(unpin))
-        .route("/api/glance", post(glance))
-        .route("/api/ask", post(ask))
+        .route(
+            "/api/canvas/{id}",
+            put(pin).delete(unpin).layer(WHOLE_ITEMS),
+        )
+        .route("/api/world", get(world))
+        .route("/api/world/view", put(look_from).layer(SMALL))
+        .route("/api/world/place/{id}", delete(forget_place))
+        .route("/api/world/place/{id}/spot", put(place_at).layer(SMALL))
+        .route("/api/glance", post(glance).layer(SMALL))
+        .route("/api/ask", post(ask).layer(SMALL))
         .route("/api/item/{id}", get(item))
-        .route("/api/item/{id}/act", post(act))
+        .route("/api/item/{id}/act", post(act).layer(SMALL))
         .route("/api/providers", get(providers))
         .route("/api/providers/{id}", delete(disconnect))
-        .route("/api/providers/{id}/connect", post(connect))
+        .route("/api/providers/{id}/connect", post(connect).layer(SMALL))
         .route(CALLBACK, get(callback))
+        // Images can't send the window header. Close this route before serving personal pictures.
         .route("/media/{*blob}", get(media));
     #[cfg(feature = "test-hooks")]
-    let api = api.route("/api/test/item", put(plant));
-    api.with_state(services)
-        .fallback_service(surface::router(surface))
-        .layer(middleware::from_fn(guard))
+    let api = api.route("/api/test/item", put(plant).layer(WHOLE_ITEMS));
+    live::routes(history::routes(api))
+}
+
+pub fn router(services: Arc<Services>, surface: Surface) -> Router {
+    let window = services.window.clone();
+    let files = surface::router(surface, services.kernel.clone());
+    routes()
+        .router
+        .with_state(services)
+        .fallback_service(files)
+        .layer(middleware::from_fn_with_state(window, guard))
+}
+
+async fn enter(
+    State(services): Shared,
+    Body(entry): Body<WindowTicket>,
+) -> Reply<Json<WindowProof>> {
+    wait(services, move |services| {
+        match services.window.enter(&entry.ticket) {
+            Ok(Some(proof)) => Ok(Json(proof)),
+            Ok(None) => Err(reopen()),
+            Err(_) => {
+                tracing::error!("could not replace the window ticket");
+                Err(Fault::internal())
+            }
+        }
+    })
+    .await
 }
 
 /// The filesystem and the launcher's search are synchronous, so they run where waiting
@@ -75,15 +122,13 @@ async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json
     wait(services, move |services| {
         // A person whose sample world failed can still reach everything else.
         if let Err(error) = services.fs.prepare_sample_world(local.utc_offset_min) {
-            tracing::error!(
-                error = describe(&error),
-                "could not prepare the sample world"
-            );
+            tracing::error!(%error, "could not prepare the sample world");
         }
         Ok(Json(Boot {
             settings: services.settings()?,
             providers,
             canvas: services.canvas()?,
+            live: services.live.catalog(),
             now_ms: services.kernel.now_ms(),
             vessel: services.kernel.info().vessel,
         }))
@@ -95,7 +140,14 @@ async fn save_settings(
     State(services): Shared,
     Body(settings): Body<Settings>,
 ) -> Reply<Json<Settings>> {
+    if !settings.usable() {
+        return Err(Fault::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Text that small or that large couldn't be read.",
+        ));
+    }
     wait(services, move |services| {
+        let _alone = services.alone();
         services.save_settings(&settings)?;
         Ok(Json(settings))
     })
@@ -130,6 +182,30 @@ async fn unpin(State(services): Shared, Path(id): Path<String>) -> Reply<StatusC
         Ok(StatusCode::NO_CONTENT)
     })
     .await
+}
+
+async fn world(State(services): Shared) -> Reply<Json<World>> {
+    places::look(&services).await;
+    wait(services, |services| Ok(Json(services.world()?))).await
+}
+
+async fn look_from(State(services): Shared, Body(view): Body<Viewpoint>) -> Reply<StatusCode> {
+    wait(services, move |services| services.look_from(view)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn place_at(
+    State(services): Shared,
+    Path(id): Path<PlaceId>,
+    Body(spot): Body<Spot>,
+) -> Reply<StatusCode> {
+    wait(services, move |services| services.place_at(&id, spot)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn forget_place(State(services): Shared, Path(id): Path<PlaceId>) -> Reply<StatusCode> {
+    wait(services, move |services| services.forget_place(&id)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn glance(
@@ -169,15 +245,15 @@ async fn act(
     Body(action): Body<ItemAction>,
 ) -> Reply<Json<Item>> {
     wait(services, move |services| {
-        let _alone = services
-            .changing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _alone = services.alone();
         let mut item = services.fs.get(&id)?.ok_or_else(Fault::missing)?;
         match (&mut item.body, action) {
             (ItemBody::Todo(todo), ItemAction::SetDone { done }) => {
-                todo.done = done;
-                item.updated_ms = services.kernel.now_ms();
+                // Saying it twice changes nothing, so there is nothing to undo either.
+                if todo.done != done {
+                    todo.done = done;
+                    item.updated_ms = services.kernel.now_ms();
+                }
             }
             // Reading a message doesn't make it any newer.
             (ItemBody::Email(email), ItemAction::SetRead { read }) => email.unread = !read,
@@ -188,7 +264,7 @@ async fn act(
                 ));
             }
         }
-        services.fs.put(item.clone())?;
+        services.fs.by(Actor::Person).put(item.clone())?;
         Ok(Json(item))
     })
     .await

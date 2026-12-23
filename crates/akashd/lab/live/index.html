@@ -1,0 +1,274 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AkashOS live workspace test</title>
+<style>
+  .terminal { margin: 0 0 1em; overflow: auto; font: 15px/1.25 monospace;
+    background: #181818; color: #dcdcdc; font-variant-ligatures: none; }
+  .terminal:focus { outline: 2px solid #427fbe; }
+  .terminal .grid { position: relative; display: block; }
+  .terminal .row { display: block; height: 1.25em; }
+  .terminal .run { display: inline-block; vertical-align: top; }
+  .terminal .cursor { position: absolute; pointer-events: none; width: 1ch;
+    height: 1.25em; background: #dcdcdc66; outline: 1px solid #dcdcdc; }
+</style>
+<h1>Workspace test</h1>
+<p><label>Project <select id="project"></select></label> <button id="refresh">Refresh</button></p>
+<p role="status" id="status"></p>
+<fieldset>
+  <legend>Terminal</legend>
+  <label>Columns <input id="cols" type="number" min="1" max="512" value="80"></label>
+  <label>Rows <input id="rows" type="number" min="1" max="512" value="24"></label>
+  <button id="open">Start new shell</button>
+  <p><label>Existing session <select id="session"></select></label>
+    <button id="attach">Attach</button> <button id="detach">Detach</button>
+    <span id="watching"></span></p>
+  <p id="current">Not attached</p>
+  <div id="output" style="overflow:auto"></div>
+  <label>Line <input id="line" size="60" autocomplete="off" spellcheck="false"></label>
+  <button id="send">Send line</button> <button id="interrupt">Ctrl+C</button>
+  <button id="resize">Resize</button> <button id="close">End session</button>
+</fieldset>
+<fieldset>
+  <legend>Editor (the same project as the terminal)</legend>
+  <label>Relative path <input id="path" size="50" autocomplete="off"></label>
+  <button id="list">List directory</button> <button id="read">Read file</button>
+  <pre id="entries"></pre>
+  <p id="editing">No file open</p>
+  <textarea id="text" rows="12" cols="80" spellcheck="false"></textarea>
+  <p><button id="save">Save file</button> <span id="watch"></span></p>
+</fieldset>
+<fieldset>
+  <legend>Local repository</legend>
+  <button id="inspect">Read branch, changes and recent commits</button>
+  <pre id="repository"></pre>
+</fieldset>
+<script type="module">
+import {Screen} from "./screen.js";
+
+const el = id => document.getElementById(id);
+const status = message => { el("status").textContent = message; };
+const key = "akash.window";
+const reopen = "Run AkashOS again to open its window.";
+const handle = (id, action) => {
+  el(id).addEventListener("click", async event => {
+    if (!event.isTrusted) return;
+    el(id).disabled = true;
+    status("");
+    try { await action(); } catch (error) { status(error.message); }
+    finally { el(id).disabled = false; }
+  });
+};
+async function send(path, body, signal) {
+  const headers = {};
+  if (path !== "/api/enter") {
+    const proof = sessionStorage.getItem(key);
+    if (!proof) throw Error(reopen);
+    headers["X-Akash-Window"] = proof;
+  }
+  if (body) headers["Content-Type"] = "application/json";
+  const response = await fetch(path, {
+    ...(body && {method: "POST", body: JSON.stringify(body)}),
+    headers, mode: "same-origin", credentials: "omit", redirect: "error", cache: "no-store", signal,
+  });
+  if (response.status === 401) {
+    sessionStorage.removeItem(key);
+    throw Error(reopen);
+  }
+  if (!response.ok) {
+    const error = Error((await response.json()).message);
+    error.partial = response.status === 408;
+    throw error;
+  }
+  return response;
+}
+function options(id, entries) {
+  const before = el(id).value;
+  el(id).replaceChildren(...entries.map(([value, text]) => new Option(text, value)));
+  if (entries.some(([value]) => value === before)) el(id).value = before;
+}
+let sessions = [];
+async function refresh() {
+  const {live} = await (await send("/api/boot")).json();
+  options("project", live.projects.map(p => [p.project_id, p.name + " " + p.project_id]));
+  sessions = live.terminals;
+  options("session", sessions.map(s => [s.session_id, s.session_id]));
+  if (attached) el("session").value = attached.id;
+  if (!live.projects.length) status("No projects were granted at startup.");
+}
+function enabled(project) {
+  if (!project) throw Error("Select a project.");
+  const accepted = "akash.lab.accepted." + project;
+  if (sessionStorage.getItem(accepted)) return true;
+  if (!confirm("Tools here can change every file in this folder and reach the internet and other programs on this computer, just like programs you run yourself.")) return false;
+  sessionStorage.setItem(accepted, "yes");
+  return true;
+}
+const size = () => ({cols: el("cols").valueAsNumber, rows: el("rows").valueAsNumber});
+const terminal = (action, body, signal) => send("/api/live/terminal/" + action, body, signal);
+const views = new Map();
+let attached, subscription;
+function forget(view, message) {
+  views.delete(view.id);
+  el("watching").textContent = views.size + " on the window stream";
+  if (view !== attached) return;
+  attached = undefined;
+  el("current").textContent = message;
+  el("line").value = "";
+  el("output").replaceChildren();
+}
+function attach({session_id: id, project_id}) {
+  el("project").value = project_id;
+  el("current").textContent = "Attached to " + id;
+  el("line").value = "";
+  const known = views.has(id);
+  if (!known) {
+    const term = new Screen(input => {
+      if (attached?.term === term) change("input", {input}).catch(error => status(error.message));
+    });
+    views.set(id, {id, term, after: 0, pending: Promise.resolve()});
+  }
+  attached = views.get(id);
+  el("output").replaceChildren(attached.term.node);
+  attached.term.focus();
+  if (attached.term.size) showSize(attached.term.size);
+  if (!known || subscription?.signal.aborted) follow();
+}
+function showSize(size) {
+  el("cols").value = size.cols;
+  el("rows").value = size.rows;
+}
+function follow() {
+  subscription?.abort();
+  el("watching").textContent = views.size + " on the window stream";
+  if (!views.size && !editing) return;
+  subscription = new AbortController();
+  const {signal} = subscription;
+  stream(signal).catch(error => {
+    if (signal.aborted) return;
+    subscription.abort();
+    status(error.message + " Attach to resume.");
+  });
+}
+async function stream(signal) {
+  const terminals = [...views.values()].map(({id, after}) => ({session_id: id, after}));
+  const files = editing ? [editing.ref] : [];
+  const response = await send("/api/stream", {terminals, files}, signal);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  while (!signal.aborted) {
+    const {done, value} = await reader.read();
+    if (signal.aborted) return;
+    if (done && !views.size && !editing) return;
+    if (done) throw Error("Disconnected.");
+    const lines = (pending + value).split("\n");
+    pending = lines.pop();
+    for (const line of lines) {
+      if (signal.aborted) return;
+      const event = JSON.parse(line);
+      if (event.source === "file" && editing) {
+        el("watch").textContent = event.revision === editing.ref.revision
+          ? "Watching for changes" : "Changed outside. Read again before saving.";
+        continue;
+      }
+      const view = views.get(event.session_id);
+      if (event.source !== "terminal" || !view) continue;
+      if (event.type === "ended") { forget(view, "Session ended"); continue; }
+      if (event.type !== "screen") continue;
+      const resized = !view.term.size || view.term.size.cols !== event.size.cols ||
+        view.term.size.rows !== event.size.rows;
+      view.term.draw(event);
+      view.after = event.seq;
+      if (view === attached && resized) showSize(event.size);
+    }
+  }
+}
+async function change(action, values) {
+  const current = attached;
+  if (!current) throw Error("Attach to a session first.");
+  if (subscription.signal.aborted) throw Error("Attach again to resume the stream.");
+  const request = current.pending = current.pending.then(() => {
+    if (views.get(current.id) === current) return terminal(action, {session_id: current.id, ...values});
+  });
+  try { await request; }
+  catch (error) {
+    if (views.get(current.id) === current && request === current.pending) {
+      if (error.partial) current.pending = Promise.resolve();
+      else { forget(current, error.message); follow(); }
+    }
+    throw error;
+  }
+}
+handle("refresh", refresh);
+handle("open", async () => {
+  const project_id = el("project").value;
+  if (!enabled(project_id)) return;
+  const response = await terminal("open", {project_id, size: size()});
+  attach(await response.json());
+  await refresh();
+});
+handle("attach", () => {
+  const session = sessions.find(s => s.session_id === el("session").value);
+  if (!session) throw Error("Select a session.");
+  if (enabled(session.project_id)) attach(session);
+});
+handle("detach", () => {
+  if (attached) { forget(attached, "Not attached"); follow(); }
+});
+handle("send", async () => {
+  const line = el("line").value;
+  await change("input", {input: line + "\r"});
+  if (el("line").value === line) el("line").value = "";
+});
+handle("interrupt", () => change("input", {input: "\u0003"}));
+handle("resize", () => change("resize", {size: size()}));
+handle("close", async () => { await change("close", {}); await refresh(); });
+
+const target = () => ({project_id: el("project").value, path: el("path").value});
+let editing;
+function showFile(where, file) {
+  const ref = {...where, revision: file.revision};
+  editing = {ref};
+  el("text").value = file.text;
+  el("editing").textContent = where.project_id + ": " + where.path;
+  el("watch").textContent = "Watching for changes";
+  follow();
+}
+handle("list", async () => {
+  const entries = await (await send("/api/live/list", target())).json();
+  el("entries").textContent = entries.map(e => e.name + (e.directory ? "/" : "")).join("\n");
+});
+handle("read", async () => {
+  const where = target();
+  showFile(where, await (await send("/api/live/read", where)).json());
+});
+handle("save", async () => {
+  const where = target(), current = editing;
+  if (!current || current.ref.project_id !== where.project_id || current.ref.path !== where.path) {
+    throw Error("Read the selected file first.");
+  }
+  const input = el("text").value;
+  const saved = await (await send("/api/live/save", {...current.ref, text: input})).json();
+  if (current === editing) {
+    const latest = el("text").value;
+    showFile(where, saved);
+    if (latest !== input) el("text").value = latest;
+    status("Saved.");
+  }
+});
+handle("inspect", async () => {
+  const project_id = el("project").value;
+  el("repository").textContent = "";
+  const repo = await (await send("/api/live/repository", {project_id})).json();
+  el("repository").textContent = JSON.stringify({project_id, ...repo}, null, 2);
+});
+async function start() {
+  if (location.hash.startsWith("#enter=")) {
+    const ticket = location.hash.slice(7);
+    history.replaceState(null, "", location.pathname + location.search);
+    const {proof} = await (await send("/api/enter", {ticket})).json();
+    sessionStorage.setItem(key, proof);
+  }
+  await refresh();
+}
+start().catch(error => status(error.message));
+</script>

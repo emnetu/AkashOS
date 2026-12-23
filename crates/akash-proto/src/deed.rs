@@ -1,0 +1,181 @@
+//! One action, whether it is pressed or typed.
+//!
+//! "Make it dark" in the asking field and a button beside a setting lead to the same
+//! [`Deed`]. The service writes deeds, from its own records and from the person's words.
+//! A model, an item or a project's file never does: a [`ViewPlan`](crate::ViewPlan) has
+//! no room for one. The window carries a deed out through the route that action already
+//! has, so a deed grants nothing by itself.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Appearance, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId, ProviderId, SessionId,
+};
+
+/// Something the person can press, with what it will do said beforehand.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    /// "Merge it"
+    pub label: String,
+    /// "Adds 3 commits to main. Nothing is published."
+    pub effect: String,
+    /// Whether AkashOS can put things back afterwards. Without a way back the window asks
+    /// before it acts. Known by the service, never claimed by a model.
+    pub way_back: bool,
+    pub deed: Deed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Deed {
+    /// Done at once. `was` is what an undo goes back to.
+    Set {
+        to: Setting,
+        was: Setting,
+    },
+    /// Without `about`: all of them. It only shows, and changes nothing.
+    ShowSettings {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<SettingName>,
+    },
+    Help,
+    /// Opens the way to connect. The person still signs in themselves.
+    Connect {
+        provider: ProviderId,
+    },
+    Disconnect {
+        provider: ProviderId,
+    },
+    ShowMachine {
+        about: MachineQuestion,
+    },
+    /// Without `change`: the newest change that can be undone.
+    Undo {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change: Option<u64>,
+    },
+    ShowHistory,
+
+    /// Everything, from far away.
+    ShowWorld,
+    Go {
+        place: PlaceId,
+    },
+    /// The next thing that needs the person.
+    ShowNeeds,
+
+    OpenFile {
+        project: ProjectId,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
+    },
+    /// Without `project`: in all of them.
+    Find {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectId>,
+        words: String,
+    },
+    Compare {
+        project: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
+    OpenTerminal {
+        project: ProjectId,
+    },
+    ShowTerminal {
+        session: SessionId,
+    },
+    /// The person's own server on this computer.
+    OpenServer {
+        port: u16,
+    },
+
+    /// Shows what the agent would be allowed to do. It starts only when the person says so.
+    PrepareRun {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectId>,
+        task: String,
+    },
+    AnswerRun {
+        run: RunId,
+        question: QuestionId,
+        choice: u32,
+    },
+    ReviewRun {
+        run: RunId,
+    },
+    StopRun {
+        run: RunId,
+    },
+
+    ShowItem {
+        id: ItemId,
+    },
+    ActOnItem {
+        id: ItemId,
+        action: ItemAction,
+    },
+
+    /// Understood, but AkashOS can't do it. `what` finishes "AkashOS can't …".
+    NotPossible {
+        what: String,
+        #[serde(default)]
+        why: WhyNot,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "setting", content = "value", rename_all = "snake_case")]
+pub enum Setting {
+    Appearance(Appearance),
+    /// A theme id, defined by the design system.
+    Theme(String),
+    Motion(MotionPreference),
+    /// Who answers requests. `None` means the local composer.
+    Provider(Option<ProviderId>),
+    TextSize(u8),
+    CodeSize(u8),
+    WrapLines(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingName {
+    Appearance,
+    Theme,
+    Motion,
+    Provider,
+    TextSize,
+    CodeSize,
+    WrapLines,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyNot {
+    /// Nobody has built it.
+    #[default]
+    Yet,
+    /// The computer around AkashOS looks after that: its volume, its network, its power.
+    OutOfReach,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineQuestion {
+    WhySlow,
+    Processor,
+    Memory,
+    Storage,
+    Network,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RunId(pub String);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct QuestionId(pub String);

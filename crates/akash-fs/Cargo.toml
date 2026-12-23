@@ -6,13 +6,15 @@ edition.workspace = true
 repository.workspace = true
 
 [dependencies]
-akash-kernel.workspace = true
+akash-kernel = { workspace = true, features = ["redb"] }
 akash-proto.workspace = true
+hashbrown.workspace = true
 model2vec-rs.workspace = true
 redb.workspace = true
 rust-stemmers.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 strsim.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -23,6 +25,7 @@ image-webp.workspace = true
 
 [dev-dependencies]
 akash-cards.workspace = true
+tracing-subscriber.workspace = true
 
 [[bench]]
 name = "find"

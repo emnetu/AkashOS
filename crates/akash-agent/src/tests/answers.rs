@@ -72,6 +72,46 @@ fn what_was_just_asked_is_not_offered_next() {
     assert!(!next.contains(&waiting), "{next:?}");
 }
 
+/// The surface tells an opened item by its request, "Open" and the title of the view. Those
+/// words have to find it again.
+#[test]
+fn what_was_opened_is_called_the_same_everywhere_and_found_by_that() {
+    let world = world(TODAY);
+    let mut lost = vec![];
+    for item in &world.items {
+        let target = DrillTarget::Item {
+            id: item.id.clone(),
+        };
+        let opened = Answer::open(&world, &target, TODAY, vec![]).unwrap();
+        let view = view(&opened).unwrap();
+        assert_eq!(view.request, format!("Open {}", view.title));
+        let again = ask(&world, &view.request);
+        if again.hits.first().map(|hit| &hit.item.id) != Some(&item.id) {
+            lost.push(view.request);
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// A heading uses words that are on what it heads, and no others.
+#[test]
+fn headings_say_what_is_there() {
+    let world = world(TODAY);
+    for (request, title) in [
+        ("Which tasks belong to home rather than work?", "Home tasks"),
+        ("both decks", "Decks"),
+        ("list all pdf files", "PDFs"),
+        ("which emails are about the photos of Moth?", "Moth photos"),
+        ("small hours", "Small Hours"),
+        ("i'm so stressed, which tasks are open", "Tasks"),
+        ("tasks for the studio", "Studio tasks"),
+        ("launch files", "Launch files"),
+    ] {
+        let view = view(&ask(&world, request)).unwrap();
+        assert_eq!(view.title, title, "{request}");
+    }
+}
+
 /// Numbers are read from the items, so they follow them.
 #[test]
 fn counts_follow_the_items() {
@@ -110,7 +150,7 @@ fn what_goes_with_a_letter_starts_with_what_was_written_about_it() {
     assert!(shown.len() <= 4, "{shown:?}");
     assert_eq!(
         view.title,
-        "What goes with Hinges are late, need a yes or no"
+        "What goes with “Hinges are late, need a yes or no”"
     );
     let summary = view.summary.unwrap();
     assert!(
@@ -120,16 +160,24 @@ fn what_goes_with_a_letter_starts_with_what_was_written_about_it() {
     assert!(!summary.contains("tin"), "{summary}");
 }
 
+/// A word in common is not enough: a flight to Paris is not the one to Tokyo.
 #[test]
-fn what_cannot_be_done_is_said_and_what_exists_is_offered() {
+fn what_cannot_be_done_is_said_and_only_what_was_named_is_shown() {
     let world = world(TODAY);
-    let flight = view(&ask(&world, "Book me a flight to Paris")).unwrap();
-    let summary = flight.summary.unwrap();
-    assert!(summary.starts_with("AkashOS can't book things yet. Flight to Tokyo is on Monday"));
-    assert_eq!(flight.cards[0].items[0].id.as_str(), "event-flight-tokyo");
-    let music = ask(&world, "Play some music");
-    assert!(music.plan().is_none());
-    assert_eq!(music.notice().title, "AkashOS can't play anything yet");
+    let paris = ask(&world, "Book me a flight to Paris");
+    assert!(paris.plan().is_none());
+    assert_eq!(paris.notice().title, "AkashOS can't book things yet");
+    let tokyo = view(&ask(&world, "Book me a flight to Tokyo")).unwrap();
+    let summary = tokyo.summary.unwrap();
+    assert!(
+        summary.starts_with("AkashOS can't book things yet. Flight to Tokyo is on Monday"),
+        "{summary}"
+    );
+    let plan = view(&ask(&world, "Print the floor plan")).unwrap();
+    assert_eq!(
+        plan.summary.as_deref(),
+        Some("AkashOS can't print yet. Here is “Kura Hall floor plan”.")
+    );
 }
 
 #[test]
@@ -142,6 +190,56 @@ fn how_a_launch_is_going_includes_what_it_sells() {
     assert!(ids.contains(&"metric-preorders") && ids.contains(&"event-moth-launch"));
     let summary = view.summary.unwrap();
     assert!(summary.starts_with("Moth launch at Kura Hall is in 9 days. Six tasks to go"));
+}
+
+/// At 20:56 what was due at 17:00 is late, and a call at 14:30 is over.
+#[test]
+fn late_in_the_day_nothing_that_has_passed_is_still_to_come() {
+    let day = Day {
+        now: TODAY.now + (11 * 60 + 36) * 60_000,
+        ..TODAY
+    };
+    let clock = day.minute(day.now);
+    let world = world(day);
+    let mut wrong = vec![];
+    for request in all().step_by(2) {
+        let answer = Answer::read(&world, &request, day, None);
+        let glance = Answer::glance(&world, &request, day, None, 0);
+        let summary = view(&answer).and_then(|view| view.summary);
+        for line in [summary, glance.headline, glance.detail]
+            .into_iter()
+            .flatten()
+        {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            for (i, word) in words.iter().enumerate() {
+                let Some((h, m)) = word.trim_end_matches(['.', ',']).split_once(':') else {
+                    continue;
+                };
+                let (Ok(h), Ok(m)) = (h.parse::<i64>(), m.parse::<i64>()) else {
+                    continue;
+                };
+                // "by 17:00 today", "is today at 14:30"
+                let around = words[i.saturating_sub(3)..words.len().min(i + 2)].join(" ");
+                let coming = around.contains("by ") && around.contains("today")
+                    || around.contains("is today at");
+                if coming && h * 60 + m < clock {
+                    wrong.push(format!("{request}: {line}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let due = view(&Answer::read(&world, "what's due today", day, None)).unwrap();
+    let summary = due.summary.unwrap();
+    assert!(summary.starts_with("“Send Saoirse three images and a quote” was due today at 17:00"));
+    let answer = Answer::read(&world, "due today, not the overdue ones", day, None);
+    let left = view(&answer).unwrap();
+    let said = left.cards[0].note.as_deref().unwrap();
+    assert_eq!(
+        said,
+        "Nothing is left to do today, but three tasks from today are late"
+    );
+    assert_eq!(left.followups[0], "What's overdue?");
 }
 
 /// The same people, on another day of the week, in another time zone, late at night.

@@ -1,4 +1,4 @@
-use std::{num::NonZeroU16, sync::Arc, time::Duration};
+use std::{num::NonZeroU16, pin::pin, sync::Arc, time::Duration};
 
 use akash_kernel::Kernel;
 use akash_proto::{
@@ -25,6 +25,7 @@ use api::Api;
 use vault::Access;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const COPILOT_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(30);
 const TURN_TIMEOUT: Duration = Duration::from_secs(35);
 
 fn model(id: ProviderId) -> &'static str {
@@ -61,14 +62,18 @@ enum Problem {
         "Disconnected here. Revocation was not confirmed. Disconnect AkashOS in ChatGPT settings too."
     )]
     Revocation,
-    #[error("The provider's reply was interrupted. Try again or use the local composer.")]
+    #[error("The answer was cut off on its way here. Try again, or ask without a model.")]
     Interrupted,
     #[error("Enter an API key without spaces or line breaks.")]
     InvalidKey,
     #[error("Could not read or protect the saved connection. Reconnect this provider.")]
     Storage,
+    #[error("The saved connection can no longer be opened. Connect this provider again.")]
+    Unreadable,
     #[error("Connect this provider before asking.")]
     Missing,
+    #[error("This provider was disconnected in the meantime. Connect it again to use it.")]
+    Disconnected,
     #[error("Install a compatible GitHub Copilot CLI and make it available on PATH.")]
     Cli,
     #[error("Copilot needs a private memory filesystem. Check AKASH_SCRATCH.")]
@@ -77,19 +82,25 @@ enum Problem {
         "Sign in with the GitHub Copilot CLI and reconnect. Secure credential storage is required."
     )]
     SignIn,
+    #[error(
+        "Copilot did not confirm that this conversation was deleted. Check your sessions in the GitHub Copilot CLI."
+    )]
+    Undeleted,
     #[error("Check your connection and try again.")]
     Offline,
-    #[error("The provider is temporarily unavailable. Try again later or use the local composer.")]
+    #[error("The AI service is down for the moment. Try again later, or ask without a model.")]
     Outage,
-    #[error("The provider took too long. Try again or use the local composer.")]
+    #[error("The model took too long to answer. Try again, or ask without a model.")]
     Timeout,
-    #[error("The provider's rate limit was reached. Please try again later.")]
+    #[error("Your AI account won't take more questions right now. Try again in a while.")]
     RateLimit,
     #[error("Check your credentials and access to this model.")]
     Rejected,
     #[error("The matching items could not be sent safely.")]
     InvalidInput,
-    #[error("The provider returned an invalid view twice. Try the local composer.")]
+    #[error(
+        "The model answered twice with something AkashOS can't show. Try asking without a model."
+    )]
     InvalidOutput,
 }
 
@@ -108,7 +119,7 @@ impl From<Problem> for Notice {
             | Problem::Cli
             | Problem::Interrupted => NoticeReason::ProviderUnreachable,
             Problem::InvalidInput | Problem::InvalidOutput => NoticeReason::InvalidView,
-            Problem::Storage => NoticeReason::Internal,
+            Problem::Storage | Problem::Unreadable | Problem::Undeleted => NoticeReason::Internal,
             Problem::RateLimit => NoticeReason::UsageLimit,
             _ => NoticeReason::ProviderRejected,
         };
@@ -147,7 +158,27 @@ pub(super) struct Providers {
     api: Api,
     login: Mutex<Option<copilot::Pending>>,
     gpt: Arc<Mutex<chatgpt::Login>>,
-    gpt_signed_out: Notify,
+    // Held only while a connection is saved or removed.
+    changing: Mutex<()>,
+    signed_out: SignedOut,
+}
+
+// Tells the running requests of one provider that its connection has gone.
+#[derive(Default)]
+struct SignedOut {
+    claude: Notify,
+    gpt: Notify,
+    copilot: Notify,
+}
+
+impl SignedOut {
+    fn of(&self, id: ProviderId) -> &Notify {
+        match id {
+            ProviderId::Claude => &self.claude,
+            ProviderId::Gpt => &self.gpt,
+            ProviderId::Copilot => &self.copilot,
+        }
+    }
 }
 
 impl Providers {
@@ -156,7 +187,8 @@ impl Providers {
             api: Api::new()?,
             login: Mutex::new(None),
             gpt: Arc::default(),
-            gpt_signed_out: Notify::new(),
+            changing: Mutex::default(),
+            signed_out: SignedOut::default(),
         })
     }
 }
@@ -233,7 +265,7 @@ impl Agent {
             }
             if matches!(login.status(self.kernel.as_ref()), Ok(Some(_)))
                 || matches!(
-                    Access::load(&self.fs, self.kernel.as_ref(), id)?,
+                    vault::readable(Access::load(&self.fs, self.kernel.as_ref(), id))?,
                     Some(Access::ChatGpt(_))
                 )
             {
@@ -243,6 +275,8 @@ impl Agent {
         } else {
             None
         };
+        // From here on, disconnecting in another window wins.
+        let mut signed_out = pin!(self.providers.signed_out.of(id).notified());
         let access = match (id, how) {
             (ProviderId::Claude | ProviderId::Gpt, Connect::ApiKey { key }) => {
                 let access = Access::key(key)?;
@@ -256,9 +290,12 @@ impl Agent {
             (ProviderId::Copilot, Connect::SignIn) => {
                 let mut guard = self.providers.login.lock().await;
                 *guard = None;
-                match timeout(CONNECT_TIMEOUT, copilot::connect(self.kernel.clone()))
-                    .await
-                    .map_err(|_| Problem::Timeout)??
+                match timeout(
+                    COPILOT_SIGN_IN_TIMEOUT,
+                    copilot::connect(self.kernel.clone()),
+                )
+                .await
+                .map_err(|_| Problem::Timeout)??
                 {
                     copilot::Connection::Ready(access) => access,
                     copilot::Connection::Waiting(login) => {
@@ -270,7 +307,12 @@ impl Agent {
             }
             _ => return Err(Problem::Method.into()),
         };
-        access.protect(self.kernel.as_ref(), id)?.save(&self.fs)?;
+        let record = access.protect(self.kernel.as_ref(), id)?;
+        let _alone = self.providers.changing.lock().await;
+        if signed_out.as_mut().enable() {
+            return Err(Problem::Disconnected.into());
+        }
+        record.save(&self.fs)?;
         if let Some(mut login) = gpt {
             *login = chatgpt::Login::default();
         }
@@ -284,7 +326,12 @@ impl Agent {
             if id == ProviderId::Copilot {
                 *self.providers.login.lock().await = None;
             }
-            Access::remove(&self.fs, id)?;
+            let _alone = self.providers.changing.lock().await;
+            let removed = Access::remove(&self.fs, id);
+            // Only now, or a request could still start with the old connection
+            // and miss the signal.
+            self.providers.signed_out.of(id).notify_waiters();
+            removed?;
         }
         Ok(status(id, ProviderState::Disconnected))
     }
@@ -302,7 +349,7 @@ impl Agent {
         }
         // Subscribe before reading the credential. Signing out must also
         // stop an in-flight stream or a pending corrective turn.
-        let signed_out = self.providers.gpt_signed_out.notified();
+        let signed_out = self.providers.signed_out.of(provider).notified();
         let access = if provider == ProviderId::Gpt {
             self.gpt_access().await?
         } else {
@@ -316,7 +363,7 @@ impl Agent {
         };
         tokio::select! {
             biased;
-            _ = signed_out, if provider == ProviderId::Gpt => Err(Problem::Missing.into()),
+            _ = signed_out => Err(Problem::Missing.into()),
             result = model.compose(selection, id, || self.kernel.uptime_us(), out, timing) => result,
         }
     }

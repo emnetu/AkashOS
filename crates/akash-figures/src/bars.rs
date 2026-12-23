@@ -6,7 +6,7 @@ use crate::{
     line::nearest,
     moment::{self, MomentKind},
     number::Written,
-    reading::extremes,
+    reading::{extremes, reaches},
     scale::{Scale, Tick},
     series::{Cell, Series, roll, steps},
     window::{DAY, HOUR, Window},
@@ -30,6 +30,9 @@ pub struct Bar {
     /// Some of its days have no recording, or lie before the window. A total is lower
     /// for it than the bars around it.
     pub partial: bool,
+    /// Whether it reaches the goal, judged on the exact numbers. A total that should stay
+    /// low has not done so before all of its days are in.
+    pub met: bool,
 }
 
 /// A metric over a window as bars, which always start from zero.
@@ -44,8 +47,12 @@ pub struct Bars {
     /// Where zero is.
     pub baseline: f64,
     pub scale: Scale,
-    /// How high the goal is, for as many days as a bar has.
+    /// How high the goal is, for as many days as a bar has. A total that is `unfinished` or
+    /// `partial` covers less time, so being below it says nothing yet.
     pub goal: Option<f64>,
+    /// What that line stands for. A [`Goal`](crate::Goal) is for the whole window instead, so
+    /// for a total its text is another number.
+    pub aim: Option<Written>,
     /// Which bars to point at. With a bar for each day they are the days a
     /// [`Reading`](crate::Reading) names. With longer ones they are the best and the worst
     /// bar, and the one its moment is in if that bar shows it.
@@ -140,8 +147,12 @@ impl Bars {
                 let height = if value == 0.0 {
                     0.0
                 } else {
-                    (scale.y(value) - baseline).abs().max(pixel).min(room)
+                    (scale.y(value) - baseline).abs().max(pixel.min(room))
                 };
+                let unfinished = series.unfinished(newest.slot);
+                let partial = (days.len() as i64) < each;
+                let grows = metric.higher_is_better && !series.falls();
+                let settled = grows || !total || !(unfinished || partial);
                 Bar {
                     x: middle(oldest.slot) - width / 2.0,
                     y: if value < 0.0 {
@@ -155,8 +166,9 @@ impl Bars {
                     to_ms: newest.at_ms,
                     value,
                     text: Written::full(value, &metric.unit),
-                    unfinished: series.unfinished(newest.slot),
-                    partial: (days.len() as i64) < each,
+                    unfinished,
+                    partial,
+                    met: goal.is_some_and(|goal| settled && reaches(metric, value, goal)),
                 }
             })
             .collect();
@@ -187,6 +199,7 @@ impl Bars {
             each_ms: each * step,
             baseline,
             goal: goal.map(|goal| scale.y(goal)),
+            aim: goal.map(|goal| Written::full(goal, &metric.unit)),
             scale,
             best,
             worst,

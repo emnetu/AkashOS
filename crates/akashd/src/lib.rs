@@ -6,20 +6,25 @@ mod reply;
 mod store;
 mod stream;
 mod surface;
+mod window;
+mod world;
 
 use std::{
     future::Future,
-    sync::{Arc, Mutex},
+    net::IpAddr,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use akash_agent::Agent;
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
+use akash_live::Workspace;
 use axum::{Router, serve::ListenerExt};
 use tokio::{net::TcpListener, sync::oneshot, time::sleep};
 
 pub use surface::Surface;
+use window::Window;
 
 /// How long an answer in progress may hold up a shutdown.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -28,21 +33,44 @@ struct Services {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
     agent: Agent,
-    /// Held while something is read, changed and written back.
+    live: Workspace,
+    standings: world::Standings,
+    window: Arc<Window>,
     changing: Mutex<()>,
 }
 
-/// Opens the person's data and returns everything that answers requests about it.
+impl Services {
+    /// Held while something is read, changed and written back, so that nothing saved in
+    /// between is lost.
+    fn alone(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Opens the person's data and starts renewing the launcher's ticket on the Tokio runtime.
 pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
+    // Writable files must never become same-origin scripts with terminal access.
+    if !kernel.projects().is_empty() && matches!(surface, Surface::Folder) {
+        anyhow::bail!("Live projects require a trusted, embedded surface.");
+    }
+    let live = Workspace::new(kernel.clone())?;
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
     let agent = Agent::new(fs.clone(), kernel.clone())?;
     let services = Services {
+        window: Window::open(kernel.clone())?,
         fs,
         kernel,
         agent,
+        live,
+        standings: world::Standings::new(),
         changing: Mutex::new(()),
     };
     Ok(api::router(Arc::new(services), surface))
+}
+
+/// A container has an address of its own, and the start script decides who reaches it.
+fn may_listen_on(address: IpAddr, vessel: &str) -> bool {
+    address.is_loopback() || vessel == "docker"
 }
 
 /// Runs until `stop` finishes.
@@ -53,7 +81,14 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     let app = app(kernel.clone(), surface)?;
     let listener = TcpListener::from_std(kernel.surface_listener()?)?;
-    tracing::info!("AkashOS is listening on {}", listener.local_addr()?);
+    let address = listener.local_addr()?;
+    if !may_listen_on(address.ip(), &kernel.info().vessel) {
+        anyhow::bail!(
+            "AkashOS only answers the computer it runs on, so it can't listen on {address}. \
+             Leave AKASH_ADDR out, or set it to 127.0.0.1 and a port."
+        );
+    }
+    tracing::info!("AkashOS is listening on {address}");
 
     // An answer is many small writes, each of which should leave at once.
     let listener = listener.tap_io(|tcp| {
@@ -69,4 +104,28 @@ pub async fn serve(
         () = async { let _ = stopped.await; sleep(PATIENCE).await } => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_container_may_listen_beyond_this_computer() {
+        for (address, vessel, allowed) in [
+            ("127.0.0.1", "host", true),
+            ("::1", "vm", true),
+            ("0.0.0.0", "docker", true),
+            ("0.0.0.0", "host", false),
+            ("::", "vm", false),
+            ("192.168.1.20", "host", false),
+        ] {
+            let address = address.parse().unwrap();
+            assert_eq!(
+                may_listen_on(address, vessel),
+                allowed,
+                "{address} in {vessel}"
+            );
+        }
+    }
 }
