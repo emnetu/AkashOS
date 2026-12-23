@@ -1,0 +1,238 @@
+//! Every address the service answers. The shapes are in `akash_proto`.
+
+use std::sync::{Arc, PoisonError};
+
+use akash_proto::{
+    AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody, ItemDetail,
+    ItemId, Placement, ProviderId, ProviderStatus, Settings,
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    middleware,
+    response::Response,
+    routing::{delete, get, post, put},
+};
+
+use crate::{
+    Services, Surface,
+    guard::guard,
+    reply::{Body, Fault, Reply, describe, file},
+    stream, surface,
+};
+
+const RELATED: usize = 8;
+
+/// A picture may be replaced under the same name by an update, so the browser asks
+/// again after a while, and shows its own copy while it does.
+const MEDIA_CACHE: &str = "private, max-age=300, stale-while-revalidate=604800";
+
+type Shared = State<Arc<Services>>;
+
+pub fn router(services: Arc<Services>, surface: Surface) -> Router {
+    Router::new()
+        .route("/api/health", get(|| async { "ok" }))
+        .route("/api/boot", get(boot))
+        .route("/api/settings", put(save_settings))
+        .route("/api/canvas", get(canvas))
+        .route("/api/canvas/{id}", put(pin).delete(unpin))
+        .route("/api/glance", post(glance))
+        .route("/api/ask", post(ask))
+        .route("/api/item/{id}", get(item))
+        .route("/api/item/{id}/act", post(act))
+        .route("/api/providers", get(providers))
+        .route("/api/providers/{id}", delete(disconnect))
+        .route("/api/providers/{id}/connect", post(connect))
+        .route("/media/{blob}", get(media))
+        .with_state(services)
+        .fallback_service(surface::router(surface))
+        .layer(middleware::from_fn(guard))
+}
+
+/// The filesystem and the launcher's search are synchronous, so they run where waiting
+/// is allowed.
+async fn wait<T: Send + 'static>(
+    services: Arc<Services>,
+    work: impl FnOnce(&Services) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    tokio::task::spawn_blocking(move || work(&services))
+        .await
+        .unwrap_or_else(|_| Err(Fault::internal()))
+}
+
+#[derive(serde::Deserialize)]
+struct Local {
+    #[serde(default)]
+    utc_offset_min: i32,
+}
+
+async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json<Boot>> {
+    let providers = services.agent.providers().await;
+    wait(services, move |services| {
+        // A person whose sample world failed can still reach everything else.
+        if let Err(error) = services.fs.prepare_sample_world(local.utc_offset_min) {
+            tracing::error!(
+                error = describe(&error),
+                "could not prepare the sample world"
+            );
+        }
+        Ok(Json(Boot {
+            settings: services.settings()?,
+            providers,
+            canvas: services.canvas()?,
+            now_ms: services.kernel.now_ms(),
+            vessel: services.kernel.info().vessel,
+        }))
+    })
+    .await
+}
+
+async fn save_settings(
+    State(services): Shared,
+    Body(settings): Body<Settings>,
+) -> Reply<Json<Settings>> {
+    wait(services, move |services| {
+        services.save_settings(&settings)?;
+        Ok(Json(settings))
+    })
+    .await
+}
+
+async fn canvas(State(services): Shared) -> Reply<Json<Vec<Placement>>> {
+    wait(services, |services| Ok(Json(services.canvas()?))).await
+}
+
+async fn pin(
+    State(services): Shared,
+    Path(id): Path<String>,
+    Body(placement): Body<Placement>,
+) -> Reply<Json<Placement>> {
+    if placement.id != id {
+        return Err(Fault::new(
+            StatusCode::BAD_REQUEST,
+            "The address and the pinned view disagree about its id.",
+        ));
+    }
+    wait(services, move |services| {
+        services.pin(&placement)?;
+        Ok(Json(placement))
+    })
+    .await
+}
+
+async fn unpin(State(services): Shared, Path(id): Path<String>) -> Reply<StatusCode> {
+    wait(services, move |services| {
+        services.unpin(&id)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn glance(
+    State(services): Shared,
+    Body(request): Body<GlanceRequest>,
+) -> Reply<Json<Glance>> {
+    wait(services, move |services| {
+        Ok(Json(services.agent.glance(&request)?))
+    })
+    .await
+}
+
+async fn ask(State(services): Shared, Body(request): Body<AskRequest>) -> Reply<Response> {
+    let provider = wait(services.clone(), |services| {
+        Ok(services.settings()?.provider)
+    })
+    .await?;
+    let kernel = services.kernel.clone();
+    Ok(stream::answer(kernel, |out| async move {
+        services.agent.ask(request, provider, out).await;
+    }))
+}
+
+async fn item(State(services): Shared, Path(id): Path<ItemId>) -> Reply<Json<ItemDetail>> {
+    wait(services, move |services| {
+        Ok(Json(ItemDetail {
+            item: services.fs.get(&id)?.ok_or_else(Fault::missing)?,
+            related: services.fs.related(&id, RELATED)?,
+        }))
+    })
+    .await
+}
+
+async fn act(
+    State(services): Shared,
+    Path(id): Path<ItemId>,
+    Body(action): Body<ItemAction>,
+) -> Reply<Json<Item>> {
+    wait(services, move |services| {
+        let _alone = services
+            .changing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut item = services.fs.get(&id)?.ok_or_else(Fault::missing)?;
+        match (&mut item.body, action) {
+            (ItemBody::Todo(todo), ItemAction::SetDone { done }) => {
+                todo.done = done;
+                item.updated_ms = services.kernel.now_ms();
+            }
+            // Reading a message doesn't make it any newer.
+            (ItemBody::Email(email), ItemAction::SetRead { read }) => email.unread = !read,
+            _ => {
+                return Err(Fault::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "That doesn't apply to this item.",
+                ));
+            }
+        }
+        services.fs.put(item.clone())?;
+        Ok(Json(item))
+    })
+    .await
+}
+
+async fn providers(State(services): Shared) -> Json<Vec<ProviderStatus>> {
+    Json(services.agent.providers().await)
+}
+
+async fn connect(
+    State(services): Shared,
+    Path(id): Path<ProviderId>,
+    Body(how): Body<Connect>,
+) -> Reply<Json<ProviderStatus>> {
+    see_through(async move { Ok(Json(services.agent.connect(id, how).await?)) }).await
+}
+
+async fn disconnect(
+    State(services): Shared,
+    Path(id): Path<ProviderId>,
+) -> Reply<Json<ProviderStatus>> {
+    see_through(async move {
+        let status = services.agent.disconnect(id).await?;
+        wait(services, move |services| Ok(services.forget_provider(id)?)).await?;
+        Ok(Json(status))
+    })
+    .await
+}
+
+/// Finishes the work even if the window is closed halfway, so a credential is never
+/// left half stored or half erased.
+async fn see_through<T: Send + 'static>(
+    work: impl Future<Output = Reply<T>> + Send + 'static,
+) -> Reply<T> {
+    tokio::spawn(work)
+        .await
+        .unwrap_or_else(|_| Err(Fault::internal()))
+}
+
+async fn media(
+    State(services): Shared,
+    Path(name): Path<String>,
+    asked: HeaderMap,
+) -> Reply<Response> {
+    wait(services, move |services| {
+        let blob = services.fs.blob(&name)?.ok_or_else(Fault::missing)?;
+        Ok(file(&asked, &blob.mime, MEDIA_CACHE, blob.bytes.into()))
+    })
+    .await
+}
