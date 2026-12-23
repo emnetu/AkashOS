@@ -80,8 +80,7 @@ fn rejects_non_text_copy_and_invalid_windows() {
     assert_eq!(check_plan(&p).unwrap_err()[0].at, at);
 }
 
-#[test]
-fn checks_finished_view_independently_of_plan() {
+fn note_view() -> ViewSpec {
     let item = Item {
         id: "note-one".into(),
         title: "The woods".into(),
@@ -94,7 +93,7 @@ fn checks_finished_view_independently_of_plan() {
             text: "Pine\n\n- Oak".into(),
         }),
     };
-    let mut view = ViewSpec {
+    ViewSpec {
         version: VIEW_VERSION,
         id: "view-1".into(),
         request: "Find my notes".into(),
@@ -116,7 +115,27 @@ fn checks_finished_view_independently_of_plan() {
         followups: vec![],
         provenance: Provenance::Local,
         created_ms: 0,
-    };
+    }
+}
+
+#[test]
+fn literal_angle_brackets_belong_to_source_titles_only() {
+    let mut view = note_view();
+    for title in ["Proofs <final>", "A > B"] {
+        view.cards[0].items[0].title = title.into();
+        assert!(check_view(&view).is_ok());
+        view.cards[0].title = Some(title.into());
+        assert_eq!(check_view(&view).unwrap_err()[0].at, "cards[0].title");
+        view.cards[0].title = None;
+        let mut p = plan();
+        p.title = title.into();
+        assert_eq!(check_plan(&p).unwrap_err()[0].at, "title");
+    }
+}
+
+#[test]
+fn checks_finished_view_independently_of_plan() {
+    let mut view = note_view();
     assert!(check_view(&view).is_ok());
     view.cards[0].kind = CardKind::File;
     view.cards[0].variant = "preview".into();
