@@ -98,6 +98,10 @@ fn Opened(work: Work, file: File) -> impl IntoView {
             class="w-work-file"
             aria-label=file.path.get_value()
             data-current=move || is_current.get().then_some("")
+            // The browser would move rows about, or leave for a file that was dropped.
+            on:dragstart=|event| event.prevent_default()
+            on:dragover=|event| event.prevent_default()
+            on:drop=|event| event.prevent_default()
         >
             <Head work file current=is_current />
             <Show when=move || is_current.get()>

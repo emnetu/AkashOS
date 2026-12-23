@@ -170,10 +170,7 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             })
             on:cut=move |event| with(&|sheet| sheet.cut(&event))
             on:paste=move |event| with(&|sheet| sheet.paste(&event))
-            // The browser would move rows about, or leave for a file that was dropped.
-            on:dragstart=|event| event.prevent_default()
-            on:dragover=|event| event.prevent_default()
-            on:drop=|event| event.prevent_default()
+
         ></div>
     }
 }
