@@ -9,7 +9,7 @@ max
 -smp
 4
 -m
-4096
+3072
 -device
 virtio-gpu-pci,xres=1280,yres=800
 -device

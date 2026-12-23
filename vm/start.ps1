@@ -1,10 +1,25 @@
-param([string]$Qemu = 'qemu-system-x86_64.exe')
+param(
+    [string]$Qemu = 'qemu-system-x86_64.exe',
+    [switch]$CheckOnly
+)
 
 $ErrorActionPreference = 'Stop'
+function Assert-HostReady {
+    if ([IO.DriveInfo]::new('C:\').AvailableFreeSpace -lt 6GB) {
+        throw 'AkashOS needs at least 6 GiB free on C: for Windows to grow its page file.'
+    }
+    if ([Diagnostics.Process]::GetProcessesByName('qemu-system-x86_64').Length -gt 0) {
+        throw 'Wait for the other qemu-system-x86_64 process to exit before starting AkashOS.'
+    }
+}
+
+Assert-HostReady
+if ($CheckOnly) { return }
+
 $Qemu = (Get-Command -CommandType Application -Name $Qemu).Source
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    $accel = @('-accel', 'tcg,thread=multi')
+    $accel = @('-accel', 'tcg,thread=multi,tb-size=512')
     $available = & $Qemu -accel help
     if ($LASTEXITCODE) { throw 'Unable to query QEMU accelerators.' }
     if ($available -contains 'whpx' -and (Get-CimInstance Win32_ComputerSystem -Property HypervisorPresent).HypervisorPresent) {
@@ -24,6 +39,7 @@ try {
     if (-not (Test-Path -LiteralPath $disk)) {
         [IO.File]::Copy((Join-Path $PSScriptRoot 'empty.qcow2'), $disk, $false)
     }
+    Assert-HostReady
     Write-Host 'To shut down AkashOS safely, switch back to this terminal and press Enter.'
     & $Qemu @accel @options -display $display
     if ($LASTEXITCODE) { throw "QEMU exited with status $LASTEXITCODE." }

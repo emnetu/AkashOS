@@ -33,10 +33,16 @@ or **`./start`** on Linux/macOS. Don't redirect standard input: the terminal
 is the power button. For unpacked QEMU, pass `-Qemu 'D:\path\qemu-system-x86_64.exe'`
 on Windows or set `QEMU` to the executable on Unix.
 
-The guest uses four virtual CPUs, 4 GiB of RAM and a 1280 x 800 display.
+The guest uses four virtual CPUs, 3 GiB of RAM and a 1280 x 800 display.
+Both launchers refuse to start while another `qemu-system-x86_64` is running.
+On Windows (including Git Bash and WSL), they also require at least 6 GiB
+free on C: because the page file can grow there even if the bundle is on
+another drive.
+
 The launchers prefer WHPX, KVM or Intel HVF when available and allow QEMU to
-fall back to TCG. Software emulation can take a while. QEMU may say the display
-is inactive until the Linux graphics driver loads. The serial log is `boot.log`.
+fall back to TCG with a 512 MiB translation cache. Software emulation can
+take a while. QEMU may report an inactive display until the Linux graphics
+driver loads. The serial log is `boot.log`.
 If the swarm moves slowly, enter the studio, open the settings at the bottom
 left and choose **Motion > Calm** to stop continuous animation.
 
