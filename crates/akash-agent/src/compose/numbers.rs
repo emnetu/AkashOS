@@ -1,7 +1,9 @@
 //! What a metric says over some days. The values come from `akash-figures`, which also
 //! draws the cards, so a sentence and its card cannot disagree.
 
-use akash_figures::{Change, Direction, Goal, MomentKind, NoChange, Now, Reading, Window, Written};
+use akash_figures::{
+    Change, Direction, Goal, MomentKind, NoChange, Now, Reading, Tally, Window, Written,
+};
 use akash_proto::{Item, ItemBody, Metric, Rollup, Unit};
 
 use super::{
@@ -17,6 +19,8 @@ use crate::{
 };
 
 const DAY: i64 = 86_400_000;
+const HOUR: i64 = DAY / 24;
+const WEEK: i64 = 7 * DAY;
 
 /// The days asked about: how many, how long ago they ended, and what they were called.
 #[derive(Clone, Copy)]
@@ -110,12 +114,16 @@ impl Answer {
         }
     }
 
-    fn reading(&self, metric: &Metric, days: Days<'_>) -> Option<Reading> {
+    fn over_days(&self, days: Days<'_>) -> Window {
         let now = Now {
             ms: self.day.now,
             offset_min: self.day.offset,
         };
-        Reading::of(metric, Window::last(days.days, now).ending(days.ago))
+        Window::last(days.days, now).ending(days.ago)
+    }
+
+    fn reading(&self, metric: &Metric, days: Days<'_>) -> Option<Reading> {
+        Reading::of(metric, self.over_days(days))
     }
 
     /// Whether the best or the worst was asked for.
@@ -304,8 +312,10 @@ impl Answer {
         {
             return Said::new(quantity, measure);
         }
-        if let Some((above, limit)) = self.intent.bound {
-            return Said::new(self.passed(item, metric, days, above, limit), measure);
+        if let Some((above, limit)) = self.intent.bound
+            && let Some(passed) = self.passed(item, metric, days, above, limit)
+        {
+            return Said::new(passed, measure);
         }
         if let Some(high) = self.extreme(group)
             && let Some(said) = self.best_day(item, metric, days, &reading, high)
@@ -343,7 +353,7 @@ impl Answer {
         match &reading.goal {
             // Hours of focus still add up today. Last night's sleep is what it is.
             Some(goal) if days.days > 1 || days.ago > 0 || self.beat(item) == "night" => {
-                self.against(clause, item, days, &reading, goal, measure, next)
+                self.against(clause, item, metric, days, &reading, goal, measure, next)
             }
             _ => Said::new(measure, next).then(sentence.and(story)),
         }
@@ -411,12 +421,28 @@ impl Answer {
             .headed(format!("{yes}, {}", moved.size()), moved.frame())
     }
 
+    /// The goal as it was set, which is for one recording: "10 a day", "7 h 30 min a night". A
+    /// rating or a number of readers is the same goal on any day.
+    fn goal(&self, item: &Item, metric: &Metric, goal: f64) -> String {
+        let each = Written::full(goal, &metric.unit);
+        let step = match metric.step_ms {
+            _ if metric.rollup == Rollup::Last => None,
+            _ if matches!(metric.unit, Unit::Rating { .. } | Unit::Percent) => None,
+            DAY => Some(format!("a {}", self.beat(item))),
+            HOUR => Some("an hour".into()),
+            WEEK => Some("a week".into()),
+            _ => None,
+        };
+        step.map_or_else(|| each.to_string(), |step| format!("{each} {step}"))
+    }
+
     /// A value and the goal it is held against.
     #[allow(clippy::too_many_arguments)]
     fn against(
         &self,
         clause: &Clause,
         item: &Item,
+        metric: &Metric,
         days: Days<'_>,
         reading: &Reading,
         goal: &Goal,
@@ -424,12 +450,17 @@ impl Answer {
         next: Option<String>,
     ) -> Said {
         let over = self.over(item, days, Some(reading));
+        let set = self.goal(item, metric, metric.goal.unwrap_or(goal.target));
+        // A total is held against the goal of all its days together, which nobody set.
+        let aim = if metric.rollup == Rollup::Sum {
+            format!("your goal of {set}")
+        } else {
+            format!("your {} goal", goal.text)
+        };
         let gap = match &goal.apart {
-            None => format!("right on your {} goal", goal.text),
-            Some(apart) if reading.value > goal.target => {
-                format!("{apart} over your {} goal", goal.text)
-            }
-            Some(apart) => format!("{apart} short of your {} goal", goal.text),
+            None => format!("right on {aim}"),
+            Some(apart) if reading.value > goal.target => format!("{apart} over {aim}"),
+            Some(apart) => format!("{apart} short of {aim}"),
         };
         // "What is my goal", "how far am I from it": the goal or the gap is the point.
         let words: Vec<String> = words::read(&self.request)
@@ -443,8 +474,10 @@ impl Answer {
             return if first == "how" {
                 Said::new(format!("{gap}, {over}"), measure).headed(gap, over)
             } else {
-                let point = format!("Your {noun} goal is {} a {}", goal.text, self.beat(item));
-                Said::new(point, format!("{measure}, {gap}"))
+                Said::new(
+                    format!("Your {noun} goal is {set}"),
+                    format!("{measure}, {gap}"),
+                )
             };
         }
         // "Am I sleeping less than I should?" is a yes when the goal is missed.
@@ -474,7 +507,8 @@ impl Answer {
         }
     }
 
-    /// "12 of 30 nights were above 7 h."
+    /// "12 of 30 nights were above 7 h." A day that is not over only counts once the rest of it
+    /// can't change that. `None` when there is no other day.
     fn passed(
         &self,
         item: &Item,
@@ -482,26 +516,21 @@ impl Answer {
         days: Days<'_>,
         above: bool,
         limit: f64,
-    ) -> String {
-        let (last, first) = (
-            -i64::from(days.ago),
-            1 - i64::from(days.days) - i64::from(days.ago),
-        );
-        let points: Vec<f64> = metric
-            .points
-            .iter()
-            .filter(|p| (first..=last).contains(&self.day.distance(p.at_ms)))
-            .map(|p| p.value)
-            .collect();
-        let passed = |v: &&f64| if above { **v > limit } else { **v < limit };
-        let limit_text = Written::full(limit, &metric.unit);
-        format!(
-            "{} of {} {}s were {} {limit_text}.",
-            points.iter().filter(passed).count(),
-            points.len(),
+    ) -> Option<String> {
+        let window = self.over_days(days);
+        let tally = if above {
+            Tally::above(metric, window, limit)
+        } else {
+            Tally::below(metric, window, limit)
+        }?;
+        Some(format!(
+            "{} of {} {}s were {} {}.",
+            tally.days,
+            tally.out_of,
             self.beat(item),
             if above { "above" } else { "below" },
-        )
+            tally.line,
+        ))
     }
 
     /// A sudden high or low, for a metric nobody has written a story for.
