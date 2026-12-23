@@ -247,6 +247,8 @@ const OPENINGS: &[&str] = &[
     "will you",
     "can i",
     "can we",
+    "can someone",
+    "could someone",
     "could i",
     "could we",
     "may i",
@@ -483,6 +485,19 @@ pub(super) fn partly(said: &[&str], names: &[String]) -> Vec<usize> {
     };
     let found = names.iter().enumerate().filter(|(_, name)| all(name));
     found.map(|(i, _)| i).collect()
+}
+
+/// The same without a "please" at the end.
+pub(super) fn unasked(text: &str) -> &str {
+    let ends = |c: char| c.is_whitespace() || ".,;!?".contains(c);
+    let text = text.trim_end_matches(ends);
+    let (before, last) = text.rsplit_once(' ').unwrap_or(("", text));
+    let polite = ["please", "pls", "plz", "thanks"];
+    if polite.contains(&last.to_lowercase().as_str()) {
+        before.trim_end_matches(ends)
+    } else {
+        text
+    }
 }
 
 /// The words that never name anything.

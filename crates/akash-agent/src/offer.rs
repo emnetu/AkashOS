@@ -10,6 +10,7 @@
 
 mod files;
 mod said;
+mod task;
 
 use akash_proto::{
     Appearance, Deed, MachineQuestion, MotionPreference, Offer, PastChange, Place, PlaceId,
@@ -17,6 +18,7 @@ use akash_proto::{
 };
 pub use files::Files;
 use said::*;
+pub(crate) use task::{Told, offers as tasks};
 
 /// Nobody reads more than this while writing.
 const MOST_OFFERS: usize = 3;
@@ -125,6 +127,12 @@ pub(crate) fn opens(text: &str) -> bool {
     let (words, asks) = said::plain(said::words(text), &[]);
     let first = said::read(&words, &[]).into_iter().next();
     !asks && first.is_some_and(|word| word.roles.meets(OPEN | READ) && word.text != "edit")
+}
+
+/// The word these begin with, once everything polite is taken off.
+pub(crate) fn verb_of(text: &str) -> String {
+    let (words, _) = said::plain(said::words(text), &[]);
+    words.into_iter().next().unwrap_or_default()
 }
 
 /// Questions that are answered by the page about keys.
