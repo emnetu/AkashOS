@@ -14,7 +14,7 @@ use crate::{
     copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, path_of},
     handover::{Finish, Finished, Listed, finish},
     question::{AskPerson, Asked, ask},
-    store::{Mark, Record, Side, Write},
+    store::{Mark, Record, Side, Write, digest_of_text},
     walk::{Seen, walk},
 };
 
@@ -371,7 +371,7 @@ pub(crate) fn edit(copy: &Copy, path: &str, old: &str, new: &str) -> Tried<Effec
     let before = copy.current(path)?;
     let known = before
         .as_ref()
-        .is_some_and(|b| mark.knows.as_deref() == b.side.digest());
+        .is_some_and(|b| mark.knows == Some(digest_of_text(&b.data)));
     let behind = mark.knows.is_some() && !known && before.is_some_and(|b| b.in_project);
     let changed = copy.edit(path, old, new)?;
     let (old, new) = (old.lines().count(), new.lines().count());
@@ -401,7 +401,7 @@ pub(crate) fn lines_of(count: usize) -> String {
 fn change(changed: Changed, mut mark: Mark, known: bool, step: String, tell: &str) -> Effect {
     let path = changed.path.clone();
     if known {
-        mark.knows = changed.side.digest().map(str::to_owned);
+        mark.knows = changed.now.as_deref().map(digest_of_text);
     }
     let mut effect = Effect::new(RunStepKind::Changed, step, tell).at(&path);
     effect.marks = vec![(path, mark)];
@@ -644,7 +644,7 @@ fn read(copy: &Copy, input: ReadFile, now_ms: i64) -> Tried<Effect> {
     }
 
     let mut mark = copy.store.mark(copy.run, &path)?;
-    let digest = current.side.digest().unwrap_or_default().to_owned();
+    let digest = digest_of_text(&current.data);
     let so_far = match &mark.so_far {
         Some((of, lines)) if *of == digest => *lines as usize,
         _ => 0,

@@ -16,7 +16,7 @@ use akash_proto::{
 
 use crate::{
     Error, Result, Runs,
-    blocks::{Compared, Data, Edits, Stands},
+    blocks::{Compared, Data, Edits, Stands, ended_like},
     copy::{FILE_BYTES, Found, look, now_in},
     handover::Places,
     office::Draft,
@@ -94,6 +94,9 @@ impl Part {
         {
             return Out::Put { now, then };
         }
+        let other = [after, before].map(|version| ended_like(version, now.as_deref()));
+        let after = other[0].as_deref().or(after);
+        let before = other[1].as_deref().or(before);
         let back = Edits::between(after, before);
         let compared = Compared::new(after, before, now.as_deref(), back);
         // With only half of it taken out, the file might not work.
@@ -495,7 +498,7 @@ impl Runs {
     }
 
     fn parts(&self, record: &Record, applied: &Applied) -> Result<Vec<Part>> {
-        let places = Places::of(&self.0.store, &record.run_id)?;
+        let mut places = Places::of(&self.0.store, &record.run_id)?;
         let parts = applied.files.iter().map(|file| {
             let kept = self.0.checkpoints.version(&applied.checkpoint, &file.path);
             let before = kept.map(|kept| kept.map(|kept| (kept.data, kept.executable)));
@@ -504,11 +507,12 @@ impl Runs {
                 before: before.map_err(|lost| lost.to_string()),
                 after: None,
             };
-            let mut changed = places.files.iter();
+            let mut changed = places.files.iter_mut();
             let changed = changed.find(|changed| changed.path == file.path);
             part.after = changed
                 .zip(part.before().ok())
                 .and_then(|(changed, before)| {
+                    changed.versions.end_like(before);
                     let compared = changed.compared(before);
                     let known = file.blocks.iter().all(|at| *at < compared.stands.len());
                     let after = known.then(|| compared.with(&file.blocks)).flatten()?;
