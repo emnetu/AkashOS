@@ -472,6 +472,7 @@ async fn a_result_never_goes_through_a_link_that_was_made_meanwhile() {
             revision: review.revision,
             blocks: vec![block],
             replace: vec![block],
+            runs_later: vec![],
         }));
         assert!(
             why.ends_with("It is a link now, or can't be changed safely."),

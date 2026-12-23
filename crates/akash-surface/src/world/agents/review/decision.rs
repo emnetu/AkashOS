@@ -146,6 +146,7 @@ impl Reading {
             revision: self.review.revision.clone(),
             blocks: self.selected(take).map(|(at, _)| at).collect(),
             replace: conflicts,
+            runs_later: vec![],
         })
     }
 }
