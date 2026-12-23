@@ -9,7 +9,7 @@ use super::cards::{
 };
 
 /// Variants that show one thing in full. The piece is the view, so it needs no caption.
-const WHOLE: [&str; 6] = ["letter", "lightbox", "task", "page", "preview", "event"];
+pub(crate) const WHOLE: [&str; 6] = ["letter", "lightbox", "task", "page", "preview", "event"];
 
 #[component]
 pub fn Frame(
@@ -164,7 +164,7 @@ pub fn Frame(
 
 /// What the view's sentence adds to the one sheet under it. Somebody who opens a letter
 /// reads the letter, so what is on it is not said again.
-fn added(spec: &ViewSpec) -> Option<String> {
+pub(crate) fn added(spec: &ViewSpec) -> Option<String> {
     let said = spec.summary.as_ref()?;
     let Some(item) = spec.cards.iter().find_map(|card| card.items.first()) else {
         return Some(said.clone());
@@ -206,7 +206,7 @@ fn added(spec: &ViewSpec) -> Option<String> {
 }
 
 /// Whether the title is already in what the card is going to say.
-fn is_named(spec: &ViewSpec) -> bool {
+pub(crate) fn is_named(spec: &ViewSpec) -> bool {
     let title = spec.title.to_lowercase();
     let mut names = spec.cards.iter().flat_map(|card| &card.items);
     spec.summary.as_ref().map_or_else(

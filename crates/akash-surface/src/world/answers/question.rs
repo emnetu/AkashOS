@@ -1,0 +1,219 @@
+//! Asking: from the words somebody typed to an answer that stands in the world.
+
+use std::time::Duration;
+
+use akash_proto::{Ask, Deed, DrillTarget, ItemAction, ItemId, Offer, ProviderId};
+use leptos::prelude::*;
+use wasm_bindgen_futures::spawn_local;
+
+use super::Body;
+use crate::{
+    canvas::cards::format::{capital, typeset},
+    live,
+    world::{
+        areas,
+        ask::words::Words,
+        state::{Key, New, Place, World},
+    },
+};
+
+/// What is put together on this computer is nearly always faster than this. So an answer
+/// appears where it stays, and only a slow one is waited for in the world.
+const SOON: Duration = Duration::from_millis(150);
+/// Something asked, and where its answer is to stand.
+pub struct Question {
+    pub id: String,
+    pub title: String,
+    pub ask: Ask,
+    pub about: Option<Key>,
+    pub place: Option<Place>,
+}
+
+impl Question {
+    /// Asks, and opens the answer. What is open already is gone to instead.
+    pub fn put(self, world: World) {
+        let Self {
+            id,
+            title,
+            ask,
+            about,
+            place,
+        } = self;
+        let open = world.loose.with_untracked(|loose| {
+            let mut loose = loose.iter();
+            loose.find(|it| it.id.with_value(|own| *own == id)).copied()
+        });
+        if let Some(thing) = open {
+            let new = New {
+                id,
+                title,
+                line: String::new(),
+                body: thing.body.get_value(),
+            };
+            world.open(new, None);
+            return;
+        }
+        let coming = world.answers.coming;
+        if coming.with_value(|coming| coming.contains(&id)) {
+            return;
+        }
+        coming.update_value(|coming| coming.push(id.clone()));
+        let body = world.lasting(|| Body::new(world, ask));
+        // Whichever is first: the answer, or the time one waits without a word.
+        let stand = move || {
+            let first = coming.try_update_value(|coming| {
+                let count = coming.len();
+                coming.retain(|other| *other != id);
+                coming.len() < count
+            });
+            if first != Some(true) {
+                return;
+            }
+            let new = New {
+                id: id.clone(),
+                title: title.clone(),
+                line: String::new(),
+                body: areas::Body::Answer(body),
+            };
+            match place {
+                Some(place) => world.open_in(place, new, about),
+                None => world.open(new, about),
+            };
+        };
+        let later = stand.clone();
+        body.begin(world, false, stand);
+        set_timeout(later, SOON);
+    }
+}
+
+/// Carries out a deed that asks for something or changes an item.
+pub fn run(world: World, deed: Deed) -> Option<Deed> {
+    match deed {
+        Deed::Ask { request } => ask(world, request),
+        Deed::ShowItem { id } => Question {
+            id: format!("item-{id}"),
+            title: "Opening\u{2026}".into(),
+            ask: Ask::Drill {
+                target: DrillTarget::Item { id },
+            },
+            about: None,
+            place: None,
+        }
+        .put(world),
+        Deed::ActOnItem { id, action } => act(world, id, action),
+        deed => return Some(deed),
+    }
+    None
+}
+
+/// The answer stands in the project that the question names, or else beside what someone is
+/// at.
+fn ask(world: World, request: String) {
+    let number = world.answers.asked.try_update_value(|asked| {
+        *asked += 1;
+        *asked
+    });
+    let here = world.here();
+    let named = world.places.with_untracked(|places| {
+        let named = places
+            .iter()
+            .filter(|place| !place.desk && place.name.with_untracked(|name| names(&request, name)));
+        // "akash-kernel" is meant by its own name, and not as "akash".
+        named
+            .max_by_key(|place| place.name.with_untracked(String::len))
+            .copied()
+    });
+    let named = named.filter(|named| Some(*named) != here);
+    Question {
+        id: format!("ask-{}", number.unwrap_or_default()),
+        title: capital(&typeset(&request)),
+        ask: Ask::Request { request },
+        about: match named {
+            Some(_) => None,
+            None => world.at.get_untracked().thing,
+        },
+        place: named.or(here).or_else(|| world.desk()),
+    }
+    .put(world);
+}
+
+/// Whether a question names a project: all the words of its name, one after the other.
+fn names(request: &str, name: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let (request, name) = (words(request), words(name));
+    !name.is_empty() && request.windows(name.len()).any(|words| words == name)
+}
+
+/// Whatever is typed can also be asked.
+pub fn offer(world: World, words: &Words) -> Option<Offer> {
+    if words.is_empty() {
+        return None;
+    }
+    let effect = match world.shell.settings.with(|settings| settings.provider) {
+        Some(provider) => format!(
+            "{} gets the question and short extracts from what matches",
+            name(provider)
+        ),
+        None => "Answered on this computer, without a model".into(),
+    };
+    Some(Offer {
+        label: "Ask".into(),
+        effect,
+        way_back: true,
+        deed: Deed::Ask {
+            request: words.text.clone(),
+        },
+    })
+}
+
+/// Ticks something off or marks it as read. Every answer that shows it knows at once.
+pub fn act(world: World, id: ItemId, action: ItemAction) {
+    spawn_local(async move {
+        let item = match live::act(id.clone(), action).await {
+            Ok(item) => item,
+            Err(error) => return world.trouble(error),
+        };
+        let (what, back) = match action {
+            ItemAction::SetDone { done } => (
+                if done { "Done" } else { "Not done" },
+                ItemAction::SetDone { done: !done },
+            ),
+            ItemAction::SetRead { read } => (
+                if read { "Read" } else { "Unread" },
+                ItemAction::SetRead { read: !read },
+            ),
+        };
+        let said = format!("{what}: {}", typeset(&item.title));
+        world.answers.latest.update(|latest| {
+            latest.insert(id.clone(), item);
+        });
+        world.say(said, Some(Deed::ActOnItem { id, action: back }));
+    });
+}
+
+pub fn name(provider: ProviderId) -> &'static str {
+    match provider {
+        ProviderId::Claude => "Claude",
+        ProviderId::Gpt => "GPT",
+        ProviderId::Copilot => "Copilot",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::names;
+
+    #[test]
+    fn a_project_is_named_by_all_its_words() {
+        assert!(names("What changed in akash-kernel?", "akash-kernel"));
+        assert!(names("is Paper Lanterns broken", "paper-lanterns"));
+        assert!(!names("What changed in the kernel?", "akash-kernel"));
+        assert!(!names("Which apps are open?", "app"));
+        assert!(!names("What needs me?", ""));
+    }
+}

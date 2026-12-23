@@ -72,8 +72,7 @@
   padding: var(--w-2) var(--w-2) 0;
 }
 
-.w-entries:empty,
-.w-nothing:empty {
+.w-entries:empty {
   display: none;
 }
 
@@ -88,6 +87,7 @@
 
 .w-entry strong {
   flex: none;
+  color: var(--pressable);
   max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -104,8 +104,7 @@
 }
 
 .w-entry[aria-selected="true"] {
-  background: var(--w-over);
-  box-shadow: inset 0 0 0 1px var(--w-line);
+  background: var(--action-wash);
 }
 
 /* Found files and lines. The folder gives way before the name does. */
@@ -152,11 +151,6 @@
 
 .w-entry[data-sure] span {
   color: var(--w-needs-text);
-}
-
-.w-nothing {
-  padding: var(--w-3) var(--w-3) 0;
-  color: var(--w-ink-2);
 }
 
 /* Above the field, so one can go on typing. */

@@ -48,14 +48,15 @@ test("project search follows empty pages and checks every matching line across f
   await service(t, (path, body) => {
     if (path === "/api/live/search/more") {
       assert.equal(body.cursor, 2);
-      return page([{ kind: "text", path: other, line: 8, snippet: word },
-        { kind: "text", path: file, line: 3, snippet: word }]);
+      return Response.json({ matches: [{ kind: "text", path: other, line: 8, snippet: word },
+        { kind: "text", path: file, line: 3, snippet: word }], partial: true, cursor: null });
     }
     assert.equal(path, "/api/live/search");
     return body.kind === "name" ? page([{ kind: "name", path: file }]) : page([], 2);
   }, async () => {
     const lines = [`${file}:3`, `${other}:8`];
-    assert.deepEqual(await findInProject(boot, lines), { matches: 2, files: 2, partial: false });
+    assert.deepEqual(await findInProject(boot, lines),
+      { matches: 2, files: 2, namesPartial: false, textPartial: true });
     await assert.rejects(findInProject(boot, [...lines, `${other}:9`]), /differ from git grep/);
   });
 });

@@ -11,7 +11,7 @@ pub enum Query {
     Words(Words),
     /// Several words that don't say they are about files. "Why is it slow?" is a question,
     /// even if some file has that line.
-    Sentence,
+    Several,
 }
 
 /// A line as tools print it. Lines and columns count from 1, columns in characters.
@@ -54,7 +54,7 @@ pub fn read(asked: &str) -> Query {
         }
     }
     if kind.is_none() && !quoted && rest.contains(char::is_whitespace) {
-        return Query::Sentence;
+        return Query::Several;
     }
     let mut text = rest;
     if kind == Some("find") {
@@ -68,7 +68,7 @@ pub fn read(asked: &str) -> Query {
     Query::Words(Words {
         text: text.to_owned(),
         names: matches!(kind, None | Some("file")) && !quoted,
-        lines: kind != Some("file"),
+        lines: kind.map_or(quoted, |kind| kind != "file"),
         whole: kind == Some("word"),
     })
 }
@@ -279,10 +279,10 @@ mod tests {
     }
 
     #[test]
-    fn words_look_in_names_and_lines_unless_someone_says_where() {
+    fn a_word_is_a_name_unless_someone_says_where_to_look() {
         assert_eq!(read("  "), Query::Nothing);
-        assert_eq!(read("boa"), words("boa", true, true, false));
-        assert_eq!(read("open boa"), words("boa", true, true, false));
+        assert_eq!(read("boa"), words("boa", true, false, false));
+        assert_eq!(read("open boa"), words("boa", true, false, false));
         assert_eq!(read("file boa"), words("boa", true, false, false));
         assert_eq!(read("file "), words("", true, false, false));
         assert_eq!(read("find"), words("", false, true, false));
@@ -303,8 +303,8 @@ mod tests {
             read("find \"in files\""),
             words("in files", false, true, false)
         );
-        assert_eq!(read("finder"), words("finder", true, true, false));
-        assert_eq!(read("übersicht"), words("übersicht", true, true, false));
+        assert_eq!(read("finder"), words("finder", true, false, false));
+        assert_eq!(read("übersicht"), words("übersicht", true, false, false));
     }
 
     #[test]
@@ -315,7 +315,7 @@ mod tests {
             "open the note Packing for Tokyo",
             "bigger text",
         ] {
-            assert_eq!(read(text), Query::Sentence, "{text}");
+            assert_eq!(read(text), Query::Several, "{text}");
         }
     }
 
@@ -364,7 +364,7 @@ mod tests {
             words("board.rs:8", false, true, false)
         );
         assert_eq!(read("src/board.rs:"), Query::LineOf("src/board.rs".into()));
-        assert_eq!(read("error:"), words("error:", true, true, false));
+        assert_eq!(read("error:"), words("error:", true, false, false));
     }
 
     #[test]

@@ -1,9 +1,14 @@
 //! What the service understood of the words in the field, and what stands above what.
 //!
-//! `Enter` takes the first line. So something that can be done stands first, then the
-//! question itself, and then whatever only shares words with it. Lines that an area offers
-//! by its own names are there at once. What the service understood comes a moment later and
-//! takes their place where both mean the same.
+//! `Enter` takes the first line, and this is the only place that decides which one it is:
+//!
+//! 1. Something that can be done, when every word belongs to it.
+//! 2. The question itself. One or two words are rarely a question, so there it comes after 3.
+//! 3. A file by its name, when one word is all there is or somebody asked for files.
+//! 4. The words inside files. That is only offered, below everything else.
+//!
+//! Lines that an area offers by its own names are there at once. What the service understood
+//! comes a moment later and takes their place where both mean the same.
 
 use akash_proto::{Deed, GlanceRequest, MachineQuestion, Offer, StreamEvent, WhyNot};
 use leptos::{prelude::*, task::spawn_local};
@@ -161,32 +166,59 @@ fn possible(mut offers: Vec<Offer>) -> Vec<Offer> {
     offers
 }
 
-/// Everything that fits the words, in the order in which `Enter` would take it.
+/// What stands above the files that were found, and what stands below them.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Lines {
+    pub above: Vec<Offer>,
+    pub below: Vec<Offer>,
+}
+
+/// Puts everything that fits the words into the order in which `Enter` would take it.
 pub fn ordered(
     words: &Words,
     understood: Vec<Offer>,
     others: Vec<Offer>,
     question: Option<Offer>,
-) -> Vec<Offer> {
+) -> Lines {
     // Whoever typed the beginning of a line means that line.
     let (begun, mut rest): (Vec<_>, Vec<_>) = others
         .into_iter()
         .partition(|offer| !words.is_empty() && words.begin(&offer.label));
-    let last = rest.extract_if(.., |offer| looks_in_files(&offer.deed, words));
-    let last = last.collect();
-    let question = question.into_iter().collect();
-    let mut all = understood;
-    for more in [begun, question, rest, last] {
-        let new = |offer: &Offer| !all.iter().any(|other| is_same(&other.deed, &offer.deed));
+    let inside = rest.extract_if(.., |offer| looks_in_files(&offer.deed));
+    let inside: Vec<Offer> = inside.collect();
+    let (asked, asked_later) = match is_sentence(&words.text) {
+        true => (question, None),
+        false => (None, question),
+    };
+    let mut above = understood;
+    for more in [begun, asked.into_iter().collect(), rest] {
+        let new = |offer: &Offer| !above.iter().any(|other| is_same(&other.deed, &offer.deed));
         let new: Vec<Offer> = more.into_iter().filter(new).collect();
-        all.extend(new);
+        above.extend(new);
     }
-    all
+    let below = asked_later.into_iter().chain(inside).collect();
+    Lines { above, below }
+}
+
+/// Whether this is said to somebody, and not the name of a file or a line to look for: it ends
+/// with a question mark, or it is three words or more and nothing in it looks like code.
+fn is_sentence(text: &str) -> bool {
+    let looks = ["file", "find", "text", "word", "line", "open", "go"];
+    let plain = |c: char| c.is_alphanumeric() || c.is_whitespace() || ",.'’-!%&“”\"".contains(c);
+    let mut words = text.split_whitespace();
+    let first = words.next().map(str::to_lowercase).unwrap_or_default();
+    let more = words.count() > 1 && text.chars().all(plain);
+    text.ends_with('?') || more && !looks.contains(&first.as_str())
 }
 
 /// Whether it only looks for the words themselves.
-fn looks_in_files(deed: &Deed, words: &Words) -> bool {
-    matches!(deed, Deed::Find { words: sought, .. } if sought.ends_with(&words.text) && !words.is_empty())
+fn looks_in_files(deed: &Deed) -> bool {
+    let sought = |words: &String| {
+        words
+            .strip_prefix("find ")
+            .is_some_and(|rest| !rest.is_empty())
+    };
+    matches!(deed, Deed::Find { words, .. } if sought(words))
 }
 
 /// Whether two lines would do the same, however they are worded. A setting has one line.
@@ -223,6 +255,27 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_is_asked_and_a_name_is_looked_for() {
+        for (typed, is) in [
+            ("kite?", true),
+            ("show my mail", true),
+            ("what's on today, and who comes", true),
+            ("how big is board.rs", true),
+            ("board.rs", false),
+            ("my mail", false),
+            ("find the last kite", false),
+            ("Open the last kite", false),
+            ("go to line 8", false),
+            ("error: no such file", false),
+            ("at draw (web/board.js:4:12)", false),
+            ("let a = b", false),
+            ("", false),
+        ] {
+            assert_eq!(is_sentence(typed), is, "{typed:?}");
+        }
+    }
+
+    #[test]
     fn deeds_come_first_then_the_question_and_then_the_words_in_files() {
         let find = |words: &str| Deed::Find {
             project: Some(ProjectId("crossing".into())),
@@ -232,7 +285,7 @@ mod tests {
         let place = PlaceId("slow".into());
         let text = "why is it slow";
         let about = MachineQuestion::WhySlow;
-        let all = ordered(
+        let lines = ordered(
             &Words::new(text),
             vec![offer("Why it is slow", Deed::ShowMachine { about })],
             vec![
@@ -240,16 +293,21 @@ mod tests {
                 offer("Slow Harbor", Deed::Go { place }),
                 offer("Why is it slow here?", Deed::ShowNeeds),
             ],
-            question,
+            question.clone(),
         );
-        let wanted = [
+        let above = [
             "Why it is slow",
             "Why is it slow here?",
             "Ask",
             "Slow Harbor",
-            "Find it in files",
         ];
-        assert_eq!(labels(&all), wanted);
+        assert_eq!(labels(&lines.above), above);
+        assert_eq!(labels(&lines.below), ["Find it in files"]);
+        // "HourTick" could be a file, so what was found stands before the question.
+        let inside = vec![offer("Find it in files", find("find HourTick"))];
+        let lines = ordered(&Words::new("HourTick"), vec![], inside, question);
+        assert!(lines.above.is_empty());
+        assert_eq!(labels(&lines.below), ["Ask", "Find it in files"]);
     }
 
     #[test]
@@ -265,7 +323,7 @@ mod tests {
             project: project.clone(),
             path,
         };
-        let all = ordered(
+        let lines = ordered(
             &Words::new("bigger text"),
             vec![
                 offer("Larger", to(17)),
@@ -280,7 +338,8 @@ mod tests {
             ],
             None,
         );
-        assert_eq!(labels(&all), ["Larger", "Largest", "Compare", "Settings"]);
+        let wanted = ["Larger", "Largest", "Compare", "Settings"];
+        assert_eq!(labels(&lines.above), wanted);
     }
 
     #[test]
