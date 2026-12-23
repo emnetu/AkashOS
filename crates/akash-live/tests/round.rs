@@ -30,7 +30,7 @@ struct Window {
 impl Window {
     async fn open(root: &Path, projects: &[&Path]) -> (Service, Self, Value) {
         let exe = env::var_os("AKASHD_EXE").expect("set AKASHD_EXE to a bundled akashd");
-        let port = env::var("AKASH_ROUND_PORT").map_or(7812, |v| v.parse::<u16>().unwrap());
+        let port = env::var("AKASH_ROUND_PORT").map_or(17812, |v| v.parse::<u16>().unwrap());
         let address = format!("127.0.0.1:{port}");
         drop(TcpListener::bind(&address).expect("choose an unused loopback port"));
         let origin = format!("http://{address}");
@@ -272,6 +272,22 @@ async fn developer_round() {
     println!(
         "first matching result (ms): copy name={name:.1}, text={word:.1}; 20,000 files name={many_name:.1}, text={many_word:.1}"
     );
+
+    let status = window
+        .post("repository", json!({"project_id":project}))
+        .await;
+    assert_eq!(status["changes"], json!([]));
+    let comparison = window
+        .post(
+            "diff",
+            json!({
+                "project_id":project,"comparison":{"kind":"working"}
+            }),
+        )
+        .await;
+    assert_eq!(status["partial"], false);
+    assert_eq!(comparison["partial"], false);
+    assert_eq!(comparison["files"], json!([]));
 
     let entries = window
         .post("list", json!({"project_id":hostile,"path":""}))

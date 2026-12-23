@@ -617,6 +617,17 @@ pub fn private_project_path(path: &str) -> bool {
 
 fn private_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
+    // Public design tokens are CSS values, not sign-ins. Keep hidden names
+    // and more specific names such as auth-tokens.css behind the prompt.
+    if matches!(
+        lower.rsplit_once('.'),
+        Some((
+            "tokens" | "design-tokens" | "design_tokens",
+            "css" | "scss" | "sass" | "less"
+        ))
+    ) {
+        return false;
+    }
     let name = lower.trim_start_matches('.');
     matches!(
         name,

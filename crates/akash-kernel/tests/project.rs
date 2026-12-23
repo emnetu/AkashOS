@@ -115,19 +115,35 @@ fn dotfiles_are_visible_and_only_the_editor_can_opt_into_private_bytes() {
     for name in [".github", ".git", ".ssh"] {
         fs::create_dir(dir.join(name)).unwrap();
     }
-    for name in [".env.example", ".eslintrc.json", ".ssh/config", ".git/HEAD"] {
+    for name in [
+        ".env.example",
+        ".eslintrc.json",
+        ".ssh/config",
+        ".git/HEAD",
+        "tokens.css",
+        "auth-tokens.css",
+        "tokens.json",
+        ".tokens.css",
+    ] {
         fs::write(dir.join(name), "example").unwrap();
     }
     let names = grant.browse("").unwrap();
-    assert_eq!(names.len(), 5);
+    assert_eq!(names.len(), 9);
     assert!(names.iter().any(|e| e.name == ".git" && e.blocked));
     assert!(names.iter().any(|e| e.name == ".env.example" && e.private));
     assert!(grant.browse(".ssh").unwrap()[0].private);
-    assert_eq!(grant.list("").unwrap().len(), 2);
+    assert_eq!(grant.list("").unwrap().len(), 3);
     assert!(grant.browse(".git").is_err());
     assert!(grant.read_private(".git/HEAD", 10).is_err());
     assert_eq!(grant.read(".eslintrc.json", 10).unwrap(), b"example");
-    for name in [".env.example", ".ssh/config"] {
+    assert_eq!(grant.read("tokens.css", 10).unwrap(), b"example");
+    for name in [
+        ".env.example",
+        ".ssh/config",
+        "auth-tokens.css",
+        "tokens.json",
+        ".tokens.css",
+    ] {
         assert!(grant.read(name, 10).is_err());
         assert_eq!(grant.read_private(name, 10).unwrap(), b"example");
     }
