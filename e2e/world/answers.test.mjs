@@ -1,0 +1,127 @@
+// A question, its answer, and the way back. Needs a service with the sample world and
+// nothing kept yet.
+//
+//   node --test e2e/world/answers.test.mjs
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { browser, clean, open, ready, still, where } from "./window.mjs";
+
+let chrome;
+before(async () => {
+  chrome = await browser();
+});
+after(() => chrome?.close());
+
+const answer = ".w-answer";
+const kept = `${answer} [data-testid=pin][aria-pressed=true]`;
+
+/// The real desk, once the ticket has been exchanged.
+async function desk(options) {
+  const page = await open(chrome, {
+    hash: "#next",
+    before: async page => {
+      await page.waitForFunction(() => document.body.innerText.length > 40);
+      await page.waitForLoadState("networkidle");
+    },
+    ...options,
+  });
+  await ready(page);
+  await still(page);
+  return page;
+}
+
+async function ask(page, words) {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type(words);
+  await page.keyboard.press("Enter");
+  await page.locator(`${answer} h1`).last().waitFor();
+  await still(page);
+}
+
+/// Whether the answer covers anything, and how large its text is drawn.
+function look(page) {
+  return page.evaluate(() => {
+    const shown = document.querySelector(".w-answer").closest("[data-testid=thing]");
+    const a = shown.getBoundingClientRect();
+    const others = document.querySelectorAll(".w-head, .w-need, [data-testid=thing]");
+    const covered = [...others].filter(other => {
+      const b = other.getBoundingClientRect();
+      if (other.contains(shown) || shown.contains(other)) return false;
+      return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+    });
+    const heading = shown.querySelector("h1");
+    const top = heading.getBoundingClientRect().top;
+    const sky = document.querySelector(".w-sky").getBoundingClientRect();
+    return {
+      covered: covered.map(other => other.className),
+      scale: a.width / shown.offsetWidth,
+      headed: top >= sky.top && top < sky.bottom,
+    };
+  });
+}
+
+for (const [width, height] of [[1440, 900], [1280, 800]]) {
+  test(`A question is answered beside where someone is, and Esc leads back, at ${width}x${height}`, async () => {
+    const page = await desk({ width, height });
+    const from = await where(page);
+    await ask(page, "show my mail");
+    const seen = await look(page);
+    assert.deepEqual(seen.covered, []);
+    assert.ok(seen.scale > 0.99, `Its text is as large as it is meant to be read: ${seen.scale}`);
+    assert.ok(seen.headed, "The sentence that answers the question is in sight");
+    const rows = page.locator(`${answer} tbody tr`);
+    assert.ok((await rows.count()) >= 5);
+    assert.match(await page.locator(answer).innerText(), /Read (at|yesterday)/);
+    await page.keyboard.press("Escape");
+    await still(page);
+    assert.deepEqual(await where(page), from);
+    assert.equal(await page.locator(answer).count(), 0);
+    clean(page);
+    await page.context().close();
+  });
+}
+
+test("Whoever goes on typing asks the next question", async () => {
+  const page = await desk();
+  await ask(page, "show my mail");
+  await page.keyboard.type("tasks");
+  assert.equal(await page.evaluate(() => document.activeElement.value), "tasks");
+  await page.context().close();
+});
+
+test("What is kept is still there after a reload, until it isn't kept any more", async () => {
+  const page = await desk();
+  await ask(page, "what needs a reply?");
+  const said = await page.locator(`${answer} h1`).innerText();
+  await page.locator(`${answer} [data-testid=pin]`).click();
+  await page.locator(kept).waitFor();
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await ready(page);
+  await page.locator(kept).waitFor();
+  assert.equal(await page.locator(`${answer} h1`).innerText(), said);
+  await page.locator(kept).click();
+  await page.locator(kept).waitFor({ state: "detached" });
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await ready(page);
+  await still(page);
+  assert.equal(await page.locator(answer).count(), 0);
+  clean(page);
+  await page.context().close();
+});
+
+test("A question without an answer says so and suggests others", async () => {
+  const page = await desk();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("zebra?");
+  await page.keyboard.press("Enter");
+  await page.locator('[data-testid="notice"]').waitFor();
+  await still(page);
+  assert.ok((await page.locator('[data-testid="notice"]').innerText()).length > 20);
+  await page.keyboard.press("Escape");
+  await still(page);
+  assert.equal(await page.locator('[data-testid="notice"]').count(), 0);
+  clean(page);
+  await page.context().close();
+});
