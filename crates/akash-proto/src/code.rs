@@ -164,6 +164,9 @@ pub struct DiffLine {
     pub text: String,
     pub ending: LineEnding,
     pub changed: Vec<TextSpan>,
+    /// The replacement is shown in full, but comparing its words exceeded the limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_omitted: bool,
 }
 
 impl DiffLine {
@@ -186,6 +189,7 @@ impl DiffLine {
             text: text.into(),
             ending,
             changed: Vec::new(),
+            words_omitted: false,
         }
     }
 }
