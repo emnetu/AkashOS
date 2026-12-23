@@ -1,0 +1,144 @@
+# Exercises the built image over HTTP and checks what a person relies on. Run lab.ps1
+# first. Uses its own container, volumes and port, and removes them afterwards.
+$lab = 'D:\akash-build\lab'
+$ssh = "$env:SystemRoot\System32\OpenSSH\ssh.exe"
+$port = 7804
+$url = "http://127.0.0.1:$port"
+$failed = 0
+
+# No double quotes in here: Windows PowerShell 5.1 loses them on the way out.
+function There([string]$Command) { & $ssh -F "$lab\ssh_config" akash-lab $Command }
+
+function Check([string]$What, [bool]$Holds, [string]$Seen = '') {
+    if (-not $Holds) { $script:failed++ }
+    Write-Host ('{0}  {1}{2}' -f $(if ($Holds) { 'ok  ' } else { 'FAIL' }), $What, $(if ($Seen) { "  [$Seen]" }))
+}
+
+# Status, headers and body of one request.
+function Send([string]$Method, [string]$Path, [string]$Body, [string[]]$Headers) {
+    $more = @()
+    foreach ($header in $Headers) { $more += '-H', $header }
+    if ($Body) {
+        [IO.File]::WriteAllText("$env:TEMP\akash-proof.json", $Body)
+        $more += '-H', 'Content-Type: application/json', '--data-binary', "@$env:TEMP\akash-proof.json"
+    }
+    $text = (& curl.exe -s -i -m 20 -X $Method @more "$url$Path") -join "`n"
+    $head, $rest = $text -split "`n`n", 2
+    [pscustomobject]@{ Status = [int]($head -split ' ')[1]; Head = $head; Body = $rest }
+}
+
+$run = "docker run -d --name akashos-proof --pull never -p 127.0.0.1:${port}:7777 " +
+    '-v akashos-proof-data:/data -v akashos-proof-keys:/keys ' +
+    '--read-only --cap-drop ALL --security-opt no-new-privileges akashos'
+$ready = "until wget -q -O /dev/null $url/api/health 2>/dev/null; do :; done"
+$clean = 'docker rm -f akashos-proof; docker volume rm akashos-proof-data akashos-proof-keys'
+
+There "$clean" 2>&1 | Out-Null
+$tunnel = Start-Process $ssh -PassThru -WindowStyle Hidden -ArgumentList `
+    '-N', '-o', 'ExitOnForwardFailure=yes', '-L', "127.0.0.1:${port}:127.0.0.1:${port}",
+    '-F', "$lab\ssh_config", 'akash-lab'
+try {
+    'The image'
+    $image = There "docker image inspect -f '{{.Id}} {{.Config.User}}' akashos"
+    $id, $user = "$image" -split ' '
+    Check 'built and present' ($id -like 'sha256:*') $id.Substring(0, 19)
+    Check 'not root' ($user -eq '65532:65532') $user
+    # Measured here, because what docker calls the size depends on how it stores images.
+    There 'docker create --name akashos-proof akashos >/dev/null'
+    $files, $download = There 'docker export akashos-proof | wc -c; docker save akashos | wc -c; docker rm -v akashos-proof >/dev/null'
+    Check 'small' ([long]$files -lt 60MB) ('{0:n1} MB unpacked, {1:n1} MB compressed' -f ([long]$files / 1e6), ([long]$download / 1e6))
+
+    'The first start'
+    # Timed inside the emulated computer, from asking docker to the first answer.
+    $now = "cut -d' ' -f1 /proc/uptime"
+    $took = There "s=`$($now); $run >/dev/null; $ready; e=`$($now); echo `$e `$s | awk '{print int((`$1 - `$2) * 1000)}'"
+    Check 'answers' ([int]$took -gt 0) "$took ms after docker run, emulated"
+    $status = There "grep -E '^(Uid|CapEff|NoNewPrivs)' /proc/`$(docker inspect -f '{{.State.Pid}}' akashos-proof)/status"
+    Check 'runs without any privilege' ("$status" -match 'Uid:\s+65532' -and
+        "$status" -match 'CapEff:\s+0+ ' -and "$status" -match 'NoNewPrivs:\s+1') ("$status" -replace '\s+', ' ')
+    $shell = There 'docker exec akashos-proof /bin/sh -c true 2>&1'
+    Check 'has no shell inside' ("$shell" -match 'no such file')
+    $until = (Get-Date).AddSeconds(15)
+    while ((& curl.exe -s -m 2 "$url/api/health") -ne 'ok' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+
+    'The surface'
+    $page = Send GET '/'
+    Check 'the page loads' ($page.Status -eq 200 -and $page.Body -match '<title>AkashOS')
+    Check 'only its own scripts may run' ($page.Head -match "content-security-policy: .*'wasm-unsafe-eval' 'sha256-")
+    $wasm = [regex]::Match($page.Body, '/akash-surface-[0-9a-f]+_bg\.wasm').Value
+    $kind = & curl.exe -s -o NUL -w '%{http_code} %{content_type} %{size_download}' "$url$wasm"
+    Check 'the program inside it loads' ($kind -like '200 application/wasm *') $kind
+
+    'Other websites'
+    $stranger = Send GET '/api/boot' '' @('Host: evil.example')
+    Check 'a borrowed name is refused' ($stranger.Status -eq 403)
+    $stranger = Send PUT '/api/settings' '{"name":"evil"}' @('Origin: https://evil.example')
+    Check 'another page is refused' ($stranger.Status -eq 403)
+    $stranger = Send OPTIONS '/api/settings' '' @('Origin: https://evil.example', 'Access-Control-Request-Method: PUT')
+    Check 'and gets no permission to ask' ($stranger.Status -eq 403 -and $stranger.Head -notmatch 'access-control-allow')
+
+    'The sample life'
+    $null = Send GET '/api/boot?utc_offset_min=0'
+    $photo = (Send GET '/api/item/media-moth-01').Body
+    $blob = [regex]::Match($photo, '"blob":"([^"]+)"').Groups[1].Value
+    $kind = & curl.exe -s -o NUL -w '%{http_code} %{content_type} %{size_download}' "$url/media/$blob"
+    Check 'a picture loads' ($kind -like '200 image/webp *') $kind
+    $tag = [regex]::Match((& curl.exe -s -I "$url/media/$blob"), 'etag: (\S+)').Groups[1].Value.Replace('"', '\"')
+    $again = & curl.exe -s -o NUL -w '%{http_code} %{size_download}' -H "If-None-Match: $tag" "$url/media/$blob"
+    Check 'and is not sent twice' ($again -eq '304 0') $again
+    foreach ($request in 'My photos', 'What needs me today?') {
+        $answer = Send POST '/api/ask' "{`"ask`":{`"type`":`"request`",`"request`":`"$request`"}}"
+        $steps = ($answer.Body.Trim() -split "`n" | ForEach-Object { ($_ | ConvertFrom-Json).type }) -join ' '
+        Check "`"$request`" is answered with a view" ($steps -match '^thinking .*view done$') $steps
+    }
+
+    'Keeping things'
+    $word = 'marmalade-lighthouse'
+    $settings = "{`"onboarded`":true,`"name`":`"$word`",`"motion`":`"calm`"}"
+    Check 'settings are saved' ((Send PUT '/api/settings' $settings).Status -eq 200)
+    $todo = (Send GET '/api/item/todo-headcount').Body
+    foreach ($pin in @('front', 2, 'todo', 'task', $todo), @('back', 1, 'media', 'lightbox', $photo)) {
+        $id, $z, $card, $variant, $detail = $pin
+        # An item comes with its relatives. The card wants only the item.
+        $item = $detail.Substring(8, $detail.LastIndexOf(',"related":') - 8)
+        $view = "{`"version`":1,`"id`":`"v-$id`",`"request`":`"$word`",`"title`":`"Pinned at the $id`",`"layout`":`"focus`"," +
+            "`"cards`":[{`"id`":`"c1`",`"kind`":`"$card`",`"variant`":`"$variant`",`"items`":[$item]}]," +
+            '"provenance":{"by":"local"},"created_ms":1798000000000}'
+        $answer = Send PUT "/api/canvas/$id" "{`"id`":`"$id`",`"x`":40.5,`"y`":64,`"width`":420,`"z`":$z,`"view`":$view}"
+        Check "a $card card is pinned at the $id" ($answer.Status -eq 200) $answer.Status
+    }
+    $done = Send POST '/api/item/todo-headcount/act' '{"action":"set_done","done":true}'
+    Check 'the todo is finished' ($done.Status -eq 200) $done.Status
+    $before = (Send GET '/api/boot').Body | ConvertFrom-Json
+    Check 'both pins are there, back to front' (($before.canvas.id -join ' ') -eq 'back front')
+    Check 'and the pinned todo shows as finished' ($before.canvas[1].view.cards[0].items[0].body.done -eq $true)
+    function Test-Kept([string]$After) {
+        $now = (Send GET '/api/boot').Body | ConvertFrom-Json
+        $same = ($now.settings, $now.canvas | ConvertTo-Json -Depth 20) -eq
+            ($before.settings, $before.canvas | ConvertTo-Json -Depth 20)
+        Check "all of it survives $After" ($same -and $now.canvas.Count -eq 2)
+    }
+    There "docker restart akashos-proof >/dev/null; $ready"
+    Test-Kept 'a restart'
+    There "docker kill -s KILL akashos-proof >/dev/null; docker start akashos-proof >/dev/null; $ready"
+    Test-Kept 'a sudden kill'
+
+    'The outside world'
+    # Being turned down for a made-up key proves that names and certificates work in there.
+    $wrong = Send POST '/api/providers/claude/connect' "{`"method`":`"api_key`",`"key`":`"$word`"}"
+    Check 'a provider is reached, and refuses a made-up key' ($wrong.Body -match 'Check your credentials') $wrong.Body
+    'Saying goodbye'
+    # The log covers everything above, and goes away with the container.
+    $said = There "docker logs akashos-proof >/tmp/proof.log 2>&1; cat /tmp/proof.log; grep -c $word /tmp/proof.log"
+    Check 'the log never repeats what a person wrote' ($said.Count -gt 3 -and $said[-1] -eq '0') "$($said.Count - 1) lines"
+    $code = There "docker stop akashos-proof >/dev/null; docker inspect -f '{{.State.ExitCode}}' akashos-proof"
+    Check 'stops cleanly when asked' ($code -eq '0') "exit $code"
+    There "docker rm akashos-proof >/dev/null; $run >/dev/null; $ready"
+    Test-Kept 'being moved to a new container'
+} finally {
+    There "$clean" 2>&1 | Out-Null
+    Stop-Process -Id $tunnel.Id -ErrorAction SilentlyContinue
+    Remove-Item "$env:TEMP\akash-proof.json" -ErrorAction SilentlyContinue
+}
+if ($failed) { "`nDid not hold: $failed"; exit 1 }
+"`nEverything held."
