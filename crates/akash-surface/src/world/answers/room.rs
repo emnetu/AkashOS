@@ -27,7 +27,8 @@ fn room(card: &Card) -> f64 {
         "digest" if items == 2 => 900.0,
         "digest" => WIDE,
         "inbox" | "list" if items >= 15 => WIDE,
-        "letter" | "lightbox" => 868.0,
+        "lightbox" => 868.0,
+        "letter" => 868.0,
         "timeline" => 608.0,
         "week" if items > 3 => 1056.0,
         "event" => 640.0,
@@ -36,7 +37,8 @@ fn room(card: &Card) -> f64 {
         "stack" if items == 1 => 440.0,
         "stack" if items > 4 || items == 3 => 992.0,
         "stack" | "task" | "preview" | "headline" | "brief" => 704.0,
-        "grid" | "filmstrip" | "covers" => 992.0,
+        "grid" | "filmstrip" => WIDE,
+        "covers" => 992.0,
         _ => 832.0,
     }
 }

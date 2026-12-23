@@ -1,0 +1,177 @@
+//! Pictures. One is as large as there is room for it, an album stands in a row, and of
+//! several albums each has a line.
+
+use akash_proto::{Card, Item, ItemBody, Media, ViewSpec};
+use leptos::prelude::*;
+
+use super::{
+    Here, Way,
+    parts::{Album, Head, Large, Pictures, Room, Shot},
+    room::WIDE,
+    said::facts,
+};
+use crate::canvas::{
+    cards::{
+        Around,
+        format::{Clock, capital, count, typeset},
+    },
+    frame::WHOLE,
+};
+
+/// What the name of an album takes, before its pictures.
+const NAMES: f64 = 200.0;
+/// What the headline and the foot of an answer leave in a window.
+const HIGH: f64 = 510.0;
+/// How high a picture gets when it is the answer, and beside other things.
+const LARGE: f64 = 440.0;
+const BESIDE: f64 = 340.0;
+
+/// `None` when there is something else in the card. Then a table shows all of it.
+pub fn piece(card: &Card, head: Head, around: &Around) -> Option<AnyView> {
+    let clock = Here::expect().clock.get_untracked();
+    let shots = card.items.iter().map(|item| shot(item, clock));
+    let shots = shots.collect::<Option<Vec<_>>>()?;
+    let large = if around.alone { LARGE } else { BESIDE };
+    if let [shot] = shots.as_slice() {
+        let titled = around.alone && WHOLE.contains(&card.variant.as_str());
+        let (id, shot) = (shot.id.clone(), shot.clone());
+        let wide = if around.alone { WIDE } else { WIDE / 2.0 };
+        let tall = large.min(wide / shot.ratio);
+        let one = view! {
+            <section class="part pictures" data-testid="item" data-item-id=id>
+                <Large shot tall titled />
+            </section>
+        };
+        return Some(one.into_any());
+    }
+    let whole = format!("All {}", count(shots.len() as i64));
+    let name = head.says.clone().unwrap_or_else(|| typeset(&around.title));
+    let several = grouped(&card.items).filter(|_| around.alone);
+    let several = several.map(|albums| albums.into_iter().map(|one| album(one, clock)).collect());
+    let room = match (&several, around.alone) {
+        (Some(_), _) => Room {
+            wide: WIDE - NAMES,
+            high: HIGH,
+            most: 160.0,
+            large,
+            worded: false,
+        },
+        (None, true) => Room {
+            wide: WIDE,
+            high: HIGH,
+            most: 400.0,
+            large,
+            worded: true,
+        },
+        (None, false) => Room {
+            wide: WIDE / 2.0,
+            high: HIGH / 2.0,
+            most: 130.0,
+            large,
+            worded: false,
+        },
+    };
+    let albums = several.unwrap_or_else(|| {
+        vec![Album {
+            name,
+            about: String::new(),
+            way: None,
+            shots,
+        }]
+    });
+    Some(view! { <Pictures head albums room all=whole /> }.into_any())
+}
+
+fn shot(item: &Item, clock: Clock) -> Option<Shot> {
+    let media = pictured(item)?;
+    let says = typeset(&media.caption);
+    Some(Shot {
+        id: item.id.to_string(),
+        source: format!("/media/{}", media.blob),
+        name: typeset(&item.title),
+        says: (!says.is_empty()).then_some(says),
+        facts: facts(item, clock)
+            .into_iter()
+            .map(|(_, fact)| fact)
+            .collect(),
+        ratio: match (media.width, media.height) {
+            (0, _) | (_, 0) => 1.5,
+            (wide, high) => f64::from(wide) / f64::from(high),
+        },
+        colour: media.palette.first().cloned(),
+        way: (!item.links.is_empty()).then(|| Way::related(item)),
+    })
+}
+
+fn pictured(item: &Item) -> Option<&Media> {
+    match &item.body {
+        ItemBody::Media(media) if media.mime.starts_with("image/") => Some(media),
+        _ => None,
+    }
+}
+
+/// The pictures of each album, if most are in one with others. Otherwise a name would stand
+/// before every single picture.
+fn grouped(items: &[Item]) -> Option<Vec<(&str, Vec<&Item>)>> {
+    let mut albums: Vec<(&str, Vec<&Item>)> = Vec::new();
+    for item in items {
+        let name = pictured(item)?.album.as_deref()?;
+        match albums.iter_mut().find(|(other, _)| *other == name) {
+            Some((_, items)) => items.push(item),
+            None => albums.push((name, vec![item])),
+        }
+    }
+    (albums.len() > 1 && items.len() >= 2 * albums.len()).then_some(albums)
+}
+
+/// Whether these words only name the albums. Each has its name before its pictures already.
+pub fn are_names(view: &ViewSpec, said: &str) -> bool {
+    let [card] = view.cards.as_slice() else {
+        return false;
+    };
+    let Some(albums) = grouped(&card.items) else {
+        return false;
+    };
+    let names = albums.into_iter().map(|(name, _)| name);
+    let left = names.fold(said.to_owned(), |left, name| left.replace(name, ""));
+    let mut left = left.split(|sign: char| !sign.is_alphanumeric());
+    left.all(|word| matches!(word, "" | "and"))
+}
+
+/// "Six photos · 29 November · Small Hours, the studio".
+fn album((name, items): (&str, Vec<&Item>), clock: Clock) -> Album {
+    let photos = if items.len() == 1 { "photo" } else { "photos" };
+    let many = format!("{} {photos}", capital(&count(items.len() as i64)));
+    let place = |item: &Item| pictured(item).and_then(|media| media.place.clone());
+    let shared = place(items[0])
+        .filter(|first| items.iter().all(|item| place(item).as_ref() == Some(first)));
+    let said = [
+        Some(many),
+        taken(&items, clock),
+        shared.as_deref().map(typeset),
+    ];
+    Album {
+        name: typeset(name),
+        about: said
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" \u{b7} "),
+        way: Some(Way::ask(&format!("Show the photos from {name}"))),
+        shots: items.iter().filter_map(|item| shot(item, clock)).collect(),
+    }
+}
+
+/// "29 November", or "16 to 17 November".
+fn taken(items: &[&Item], clock: Clock) -> Option<String> {
+    let all = items.iter().map(|item| item.created_ms);
+    let (first, last) = (all.clone().min()?, all.max()?);
+    Some(match clock.days_away(first) {
+        day if day != clock.days_away(last) => clock.span(first, last),
+        -6..=6 => clock.day(first),
+        _ => {
+            let (date, month) = clock.date(first);
+            format!("{date} {month}")
+        }
+    })
+}

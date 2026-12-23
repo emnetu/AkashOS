@@ -8,7 +8,7 @@
 //! | `said`, `room` | what stands above and below the pieces, and how much room it all takes |
 //! | `way` | what leads on from it |
 //! | `proof` | an answer from what AkashOS keeps itself: its sentence and its records |
-//! | `mail`, `note`, `numbers` | the pieces, one file for each kind of thing |
+//! | `mail`, `note`, `numbers`, `pictures` | the pieces, one file for each kind of thing |
 //! | `rows` | anything as a table, for what has no piece of its own |
 //! | `parts` | what the pieces are drawn with |
 //! | `waiting` | before there is an answer, and when there is none |
@@ -20,6 +20,7 @@ mod mail;
 mod note;
 mod numbers;
 mod parts;
+mod pictures;
 mod proof;
 mod question;
 mod room;

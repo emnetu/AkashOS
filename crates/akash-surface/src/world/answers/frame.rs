@@ -3,15 +3,15 @@
 use std::sync::Arc;
 
 use akash_proto::{
-    Card, CardKind, Deed, Emphasis, Evidence, Layout, Provenance, ProviderId, ProviderState,
-    ViewSpec,
+    Card, CardKind, Deed, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId,
+    ProviderState, ViewSpec,
 };
 use leptos::prelude::*;
 
 use super::{
     Drill, Here, Way, kept, mail, note, numbers,
     parts::{Head, Heading},
-    proof,
+    pictures, proof,
     question::name as called,
     room::{columns, height},
     rows::{Days, Rows},
@@ -53,7 +53,9 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
     let about = move || {
         let mut said: Vec<(bool, String)> = Vec::new();
         said.extend(asked.clone().map(|asked| (false, asked)));
-        if let Some(item) = &item {
+        // A picture has them below it.
+        let item = item.as_ref().filter(|item| item.kind() != ItemKind::Media);
+        if let Some(item) = item {
             said.extend(facts(&here.now(item), clock.get()));
         }
         said.extend(count.clone().map(|count| (false, count)));
@@ -223,6 +225,7 @@ fn piece(card: Card, around: &Around, offset_min: i32, main: bool) -> AnyView {
         CardKind::Metric | CardKind::Chart => {
             numbers::piece(&card, head.clone(), around, offset_min)
         }
+        CardKind::Media => pictures::piece(&card, head.clone(), around),
         _ => None,
     };
     let Card { items, note, .. } = card;
