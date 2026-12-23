@@ -8,9 +8,9 @@ use std::{
 use akash_checkpoints::Checkpoints;
 use akash_kernel::SharedKernel;
 use akash_proto::{
-    CheckpointId, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunChange, RunDetail, RunId,
-    RunQuestion, RunRead, RunReply, RunResume, RunStart, RunState, RunStep, RunStepKind,
-    RunUpdates, RunWith,
+    CheckpointId, MayChange, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunChange,
+    RunDetail, RunId, RunQuestion, RunRead, RunReply, RunResume, RunStart, RunState, RunStep,
+    RunStepKind, RunUpdates, RunWith,
 };
 use tokio::{sync::watch, task::spawn_blocking, time::sleep};
 
@@ -19,9 +19,10 @@ use crate::{
     copy::{Copy, Trouble},
     given,
     handover::in_its_copy,
+    may,
     office::{Draft, Office, active},
     question::{Look, cause, choice_of, look_again, make},
-    random_id,
+    random_id, rules,
     store::{Mark, Record, Store},
 };
 
@@ -98,19 +99,23 @@ impl Runs {
         let office = &self.0;
         let task = words(&request.task, TASK)
             .ok_or(Error::Invalid("Say in 1 to 8000 characters what to do."))?;
-        let mut places = office.places.iter();
-        let place = places.find(|place| place.id == request.project_id);
-        let place = place.ok_or(Error::Missing("This project isn't there any more."))?;
+        let place = office.asked_for(&request.project_id)?;
         let agent = office.agent(request.with.clone())?;
         let by = agent.by();
         let run_id = RunId(random_id(&*office.kernel)?);
-        let (about, saved) = match request.about {
-            Some(about) => {
-                let copy = Copy::open(&*place.project, &office.store, &run_id)?;
-                let (about, saved) = given::about(&copy, about)?;
-                (Some(about), saved)
+        let (may_change, about, saved) = {
+            // Its copy, before it has one.
+            let copy = Copy::open(&*place.project, &office.store, &run_id, &request.may_change)?;
+            let may_change = may::checked(&copy, request.may_change.clone(), &[]);
+            let may_change = may_change.map_err(Error::unstarted)?;
+            match request.about {
+                Some(about) => {
+                    let about = given::about(&copy, about);
+                    let (about, saved) = about.map_err(Error::unstarted)?;
+                    (may_change, Some(about), saved)
+                }
+                None => (may_change, None, true),
             }
-            None => (None, true),
         };
 
         // An old run may have to go, and not while it is being undone.
@@ -119,10 +124,15 @@ impl Runs {
         office.room()?;
         let old = self.dispensable()?;
         let now_ms = office.kernel.now_ms();
+        let rules = self.rules_for(place.project.identity(), &by)?;
         let (because, first) = match by {
             RunAgent::Practice => (
                 "It follows a script on a copy of your project. No model takes part.",
                 "Started a practice run on a copy of your project. No model takes part.",
+            ),
+            RunAgent::Model { .. } if may_change == MayChange::Nothing => (
+                "It looks for the answer in a copy of your project.",
+                "Started on a copy of your project.",
             ),
             RunAgent::Model { .. } => (
                 "It works on a copy. Your project changes only when you apply the result.",
@@ -137,6 +147,9 @@ impl Runs {
             task: task.clone(),
             about: about.clone(),
             unsaved: !saved,
+            may_change: may_change.clone(),
+            rules: rules.clone(),
+            wanted: Vec::new(),
             by,
             script: match request.with {
                 RunWith::Practice { script } => script,
@@ -151,6 +164,7 @@ impl Runs {
             asking: None,
             told: None,
             report: None,
+            seen: false,
             listed: None,
             handed: None,
             last: RunStep {
@@ -167,10 +181,19 @@ impl Runs {
             left_out: 0,
             asked: 0,
             calls: 0,
-            handed_out: 0,
+            handed_out: {
+                let lines = about.iter().flat_map(|about| &about.lines);
+                lines.map(|line| line.len() as u64).sum()
+            },
             applied: None,
         });
         draft.step(RunStepKind::Started, first);
+        if let Some(got) = rules::got(&rules) {
+            draft.step(RunStepKind::Started, got);
+        }
+        if let Some(can) = may::can(&may_change) {
+            draft.step(RunStepKind::Started, format!("It {can}"));
+        }
         if let Some(about) = about.as_ref().filter(|_| !saved) {
             let step = "Its copy has other lines there than you: the file as it was saved last.";
             draft.step(RunStepKind::Started, step).path = Some(about.path.clone());
@@ -192,9 +215,11 @@ impl Runs {
         }
         let brief = Brief {
             project: place.project.name().into(),
+            rules,
             task,
             about,
             unsaved: !saved,
+            may_change,
             before: None,
         };
         office.employ(&run_id, place.project.clone(), agent, brief);
@@ -202,7 +227,7 @@ impl Runs {
     }
 
     /// The runs that make room for a new one: the oldest that nobody has to look at again.
-    fn dispensable(&self) -> Result<Vec<Record>> {
+    pub(crate) fn dispensable(&self) -> Result<Vec<Record>> {
         let too_many = (self.0.records(|_| true).len() + 1).saturating_sub(KEPT);
         if too_many == 0 {
             return Ok(Vec::new());
@@ -210,7 +235,8 @@ impl Runs {
         let mut old = self.0.records(|record| match record.state {
             RunState::Applied => true,
             RunState::Stopped | RunState::Failed => record.changed == 0 || record.closed(),
-            RunState::Working | RunState::NeedsYou | RunState::Ready => false,
+            RunState::Ready => record.changed == 0 && record.seen,
+            RunState::Working | RunState::NeedsYou => false,
         });
         if old.len() < too_many {
             return Err(Error::Full(
@@ -250,7 +276,8 @@ impl Runs {
         let edits = choice_of(&answer).and_then(|choice| asking?.edits.get(choice));
         let (mut effects, mut made) = (Vec::new(), None);
         if let Some(edits) = edits.filter(|edits| !edits.is_empty()) {
-            let mut copy = Copy::open(&*project, &office.store, run)?;
+            let may = &before.may_change;
+            let mut copy = Copy::open(&*project, &office.store, run, may)?;
             made = Some(match make(&mut copy, edits) {
                 Ok(done) => {
                     effects = done;
@@ -277,7 +304,12 @@ impl Runs {
         }
         let told = draft.answer(answer, &effects, made);
         let next = match next {
-            Some(agent) => Some((agent, self.again(&draft, None)?)),
+            Some(agent) => {
+                if let Some(renewed) = self.renew_rules(&mut draft)? {
+                    draft.step(RunStepKind::Resumed, renewed);
+                }
+                Some((agent, self.again(&draft, None)?))
+            }
             None => None,
         };
         let shown = office.save(draft, |write, record| {
@@ -328,6 +360,14 @@ impl Runs {
         let before = office.record(run)?;
         let project = self.place_of(&before)?.project.clone();
         let agent = office.agent_of(&before)?;
+        let may_change = match request.may_change {
+            Some(may) => {
+                let copy = Copy::open(&*project, &office.store, run, &before.may_change)?;
+                let may = may::checked(&copy, may, &before.wanted);
+                Some(may.map_err(Error::unstarted)?)
+            }
+            None => None,
+        };
 
         let _applying = self.applying();
         let _alone = office.alone();
@@ -349,6 +389,11 @@ impl Runs {
             return Err(Error::Conflict(why_not.into()));
         }
         office.room()?;
+        let may_change = may_change.filter(|may| *may != draft.record.may_change);
+        if let Some(may) = &may_change {
+            draft.record.may_change = may.clone();
+        }
+        let renewed = self.renew_rules(&mut draft)?;
         let brief = self.again(&draft, words.clone())?;
         let step = match (draft.record.state, words) {
             (_, None) => "You let it go on.".into(),
@@ -358,12 +403,31 @@ impl Runs {
             (_, Some(words)) => format!("You sent it back: {words}"),
         };
         draft.step(RunStepKind::Resumed, step);
+        if let Some(may) = may_change {
+            let can = may::can(&may).unwrap_or("can change everything.".into());
+            draft.step(RunStepKind::Resumed, format!("From now on it {can}"));
+        }
+        if let Some(renewed) = renewed {
+            draft.step(RunStepKind::Resumed, renewed);
+        }
         (draft.record.report, draft.record.handed) = (None, None);
-        draft.record.listed = None;
+        (draft.record.listed, draft.record.seen) = (None, false);
         draft.state(RunState::Working, "It goes on from where it was.");
         let shown = office.save(draft, |write, _| write.forget_known(run))?;
         office.employ(run, project, agent, brief);
         Ok(shown)
+    }
+
+    /// The person has opened what an agent handed over. Nothing changes if it is at work
+    /// again by now.
+    pub fn seen(&self, run: &RunId) -> Result<Run> {
+        let _alone = self.0.alone();
+        let mut draft = self.0.draft(run)?;
+        if draft.record.state != RunState::Ready || draft.record.seen {
+            return self.0.show(run);
+        }
+        draft.record.seen = true;
+        self.0.save(draft, |_, _| Ok(()))
     }
 
     /// What an agent hears that goes on with a run in a new conversation.
@@ -371,9 +435,11 @@ impl Runs {
         let record = &draft.record;
         Ok(Brief {
             project: record.project_name.clone(),
+            rules: record.rules.clone(),
             task: record.task.clone(),
             about: record.about.clone(),
             unsaved: record.unsaved,
+            may_change: record.may_change.clone(),
             before: Some(Before {
                 steps: self.0.store.steps(&record.run_id)?,
                 calls: record.calls,
@@ -392,6 +458,7 @@ impl Runs {
         let changes = office.store.changes(run)?.into_iter();
         Ok(RunDetail {
             run: shown,
+            rules: office.record(run)?.rules,
             steps: office.store.steps(run)?,
             read: marks
                 .filter(|(_, mark)| mark.received())
@@ -513,7 +580,7 @@ impl Office {
             let (Some(question), Some(asking)) = (&record.question, &record.asking) else {
                 continue;
             };
-            let looked = Copy::open(&*place.project, &self.store, run)
+            let looked = Copy::open(&*place.project, &self.store, run, &record.may_change)
                 .map(|copy| look_again(&copy, question, asking))
                 .and_then(|look| {
                     let missing = matches!(look, Look::Gone(_));

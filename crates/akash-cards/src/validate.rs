@@ -5,7 +5,7 @@ use akash_proto::{
     ViewPlan, ViewSpec,
 };
 
-use crate::{Fault, library, variant};
+use crate::{Fault, evidence, library, variant};
 
 pub const MAX_CARDS: usize = 8;
 pub const MAX_TITLE: usize = 80;
@@ -40,7 +40,7 @@ fn invisible(c: char) -> bool {
 
 // Joiners, direction marks and emoji styles are allowed: family emoji, Persian and Arabic
 // need them.
-fn control(c: char) -> bool {
+pub(crate) fn control(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{2028}' | '\u{2029}')
         || invisible(c)
@@ -206,7 +206,7 @@ pub fn typed_text(text: &str, max: usize) -> bool {
     one_line(text, max)
 }
 
-fn id(text: &str) -> bool {
+pub(crate) fn id(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 128
         && text != "."
@@ -222,7 +222,7 @@ fn media_path(path: &str) -> bool {
 
 /// One line, without characters that show nothing or turn the text around. Empty when
 /// nothing is left to see.
-fn line(text: &str, most: usize) -> String {
+pub fn in_one_line(text: &str, most: usize) -> String {
     let spaced = text.chars().map(|c| {
         if c.is_whitespace() || c.is_control() {
             ' '
@@ -249,11 +249,11 @@ const LONGEST_NAME: usize = 200;
 /// The same item, fit to be shown: a title, and names in one line each. Mail arrives with
 /// hidden characters and without a subject, and is no less mail for that.
 pub fn cleaned(mut item: Item) -> Item {
-    let short = |text: &mut String| *text = line(text, 2 * LONGEST_LINE);
+    let short = |text: &mut String| *text = in_one_line(text, 2 * LONGEST_LINE);
     let maybe = |text: &mut Option<String>| {
         *text = text
             .take()
-            .map(|t| line(&t, 2 * LONGEST_LINE))
+            .map(|t| in_one_line(&t, 2 * LONGEST_LINE))
             .filter(|t| !t.is_empty());
     };
     let person = |person: &mut Person| {
@@ -263,13 +263,13 @@ pub fn cleaned(mut item: Item) -> Item {
             (!address.is_empty()).then_some(address)
         });
         maybe(&mut person.role);
-        person.name = line(&person.name, LONGEST_NAME);
+        person.name = in_one_line(&person.name, LONGEST_NAME);
         if person.name.is_empty() {
             let unnamed = || "Someone without a name".to_owned();
             person.name = person.address.clone().unwrap_or_else(unnamed);
         }
     };
-    item.title = line(&item.title, LONGEST_LINE);
+    item.title = in_one_line(&item.title, LONGEST_LINE);
     if item.title.is_empty() {
         let title = match &item.body {
             ItemBody::Email(_) => "No subject",
@@ -278,7 +278,7 @@ pub fn cleaned(mut item: Item) -> Item {
         item.title = title.into();
     }
     item.tags = (item.tags.iter())
-        .map(|tag| line(tag, LONGEST_NAME))
+        .map(|tag| in_one_line(tag, LONGEST_NAME))
         .filter(|tag| !tag.is_empty())
         .collect();
     item.links.retain(|link| id(link.to.as_str()));
@@ -545,6 +545,16 @@ pub fn check_view(view: &ViewSpec) -> Result<(), Vec<Fault>> {
     check.given("request", &view.request, MAX_REQUEST);
     if let Provenance::Model { model, .. } = &view.provenance {
         check.given("provenance.model", model, 128);
+    }
+    if let Some(evidence) = &view.evidence {
+        if !view.cards.is_empty() || view.followups.len() > 3 {
+            check.fault(
+                "cards",
+                "Evidence has no cards, and at most three follow-ups.",
+            );
+        }
+        check.faults.extend(evidence::faults(view, evidence));
+        return check.finish();
     }
     let shown: Vec<&Item> = view.cards.iter().flat_map(|card| &card.items).collect();
     check.frame(

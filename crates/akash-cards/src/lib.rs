@@ -6,15 +6,17 @@
 use akash_proto::{CardKind, ItemKind};
 use serde::Serialize;
 
+mod evidence;
 mod library;
 mod search;
 mod validate;
 
+pub use evidence::set_quotations_apart;
 pub use library::library;
 pub use search::{search, word_score};
 pub use validate::{
     MAX_CARDS, MAX_REQUEST, MAX_TITLE, MAX_WINDOW_DAYS, check_plan, check_plan_about, check_view,
-    cleaned, plain_text, plain_text_about, typed_text, valid_item,
+    cleaned, in_one_line, plain_text, plain_text_about, typed_text, valid_item,
 };
 
 #[derive(Serialize)]

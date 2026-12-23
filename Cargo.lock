@@ -83,11 +83,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-answers"
+version = "0.1.0"
+dependencies = [
+ "akash-cards",
+ "akash-diff",
+ "akash-proto",
+]
+
+[[package]]
 name = "akash-cards"
 version = "0.1.0"
 dependencies = [
  "akash-proto",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -254,6 +264,7 @@ dependencies = [
  "console_error_panic_hook",
  "futures-util",
  "gloo-net 0.8.0",
+ "imara-diff",
  "js-sys",
  "leptos",
  "serde",

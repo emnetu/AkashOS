@@ -566,6 +566,7 @@ pub(super) fn drill(compose_locally: bool) -> AskRequest {
         },
         compose_locally,
         utc_offset_min: 0,
+        beside: None,
     }
 }
 
@@ -607,6 +608,7 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
                 ask,
                 compose_locally: true,
                 utc_offset_min: 0,
+                beside: None,
             },
             None,
             tx,
@@ -1053,6 +1055,7 @@ async fn yesterday(script: Script) -> (AgentEvent, usize) {
         },
         utc_offset_min: 0,
         compose_locally: false,
+        beside: None,
     };
     let (tx, mut rx) = mpsc::channel(12);
     agent.ask(request, Some(provider), tx).await;
@@ -1186,6 +1189,7 @@ async fn signed_in_copilot_answers_from_the_seeded_store() {
                 },
                 compose_locally: false,
                 utc_offset_min: 0,
+                beside: None,
             },
             Some(provider),
             tx,

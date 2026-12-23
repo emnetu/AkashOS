@@ -33,17 +33,17 @@ pub(crate) fn about(copy: &Copy, mut about: RunAbout) -> Result<(RunAbout, bool)
     let found = path_of(&about.path).and_then(|path| Ok((copy.current(&path)?, path)));
     let (current, path) = found.map_err(|trouble| refused(&shown, trouble))?;
     let Some(current) = current else {
-        return Err(nothing(format!(
+        return Err(Error::Conflict(format!(
             "There is no {shown} in your project as it is saved."
         )));
     };
     let Some(text) = Text::of(&current.data) else {
-        return Err(nothing(format!(
+        return Err(Error::Conflict(format!(
             "{shown} isn't text, and agents only read text."
         )));
     };
     if holds_a_key(&about.lines.join("\n")) {
-        return Err(nothing(private(&shown)));
+        return Err(Error::Conflict(private(&shown)));
     }
     about.path = path;
     let there = text.plain.lines().skip(about.line as usize - 1);
@@ -55,17 +55,14 @@ fn private(path: &str) -> String {
     format!("{path} looks private, and no agent gets it.")
 }
 
-fn nothing(why: String) -> Error {
-    Error::Conflict(format!("{why} Nothing was started."))
-}
-
-fn refused(path: &str, trouble: Trouble) -> Error {
+/// For the person, about something they named.
+pub(crate) fn refused(path: &str, trouble: Trouble) -> Error {
     let no: Box<No> = match trouble {
         Trouble::No(no) => no,
         Trouble::Broken(error) => return error,
     };
-    nothing(match no.left_out {
-        Some(LeftOutWhy::Private) => private(path),
+    Error::Conflict(match no.left_out {
+        Some(LeftOutWhy::Private | LeftOutWhy::HoldsKey) => private(path),
         Some(LeftOutWhy::TooLarge) => format!("{path} is too large for an agent."),
         _ => format!("An agent can't get to {path}."),
     })

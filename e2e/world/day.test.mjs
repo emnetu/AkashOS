@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { withChrome, withPage } from "../browser.mjs";
-import { openReview, practiceReceipt } from "../day-practice.mjs";
+import { openReview, practiceReceipt, readChanges, reviewChoice } from "../day-practice.mjs";
 import { file, halfName, word } from "../day-project.mjs";
 import { terminal, whySlow } from "../day-system.mjs";
 import { use } from "../day-ui.mjs";
@@ -116,7 +116,49 @@ test("review uses the answer receipt, then the flag, never an off-camera project
     await assert.rejects(openReview(page), /in sight/);
   }), { checkGraphics: false }));
 
-test("a practice receipt must show the same outcome for both files in the review", () =>
+test("Enter reads each practice row without including the extra file or applying changes", () =>
+  withChrome(browser => withPage(browser, async page => {
+    const changes = [
+      { path: "practice-run.md", lines: ["A note."] },
+      { path: "practice-run.unmentioned.md", lines: ["Another note."] },
+    ];
+    await page.setContent(`
+      <section aria-label="Review the result">
+        <section aria-label="The sentences">
+          <button onclick="read(0)">Show the lines for sentence 1</button>
+          <button aria-label="Show the lines for change 2" onclick="read(1)">
+            You didn't ask for this: ${changes[1].path}
+          </button>
+        </section>
+        <section id="lines" aria-label="The lines" tabindex="0"><p></p><code></code></section>
+        <label><input id="extra" type="checkbox">Include what you didn't ask for: ${changes[1].path}</label>
+        <button id="apply">Put in what you asked for</button>
+      </section>
+      <script>
+        const changes = ${JSON.stringify(changes)};
+        function read(i) {
+          lines.querySelector("p").textContent = changes[i].path;
+          lines.querySelector("code").textContent = changes[i].lines[0];
+          lines.focus();
+        }
+        extra.onchange = () => apply.textContent = extra.checked ?
+          "Apply: Put it all into AkashOS-day" : "Put in what you asked for";
+      </script>`);
+    const pictures = [];
+    const read = () => readChanges(page, changes, name => pictures.push(name), () => {});
+    await read();
+    assert.deepEqual(pictures, ["review", "unrequested"]);
+    await reviewChoice(page, true);
+    await assert.rejects(read(), /does not default/);
+    const consent = page.getByRole("checkbox");
+    await consent.uncheck();
+    await page.getByRole("button", { name: /change 2/ }).evaluate(row => {
+      row.addEventListener("click", () => document.querySelector("input").click());
+    });
+    await assert.rejects(read(), /does not default/);
+  }), { checkGraphics: false }));
+
+test("each visible practice receipt distinguishes what went in, stayed out or was undone", () =>
   withChrome(browser => withPage(browser, async page => {
     const receipt = async (other, style = "") => page.setContent(`
       <p>practice-run.unmentioned.md Taken out.</p>
@@ -130,6 +172,14 @@ test("a practice receipt must show the same outcome for both files in the review
     await assert.rejects(practiceReceipt(page, "Taken out"), /unmentioned/);
     await receipt("Taken out");
     await practiceReceipt(page, "Taken out");
+    await page.getByRole("listitem").first().evaluate(row => { row.textContent = "practice-run.md Put in."; });
+    await assert.rejects(practiceReceipt(page, "Put in", "Left out"), /unmentioned/);
+    await page.getByRole("listitem").last().evaluate(row => { row.textContent = "practice-run.unmentioned.md Left out."; });
+    await practiceReceipt(page, "Put in", "Left out");
+    await receipt("Taken out");
+    await assert.rejects(practiceReceipt(page, "Taken out", null), /number of files/);
+    await page.getByRole("listitem").last().evaluate(row => row.remove());
+    await practiceReceipt(page, "Taken out", null);
   }), { checkGraphics: false }));
 
 test("a general refusal or unrelated terminal label is not the Windows explanation", () =>

@@ -34,6 +34,10 @@ use together::Group;
 
 const ATTENTION: &str = "agents/question";
 
+fn held_enter(event: &KeyboardEvent) -> bool {
+    event.repeat() && event.key() == "Enter"
+}
+
 /// The first id survives a second look. Only the current id can be sent.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Asked {
@@ -304,6 +308,14 @@ impl Crew {
         let Some(lead) = self.find(&group.lead.run) else {
             return;
         };
+        if lead.state != RunState::Stopped
+            && !lead
+                .question
+                .as_ref()
+                .is_some_and(|q| q.state == QuestionState::Open)
+        {
+            return;
+        }
         for member in group.members() {
             if let Some(run) = self.find(&member.run)
                 && Asked::of(&run).as_ref() == Some(member)
@@ -319,7 +331,12 @@ impl Crew {
             sample.resume(self, &id);
         } else {
             self.request(id.clone(), async move {
-                live::post("/api/run/resume", &RunResume { run_id: id, words }, None).await
+                let request = RunResume {
+                    run_id: id,
+                    words,
+                    may_change: None,
+                };
+                live::post("/api/run/resume", &request, None).await
             });
         }
     }

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Only fixed actions. No shell commands or addresses from the serial port.
+while IFS= read -r line; do
+    case "$line" in
+        '') exec /bin/busybox poweroff ;;
+        next)
+            DBUS_SESSION_BUS_ADDRESS=unix:path=/run/kiosk/bus \
+                /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+                cogctl open 'http://127.0.0.1:7804/#next' ||
+                echo 'Wait for the window to open, then type next again.'
+            ;;
+        *) echo 'Type next to open #next, or press Enter alone to shut down.' ;;
+    esac
+done

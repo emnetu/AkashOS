@@ -24,7 +24,9 @@
 //!
 //! **An entry in the asking field.** Return an [`Offer`] from your `offers` when the words
 //! [`fit`](Words::fit) its label. Its deed arrives in your `run`, exactly as if a button had
-//! been pressed, and one without a way back is asked about first. `offers` runs again when a
+//! been pressed, and one without a way back is asked about first. Which line stands first is
+//! decided in `ask/meant.rs` alone. Whole sentences are understood by the service, so an
+//! offer of yours only has to know its own name. `offers` runs again when a
 //! signal it has read changes, so what a search finds can come later: watch
 //! `world.asking.text` in an `Effect`, and keep the finds in a signal.
 //! `world.asking.begin_with(world, "find ")` opens the field with the start of a sentence.
@@ -44,7 +46,7 @@
 //! [`live::post`](crate::live::post). Class names begin with `w-work`, `w-agents` or
 //! `w-system`, and all values come from `style/world/look.css`.
 
-use akash_proto::{Deed, Offer};
+use akash_proto::{Deed, MachineQuestion, Offer};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -147,6 +149,23 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         .and_then(|deed| answers::run(world, deed))
 }
 
+/// What nobody here carries out yet. It finishes "This window can't …". The service may offer
+/// it already, so take out what you add to your `run`.
+pub fn missing(deed: &Deed) -> Option<&'static str> {
+    Some(match deed {
+        Deed::OpenTerminal { .. } | Deed::ShowTerminal { .. } => "open a terminal",
+        Deed::ShowMachine { about } if *about != MachineQuestion::WhySlow => {
+            "show what the computer is doing"
+        }
+        _ => return None,
+    })
+}
+
+/// Whether what someone is at shows code.
+pub fn is_at_code(world: World) -> bool {
+    system::is_at_code(world)
+}
+
 /// Whether an area took a key that works anywhere.
 pub fn press(world: World, key: &Pressed) -> bool {
     work::press(world, key) || agents::press(world, key) || system::press(world, key)
@@ -184,6 +203,7 @@ pub fn wants(world: World, request: &mut StreamRequest) {
 }
 
 pub fn hears(world: World, event: &StreamEvent) {
+    world.asking.meant.hears(event);
     system::hears(world, event);
     agents::hears(world, event);
     work::hears(world, event);

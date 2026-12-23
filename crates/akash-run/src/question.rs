@@ -57,9 +57,9 @@ pub(crate) struct AskPerson {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Finding {
+pub(crate) struct Finding {
     /// One sentence.
-    says: String,
+    pub says: String,
     /// The file that shows it. Empty if no file does. The person then sees it as a guess.
     #[serde(default)]
     path: String,
@@ -140,35 +140,8 @@ pub(crate) fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
     }
 
     let mut rests_on = BTreeMap::new();
-    let mut show = |path: &str, line, context| -> Tried<Option<RunPlace>> {
-        if path.is_empty() {
-            return Ok(None);
-        }
-        let path = path_of(path)?;
-        let (current, text) = copy.text(&path)?;
-        let count = text.plain.lines().count();
-        if line == 0 || line > count {
-            return Err(No::new(
-                &path,
-                "Wanted to ask about a line that this file doesn't have.",
-                format!("This file has {}.", lines_of(count)),
-            )
-            .into());
-        }
-        let place = excerpt(&path, &text.plain, line, context);
-        if current.in_project {
-            rests_on.insert(path, current.side.digest().map(str::to_owned));
-        }
-        Ok(Some(place))
-    };
-    let place = show(&input.path, input.line, 3)?;
-    let mut found = Vec::new();
-    for finding in &input.found {
-        found.push(RunFinding {
-            says: said(&finding.says, TEXT),
-            place: show(&finding.path, finding.line, 0)?,
-        });
-    }
+    let place = show(copy, &input.path, input.line, 3, &mut rests_on)?;
+    let found = shown(copy, &input.found, &mut rests_on)?;
 
     let (mut choices, mut edits) = (Vec::new(), Vec::new());
     for mut choice in input.choices {
@@ -209,6 +182,50 @@ pub(crate) fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
         asking: Asking { edits, rests_on },
     }));
     Ok(effect)
+}
+
+/// The lines an agent points at, and the project's file they rest on.
+fn show(
+    copy: &Copy,
+    path: &str,
+    line: usize,
+    context: usize,
+    rests_on: &mut BTreeMap<String, Option<String>>,
+) -> Tried<Option<RunPlace>> {
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let path = path_of(path)?;
+    let (current, text) = copy.text(&path)?;
+    let count = text.plain.lines().count();
+    if line == 0 || line > count {
+        return Err(No::new(
+            &path,
+            "Pointed at a line that this file doesn't have.",
+            format!("This file has {}.", lines_of(count)),
+        )
+        .into());
+    }
+    let place = excerpt(&path, &text.plain, line, context);
+    if current.in_project {
+        rests_on.insert(path, current.side.digest().map(str::to_owned));
+    }
+    Ok(Some(place))
+}
+
+/// What an agent found out, each with the line that shows it.
+pub(crate) fn shown(
+    copy: &Copy,
+    found: &[Finding],
+    rests_on: &mut BTreeMap<String, Option<String>>,
+) -> Tried<Vec<RunFinding>> {
+    let finding = |found: &Finding| {
+        Ok(RunFinding {
+            says: said(&found.says, TEXT),
+            place: show(copy, &found.path, found.line, 0, rests_on)?,
+        })
+    };
+    found.iter().map(finding).collect()
 }
 
 fn unclear(tell: &str) -> Trouble {

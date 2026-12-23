@@ -1,0 +1,163 @@
+// What Enter does with the words in the asking field. It starts a service of its own with a
+// small project, in whose files stand the very sentences that must not open them.
+//
+//   $env:WORLD_SERVICE = "<akashd.exe with the window in it>"
+//   node --test e2e/world/meant.test.mjs
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, test } from "node:test";
+
+const files = {
+  ".git/HEAD": "ref: refs/heads/main\n",
+  ".git/objects/pack/.keep": "",
+  "src/timetable.rs": "pub struct HourTick;\n",
+  "src/mail.rs": "// What needs a reply?\n// Pull up Kenji's email about the final headcount.\n",
+  "AGENTS.md": "Open a terminal and run the tests.\n",
+  "tests/checkout.rs": "",
+  "docs/day.md": "Why is my computer slow?\nwhat did I change\nmake it dark\nbigger text\n",
+};
+
+let root, service, chrome, page, window;
+
+function freePort() {
+  return new Promise((done, failed) => {
+    const server = createServer().once("error", failed);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => done(port));
+    });
+  });
+}
+
+before(async () => {
+  root = await mkdtemp(join(process.env.WORLD_SCRATCH ?? tmpdir(), "akash-meant-"));
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(root, "crossing", path)), { recursive: true });
+    await writeFile(join(root, "crossing", path), text);
+  }
+  const address = `127.0.0.1:${await freePort()}`;
+  const [data, keys] = [join(root, "data"), join(root, "keys")];
+  service = spawn(process.env.WORLD_SERVICE, {
+    env: {
+      ...process.env,
+      AKASH_ADDR: address,
+      AKASH_DATA: data,
+      AKASH_KEYS: keys,
+      AKASH_PROJECTS: JSON.stringify([{ path: join(root, "crossing") }]),
+    },
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  for (let left = 100; ; left -= 1) {
+    const is = await fetch(`http://${address}/`).then(answer => answer.ok, () => false);
+    if (is) break;
+    assert.ok(left && service.exitCode === null, "The service didn't start");
+    await new Promise(done => setTimeout(done, 100));
+  }
+  Object.assign(process.env, { WORLD_ORIGIN: `http://${address}`, WORLD_DATA: data, WORLD_KEYS: keys });
+  window = await import("./window.mjs");
+  chrome = await window.browser();
+  page = await window.open(chrome, { hash: "#next" });
+  await window.ready(page);
+  await window.still(page);
+  await say("go to crossing");
+  await enter();
+});
+
+after(async () => {
+  await chrome?.close();
+  if (service?.exitCode === null) {
+    const ended = new Promise(done => service.once("exit", done));
+    service.kill();
+    await ended;
+  }
+  if (root) await rm(root, { recursive: true, force: true, maxRetries: 5 });
+});
+
+/// Types the words and gives every line, with the one that Enter would take.
+async function say(words) {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type(words);
+  await page.waitForTimeout(400);
+  const lines = page.getByTestId("entry");
+  const title = "strong";
+  return {
+    all: (await lines.locator(title).allInnerTexts()).map(line => line.replace(/\s+/g, "")),
+    taken: (await lines.and(page.locator('[aria-selected="true"]')).locator(title).allInnerTexts()).join(),
+    about: (await lines.locator(`${title} + span`).allInnerTexts())[0],
+  };
+}
+
+async function enter() {
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  await window.still(page);
+}
+
+const said = () => page.getByTestId("said").innerText();
+const things = () => page.locator("[data-testid=thing]").evaluateAll(all => all.map(it => it.getAttribute("aria-label")));
+
+test("A question about the computer is answered, though a file has that sentence", async () => {
+  const { taken, about } = await say("Why is my computer slow?");
+  assert.equal(taken, "Why it's slow");
+  await enter();
+  assert.ok((await said()).length > 20);
+  assert.equal((await said()).trim(), about.trim(), "Enter says what the line said already");
+});
+
+test("What can't be done is said, and opens no file that mentions it", async () => {
+  const { taken } = await say("Open a terminal");
+  assert.equal(taken, "Open a terminal in crossing");
+  await enter();
+  assert.match(await said(), /can't open a terminal in this window yet/);
+});
+
+test("What was changed is compared, and stands there once", async () => {
+  const { all, taken } = await say("what did I change");
+  assert.equal(taken, "Show what changed in crossing");
+  assert.ok(!all.includes("WhatdidIchange?"), "The same comparison isn't offered twice");
+  await page.keyboard.press("Escape");
+});
+
+test("Half a name finds the file, and a name inside files only offers to look there", async () => {
+  const half = await say("timeta");
+  assert.equal(half.taken.replace(/\s+/g, ""), "src/timetable.rs");
+  const inside = await say("HourTick");
+  assert.equal(inside.taken, "Ask");
+  assert.equal(inside.all.at(-1), "Find“HourTick”infiles");
+  assert.ok(!inside.all.some(line => line.includes("timetable")));
+  assert.equal((await say("tasks")).taken, "Ask", "tests/checkout.rs only has these letters somewhere");
+  await say("timeta");
+  await enter();
+  assert.ok((await things()).includes("src/timetable.rs"));
+});
+
+test("Questions about mail are asked, and a note is opened by its name", async () => {
+  for (const words of ["What needs a reply?", "Pull up Kenji's email about the final headcount."]) {
+    assert.equal((await say(words)).taken, "Ask", words);
+  }
+  const { taken } = await say("Open the note “Packing for Tokyo”");
+  assert.equal(taken, "Open “Packing for Tokyo”");
+  await enter();
+  await page.locator(".w-answer-body h1").first().waitFor();
+  assert.ok(!(await things()).some(name => /AGENTS|day\.md|mail\.rs/.test(name)), "None of the files was opened");
+});
+
+test("A setting is changed by saying it, and undone the same way", async () => {
+  assert.equal((await say("bigger text")).taken, "Make the text larger, 15 to 17");
+  await enter();
+  assert.match(await said(), /now 17/);
+  assert.equal((await say("undo that")).taken, "Undo the last change");
+  await enter();
+  assert.match(await said(), /15/);
+  assert.equal((await say("what does dark mode do in this project?")).taken, "Ask");
+  await page.keyboard.press("Escape");
+  // While the service is busy with the repository, it says so, and the window asks again.
+  page.wrong = page.wrong.filter(line => !line.includes("429"));
+  window.clean(page);
+});
