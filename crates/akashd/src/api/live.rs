@@ -54,7 +54,7 @@ impl From<Error> for Fault {
             Error::Denied | Error::Private | Error::FolderBlocked => StatusCode::FORBIDDEN,
             Error::Missing | Error::NoUndo => StatusCode::NOT_FOUND,
             Error::Conflict
-            | Error::OpenTerminal
+            | Error::OpenTerminal { .. }
             | Error::Superseded
             | Error::NameTaken
             | Error::NotEmpty

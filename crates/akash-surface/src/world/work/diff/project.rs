@@ -148,7 +148,7 @@ impl Files {
         });
         view! {
             <nav class="change" aria-label="Changed files">
-                <small>"Since the last commit"</small>
+                <small>"Comparison with the last commit"</small>
                 {many}
             </nav>
         }

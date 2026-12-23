@@ -32,6 +32,7 @@ pub(super) fn routes(api: Routes) -> Routes {
         .route("/api/run/get", post(get).layer(SMALL))
         .route("/api/run/answer", post(answer).layer(SMALL))
         .route("/api/run/stop", post(stop).layer(SMALL))
+        .route("/api/run/seen", post(seen).layer(SMALL))
         .route("/api/run/resume", post(resume).layer(SMALL))
         .route("/api/run/review", post(review).layer(SMALL))
         .route("/api/run/file", post(file).layer(SMALL))
@@ -74,6 +75,10 @@ async fn answer(State(s): Shared, Body(request): Body<RunAnswer>) -> Reply<Json<
 
 async fn stop(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<Run>> {
     wait(s, move |s| Ok(Json(s.runs.stop(&run.run_id)?))).await
+}
+
+async fn seen(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<Run>> {
+    wait(s, move |s| Ok(Json(s.runs.seen(&run.run_id)?))).await
 }
 
 async fn resume(State(s): Shared, Body(request): Body<RunResume>) -> Reply<Json<Run>> {

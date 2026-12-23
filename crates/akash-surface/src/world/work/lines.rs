@@ -11,16 +11,17 @@ use std::{
 
 use leptos::{html, prelude::*};
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
-use web_sys::{ClipboardEvent, DomRect, Element, Event, HtmlElement, KeyboardEvent, Node};
+use web_sys::{DomRect, Element, Event, HtmlElement, KeyboardEvent, Node};
 
 use super::{
     super::measure,
+    patch::write,
     state::{File, State, Top, Work},
     text::{Span, Spot, Text, units},
 };
 
 /// Lines in one block.
-const BLOCK: usize = 50;
+pub(super) const BLOCK: usize = 50;
 /// How far `Alt PgDn` goes.
 const STRIDE: isize = 50;
 /// The longest that drawing may take within one frame.
@@ -29,26 +30,56 @@ const SLICE_MS: f64 = 6.0;
 /// few frames.
 const SETTLING: u8 = 3;
 
-struct Block {
-    element: HtmlElement,
-    first: usize,
-    count: usize,
-    filled: Cell<bool>,
+pub(super) struct Block {
+    pub element: HtmlElement,
+    pub first: usize,
+    pub count: usize,
+    pub filled: Cell<bool>,
 }
 
-struct Sheet {
-    file: File,
-    scroller: HtmlElement,
-    blocks: RefCell<Vec<Block>>,
+pub(super) struct Sheet {
+    pub file: File,
+    pub scroller: HtmlElement,
+    pub blocks: RefCell<Vec<Block>>,
+    /// Which text of the file was drawn.
+    pub drawn: Cell<u32>,
     /// The row with the caret.
     here: RefCell<Option<Element>>,
     /// Goes up with every drawing, so that an older one stops.
     drawing: Cell<u32>,
     putting: Cell<u32>,
     /// The view is on its way to a line, so what passes by doesn't count.
-    holding: Cell<bool>,
+    pub holding: Cell<bool>,
+    /// Several keys are making one letter, and the browser writes it into its row.
+    pub composing: Cell<bool>,
+    /// Another text came meanwhile and isn't drawn yet.
+    pub late: Cell<bool>,
     waiting: Cell<bool>,
-    width: Cell<i32>,
+    /// How wide a letter is, how high a line and how wide the view, in the view's own pixels.
+    size: Cell<(f64, f64, f64)>,
+    /// How high the view is.
+    high: Cell<f64>,
+    digits: Cell<usize>,
+    pub widest: Cell<usize>,
+}
+
+impl Block {
+    pub fn new(first: usize, count: usize) -> Self {
+        let block = Self {
+            element: new("div", "w-work-block"),
+            first,
+            count,
+            filled: Cell::new(false),
+        };
+        block.number();
+        block
+    }
+
+    /// Tells the rows where to count from.
+    pub fn number(&self) {
+        let style = self.element.style();
+        let _ = style.set_property("--from", &self.first.to_string());
+    }
 }
 
 #[component]
@@ -73,6 +104,11 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             sheet.set_value(Some(Rc::new(Sheet::new(file, node.into()))));
         }
         with(&|sheet| {
+            // A letter that isn't complete yet lives only in its row.
+            if sheet.composing.get() {
+                sheet.late.set(true);
+                return;
+            }
             match before.flatten() {
                 Some((turn, _)) if turn == now.0 => sheet.guess(),
                 _ => sheet.draw(),
@@ -85,8 +121,12 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
         Some(now)
     });
     Effect::new(move |_| {
+        file.draft.edits.track();
         file.span.track();
-        with(&|sheet| sheet.mark());
+        with(&|sheet| {
+            sheet.follow();
+            sheet.mark();
+        });
     });
     measure::size(node, move |_| with(&|sheet| sheet.resized()));
 
@@ -109,8 +149,11 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             class="source w-work-lines"
             role="textbox"
             tabindex="0"
+            contenteditable="true"
+            spellcheck="false"
+            autocapitalize="off"
+            translate="no"
             aria-multiline="true"
-            aria-readonly="true"
             aria-label=file.path.get_value()
             aria-busy=move || (file.state.get() == State::Loading).then_some("true")
             data-first
@@ -121,24 +164,16 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             on:pointerdown=move |_| with(&|sheet| sheet.touched())
             on:focus=move |_| with(&|sheet| sheet.show_selection())
             on:keydown=move |event| with(&|sheet| sheet.press(&event))
-            on:copy=move |event| copy(file, &event)
-        ></div>
-    }
-}
+            on:beforeinput=move |event| with(&|sheet| sheet.before_input(&event))
+            on:compositionstart=move |_| with(&|sheet| sheet.compose())
+            on:compositionend=move |event| with(&|sheet| sheet.composed(&event))
+            on:copy=move |event| with(&|sheet| {
+                sheet.copy(&event);
+            })
+            on:cut=move |event| with(&|sheet| sheet.cut(&event))
+            on:paste=move |event| with(&|sheet| sheet.paste(&event))
 
-/// The text itself, without line numbers and as the file has it.
-fn copy(file: File, event: &ClipboardEvent) {
-    let span = file.span.get_untracked();
-    if span.is_caret() {
-        return;
-    }
-    let text = file
-        .text
-        .with_value(|text| text.between(span.start(), span.end()));
-    if let Some(board) = event.clipboard_data()
-        && board.set_data("text/plain", &text).is_ok()
-    {
-        event.prevent_default();
+        ></div>
     }
 }
 
@@ -151,9 +186,15 @@ impl Sheet {
             here: RefCell::new(None),
             drawing: Cell::new(0),
             putting: Cell::new(0),
+            drawn: Cell::new(0),
             holding: Cell::new(false),
+            composing: Cell::new(false),
+            late: Cell::new(false),
             waiting: Cell::new(false),
-            width: Cell::new(0),
+            size: Cell::new((1.0, 1.0, 0.0)),
+            high: Cell::new(0.0),
+            digits: Cell::new(0),
+            widest: Cell::new(0),
         }
     }
 
@@ -162,6 +203,8 @@ impl Sheet {
     fn draw(self: &Rc<Self>) {
         let drawing = self.drawing.get().wrapping_add(1);
         self.drawing.set(drawing);
+        self.drawn.set(self.file.turn.get_untracked());
+        self.file.take_moves();
         self.scroller.set_text_content(None);
         *self.here.borrow_mut() = None;
         if self.file.state.get_untracked() != State::Ready {
@@ -171,17 +214,7 @@ impl Sheet {
         let count = self.file.text.with_value(|text| text.lines().len());
         let blocks: Vec<Block> = (0..count)
             .step_by(BLOCK)
-            .map(|first| {
-                let element = new("div", "w-work-block");
-                let style = element.style();
-                let _ = style.set_property("--from", &first.to_string());
-                Block {
-                    element,
-                    first,
-                    count: BLOCK.min(count - first),
-                    filled: Cell::new(false),
-                }
-            })
+            .map(|first| Block::new(first, BLOCK.min(count - first)))
             .collect();
         let all = document().create_document_fragment();
         for block in &blocks {
@@ -198,20 +231,38 @@ impl Sheet {
     fn guess(&self) {
         let blocks = self.blocks.borrow();
         let Some(last) = blocks.last() else { return };
-        let digits = (last.first + last.count).to_string().len().max(2);
-        let (letter, height, width) = self.measure();
-        let style = self.scroller.style();
-        let _ = style.set_property("--digits", &digits.to_string());
-        let room = width / letter - digits as f64 - 3.0;
+        self.measure();
+        self.count(last.first + last.count);
+        self.file.text.with_value(|text| {
+            let widest = text.lines().iter().map(|line| units(&line.text)).max();
+            self.widest.set(widest.unwrap_or_default());
+        });
+        let widest = self.widest.get().to_string();
+        let _ = self.scroller.style().set_property("--widest", &widest);
+        self.expect(&blocks);
+    }
+
+    /// The numbers take as much room as the last one needs.
+    pub(super) fn count(&self, lines: usize) {
+        let digits = lines.to_string().len().max(2);
+        if self.digits.replace(digits) != digits {
+            let style = self.scroller.style();
+            let _ = style.set_property("--digits", &digits.to_string());
+        }
+    }
+
+    /// How much room the line numbers take.
+    pub(super) fn numbers(&self) -> f64 {
+        (self.digits.get() + 2) as f64 * self.size.get().0
+    }
+
+    pub(super) fn expect(&self, blocks: &[Block]) {
+        let (letter, height, width) = self.size.get();
+        let room = width / letter - self.digits.get() as f64 - 3.0;
         let room = room.max(10.0) as usize;
         let wraps = self.scroller.has_attribute("data-wrap");
         self.file.text.with_value(|text| {
-            if !wraps {
-                let widest = text.lines().iter().map(|line| units(&line.text)).max();
-                let widest = widest.unwrap_or_default().to_string();
-                let _ = style.set_property("--widest", &widest);
-            }
-            for block in blocks.iter() {
+            for block in blocks {
                 let lines = &text.lines()[block.first..block.first + block.count];
                 let rows: usize = if wraps {
                     let rows = |line: &super::text::Line| units(&line.text).div_ceil(room).max(1);
@@ -226,21 +277,17 @@ impl Sheet {
         });
     }
 
-    /// How wide a letter is, how high a line and how wide the view, in the view's own
-    /// pixels. All at once, because each look after a change costs a layout.
-    fn measure(&self) -> (f64, f64, f64) {
+    /// All at once, because each look after a change costs a layout.
+    fn measure(&self) {
         const MANY: usize = 100;
         let probe = new("div", "w-work-probe");
         probe.set_text_content(Some(&"0".repeat(MANY)));
         let _ = self.scroller.append_child(&probe);
-        let size = (
-            f64::from(probe.offset_width()) / MANY as f64,
-            f64::from(probe.offset_height()),
-        );
-        let width = self.scroller.client_width();
-        self.width.set(width);
+        let letter = f64::from(probe.offset_width()) / MANY as f64;
+        let height = f64::from(probe.offset_height());
+        let width = f64::from(self.scroller.client_width());
+        self.size.set((letter.max(1.0), height.max(1.0), width));
         probe.remove();
-        (size.0.max(1.0), size.1.max(1.0), f64::from(width))
     }
 
     fn fill(&self, block: &Block) {
@@ -252,11 +299,7 @@ impl Sheet {
         self.file.text.with_value(|text| {
             for line in &text.lines()[block.first..block.first + block.count] {
                 let Ok(row) = row.clone_node() else { continue };
-                if line.text.is_empty() {
-                    let _ = row.append_child(&new("br", ""));
-                } else {
-                    row.set_text_content(Some(&line.text));
-                }
+                write(row.unchecked_ref(), line);
                 let _ = rows.append_child(&row);
             }
         });
@@ -287,7 +330,7 @@ impl Sheet {
     }
 
     /// The row of a line, filled by now.
-    fn row(&self, line: usize) -> Option<Element> {
+    pub(super) fn row(&self, line: usize) -> Option<Element> {
         let blocks = self.blocks.borrow();
         let at = blocks.partition_point(|block| block.first + block.count <= line);
         let block = blocks.get(at)?;
@@ -298,7 +341,7 @@ impl Sheet {
             .item(u32::try_from(line - block.first).ok()?)
     }
 
-    fn mark(&self) {
+    pub(super) fn mark(&self) {
         let span = self.file.span.get_untracked();
         if self.is_all() && span != self.everything() {
             let _ = self.scroller.remove_attribute("data-all");
@@ -319,7 +362,7 @@ impl Sheet {
     // Where the view stands.
 
     /// The view's rectangle, and by how much the world is zoomed.
-    fn seen(&self) -> Option<(DomRect, f64)> {
+    pub(super) fn seen(&self) -> Option<(DomRect, f64)> {
         let rect = self.scroller.get_bounding_client_rect();
         let width = f64::from(self.scroller.offset_width());
         (width > 0.0 && rect.width() > 0.0).then(|| {
@@ -329,7 +372,7 @@ impl Sheet {
     }
 
     /// Goes to the line that was at the top, or brings the caret to the middle.
-    fn put(self: &Rc<Self>) {
+    pub(super) fn put(self: &Rc<Self>) {
         let putting = self.putting.get().wrapping_add(1);
         self.putting.set(putting);
         self.holding.set(true);
@@ -434,7 +477,7 @@ impl Sheet {
         }));
     }
 
-    fn scrolled(self: &Rc<Self>) {
+    pub(super) fn scrolled(self: &Rc<Self>) {
         if self.holding.get() || self.waiting.replace(true) {
             return;
         }
@@ -462,12 +505,27 @@ impl Sheet {
         }
     }
 
+    /// A sentence below the lines takes some of their height, and the caret stays in sight.
     fn resized(self: &Rc<Self>) {
-        let width = self.scroller.client_width();
-        if self.width.get() != width {
+        let width = f64::from(self.scroller.client_width());
+        let was = self.high.replace(f64::from(self.scroller.client_height()));
+        if self.size.get().2 != width {
             self.guess();
             self.put();
+        } else if self.has_focus() && self.high.get() < was && self.had_caret(was) {
+            self.reveal();
         }
+    }
+
+    /// Whether the caret was in sight when the view was so high.
+    fn had_caret(&self, high: f64) -> bool {
+        let head = self.file.span.get_untracked().head;
+        let letter = self.row(head.line).map(|row| letter_at(&row, head.at));
+        letter
+            .zip(self.seen())
+            .is_some_and(|(letter, (view, scale))| {
+                letter.bottom() > view.top() && letter.top() < view.top() + high * scale
+            })
     }
 
     /// Fractions of a pixel count too, or a line would creep with every way back.
@@ -475,19 +533,19 @@ impl Sheet {
         number(&self.scroller, "scrollTop")
     }
 
-    fn left(&self) -> f64 {
+    pub(super) fn left(&self) -> f64 {
         number(&self.scroller, "scrollLeft")
     }
 
     // The selection.
 
-    fn has_focus(&self) -> bool {
+    pub(super) fn has_focus(&self) -> bool {
         document()
             .active_element()
             .is_some_and(|active| active == *self.scroller)
     }
 
-    fn spot(&self, node: &Node, offset: u32) -> Option<Spot> {
+    pub(super) fn spot(&self, node: &Node, offset: u32) -> Option<Spot> {
         let blocks = self.blocks.borrow();
         let last = |block: &Block| block.first + block.count - 1;
         let end = |line| {
@@ -531,7 +589,10 @@ impl Sheet {
         }
     }
 
-    fn read_selection(&self) {
+    pub(super) fn read_selection(&self) {
+        if self.composing.get() {
+            return;
+        }
         let Ok(Some(selection)) = document().get_selection() else {
             return;
         };
@@ -551,7 +612,7 @@ impl Sheet {
         }
     }
 
-    fn everything(&self) -> Span {
+    pub(super) fn everything(&self) -> Span {
         Span {
             anchor: Spot::default(),
             head: self.file.text.with_value(Text::end),
@@ -560,11 +621,11 @@ impl Sheet {
 
     /// Everything is selected. That shows by itself, because a selection makes the browser
     /// lay out every block, which takes seconds for a long file.
-    fn is_all(&self) -> bool {
+    pub(super) fn is_all(&self) -> bool {
         self.scroller.has_attribute("data-all")
     }
 
-    fn select_all(&self) {
+    pub(super) fn select_all(&self) {
         let _ = self.scroller.set_attribute("data-all", "");
         self.show_selection();
         self.file.span.set(self.everything());
@@ -578,7 +639,7 @@ impl Sheet {
         }
     }
 
-    fn show_selection(&self) {
+    pub(super) fn show_selection(&self) {
         let Ok(Some(selection)) = document().get_selection() else {
             return;
         };
@@ -603,26 +664,49 @@ impl Sheet {
 
     fn press(self: &Rc<Self>, event: &KeyboardEvent) {
         self.holding.set(false);
+        // The browser tells about a new selection only later, and a key can come before that.
+        self.read_selection();
+        if self.takes(event) {
+            event.prevent_default();
+            return;
+        }
         let ctrl = event.ctrl_key() || event.meta_key();
         let text = self.file.text;
         let (first, last) = (Spot::default(), text.with_value(Text::end));
-        let head = self.file.span.get_untracked().head;
+        let span = self.file.span.get_untracked();
         let to = match (event.key().as_str(), ctrl, event.alt_key()) {
             ("a" | "A", true, false) => {
                 event.prevent_default();
                 return self.select_all();
             }
-            ("Home", _, false) => first,
-            ("End", _, false) => last,
-            ("PageDown", false, true) => stride(head, STRIDE, last),
-            ("PageUp", false, true) => stride(head, -STRIDE, last),
+            ("Home", true, false) => first,
+            ("End", true, false) => last,
+            ("PageDown", false, true) => stride(span.head, STRIDE, last),
+            ("PageUp", false, true) => stride(span.head, -STRIDE, last),
+            ("ArrowLeft" | "ArrowUp" | "Home" | "PageUp", ..) if self.is_all() => first,
+            ("ArrowRight" | "ArrowDown" | "End" | "PageDown", ..) if self.is_all() => last,
+            // The browser would stop where a long line wraps.
+            ("Home", false, false) => Spot::new(span.head.line, 0),
+            ("End", false, false) => {
+                let long = text.with_value(|text| units(text.line(span.head.line)));
+                Spot::new(span.head.line, long)
+            }
             _ => return,
         };
         event.prevent_default();
-        self.file.span.set(Span::caret(to));
-        self.file.top.set_value(None);
-        self.put();
-        self.show_selection();
+        let is_here = to.line == span.head.line && !self.is_all();
+        let anchor = if event.shift_key() { span.anchor } else { to };
+        self.file.span.set(Span { anchor, head: to });
+        self.mark();
+        if is_here {
+            self.show_selection();
+            self.reveal();
+            self.scrolled();
+        } else {
+            self.file.top.set_value(None);
+            self.put();
+            self.show_selection();
+        }
     }
 }
 
@@ -630,7 +714,7 @@ fn stride(from: Spot, by: isize, last: Spot) -> Spot {
     Spot::new(from.line.saturating_add_signed(by).min(last.line), 0)
 }
 
-fn new(tag: &str, class: &str) -> HtmlElement {
+pub(super) fn new(tag: &str, class: &str) -> HtmlElement {
     let element = document()
         .create_element(tag)
         .expect("The browser knows this element");
@@ -641,7 +725,7 @@ fn new(tag: &str, class: &str) -> HtmlElement {
 }
 
 /// Where a letter stands. The row itself, if it has none.
-fn letter_at(row: &Element, at: usize) -> DomRect {
+pub(super) fn letter_at(row: &Element, at: usize) -> DomRect {
     let letter = || {
         let text = row.first_child()?;
         let long = units(&text.node_value()?);

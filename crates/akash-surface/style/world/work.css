@@ -187,18 +187,46 @@
   gap: var(--space-6);
 }
 
-.w-work-file > header > :is(h3, button:first-child) {
+.w-work-path {
+  display: flex;
+  justify-content: start;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.w-work-path code {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.w-work-path code:last-child {
+  flex: none;
+  max-width: 100%;
 }
 
 .w-work-file h3 {
   color: var(--ink);
 }
 
-.w-work-file small {
+.w-work-file > header small {
+  flex: none;
   white-space: nowrap;
+}
+
+.w-work-said.needs {
+  color: var(--needs);
+}
+
+/* What happened to the file */
+.w-work-told p {
+  padding: var(--space-2) var(--space-4);
+  border-top: var(--hairline) solid var(--rule);
+  font-size: var(--size-control);
+}
+
+.w-work-told .link {
+  flex: none;
+  margin-left: auto;
 }
 
 .w-work-file > .notice {
@@ -311,6 +339,53 @@
 
 .w-work-lines:not([data-wrap]) .w-work-line {
   white-space: pre;
+}
+
+/* Two versions of the same lines. They stand below the text, so nothing moves under the
+   hands of whoever still types. */
+
+.w-work-choice {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--hairline) solid var(--rule);
+  font-size: var(--size-control);
+}
+
+.w-work-choice .line {
+  flex-wrap: wrap;
+}
+
+.w-work-choice .link {
+  min-height: var(--height-quiet);
+}
+
+.w-work-versions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.w-work-versions h4 {
+  margin: 0;
+  color: var(--quiet);
+  font: inherit;
+}
+
+.w-work-version {
+  max-height: 12em;
+  overflow: auto;
+  color: var(--body);
+  counter-reset: w-line var(--from);
+  scrollbar-width: thin;
+  user-select: text;
+}
+
+.w-work-version mark {
+  color: var(--ink);
+  background: var(--action-wash);
+  border-radius: var(--radius-mark);
 }
 
 .w-work-probe {

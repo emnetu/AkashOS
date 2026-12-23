@@ -281,7 +281,8 @@ impl Desk {
             }
             .into());
         }
-        let copy = Copy::open(&*self.project, &self.office.store, &self.run)?;
+        let may = &record.may_change;
+        let copy = Copy::open(&*self.project, &self.office.store, &self.run, may)?;
         let listed = record.listed.is_some();
         let now_ms = self.office.kernel.now_ms();
         call(&copy, name, input, listed, now_ms, &self.stop)
