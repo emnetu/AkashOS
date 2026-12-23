@@ -127,6 +127,9 @@ pub enum Deed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<ProjectId>,
         task: String,
+        /// The person explicitly asked for practice, even if a model is connected.
+        #[serde(default)]
+        practice: bool,
     },
     AnswerRun {
         run: RunId,

@@ -1068,7 +1068,11 @@ async fn words_in_the_asking_field_become_offers() {
     let project = river.project.clone();
     assert_eq!(
         ask(agent).await.offers[0].deed,
-        Deed::PrepareRun { project, task }
+        Deed::PrepareRun {
+            project,
+            task,
+            practice: false,
+        }
     );
 
     let question = "what does dark mode do in this project?";

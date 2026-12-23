@@ -160,7 +160,7 @@ fn brief(offer: &Offer) -> String {
         Deed::Find { project, words } => {
             format!("find {} {words}", project.as_ref().unwrap().0)
         }
-        Deed::PrepareRun { project, task } => {
+        Deed::PrepareRun { project, task, .. } => {
             let place = project
                 .as_ref()
                 .map_or(String::new(), |p| format!(" {}", p.0));
@@ -361,6 +361,23 @@ fn a_task_for_a_project_goes_to_an_agent_and_other_instructions_do_not() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+#[test]
+fn asking_for_practice_survives_the_offer() {
+    for (asked, practice) in [
+        ("Start a practice agent to Check it", true),
+        ("Start an agent to Check it", false),
+        ("Have an agent check the practice notes", false),
+    ] {
+        assert!(
+            matches!(
+                offered(asked, &here("harbor"))[0].deed,
+                Deed::PrepareRun { practice: actual, .. } if actual == practice
+            ),
+            "{asked}"
+        );
+    }
 }
 
 #[test]
