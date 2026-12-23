@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { origin, send } from "./contract.mjs";
 import { file, findInProject, grant, halfName, NotBuilt, route, word } from "./day-project.mjs";
-import { action, answer, ask, named, onScreen, show, type, use } from "./day-ui.mjs";
+import { action, answer, ask, named, onScreen, readLines, show, type, use } from "./day-ui.mjs";
 import { loopback } from "./faults.mjs";
 
 const filename = basename(file);
@@ -232,14 +232,19 @@ export async function compare({ page, repo, photo, confirm }) {
   const open = action(page, /^(compare( changes| last commit)?|show (diff|changes)|working changes)$/i);
   if (await open.isVisible()) await open.click();
   else await ask(page, `compare changes in ${file}`);
-  const diff = page.getByRole("article", { name: /changes since the last commit|working changes/i });
-  const before = diff.getByText(versions.original);
-  const after = diff.getByText(versions.incoming.line);
-  await answer(page, before, "the original line in a comparison");
-  await show(after, "the other writer's line in the same comparison");
-  await show(diff.getByText(/before.*after/i), "a labelled difference");
-  assert(await onScreen(before) && await onScreen(after), "Both sides of the change must be in sight.");
-  await photo("changes");
+  const name = /changes since the last commit|working changes/i;
+  const diff = page.getByRole("article", { name }).or(page.getByLabel(name));
+  await answer(page, diff.getByText(file, { exact: true }), `a comparison of ${filename}`);
+  const number = new RegExp(`^${versions.index + 1}$`);
+  const changed = (title, sign) => diff.getByRole("button")
+    .filter({ has: page.getByTitle(title, { exact: true }).filter({ hasText: number, visible: true }) })
+    .filter({ has: page.getByText(sign, { exact: true }).filter({ visible: true }) });
+  const before = changed("Before", "-");
+  const after = changed("After", "+");
+  await show(before, "the removed line with its original number");
+  await show(after, "the added line with its new number");
+  const code = before.or(after).getByRole("code");
+  await readLines(page, code, { path: file, lines: [versions.original, versions.incoming.line] }, photo, "changes");
   return `Read the old and new text at ${filename}:${versions.index + 1}.`;
 }
 

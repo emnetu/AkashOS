@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { enterWindow, events, origin } from "./contract.mjs";
 import { projectName, standing, withProjectCopy } from "./day-project.mjs";
 import { onScreen } from "./day-ui.mjs";
-import { withLoad, withoutBuilds } from "./load.mjs";
+import { withBuildMonitor, withLoad } from "./load.mjs";
 import { timingSeries } from "./performance.mjs";
 import { demoQuery, replies } from "./requests.mjs";
 import { judge } from "./score.mjs";
@@ -23,6 +23,11 @@ function observeAsk({ query, ids }) {
       else when(name, ready);
     });
   }
+  window.addEventListener("input", event => {
+    if (event.target === input && input.value === query) {
+      performance.mark("qa-query", { startTime: event.timeStamp });
+    }
+  }, true);
   window.addEventListener("keydown", event => {
     if (event.ctrlKey && event.code === "KeyK") {
       performance.mark("qa-key", { startTime: event.timeStamp });
@@ -53,10 +58,10 @@ function observeZoom() {
   }).observe(world, { attributes: true, attributeFilter: ["data-moving"] });
 }
 
-async function waitForMark(page, name) {
+async function waitForMark(page, name, hold = 400) {
   await page.waitForFunction(name => performance.getEntriesByName(`qa-${name}`).length, name);
   // Allow presentation feedback to arrive before typing or ending the trace.
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(hold);
 }
 
 async function firstContent(page, cdp) {
@@ -96,7 +101,7 @@ async function asking(page, cdp, query, path) {
   const data = await trace(cdp, async () => {
     await page.evaluate(observeAsk, { query, ids });
     await page.keyboard.press("Control+k");
-    await waitForMark(page, "ask");
+    await waitForMark(page, "ask", 1200);
     await page.keyboard.insertText(query);
     await page.keyboard.press("Enter");
     await file.or(unavailable).or(item).first().waitFor();
@@ -105,7 +110,8 @@ async function asking(page, cdp, query, path) {
   await saveTrace(path, data);
   const { mark, painted } = presentationTimeline(data, "key");
   const opened = painted("ask");
-  assert(mark("key") <= opened && opened <= mark("submit"), "Ask was not presented before submission");
+  assert(mark("key") <= opened && opened <= mark("query") && mark("query") <= mark("submit"),
+    "Ask was not presented before typing");
   const askMs = (opened - mark("key")) / 1000;
   if (!requests.length) {
     const editor = await file.first().isVisible();
@@ -181,19 +187,22 @@ export function nextSummary(cpuSlowdown, trials) {
     firstWordsMs: answered.length ? summary(answered.map(t => t.firstWordsMs)) : null, fixtureZoom, trials };
 }
 
-async function measure({ boot, servicePids }, dir, check) {
+async function measure({ boot, servicePids }, dir, check, between) {
   await standing(boot);
   await skipOnboarding(boot);
   check();
-  const { gpu, series } = await timingSeries(dir, nextTrial, check);
+  const { gpu, series } = await timingSeries(dir, nextTrial, trial => {
+    check();
+    trial.minFreeBytes = between(trial.start, trial.end).minFreeBytes;
+  });
   const runs = series.map(({ rate, trials }) => nextSummary(rate, trials));
   return { servicePids, gpu, runs, pass: runs.every(r => r.answered === r.trials.length) };
 }
 
 export function measureNext(executable, dir) {
   return withProjectCopy(executable, dir, async ({ binary, sandbox, repo, binarySha256 }) => {
-    const result = await withoutBuilds(check => withService(binary, sandbox,
-      state => withLoad(dir, () => measure(state, dir, check)), { project: repo.path }));
+    const result = await withBuildMonitor(check => withService(binary, sandbox,
+      state => withLoad(dir, between => measure(state, dir, check, between)), { project: repo.path }));
     return { revision: repo.revision, binarySha256, ...result };
   });
 }

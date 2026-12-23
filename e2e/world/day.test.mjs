@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { withChrome, withPage } from "../browser.mjs";
-import { openReview } from "../day-practice.mjs";
-import { halfName, word } from "../day-project.mjs";
+import { openReview, practiceReceipt } from "../day-practice.mjs";
+import { file, halfName, word } from "../day-project.mjs";
 import { terminal, whySlow } from "../day-system.mjs";
-import { find } from "../day-work.mjs";
+import { use } from "../day-ui.mjs";
+import { compare, edits, find } from "../day-work.mjs";
 import { checkStep } from "../day.mjs";
 
 test("Find keeps the mode and waits for the last batch and warning before paging", () =>
@@ -65,6 +66,35 @@ test("Find keeps the mode and waits for the last batch and warning before paging
     assert.deepEqual(pages, [`a.rs:3:1 ${word}`, `b.rs:8:1 ${word}`]);
   }), { checkGraphics: false }));
 
+test("comparison in a file checks both numbered changes and scrolls to read the clipped end", () =>
+  withChrome(browser => withPage(browser, async page => {
+    const repo = { original: "/// The hours are shown in the same order for all of the days of the week." };
+    const { incoming, draft } = edits(repo.original);
+    await page.setContent(`
+      <button>Compare</button>
+      <div aria-label="Changes since the last commit"><article>
+        <h3>${file}</h3>
+        <div style="overflow:auto;width:400px;white-space:pre">
+          <button><span title="Before">1</span><b>-</b><code>${repo.original}</code></button>
+          <button><span title="After">1</span><b>+</b><code>${incoming.line}</code></button>
+        </div>
+      </article></div>`);
+    const photos = [];
+    const check = () => compare({ page, repo, confirm: async () => {}, photo: name => photos.push(name) });
+    await check();
+    assert.deepEqual(photos, ["changes", "changes-end"]);
+    await page.getByRole("code").last().evaluate((el, text) => { el.textContent = text; }, draft.line);
+    await assert.rejects(check(), /Wrong lines/);
+  }), { checkGraphics: false }));
+
+test("an off-camera key hint is not an advertised alternative to Save", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent('<p style="transform:translateX(-3000px)">Save Ctrl S</p>');
+    const save = () => use(page, page.getByRole("button", { name: "Save" }), "Save",
+      { key: "Control+s", hint: /save ctrl s/i });
+    await assert.rejects(save(), /No visible Save/);
+  }), { checkGraphics: false }));
+
 test("review uses the answer receipt, then the flag, never an off-camera project heading", () =>
   withChrome(browser => withPage(browser, async page => {
     await page.setContent(`
@@ -84,6 +114,22 @@ test("review uses the answer receipt, then the flag, never an off-camera project
     assert(await flag.evaluate(button => button === document.activeElement));
     await flag.evaluate(button => button.remove());
     await assert.rejects(openReview(page), /in sight/);
+  }), { checkGraphics: false }));
+
+test("a practice receipt must show the same outcome for both files in the review", () =>
+  withChrome(browser => withPage(browser, async page => {
+    const receipt = async (other, style = "") => page.setContent(`
+      <p>practice-run.unmentioned.md Taken out.</p>
+      <section aria-label="Review the result"><ul aria-label="What changed">
+        <li>practice-run.md Taken out.</li>
+        <li style="${style}">practice-run.unmentioned.md ${other}.</li>
+      </ul></section>`);
+    await receipt("Put in");
+    await assert.rejects(practiceReceipt(page, "Taken out"), /unmentioned/);
+    await receipt("Taken out", "transform:translateX(-3000px)");
+    await assert.rejects(practiceReceipt(page, "Taken out"), /unmentioned/);
+    await receipt("Taken out");
+    await practiceReceipt(page, "Taken out");
   }), { checkGraphics: false }));
 
 test("a general refusal or unrelated terminal label is not the Windows explanation", () =>
