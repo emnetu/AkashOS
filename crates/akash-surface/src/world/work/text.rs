@@ -468,6 +468,24 @@ impl Text {
     }
 }
 
+/// Whether two texts are the same. Lines that nobody touched are the same piece of memory,
+/// so this is quick enough for every key.
+pub fn same(a: &[Line], b: &[Line]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.ending == b.ending && (Rc::ptr_eq(&a.text, &b.text) || a.text == b.text)
+        })
+}
+
+/// Where the caret stands after text was written at a spot.
+pub fn behind(from: Spot, text: &str) -> Spot {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    match text.rsplit_once('\n') {
+        Some((above, last)) => Spot::new(from.line + above.split('\n').count(), units(last)),
+        None => Spot::new(from.line, from.at + units(&text)),
+    }
+}
+
 fn shift(spot: &mut Spot, old: usize, new: usize) {
     spot.line = (spot.line + new).saturating_sub(old);
 }
@@ -517,6 +535,15 @@ pub fn unit(text: &str, character: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_caret_stands_behind_what_was_written() {
+        let from = Spot::new(3, 5);
+        assert_eq!(behind(from, "ab"), Spot::new(3, 7));
+        assert_eq!(behind(from, "é😀"), Spot::new(3, 8));
+        assert_eq!(behind(from, "a\r\nb\rcd"), Spot::new(5, 2));
+        assert_eq!(behind(from, "\n"), Spot::new(4, 0));
+    }
+
     use super::*;
 
     fn caret(line: usize, at: usize) -> Span {
