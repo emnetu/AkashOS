@@ -282,19 +282,22 @@ impl AkashFs {
         Ok(history)
     }
 
-    /// The newest change that can be undone, for "undo that". Its sentence says what it was:
-    /// "Deleted Lease draft". Undos are passed over, so asking for this and undoing it again
-    /// and again goes further and further back. What AkashOS did on its own is passed over
-    /// too, because nobody means that.
+    /// The newest change of the person that can be undone, for "undo that". Its sentence says
+    /// what it was: "Deleted Lease draft". Undos are passed over, so asking for this and undoing
+    /// it again and again goes further and further back. What somebody else did is passed over
+    /// too: the person may not have noticed it, and it has its own way back where it stands.
     pub fn newest_undoable(&self) -> Result<Option<PastChange>> {
-        self.newest(|row| row.undoes.is_none())
+        self.newest(|row| row.undoes.is_none(), |_| false)
     }
 
     /// The change that was undone last, for "bring that back". What it says of itself since
     /// then names the undo to undo. Doing that again and again brings back one change after
     /// the other. Once the change is forgotten, its undo stands for it.
+    ///
+    /// `None` as soon as the person did something new, as in every editor. Who asks for it
+    /// then doesn't think of what they undid before, and it might delete something.
     pub fn newest_undone(&self) -> Result<Option<PastChange>> {
-        let Some(undo) = self.newest(Row::goes_back)? else {
+        let Some(undo) = self.newest(Row::goes_back, |row| row.undoes.is_none())? else {
             return Ok(None);
         };
         let undone = self.past_change(undo.undoes)?.filter(|undone| {
@@ -303,12 +306,23 @@ impl AkashFs {
         Ok(undone.or(Some(undo)))
     }
 
-    fn newest(&self, is_meant: impl Fn(&Row) -> bool) -> Result<Option<PastChange>> {
+    /// The person's newest that is meant and can be undone, unless one that `ends` it is newer.
+    fn newest(
+        &self,
+        is_meant: impl Fn(&Row) -> bool,
+        ends: impl Fn(&Row) -> bool,
+    ) -> Result<Option<PastChange>> {
         let now_ms = self.kernel.now_ms();
         let store = self.store.read()?;
         for row in rows_before(&store, u64::MAX, now_ms)? {
             let row = row?;
-            if row.by == Actor::AkashOs || !is_meant(&row) {
+            if row.by != Actor::Person {
+                continue;
+            }
+            if ends(&row) {
+                break;
+            }
+            if !is_meant(&row) {
                 continue;
             }
             let change = store.past(&row, now_ms)?;

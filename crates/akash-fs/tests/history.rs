@@ -512,6 +512,34 @@ fn undoing_again_and_again_goes_further_and_further_back() {
 }
 
 #[test]
+fn after_something_new_nothing_older_comes_back_by_itself() {
+    let (_, fs) = new();
+    let me = fs.by(Actor::Person);
+    let agent = fs.by(Actor::Agent {
+        run: RunId("run-1".into()),
+    });
+    let last = || Some(fs.newest_undone().unwrap()?.sentence);
+    me.put(lease()).unwrap();
+    let deleted = me.remove(&lease().id).unwrap().unwrap();
+    let undo = undone(&me, deleted.seq);
+    // The person can't know what an agent does in the meantime.
+    agent.pin(&pin(view("This week"))).unwrap();
+    assert_eq!(last().as_deref(), Some("Deleted Lease draft"));
+
+    let changed = me.set(Setting::TextSize(18), None).unwrap().unwrap();
+    assert_eq!(last(), None);
+    // When that is undone it can come back, and then nothing else does.
+    let newer = undone(&me, changed.seq);
+    assert_eq!(last(), Some(changed.sentence));
+    undone(&me, newer.seq);
+    assert_eq!(last(), None);
+
+    // Whoever picks the older one from the list still gets it.
+    undone(&me, undo.seq);
+    assert_eq!(fs.get(&lease().id).unwrap(), None);
+}
+
+#[test]
 fn an_undo_can_be_undone_even_when_the_change_itself_is_forgotten() {
     let (kernel, fs) = new();
     let me = fs.by(Actor::Person);
@@ -588,16 +616,17 @@ fn the_history_is_narrowed_down_by_words_and_without_undos() {
 }
 
 #[test]
-fn undo_that_means_the_newest_change_that_can_be_undone() {
+fn undo_that_means_the_newest_change_of_the_person_that_can_be_undone() {
     let (_, fs) = new();
     let (me, terminal) = (fs.by(Actor::Person), fs.by(Actor::Terminal));
     let newest = || fs.newest_undoable().unwrap().map(|change| change.sentence);
     assert_eq!(newest(), None);
-    // Nobody means what AkashOS did by itself.
+    // Nobody means what AkashOS or a program did by itself.
     fs.put(note("Welcome", "Hello.")).unwrap();
+    terminal.put(note("Welcome", "Hello again.")).unwrap();
     assert_eq!(newest(), None);
     me.pin(&pin(view("This week"))).unwrap();
-    terminal.put(lease()).unwrap();
+    me.put(lease()).unwrap();
     assert_eq!(newest().unwrap(), "Changed Lease draft");
     // Nobody can undo what is no longer there.
     fs.put(note("Lease", "One month of notice.")).unwrap();
