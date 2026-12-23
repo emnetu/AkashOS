@@ -94,9 +94,9 @@ fn media_path(path: &str) -> bool {
     path.len() <= 256 && path.split('/').all(id)
 }
 
-// Source text is data, not generated copy. A real letter or note may contain
-// paragraphs, addresses and literal URLs. Only typed media paths are resources.
-fn valid_item(item: &Item) -> bool {
+/// Source text is data, not generated copy. A real letter or note may contain
+/// paragraphs, addresses and literal URLs. Only typed media paths are resources.
+pub fn valid_item(item: &Item) -> bool {
     if !id(item.id.as_str())
         || item.title.trim().is_empty()
         || item.title.len() > 1024

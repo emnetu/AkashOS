@@ -28,9 +28,17 @@ handler, a replacement system prompt and no project working directory or
 configuration discovery. The CLI itself still needs its own configuration,
 keychain and network; this is not an OS sandbox.
 
-The model receives the request, card catalog, schema, and up to 48 matching
-item IDs with typed facts. Item bodies, subjects, names, tags, filenames and
-addresses are not prompt material. Only selected IDs can populate cards.
+The model receives the request, card catalog, schema and up to 48 matching
+items as untrusted JSON. This includes titles, people's names, typed facts,
+short descriptions and, for the first 16 matches, up to 600 characters of
+message, note or detail text each. The request and item data together are
+capped at 32 KiB; the lowest-ranked extracts go first. Email addresses are
+removed even from prose and the request. Media paths, links to other items,
+tags and unrelated items are not included.
+
+Only IDs in that prompt can populate cards. The provider has no tools and a
+plan cannot take actions. Hostile text could still influence the model's
+wording or choice of items; the view identifies the provider and model.
 Generated prose is the model's own wording, not independently verified fact.
 Invalid output gets at most one correction. Connection and turn deadlines are
 12 and 35 seconds respectively. Dropping the response cancels the operation.
@@ -48,7 +56,10 @@ Anthropic or OpenAI API key was available. For Quality builds only, feature
 no path; the adapters add `/v1`. Use only disposable data and simulated keys.
 
 One live Copilot request through the signed-in CLI returned a valid plan for
-fictional unread mail, bound to the actual supplied item. That smoke test took
-4.04 s including startup and account discovery. It did not measure retries.
+fictional unread mail, bound to the actual supplied item (4.04 s including
+startup and account discovery, retries not measured). A separate single turn
+with a hostile fictional email returned a valid bound view without the extra
+field or the exact title the email demanded. That test took 4.66 s. This is one
+observation, not a guarantee that prompts can prevent instruction following.
 The earlier protocol-3 handshake failed before any model request. Interactive
 device authorization was not exercised. Live tests are ignored by default.
