@@ -38,14 +38,37 @@ pub fn days(changes: &[PastChange], clock: &Clock) -> Vec<(String, Vec<PastChang
     days
 }
 
-/// Who did it, unless it was the person.
-pub fn who(by: &Actor) -> Option<&'static str> {
-    match by {
-        Actor::Person => None,
-        Actor::Terminal => Some("The terminal"),
-        Actor::Agent { .. } => Some("An agent"),
-        Actor::AkashOs => Some("AkashOS"),
+/// A line of the list: "You deleted Lease draft." What is said about a setting stands for
+/// itself: "Text size is now 18."
+pub fn told(change: &PastChange) -> String {
+    let sentence = change.sentence.as_str();
+    let is_setting = matches!(change.target, HistoryTarget::Setting { .. });
+    if is_setting && !sentence.starts_with("Changed ") {
+        return closed(sentence);
     }
+    let who = match change.by {
+        Actor::Person => "You",
+        Actor::Terminal => "The terminal",
+        Actor::Agent { .. } => "An agent",
+        Actor::AkashOs => "AkashOS",
+    };
+    let mut letters = sentence.chars();
+    let first = letters.next().into_iter().flat_map(char::to_lowercase);
+    closed(&format!(
+        "{who} {}{}",
+        first.collect::<String>(),
+        letters.as_str()
+    ))
+}
+
+/// With a full stop, unless it ends with a name that has one: "You deleted What now?"
+pub fn closed(sentence: &str) -> String {
+    let stop = if sentence.ends_with(['.', '!', '?', '…']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{sentence}{stop}")
 }
 
 /// Behind a change: how long a deleted thing is kept, or what became of the change. The
@@ -116,7 +139,7 @@ pub fn nothing(bin: bool, words: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use akash_proto::ItemKind;
+    use akash_proto::{ItemKind, RecordedSetting};
 
     use super::*;
 
@@ -182,6 +205,45 @@ mod tests {
                 ("14 December", vec![1])
             ]
         );
+    }
+
+    #[test]
+    fn a_line_says_who_did_it_unless_it_is_about_a_setting() {
+        let item = change(1, 0).target;
+        let setting = HistoryTarget::Setting {
+            setting: RecordedSetting::TextSize,
+        };
+        for (by, target, sentence, line) in [
+            (Actor::Person, &item, "Deleted Rent", "You deleted Rent."),
+            (Actor::Person, &item, "Deleted Rent?", "You deleted Rent?"),
+            (
+                Actor::Terminal,
+                &item,
+                "Changed Rent",
+                "The terminal changed Rent.",
+            ),
+            (Actor::AkashOs, &item, "Added Rent", "AkashOS added Rent."),
+            (
+                Actor::Person,
+                &setting,
+                "Text size is now 18. It was 15",
+                "Text size is now 18. It was 15.",
+            ),
+            (
+                Actor::Person,
+                &setting,
+                "Changed your name",
+                "You changed your name.",
+            ),
+        ] {
+            let change = PastChange {
+                by,
+                target: target.clone(),
+                sentence: sentence.into(),
+                ..change(1, 0)
+            };
+            assert_eq!(told(&change), line);
+        }
     }
 
     #[test]

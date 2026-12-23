@@ -74,7 +74,7 @@ fn undo(change: u64) -> Deed {
 
 /// `change` is the undo itself, and `next` what the key takes back after it.
 fn told(change: &PastChange, undone: &PastChange, next: Option<&PastChange>) -> Said {
-    let text = format!("{}.", change.sentence);
+    let text = past::closed(&change.sentence);
     if let Some(first) = undone.undoes {
         // Something is there again, so "Undo" means that.
         return Said {
