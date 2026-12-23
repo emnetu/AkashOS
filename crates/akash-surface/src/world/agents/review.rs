@@ -182,9 +182,9 @@ impl Desk {
         })
     }
 
-    fn back(self) -> impl IntoView {
+    fn back(self, class: &'static str) -> impl IntoView {
         view! {
-            <button class="secondary w-agents-back" on:click=move |_| self.crew.world.close(self.thing)>
+            <button class=class class:w-agents-back=true on:click=move |_| self.crew.world.close(self.thing)>
                 <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
             </button>
         }
@@ -198,10 +198,10 @@ impl Desk {
         }
     }
 
-    fn undo(self) -> impl IntoView {
+    fn undo(self, class: &'static str) -> impl IntoView {
         view! {
             <Show when=move || self.can_undo()>
-                <button class="primary" aria-keyshortcuts="Alt+Z" aria-label="Undo: Take it out again"
+                <button class=class aria-keyshortcuts="Alt+Z" aria-label="Undo: Take it out again"
                     disabled=move || self.pending()
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { self.send(Action::Undo); }>
                     <kbd aria-hidden="true">"Alt Z"</kbd> "Undo: Take it out again"
@@ -271,7 +271,7 @@ pub(super) fn Review(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
 fn unavailable(desk: Desk, message: String) -> AnyView {
     view! {
         <p role="alert" class="w-agents-roll" tabindex="-1" data-first>{message}</p>
-        <footer class="w-agents-actions">{desk.again()} {desk.back()}</footer>
+        <footer class="w-agents-actions">{desk.again()} {desk.back("secondary")}</footer>
     }
     .into_any()
 }
@@ -314,17 +314,17 @@ fn receipt(desk: Desk, result: &RunResult, decision: Option<Take>) -> AnyView {
         })
         .collect_view();
     view! {
-        <div class="w-agents-roll w-agents-stack" tabindex="0" data-first>
+        <div class="w-agents-roll w-agents-stack w-agents-receipt" tabindex="0" data-first>
             <p role="status"><strong>{message}</strong></p>
             {sent}
             {(!result.files.is_empty()).then(|| view! { <ul aria-label="What changed">{rows}</ul> })}
         </div>
         <footer class="w-agents-actions">
-            {desk.undo()}
+            {desk.undo("secondary")}
             <Show when=move || desk.refusal.with(Option::is_none)>
                 {desk.again()}
             </Show>
-            {desk.error()} {desk.back()}
+            {desk.error()} {desk.back("primary")}
         </footer>
     }
     .into_any()
@@ -360,7 +360,7 @@ fn ready(desk: Desk, run: &Run, read: Arc<Reading>) -> AnyView {
                 <p role="status">"The run changed. Look again."</p> {desk.again()}
             </Show>
             <Show when=move || desk.pending()><span role="status">"Waiting for the service…"</span></Show>
-            {desk.undo()} {desk.error()} {desk.back()}
+            {desk.undo("primary")} {desk.error()} {desk.back("secondary")}
         </footer>
     }.into_any()
 }
