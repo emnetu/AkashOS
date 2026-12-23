@@ -51,8 +51,11 @@ QEMU loads Linux and a small initramfs directly. Only the needed VirtIO,
 filesystem, input and power drivers come along. BusyBox switches to the
 read-only system, mounts a separate writable disk at `/state` and starts
 `akashd` as UID 65532. Its data and keys live on that disk; the browser's home
-is temporary. The service listens only on **guest** loopback, port 7804. The
-guest has outbound user-mode networking and no port forwarded to the host.
+is temporary. For provider sign-in, `AKASH_SCRATCH` points to `/run/akash`,
+a private 64 MiB tmpfs owned by the service (0700, nosuid, nodev, noexec).
+It never goes on the state disk. The service listens only on **guest**
+loopback, port 7804. The guest has outbound user-mode networking and no port
+forwarded to the host.
 
 After `/api/health` answers, Cage gives the whole display to Cog (WPE WebKit)
 under a separate unprivileged account. No display manager, login, desktop or
