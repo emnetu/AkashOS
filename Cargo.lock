@@ -109,6 +109,7 @@ dependencies = [
  "strsim",
  "thiserror 2.0.21",
  "tracing",
+ "tracing-subscriber",
  "unicode-normalization",
 ]
 
@@ -134,7 +135,12 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "url",
 ]
+
+[[package]]
+name = "akash-space"
+version = "0.1.0"
 
 [[package]]
 name = "akash-surface"

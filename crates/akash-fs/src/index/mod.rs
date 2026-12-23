@@ -10,10 +10,9 @@ use akash_proto::{Hit, Item, ItemId, Relation};
 
 use crate::{
     Result,
-    describe::{Field, moment, passages, pieces},
+    describe::{Field, moment, passages},
     meaning::{Direction, Meaning, closeness},
     vocabulary::Vocabulary,
-    words::{is_filler, words},
 };
 
 /// How many hits there are when nobody says.
@@ -31,7 +30,11 @@ pub(crate) struct Index {
     pub revision: u64,
 }
 
-struct Entry {
+/// An item with its words in reading order and what its passages mean.
+pub(crate) type Understood = (Item, Vec<(String, Field)>, Vec<Direction>);
+
+/// An item, ready to be found.
+pub(crate) struct Entry {
     item: Item,
     /// When it matters, from and until.
     moment: (i64, i64),
@@ -42,16 +45,14 @@ struct Entry {
 }
 
 impl Index {
-    pub fn new(items: Vec<Item>) -> Result<Self> {
-        let mut index = Self {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
             meaning: Meaning::load()?,
             vocabulary: Vocabulary::default(),
             entries: BTreeMap::new(),
             linked_from: HashMap::new(),
             revision: 0,
-        };
-        index.insert(items);
-        Ok(index)
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -62,23 +63,44 @@ impl Index {
         self.entries.get(id).map(|entry| &entry.item)
     }
 
-    pub fn insert(&mut self, items: Vec<Item>) {
-        self.revision += 1;
+    /// What the passages of each item mean.
+    pub fn directions(&self, items: &[Item]) -> Vec<Vec<Direction>> {
         let texts: Vec<Vec<String>> = items.iter().map(passages).collect();
-        let mut directions = self.meaning.of_all(&texts.concat()).into_iter();
-        for (item, texts) in items.into_iter().zip(texts) {
-            self.remove(&item.id);
-            for link in &item.links {
-                let from = self.linked_from.entry(link.to.clone()).or_default();
-                from.push((item.id.clone(), link.relation));
-            }
-            let entry = Entry {
+        let counts: Vec<usize> = texts.iter().map(Vec::len).collect();
+        let texts: Vec<String> = texts.into_iter().flatten().collect();
+        let mut directions = self.meaning.of_all(&texts).into_iter();
+        let of_one = |count| directions.by_ref().take(count).collect();
+        counts.into_iter().map(of_one).collect()
+    }
+
+    /// Takes note of the words that items say. They are not found before they are
+    /// inserted.
+    pub fn learn(&mut self, items: Vec<Understood>) -> Vec<Entry> {
+        let mut learn = |(plain, field): (String, Field)| {
+            let word = self.vocabulary.learn(&plain, field, &self.meaning);
+            (word, field)
+        };
+        items
+            .into_iter()
+            .map(|(item, said, directions)| Entry {
                 moment: moment(&item),
-                said: self.learn(&item),
-                directions: directions.by_ref().take(texts.len()).collect(),
+                said: said.into_iter().map(&mut learn).collect(),
+                directions,
                 item,
-            };
-            self.entries.insert(entry.item.id.clone(), entry);
+            })
+            .collect()
+    }
+
+    pub fn insert(&mut self, entries: Vec<Entry>) {
+        self.revision += 1;
+        for entry in entries {
+            let id = &entry.item.id;
+            self.remove(id);
+            for link in &entry.item.links {
+                let from = self.linked_from.entry(link.to.clone()).or_default();
+                from.push((id.clone(), link.relation));
+            }
+            self.entries.insert(id.clone(), entry);
         }
     }
 
@@ -98,33 +120,6 @@ impl Index {
                 }
             }
         }
-    }
-
-    fn learn(&mut self, item: &Item) -> Vec<(u32, Field)> {
-        let mut said = Vec::new();
-        let mut say = |plain: &str, field| {
-            let word = self.vocabulary.learn(plain, field, &self.meaning);
-            said.push((word, field));
-        };
-        for piece in pieces(item) {
-            let words = words(&piece.text);
-            for (i, word) in words.iter().enumerate() {
-                let field = match piece.field {
-                    field if field.is_person() && word.at.start >= piece.name.len() => Field::Role,
-                    field => field,
-                };
-                if !is_filler(&word.plain) {
-                    say(&word.plain, field);
-                }
-                // "Check-in" is also "checkin".
-                if let Some(next) = words.get(i + 1)
-                    && piece.text[word.at.end..next.at.start] == *"-"
-                {
-                    say(&format!("{}{}", word.plain, next.plain), field);
-                }
-            }
-        }
-        said
     }
 
     /// Everything this links to, then everything that links to it.
