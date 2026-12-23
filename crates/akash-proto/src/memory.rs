@@ -10,7 +10,7 @@ use crate::{ItemId, PlaceId};
 
 /// Answers cite the few memories sent, chosen locally. That does not prove a
 /// model relied on any one of them or that an ambiguous question matched.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct MemoryId(pub String);
 

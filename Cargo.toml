@@ -5,6 +5,7 @@ default-members = [
   "crates/akash-kernel",
   "crates/akash-proto",
   "crates/akash-fs",
+  "crates/akash-memory",
   "crates/akash-cards",
   "crates/akash-figures",
   "crates/akash-space",
