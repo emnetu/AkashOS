@@ -15,7 +15,7 @@ FROM build AS tests
 ENV CARGO_PROFILE_TEST_DEBUG=0
 RUN set -eu; target="$(uname -m)-unknown-linux-musl"; \
     cargo test --locked --target "$target" -p akash-kernel --features pty-worker \
-        --lib --bin akash-pty -- pty::tests sandbox::tests; \
+        --lib --bin akash-pty -- pty:: sandbox::tests; \
     cargo test --locked --target "$target" -p akashd --test service --no-run; \
     find "target/$target/debug" -type f -name 'service-*' -executable -exec install '{}' /service-test ';'; \
     test -x /service-test
@@ -47,13 +47,22 @@ RUN apt-get update -q \
  && apt-get install -yq --no-install-recommends \
       bash ca-certificates curl git htop less openssh-client procps python3 vim \
  && rm -rf /var/lib/apt/lists/* \
- && git config --system --add safe.directory /work \
- && groupadd --gid 65532 workspace \
- && useradd --uid 65531 --gid 65532 --no-create-home --no-log-init --shell /bin/bash workspace \
- && install -d -o 65531 -g 65532 -m 0700 /home/workspace \
- && install -d -o 65531 -g 65532 -m 0770 /work \
- && install -d -o 65531 -g 65532 -m 0750 /bridge
+ && git config --system --add safe.directory /work
+ARG WORKSPACE_UID=65531
+ARG WORKSPACE_GID=65532
+RUN set -eu; \
+    for id in "$WORKSPACE_UID" "$WORKSPACE_GID"; do \
+        case "$id" in ''|0*|*[!0-9]*) echo 'Use a non-root workspace user and group.' >&2; exit 1 ;; esac; \
+        test "$id" -lt 4294967295; \
+    done; \
+    getent group "$WORKSPACE_GID" >/dev/null || groupadd --gid "$WORKSPACE_GID" workspace; \
+    useradd --uid "$WORKSPACE_UID" --gid "$WORKSPACE_GID" --home-dir /home/workspace \
+        --no-create-home --no-log-init --shell /bin/bash workspace; \
+    install -d -o "$WORKSPACE_UID" -g "$WORKSPACE_GID" -m 0700 /home/workspace; \
+    install -d -o "$WORKSPACE_UID" -g "$WORKSPACE_GID" -m 0770 /work; \
+    install -d -o "$WORKSPACE_UID" -g "$WORKSPACE_GID" -m 0750 /bridge
 COPY --from=build /out/akash-pty /akash-pty
 WORKDIR /work
-USER 65531:65532
+ENV AKASH_WORKER_UID=${WORKSPACE_UID} AKASH_WORKSPACE_GID=${WORKSPACE_GID}
+USER ${WORKSPACE_UID}:${WORKSPACE_GID}
 ENTRYPOINT ["/akash-pty"]

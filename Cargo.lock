@@ -160,6 +160,7 @@ dependencies = [
 name = "akash-live"
 version = "0.1.0"
 dependencies = [
+ "akash-checkpoints",
  "akash-kernel",
  "akash-proto",
  "async-trait",

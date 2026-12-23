@@ -398,7 +398,22 @@ async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
     .unwrap();
     assert!(workspace.repository(project.clone()).await.is_err());
     fs::write(root.path().join("work").join(".git"), "gitdir: ../.git").unwrap();
-    assert!(workspace.repository(project.clone()).await.is_err());
+    assert!(matches!(
+        workspace.repository(project.clone()).await,
+        Err(Error::GitGrant)
+    ));
+    fs::write(root.path().join("work").join("visible.rs"), "sample").unwrap();
+    let search = workspace
+        .search(akash_proto::ProjectSearch {
+            project_id: project.project_id.clone(),
+            kind: akash_proto::SearchKind::Text,
+            query: "sample".into(),
+            case_sensitive: false,
+            include_ignored: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(search.matches.len(), 1);
     let git = root.path().join("work").join(".git");
     fs::remove_file(&git).unwrap();
     fs::create_dir(&git).unwrap();
