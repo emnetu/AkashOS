@@ -93,8 +93,9 @@ and any partial-scan warning before reading the matches on every page.
 The runner plays the other writer while a second edit is
 unsaved. The window must warn without dropping the draft, the competing
 version must survive on disk, and the comparison must show the original
-and replacement lines. Without an editor, a separate service check requires
-a stale save to return both versions and HTTP 409.
+and replacement lines with their respective numbers and minus/plus signs.
+Scroll to photograph any clipped ends. Without an editor, a separate
+service check requires a stale save to return both versions and HTTP 409.
 
 On Windows, step 5 checks **the explanation**, not a working shell. The
 window has to say why the terminal is unavailable. The unbridged project
@@ -113,9 +114,11 @@ does not count.
 Step 7 starts **practice only**, not a provider. The reply must be read and
 used. Open the review from its receipt, the visible flag or the project,
 never from a control outside the camera. The warning must lead to the
-unrequested note's lines. Press Enter on
+unrequested note's lines. Scroll to read and photograph the ends of long
+lines. Press Enter on
 **Put it all into AkashOS-day**. Both files must be absent before apply,
-match the reviewed text on disk afterwards, and disappear on undo. A summary
+match the reviewed text on disk afterwards, and disappear on undo. Require
+both filenames in sight with **Put in** and then **Taken out**. A summary
 listing the files is not a review or a pass, even for the service. A picture
 of a missing interaction is taken before a service-only check can change
 the screen.

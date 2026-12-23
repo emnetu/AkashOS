@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, named, onScreen, show, type, use } from "./day-ui.mjs";
+import { action, answer, ask, named, onScreen, readLines, show, type, use } from "./day-ui.mjs";
 import { pauseLine } from "./day-work.mjs";
 
 const task = "Add a note to the project.";
@@ -160,14 +160,25 @@ async function readChanges(page, changes, photo) {
     if (extra && await lines.getByText(note).first().isVisible()) {
       await show(row.filter({ hasText: unmentioned }), "the unrequested filename on the warning when both files are shown");
     }
-    for (const line of change.lines.filter(Boolean)) await show(lines.getByText(line), `the text of ${change.path}`);
-    await photo(extra ? "unrequested" : "review");
+    const code = lines.getByRole("code").filter({ hasText: /\S/ });
+    await readLines(page, code, change, photo, extra ? "unrequested" : "review");
   }
   const apply = panel.getByRole("button", {
     name: new RegExp(`^(?:Apply: )?Put it all into ${RegExp.escape(projectName)}$`, "i"),
   });
   await show(apply, `Put it all into ${projectName}`);
   return apply;
+}
+
+export async function practiceReceipt(page, result) {
+  const panel = page.getByRole("region", { name: "Review the result", exact: true });
+  const rows = panel.getByRole("list", { name: "What changed", exact: true }).getByRole("listitem");
+  await show(rows.filter({ hasText: result }), `the ${result} receipt`);
+  assert.equal(await rows.count(), paths.length, "Expected a receipt for both practice files.");
+  for (const path of paths) {
+    const row = rows.filter({ hasText: new RegExp(`^${RegExp.escape(path)}\\s+${result}\\.?$`, "i") });
+    assert(await onScreen(row), `No visible "${result}" receipt for ${path}.`);
+  }
 }
 
 export async function resumeEditing(context) {
@@ -238,13 +249,11 @@ export async function practice({ page, boot, photo, confirm, probe }, whileWorki
   await probe(() => absent(project_id));
   await apply.press("Enter");
   await probe(() => applied(project_id, offer.run_id, changes));
-  const result = page.getByText(/\b(?:applied|put in|you put it all into|added to (?:the |your )?project)\b/i)
-    .filter({ visible: true });
-  await show(result, "the applied change");
+  await practiceReceipt(page, "Put in");
   await photo("applied");
   await use(page, action(page, /^(?:Undo: )?Take it out again\b/i), "Undo practice change",
     { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i });
-  await show(page.getByText(/\b(?:undone|taken out|removed from (?:the |your )?project)\b/i), "the undo result");
+  await practiceReceipt(page, "Taken out");
   await confirm(() => undone(project_id, offer.run_id));
   await photo("undone");
   return "Answered practice. Saw the extra file flagged, read both changes, applied them and took them out.";
