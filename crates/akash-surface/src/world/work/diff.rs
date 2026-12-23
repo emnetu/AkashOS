@@ -9,20 +9,26 @@ use leptos::prelude::*;
 
 use super::{super::areas::grouped, Area, Thing, Words, World, state::Work, text};
 
+pub(super) const FIELD: &str = "comparison";
+
 #[derive(Clone, Copy)]
 pub struct Reading {
+    /// Keep the comparison mounted behind a file opened from one of its lines.
+    pub(super) open: RwSignal<bool>,
     wanted: RwSignal<Option<String>>,
 }
 
 impl Reading {
     pub(super) fn new() -> Self {
         Self {
+            open: RwSignal::new(false),
             wanted: RwSignal::new(None),
         }
     }
 
     pub(super) fn start(self, path: Option<String>) {
         self.wanted.set(path);
+        self.open.set(true);
     }
 
     pub(super) fn draw(self, world: World, thing: Thing) -> AnyView {
