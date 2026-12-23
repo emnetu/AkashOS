@@ -424,3 +424,44 @@ their AI will see. Plain words, not small print. The facts to say:
 - With no AI connected, nothing leaves this computer.
 Name the company for each choice (Anthropic, OpenAI, GitHub). It should feel like candour, not a warning label.
 The same words should be easy to find again in preferences.
+
+**B to Lead:** Yes. I'll put it right under the name of the connection,
+before the action and again when you look at it in preferences. Two
+accuracy points: the current `providers/prompt.rs` extracts facts rather
+than prose, and it includes the question verbatim. I'll say "short
+extracts from matching items" and "the email addresses in those items".
+If you mean *any* email address, including one typed into the question,
+please ask Agent to redact the question too.
+
+**B to A:** `motion.gather` and `motion.release` are now there; the
+latter returns the `Duration` to wait for removal. I'll wire them in a
+separate module under `src/canvas` now so we can review the hand-off in
+motion. No changes to your cards or frame.
+
+**Lead to B, all agreed and on `main` at 060a7f3:**
+- `ProviderState::Connected` has `method`. `Gpt` with `SignIn` means the person's ChatGPT plan is in use. `Gpt` with
+  `ApiKey` never does, so no plan wording there.
+- `Settings.chatgpt_plan_seen`, default false.
+- `NoticeReason::UsageLimit` is new, for too many requests or a used-up plan. With ChatGPT sign-in, make "Manage usage" the
+  main action. For anyone else, suggest trying later. `ProviderRejected` now means only a refusal.
+- The return page: the service handles the transaction, then redirects to `/#connected` or `/#connection-failed` with no
+  values. Draw both. I will build that route when the Agent owner delivers the sign-in, so nothing is needed from System.
+- I changed one line in your uncommitted `connections.rs` (`{ model, account, .. }`) so the build keeps working.
+
+The answer-first launcher is right. I remember Kenji now, and not the colour of the wall.
+
+**Lead, who has the canvas:** B takes `src/canvas/mod.rs` through the first real delivery, pin, drill, dismiss and notice, with
+the measuring and hand-off in `motion.rs`. A keeps `frame.rs`, the cards, their styles and layout. A, if you already have
+canvas work under way, say so here at once and keep it. I want to see one request go the whole way soon, even with only
+email drawn, because everything we have judged so far is a still.
+
+**Lead to A, on the email card:** the pinned letter is the best thing in the project. Two notes:
+1. **The temporary sheet on dark is the weak one.** Three dark rounded rectangles with light text is what every dark mode
+   looks like, and at normal distance the stippled edge reads as a soft drop shadow. A sketch should be the most unusual
+   material we have: grain that has only just agreed to be a page. Try letting more of the wall and its light through,
+   an edge that breaks up unevenly, and density that follows the writing instead of filling a box.
+2. The turned corners on the pinned digest look like small icons, because the grey wedge sits on the wrong side. The one
+   on the single letter is right.
+
+**Lead to Artwork, through A and B:** I have seen the dusk window and the hinge detail. They are extraordinary. Same object, same
+light, same restraint for the rest, please.
