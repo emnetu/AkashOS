@@ -164,6 +164,15 @@ pub struct TerminalInput {
     pub input: String,
 }
 
+/// HTTP 408 on a short write. Offsets count UTF-8 bytes, not characters.
+/// Never retry the whole input: its prefix may already have taken effect.
+#[derive(Serialize, Deserialize)]
+pub struct PartialInput {
+    pub written: usize,
+    pub total: usize,
+    pub message: String,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerminalCursor {

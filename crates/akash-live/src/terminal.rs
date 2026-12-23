@@ -233,20 +233,37 @@ async fn apply(
             continue;
         }
         let result = match change {
-            Change::Size(size) => pty.resize(size.cols, size.rows).map(|()| {
-                output.send_modify(|tail| tail.push(TerminalOutput::Resized { size }));
-            }),
-            Change::Input(input) => timeout(IO_TIMEOUT, pty.write(input.as_bytes()))
-                .await
-                .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into())),
+            Change::Size(size) => pty
+                .resize(size.cols, size.rows)
+                .map(|()| output.send_modify(|tail| tail.push(TerminalOutput::Resized { size })))
+                .map_err(|_| Error::Terminal),
+            Change::Input(input) => write(pty, input.as_bytes()).await,
         };
-        if let Err(error) = result {
-            // A partial write is not safe to retry.
-            tracing::warn!(kind = ?error.kind(), "a terminal stopped accepting input");
-            let _ = reply.send(Err(Error::Terminal));
-            return;
+        let _ = reply.send(result);
+    }
+}
+
+async fn write(pty: &dyn Terminal, bytes: &[u8]) -> Result<()> {
+    let mut written = 0;
+    let total = bytes.len();
+    let result = timeout(IO_TIMEOUT, async {
+        while written < total {
+            match pty.write(&bytes[written..]).await? {
+                0 => return Err(io::ErrorKind::WriteZero.into()),
+                n if n <= total - written => written += n,
+                _ => return Err(io::ErrorKind::InvalidData.into()),
+            }
         }
-        let _ = reply.send(Ok(()));
+        io::Result::Ok(())
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            tracing::warn!(kind = ?error.kind(), "terminal input was interrupted");
+            Err(Error::PartialInput { written, total })
+        }
+        Err(_) => Err(Error::PartialInput { written, total }),
     }
 }
 

@@ -23,11 +23,13 @@ impl Terminal for Transport {
         Ok(chunk.len())
     }
 
-    async fn write(&self, bytes: &[u8]) -> io::Result<()> {
+    async fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+        let bytes = &bytes[..bytes.len().min(64)];
         self.input
             .send(bytes.to_vec())
             .await
-            .map_err(io::Error::other)
+            .map_err(io::Error::other)?;
+        Ok(bytes.len())
     }
 
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
@@ -278,6 +280,30 @@ async fn a_blocked_writer_does_not_stop_output_or_hold_a_lease_open() {
     .unwrap();
     assert!(matches!(result, Err(Error::Ended)));
     assert!(peer.output.is_closed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_paste_reports_the_prefix_and_does_not_close_or_retry() {
+    let workspace = workspace();
+    let mut peer = start(&workspace, "paste").await;
+    let send = |input| {
+        workspace.input(TerminalInput {
+            session_id: peer.id.clone(),
+            input,
+        })
+    };
+    let result = send("é".repeat(80)).await;
+    assert!(matches!(
+        result,
+        Err(Error::PartialInput {
+            written: 64,
+            total: 160
+        })
+    ));
+    assert_eq!(peer.input.recv().await.unwrap(), "é".repeat(32).as_bytes());
+    send("q".into()).await.unwrap();
+    assert_eq!(peer.input.recv().await.unwrap(), b"q");
+    assert_eq!(workspace.catalog().terminals.len(), 1);
 }
 
 #[tokio::test]

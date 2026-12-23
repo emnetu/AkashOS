@@ -49,8 +49,10 @@ back into this interface automatically.
 | `close` | `session_id` | 204 |
 
 Unknown or expired ID: 410. No worker: 503, **never** a host shell.
-Serialize input requests; do not retry ambiguous writes. `open` takes no
-initial command. The service drains each PTY even with no listeners.
+Serialize input requests; do not retry ambiguous writes. If a paste stalls
+for three seconds, HTTP 408 reports `written`, `total` (UTF-8 bytes) and a
+message. Discard queued input, not the shell. `open` takes no initial
+command. The service drains each PTY even with no listeners.
 `stream` emits `resized` (including the initial size), `output`, `gap` or
 `ended`, each with `seq`. Reconnect after the last processed sequence or
 replay from zero. Base64-decode each `bytes_b64` as bytes and feed the result

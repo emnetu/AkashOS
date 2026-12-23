@@ -2,8 +2,9 @@
 
 use akash_live::Error;
 use akash_proto::{
-    ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository, SaveFile, TerminalClose,
-    TerminalCursor, TerminalInput, TerminalOpen, TerminalResize, TerminalSession, WatchFile,
+    PartialInput, ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository, SaveFile,
+    TerminalClose, TerminalCursor, TerminalInput, TerminalOpen, TerminalResize, TerminalSession,
+    WatchFile,
 };
 use axum::{
     Json,
@@ -36,6 +37,7 @@ impl From<Error> for Fault {
     fn from(error: Error) -> Self {
         let status = match error {
             Error::Ended => StatusCode::GONE,
+            Error::PartialInput { .. } => StatusCode::REQUEST_TIMEOUT,
             Error::Input | Error::Size | Error::Binary | Error::Repository => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
@@ -55,9 +57,20 @@ async fn open(State(s): Shared, Body(request): Body<TerminalOpen>) -> Reply<Json
     Ok(Json(s.live.open(request).await?))
 }
 
-async fn input(State(s): Shared, Body(request): Body<TerminalInput>) -> Reply<StatusCode> {
-    s.live.input(request).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn input(State(s): Shared, Body(request): Body<TerminalInput>) -> Reply<Response> {
+    match s.live.input(request).await {
+        Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Err(error @ Error::PartialInput { written, total }) => Ok((
+            StatusCode::REQUEST_TIMEOUT,
+            Json(PartialInput {
+                written,
+                total,
+                message: error.to_string(),
+            }),
+        )
+            .into_response()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 async fn resize(State(s): Shared, Body(request): Body<TerminalResize>) -> Reply<StatusCode> {

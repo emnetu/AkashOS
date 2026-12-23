@@ -63,7 +63,11 @@ async function send(path, body, signal) {
     sessionStorage.removeItem(key);
     throw Error(reopen);
   }
-  if (!response.ok) throw Error((await response.json()).message);
+  if (!response.ok) {
+    const error = Error((await response.json()).message);
+    error.partial = response.status === 408;
+    throw error;
+  }
   return response;
 }
 function options(id, entries) {
@@ -151,12 +155,15 @@ async function stream(session_id, term, signal) {
 async function change(action, values) {
   const current = attached;
   if (!current) throw Error("Attach to a session first.");
-  current.pending = current.pending.then(() => {
+  const request = current.pending = current.pending.then(() => {
     if (!current.controller.signal.aborted) return terminal(action, {session_id: current.id, ...values});
   });
-  try { await current.pending; }
+  try { await request; }
   catch (error) {
-    if (current === attached) detach(error.message);
+    if (current === attached && request === current.pending) {
+      if (error.partial) current.pending = Promise.resolve();
+      else detach(error.message);
+    }
     throw error;
   }
 }

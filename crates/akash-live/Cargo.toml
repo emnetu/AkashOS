@@ -26,3 +26,4 @@ tracing.workspace = true
 async-trait = "0.1"
 serde_json.workspace = true
 tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
