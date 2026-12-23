@@ -54,8 +54,11 @@ fn address(text: &str, origin: &str) -> Result<DevServer, &'static str> {
 }
 
 pub fn offer(words: &Words) -> Option<Offer> {
-    let words = words.after(&["open page", "open server", "page", "server"]);
-    let port = words.text.parse::<u16>().ok().filter(|port| *port != 0)?;
+    let rest = words.after(&["open page", "open server", "page", "server"]);
+    if rest == *words || !rest.text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let port = rest.text.parse::<u16>().ok().filter(|port| *port != 0)?;
     Some(Offer {
         label: format!("Open page on port {port}"),
         effect: format!("Shows http://127.0.0.1:{port}/ beside the code."),
@@ -97,6 +100,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
 }
 
 pub fn draw(page: Page, thing: Thing) -> AnyView {
+    let world = World::expect();
     let field = NodeRef::<html::Input>::new();
     let problem = RwSignal::new(None);
     let open = move || {
@@ -107,21 +111,18 @@ pub fn draw(page: Page, thing: Thing) -> AnyView {
             Ok(server) => {
                 problem.set(None);
                 page.server.set(Some(server));
+                focus::into(world, thing);
             }
             Err(message) => problem.set(Some(message)),
         }
-    };
-    let close = move |_| {
-        page.server.set(None);
-        thing.line.set("Your local server".into());
-        focus::into(World::expect(), thing);
     };
     view! {
         <section class="w-work-page" aria-label="Local page"
             style="display:flex;flex-direction:column;height:100%;gap:var(--space-3)">
             <div hidden=move || page.server.get().is_some()>
                 <div class="line">
-                    <input class="field" node_ref=field data-first data-field="address"
+                    <input class="field" node_ref=field data-field="address"
+                        data-first=move || page.server.get().is_none().then_some("")
                         aria-label="Local address or port" autocomplete="off" spellcheck="false"
                         autocapitalize="none" placeholder="localhost:4173"
                         on:input=move |_| problem.set(None)
@@ -143,16 +144,16 @@ pub fn draw(page: Page, thing: Thing) -> AnyView {
                     {move || problem.get().unwrap_or("Enter a port or local address. The page will appear when the server starts.")}
                 </p>
             </div>
-            {move || page.server.get().map(|server| view! {
-                <Preview server thing />
-                <button class="link" style="align-self:start" on:click=close>"Close preview"</button>
-            })}
+            <For each=move || page.server.get() key=|server| server.url() let:server>
+                <Preview server page thing />
+            </For>
         </section>
     }.into_any()
 }
 
 #[component]
-fn Preview(server: DevServer, thing: Thing) -> impl IntoView {
+fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
+    let world = World::expect();
     let state = RwSignal::new(WebState::Loading);
     let frame = NodeRef::<html::Iframe>::new();
     let reload = move |_| {
@@ -160,25 +161,31 @@ fn Preview(server: DevServer, thing: Thing) -> impl IntoView {
             frame.set_src(&server.url());
         }
     };
+    let close = move |_| {
+        page.server.set(None);
+        thing.line.set("Your local server".into());
+        focus::into(world, thing);
+    };
     let site = server.url();
     thing.line.set(site.clone());
     view! {
-        <div class="line">
+        <div class="line" style="flex-wrap:wrap">
             <code>{site}</code>
             <button class="link tail" on:click=reload disabled=move || state.get() != WebState::Answered>
                 "Reload"
             </button>
-            <a class="link" href=server.url() target="_blank" rel="noopener noreferrer"
+            <a class="link" data-first data-field="outside" href=server.url() target="_blank" rel="noopener noreferrer"
                 on:click=move |event| if !event.is_trusted() { event.prevent_default(); }
                 on:keydown=move |event| if event.key() == "Enter" && event.repeat() { event.prevent_default(); }>
-                "Open in browser"
+                "Open outside"
             </a>
+            <button class="link" on:click=close>"Close preview"</button>
         </div>
         <ServerCheck server state />
         <Show when=move || state.get() == WebState::Answered fallback=move || view! {
             <p class="notice" role="status">{move || match state.get() {
-                WebState::Retrying => "No answer on this port. The page will return when the server starts.",
-                WebState::External => "This browser can't isolate the preview. Open the page in your browser instead.",
+                WebState::Retrying => "The server isn't answering. The page will return when it starts.",
+                WebState::External => "This browser can't isolate the preview. Open the page outside instead.",
                 WebState::Unavailable => "This browser couldn't check the server. Close the preview and try again.",
                 _ => "Checking the local server...",
             }}</p>
@@ -187,6 +194,7 @@ fn Preview(server: DevServer, thing: Thing) -> impl IntoView {
                 prop:credentialless=true referrerpolicy="no-referrer"
                 style="border:0;flex:1;min-height:0;width:100%;border-radius:var(--inner)"
                 src=server.url()></iframe>
+            <small>"If the page needs its own storage or blocks previews, open it outside."</small>
         </Show>
     }
 }
@@ -194,6 +202,16 @@ fn Preview(server: DevServer, thing: Thing) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_alone_is_not_a_request_to_open_a_port() {
+        assert!(offer(&Words::new("4173")).is_none());
+        assert!(offer(&Words::new("page 65536")).is_none());
+        assert_eq!(
+            offer(&Words::new("Open page 4173")).unwrap().deed,
+            Deed::OpenServer { port: 4173 },
+        );
+    }
 
     #[test]
     fn only_explicit_loopback_roots_on_another_port() {
