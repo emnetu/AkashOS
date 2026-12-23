@@ -11,6 +11,7 @@ mod draft;
 mod find;
 mod head;
 mod hits;
+mod kept;
 mod lines;
 mod merge;
 mod page;

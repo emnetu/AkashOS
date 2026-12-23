@@ -80,15 +80,17 @@ impl Area {
     }
 
     fn keep_soon(self) {
-        if self.keeping.try_update_value(|on| std::mem::replace(on, true)) != Some(false) {
+        if self
+            .keeping
+            .try_update_value(|on| std::mem::replace(on, true))
+            != Some(false)
+        {
             return;
         }
         spawn_local(async move {
             service::wait(WITHIN_MS).await;
             self.keeping.try_set_value(false);
-            if self.works_are_there() {
-                self.keep();
-            }
+            self.keep();
         });
     }
 }
@@ -139,7 +141,9 @@ impl Work {
             anchor: spot(page.anchor),
             head: spot(page.head),
         });
-        let top = page.top.map(|(line, hidden, left)| Top { line, hidden, left });
+        let top = page
+            .top
+            .map(|(line, hidden, left)| Top { line, hidden, left });
         file.top.set_value(top);
         file
     }
@@ -196,7 +200,9 @@ impl Work {
     }
 
     fn pile(&self) -> String {
-        self.place.id.with_value(|id| format!("akash.files.{}", id.0))
+        self.place
+            .id
+            .with_value(|id| format!("akash.files.{}", id.0))
     }
 
     fn slot(&self, file: File) -> String {
@@ -229,7 +235,11 @@ fn read<T: DeserializeOwned>(slot: &str) -> Option<T> {
 
 /// Whether it is there now. The browser only gives so much room.
 fn write<T: Serialize>(slot: &str, what: &T) -> bool {
-    let put = || store()?.set_item(slot, &serde_json::to_string(what).ok()?).ok();
+    let put = || {
+        store()?
+            .set_item(slot, &serde_json::to_string(what).ok()?)
+            .ok()
+    };
     put().is_some()
 }
 
