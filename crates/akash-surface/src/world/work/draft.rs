@@ -9,7 +9,7 @@ use std::ops::Range;
 use leptos::prelude::*;
 
 use super::{
-    last::Last,
+    last::{Found, Last},
     merge::{Clash, Hunk, Merge, hunks, merge, rebase, waiting},
     state::File,
     text::{How, Line, Moved, Span, Spot, Text, behind, join, same},
@@ -57,8 +57,8 @@ pub struct Draft {
     pub typed: StoredValue<(u32, i64)>,
     /// What the last save from here changed.
     pub last: StoredValue<Option<Last>>,
-    /// Lines that show someone who comes back where they were, until they type again.
-    pub marked: RwSignal<Vec<usize>>,
+    /// Shows someone who comes back where they were, until they type again.
+    pub marked: RwSignal<Option<Found>>,
     /// Changes that aren't drawn yet.
     moves: StoredValue<Vec<Moved>>,
     disk: StoredValue<Disk, LocalStorage>,
@@ -91,7 +91,7 @@ impl Draft {
             again: StoredValue::new(false),
             typed: StoredValue::new((0, 0)),
             last: StoredValue::new(None),
-            marked: RwSignal::new(Vec::new()),
+            marked: RwSignal::new(None),
             moves: StoredValue::new(Vec::new()),
             disk: StoredValue::new_local(Disk::default()),
             before: StoredValue::new_local(None),
@@ -160,8 +160,8 @@ impl File {
         self.draft.moves.update_value(|moves| moves.push(moved));
         self.span.set(span);
         self.compare();
-        if self.draft.marked.with_untracked(|lines| !lines.is_empty()) {
-            self.draft.marked.set(Vec::new());
+        if self.draft.marked.with_untracked(Option::is_some) {
+            self.draft.marked.set(None);
         }
         let is_over = |note: &Option<Note>| note.as_ref().is_some_and(|note| note.until < now());
         if self.draft.note.with_untracked(is_over) {
@@ -187,6 +187,13 @@ impl File {
                 .with_value(|text| self.changes(text.lines(), at_ms)),
             false => self.draft.last.get_value(),
         }
+    }
+
+    /// Marks what was changed here last, until someone types again.
+    pub fn mark_last(&self) {
+        let last = self.last_change();
+        let find = |last: Last| self.text.with_value(|text| last.find(text.lines()));
+        self.draft.marked.set(last.and_then(find));
     }
 
     /// What someone typed to arrive at this text, without what others saved meanwhile.
@@ -296,10 +303,9 @@ impl File {
                     top.line = follow(top.line);
                 }
             });
-            if self.draft.marked.with_untracked(|lines| !lines.is_empty()) {
-                let along =
-                    |lines: &mut Vec<usize>| lines.iter_mut().for_each(|it| *it = follow(*it));
-                self.draft.marked.update(along);
+            if self.draft.marked.with_untracked(Option::is_some) {
+                let marked = self.draft.marked;
+                marked.update(|marked| marked.iter_mut().for_each(|it| it.follow(follow)));
             }
         }
         self.draft.disk.update_value(|disk| {

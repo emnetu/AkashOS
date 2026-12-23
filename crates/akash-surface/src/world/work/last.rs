@@ -29,6 +29,17 @@ pub struct Found {
     pub lines: Vec<usize>,
     /// Where someone stopped: the last of these lines with a word in it.
     pub stopped: usize,
+    /// When that was. 0 if nobody knows.
+    pub at_ms: i64,
+}
+
+impl Found {
+    /// Lines came or went, and each of these stands somewhere else now.
+    pub fn follow(&mut self, now: impl Fn(usize) -> usize) {
+        for line in self.lines.iter_mut().chain([&mut self.stopped]) {
+            *line = now(*line);
+        }
+    }
 }
 
 impl Last {
@@ -63,7 +74,12 @@ impl Last {
         let mut lines = found.concat();
         lines.sort_unstable();
         lines.dedup();
-        Some(Found { lines, stopped })
+        let at_ms = self.at_ms;
+        Some(Found {
+            lines,
+            stopped,
+            at_ms,
+        })
     }
 }
 
