@@ -15,6 +15,8 @@ use super::{
 
 /// How much of the view stays free between the caret and the edge, in pixels.
 const EDGE: f64 = 8.0;
+/// From here on it is quicker to draw everything anew, and only what is in sight at once.
+const MANY: usize = 1_000;
 
 impl Sheet {
     /// Brings the rows up to date with the text.
@@ -25,9 +27,12 @@ impl Sheet {
         let Some(moved) = moves.into_iter().reduce(Moved::then).filter(|_| is_drawn) else {
             return;
         };
-        if moved.old == 0 || moved.new == 0 || self.blocks.borrow().is_empty() {
-            self.draw();
-        } else if moved.old == moved.new {
+        if moved.old.min(moved.new) == 0 || moved.old.max(moved.new) > MANY {
+            self.file.top.set_value(None);
+            self.file.turn.update(|turn| *turn += 1);
+            return;
+        }
+        if moved.old == moved.new {
             self.rewrite(moved);
         } else {
             self.replace(moved);
@@ -85,18 +90,17 @@ impl Sheet {
             }
         }
         blocks.retain(|block| block.count > 0);
-        split(&mut blocks, from);
-        let mut first = blocks.get(from).map_or(0, |block| block.first);
+        let more = split(&mut blocks, from);
+        let mut first = blocks[from].first;
         for block in &mut blocks[from..] {
-            if block.first != first || !block.element.has_attribute("style") {
+            if block.first != first {
                 block.first = first;
                 block.number();
             }
             first += block.count;
         }
-        drop(blocks);
         self.count(first);
-        self.guess_blocks(from..from + 2);
+        self.expect(&blocks[from..=from + more]);
     }
 
     /// Lines that don't wrap give the view its width.
@@ -130,22 +134,27 @@ impl Sheet {
             view.top() + high,
             EDGE * scale,
         );
-        // The line numbers stand at the left, so that edge is further in.
-        let numbers = row.first_child().map_or(0.0, |_| self.numbers() * scale);
         let across = match self.scroller.has_attribute("data-wrap") {
             true => 0.0,
             false => {
-                let caret = if head.at < self.long(head.line) {
-                    letter.left()
-                } else {
-                    letter.right()
+                // The line numbers stand at the left, so that edge is further in.
+                let numbers = self.numbers() * scale;
+                let long = self
+                    .file
+                    .text
+                    .with_value(|text| units(text.line(head.line)));
+                let caret = match head.at {
+                    _ if long == 0 => row.get_bounding_client_rect().left() + numbers,
+                    at if at < long => letter.left(),
+                    _ => letter.right(),
                 };
+                let edge = 3.0 * EDGE * scale;
                 past(
                     caret,
                     caret,
                     view.left() + numbers,
                     view.left() + wide,
-                    3.0 * EDGE * scale,
+                    edge,
                 )
             }
         };
@@ -154,10 +163,6 @@ impl Sheet {
             self.scroller
                 .scroll_by_with_x_and_y(across / scale, down / scale);
         }
-    }
-
-    fn long(&self, line: usize) -> usize {
-        self.file.text.with_value(|text| units(text.line(line)))
     }
 }
 
@@ -179,9 +184,9 @@ pub(super) fn write(row: &Element, line: &Line) {
         let _ = row.append_child(&new("br", ""));
         return;
     }
-    let only = row.first_child().filter(|text| {
-        text.node_type() == Node::TEXT_NODE && text.next_sibling().is_none()
-    });
+    let only = row
+        .first_child()
+        .filter(|text| text.node_type() == Node::TEXT_NODE && text.next_sibling().is_none());
     match only {
         Some(text) => text.set_node_value(Some(&line.text)),
         None => row.set_text_content(Some(&line.text)),
@@ -215,8 +220,9 @@ fn exchange(block: &HtmlElement, start: usize, going: usize, coming: &[Line]) {
     }
 }
 
-/// A block that grew too long becomes several.
-fn split(blocks: &mut Vec<Block>, at: usize) {
+/// A block that grew too long becomes several. Says how many came.
+fn split(blocks: &mut Vec<Block>, at: usize) -> usize {
+    let mut more = 0;
     while let Some(block) = blocks.get_mut(at).filter(|block| block.count > 2 * BLOCK) {
         // From the end, so that what was there keeps its place.
         let count = BLOCK;
@@ -238,5 +244,7 @@ fn split(blocks: &mut Vec<Block>, at: usize) {
         }
         let _ = block.element.after_with_node_1(&next.element);
         blocks.insert(at + 1, next);
+        more += 1;
     }
+    more
 }

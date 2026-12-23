@@ -11,6 +11,7 @@ mod find;
 mod hits;
 mod lines;
 mod merge;
+mod patch;
 mod query;
 mod save;
 mod service;
