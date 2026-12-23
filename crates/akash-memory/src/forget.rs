@@ -1,5 +1,5 @@
 use akash_fs::LOGINS;
-use akash_proto::{Forget, MemoryId};
+use akash_proto::{Deed, Forget, MemoryId, MemoryStatus, Offer};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -8,10 +8,52 @@ use crate::{
 };
 
 impl Memories {
-    /// The answer goes along with the question. Nothing is removed yet.
-    pub fn preview_forget(&self, target: &Forget) -> Result<String> {
+    pub fn status(&self) -> Result<MemoryStatus> {
         let book = self.lock()?;
-        Ok(self.preview(&book, target)?.1)
+        let enabled = book.consent.enabled;
+        let (message, offer) = if enabled {
+            ("Memory is on.", None)
+        } else if book.keys.is_empty() {
+            ("Memory is off.", Some(turn_on()))
+        } else {
+            (
+                "Memory is off. Your memories are still here, but AkashOS won't use them.",
+                Some(self.offer(&book, Forget::All)?),
+            )
+        };
+        Ok(MemoryStatus {
+            enabled,
+            message: message.into(),
+            offer,
+        })
+    }
+
+    pub fn not_saved() -> MemoryStatus {
+        MemoryStatus {
+            enabled: false,
+            message: Error::Off.to_string(),
+            offer: Some(turn_on()),
+        }
+    }
+
+    /// Nothing changes until the person accepts this exact offer.
+    pub fn preview_forget(&self, target: Forget) -> Result<Offer> {
+        let book = self.lock()?;
+        self.offer(&book, target)
+    }
+
+    fn offer(&self, book: &Book, target: Forget) -> Result<Offer> {
+        let (_, seen) = self.preview(book, &target)?;
+        let label = match target {
+            Forget::One(_) => "Forget this memory",
+            Forget::All => "Forget all memories",
+        };
+        Ok(Offer {
+            label: label.into(),
+            effect: "This removes every version, including history and the bin. It can't be undone and doesn't reach exported files, backups or words already sent to a provider.".into(),
+            way_back: false,
+            deed: Deed::ForgetMemories { target, seen },
+        })
     }
 
     pub fn forget(&self, target: &Forget, seen: &str) -> Result<()> {
@@ -94,6 +136,15 @@ impl Memories {
     }
 }
 
+fn turn_on() -> Offer {
+    Offer {
+        label: "Turn on memory".into(),
+        effect: "Save only what you choose. A few relevant memories can go to your chosen provider with a question. You can turn this off.".into(),
+        way_back: true,
+        deed: Deed::EnableMemory,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -171,18 +222,27 @@ mod tests {
         let (_, store) = on();
         let first = store.remember(fact("Meet on Monday.")).unwrap();
         let target = Forget::One(first.memory.id.clone());
-        let old = store.preview_forget(&target).unwrap();
+        let offer = store.preview_forget(target.clone()).unwrap();
+        assert!(!offer.way_back);
+        let Deed::ForgetMemories { seen: old, .. } = offer.deed else {
+            panic!()
+        };
         store
             .correct(first.memory.id, fact("Meet on Friday."))
             .unwrap();
         assert!(matches!(store.forget(&target, &old), Err(Error::Changed)));
         store.set_consent(MemoryConsent { enabled: false }).unwrap();
-        let seen = store.preview_forget(&target).unwrap();
-        assert!(matches!(
-            store.forget(&Forget::All, &seen),
-            Err(Error::Changed)
-        ));
-        store.forget(&target, &seen).unwrap();
+        let offer = store.status().unwrap().offer.unwrap();
+        assert!(!offer.way_back);
+        let Deed::ForgetMemories {
+            target: Forget::All,
+            seen,
+        } = offer.deed
+        else {
+            panic!()
+        };
+        assert!(matches!(store.forget(&target, &seen), Err(Error::Changed)));
+        store.forget(&Forget::All, &seen).unwrap();
         assert!(store.export().unwrap().is_empty());
         assert!(store.fs.newest_undoable().unwrap().is_none());
         assert!(store.fs.records(LOGINS).unwrap().is_empty());

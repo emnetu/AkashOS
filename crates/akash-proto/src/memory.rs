@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ItemId, PlaceId};
+use crate::{ItemId, Offer, PlaceId};
 
 /// Answers cite the few memories sent, chosen locally. That does not prove a
 /// model relied on any one of them or that an ambiguous question matched.
@@ -18,6 +18,15 @@ pub struct MemoryId(pub String);
 #[serde(deny_unknown_fields)]
 pub struct MemoryConsent {
     pub enabled: bool,
+}
+
+/// Also the response to an attempt to save without consent. It carries no draft.
+#[derive(Serialize, Deserialize)]
+pub struct MemoryStatus {
+    pub enabled: bool,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offer: Option<Offer>,
 }
 
 /// A missing field must never turn a project's memory into a general one.
@@ -81,6 +90,14 @@ pub struct Remembered {
 pub enum Forget {
     One(MemoryId),
     All,
+}
+
+/// The target and revision from the offer the person accepted.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmForget {
+    pub target: Forget,
+    pub seen: String,
 }
 
 /// The person's own list, not what a model receives. Empty lists everything.
