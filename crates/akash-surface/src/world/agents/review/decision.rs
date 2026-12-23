@@ -339,7 +339,7 @@ mod tests {
         let all = read.select(Take::All, &allowed).request;
         assert_eq!(all.blocks, [0, 1, 2]);
         // The service refuses such a file unless it is named, and only what goes in is.
-        assert_eq!(all.runs_later, [path.clone()]);
+        assert_eq!(all.runs_later, ["build.rs"]);
         let asked = read.select(Take::Asked, &allowed).request;
         assert!(asked.runs_later.is_empty());
         read.review.blocks[2].path = path;
