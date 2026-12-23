@@ -7,18 +7,16 @@ mod sheet;
 use akash_proto::{Deed, DiffHunk, DiffLine, DiffLineKind, LineEnding, Offer, ProjectId, TextSpan};
 use leptos::prelude::*;
 
-use super::{super::areas::grouped, Thing, Words, state::Work, text};
+use super::{super::areas::grouped, Area, Thing, Words, World, state::Work, text};
 
 #[derive(Clone, Copy)]
 pub struct Reading {
-    work: Work,
     wanted: RwSignal<Option<String>>,
 }
 
 impl Reading {
-    pub(super) fn new(work: Work) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            work,
             wanted: RwSignal::new(None),
         }
     }
@@ -27,8 +25,12 @@ impl Reading {
         self.wanted.set(path);
     }
 
-    pub(super) fn draw(self, thing: Thing) -> AnyView {
-        project::draw(self.work, thing, self.wanted)
+    pub(super) fn draw(self, world: World, thing: Thing) -> AnyView {
+        let Some(place) = thing.place.and_then(|key| world.place(key)) else {
+            return view! { <p class="notice">"That project isn't open in this window."</p> }
+                .into_any();
+        };
+        project::draw(Area::of(world).work(place), thing, self.wanted)
     }
 }
 
