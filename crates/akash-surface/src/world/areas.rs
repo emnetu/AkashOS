@@ -87,9 +87,10 @@ impl Body {
         }
     }
 
-    /// Whether someone judges here how large something looks, as in the settings.
-    pub fn shows_sizes(&self) -> bool {
-        matches!(self, Body::System(_))
+    /// Whether nothing gets smaller to have all of it in sight. In the settings someone
+    /// judges how large something looks, and an answer is read from its top.
+    pub fn keeps_size(&self) -> bool {
+        matches!(self, Body::System(_) | Body::Answer(_))
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
@@ -122,10 +123,15 @@ pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView>
     }
 }
 
+/// Whether that already says how a quiet project stands, so its sentence can stay away.
+pub fn tells(world: World, place: Place) -> bool {
+    !world.sample && work::tells(world, place)
+}
+
 /// What the sheet shows while there is no project: how to begin. Without it, one sentence
 /// says where projects come from.
-pub fn first_start(_world: World) -> Option<AnyView> {
-    None
+pub fn first_start(world: World) -> Option<AnyView> {
+    (!world.sample).then(|| system::connect::first_start(world).into_any())
 }
 
 /// The way to any file, at the right end of a heading: of one project, or of all of them.
@@ -138,6 +144,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     system::run(world, deed)
         .and_then(|deed| agents::run(world, deed))
         .and_then(|deed| work::run(world, deed))
+        .and_then(|deed| answers::run(world, deed))
 }
 
 /// Whether an area took a key that works anywhere.

@@ -6,6 +6,7 @@ import { developerDay } from "./day.mjs";
 import { demo, persistence } from "./flows.mjs";
 import { hostile } from "./hostile.mjs";
 import { withLoad } from "./load.mjs";
+import { measureNext } from "./next.mjs";
 import { lookups, measure } from "./performance.mjs";
 import { daily, learning } from "./practice-3.mjs";
 import { score, scoreOffset, scoreSet } from "./score.mjs";
@@ -21,8 +22,8 @@ function practice(cases, includeMisses) {
 const [command, binary] = process.argv.slice(2);
 const flows = { demo, persistence };
 const apiFlows = { score, learn: practice(learning, true), daily: practice(daily, false), lookup: lookups };
-if (command !== "proof" && (!binary || ![...Object.keys(flows), ...Object.keys(apiFlows), "day", "hostile", "measure"].includes(command))) {
-  throw new Error("Usage: node e2e\\run.mjs proof | <day|score|learn|daily|lookup|hostile|persistence|measure|demo> <path-to-akashd.exe>");
+if (command !== "proof" && (!binary || ![...Object.keys(flows), ...Object.keys(apiFlows), "day", "hostile", "measure", "measure-next"].includes(command))) {
+  throw new Error("Usage: node e2e\\run.mjs proof | <day|score|learn|daily|lookup|hostile|persistence|measure|measure-next|demo> <path-to-akashd.exe>");
 }
 
 const root = String.raw`D:\akash-build\quality`;
@@ -34,6 +35,7 @@ async function run() {
   if (command === "proof") return withChrome(browser => proof(browser, dir));
   const executable = resolve(binary);
   if (command === "day") return developerDay(executable, dir);
+  if (command === "measure-next") return measureNext(executable, dir);
   if (command === "hostile") return hostile(executable, dir);
   if (Object.hasOwn(apiFlows, command)) {
     return withService(executable, dir, apiFlows[command], {

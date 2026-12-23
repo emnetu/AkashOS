@@ -571,11 +571,13 @@ impl Recording<'_> {
     }
 
     /// Lets the oldest changes go: those that are too old, and others for as long as there
-    /// is too little room. What was only just recorded stays.
+    /// is too little room. What is in the bin has no other copy, so it goes last. What was
+    /// only just recorded stays.
     fn make_room(&mut self, room: u64) -> Result<()> {
         let rows = self.change.0.open_table(ROWS).map_err(broken)?;
         let mut used = self.used;
         let mut leaving = Vec::new();
+        let mut last = Vec::new();
         for entry in rows.range(..self.first).map_err(broken)? {
             let (seq, row) = entry.map_err(broken)?;
             let (at_ms, size, address, _) = row.value();
@@ -587,12 +589,25 @@ impl Recording<'_> {
                     }
                     break;
                 }
+                let row = parse(seq.value(), row.value(), self.now_ms);
+                if row.map_or(Ok(false), |row| self.change.is_in_bin(&row))? {
+                    last.push((seq.value(), address.to_owned(), at_ms, size));
+                    continue;
+                }
                 self.left_early_ms = self.left_early_ms.max(Some(at_ms.min(self.now_ms)));
             }
             used = used.saturating_sub(size);
             leaving.push((seq.value(), address.to_owned()));
         }
         drop(rows);
+        for (seq, address, at_ms, size) in last {
+            if used <= room {
+                break;
+            }
+            self.left_early_ms = self.left_early_ms.max(Some(at_ms.min(self.now_ms)));
+            used = used.saturating_sub(size);
+            leaving.push((seq, address));
+        }
         self.forget(&leaving)
     }
 
@@ -764,9 +779,16 @@ trait Reads {
         newer.map_or(Ok(None), |seq| self.row(seq, now_ms))
     }
 
+    /// Whether a change deleted its thing, and nothing has happened to that since.
+    fn is_in_bin(&self, row: &Row) -> Result<bool> {
+        Ok(row.after.is_none()
+            && self.last(&address(&row.target))?.0 == row.seq
+            && self.stored(&row.target)?.is_none())
+    }
+
     /// A change as it is shown. Undoing goes by this as well.
     fn past(&self, row: &Row, now_ms: i64) -> Result<PastChange> {
-        let (last, state) = self.last(&address(&row.target))?;
+        let (_, state) = self.last(&address(&row.target))?;
         let stored = hash(self.stored(&row.target)?.as_deref());
         let is_as_left_by = |row: &Row| state == row.to && stored == row.after;
         let can_undo = is_as_left_by(row);
@@ -787,7 +809,6 @@ trait Reads {
                 },
             }),
         };
-        let in_bin = can_undo && row.after.is_none() && last == row.seq;
         Ok(PastChange {
             seq: row.seq,
             at_ms: row.at_ms,
@@ -799,7 +820,7 @@ trait Reads {
             since,
             removed: row.after.is_none(),
             undoes: row.undoes,
-            bin_until_ms: in_bin.then_some(row.at_ms + KEPT_MS),
+            bin_until_ms: self.is_in_bin(row)?.then_some(row.at_ms + KEPT_MS),
         })
     }
 }

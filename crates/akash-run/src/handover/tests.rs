@@ -108,9 +108,9 @@ fn sentences_name_places_and_belong_together_when_they_share_one() {
     );
     assert_eq!(handed.sentences[1].was, None);
     assert_eq!(
-        because(&handed, 4),
-        "It is finished. Nothing in the project has changed yet. \
-         It doesn't mention 1 of the places it changed."
+        because(&handed, 2, 4),
+        "It changed 2 files in its copy. Your project is untouched. \
+         Its report leaves out 1 of its 4 changes."
     );
 
     let folder = hand_over(&four(), json!([sentence(json!({ "files": ["signs/"] }))]));
