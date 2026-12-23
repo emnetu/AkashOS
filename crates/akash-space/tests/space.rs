@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use akash_space::{
-    Camera, Direction, Distance, Flight, Point, Reach, Rect, Size, Table, Wanted, clear_spot,
+    Camera, Direction, Distance, Flight, Point, Reach, Rect, Size, Slot, Table, Wanted, clear_spot,
     columns, toward,
 };
 
@@ -354,6 +354,62 @@ fn whatever_else_a_place_holds_the_work_keeps_its_height() {
     assert_eq!(counts.map(|things| read_as_it_is(560.0, things)), [2, 3, 2]);
     // Too low for two that are used one above the other.
     assert_eq!(counts.map(|things| read_as_it_is(460.0, things)), [2, 2, 2]);
+}
+
+#[test]
+fn the_work_gives_what_is_opened_beside_it_only_as_much_as_that_needs() {
+    let size = Size { w: 700.0, h: 440.0 };
+    let page = Size { w: 440.0, h: 280.0 };
+    let place = |width: f64, front: f64, things: usize, open| {
+        let table = Table {
+            front,
+            ..table(width)
+        };
+        table.arrange_with(&vec![size; things], things, open)
+    };
+    let rects = |slots: Vec<Slot>| -> Vec<(f64, f64, f64, f64)> {
+        let told = |Slot { rect, .. }: Slot| (rect.x, rect.y, rect.w, rect.h);
+        slots.into_iter().map(told).collect()
+    };
+    // The work is alone, and where there is room for both nothing changes.
+    let alone = rects(place(1336.0, 612.0, 1, Some(page)));
+    assert_eq!(alone, [(0.0, 112.0, 856.0, 500.0)]);
+    for (width, things) in [(1782.0, 1), (3192.0, 1), (3192.0, 2)] {
+        assert_eq!(
+            place(width, 612.0, things, Some(page)),
+            place(width, 612.0, things, None)
+        );
+    }
+    // What stands beside it moves down, and the work keeps its size.
+    let both = rects(place(1336.0, 612.0, 2, Some(page)));
+    assert_eq!(
+        both,
+        [(0.0, 112.0, 836.0, 500.0), (876.0, 416.0, 460.0, 196.0)]
+    );
+    let wider = Size { w: 516.0, ..page };
+    let both = rects(place(1336.0, 612.0, 2, Some(wider)));
+    assert_eq!(
+        both,
+        [(0.0, 112.0, 780.0, 500.0), (820.0, 416.0, 516.0, 196.0)]
+    );
+    // In too little height nobody could use it, so it waits below everything.
+    let waits = rects(place(1336.0, 560.0, 2, Some(page)));
+    assert_eq!(waits[0], (0.0, 112.0, 836.0, 448.0));
+    assert!(waits[1].1 > 560.0);
+}
+
+#[test]
+fn something_new_waits_until_nobody_has_to_move_for_it() {
+    let size = Size { w: 700.0, h: 440.0 };
+    for (width, room) in [(1188.0, 0), (1336.0, 0), (1782.0, 2), (3192.0, 3)] {
+        let table = table(width);
+        for things in 1..5 {
+            assert_eq!(table.has_room(things), things < room, "{things} at {width}");
+        }
+        let alone = table.arrange_with(&[size; 3], 1, None);
+        assert_eq!(alone[0], table.arrange(&[size])[0]);
+        assert!(alone[1..].iter().all(|slot| slot.rect.y > table.front));
+    }
 }
 
 #[test]
