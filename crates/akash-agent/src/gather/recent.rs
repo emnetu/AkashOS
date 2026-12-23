@@ -92,8 +92,35 @@ impl Recent {
                 ..show(vec![], &clause)
             });
         }
-        if intent.points == Some(Points::Person) && (anchored || intent.asks(Asks::Else)) {
+        let said = clause
+            .leans
+            .iter()
+            .any(|(kind, _)| *kind == ItemKind::Email);
+        let person = intent.points == Some(Points::Person);
+        if person && (anchored || said || intent.asks(Asks::Else)) {
             return self.theirs(finder, intent, &clause, &shown);
+        }
+
+        let about = clause.topics().next().is_some() || clause.who().is_some();
+        if matches!(intent.points, Some(Points::One | Points::Many)) && !limits {
+            // "Is there a task for that?"
+            let kinds: Vec<ItemKind> = clause.kinds().collect();
+            if !kinds.is_empty() && !about {
+                let near = shown.iter().take(3).flat_map(|&i| world.linked(i));
+                let mut linked: Vec<usize> = vec![];
+                for (i, _) in near {
+                    if kinds.contains(&world.items[i].kind()) && !linked.contains(&i) {
+                        linked.push(i);
+                    }
+                }
+                if !linked.is_empty() {
+                    return Some(show(linked, &clause));
+                }
+            }
+            // "How many pages is it?"
+            if kinds.is_empty() && clause.who().is_none() && !intent.asks.is_empty() {
+                return Some(show(vec![lead], &clause));
+            }
         }
 
         // "Just the unread ones": some of what is already here.
@@ -186,11 +213,12 @@ impl Recent {
         // "And the week before?"
         let mut new = new;
         for part in &mut new {
-            if let (Need::When(when), Some(last)) = (&mut part.need, self.clause.when())
-                && when.earlier
-                && let Some(before) = last.before(finder.day)
-            {
-                *when = before;
+            if let (Need::When(when), Some(last)) = (&mut part.need, self.clause.when()) {
+                match when.shift {
+                    1 => *when = last.followed_by(when, finder.day),
+                    -1 => *when = last.before(finder.day)?,
+                    _ => {}
+                }
             }
         }
         let replaced: Vec<_> = new.iter().map(|p| discriminant(&p.need)).collect();

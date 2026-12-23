@@ -35,7 +35,8 @@ pub type Result<T> = std::result::Result<T, FsError>;
 #[derive(Debug, Clone, Default)]
 pub struct Query {
     /// Natural language. Blank, or without a telling word as in "show me everything",
-    /// means all that passes the filters, what is closest to now first.
+    /// means all that passes the filters, what is closest to now first. With a period set
+    /// below, "today" and other words for a time only repeat it and do not count.
     pub text: String,
     /// Empty means any kind.
     pub kinds: Vec<ItemKind>,
@@ -129,6 +130,13 @@ impl AkashFs {
             index.remove(id);
         }
         Ok(true)
+    }
+
+    /// Goes up whenever an item is saved, changed or removed, so that whoever keeps
+    /// something worked out from the items knows when it is out of date. Ask for it
+    /// before reading the items, not after. It starts over when the store is opened.
+    pub fn revision(&self) -> u64 {
+        self.read().revision
     }
 
     pub fn get(&self, id: &ItemId) -> Result<Option<Item>> {

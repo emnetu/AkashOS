@@ -27,6 +27,8 @@ pub(crate) struct Index {
     entries: BTreeMap<ItemId, Entry>,
     /// What links to an item. The item itself may be missing.
     linked_from: HashMap<ItemId, Vec<(ItemId, Relation)>>,
+    /// Goes up with every change.
+    pub revision: u64,
 }
 
 struct Entry {
@@ -46,6 +48,7 @@ impl Index {
             vocabulary: Vocabulary::default(),
             entries: BTreeMap::new(),
             linked_from: HashMap::new(),
+            revision: 0,
         };
         index.insert(items);
         Ok(index)
@@ -60,6 +63,7 @@ impl Index {
     }
 
     pub fn insert(&mut self, items: Vec<Item>) {
+        self.revision += 1;
         let texts: Vec<Vec<String>> = items.iter().map(passages).collect();
         let mut directions = self.meaning.of_all(&texts.concat()).into_iter();
         for (item, texts) in items.into_iter().zip(texts) {
@@ -82,6 +86,7 @@ impl Index {
         let Some(entry) = self.entries.remove(id) else {
             return;
         };
+        self.revision += 1;
         for (word, field) in entry.said {
             self.vocabulary.forget(word, field);
         }

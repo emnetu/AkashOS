@@ -36,6 +36,8 @@ pub(crate) enum Sense {
     Only,
     All,
     And,
+    /// Knowledge about the world, which is not here: "weather".
+    Elsewhere,
     /// Points back at something already on the wall: "that one", "his".
     Points(Points),
     /// A noun that says little: "thing", "stuff".
@@ -202,19 +204,20 @@ const WORDS: &[(Sense, &str)] = &[
     (Sense::Asks(Asks::HowMuch), "how_much"),
     (
         Sense::Asks(Asks::HowLong),
-        "how_long duration",
+        "how_long duration how_far",
     ),
     (
         Sense::Asks(Asks::Until),
         "how_soon how_far_off how_far_away countdown day_to day_until day_till how_long_until
          how_long_till how_long_before how_many_day_until how_many_day_to how_many_day_till
          how_many_day_before how_many_day_left week_until week_to how_many_week_until
-         how_many_sleep_until",
+         how_many_sleep_until how_many_sleep_till how_many_sleep_to how_many_night_until
+         how_many_night_till",
     ),
     (Sense::Asks(Asks::HowBig), "how_big how_large how_heavy size"),
     (
         Sense::Asks(Asks::Doing),
-        "how_is how_are how_do how_have how_am how_did how_does how_has how_was",
+        "how_is how_are how_do how_have how_am how_did how_does how_has how_was progress",
     ),
     (
         Sense::Asks(Asks::Contact),
@@ -233,14 +236,15 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Asks(Asks::Trend),
         "trend change grow growth improve worse better rise fall drop climb increase decrease
-         decline go_up go_down up_or_down down_or_up dip jump spike direction slow_down",
+         decline go_up go_down up_or_down down_or_up dip jump spike direction slow_down
+         vary fluctuate move better_or_worse worse_or_better",
     ),
     (Sense::Asks(Asks::Free), "free busy available availability"),
     (Sense::Asks(Asks::Else), "else more other another"),
     (
         Sense::Shape(Shape::Chart),
         "chart graph plot history curve over_time visualise visualize progression trajectory
-         timeline line",
+         timeline line pattern",
     ),
     (
         Sense::Shape(Shape::Bars),
@@ -249,7 +253,7 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Shape(Shape::Compare),
         "compare comparison versus vs against side_by_side affect influence impact correlate
-         correlation relationship",
+         correlation relationship relate",
     ),
     (
         Sense::Order(Order::Newest),
@@ -300,6 +304,12 @@ const WORDS: &[(Sense, &str)] = &[
         Sense::And,
         "and or plus also alongside along_with together_with next_to as_well_as then beside",
     ),
+    (
+        Sense::Elsewhere,
+        "weather forecast temperature news directions recipe restaurant movie film song lyrics
+         horoscope exchange_rate stock_price instagram facebook twitter tiktok whatsapp google
+         netflix spotify youtube linkedin",
+    ),
     (Sense::Points(Points::One), "it its this that"),
     (Sense::Points(Points::Many), "those these them they their one ones"),
     (Sense::Points(Points::Person), "he she him her his hers"),
@@ -312,7 +322,9 @@ const WORDS: &[(Sense, &str)] = &[
     ),
     (
         Sense::Quiet,
-        "a an the of to in on at for from by with about as into onto off up down out over under
+        "before_i_forget by_the_way i_was_wondering just_wondering quick_question no_rush
+         when_you_can if_you_can if_possible out_of_curiosity
+         a an the of to in on at for from by with about as into onto off up down out over under
          is are am be been being was were do does did have has had can could will would shall
          may might i me my mine we our ours you your yours but if so than there here
          please pls plz thanks thank hey ok okay sorry yes yeah hmm oh well right again
@@ -331,6 +343,79 @@ const WORDS: &[(Sense, &str)] = &[
          aren isn wasn weren doesn didn don won haven hasn hadn couldn shouldn wouldn",
     ),
 ];
+
+/// What AkashOS would have to do for these, and does not. It finds and shows things.
+const CANNOT: &[(&str, &str)] = &[
+    ("book", "book things"),
+    ("order", "order things"),
+    ("buy", "buy things"),
+    ("send", "send things"),
+    ("forward", "send things"),
+    ("pay", "make payments"),
+    ("call", "make calls"),
+    ("ring", "make calls"),
+    ("text", "send messages"),
+    ("play", "play anything"),
+    ("translate", "translate"),
+    ("delete", "delete things"),
+    ("remove", "delete things"),
+    ("create", "make things for you"),
+    ("add", "make things for you"),
+    ("draft", "write for you"),
+    ("cancel", "cancel things"),
+    ("move", "move things"),
+    ("rename", "rename things"),
+    ("print", "print"),
+    ("share", "share things"),
+    ("turn", "do that"),
+    ("set", "do that"),
+    ("remind", "set reminders"),
+    ("schedule", "add to your calendar"),
+];
+
+/// What a request that starts with `verb` asks to be done. "Call with Theo" and "book
+/// list" are things, and "send me the deck" only wants to see it.
+pub(crate) fn cannot(verb: &str, next: &str, person: bool) -> Option<&'static str> {
+    const OBJECTS: &[&str] = &[
+        "a",
+        "an",
+        "the",
+        "some",
+        "this",
+        "that",
+        "it",
+        "my",
+        "our",
+        "all",
+        "everything",
+        "him",
+        "her",
+        "them",
+    ];
+    // Words that are only ever something to do.
+    const DEEDS: &[&str] = &[
+        "send",
+        "buy",
+        "pay",
+        "play",
+        "translate",
+        "delete",
+        "remove",
+        "create",
+        "add",
+        "cancel",
+        "rename",
+    ];
+    let me = matches!(next, "me" | "us");
+    let ordered = match verb {
+        "send" | "forward" if me => false,
+        "remind" => me,
+        _ if DEEDS.contains(&verb) => true,
+        _ => me || person || OBJECTS.contains(&next),
+    };
+    let (_, what) = CANNOT.iter().find(|(word, _)| *word == verb)?;
+    ordered.then_some(what)
+}
 
 /// Shorthand, and what it is short for.
 const SHORT: &[(&str, &str)] = &[

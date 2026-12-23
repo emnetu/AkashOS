@@ -189,7 +189,7 @@ pub fn Launcher() -> impl IntoView {
         <Show when=move || ready() && !shell.launcher.get()>
             <Invitation state />
         </Show>
-        <Show when=move || ready() && shell.launcher.get()>
+        <Show when=ready>
             <Sheet state />
         </Show>
     }
@@ -234,6 +234,7 @@ fn Invitation(state: LauncherState) -> impl IntoView {
 #[component]
 fn Sheet(state: LauncherState) -> impl IntoView {
     let dialog = NodeRef::<leptos::html::Dialog>::new();
+    let open = state.shell.launcher;
     let answered = Memo::new(move |_| {
         state
             .answer
@@ -241,11 +242,20 @@ fn Sheet(state: LauncherState) -> impl IntoView {
     });
     let moved = state.shell.motion.home_changed;
     Effect::new(move |_| {
-        answered.track();
-        moved.notify();
+        if open.get() {
+            answered.track();
+            moved.notify();
+        }
     });
+    // Make the actual launcher once at boot. The first keystroke only has to show it.
     Effect::new(move |_| {
         if let (Some(dialog), Some(input)) = (dialog.get(), state.input.get()) {
+            if !open.get() {
+                if dialog.open() {
+                    dialog.close();
+                }
+                return;
+            }
             if !dialog.open() && dialog.show_modal().is_err() {
                 state.close();
                 state.shell.canvas.decline(unavailable(), None);
@@ -255,7 +265,9 @@ fn Sheet(state: LauncherState) -> impl IntoView {
         }
     });
     view! {
-        <div class="ask-wash" aria-hidden="true"></div>
+        <Show when=move || open.get()>
+            <div class="ask-wash" aria-hidden="true"></div>
+        </Show>
         <dialog class="ask-layer" node_ref=dialog aria-label="Ask Akash"
             on:scroll=move |_| moved.notify()
             on:click=move |e| {
@@ -264,10 +276,11 @@ fn Sheet(state: LauncherState) -> impl IntoView {
                 }
             }
             on:cancel=move |e: web_sys::Event| { e.prevent_default(); state.close(); }>
-            <section data-testid="launcher" class="ask-sheet" class:answered=move || answered.get()>
-                <span data-swarm-home="" aria-hidden="true"></span>
+            <section data-testid=move || open.get().then_some("launcher")
+                class="ask-sheet" class:answered=move || answered.get()>
+                <span data-swarm-home=move || open.get().then_some("") aria-hidden="true"></span>
                 <div class="ask-line">
-                    <input node_ref=state.input type="text" data-testid="launcher-input"
+                    <input node_ref=state.input type="text" data-testid=move || open.get().then_some("launcher-input")
                         role="combobox" aria-label="Ask for a view" aria-autocomplete="list"
                         aria-controls=move || state.answer.with(|g| g.is_some().then_some("glance-items"))
                         aria-expanded=move || (!state.pending.get() && state.answer.with(|g| g.as_ref().is_some_and(|g| !g.hits.is_empty()))).to_string()
@@ -280,10 +293,7 @@ fn Sheet(state: LauncherState) -> impl IntoView {
                     <button class="ask-submit" aria-label="Show the full view"
                         title="Show the full view (Enter)" disabled=move || state.text.with(|s| s.trim().is_empty())
                         on:click=move |_| { state.selected.set(None); state.submit(false); }>
-                        <svg width="26" height="22" viewBox="0 0 26 22" fill="none" aria-hidden="true">
-                            <path d="M23 2v8a4 4 0 0 1-4 4H3m6-6-6 6 6 6" stroke="currentColor"
-                                stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-                        </svg>
+                        <ReturnMark />
                     </button>
                 </div>
                 <plan::InUse />
@@ -293,6 +303,16 @@ fn Sheet(state: LauncherState) -> impl IntoView {
                 </button>
             </section>
         </dialog>
+    }
+}
+
+#[component]
+fn ReturnMark() -> impl IntoView {
+    view! {
+        <svg width="26" height="22" viewBox="0 0 26 22" fill="none" aria-hidden="true">
+            <path d="M23 2v8a4 4 0 0 1-4 4H3m6-6-6 6 6 6" stroke="currentColor"
+                stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
     }
 }
 
