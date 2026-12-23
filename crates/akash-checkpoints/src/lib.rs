@@ -197,6 +197,7 @@ impl Checkpoints {
         let (to, seen) = (number(project, to)?, number(project, seen)?);
         let history = history(scope)?;
         self.on_whole(project, |store, folder| {
+            let _going_back = store.go_back();
             let (undo, now) = self.save_in(store, folder, BEFORE_RESTORE)?;
             let view = store.view()?;
             let root = |number| Ok::<_, Error>(whole(view.row(number)?)?.root);
@@ -239,6 +240,20 @@ impl Checkpoints {
             store.write(|change| change.going(left.as_ref()))?;
             Ok(done)
         })
+    }
+
+    /// Leaves the project as an interrupted [`Self::restore`] left it, so [`Self::list`]
+    /// stops saying so.
+    pub fn dismiss(&self, project: &dyn Project) -> Result<()> {
+        let dismissed = self.on(project.identity(), false, |store| {
+            // One that is still on its way needs its marker.
+            let _saving = store.saving.lock().unwrap_or_else(PoisonError::into_inner);
+            store.write(|change| change.going(None))
+        });
+        match dismissed {
+            Err(Error::Gone) => Ok(()),
+            dismissed => dismissed,
+        }
     }
 
     /// Runs `work` while nobody else saves this project or brings it back.
@@ -286,8 +301,10 @@ impl Checkpoints {
     /// All checkpoints of a project, the newest first.
     pub fn list(&self, project: &dyn Project) -> Result<Vec<Checkpoint>> {
         let listed = self.on(project.identity(), false, |store| {
+            // Read before the marker, which nobody writes until all is saved.
+            let on_its_way = store.is_going_back();
             let view = store.view()?;
-            Ok((view.rows()?, view.going()?))
+            Ok((view.rows()?, view.going()?.filter(|_| !on_its_way)))
         });
         let (rows, going) = match listed {
             Err(Error::Gone) => return Ok(Vec::new()),

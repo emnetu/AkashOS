@@ -4,6 +4,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ProjectId;
+
 /// Files of one project as they were at one moment. It also says which project, stays the
 /// same after a restart and is never used twice.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -16,7 +18,9 @@ impl fmt::Display for CheckpointId {
     }
 }
 
-/// One way back.
+/// One way back. With a [`ProjectRef`](crate::ProjectRef), `POST /api/live/checkpoints`
+/// answers with all of them, the newest first, and `POST /api/live/checkpoints/save` makes
+/// one of the whole project. That one is the newest there is when nothing changed since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checkpoint {
     pub id: CheckpointId,
@@ -24,8 +28,9 @@ pub struct Checkpoint {
     /// One line that says what was about to happen.
     pub note: String,
     pub covers: Covers,
-    /// Going back from here was interrupted, or isn't done yet, so the project can be a
-    /// mixture of both. Offer to finish it, and to come back here.
+    /// Going back from here was interrupted, so the project can be a mixture of both. Offer
+    /// to finish it, to come back here, and to leave it like that. The last one is
+    /// `POST /api/live/checkpoints/dismiss` with a [`ProjectRef`](crate::ProjectRef).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<Interrupted>,
 }
@@ -84,13 +89,34 @@ pub enum NotSavedWhy {
 #[serde(rename_all = "snake_case")]
 pub enum RestoreScope {
     /// All files the checkpoint covers. Commits made since stay, and Git shows the
-    /// difference as changes.
+    /// difference as changes. A Git folder that is missing comes back too.
     Files,
     /// Also undoes commits, branches and stashes made since.
     FilesAndHistory,
     File {
         path: String,
     },
+}
+
+/// `POST /api/live/checkpoints/preview` answers with a [`RestorePreview`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewRestore {
+    pub project_id: ProjectId,
+    pub to: CheckpointId,
+    pub scope: RestoreScope,
+}
+
+/// `POST /api/live/checkpoints/restore` answers with [`Restored`], or with 409 and a sentence
+/// while a terminal of this project is open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreProject {
+    pub project_id: ProjectId,
+    pub to: CheckpointId,
+    pub scope: RestoreScope,
+    /// [`RestorePreview::seen`] of the lists the person said yes to.
+    pub seen: CheckpointId,
 }
 
 /// What going back would do. Nothing has changed yet, so show all of it and ask.

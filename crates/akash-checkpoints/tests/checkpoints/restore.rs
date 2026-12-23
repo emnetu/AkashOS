@@ -428,11 +428,39 @@ fn a_half_done_history_is_not_forgotten() {
     assert_eq!(begun(machine.survivors().remove(0), &folder), marker);
     assert_eq!(begun(machine.clone(), &folder), marker);
 
+    for machine in machine.without_power() {
+        let checkpoints = Checkpoints::new(machine.clone());
+        checkpoints.dismiss(&*folder.project).unwrap();
+        drop(checkpoints);
+        assert_eq!(begun(machine, &folder), None);
+    }
+
     let checkpoints = Checkpoints::new(machine);
     folder.go_back(&checkpoints, &seen, &FilesAndHistory);
     assert_same(&folder.everything(), &now);
     folder.go_back(&checkpoints, &first.id, &FilesAndHistory);
     assert_same(&folder.everything(), &then);
+}
+
+#[test]
+fn it_is_not_interrupted_while_it_goes_on() {
+    let folder = Folder::new();
+    let (checkpoints, _) = folder.whole();
+    checkpoints.dismiss(&*folder.project).unwrap();
+    let write = |text| (0..40).for_each(|i| folder.write(&i.to_string(), text));
+    write("back then");
+    let first = folder.save_all(&checkpoints);
+    write("now");
+    let seen = folder.look(&checkpoints, &first.id, &Files).seen;
+    let restore = || checkpoints.restore(&*folder.project, &first.id, &seen, &Files);
+    std::thread::scope(|threads| {
+        let restore = threads.spawn(restore);
+        while !restore.is_finished() {
+            let list = checkpoints.list(&*folder.project).unwrap();
+            assert!(list.iter().all(|it| it.interrupted.is_none()));
+        }
+        assert_eq!(restore.join().unwrap().unwrap().files, 40);
+    });
 }
 
 #[test]
