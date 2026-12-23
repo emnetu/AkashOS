@@ -363,6 +363,7 @@ impl World {
                     Layout::Focus
                 },
                 cards,
+                evidence: None,
                 followups: vec![TODAY.into(), DECK.into()],
                 provenance: Provenance::Local,
                 created_ms: NOW,

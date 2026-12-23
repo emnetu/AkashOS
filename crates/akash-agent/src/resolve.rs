@@ -27,6 +27,7 @@ impl Selection {
             summary: plan.summary,
             layout: plan.layout,
             cards: vec![],
+            evidence: None,
             followups: plan.followups,
             provenance,
             created_ms: self.day.now,

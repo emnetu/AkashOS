@@ -51,6 +51,7 @@ fn pin(id: &str, x: f64, text: &str) -> Placement {
         summary: Some(text.into()),
         layout: Layout::Focus,
         cards: Vec::new(),
+        evidence: None,
         followups: Vec::new(),
         provenance: Provenance::Local,
         created_ms: 0,
