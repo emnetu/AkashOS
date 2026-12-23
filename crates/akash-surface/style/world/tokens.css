@@ -4,47 +4,58 @@
    `--w-size` and `--w-code-size` are the person's own choice. Body text and code are
    exactly that size, and everything else keeps its proportion to them.
 
-   Plum is the action. Amber is a decision that waits for the person, and nothing else. */
+   Plum means that it can be pressed, even at rest. Amber is a decision that waits for the
+   person. Nothing else has these two colours. */
 .w {
   --voice: Ysabeau, "Segoe UI", sans-serif;
   --plain: Commissioner, "Segoe UI", sans-serif;
   --letter: Literata, Georgia, serif;
-  --code: Consolas, "Cascadia Mono", ui-monospace, Menlo, "Liberation Mono", monospace;
+  --code: "Source Code Pro", ui-monospace, Consolas, "Liberation Mono", monospace;
   --weight-body: 420;
   --weight-action: 540;
   --weight-title: 430;
   --weight-name: 580;
   --weight-text: 400;
-  --size-title: calc(var(--size-body) * 2.867);
-  --size-clock: calc(var(--size-body) * 2);
-  --size-sentence: calc(var(--size-body) * 1.533);
-  --size-summary: calc(var(--size-body) * 1.4);
-  --size-name: calc(var(--size-body) * 1.267);
-  --size-project: calc(var(--size-body) * 1.2);
-  --read-size: calc(var(--size-body) * 1.133);
-  --size-ask: calc(var(--size-body) * 1.067);
   --size-body: calc(var(--w-size, 15) * 1px);
-  --size-control: calc(var(--size-body) * 0.933);
-  --size-meta: calc(var(--size-body) * 0.867);
-  --size-key: calc(var(--size-body) * 0.8);
   --size-code: calc(var(--w-code-size, 15) * 1px);
-  --size-shell: calc(var(--size-code) * 0.935);
-  --leading-title: 1.19;
+  --size-title: calc(var(--size-body) * 43/15);
+  --size-clock: calc(var(--size-body) * 2);
+  --size-sentence: calc(var(--size-body) * 23/15);
+  --size-summary: calc(var(--size-body) * 21/15);
+  --size-name: calc(var(--size-body) * 19/15);
+  --size-project: calc(var(--size-body) * 18/15);
+  --size-stepper: calc(var(--size-body) * 20/15);
+  --size-quote: var(--size-sentence);
+  --read-size: calc(var(--size-body) * 17/15);
+  --size-ask: calc(var(--size-body) * 16/15);
+  --size-control: calc(var(--size-body) * 14/15);
+  --size-meta: calc(var(--size-body) * 13/15);
+  --size-key: calc(var(--size-body) * 12/15);
+  --size-shell: calc(var(--size-code) * 14/15);
+  --size-line-number: calc(var(--size-code) * 13/15);
+  --leading-title: 1.25;
+  --leading-name: 1.2;
+  --leading-rail: 1.35;
+  --leading-summary: 1.34;
+  --leading-quote: 1.44;
+  --leading-project: 1.15;
   --leading-compact: 1.3;
   --leading-body: 1.45;
   --leading-text: 1.52;
   --leading-code: 1.5;
-  --leading-shell: 1.58;
+  --leading-shell: var(--leading-code);
   --tracking-title: -.015em;
   --tracking-text: -.004em;
   --tracking-control: .002em;
   --tracking-key: .01em;
   --tracking-quote: -.016em;
+  --tracking-clock: -.02em;
   --measure: 41.5em;
   --quote-measure: 18.5em;
 
   --space-1: 4px;
   --space-2: 8px;
+  --space-2-half: 10px;
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 20px;
@@ -58,12 +69,17 @@
   --gutter: 5.6%;
   --rail-inset: 3.6%;
   --rail-height: 9.9%;
-  --height-key: 21px;
+  --height-key: max(21px,calc(var(--size-key) + 8px));
   --height-quiet: 32px;
   --height-control: 38px;
   --height-field: 40px;
   --height-row: 44px;
   --height-toolbar: 56px;
+  --height-decision: 78px;
+  --height-review: 51px;
+  --height-comment: 57px;
+  --height-action: 42px;
+  --project-gap: var(--space-10);
   --pad-control: 17px;
   --pad-key: 5px;
   --step: 2px;
@@ -85,6 +101,7 @@
   --radius-option: 7px;
   --radius-key: 6px;
   --radius-mark: 4px;
+  --radius-glyph: 2.5px;
   --switch-pad: 3px;
 
   --layer-ground: 0;
@@ -93,7 +110,7 @@
   --layer-rail: 3;
   --grain-opacity: .16;
   --grain-period: 133px;
-  --disabled-opacity: .65;
+  --loose-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='23' height='19'%3E%3Cg stroke='black' stroke-linecap='round'%3E%3Cpath stroke-width='1.5' d='M2 1h.1M8 3h.1M14 1h.1M21 4h.1M5 7h.1M13 9h.1M17 6h.1M1 12h.1M8 13h.1M20 12h.1M3 17h.1M14 15h.1M18 18h.1'/%3E%3Cpath d='M5 3h.1M10 1h.1M11 5h.1M16 3h.1M19 1h.1M2 6h.1M9 9h.1M15 12h.1M20 8h.1M4 10h.1M6 15h.1M10 17h.1M11 13h.1M22 16h.1M17 14h.1M14 18h.1'/%3E%3C/g%3E%3C/svg%3E");
   --pressed-offset: 1px;
   --quick: 110ms;
   --make-room: 310ms;
@@ -103,6 +120,7 @@
   --zoom: 760ms;
   --form: 1080ms;
   --return: 880ms;
+  --answer-ready: 64ms;
   --notice-time: 4600ms;
   --settle: cubic-bezier(.2,.82,.23,1);
   --ease-both: cubic-bezier(.333,0,.667,1);
@@ -115,7 +133,9 @@
   --body: #e3dae0;
   --quiet: #c2b8ca;
   --faint: #ada3b8;
+  --line-number: #d5ccdb;
   --action: #f0bfd6;
+  --pressable-quiet: color-mix(in srgb,var(--action) 76%,#707070);
   --on-action: #311b30;
   --needs: #ffb381;
   --on-needs: #351b10;
@@ -135,8 +155,8 @@
   --minus: #f0b0b7;
   --added: rgba(96,188,155,.125);
   --removed: rgba(225,128,154,.112);
-  --dust: #e9cdde;
-  --thread: #cba8cc;
+  --dust: #d7cce9;
+  --thread: #b6abcb;
   --spark: #fff6dc;
 }
 
@@ -146,7 +166,9 @@
   --body: #41354b;
   --quiet: #5a4e62;
   --faint: #675b71;
+  --line-number: #483a51;
   --action: #803a62;
+  --pressable-quiet: color-mix(in srgb,var(--action) 66%,#505050);
   --on-action: #fff6f9;
   --needs: #9e3a16;
   --on-needs: #fff8ef;
@@ -166,13 +188,20 @@
   --minus: #812c43;
   --added: rgba(21,129,84,.127);
   --removed: rgba(197,61,96,.112);
-  --dust: #773d70;
-  --thread: #986884;
+  --dust: #5f4e75;
+  --thread: #817590;
   --spark: #39263e;
 }
 
 .w {
-  --focus: var(--action);
+  --pressable: var(--action);
+  --pressable-edge: color-mix(in srgb,var(--pressable) 54%,transparent);
+  --unavailable: var(--quiet);
+  --loose-ink: rgba(var(--tint),.63);
+  --loose-edge: var(--loose-grain) 0 0 / 23px 19px,
+    linear-gradient(#000, transparent min(10px,45%) max(55%,100% - 10px), #000),
+    linear-gradient(90deg,#000, transparent min(13px,45%) max(55%,100% - 13px), #000);
+  --focus: var(--pressable);
   --on-focus: var(--on-action);
   --call: var(--needs);
   --on-call: var(--on-needs);
@@ -193,15 +222,20 @@
 
 @media (max-height:865px), (max-width:1350px) {
   .w {
-    --size-title: calc(var(--size-body) * 2.6);
-    --size-clock: calc(var(--size-body) * 1.8);
-    --size-summary: calc(var(--size-body) * 1.333);
-    --size-project: calc(var(--size-body) * 1.133);
+    --size-title: calc(var(--size-body) * 39/15);
+    --size-clock: calc(var(--size-body) * 27/15);
+    --size-summary: calc(var(--size-body) * 20/15);
+    --size-quote: calc(var(--size-body) * 21/15);
+    --size-project: calc(var(--size-body) * 17/15);
     --leading-text: 1.45;
     --gap: var(--space-4);
     --inset: var(--space-5);
     --gutter: 4.8%;
     --height-toolbar: 50px;
+    --height-decision: 68px;
+    --height-review: 44px;
+    --height-comment: 48px;
+    --project-gap: var(--space-7);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -214,6 +248,7 @@
     --zoom: 0ms;
     --form: 0ms;
     --return: 0ms;
+    --answer-ready: 0ms;
     --pressed-offset: 0px;
   }
 }
@@ -228,5 +263,6 @@
   --zoom: 0ms;
   --form: 0ms;
   --return: 0ms;
+  --answer-ready: 0ms;
   --pressed-offset: 0px;
 }
