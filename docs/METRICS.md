@@ -143,6 +143,33 @@ In the four earlier pairs, the rewrite's median service time ranged from
 5.537 to 7.094 ms for complete requests and 5.958 to 6.282 ms across all
 keystrokes. The longest loopback was 40.256 ms (6.028 ms in the service).
 
+### Prefix-only follow-up after search changes, 2026-12-22
+
+This repeat used the exact `4877b29` rewrite checkpoint, `8417a0f` and
+`cabfbf1` in that order, then in reverse. No accuracy scoring. Same release
+settings and public corpus. Per build: 3,468 timed keystrokes across two
+fresh processes, 3,388 unfinished. **p50 / p95 / max in ms**:
+
+| Build | All prefixes, service | All prefixes, loopback | Unfinished, service | Premature negatives per pass |
+| --- | ---: | ---: | ---: | ---: |
+| `4877b29` | 4.645 / 8.236 / 16.434 | 5.423 / 9.416 / 18.828 | 4.629 / 8.241 / 16.434 | 42/1,694 (2.48%) |
+| `8417a0f` | 4.052 / 5.963 / 8.814 | 4.828 / 7.032 / 10.590 | 4.045 / 5.955 / 8.814 | 0/1,694 |
+| `cabfbf1` | 4.353 / 6.255 / 9.552 | 5.217 / 7.415 / 10.917 | 4.350 / 6.244 / 9.552 | 0/1,694 |
+
+Both `4877b29` passes produced negatives at the same 42 positions across
+31/40 requests, including 38 literal "Nothing." headlines and one negative
+above a hit. All 31 had hits when complete. Neither later build had a silent
+preview or an empty hit list. In a separate 20-repeat probe on `cabfbf1`
+(`diagnostic-prefix-wFCSCm`), `what` and `what needs` consistently led with
+Kenji's headcount. `How many people` still varied: 16 headcount headlines
+and four saying "One file and one email".
+
+Local per-keystroke export: `prefixes-ZqChx3\prefixes.csv`. Source runs
+(`lookup-` suffixes, median system CPU/GPU): `Hj7EcL` (28.6%/17%) and
+`t6nO3Q` (24.1%/0%); `5n59gb` (19.1%/0%) and `LIW40R` (21%/0%);
+`K4bMpN` (22.2%/0%) and `4VvRCl` (22.7%/20%), respectively. Shared host;
+these are service responses, not frames seen by someone typing.
+
 ## First surface run, 2026-12-22 (diagnostic)
 
 `main` at `41bdfff`, release service and surface without `test-hooks`.
