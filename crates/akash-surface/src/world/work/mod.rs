@@ -30,6 +30,7 @@ mod text;
 mod told;
 mod typing;
 mod unsaved;
+mod wanted;
 
 use akash_proto::{Deed, Offer, ProjectId};
 use akash_space::Size;
