@@ -1,6 +1,6 @@
 //! The files that are open in a project, one below the other. One of them shows its lines.
 
-use leptos::{either::Either, prelude::*};
+use leptos::{either::Either, html, prelude::*};
 use web_sys::MouseEvent;
 
 use super::{
@@ -18,8 +18,18 @@ const CHANGES: usize = 8;
 #[component]
 pub fn Code(work: Work) -> impl IntoView {
     let is_empty = Memo::new(move |_| work.current.get().is_none());
+    let node = NodeRef::<html::Div>::new();
+    // The frame around the files looks different then. `:has()` could say so too, but it
+    // looks at every row that comes or goes.
+    Effect::new(move |_| {
+        let shows = if is_empty.get() { "project" } else { "files" };
+        let frame = node.get().and_then(|node| node.closest(".w-full").ok()?);
+        if let Some(frame) = frame {
+            let _ = frame.set_attribute("data-work", shows);
+        }
+    });
     view! {
-        <div class="w-work" data-empty=move || is_empty.get().then_some("")>
+        <div node_ref=node class="w-work" data-empty=move || is_empty.get().then_some("")>
             {move || {
                 if is_empty.get() {
                     Either::Left(view! {
