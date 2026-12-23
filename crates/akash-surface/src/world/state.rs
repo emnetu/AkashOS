@@ -1051,6 +1051,10 @@ impl World {
             untrack(|| self.has_heading(place)).then(|| self.heading(place))
         });
         let both = about.and_then(|about| Rect::around([about, rect]));
+        let eye = from.eye(sky);
+        if eye.holds(&both.unwrap_or(rect)) {
+            return from;
+        }
         let to = both
             .map(|both| from.showing(both, sky, margin, from.zoom))
             .filter(|to| both.is_some_and(|both| to.eye(sky).holds(&both)))

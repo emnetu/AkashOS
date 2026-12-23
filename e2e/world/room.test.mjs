@@ -93,7 +93,7 @@ const steps = [
   ["with what changed beside it", async page => {
     await page.keyboard.press("Escape");
     await still(page);
-    await page.keyboard.press("Alt+h");
+    await page.keyboard.press("Control+h");
     await page.locator("[data-testid=thing][data-loose]").first().waitFor();
   }],
   ["with a file open", async page => {
@@ -113,7 +113,7 @@ const steps = [
   }, { above: ".w-ask-more" }],
 ];
 
-for (const [width, height] of [[1280, 720], [1440, 900]]) {
+for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [3440, 1440]]) {
   for (const text of [15, 22]) {
     test(`Whatever can be pressed has a spot of its own: ${width} by ${height}, text ${text}`, async () => {
       const kept = memory({ text, change: stands, runs: agents });
