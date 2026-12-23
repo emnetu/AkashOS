@@ -40,6 +40,9 @@ with a folder of its own:
   folder.
 - `workspace.ps1` tries to get out of the workspace. Afterwards AkashOS still works in that
   folder, which is full of odd things by then.
+- `closing.ps1` checks that closing a terminal ends everything that was started in it, also
+  when that is as much as is allowed or keeps multiplying, and that `./akash stop` works
+  beside all that.
 
 `worker.sh` starts the container of the tools with one protection missing at a time. It has
 to refuse every time. This uses the one that a folder was started with:
