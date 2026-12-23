@@ -25,6 +25,12 @@ A practice run of AkashOS added this file. No model took part.
 You can undo it or delete it.
 ";
 
+const REPORT: &str = "\
+This was a practice run. No model took part, so there is no work to judge. The list of changes \
+shows what was added, if anything was.";
+
+const WORDLESS: &str = "I follow a script and can't understand words, so nothing changes.";
+
 pub(crate) struct Practice {
     script: Vec<PracticeStep>,
 }
@@ -53,13 +59,18 @@ impl Agent for Practice {
             demonstrate(&brief, &desk).await;
             return Ok(());
         }
-        // Every tool it used counts, also one that was refused.
-        let mut done = brief.before.map_or(0, |before| before.calls);
+        let (mut done, words) = brief.before.map_or((0, None), |b| (b.calls, b.words));
+        if words.is_some() {
+            say(&desk, WORDLESS).await;
+        }
+        let mut idle = true;
         for step in &self.script {
+            // Every tool it used counts, also one that was refused.
             if done > 0 {
                 done -= u32::from(matches!(step, PracticeStep::Use { .. }));
                 continue;
             }
+            idle = false;
             match step {
                 PracticeStep::Say { text } => say(&desk, text).await,
                 PracticeStep::Wait { ms } => sleep(Duration::from_millis((*ms).into())).await,
@@ -70,6 +81,9 @@ impl Agent for Practice {
                     desk.heard();
                 }
             }
+        }
+        if idle {
+            desk.call("finish", json!({ "report": REPORT })).await;
         }
         Ok(())
     }
@@ -89,11 +103,11 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
         sleep(WORD * 10).await;
         let answer = desk.call(tool, input).await;
         desk.heard();
-        (!answer.over).then_some(answer.text)
+        (!answer.over).then_some(answer)
     };
-    let answered = brief.before.as_ref().and_then(|b| b.answered.as_ref());
-    let answer = match answered {
-        Some((_, answer)) => answer.clone(),
+    let before = brief.before.as_ref();
+    let answer = match before.and_then(|before| before.answered.as_ref()) {
+        Some((_, answer)) => Some(answer.clone()),
         None => {
             say(
                 desk,
@@ -101,7 +115,7 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
                  an agent works on a copy of your project.",
             )
             .await;
-            let names = call("list_files", json!({})).await?;
+            let names = call("list_files", json!({})).await?.text;
             let readme = names
                 .lines()
                 .find(|name| name.eq_ignore_ascii_case("readme.md"));
@@ -115,7 +129,13 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
                  one.",
             )
             .await;
-            call(
+            let file = (1..)
+                .map(|n| match n {
+                    1 => "practice-run.md".to_owned(),
+                    _ => format!("practice-run-{n}.md"),
+                })
+                .find(|file| !names.lines().any(|name| name.eq_ignore_ascii_case(file)));
+            let asked = call(
                 "ask_person",
                 json!({
                     "doing": "Showing what a run looks like. This is practice, not real work.",
@@ -127,7 +147,7 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
                         {
                             "answer": "adds a small file to its copy",
                             "effect": "Then there is something to review, apply and undo.",
-                            "edits": [{ "path": "practice-run.md", "new": FILE }],
+                            "edits": [{ "path": file, "new": FILE }],
                         },
                         {
                             "answer": "changes nothing",
@@ -139,24 +159,15 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
                                 leave it.",
                 }),
             )
-            .await?
+            .await?;
+            (!asked.refused).then_some(asked.text)
         }
     };
     let understood = [chose(0), chose(1), LEFT_TO_AGENT.into()];
-    if !understood.iter().any(|known| answer.starts_with(known)) {
-        say(
-            desk,
-            "I follow a script and can't understand an answer in words, so I change nothing.",
-        )
-        .await;
+    let wordy = answer.is_some_and(|answer| !understood.iter().any(|u| answer.starts_with(u)));
+    if wordy || before.is_some_and(|before| before.words.is_some()) {
+        say(desk, WORDLESS).await;
     }
-    call(
-        "finish",
-        json!({
-            "report": "This was a practice run. No model took part, so there is no work to \
-                       judge. The list of changes shows what was added, if anything was.",
-        }),
-    )
-    .await?;
+    call("finish", json!({ "report": REPORT })).await?;
     Some(())
 }

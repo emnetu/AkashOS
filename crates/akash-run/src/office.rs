@@ -10,8 +10,8 @@ use std::{
 
 use akash_kernel::{Project, SharedKernel};
 use akash_proto::{
-    ProjectId, QuestionId, QuestionState, Run, RunAgent, RunId, RunState, RunStep, RunStepKind,
-    RunUpdates, RunWith,
+    ProjectId, QuestionId, QuestionState, Run, RunAgent, RunId, RunReply, RunState, RunStep,
+    RunStepKind, RunUpdates, RunWith,
 };
 use tokio::{
     runtime::Handle,
@@ -22,13 +22,13 @@ use tokio::{
 use crate::{
     Agent, Agents, Brief, Checkpoints, Desk, Error, Result,
     practice::Practice,
-    question::{Asked, same},
+    question::{Asked, choice_of, same, sentence, told, written},
     store::{Record, Store, Write},
-    tools::{SAID, said},
+    tools::{Effect, SAID, said},
 };
 
 /// Agents working or waiting at the same time.
-pub(crate) const AT_ONCE: usize = 8;
+const AT_ONCE: usize = 16;
 /// Cursors are handed out from a block that is on disk, so they grow across a crash too.
 const BLOCK: u64 = 1_000_000;
 const CURSOR: &str = "cursor";
@@ -110,6 +110,7 @@ impl Draft {
         }
         self.record.state = state;
         self.record.because = because.into();
+        self.record.cut_off = false;
     }
 
     /// A new question, or the same one again after the agent had another look.
@@ -148,6 +149,70 @@ impl Draft {
                 Some(path),
             );
         }
+    }
+
+    /// The person's answer with the changes that came with it, and what the agent hears.
+    pub fn answer(
+        &mut self,
+        answer: RunReply,
+        effects: &[Effect],
+        made: Option<std::result::Result<(), String>>,
+    ) -> String {
+        let Some(mut question) = self.record.question.take() else {
+            return String::new();
+        };
+        let choice = choice_of(&answer);
+        let told = told(&question, &answer, made);
+        let step = match &answer {
+            RunReply::Choice { .. } => "You chose this answer.".into(),
+            RunReply::Agent => "You left it to the agent, so its first answer counts.".into(),
+            RunReply::Words { text } => format!("You answered: {text}"),
+        };
+        let step = self.step(RunStepKind::Answered, step);
+        step.path = question.place.as_ref().map(|place| place.path.clone());
+        let chosen = choice.and_then(|choice| question.choices.get(choice));
+        step.said = chosen.map(|choice| choice.answer.clone());
+        for effect in effects {
+            let step = format!("{} This came with your answer.", effect.step);
+            self.step(effect.kind, step).path = effect.path.clone();
+        }
+        for (i, shown) in question.choices.iter_mut().enumerate() {
+            if effects.is_empty() || choice != Some(i) {
+                shown.writes.clear();
+            }
+        }
+        question.outdated.clear();
+        question.state = QuestionState::Answered {
+            at_ms: self.now_ms,
+            answer,
+            read_ms: None,
+            used: written(&question, effects),
+        };
+        self.record.told = Some((sentence(&question), told.clone()));
+        self.record.question = Some(question);
+        self.record.asking = None;
+        self.state(RunState::Working, "It has your answer and goes on.");
+        told
+    }
+
+    /// The lines the question shows are gone while the agent waits. It hears the result.
+    pub fn look_again(&mut self, gone: &[String]) -> String {
+        if let (Some(question), Some(path)) = (&mut self.record.question, gone.first()) {
+            question.state = QuestionState::LookingAgain {
+                since_ms: self.now_ms,
+                path: path.clone(),
+            };
+            self.record.asking = None;
+            let why = "This changed after it had asked you, so it looks again.";
+            self.step(RunStepKind::Looked, why).path = Some(path.clone());
+            let because = "What it asked about has changed, so it looks again.";
+            self.state(RunState::Working, because);
+        }
+        format!(
+            "There is no answer yet. The project has changed in what you asked about: {}. Look \
+             again. Ask again if you still need the answer, and otherwise go on.",
+            gone.join(", ")
+        )
     }
 
     /// Takes back a question that is still open. `why` is about `path`, if there is one.
@@ -252,13 +317,10 @@ impl Office {
         places.find(|place| place.project.identity() == identity)
     }
 
-    pub fn records(&self) -> Vec<Record> {
+    pub fn records(&self, wanted: impl Fn(&Record) -> bool) -> Vec<Record> {
         let shown = self.shown();
-        shown
-            .runs
-            .values()
-            .map(|live| live.record.clone())
-            .collect()
+        let records = shown.runs.values().map(|live| &live.record);
+        records.filter(|record| wanted(record)).cloned().collect()
     }
 
     pub fn record(&self, run: &RunId) -> Result<Record> {
@@ -473,7 +535,7 @@ impl Office {
         let working = shown.runs.values().filter(|live| live.worker.is_some());
         if working.count() >= AT_ONCE {
             return Err(Error::Full(
-                "8 agents are at work already. Stop one, or wait until one is finished.",
+                "16 agents are at work already. Stop one, or wait until one is finished.",
             ));
         }
         Ok(())

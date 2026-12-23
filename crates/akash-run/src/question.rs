@@ -225,6 +225,11 @@ fn gap(sentence: &str) -> Option<(&str, &str)> {
     (said_something && !after.contains(GAP)).then_some((before, after))
 }
 
+/// The sentence with its gap.
+pub(crate) fn sentence(question: &RunQuestion) -> String {
+    format!("{}…{}", question.before.0, question.after.0)
+}
+
 /// Whether both ask for the same thing, so that the person can go on where they were.
 pub(crate) fn same(one: &RunQuestion, other: &RunQuestion) -> bool {
     let place = |question: &RunQuestion| question.place.as_ref().map(|place| place.path.clone());
@@ -412,11 +417,11 @@ fn follow(place: &mut RunPlace, text: &str) -> bool {
     true
 }
 
-/// Where the agent changed the lines it had asked about.
+/// Where the agent changed the lines it had asked about. A deleted file has no such place.
 pub(crate) fn used(question: &RunQuestion, changed: &Changed) -> Option<RunPlace> {
     let mut place = question.place.clone()?;
     let was = plain(changed.was.as_deref());
-    let now = plain(changed.now.as_deref());
+    let now = plain(Some(changed.now.as_deref()?));
     if place.path != changed.path || !follow(&mut place, &was) || follow(&mut place.clone(), &now) {
         return None;
     }

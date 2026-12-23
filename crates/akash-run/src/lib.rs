@@ -18,6 +18,8 @@ mod names;
 mod office;
 mod practice;
 mod question;
+mod runs;
+mod standing;
 mod store;
 mod tools;
 mod walk;
@@ -29,6 +31,7 @@ pub use agent::{Agent, Agents, Answer, Before, Brief, INSTRUCTIONS};
 pub use checkpoint::Checkpoints;
 pub use desk::Desk;
 pub use office::Place;
+pub use runs::Runs;
 pub use tools::{Tool, tools};
 
 /// What went wrong, as a sentence for the person.
