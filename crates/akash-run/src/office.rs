@@ -23,7 +23,7 @@ use tokio::{
 use crate::{
     Agent, Agents, Brief, Desk, Error, Result,
     practice::Practice,
-    question::{Asked, choice_of, same, sentence, told, written},
+    question::{Asked, cause, choice_of, same, sentence, told, written},
     store::{Record, Store, Write},
     tools::{Effect, SAID, said},
 };
@@ -132,6 +132,7 @@ impl Draft {
         if again.is_none() {
             self.settle();
         }
+        question.cause = cause(&self.record.project, &question);
         self.record.question = Some(question);
         self.record.asking = Some(asking);
         self.state(
