@@ -11,3 +11,6 @@ backend = "http://127.0.0.1:7777/api"
 
 [[proxy]]
 backend = "http://127.0.0.1:7777/media"
+
+[[proxy]]
+backend = "http://127.0.0.1:7777/auth"
