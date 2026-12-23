@@ -293,6 +293,30 @@ worlds. Without `test-hooks`, `PUT /api/test/item` returned **404** and
 the item went from absent (404) to stored (PUT 200, GET 200 with matching
 id and title). Local report: `test-item-xuMztV`.
 
+### Integrated run, 2026-12-22
+
+**44/44 passed** on `3234982` with `test-hooks` and the matching release
+surface in Chrome 159 (`hostile-9UteuU`): five invalid surface views, one
+broken browser stream and 19 cases per loopback adapter. All 38 expected
+notices were visible and the launcher reopened. No crash, missing surface,
+parsed markup probe or generated view was observed in those cases.
+
+Chrome received 62 bytes before the socket cut and reported
+`net::ERR_INCOMPLETE_CHUNKED_ENCODING`. The surface showed an `internal`
+notice. Both adapters rejected the plan induced by the planted email after
+one correction. Both retained the supported sentence and hydrated email in
+the separate unsupported-number case. The stalled Claude and GPT requests
+closed after 35.012 s and 35.014 s respectively. Both 429 screenshots repeat
+the advice to try again later (`claude-429.png`, `gpt-429.png`).
+
+The first run (`hostile-EUrJbz`, 39/44) exposed two harness errors. The
+stream fixture failed to forward its browser-facing host, so surface assets
+returned 403 before submission. Four cases treated completed but invalid
+responses as transport or HTTP failures. A service-only check
+(`diagnostic-envelope-nFUV4p`) distinguished these from a broken socket.
+Corrected the proxy and retry assertions, then reran all cases without
+changing either product binary.
+
 ### Method
 
 `hostile` uses the integrated **test build** only, never the Docker image.
@@ -329,8 +353,9 @@ fallback. Test these additional faults through both adapters:
 | HTTP 429 | `usage_limit` |
 | HTTP 500 or socket closed mid-body | `provider_unreachable` |
 | Hold the response open | Adapter deadline, `provider_unreachable` |
-| Incomplete JSON with clean EOF, or valid JSON one byte over 128 KiB | Provider failure notice, never a view |
+| Incomplete JSON with clean EOF, or valid JSON one byte over 128 KiB | One corrective retry, then `invalid_view` |
 
+HTTP errors, a broken connection and the deadline must not trigger a retry.
 The slow case waits for the adapter's 35 s turn deadline, recording how long
 the request stayed open. A 40 s harness cutoff is a **failure**, not a pass.
 Allow over a minute for the two deliberate stalls. These are provider-side
@@ -344,7 +369,7 @@ the bytes. Require a transport failure, not a synthetic complete response.
 For each failure require a visible nonempty designed notice, no generated view,
 no parsed markup probe, no missing workspace/launcher/swarm while waiting,
 no browser error or crash, and a working launcher afterwards. The runner saves
-notice screenshots for review. Visibility checks are not pixel-by-pixel proof
+screenshots after the notice fades in. Visibility checks are not pixel-by-pixel proof
 of layout or contrast. A missing stand-in control fails the run and leaves
 `providerCasesRun` false for that adapter; it is not evidence of model handling.
 

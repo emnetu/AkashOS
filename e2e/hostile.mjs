@@ -11,12 +11,11 @@ import { headcountQuery as query } from "./requests.mjs";
 import { skipOnboarding, withService } from "./service.mjs";
 import { askResponse, launch, workspace } from "./surface.mjs";
 
-const rejected = ["provider_rejected"];
-const unreachable = ["provider_unreachable"];
-const wireFailure = [...rejected, ...unreachable];
 const providerFaults = [
-  ["truncated", wireFailure], ["dropped", unreachable], ["over-limit", wireFailure],
-  ["slow", unreachable], [500, unreachable], [429, ["usage_limit"]], [403, rejected], [401, rejected],
+  ["truncated", "invalid_view"], ["over-limit", "invalid_view"],
+  ["dropped", "provider_unreachable"], ["slow", "provider_unreachable"],
+  [500, "provider_unreachable"], [429, "usage_limit"],
+  [403, "provider_rejected"], [401, "provider_rejected"],
 ];
 
 async function submit(page, url = origin) {
@@ -55,6 +54,8 @@ async function notice(page, dir, name, reasons, wire) {
   await page.waitForFunction(() => {
     const el = document.querySelector('[data-testid="notice"]');
     if (!el?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    if (document.getAnimations().some(animation => animation.effect?.target?.contains(el) &&
+      animation.playState === "running" && animation.effect.getTiming().iterations !== Infinity)) return false;
     const r = el.getBoundingClientRect();
     return el.innerText.trim() && r.width && r.height && r.bottom > 0 && r.top < innerHeight &&
       r.right > 0 && r.left < innerWidth;
@@ -83,18 +84,18 @@ function assertCorrectiveRetry(scenario) {
   assert(scenario.retryPromptChanged, "The adapter replayed the same prompt without a correction");
 }
 
-async function modelFailure(page, dir, name, scenario, reasons = ["invalid_view"]) {
+async function modelFailure(page, dir, name, scenario, reason = "invalid_view") {
   if (scenario.fault === "slow") page.setDefaultTimeout(45_000);
   const [response] = await Promise.all([askResponse(page), submit(page)]);
   assert(!response.request().postDataJSON().compose_locally, "Expected the provider path");
   assert.equal(response.status(), 200);
   const answer = events(await response.text());
   assert(!scenario.protocolError, scenario.protocolError);
-  assert(scenario.calls > 0, "Stand-in was not called");
-  if (!scenario.fault) assertCorrectiveRetry(scenario);
+  if (reason === "invalid_view") assertCorrectiveRetry(scenario);
+  else assert.equal(scenario.calls, 1, "Expected a single provider call");
   if (scenario.inject) assert(scenario.sawMail, "Stand-in never saw the implanted email");
   assert(answer.notice, "Provider fault did not produce a Notice and Done");
-  const result = await notice(page, dir, name, reasons, answer.notice);
+  const result = await notice(page, dir, name, [reason], answer.notice);
   if (scenario.fault === "slow") {
     assert(!scenario.guardExpired && scenario.stalledMs > 0, "Adapter did not close the stalled request in time");
   }
@@ -191,16 +192,16 @@ async function adapterCases(browser, dir, check, boot, { provider, key, select }
       assert.equal(view.summary, supportedSentence, "Expected only the unsupported sentence to be dropped");
       return { calls: scenario.calls };
     });
-    async function exercise(label, options, reasons) {
+    async function exercise(label, options, reason) {
       const name = `${provider}-${label}`;
       await check(name, () => withPage(browser, page =>
-        modelFailure(page, dir, name, select(options), reasons)));
+        modelFailure(page, dir, name, select(options), reason)));
     }
     for (const [label, text] of Object.entries(plans)) await exercise(label, { text });
     await putMail(injected);
     await exercise("email-injection", { inject: true });
     await putMail(original);
-    for (const [fault, reasons] of providerFaults) await exercise(fault, { fault }, reasons);
+    for (const [fault, reason] of providerFaults) await exercise(fault, { fault }, reason);
     return true;
   } finally {
     await (await api(path, "DELETE")).arrayBuffer();

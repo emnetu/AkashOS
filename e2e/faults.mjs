@@ -72,9 +72,13 @@ export function interrupted(page, cdp, run) {
     res.write(prefix);
   }, async url => {
     await page.route(`${url}/**`, async route => {
-      const { pathname, search } = new URL(route.request().url());
+      const { host, pathname, search } = new URL(route.request().url());
       if (pathname === "/api/ask") return route.continue();
-      const response = await route.fetch({ url: origin + pathname + search });
+      // Like trunk serve, preserve the browser-facing host for same-origin checks.
+      const response = await route.fetch({
+        url: origin + pathname + search,
+        headers: { ...route.request().headers(), "x-forwarded-host": host },
+      });
       await route.fulfill({ response });
     });
     await cdp.send("Network.enable");
