@@ -44,7 +44,7 @@ fn committed(objects: &mut Objects<'_>, id: Option<ObjectId>) -> Result<Tree> {
 }
 
 pub(super) fn compare(
-    project: &dyn Project,
+    objects: &mut Objects<'_>,
     comparison: Comparison,
     path: Option<&str>,
     allow_private: bool,
@@ -54,12 +54,12 @@ pub(super) fn compare(
     } else if allow_private {
         return Err(Error::Private);
     }
-    let mut objects = Objects::new(project);
+    let project = objects.project;
     let mut after = Snapshot::default();
     let before = match comparison {
         Comparison::Commits { from, to } => {
-            let a = committed(&mut objects, Some(oid(from.as_bytes())?))?;
-            after.files = committed(&mut objects, Some(oid(to.as_bytes())?))?;
+            let a = committed(objects, Some(oid(from.as_bytes())?))?;
+            after.files = committed(objects, Some(oid(to.as_bytes())?))?;
             a
         }
         kind => {
@@ -81,7 +81,7 @@ pub(super) fn compare(
             let before = if matches!(kind, Comparison::Unstaged) {
                 index.clone()
             } else {
-                committed(&mut objects, head)?
+                committed(objects, head)?
             };
             if matches!(kind, Comparison::Staged) {
                 after.files = index;
@@ -91,7 +91,7 @@ pub(super) fn compare(
             before
         }
     };
-    render(&mut objects, &before, after, path)
+    render(objects, &before, after, path)
 }
 
 impl Snapshot {
@@ -316,6 +316,7 @@ fn render(
                     }
                     Err(Error::Binary) => Some(DiffIssue::Binary),
                     Err(Error::Encoding) => Some(DiffIssue::NotUtf8),
+                    Err(Error::Limit) if objects.exhausted() => Some(DiffIssue::ScanLimit),
                     Err(Error::Limit) if requested.is_none() => Some(DiffIssue::FileRequired),
                     Err(Error::Limit) => Some(DiffIssue::TooLarge),
                     Err(e) => return Err(e),
