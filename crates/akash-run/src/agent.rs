@@ -68,8 +68,13 @@ or another secret.
 Ask the person only when the answer changes what you do and you can't find it out. They may \
 have been away for an hour, so a question has to make sense by itself.
 
-Use finish when you are done or can't go on. Write to the person in the language of their \
-task, in short plain sentences, without formatting.";
+Use finish when you are done or can't go on. First it shows you every place you changed. Then \
+use it again and say what is true now, one sentence for each thing the person gets, each with \
+the places that make it true. The person decides sentence by sentence and sees the rest as \
+something nobody asked for. Say what you didn't do as well.
+
+Write to the person in the language of their task, in short plain sentences, without \
+formatting.";
 
 /// The newest steps are the ones that help it to go on.
 const RETOLD: usize = 60;

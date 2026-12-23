@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::{
     copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, path_of},
+    handover::{Finish, Finished, Listed, finish},
     question::{AskPerson, Asked, ask},
     store::{Mark, Record, Side, Write},
     walk::{Seen, walk},
@@ -98,14 +99,6 @@ struct DeleteFile {
     path: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Finish {
-    /// What you changed, what you left open and what the person should check, in a few
-    /// plain sentences. Say it if you could not do something.
-    report: String,
-}
-
 enum Call {
     List(ListFiles),
     Search(Search),
@@ -165,8 +158,9 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool::<Finish>(
             "finish",
-            "Ends your work and hands it to the person, who reviews it before anything in \
-             the project changes. Nothing can be done after it.",
+            "Hands your work to the person, who reviews it before anything in the project \
+             changes. The first time you get all places you changed, with their numbers. Use \
+             it again to say what each of them is for. That ends your work.",
         ),
     ]
 }
@@ -222,7 +216,8 @@ pub(crate) enum Then {
     GoOn,
     Refused,
     Ask(Box<Asked>),
-    Finish(Said),
+    Listed(Listed),
+    Finish(Box<Finished>),
 }
 
 /// What a call did. Nothing of it is there until it is stored.
@@ -269,6 +264,7 @@ impl Effect {
         if let Some(changed) = &self.changed {
             write.change(&record.run_id, changed)?;
             record.changed = changed.count as u32;
+            record.listed = None;
         }
         if let Some(left) = &self.left_out
             && write.left_out(&record.run_id, left)?
@@ -310,11 +306,13 @@ pub(crate) fn clean(text: &str, limit: usize) -> String {
     clean
 }
 
-/// Works out what one call does. The copy only changes when the effect is stored.
+/// Works out what one call does. The copy only changes when the effect is stored. `listed`
+/// says that the agent has the numbers of the places it changed.
 pub(crate) fn call(
     copy: &Copy,
     name: &str,
     input: &Value,
+    listed: bool,
     now_ms: i64,
     stop: &AtomicBool,
 ) -> Tried<Effect> {
@@ -339,25 +337,7 @@ pub(crate) fn call(
             Ok(effect)
         }
         Call::Ask(input) => ask(copy, input),
-        Call::Finish(input) => {
-            let report = said(&input.report, SAID);
-            if report.0.is_empty() {
-                return Err(No {
-                    tell: "Say in the report what you changed and what is left.".into(),
-                    step: "Wanted to finish without a report.".into(),
-                    ..No::default()
-                }
-                .into());
-            }
-            let mut effect = Effect::new(
-                RunStepKind::Finished,
-                "Finished and handed over its work.",
-                "Your work is with the person now. Stop here.",
-            );
-            effect.said = Some(report.clone());
-            effect.then = Then::Finish(report);
-            Ok(effect)
-        }
+        Call::Finish(input) => finish(copy, input, listed),
     }
 }
 
