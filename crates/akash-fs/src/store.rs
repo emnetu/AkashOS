@@ -9,7 +9,7 @@ use redb::{
     StorageBackend, TableDefinition, TableHandle, WriteTransaction,
 };
 
-use crate::{FsError, LOGINS, Result, logins::Logins};
+use crate::{FsError, LOGINS, MAX_ITEM_BYTES, Result, logins::Logins};
 
 const ITEMS: TableDefinition<&str, &[u8]> = TableDefinition::new("items");
 const RECORDS: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("records");
@@ -183,6 +183,12 @@ impl Change {
             return Err(FsError::NotFinite(item.id.clone()));
         }
         let bytes = serde_json::to_vec(item)?;
+        if bytes.len() > MAX_ITEM_BYTES {
+            return Err(FsError::TooLarge {
+                id: item.id.clone(),
+                bytes: bytes.len(),
+            });
+        }
         let mut items = self.0.open_table(ITEMS).map_err(broken)?;
         items
             .insert(item.id.as_str(), bytes.as_slice())
