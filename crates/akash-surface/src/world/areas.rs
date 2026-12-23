@@ -51,18 +51,18 @@
 //! [`live::post`](crate::live::post). Class names begin with `w-work`, `w-agents` or
 //! `w-system`, and all values come from `style/world/look.css`.
 
-use akash_proto::{Deed, MachineQuestion, Offer};
+use akash_proto::{Deed, MachineQuestion, Need, Offer};
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
     agents, answers, help, sample,
-    state::{New, Place, Thing, World},
+    state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
     system, work,
 };
 pub use super::{
-    agents::{ProjectLine, needs, open_need},
+    agents::{ProjectLine, open_need},
     ask::{
         found::{Found, Row, grouped},
         words::Words,
@@ -170,12 +170,18 @@ pub fn knows(deed: &Deed) -> bool {
 pub fn missing(deed: &Deed) -> Option<&'static str> {
     Some(match deed {
         Deed::OpenTerminal { .. } | Deed::ShowTerminal { .. } => "open a terminal",
-        Deed::AskProject { .. } => "answer questions about a project",
         Deed::ShowMachine { about } if *about != MachineQuestion::WhySlow => {
             "show what the computer is doing"
         }
         _ => return None,
     })
+}
+
+/// What needs someone, besides what the places say themselves. With `history` also what was
+/// answered already.
+pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
+    agents::needs(world, all, history);
+    answers::needs(world, all);
 }
 
 /// Whether what someone is at shows code.

@@ -30,6 +30,9 @@ pub(super) fn open(crew: Crew, id: &RunId) {
         crew.world.trouble("That agent isn’t here any more.");
         return;
     };
+    if super::reader::only_reads(&run) {
+        return crate::world::answers::follow(crew.world, &run);
+    }
     crew.world.open(
         New {
             id: format!("agents/review/{}", id.0),

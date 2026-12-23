@@ -91,7 +91,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
         <Asked />
         <div class="w-answer-nothing" role="alert" data-testid="notice" data-reason=named(reason)>
             <h1 data-size="sentence">{title}</h1>
-            <p>{detail}</p>
+            {(!detail.is_empty()).then(|| view! { <p>{detail}</p> })}
         </div>
         <p class="line">
             {can_compose_locally
@@ -134,7 +134,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
 
 /// The question stands where it will stand above the answer.
 #[component]
-fn Asked() -> impl IntoView {
+pub fn Asked() -> impl IntoView {
     let Here { thing, .. } = Here::expect();
     view! { <p class="w-answer-about">{move || thing.title.get()}</p> }
 }

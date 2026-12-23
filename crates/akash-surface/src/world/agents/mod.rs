@@ -4,6 +4,7 @@
 mod follow;
 mod lines;
 mod question;
+pub mod reader;
 mod review;
 mod sample;
 mod start;
@@ -21,6 +22,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::KeyboardEvent;
 
 use super::{
+    answers,
     areas::{self, Pressed, Words},
     focus,
     state::{Key, New, Place, Thing, World},
@@ -176,6 +178,9 @@ impl Crew {
 
     fn follow(self, id: &RunId) {
         if let Some(run) = self.find(id) {
+            if reader::only_reads(&run) {
+                return answers::follow(self.world, &run);
+            }
             let new = follow::card(self, &run);
             let place = self
                 .world
@@ -427,7 +432,7 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     let crew = Crew::of(world);
     crew.runs.with_untracked(|runs| {
         runs.iter()
-            .filter(|run| crew.in_place(run, place))
+            .filter(|run| !reader::only_reads(run) && crew.in_place(run, place))
             .map(|run| follow::card(crew, run))
             .collect()
     })
@@ -590,6 +595,9 @@ pub fn press(world: World, key: &Pressed) -> bool {
     }
     match key.thing.map(|thing| thing.body.get_value()) {
         Some(areas::Body::Agents(Body::Following(id))) => event.repeat() || crew.toggle(id),
+        Some(areas::Body::Answer(body)) => body
+            .reads()
+            .is_some_and(|id| event.repeat() || crew.toggle(id)),
         Some(areas::Body::Agents(Body::Question)) => {
             if !event.repeat() {
                 crew.toggle_question();

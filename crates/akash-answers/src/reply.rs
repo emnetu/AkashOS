@@ -4,7 +4,7 @@
 use akash_proto::{
     Deed, Evidence, FieldName, Layout, MAX_ROWS, MAX_SENTENCE, MAX_VALUE, Part, PlaceId,
     Provenance, Record, RecordKind, Run, RunAgent, RunDetail, RunFinding, RunRead, RunReview,
-    RunStep, RunStepKind, Said, Shows, Source, VIEW_VERSION, Value, ViewSpec,
+    RunStep, RunStepKind, Said, Shows, Source, VIEW_VERSION, Value, ViewSpec, reply_id,
 };
 
 use crate::{
@@ -117,7 +117,7 @@ pub fn reply(told: &RunDetail, review: &RunReview, place: Option<&PlaceId>) -> O
     };
     let mut view = ViewSpec {
         version: VIEW_VERSION,
-        id: format!("reply-{}-{}", run.run_id.0, end.seq),
+        id: reply_id(&run.run_id, end.seq),
         title: akash_cards::in_one_line(&request, MAX_SENTENCE - 1),
         request,
         summary: note,

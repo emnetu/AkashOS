@@ -66,7 +66,9 @@ fn scope(agent: &RunAgent) -> &'static str {
 pub(super) fn project_agent(crew: Crew, place: Place) -> Option<RunId> {
     crew.runs.with(|runs| {
         let mut here = runs.iter().filter(|run| {
-            crew.in_place(run, place) && !matches!(run.state, RunState::Ready | RunState::Applied)
+            crew.in_place(run, place)
+                && !super::reader::only_reads(run)
+                && !matches!(run.state, RunState::Ready | RunState::Applied)
         });
         let one = here.next()?;
         here.next().is_none().then(|| one.run_id.clone())
