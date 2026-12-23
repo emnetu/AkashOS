@@ -61,6 +61,15 @@ impl Rect {
             && self.bottom() > other.y
     }
 
+    /// Whether all of the other lies inside. A hair over the edge still counts.
+    pub fn holds(&self, other: &Self) -> bool {
+        const HAIR: f64 = 1e-6;
+        other.x >= self.x - HAIR
+            && other.y >= self.y - HAIR
+            && other.right() <= self.right() + HAIR
+            && other.bottom() <= self.bottom() + HAIR
+    }
+
     /// The smallest rectangle around all of them.
     pub fn around(all: impl IntoIterator<Item = Self>) -> Option<Self> {
         all.into_iter().reduce(|a, b| {
