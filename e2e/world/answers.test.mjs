@@ -418,6 +418,54 @@ test("Pictures keep their place while they come, and one of them can be seen lar
   await page.context().close();
 });
 
+test("A task is ticked off and taken back with the keys, and nothing moves for it", async () => {
+  const page = await desk();
+  await ask(page, "What do I need for Tokyo?");
+  const words = () => page.locator(`${answer} :is(h1, .w-answer-says)`).allInnerTexts();
+  const cells = page.locator(`${answer} .part :is(th, td)`);
+  const places = () => cells.evaluateAll(all => all.map(one => {
+    const { x, y } = one.getBoundingClientRect();
+    return `${Math.round(x)} ${Math.round(y)}`;
+  }));
+  const [said, stood] = [await words(), await places()];
+  assert.match(said[1], /^Six tasks with one overdue, /);
+
+  const boxes = page.locator(`${answer} [role=checkbox]`);
+  const now = checked => page.waitForFunction(([boxes, checked]) => {
+    const box = document.querySelector(boxes);
+    return box === document.activeElement && box.ariaChecked === checked;
+  }, [`${answer} [role=checkbox]`, checked]);
+  await page.keyboard.press("ArrowDown");
+  await now("false");
+  const name = await boxes.first().getAttribute("aria-label");
+  for (const back of ["Space", "Control+z"]) {
+    await page.keyboard.press("Space");
+    await now("true");
+    const after = await words();
+    assert.equal(after[0], `\u201c${name}\u201d is done.`);
+    assert.match(after[1], /^Five tasks, /);
+    assert.deepEqual(await places(), stood);
+    await page.keyboard.press(back);
+    await now("false");
+    assert.deepEqual(await words(), said);
+    assert.deepEqual(await places(), stood);
+  }
+
+  // Its name leads to the task itself, and Esc back to its box.
+  await page.keyboard.press("ArrowDown");
+  const second = await boxes.nth(1).getAttribute("aria-label");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(([title, second]) => {
+    return [...document.querySelectorAll(title)].at(-1)?.innerText === second;
+  }, [`${answer} h1`, second]);
+  await still(page);
+  await page.keyboard.press("Escape");
+  await still(page);
+  assert.ok(await boxes.nth(1).evaluate(box => box === document.activeElement), "Esc leads back to its box");
+  fine(page);
+  await page.context().close();
+});
+
 test("A question without an answer says so and suggests others", async () => {
   const page = await desk();
   await page.keyboard.press("Control+k");

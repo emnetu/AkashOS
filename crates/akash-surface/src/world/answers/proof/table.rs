@@ -110,6 +110,7 @@ fn row(record: &Record, fields: &[FieldName], clock: Clock) -> Row {
     Row {
         id: record.id.0.clone(),
         way: record.opens.as_ref().and_then(Way::there),
+        done: None,
         cells: std::iter::once(named)
             .chain(fields.iter().map(cell))
             .collect(),
