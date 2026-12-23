@@ -61,7 +61,8 @@ async fn ask(world: World) -> Result<Told, String> {
             standing: place.standing,
             things: Vec::new(),
         };
-        (new, place.spot.map(|Spot { x, y }| Point { x, y }))
+        let spot = place.spot.map(|Spot { x, y }| Point { x, y });
+        (new, spot.map(layout::found))
     };
     Ok(Told {
         places: told.places.into_iter().map(place).collect(),
@@ -77,7 +78,10 @@ async fn begin(world: World) {
     settle(world, told.places);
     answers::restore(world);
     match told.view {
-        Some(Viewpoint { x, y, zoom }) => world.arrive(Camera { x, y, zoom }),
+        Some(Viewpoint { x, y, zoom }) => {
+            let Point { x, y } = layout::found(Point { x, y });
+            world.arrive(Camera { x, y, zoom });
+        }
         None => world.view.jump(world.camera_for(At::default())),
     }
     world.ready.set(true);
@@ -115,7 +119,7 @@ fn settle(world: World, new: Vec<(NewPlace, Option<Point>)>) {
 /// Saves where a place stands. One that can't be saved gets the same spot next time.
 pub fn put(place: PlaceId, spot: Point) {
     spawn_local(async move {
-        let Point { x, y } = spot;
+        let Point { x, y } = layout::kept(spot);
         if let Err(error) = live::put_place(&place, Spot { x, y }).await {
             leptos::logging::warn!("A place couldn't be saved: {error}");
         }
@@ -174,6 +178,7 @@ fn keep_view(world: World) {
             move || {
                 if waiting.get_value() == rest {
                     let Camera { x, y, zoom } = world.view.goal();
+                    let Point { x, y } = layout::kept(Point { x, y });
                     spawn_local(async move {
                         if let Err(error) = live::look_at(Viewpoint { x, y, zoom }).await {
                             leptos::logging::warn!("The view couldn't be saved: {error}");

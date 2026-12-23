@@ -5,7 +5,7 @@ use std::time::Duration;
 use akash_proto::{Deed, Notice, NoticeReason, ProviderId, Stage};
 use leptos::prelude::*;
 
-use super::{Asks, Body, Here, State, question::name, said::size, whom};
+use super::{Asks, Body, Here, State, WHOLE, question::name, said::size, whom};
 use crate::{onboarding::plan, world::state::World};
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.
@@ -54,6 +54,7 @@ pub fn Asking(body: Body) -> impl IntoView {
                                 <button
                                     type="button"
                                     class="secondary"
+                                    data-field=WHOLE
                                     on:click=move |_| body.begin(world, true, || {})
                                 >
                                     "Ask without a model"
@@ -117,6 +118,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                         <button
                             type="button"
                             class="secondary"
+                            data-field=WHOLE
                             on:click=move |_| body.begin(world, true, || {})
                         >
                             "Ask without a model"
@@ -130,6 +132,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                         <button
                             type="button"
                             class="link"
+                            data-field=WHOLE
                             on:click=move |_| body.begin(world, false, || {})
                         >
                             "Ask again"
@@ -170,7 +173,7 @@ pub fn Connect(class: &'static str) -> impl IntoView {
     let Here { world, .. } = Here::expect();
     let provider = ProviderId::Copilot;
     view! {
-        <button type="button" class=class on:click=move |_| world.run(Deed::Connect { provider })>
+        <button type="button" class=class data-field=WHOLE on:click=move |_| world.run(Deed::Connect { provider })>
             "Connect "
             {name(provider)}
         </button>

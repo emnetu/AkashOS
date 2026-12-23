@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use akash_proto::{Card, CardKind, Emphasis, Evidence, Layout, Provenance, ViewSpec};
+use akash_proto::{Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ViewSpec};
 use leptos::prelude::*;
 
 use super::{
     Drill, Here, Way, kept, mail, note, numbers,
     parts::{Head, Heading},
-    proof,
+    pictures, proof,
     room::{columns, height},
     rows::{Days, Rows},
     said::{Top, around, facts, invented, is_opened, maker, only, read, size, title},
@@ -27,7 +27,7 @@ use crate::{
 };
 
 #[component]
-pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
+pub fn Frame(view: Arc<ViewSpec>, fresh: bool, children: Children) -> impl IntoView {
     let here = Here::expect();
     let clock = here.clock;
     let (whole, told) = (only(&view, &WHOLE), only(&view, &TOLD));
@@ -50,7 +50,9 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
     let about = move || {
         let mut said: Vec<(bool, String)> = Vec::new();
         said.extend(asked.clone().map(|asked| (false, asked)));
-        if let Some(item) = &item {
+        // A picture has them below it.
+        let item = item.as_ref().filter(|item| item.kind() != ItemKind::Media);
+        if let Some(item) = item {
             said.extend(facts(&here.now(item), clock.get()));
         }
         said.extend(count.clone().map(|count| (false, count)));
@@ -125,7 +127,7 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
             </header>
             {proof}
             <footer class="w-answer-foot line">
-                {deletion} {next} <small class="tail">{made} {connect}</small>
+                {deletion} {next} <small class="tail">{made} {children()} {connect}</small>
             </footer>
         </section>
     }
@@ -206,6 +208,7 @@ fn piece(card: Card, around: &Around, offset_min: i32, main: bool) -> AnyView {
         CardKind::Metric | CardKind::Chart => {
             numbers::piece(&card, head.clone(), around, offset_min)
         }
+        CardKind::Media => pictures::piece(&card, head.clone(), around),
         _ => None,
     };
     let Card { items, note, .. } = card;

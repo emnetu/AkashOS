@@ -221,6 +221,7 @@ test("A setting is changed by saying it, and undone the same way", async () => {
   // No setting. Nobody who could read the project is connected here, so it is looked for.
   const mode = await say("what does dark mode do in this project?");
   assert.equal(mode.taken, "Find “dark” in crossing");
+  assert.ok(mode.all.includes("ConnectanAItoaskaboutthecode"));
   await page.keyboard.press("Escape");
   // While the service is busy with the repository, it says so, and the window asks again.
   page.wrong = page.wrong.filter(line => !line.includes("429"));
