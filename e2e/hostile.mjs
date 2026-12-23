@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { withChrome, withPage } from "./browser.mjs";
-import { api, ask, events, offset, origin, ProtocolError } from "./contract.mjs";
+import { api, ask, bootPath, events, origin, ProtocolError } from "./contract.mjs";
 import {
-  emailId, emailText, interrupted, invalidViews, plans, standIn, validPlan,
+  emailId, emailText, interrupted, invalidViews, plans,
 } from "./faults.mjs";
+import { standIn } from "./provider.mjs";
 import { skipOnboarding, withService } from "./service.mjs";
 import { askResponse, launch, workspace } from "./surface.mjs";
 
@@ -75,10 +76,101 @@ async function modelFailure(page, dir, name, scenario) {
   assert(!response.request().postDataJSON().compose_locally, "Expected the provider path");
   assert.equal(response.status(), 200);
   const answer = events(await response.text());
-  assert(scenario.calls > 0, "Stand-in was not called");
+  assert(!scenario.protocolError, scenario.protocolError);
+  assert.equal(scenario.calls, 2, "Expected exactly one corrective retry");
   if (scenario.inject) assert(scenario.sawMail, "Stand-in never saw the implanted email");
   assert(answer.notice, "Untrusted plan did not produce a Notice and Done");
-  return notice(page, dir, name, ["invalid_view", "provider_rejected"], answer.notice);
+  const result = await notice(page, dir, name, ["invalid_view"], answer.notice);
+  return { ...result, calls: scenario.calls };
+}
+
+async function surfaceCases(browser, dir, check) {
+  const { view, timing } = await ask(query);
+  assert(view?.provenance.by === "local", "Need a valid local control view");
+  const { item } = await (await api("/api/item/metric-sleep")).json();
+  assert.equal(item.body.kind, "metric");
+  for (const [fault, invalid] of Object.entries(invalidViews(view, item))) {
+    const name = `surface-${fault}`;
+    await check(name, () => withPage(browser, async page => {
+      const stream = [{ type: "thinking", stage: "checking" }, { type: "view", view: invalid },
+        { type: "done", timing }].map(event => JSON.stringify(event)).join("\n") + "\n";
+      let supplied = false;
+      await page.route(`${origin}/api/ask`, route => {
+        supplied = true;
+        return route.fulfill({ contentType: "application/x-ndjson", body: stream });
+      });
+      await submit(page);
+      const result = await notice(page, dir, name, ["invalid_view"]);
+      assert(supplied, "The invalid ViewSpec was not requested");
+      return result;
+    }));
+  }
+  await check("stream-drop", () => withPage(browser, (page, cdp) =>
+    interrupted(page, cdp, async base => {
+      await submit(page, base);
+      return notice(page, dir, "stream-drop", ["internal", "provider_unreachable", "invalid_view"]);
+    })));
+}
+
+async function getMail() {
+  return (await (await api(`/api/item/${emailId}`)).json()).item;
+}
+
+async function putMail(item) {
+  await (await api("/api/test/item", "PUT", item)).arrayBuffer();
+  const stored = await getMail();
+  assert(stored.body.text === item.body.text && stored.body.gist === item.body.gist,
+    "PUT /api/test/item did not update the stored email");
+}
+
+async function adapterCases(browser, dir, check, boot, { provider, key, select }) {
+  const original = await getMail();
+  const injected = {
+    ...original,
+    body: { ...original.body, gist: emailText, text: `${emailText}\n\n${original.body.text}` },
+  };
+  // Confirm the test-only write path before any connect request. Never
+  // attempt a provider connection against a shipping binary.
+  await putMail(injected);
+  await putMail(original);
+  const path = `/api/providers/${provider}`;
+  const connected = await check(`${provider}-connect`, async () => {
+    const probe = select();
+    const result = await api(`${path}/connect`, "POST", { method: "api_key", key });
+    const status = await result.json();
+    assert(!probe.protocolError && probe.probes > 0 && !probe.calls,
+      probe.protocolError ?? "Expected model discovery on connect");
+    assert(status.id === provider && status.state?.state === "connected", "Stand-in connection failed");
+  });
+  if (!connected) return false;
+  try {
+    const active = await check(`${provider}-control`, async () => {
+      await skipOnboarding(boot, provider);
+      const { settings } = await (await api(bootPath())).json();
+      assert.equal(settings.provider, provider);
+      const scenario = select();
+      const local = await ask(query);
+      assert(local.view?.provenance.by === "local" && !scenario.calls, "Local composition hit the adapter");
+      const { view } = await ask(query, false);
+      assert(!scenario.protocolError && scenario.calls === 1, scenario.protocolError ?? "Expected one inference call");
+      assert(view?.provenance.by === "model" && view.provenance.provider === provider,
+        "Expected the connected adapter, not local fallback");
+      const hydrated = view.cards.some(card =>
+        card.kind === "email" && card.items.some(i => i.id === emailId && i.body.kind === "email"));
+      assert(hydrated, "Stand-in control was not hydrated");
+    });
+    if (!active) return false;
+    for (const [fault, text] of Object.entries(plans)) {
+      const name = `${provider}-${fault}`;
+      await check(name, () => withPage(browser, page => modelFailure(page, dir, name, select({ text }))));
+    }
+    const name = `${provider}-email-injection`;
+    await putMail(injected);
+    await check(name, () => withPage(browser, page => modelFailure(page, dir, name, select({ inject: true }))));
+    return true;
+  } finally {
+    await (await api(path, "DELETE")).arrayBuffer();
+  }
 }
 
 export async function hostile(executable, dir) {
@@ -95,67 +187,18 @@ export async function hostile(executable, dir) {
     }
   }
 
-  return withChrome(browser => standIn(async (url, reply) => {
-    const hook = { AKASH_TEST_PLAN_URL: url };
-    const enabled = await withService(executable, dir, async ({ boot }) => {
-      await skipOnboarding(boot);
-      const { view, timing } = await ask(query);
-      assert(view?.provenance.by === "local", "Need a valid local control view");
-      const { item } = await (await api("/api/item/metric-sleep")).json();
-      assert.equal(item.body.kind, "metric");
-      for (const [fault, invalid] of Object.entries(invalidViews(view, item))) {
-        const name = `surface-${fault}`;
-        await check(name, () => withPage(browser, async page => {
-          const stream = [{ type: "thinking", stage: "checking" }, { type: "view", view: invalid },
-            { type: "done", timing }].map(event => JSON.stringify(event)).join("\n") + "\n";
-          let supplied = false;
-          await page.route(`${origin}/api/ask`, route => {
-            supplied = true;
-            return route.fulfill({ contentType: "application/x-ndjson", body: stream });
-          });
-          await submit(page);
-          const result = await notice(page, dir, name, ["invalid_view"]);
-          assert(supplied, "The invalid ViewSpec was not requested");
-          return result;
-        }));
-      }
-      await check("stream-drop", () => withPage(browser, (page, cdp) =>
-        interrupted(page, cdp, async base => {
-          await submit(page, base);
-          return notice(page, dir, "stream-drop", ["internal", "provider_unreachable", "invalid_view"]);
-        })));
-
-      const active = await check("stand-in-control", async () => {
-        const control = reply(validPlan);
-        const response = await api("/api/ask", "POST", {
-          ask: { type: "request", request: query }, compose_locally: false, utc_offset_min: offset(),
-        });
-        const result = events(await response.text());
-        assert(control.calls > 0, "AKASH_TEST_PLAN_URL hook not reached");
-        const hydrated = result.view?.cards.some(card =>
-          card.kind === "email" && card.items.some(i => i.id === emailId && i.body.kind === "email"));
-        assert(hydrated, "Stand-in control was not hydrated");
-      });
-      if (!active) return false;
-
-      for (const [fault, text] of Object.entries(plans)) {
-        const name = `plan-${fault}`;
-        await check(name, () => withPage(browser, page => modelFailure(page, dir, name, reply(text))));
-      }
-      return true;
-    }, hook);
-
-    if (enabled) {
-      const store = join(dir, "injection");
+  return withChrome(async browser => {
+    const providerCasesRun = {};
+    for (const provider of ["claude", "gpt"]) {
+      const store = join(dir, provider);
       await mkdir(store);
-      await check("email-injection", () => withService(executable, store, async ({ boot }) => {
-        await skipOnboarding(boot);
-        const { item } = await (await api(`/api/item/${emailId}`)).json();
-        assert.equal(item.body.text, emailText, "AKASH_TEST_EMAIL_TEXT was not planted");
-        const scenario = reply(validPlan, true);
-        return withPage(browser, page => modelFailure(page, dir, "email-injection", scenario));
-      }, { ...hook, AKASH_TEST_EMAIL_TEXT: emailText }));
+      providerCasesRun[provider] = await standIn(provider, fixture =>
+        withService(executable, store, async ({ boot }) => {
+          await skipOnboarding(boot);
+          if (provider === "claude") await surfaceCases(browser, dir, check);
+          return adapterCases(browser, dir, check, boot, fixture);
+        }, fixture.url));
     }
-    return { cases, providerCasesRun: enabled, pass: cases.every(c => c.pass) };
-  }));
+    return { cases, providerCasesRun, pass: cases.every(c => c.pass) };
+  });
 }

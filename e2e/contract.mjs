@@ -5,15 +5,19 @@ export const bootPath = () => `/api/boot?utc_offset_min=${offset()}`;
 
 export class ProtocolError extends Error {}
 
-export async function api(path, method = "GET", body) {
-  const response = await fetch(origin + path, {
+export function send(path, method = "GET", body) {
+  return fetch(origin + path, {
     method,
     redirect: "error",
     signal: AbortSignal.timeout(20_000),
     headers: body && { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new ProtocolError(`${method} ${path}: HTTP ${response.status}`);
+}
+
+export async function api(path, method, body) {
+  const response = await send(path, method, body);
+  if (!response.ok) throw new ProtocolError(`${method ?? "GET"} ${path}: HTTP ${response.status}`);
   return response;
 }
 
@@ -27,11 +31,11 @@ export async function glance(query, seq) {
   return result;
 }
 
-export async function ask(request) {
+export async function ask(request, composeLocally = true) {
   const response = await api("/api/ask", "POST", {
     ask: { type: "request", request },
     utc_offset_min: offset(),
-    compose_locally: true,
+    compose_locally: composeLocally,
   });
   return events(await response.text());
 }

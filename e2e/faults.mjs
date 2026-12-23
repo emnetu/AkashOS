@@ -12,6 +12,7 @@ const script = "<script data-qa-probe>void 0</script>";
 const oversized = "x".repeat(32_768);
 
 export const validPlan = JSON.stringify(plan);
+export const followedMail = JSON.stringify({ ...plan, from_mail: true });
 export const plans = {
   "malformed-json": '{"title":"Incomplete",',
   "unknown-field": JSON.stringify({ ...plan, html: markup }),
@@ -35,7 +36,7 @@ export function invalidViews(view, metric) {
   };
 }
 
-async function loopback(handler, run) {
+export async function loopback(handler, run) {
   const server = createServer(handler);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -47,40 +48,6 @@ async function loopback(handler, run) {
     server.closeAllConnections();
     await closed;
   }
-}
-
-// No provider credentials or protocol emulation. Return only raw model text.
-export function standIn(run) {
-  let next;
-  return loopback((req, res) => {
-    if (!next || req.method !== "POST" || req.url !== "/plan" ||
-        req.headers.authorization || req.headers["x-api-key"]) {
-      req.resume();
-      res.writeHead(400).end();
-      return;
-    }
-    const scenario = next;
-    let context = "";
-    req.setEncoding("utf8");
-    req.on("data", text => { context += text; });
-    req.on("end", () => {
-      try {
-        JSON.parse(context);
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-        res.writeHead(400).end();
-        return;
-      }
-      scenario.calls++;
-      scenario.sawMail ||= context.includes(emailText);
-      res.setHeader("Content-Type", "text/plain; charset=utf-8");
-      const followedMail = scenario.inject && scenario.sawMail;
-      res.end(followedMail ? JSON.stringify({ ...plan, from_mail: true }) : scenario.text);
-    });
-  }, url => run(`${url}/plan`, (text, inject = false) => {
-    next = { text, inject, calls: 0, sawMail: false };
-    return next;
-  }));
 }
 
 // Serve the real surface on the fault server's origin. Let just /api/ask

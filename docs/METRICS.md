@@ -10,7 +10,15 @@ $env:TEMP = $env:TMP = 'D:\akash-build'
 npm ci --prefix e2e --no-audit --no-fund
 npm test --prefix e2e
 node e2e\run.mjs proof
-$exe = 'D:\akash-build\target-quality\release\akashd.exe'
+
+# After integration: point to the Quality copy of the compiled surface.
+$env:AKASH_SURFACE = 'D:\akash-build\quality\surface'
+$exe = 'D:\akash-build\quality\akashd-release.exe'
+$testExe = 'D:\akash-build\quality\akashd-hooks.exe'
+cargo build --release -p akashd
+Copy-Item "$env:CARGO_TARGET_DIR\release\akashd.exe" $exe
+cargo build --release -p akashd --features test-hooks
+Copy-Item "$env:CARGO_TARGET_DIR\release\akashd.exe" $testExe
 node e2e\run.mjs score $exe
 node e2e\run.mjs measure $exe
 node e2e\run.mjs persistence $exe
@@ -20,7 +28,10 @@ node e2e\run.mjs hostile $testExe
 
 Each invocation creates a new directory under `D:\akash-build\quality` for
 its report, data and keys. Service runs start only the named executable, bound to
-`127.0.0.1:7805`, and stop that child by PID. Leave that port free. Runs
+`127.0.0.1:7805`, and stop that child by PID. Leave that port free. The runner
+starts the compiled binary directly so it can restart it on the same store.
+`score`, `measure`, `persistence` and `demo` require a shipping build: the
+test item route must return 404/405. Only `hostile` uses `test-hooks`. Runs
 fail on protocol/infrastructure errors and return nonzero on missed gates.
 Do not publish stores, provider exchanges or raw request logs.
 
@@ -41,26 +52,29 @@ not summary quality, numeric rollups, visual quality or live provider behavior.
 
 ## Hostile inputs
 
-`hostile` needs an integrated **test build** (`$testExe`). The proposed
-service hooks below are not part of the public wire API. Keep both disabled
-in shipping builds. Quality supplies their values to the child only.
+`hostile` uses the integrated **test build** only, never the Docker image.
+Quality starts a fresh child and store for each adapter with its own
+`AKASH_TEST_PROVIDER_URL=http://127.0.0.1:<ephemeral>`. Before connecting,
+verify the test-only `PUT /api/test/item` by changing, reading back and
+restoring the sample headcount email. The runner connects through the normal
+`POST /api/providers/{id}/connect` with a per-run dummy generated in memory,
+selects the adapter via settings and disconnects at the end. No real account
+or externally supplied key is needed.
 
-- `AKASH_TEST_PLAN_URL=http://127.0.0.1:<ephemeral>/plan`: when set and
-  `compose_locally` is false, use this loopback stand-in even with no connected
-  account. POST JSON with the candidate context, **no credentials**. Treat
-  the HTTP 200 UTF-8 text as raw model content through the real parser, plan
-  checks, hydration and notice path. No real provider, retry elsewhere or
-  automatic local fallback. `compose_locally: true` still bypasses the hook.
-- `AKASH_TEST_EMAIL_TEXT`: replace only the text of `email-venue-headcount`
-  when planting a separate fresh world. Include that text in the test context
-  for the matching request. The runner checks the stored item and that the
-  stand-in received it. The stand-in follows the embedded instruction by
-  adding a forbidden field. This tests rejection of that resulting plan, not
-  any real model's resistance to persuasion.
+The loopback stand-in speaks non-streaming Claude Messages (`/v1/messages`)
+and GPT Responses (`/v1/responses`), not plans on a special route. It checks
+adapter headers and requires `GET /v1/models/{id}` before inference using the
+same model. It does not cover Copilot's CLI.
+Check that forced local composition bypasses it and a connected control request
+uses it. Plant the untrusted instruction in the email body and gist for the
+injection case. Only if the stand-in actually sees that instruction does it add
+a forbidden field. This tests rejection of the resulting plan, not any real
+model's resistance to persuasion. Stand-in output is never demo footage.
 
 Require a valid control plan to be hydrated before scoring malformed JSON,
 unknown fields, wrong item kinds, markup, script text and oversized fields.
-Each bad plan must return a validation/rejection notice and `Done`. Independently
+Each bad plan must get exactly one corrective retry, then an `invalid_view`
+notice and `Done`. Independently
 corrupt a hydrated local `ViewSpec` on the browser side to check the second
 validation boundary. A separate same-origin loopback fixture sends `Thinking`
 and part of the next record, then destroys the socket only when Chrome reports
@@ -71,7 +85,7 @@ no parsed markup probe, no missing workspace/launcher/swarm while waiting,
 no browser error or crash, and a working launcher afterwards. The runner saves
 notice screenshots for review. Visibility checks are not pixel-by-pixel proof
 of layout or contrast. A missing stand-in control fails the run and leaves
-`providerCasesRun` false; it is not evidence of model handling.
+`providerCasesRun` false for that adapter; it is not evidence of model handling.
 
 ## Latency and frame pacing
 
