@@ -8,6 +8,12 @@ const history = async () => (await route("/api/history")).entries;
 const bin = async () => (await route("/api/history?bin=true")).entries;
 const settings = async () => (await route(bootPath())).settings;
 
+// The test project itself contains these questions and some of the expected replies.
+function responseText(page, text) {
+  return page.getByText(text).filter({ visible: true }).and(page.locator(
+    ":not(textarea, [role=textbox], [role=textbox] *, [role=listbox] *, code, code *, pre, pre *)"));
+}
+
 // The Windows day grants a folder, never a terminal worker. No command is sent.
 export async function terminalRefusal(boot) {
   const response = await send("/api/live/terminal/open", "POST", {
@@ -22,20 +28,19 @@ export async function terminalRefusal(boot) {
 }
 
 export async function terminal({ page, confirm, photo }) {
-  const unavailable = page.getByText(/\b(?:terminal|shell)s?\b/i).filter({
-    visible: true,
+  const unavailable = responseText(page, /\b(?:terminal|shell)s?\b/i).filter({
     hasText: /\bunavailable|(?:not|isn['’]t|aren['’]t) (?:available|supported)|(?:can['’]t|cannot) (?:open|start|run)|(?:only|needs?|requires?) .*\b(?:linux|docker)\b|no (?:terminal|shell)s? on windows/i,
   });
   if (!await unavailable.count()) {
     const open = action(page, /^(?:(?:open|start|show) (?:a )?)?terminal\b/i);
     if (await open.isVisible() && await open.isEnabled()) await open.click();
     else await ask(page, "Open a terminal");
-    await answer(page, unavailable, "why this project cannot open a terminal");
   }
+  await confirm();
+  await answer(page, unavailable, "why this project cannot open a terminal");
   assert(await onScreen(unavailable.first()), "The terminal explanation is outside the window.");
   const line = (await unavailable.first().innerText()).trim();
   await photo("unavailable");
-  await confirm();
   return `Windows: ${line} No Linux shell or reload tested.`;
 }
 
@@ -212,10 +217,10 @@ export async function serviceExplanation() {
 
 export async function whySlow({ page, photo, confirm }) {
   await ask(page, "Why is my computer slow?");
-  await answer(page, page.getByText(/processor|memory|storage|slowdown|readings|disk space|CPU|computer load|container|measure/i),
-    "an explanation of the computer's load or what AkashOS cannot measure");
   const explanation = await confirm();
-  await show(page.getByText(explanation), "the explanation from the current machine reading");
+  const shown = responseText(page, explanation);
+  await answer(page, shown, "the explanation from the current machine reading");
+  assert(await onScreen(shown.first()), "The machine explanation is outside the window.");
   await photo("explanation");
   return explanation;
 }
