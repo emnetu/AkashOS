@@ -140,6 +140,14 @@ pub(crate) struct Folder {
     pub listing: Name,
 }
 
+impl Folder {
+    /// Whether its mode changes on the way back. That what is made in here belongs to its
+    /// group is no difference by itself, because older checkpoints don't say so.
+    pub fn changes_mode(&self, then: &Self) -> bool {
+        self.mode & 0o7000 | then.mode != self.mode
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct Kept {
     pub bytes: u64,

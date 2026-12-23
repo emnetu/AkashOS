@@ -9,6 +9,7 @@
 //! An offer does nothing by itself. Its label says exactly what will happen.
 
 mod files;
+mod kept;
 mod project;
 mod said;
 mod task;
@@ -18,6 +19,8 @@ use akash_proto::{
     ProjectId, ProviderId, Setting, SettingName, Settings, WhyNot,
 };
 pub use files::Files;
+pub(crate) use files::is_name;
+pub(crate) use kept::offers as kept;
 pub use project::Reader;
 pub(crate) use project::offers as questions;
 use said::*;

@@ -5,13 +5,14 @@
 
 use std::{ops::ControlFlow, sync::atomic::AtomicBool};
 
-use akash_proto::{LeftOut, RunStepKind, Said};
+use akash_proto::{LeftOut, RunPlace, RunStepKind, Said};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
     copy::{Changed, Copy, FILE_BYTES, No, Text, Tried, below, folder_of, path_of},
+    found::{FoundAnswer, found},
     handover::{Finish, Finished, Listed, finish},
     ignored::Unknown,
     question::{AskPerson, Asked, ask},
@@ -111,6 +112,7 @@ enum Call {
     Edit(EditFile),
     Delete(DeleteFile),
     Ask(AskPerson),
+    Found(FoundAnswer),
     Finish(Finish),
 }
 
@@ -160,6 +162,11 @@ pub fn tools() -> Vec<Tool> {
             "Asks the person something you can't find out yourself, and waits for the \
              answer. Ask only when the answer changes what you do.",
         ),
+        tool::<FoundAnswer>(
+            "found_answer",
+            "Says that the project answers your question by now. Only for a question you were \
+             told to look at again.",
+        ),
         tool::<Finish>(
             "finish",
             "Hands your work to the person, who reviews it before anything in the project \
@@ -203,6 +210,7 @@ fn parse(name: &str, input: &Value) -> Result<Call, No> {
         "edit_file" => Call::Edit(read(input)?),
         "delete_file" => Call::Delete(read(input)?),
         "ask_person" => Call::Ask(read(input)?),
+        "found_answer" => Call::Found(read(input)?),
         "finish" => Call::Finish(read(input)?),
         _ => {
             let names: Vec<&str> = tools().iter().map(|tool| tool.name).collect();
@@ -220,6 +228,8 @@ pub(crate) enum Then {
     GoOn,
     Refused,
     Ask(Box<Asked>),
+    /// The answer to its question, and the line that says so.
+    Found(Said, RunPlace),
     Listed(Listed),
     Finish(Box<Finished>),
 }
@@ -317,13 +327,12 @@ pub(crate) fn clean(text: &str, limit: usize) -> String {
     clean
 }
 
-/// Works out what one call does. The copy only changes when the effect is stored. `listed`
-/// says that the agent has the numbers of the places it changed.
+/// Works out what one call does. The copy only changes when the effect is stored.
 pub(crate) fn call(
     copy: &Copy,
     name: &str,
     input: &Value,
-    listed: bool,
+    record: &Record,
     now_ms: i64,
     stop: &AtomicBool,
 ) -> Tried<Effect> {
@@ -348,7 +357,8 @@ pub(crate) fn call(
             Ok(effect)
         }
         Call::Ask(input) => ask(copy, input),
-        Call::Finish(input) => finish(copy, input, listed),
+        Call::Found(input) => found(copy, input, record),
+        Call::Finish(input) => finish(copy, input, record.listed.is_some()),
     }
 }
 
