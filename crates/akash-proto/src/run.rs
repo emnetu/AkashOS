@@ -377,7 +377,7 @@ pub struct LeftOut {
 pub enum LeftOutWhy {
     /// Its name says that it holds a key, a password or another secret.
     Private,
-    /// A private key stands in it, under an ordinary name.
+    /// A private key or an access key stands in it, under an ordinary name.
     HoldsKey,
     /// The repository's own data.
     Git,

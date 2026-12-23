@@ -125,6 +125,22 @@ pub(crate) fn lines(data: Data<'_>) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
+/// A version with the line ends the file has now. A checkout changes them, and that is
+/// nobody's change. `None` when it has them already, or when the file has several kinds.
+pub(crate) fn ended_like(version: Data, now: Data) -> Option<Vec<u8>> {
+    let (mine, now) = version.and_then(text).zip(now.and_then(text))?;
+    let ends = |text: &str| {
+        let crlf = text.matches("\r\n").count();
+        (crlf, text.matches('\n').count() - crlf)
+    };
+    let other = match (ends(now), ends(mine)) {
+        ((0, 1..), (1.., _)) => mine.replace("\r\n", "\n"),
+        ((1.., 0), (_, 1..)) => mine.replace("\r\n", "\n").replace('\n', "\r\n"),
+        _ => return None,
+    };
+    Some(other.into_bytes())
+}
+
 impl<'a> Compared<'a> {
     /// `mine` is what the agent changed between `start` and `agent`.
     pub fn new(start: Data<'a>, agent: Data<'a>, now: Data<'a>, mine: Edits) -> Self {

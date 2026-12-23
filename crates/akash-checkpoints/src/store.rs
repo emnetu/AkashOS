@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
+    marks::Marks,
     seal::{Keys, Name},
     tree::{Listing, Node, Whole},
 };
@@ -78,7 +79,7 @@ pub(crate) struct Store {
     pub keys: Keys,
     /// Held while a whole project is saved or goes back. What is saved belongs to no
     /// checkpoint until the end, so nobody may tidy up meanwhile.
-    pub saving: Mutex<()>,
+    pub saving: Mutex<Marks>,
     going_back: AtomicBool,
 }
 

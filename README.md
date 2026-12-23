@@ -67,3 +67,8 @@ made again. Docker Desktop itself, and `./akash` on a Mac, have not been tried y
 - [How it is put together](docs/ARCHITECTURE.md)
 - [The sample world](docs/SAMPLE_WORLD.md)
 - [The design conversation](design/DIALOGUE.md)
+
+## License
+
+AkashOS is under the [MIT License](LICENSE). Fonts, the embedding model and other
+[third-party material](docs/THIRD_PARTY.md) keep their own licenses.

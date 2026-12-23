@@ -36,8 +36,9 @@ pub fn Code(work: Work) -> impl IntoView {
     view! {
         <div node_ref=node class="w-work" data-empty=move || is_empty.get().then_some("")>
             <Show when=move || is_empty.get()>
-                <Ways work />
-                <Brief work room=CHANGES />
+                <Brief work room=CHANGES>
+                    <Ways work />
+                </Brief>
             </Show>
             <Show when=move || has_file.get()>
                 <div class="w-work-files">
@@ -61,7 +62,7 @@ pub fn Code(work: Work) -> impl IntoView {
     }
 }
 
-/// How to get to another file. It stands beside the project's name, or below the code.
+/// How to get to another file. It stands beside what changed, or below the code.
 #[component]
 fn Ways(work: Work) -> impl IntoView {
     let is_empty = move || work.current.get().is_none().then_some("");

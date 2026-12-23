@@ -28,21 +28,14 @@ pub enum Standing {
     Two,
 }
 
-/// What just happened to a file, and what takes it back.
+/// What just happened to a file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
-    /// Empty when the header says enough.
     pub text: String,
-    pub undo: Option<Undo>,
+    /// Whether it tells of a choice between two versions, which can be undone.
+    pub is_choice: bool,
     /// When the next letter may take it away.
     until: f64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Undo {
-    /// The save that led to this revision.
-    Save(String),
-    Choice,
 }
 
 /// What a file has besides its text, now that someone can type into it.
@@ -55,6 +48,8 @@ pub struct Draft {
     /// Goes up with every change that was made here.
     pub edits: RwSignal<u32>,
     pub saving: RwSignal<bool>,
+    /// The revision that the last save from here led to, while it is the one on disk.
+    pub wrote: RwSignal<Option<String>>,
     /// Someone pressed save again before the last one was done.
     pub again: StoredValue<bool>,
     /// Changes that aren't drawn yet.
@@ -85,6 +80,7 @@ impl Draft {
             note: RwSignal::new(None),
             edits: RwSignal::new(0),
             saving: RwSignal::new(false),
+            wrote: RwSignal::new(None),
             again: StoredValue::new(false),
             moves: StoredValue::new(Vec::new()),
             disk: StoredValue::new_local(Disk::default()),
@@ -101,15 +97,23 @@ impl Draft {
         self.disk.with_value(|disk| join(&disk.base, false))
     }
 
-    /// Something new can come while someone types, so it stays long enough to be read. What
-    /// can be undone goes with the next letter, because then it is no longer the last thing.
-    pub fn say(&self, text: impl Into<String>, undo: Option<Undo>) {
-        let until = match undo {
-            Some(_) => 0.0,
-            None => now() + READING_MS,
-        };
-        let text = text.into();
-        self.note.set(Some(Note { text, undo, until }));
+    /// Something new can come while someone types, so it stays long enough to be read.
+    pub fn say(&self, text: impl Into<String>) {
+        self.note.set(Some(Note {
+            text: text.into(),
+            is_choice: false,
+            until: now() + READING_MS,
+        }));
+    }
+
+    /// A choice can be undone until the next letter, because then it is no longer the last
+    /// thing that happened.
+    fn say_chosen(&self, text: impl Into<String>) {
+        self.note.set(Some(Note {
+            text: text.into(),
+            is_choice: true,
+            until: 0.0,
+        }));
     }
 }
 
@@ -126,10 +130,7 @@ impl File {
     }
 
     pub fn undo(&self) {
-        let was_choice = |note: &Option<Note>| {
-            let undo = note.as_ref().and_then(|note| note.undo.as_ref());
-            undo == Some(&Undo::Choice)
-        };
+        let was_choice = |note: &Option<Note>| note.as_ref().is_some_and(|note| note.is_choice);
         if self.draft.note.with_untracked(was_choice) {
             self.undo_choice();
             return;
@@ -165,6 +166,22 @@ impl File {
     }
 
     // The file on disk.
+
+    /// This revision is on disk now. A save before it can't be undone any more.
+    pub fn is_at(&self, revision: String) {
+        let is_older = |wrote: &Option<String>| wrote.as_ref().is_some_and(|it| *it != revision);
+        if self.draft.wrote.with_untracked(is_older) {
+            self.draft.wrote.set(None);
+        }
+        self.revision.set_value(revision);
+    }
+
+    /// The save that can be undone. While something else was typed it would only be a riddle
+    /// what that does.
+    pub fn last_save(&self) -> Option<String> {
+        let is_there = self.draft.standing.get() == Standing::Saved && !self.gone.get();
+        self.draft.wrote.get().filter(|_| is_there)
+    }
 
     /// The first text of a file, with nothing typed yet.
     pub fn begin(&self, text: Text) {
@@ -212,7 +229,7 @@ impl File {
                 true => format!("{came} Your draft stayed put."),
                 false => came,
             };
-            self.draft.say(told, None);
+            self.draft.say(told);
         }
     }
 
@@ -288,10 +305,9 @@ impl File {
             disk.base.splice(place.base.clone(), lines);
         });
         let which = spoken(&place.theirs);
-        self.draft.say(
-            format!("Saved {which} brought into your draft. Other lines are untouched."),
-            Some(Undo::Choice),
-        );
+        self.draft.say_chosen(format!(
+            "Saved {which} brought into your draft. Other lines are untouched."
+        ));
     }
 
     pub fn keep_mine(&self, place: &Clash) {
@@ -299,10 +315,8 @@ impl File {
             let lines = disk.saved[place.theirs.clone()].to_vec();
             disk.base.splice(place.base.clone(), lines);
         });
-        self.draft.say(
-            "Kept your draft. Saving will replace what the other one wrote.",
-            Some(Undo::Choice),
-        );
+        self.draft
+            .say_chosen("Kept your draft. Saving will replace what the other one wrote.");
     }
 
     pub fn use_all_saved(&self) {
@@ -310,10 +324,8 @@ impl File {
             text.exchange(disk.saved.clone());
             disk.base = disk.saved.clone();
         });
-        self.draft.say(
-            "Using the saved file. Undo brings back your draft.",
-            Some(Undo::Choice),
-        );
+        self.draft
+            .say_chosen("Using the saved file. Undo brings back your draft.");
     }
 
     pub fn undo_choice(&self) {

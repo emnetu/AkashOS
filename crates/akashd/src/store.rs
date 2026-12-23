@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use serde::de::DeserializeOwned;
 
 use crate::{
-    Services,
+    Services, answers,
     reply::{Fault, Reply},
 };
 
@@ -44,6 +44,9 @@ impl Services {
         let PlacementContent::View { view } = &mut placement.content else {
             return true;
         };
+        if view.evidence.is_some() {
+            return answers::renew(self, view);
+        }
         match self.agent.refresh(view.clone()) {
             Ok(Some(refreshed)) => {
                 *view = refreshed;
@@ -61,6 +64,9 @@ impl Services {
         // Said now, because a view that can't be shown would silently be missing later, and
         // would take the place of the one pinned here before.
         let valid = match &placement.content {
+            PlacementContent::View { view } if view.evidence.is_some() => {
+                akash_cards::check_view(view).is_ok()
+            }
             PlacementContent::View { view } => {
                 !matches!(self.agent.refresh(view.clone()), Ok(None))
             }
