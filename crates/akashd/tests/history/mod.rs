@@ -171,7 +171,9 @@ async fn an_unpinned_view_comes_back_and_shows_its_items_as_they_are_now() {
     done(&app, Method::PUT, one, pin("one", 1, &todo)).await;
     let unpinned = unpin().await;
     assert_eq!(unpinned.sentence, "Unpinned Left to do");
-    assert_eq!(changes(&app, BIN).await, from_ref(&unpinned));
+    // It is kept as long as something deleted, but nobody deleted it.
+    assert!(unpinned.bin_until_ms.is_some());
+    assert_eq!(changes(&app, BIN).await, []);
     set_done(&app, true).await;
     let UndoOutcome::Done { now, .. } = undo(&app, unpinned.seq).await else {
         panic!("nothing stands in the way")
@@ -274,8 +276,12 @@ async fn undo_without_saying_more_goes_further_back_and_everything_can_come_back
 
     made.reverse();
     for expected in made {
-        let change = next(&app, true).await.unwrap();
-        let UndoOutcome::Done { change, .. } = undo(&app, change.seq).await else {
+        let last = next(&app, true).await.unwrap();
+        assert_eq!(last.sentence, expected);
+        let Some(Since::Undone { by: Some(by), .. }) = last.since else {
+            panic!("it says which undo to undo")
+        };
+        let UndoOutcome::Done { change, .. } = undo(&app, by).await else {
             panic!("nothing stands in the way")
         };
         assert_eq!(change.sentence, expected);
