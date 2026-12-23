@@ -6,6 +6,8 @@ use super::{NARROW, proof};
 
 /// As wide as anything gets beside a project.
 pub const WIDE: f64 = 1136.0;
+/// A heading that is a sentence, and the text below it.
+pub const SENTENCE: f64 = 832.0;
 
 pub fn width(view: &ViewSpec) -> f64 {
     if let Some(evidence) = &view.evidence {
@@ -14,7 +16,7 @@ pub fn width(view: &ViewSpec) -> f64 {
     let widest = view.cards.iter().map(room).fold(0.0, f64::max);
     match (view.cards.len(), view.layout) {
         (0 | 1, _) | (_, Layout::Column) => widest.max(NARROW),
-        (_, Layout::Focus) => widest.max(832.0),
+        (_, Layout::Focus) => widest.max(SENTENCE),
         _ => WIDE,
     }
 }
