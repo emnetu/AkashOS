@@ -19,7 +19,7 @@ use crate::{
     Error, Place, Result, Runs,
     copy::{Copy, FILE_BYTES},
     given,
-    ignored::{Unknown, given_anyway},
+    ignored::given_anyway,
     may,
     names::holds_a_key,
     walk::{Seen, walk},
@@ -111,7 +111,7 @@ fn look(project: &dyn Project, given_anyway: Vec<String>, stop: &AtomicBool) -> 
         given_anyway,
         listed,
         count,
-        whole: to_the_end.unwrap_or_else(|Unknown| false) && all_read,
+        whole: to_the_end.unwrap_or(false) && all_read,
     }
 }
 

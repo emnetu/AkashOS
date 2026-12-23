@@ -234,7 +234,6 @@ dependencies = [
  "akash-proto",
  "async-trait",
  "base64 0.22.1",
- "bstr",
  "gix-glob",
  "gix-ignore",
  "junction",

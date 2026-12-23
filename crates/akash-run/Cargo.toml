@@ -12,7 +12,6 @@ akash-kernel = { workspace = true, features = ["redb"] }
 akash-proto.workspace = true
 async-trait = "0.1"
 base64.workspace = true
-bstr = "1"
 gix-glob = "0.30"
 gix-ignore = "0.25"
 redb.workspace = true
