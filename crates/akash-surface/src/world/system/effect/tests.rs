@@ -205,7 +205,7 @@ fn afterwards_it_names_what_stayed_as_it_was() {
             skipped: blocked(skipped),
             skipped_count: skipped.len() as u64,
         };
-        super::after(&restored, "harbour", "at 09:04")
+        super::after(&restored, "harbour is as it was at 09:04")
     };
     let said = |text: &str, wrong| (text.to_owned(), wrong);
     assert_eq!(after(3, &[]), said("harbour is as it was at 09:04.", false));

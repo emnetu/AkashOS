@@ -98,18 +98,14 @@ impl Versions {
         };
         let turn = self.asked.get_value() + 1;
         self.asked.set_value(turn);
-        let answer = live::post::<Vec<Checkpoint>>(LIST, &ProjectRef { project_id }, None).await;
+        let answer = self.list(&project_id).await;
         if self.asked.get_value() != turn {
             return;
         }
-        let mut all = match answer {
+        let all = match answer {
             Ok(all) => all,
             Err(refused) => return self.trouble.set(Some(refused.message)),
         };
-        let now = self.now.get_value();
-        all.retain(|version| {
-            matches!(version.covers, Covers::Project { .. }) && Some(&version.id) != now.as_ref()
-        });
         let at = self.at.get_untracked();
         let at = at.filter(|at| all.iter().any(|version| version.id == *at));
         let at = at.or_else(|| all.first().map(|version| version.id.clone()));
@@ -118,6 +114,43 @@ impl Versions {
         if self.at.get_untracked() != at {
             self.at.set(at);
         }
+    }
+
+    /// The whole versions of a project that someone can go back to, the newest first.
+    pub async fn list(self, project: &ProjectId) -> Result<Vec<Checkpoint>, Refused> {
+        let body = ProjectRef {
+            project_id: project.clone(),
+        };
+        let mut all = live::post::<Vec<Checkpoint>>(LIST, &body, None).await?;
+        let now = self.now.get_value();
+        all.retain(|version| {
+            matches!(version.covers, Covers::Project { .. }) && Some(&version.id) != now.as_ref()
+        });
+        Ok(all)
+    }
+
+    /// From when a version is, also when nobody sees the versions of its project.
+    pub async fn time_of(self, project: &ProjectId, id: &CheckpointId) -> i64 {
+        let find = |all: &[Checkpoint]| {
+            let mut all = all.iter();
+            all.find(|version| version.id == *id).map(|it| it.at_ms)
+        };
+        let shown = |all: &Option<Vec<Checkpoint>>| find(all.as_deref().unwrap_or_default());
+        match self.all.with_untracked(shown) {
+            Some(at_ms) => at_ms,
+            None => {
+                let all = self.list(project).await.unwrap_or_default();
+                find(&all).unwrap_or_default()
+            }
+        }
+    }
+
+    /// Whether there were commits since that version, as far as someone looked.
+    pub fn had_commits(self, id: &CheckpointId) -> bool {
+        self.compared.with_untracked(|compared| {
+            let compared = compared.get(id).and_then(|compared| compared.as_ref().ok());
+            compared.is_some_and(|compared| compared.history_changed)
+        })
     }
 
     /// Finds out what going back to the version someone is at would change, once they stay.

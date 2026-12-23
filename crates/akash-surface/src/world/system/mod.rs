@@ -4,6 +4,7 @@
 //! page ([settings]) are changed and saved in one place ([saving]).
 
 mod asked;
+mod back;
 mod bin;
 mod changes;
 pub(super) mod connect;
@@ -23,7 +24,7 @@ mod versions;
 
 use std::collections::HashMap;
 
-use akash_proto::{Deed, Item, ItemId, Offer, PastChange, ProviderId};
+use akash_proto::{Deed, Item, ItemId, Offer, PastChange, ProviderId, RestoreProject};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -34,6 +35,7 @@ use super::{
     state::{Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
+use back::Back;
 use bin::Bin;
 pub use deletion::Deletion;
 use saving::Saving;
@@ -75,11 +77,28 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         Deed::ShowBin => changes::open(world, true),
         Deed::Connect { provider } => connect::open(world, provider),
         Deed::Disconnect { provider } => connect::remove(world, provider),
+        // Which one is the newest is only certain once a project is back.
+        Deed::Undo { change: None } if Back::of(world).is_going() => {}
         Deed::Undo { change } => {
             Saving::of(world).undo(change.map_or(Which::Newest, Which::Change));
         }
         Deed::Delete { id } => Saving::of(world).delete(id),
         Deed::BringBack { id } => Saving::of(world).undo(Which::Deletion(id)),
+        Deed::GoBack {
+            project: project_id,
+            to,
+            scope,
+            seen,
+        } => {
+            let wish = RestoreProject {
+                project_id,
+                to,
+                scope,
+                seen,
+            };
+            Back::of(world).go(world, wish);
+        }
+        Deed::KeepVersion { project } => Back::of(world).keep(world, project),
         deed => return Some(deed),
     }
     None

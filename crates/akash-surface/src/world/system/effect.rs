@@ -112,18 +112,18 @@ pub fn of(preview: &RestorePreview, known: &[NotSaved]) -> Effect {
     }
 }
 
-/// What is said once it's done, and whether nothing came of it.
-pub fn after(restored: &Restored, project: &str, when: &str) -> (String, bool) {
+/// What is said once it's `done`, and whether nothing came of it.
+pub fn after(restored: &Restored, done: &str) -> (String, bool) {
     let skipped = &restored.skipped;
     let names: Vec<_> = skipped.iter().map(|file| file.path.clone()).collect();
     let Some(files) = few(&names, restored.skipped_count) else {
-        return (format!("{project} is as it was {when}."), false);
+        return (format!("{done}."), false);
     };
     if restored.files == 0 {
         let why = why_not(skipped, |_| "so nothing was put back");
         return (why.join(" "), true);
     }
-    let mut text = format!("{project} is as it was {when}, except {files}.");
+    let mut text = format!("{done}, except {files}.");
     if skipped.iter().all(|file| file.why == skipped[0].why) {
         text.push(' ');
         text.push_str(match (skipped[0].why, restored.skipped_count) {
