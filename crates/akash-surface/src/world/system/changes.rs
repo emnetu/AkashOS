@@ -15,6 +15,7 @@ use web_sys::{Element, FocusOptions, HtmlElement, KeyboardEvent, MouseEvent};
 
 use super::{
     Body,
+    bin::Bin,
     list::{Found, List, Wanted},
     page, past,
     saving::Saving,
@@ -22,7 +23,10 @@ use super::{
 use crate::{
     canvas::cards::format::Clock,
     live,
-    world::state::{Thing, World},
+    world::{
+        icon::{Icon, Sign},
+        state::{Thing, World},
+    },
 };
 
 const ID: &str = "changes";
@@ -42,16 +46,20 @@ struct Page {
     lines: NodeRef<html::Div>,
 }
 
-/// Opens the page beside where someone is.
-pub fn open(world: World) {
-    List::of(world).begin(Wanted::default());
+/// Opens the page beside where someone is. With `bin`, only what is deleted is listed.
+pub fn open(world: World, bin: bool) {
+    Saving::of(world).look_in_bin();
+    List::of(world).begin(Wanted {
+        bin,
+        ..Wanted::default()
+    });
     page::open(world, ID, "Everything that changed", "", Body::Changes);
 }
 
 /// The key that shows the page closes it again.
 pub fn turn(world: World) {
     if !page::close(world, ID) {
-        open(world);
+        open(world, false);
     }
 }
 
@@ -158,6 +166,7 @@ pub fn draw(world: World, _thing: Thing) -> AnyView {
         });
         now
     });
+    let is_bin = Memo::new(move |_| list.wanted.with(|of| of.bin));
     view! {
         <div class="w-system-changes" on:keydown=move |event| page.press(&event)>
             <input
@@ -167,7 +176,10 @@ pub fn draw(world: World, _thing: Thing) -> AnyView {
                 role="combobox"
                 autocomplete="off"
                 spellcheck="false"
-                aria-label="Narrow down what changed"
+                aria-label=move || match is_bin.get() {
+                    true => "Narrow down what is deleted",
+                    false => "Narrow down what changed",
+                }
                 aria-expanded="true"
                 aria-haspopup="grid"
                 aria-controls=LINES
@@ -179,11 +191,12 @@ pub fn draw(world: World, _thing: Thing) -> AnyView {
                     list.wanted.update(|of| of.words = event_target_value(&event));
                 }
             />
+            {filters(page, is_bin)}
             <div
                 class="w-system-lines"
                 id=LINES
                 role="grid"
-                aria-label="What changed"
+                aria-label=move || if is_bin.get() { "What is deleted" } else { "What changed" }
                 node_ref=page.lines
                 on:scroll=move |_| page.fetch_more_near_the_end()
             >
@@ -193,6 +206,32 @@ pub fn draw(world: World, _thing: Thing) -> AnyView {
         </div>
     }
     .into_any()
+}
+
+/// The bin: a filter that is there as long as anything is deleted.
+fn filters(page: Page, is_bin: Memo<bool>) -> impl IntoView {
+    let bin = Bin::of(page.world);
+    let count = Memo::new(move |_| bin.items.with(|items| items.len()));
+    // The caret goes back to the field, so Enter is for the line someone is at.
+    let turn = move |event: MouseEvent| {
+        page.list.wanted.update(|of| of.bin = !of.bin);
+        page.hold(&event);
+    };
+    view! {
+        <Show when=move || is_bin.get() || count.get() != 0>
+            <div class="w-system-filters">
+                <button
+                    class="secondary"
+                    aria-pressed=move || is_bin.get().to_string()
+                    on:mousedown=move |event| page.hold(&event)
+                    on:click=turn
+                >
+                    {move || is_bin.get().then(|| view! { <Sign icon=Icon::Check /> })}
+                    {move || format!("Deleted: {}", count.get())}
+                </button>
+            </div>
+        </Show>
+    }
 }
 
 fn id_of(change: u64) -> String {

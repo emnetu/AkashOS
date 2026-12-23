@@ -1,13 +1,12 @@
 //! Where an agent works: its tools and its voice, for one run only.
 
 use std::{
-    ops::ControlFlow,
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 
 use akash_kernel::Project;
-use akash_proto::{LeftOut, QuestionState, RunId, RunState, RunStepKind};
+use akash_proto::{QuestionState, RunId, RunState, RunStepKind};
 use serde_json::Value;
 use tokio::{sync::oneshot, task::spawn_blocking, time::sleep};
 
@@ -19,7 +18,6 @@ use crate::{
     question::used,
     store::Record,
     tools::{Effect, Then, call},
-    walk::{Seen, walk},
 };
 
 /// Tools one run can use. Afterwards an agent can only finish.
@@ -28,7 +26,6 @@ const CALLS: u32 = 400;
 const CALLS_TOO_MANY: u32 = 10;
 /// What one run can hand to an agent, and so to its provider.
 const HANDED_OUT: u64 = 600 << 10;
-const LEFT_OUT: usize = 500;
 /// How long an agent may take to return after it finished.
 const GRACE: Duration = Duration::from_secs(10);
 
@@ -129,34 +126,23 @@ impl Desk {
     /// Goes through the project once and lists what stays out of the copy.
     pub(crate) async fn set_up(&self) -> Result<(), String> {
         self.blocking(|desk| {
-            let mut count = 0;
-            let mut listed = Vec::new();
-            let whole = walk(&*desk.project, "", &desk.stop, &mut |seen| {
-                if let Seen::LeftOut(path, why) = seen {
-                    count += 1;
-                    if listed.len() < LEFT_OUT {
-                        let path = path.to_owned();
-                        listed.push(LeftOut { path, why });
-                    }
-                }
-                ControlFlow::Continue(())
-            });
+            let kept = desk.office.looks.at(&*desk.project, &desk.stop);
             let _alone = desk.office.alone();
             let Some(mut draft) = desk.office.draft_by(&desk.run, &desk.stop) else {
                 return;
             };
-            let mut text = match count {
+            let mut text = match kept.count {
                 0 => "Set up its copy.".into(),
                 1 => "Set up its copy. One entry stays out of it.".into(),
-                _ => format!("Set up its copy. {count} entries stay out of it."),
+                count => format!("Set up its copy. {count} entries stay out of it."),
             };
-            if !whole {
+            if !kept.whole {
                 text.push_str(" The project is so large that AkashOS didn't look at all of it.");
             }
             draft.step(RunStepKind::Looked, text);
-            draft.record.left_out = count;
+            draft.record.left_out = kept.count;
             let saved = desk.office.save(draft, |write, _| {
-                for left in &listed {
+                for left in &kept.listed {
                     write.left_out(&desk.run, left)?;
                 }
                 Ok(())

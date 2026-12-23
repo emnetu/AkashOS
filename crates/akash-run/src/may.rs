@@ -6,7 +6,7 @@ use akash_proto::{LeftOutWhy, MayChange};
 use crate::{
     Error, Result,
     copy::{Copy, Found, No, Obstacle, Trouble, below, look, path_of},
-    given::{nothing, refused},
+    given::refused,
     tools::{LINE_CHARS, clean},
 };
 
@@ -17,63 +17,78 @@ const NAMED: usize = 5;
 /// What the person said, with every name as the project has it. `wanted` are files the agent
 /// asked for before, which may not be there yet.
 pub(crate) fn checked(copy: &Copy, may: MayChange, wanted: &[String]) -> Result<MayChange> {
-    let except = matches!(may, MayChange::Except { .. });
-    let named = match may {
-        MayChange::Everything | MayChange::Nothing => return Ok(may),
-        MayChange::Only { paths } | MayChange::Except { paths } => paths,
-    };
-    if !(1..=PATHS).contains(&named.len()) {
-        return Err(Error::Invalid("Name 1 to 50 files or folders."));
-    }
+    let (named, except) = names(&may)?;
     let mut paths = Vec::new();
     for asked in named {
-        let shown = clean(&asked, LINE_CHARS);
-        let (path, folder) = match asked.strip_suffix('/') {
-            Some(path) => (path, true),
-            None => (&asked[..], false),
-        };
-        let path = match path_of(path) {
-            Ok(path) => path,
-            // It never gets this one anyway.
-            Err(Trouble::No(no)) if except && no.left_out == Some(LeftOutWhy::Private) => {
-                paths.push(asked);
-                continue;
-            }
-            Err(trouble) => return Err(refused(&shown, trouble)),
-        };
-        let found = match look(copy.project, &path).map(|(found, _)| found) {
-            Ok(Found::Nothing) if wanted.contains(&path) || copy.changes.contains_key(&path) => {
-                Ok(Found::File)
-            }
-            Ok(Found::Nothing) if copy.changes.keys().any(|own| below(&path, own)) => {
-                Ok(Found::Folder)
-            }
-            found => found,
-        };
-        let missing = || {
-            let project = copy.project.name();
-            nothing(format!("There's nothing called “{shown}” in {project}."))
-        };
-        paths.push(match found {
-            Ok(Found::Folder) => format!("{path}/"),
-            Ok(Found::File) if !folder => path,
-            Ok(Found::File | Found::Nothing) | Err(Obstacle::InTheWay(_)) => return Err(missing()),
-            Err(Obstacle::Spelling(there)) => {
-                return Err(nothing(format!(
-                    "There's no “{shown}”, but there is “{there}”."
-                )));
-            }
-            Err(Obstacle::Link | Obstacle::Unreadable) => {
-                return Err(nothing(format!("An agent can't get to {shown}.")));
-            }
-        });
+        paths.push(name(copy, asked, except, wanted)?);
     }
     paths.sort_unstable();
     paths.dedup();
-    Ok(match except {
-        true => MayChange::Except { paths },
-        false => MayChange::Only { paths },
+    Ok(match may {
+        MayChange::Everything | MayChange::Nothing => may,
+        MayChange::Only { .. } => MayChange::Only { paths },
+        MayChange::Except { .. } => MayChange::Except { paths },
     })
+}
+
+/// Everything in it that can't be used, for someone who still chooses.
+pub(crate) fn wrong(copy: &Copy, may: &MayChange) -> Vec<(Option<String>, Error)> {
+    let (named, except) = match names(may) {
+        Ok(names) => names,
+        Err(error) => return vec![(None, error)],
+    };
+    let checked = named
+        .iter()
+        .map(|asked| (asked, name(copy, asked, except, &[])));
+    let wrong = checked.filter_map(|(asked, name)| Some((Some(asked.clone()), name.err()?)));
+    wrong.collect()
+}
+
+/// `true` for those that it may not change.
+fn names(may: &MayChange) -> Result<(&[String], bool)> {
+    let (paths, except) = match may {
+        MayChange::Everything | MayChange::Nothing => return Ok((&[], false)),
+        MayChange::Only { paths } => (paths, false),
+        MayChange::Except { paths } => (paths, true),
+    };
+    if !(1..=PATHS).contains(&paths.len()) {
+        return Err(Error::Invalid("Name 1 to 50 files or folders."));
+    }
+    Ok((paths, except))
+}
+
+fn name(copy: &Copy, asked: &str, except: bool, wanted: &[String]) -> Result<String> {
+    let shown = clean(asked, LINE_CHARS);
+    let (path, folder) = match asked.strip_suffix('/') {
+        Some(path) => (path, true),
+        None => (asked, false),
+    };
+    let path = match path_of(path) {
+        Ok(path) => path,
+        // It never gets this one anyway.
+        Err(Trouble::No(no)) if except && no.left_out == Some(LeftOutWhy::Private) => {
+            return Ok(asked.into());
+        }
+        Err(trouble) => return Err(refused(&shown, trouble)),
+    };
+    let found = match look(copy.project, &path).map(|(found, _)| found) {
+        Ok(Found::Nothing) if wanted.contains(&path) || copy.changes.contains_key(&path) => {
+            Ok(Found::File)
+        }
+        Ok(Found::Nothing) if copy.changes.keys().any(|own| below(&path, own)) => Ok(Found::Folder),
+        found => found,
+    };
+    let why = match found {
+        Ok(Found::Folder) => return Ok(format!("{path}/")),
+        Ok(Found::File) if !folder => return Ok(path),
+        Ok(Found::File | Found::Nothing) | Err(Obstacle::InTheWay(_)) => {
+            let project = copy.project.name();
+            format!("There's nothing called “{shown}” in {project}.")
+        }
+        Err(Obstacle::Spelling(there)) => format!("There's no “{shown}”, but there is “{there}”."),
+        Err(Obstacle::Link | Obstacle::Unreadable) => format!("An agent can't get to {shown}."),
+    };
+    Err(Error::Conflict(why))
 }
 
 pub(crate) fn allows(may: &MayChange, path: &str) -> bool {

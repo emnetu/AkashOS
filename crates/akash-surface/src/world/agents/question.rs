@@ -204,7 +204,7 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
         options.with_value(|all| all.iter().position(|c| c.reply == picked))
     });
     let key = move |e: KeyboardEvent| {
-        if crew.shift_f9(&e) {
+        if super::held_enter(&e) || crew.shift_f9(&e) {
             e.prevent_default();
             return;
         }
@@ -223,13 +223,7 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
         match e.key().as_str() {
             "Escape" => world.close(thing),
             "F9" if !e.repeat() => stop(),
-            "Enter" if (input || radio.is_some()) && !e.repeat() => {
-                if let Some(i) = radio.filter(|at| picked != Some(*at)) {
-                    pick(i);
-                } else {
-                    answer();
-                }
-            }
+            "Enter" if input && !e.shift_key() && !pending() => answer(),
             "ArrowDown" if (input || radio.is_some()) && !writing && count > 0 => {
                 pick(picked.map_or(0, |at| (at + 1).min(count - 1)));
             }
@@ -348,10 +342,10 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
             </div>
             {context}
             <footer class="w-agents-actions">
-                <button class="primary" aria-keyshortcuts="Enter" disabled=pending
+                <button class="primary" disabled=pending
                     aria-disabled=move || draft.with(|d| d.reply().is_none()).to_string()
-                    on:click=move |e| if e.is_trusted() { answer(); }>
-                    <kbd aria-hidden="true">"Enter"</kbd> {if n == 1 { "Answer".into() } else { format!("Answer all {n}") }}
+                    on:click=move |e| if e.is_trusted() && e.detail() < 2 { answer(); }>
+                    <kbd class="w-agents-enter" aria-hidden="true">"Enter"</kbd> {if n == 1 { "Answer".into() } else { format!("Answer all {n}") }}
                 </button>
                 <button class="secondary" aria-keyshortcuts="F9" disabled=pending on:click=move |e| if e.is_trusted() { stop(); }>
                     <kbd aria-hidden="true">"F9"</kbd> "Stop " {stop_whom}
@@ -481,7 +475,8 @@ fn outcome(
         }
     };
     view! {
-        <section class="w-agents-pair" aria-label="What became of your answer">
+        <section class="w-agents-pair" aria-label="What became of your answer"
+            on:keydown=move |e| if super::held_enter(&e) { e.prevent_default(); }>
             <div class="w-agents-roll w-agents-stack">
                 <strong>{run.project}</strong>
                 <h2 class="w-agents-sentence">
@@ -492,7 +487,7 @@ fn outcome(
             {context}
             <footer class="w-agents-actions">
                 <button class="primary" data-first on:click=move |_| crew.world.close(thing)>
-                    <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
+                    "Back to your line"
                 </button>
                 {resume}
                 {review}
