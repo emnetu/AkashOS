@@ -53,6 +53,8 @@ struct Answer {
 
 enum Stage {
     Waiting,
+    /// The view is there and somebody is saying something about it.
+    Speaking,
     Answered,
     Finished,
 }
@@ -67,7 +69,10 @@ impl Answer {
             None => self.missing(),
         };
         match event {
-            AgentEvent::Thinking { .. } => {}
+            AgentEvent::Thinking { .. } | AgentEvent::Said { .. } => {}
+            AgentEvent::View {
+                coming: Some(_), ..
+            } => self.stage = Stage::Speaking,
             AgentEvent::View { .. } | AgentEvent::Notice { .. } => self.stage = Stage::Answered,
             AgentEvent::Done { .. } => self.stage = Stage::Finished,
         }
@@ -78,6 +83,15 @@ impl Answer {
     /// count on a view or a notice, and then exactly one `Done`.
     fn missing(&self) -> AgentEvent {
         match self.stage {
+            Stage::Speaking => AgentEvent::Notice {
+                notice: Notice {
+                    reason: NoticeReason::Internal,
+                    title: "The words stopped".into(),
+                    detail: "Something went wrong inside AkashOS. What you see here is right."
+                        .into(),
+                    can_compose_locally: false,
+                },
+            },
             Stage::Waiting => AgentEvent::Notice {
                 notice: Notice {
                     reason: NoticeReason::Internal,

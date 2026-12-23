@@ -119,6 +119,7 @@ mod tests {
             cards: vec![],
             evidence: None,
             followups: vec![],
+            words: None,
             provenance: Provenance::Model {
                 provider: ProviderId::Copilot,
                 model: "test".into(),

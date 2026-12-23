@@ -53,7 +53,7 @@ pub async fn answer(
     };
     // The stream ends by itself, and without a view it says that this didn't work.
     if let Some(view) = answer.and_then(|answer| finish(services, answer, asked, clock)) {
-        let _ = out.send(AgentEvent::View { view }).await;
+        let _ = out.send(AgentEvent::View { view, coming: None }).await;
     }
     true
 }

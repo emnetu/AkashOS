@@ -29,6 +29,7 @@ impl Selection {
             cards: vec![],
             evidence: None,
             followups: plan.followups,
+            words: None,
             provenance,
             created_ms: self.day.now,
         };

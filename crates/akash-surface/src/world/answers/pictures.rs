@@ -287,6 +287,7 @@ mod tests {
             title: "Photos".into(),
             summary: None,
             layout: Layout::Gallery,
+            words: None,
             provenance: Provenance::Local,
             cards: vec![card],
             request: String::new(),
