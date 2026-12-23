@@ -28,6 +28,7 @@ use leptos::prelude::*;
 use super::{
     areas::{Pressed, Words},
     icon::{Icon, Sign},
+    keys::{self, Keys},
     state::{Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -121,14 +122,11 @@ pub const KEYS: &[(&str, &str)] = &[
 
 /// Whether this area took the key.
 pub fn press(world: World, key: &Pressed) -> bool {
-    // `Ctrl H` is the browser's own key for its history. On a Mac that's `Cmd Y`, because
-    // `Cmd H` hides the window.
-    let is_mac = key.event.meta_key();
-    let act: fn(World) = if key.ctrl(",") {
+    let act: fn(World) = if key.is("Ctrl ,") {
         settings::turn
-    } else if key.ctrl("h") || is_mac && key.ctrl("y") {
+    } else if key.is("Ctrl H") {
         changes::turn
-    } else if !key.writing && (key.ctrl_shift("z") || key.ctrl("y")) {
+    } else if !key.writing && key.is("Ctrl Shift Z") {
         |world| Saving::of(world).undo(Which::Undone)
     } else {
         return false;
@@ -174,15 +172,23 @@ pub fn Load() -> impl IntoView {
     missing::watch(world);
     connect::follow(world);
     view! {
-        <button class="w-system-open" on:click=move |_| settings::turn(world)>
+        <button
+            class="w-system-open"
+            aria-keyshortcuts=keys::spoken("Ctrl ,")
+            on:click=move |_| settings::turn(world)
+        >
             <Sign icon=Icon::Tune />
             "Settings "
-            <kbd>"Ctrl ,"</kbd>
+            <Keys of="Ctrl ," />
         </button>
-        <button class="w-system-open" on:click=move |_| changes::turn(world)>
+        <button
+            class="w-system-open"
+            aria-keyshortcuts=keys::spoken("Ctrl H")
+            on:click=move |_| changes::turn(world)
+        >
             <Sign icon=Icon::Clock />
             "What changed "
-            <kbd>"Ctrl H"</kbd>
+            <Keys of="Ctrl H" />
         </button>
     }
 }

@@ -26,6 +26,7 @@ use crate::{
     world::{
         areas::Pressed,
         icon::{Icon, Sign},
+        keys::Keys,
         state::{Thing, World},
     },
 };
@@ -78,7 +79,7 @@ impl Page {
             writing: self.typed.get_value(),
             thing: None,
         };
-        let undo = !key.writing && key.ctrl("z");
+        let undo = !key.writing && key.is("Ctrl Z");
         if undo && !event.repeat() {
             self.world.undo();
         }
@@ -326,7 +327,7 @@ fn line(page: Page, change: &PastChange, clock: &Clock) -> impl IntoView + use<>
             <button class="primary" tabindex="-1" on:click=move |_| page.take_way_back()>
                 {label}
                 " "
-                <kbd>"Enter"</kbd>
+                <Keys of="Enter" />
             </button>
         })
     };
