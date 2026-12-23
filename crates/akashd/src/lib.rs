@@ -7,6 +7,7 @@ mod store;
 mod stream;
 mod surface;
 mod window;
+mod world;
 
 use std::{
     future::Future,
@@ -33,6 +34,7 @@ struct Services {
     kernel: SharedKernel,
     agent: Agent,
     live: Workspace,
+    standings: world::Standings,
     window: Arc<Window>,
     changing: Mutex<()>,
 }
@@ -60,6 +62,7 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
         kernel,
         agent,
         live,
+        standings: world::Standings::new(),
         changing: Mutex::new(()),
     };
     Ok(api::router(Arc::new(services), surface))
