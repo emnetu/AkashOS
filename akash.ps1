@@ -156,8 +156,10 @@ Tools here can change every file in this folder and reach the internet and other
 programs on this computer, just like programs you run yourself.
 
 "@
-    if ((Read-Host 'Type yes to go on') -notmatch '^(y|yes)$') { Stop-Because 'Nothing was changed.' }
+    if (-not (Test-Yes 'Type yes to go on')) { Stop-Because 'Nothing was changed.' }
 }
+
+function Test-Yes([string]$Question) { (Read-Host $Question) -match '^(y|yes)$' }
 
 function Get-Image([string]$Name = 'akashos') {
     $id = Invoke-Docker image inspect --format '{{.Id}}' $Name
@@ -202,6 +204,32 @@ function Get-RunningPort {
     if ($at -and (-not $env:AKASH_PORT -or $env:AKASH_PORT -eq $at)) { $at }
 }
 
+# Whether no new terminal opens and the person wants AkashOS to start again for one.
+function Confirm-NewStart {
+    if (-not $folder) { return $false }
+    $null = Invoke-Docker exec akashos /akashd terminal-check
+    if ($LASTEXITCODE -eq 0) { return $false }
+    Write-Host @"
+
+No new terminal opens in this folder:
+$folder
+
+Starting AkashOS again brings the terminal back. It ends every program that still runs
+in there. Your files stay as they are, and so does everything you pinned.
+
+"@
+    Test-Yes 'Type yes to start it again'
+}
+
+# Ends every program in the tools' container from outside. A container next to it shares only
+# its list of programs, and there root may end them all, however busy they keep the processor.
+function Stop-Tools {
+    $null = Invoke-Docker run --rm --pull never --network none --read-only `
+        --pid container:akashos-tools --user 0:0 --entrypoint bash `
+        --cap-drop ALL --cap-add KILL --security-opt no-new-privileges `
+        akashos-tools -c 'kill -9 -1'
+}
+
 function Remove-Containers {
     # Asks nicely first, so the last change is safely on disk.
     $null = Invoke-Docker stop akashos
@@ -209,6 +237,7 @@ function Remove-Containers {
     foreach ($container in 'akashos', 'akashos-tools') {
         $null = Invoke-Docker container inspect $container
         if ($LASTEXITCODE -ne 0) { continue }
+        if ($container -ne 'akashos') { Stop-Tools }
         $problem = Invoke-Docker rm --force $container
         if ($LASTEXITCODE -ne 0) {
             Stop-Because @"
@@ -373,7 +402,7 @@ switch ($Do) {
         Build-Image
         if ($folder) { Build-Tools }
         $port = Get-RunningPort
-        if (-not $port) { $port = Start-Container }
+        if (-not $port -or (Confirm-NewStart)) { $port = Start-Container }
         $url = "http://127.0.0.1:$port"
         Wait-UntilReady akashos "AkashOS started but isn't answering." {
             & curl.exe --silent --fail --noproxy '*' --max-time 2 --output NUL "$url/api/health"

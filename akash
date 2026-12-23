@@ -142,6 +142,12 @@ find_repository() {
   [ "$back" != "$folder" ] || repository=$at
 }
 
+said_yes() {
+  printf %s "$1"
+  read -r answer
+  case $answer in [Yy] | [Yy][Ee][Ss]) ;; *) return 1 ;; esac
+}
+
 ask() {
   cat <<END
 
@@ -155,12 +161,9 @@ Tools here can change every file in this folder and reach the internet and other
 programs on this computer, just like programs you run yourself.
 
 END
-  printf 'Type yes to go on: '
-  read -r answer
-  case $answer in [Yy] | [Yy][Ee][Ss]) ;; *) give_up <<'END' ;;
+  said_yes 'Type yes to go on: ' || give_up <<'END'
 Nothing was changed.
 END
-  esac
 }
 
 image() {
@@ -209,12 +212,37 @@ already_running() {
   port=$at
 }
 
+# Succeeds if no new terminal opens and the person wants AkashOS to start again for one.
+wants_new_start() {
+  [ -n "$folder" ] || return 1
+  ! docker exec akashos /akashd terminal-check >/dev/null 2>&1 || return 1
+  cat <<END
+
+No new terminal opens in this folder:
+$folder
+
+Starting AkashOS again brings the terminal back. It ends every program that still runs
+in there. Your files stay as they are, and so does everything you pinned.
+
+END
+  said_yes 'Type yes to start it again: '
+}
+
+# Ends every program in the tools' container from outside. A container next to it shares only
+# its list of programs, and there root may end them all, however busy they keep the processor.
+end_tools() {
+  docker run --rm --pull never --network none --read-only --pid container:akashos-tools \
+    --user 0:0 --entrypoint bash --cap-drop ALL --cap-add KILL --security-opt no-new-privileges \
+    akashos-tools -c 'kill -9 -1' >/dev/null 2>&1
+}
+
 remove_containers() {
   # Asks nicely first, so the last change is safely on disk.
   docker stop akashos >/dev/null 2>&1
   docker rm --force akashos akashos-tools >/dev/null 2>&1
   for container in akashos akashos-tools; do
     docker container inspect "$container" >/dev/null 2>&1 || continue
+    [ "$container" = akashos ] || end_tools
     problem=$(docker rm --force "$container" 2>&1 >/dev/null) || give_up <<END
 Docker couldn't stop AkashOS. It said:
 $problem
@@ -441,7 +469,7 @@ case $wish in
     fi
     build
     [ -z "$folder" ] || build_tools
-    already_running || start
+    if ! already_running || wants_new_start; then start; fi
     url="http://127.0.0.1:$port"
     wait_until_ready akashos "AkashOS started but isn't answering." answers
     [ -z "$before" ] || [ "$before" = "$(image)" ] || docker image rm "$before" >/dev/null 2>&1

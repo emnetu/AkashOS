@@ -213,6 +213,26 @@ async fn the_launch_command_reads_the_same_private_ticket_until_used() {
     assert_eq!(boot(&app, &[&proof]).await.status, StatusCode::OK);
 }
 
+#[test]
+fn the_terminal_check_fails_when_a_folder_has_no_terminal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("garden");
+    std::fs::create_dir(&project).unwrap();
+    let check = |project: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_akashd"))
+            .arg("terminal-check")
+            .env("AKASH_DATA", tmp.path().join("data"))
+            .env("AKASH_KEYS", tmp.path().join("keys"))
+            .env("AKASH_PROJECT", project)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(check(Path::new("")));
+    assert!(!check(&project));
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn another_local_address_with_the_browser_host_cannot_read_or_write() {
