@@ -6,10 +6,11 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap},
+    ffi::OsStr,
     io::{self, ErrorKind},
 };
 
-use akash_kernel::{Fingerprint, RecoveryFolder};
+use akash_kernel::{Fingerprint, RecoveryBatch, RecoveryFolder};
 use akash_proto::{CheckpointId, RestoreSkipped, RestoreSkippedWhy, Restored};
 
 use crate::{
@@ -42,6 +43,7 @@ pub(crate) fn restore(
         path: Vec::new(),
         buffer: vec![0; PIECE],
         respelled: HashMap::new(),
+        batch: root.batch(),
         changes: 0,
         files: 0,
         skipped: BTreeMap::new(),
@@ -54,7 +56,10 @@ pub(crate) fn restore(
     // Nothing goes away before everything is back. So when there isn't enough room for it,
     // nothing is missing.
     work.bring_back(root, Area::Files, &sides)?;
+    work.settle()?;
+    work.certain()?;
     work.clear_away(root, Area::Files, &sides)?;
+    work.certain()?;
 
     let skipped_count = work.skipped.len() as u64;
     let skipped = work.skipped.into_iter().take(MOST_NAMED);
@@ -113,17 +118,19 @@ struct Work<'a> {
     /// Where only the spelling of a name was different, and the name it has now. `None` when
     /// that didn't work. What is there has to stay, because it is what should be back.
     respelled: HashMap<Vec<Raw>, Option<Raw>>,
+    /// Files that are written, but don't have their names yet, and their paths.
+    batch: RecoveryBatch<'a, Vec<Raw>>,
     /// All of them, also those of folders.
     changes: u64,
     files: u64,
     skipped: BTreeMap<String, RestoreSkippedWhy>,
 }
 
-impl Work<'_> {
+impl<'a> Work<'a> {
     /// Brings back what is missing and what was different.
     fn bring_back(
         &mut self,
-        folder: &RecoveryFolder,
+        folder: &RecoveryFolder<'a>,
         area: Area,
         sides: &Sides<Listing>,
     ) -> Result<()> {
@@ -149,7 +156,7 @@ impl Work<'_> {
 
     fn put_back(
         &mut self,
-        folder: &RecoveryFolder,
+        folder: &RecoveryFolder<'a>,
         area: Area,
         name: &Raw,
         old: Option<&Raw>,
@@ -176,9 +183,8 @@ impl Work<'_> {
                     if !shown || inner.mode()? != now.mode {
                         return Err(CHANGED);
                     }
-                    inner.set_mode(then.mode)?;
+                    self.close(&inner, then.mode)?;
                     self.changes += 1;
-                    inner.sync()?;
                 }
                 Ok(())
             }
@@ -187,13 +193,16 @@ impl Work<'_> {
             Step::ComeBack(then) => self.create(folder, area, name, None, then),
             Step::ChangeBack(now, then) => {
                 let print = self.unchanged(folder, name, now)?;
-                self.create(folder, area, name, Some(&print), then)
+                self.create(folder, area, name, Some(print), then)
             }
             Step::Swap(now, then) => {
                 if !self.remove(folder, area, name, seen, now)? {
                     return Err(CHANGED);
                 }
-                self.create(folder, area, name, None, then)
+                self.create(folder, area, name, None, then)?;
+                // Neither of the two is there until this.
+                self.settle()?;
+                Ok(())
             }
             Step::Nothing | Step::GoAway(_) => Ok(()),
         }
@@ -201,10 +210,10 @@ impl Work<'_> {
 
     fn create(
         &mut self,
-        folder: &RecoveryFolder,
+        folder: &RecoveryFolder<'a>,
         area: Area,
         name: &Raw,
-        expected: Option<&Fingerprint>,
+        expected: Option<Fingerprint>,
         then: &Node,
     ) -> Done<()> {
         let os = name.os().ok_or(NO_NAME)?;
@@ -215,23 +224,23 @@ impl Work<'_> {
                 self.changes += 1;
                 inner.set_mode(then.mode | 0o700)?;
                 self.bring_back(&inner, area.inside(name), &sides)?;
-                inner.set_mode(then.mode)?;
-                inner.sync()?;
-                return Ok(());
+                self.close(&inner, then.mode)?;
             }
-            Node::File(kept) => self.write(folder, name, expected, kept)?,
-            Node::Link(to) => folder.put_link(os, expected, to.os().ok_or(NO_NAME)?)?,
-            Node::NotSaved(_) => return Ok(()),
+            Node::File(kept) => self.write(folder, os, expected, kept)?,
+            Node::Link(to) => {
+                folder.put_link(os, expected.as_ref(), to.os().ok_or(NO_NAME)?)?;
+                self.changes += 1;
+                self.files += 1;
+            }
+            Node::NotSaved(_) => {}
         }
-        self.changes += 1;
-        self.files += 1;
         Ok(())
     }
 
     /// Removes what wasn't there. Returns whether nothing of `now` is left.
     fn clear_away(
         &mut self,
-        folder: &RecoveryFolder,
+        folder: &RecoveryFolder<'a>,
         area: Area,
         sides: &Sides<Listing>,
     ) -> Result<bool> {
@@ -267,7 +276,7 @@ impl Work<'_> {
     /// Returns whether it is gone.
     fn take_away(
         &mut self,
-        folder: &RecoveryFolder,
+        folder: &RecoveryFolder<'a>,
         area: Area,
         name: &Raw,
         seen: Option<&Node>,
@@ -295,7 +304,7 @@ impl Work<'_> {
     /// Returns whether it is gone. A folder stays when something in it does.
     fn remove(
         &mut self,
-        folder: &RecoveryFolder,
+        folder: &RecoveryFolder<'a>,
         area: Area,
         name: &Raw,
         seen: Option<&Node>,
@@ -332,7 +341,7 @@ impl Work<'_> {
     /// Gives something back the spelling of its name.
     fn respell(
         &mut self,
-        folder: &RecoveryFolder,
+        folder: &RecoveryFolder<'a>,
         name: &Raw,
         old: &Raw,
         place: &Sides<Option<&Node>>,
@@ -355,16 +364,17 @@ impl Work<'_> {
     }
 
     fn write(
-        &self,
-        folder: &RecoveryFolder,
-        name: &Raw,
-        expected: Option<&Fingerprint>,
+        &mut self,
+        folder: &RecoveryFolder<'a>,
+        name: &OsStr,
+        expected: Option<Fingerprint>,
         kept: &Kept,
     ) -> Done<()> {
+        let plan = self.plan;
         let mut broken = None;
         let mut fill = |out: &mut dyn io::Write| {
             for piece in &kept.pieces {
-                let bytes = self.plan.view.piece(piece).map_err(|e| {
+                let bytes = plan.view.piece(piece).map_err(|e| {
                     broken = Some(e);
                     ErrorKind::Other
                 })?;
@@ -372,20 +382,58 @@ impl Work<'_> {
             }
             Ok(())
         };
-        let os = name.os().ok_or(NO_NAME)?;
-        let put = folder.put(os, expected, kept.mode, &mut fill);
-        match broken {
-            Some(e) => Err(e.into()),
-            None => Ok(put?),
+        loop {
+            let (path, expected) = (self.path.clone(), expected.clone());
+            let put = self
+                .batch
+                .put(path, folder, name, expected, kept.mode, &mut fill);
+            match put.map_err(Stop::from) {
+                Ok(()) => break,
+                // What waits takes room, and so does what it replaces.
+                Err(Stop::Fail(Error::NoRoom)) if self.settle()? > 0 => {}
+                Err(stop) => return Err(broken.map_or(stop, Stop::from)),
+            }
         }
+        self.changes += 1;
+        if self.batch.is_full() {
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    /// Gives the files that wait their names. Returns how many there were.
+    fn settle(&mut self) -> Result<usize> {
+        let settled = self.batch.settle();
+        let count = settled.len();
+        for (path, placed) in settled {
+            match placed {
+                Ok(()) => self.files += 1,
+                Err(e) => self.skip(tree::shown(&path), e.into())?,
+            }
+        }
+        Ok(count)
+    }
+
+    /// Everything so far has to survive a power cut before anything else happens.
+    fn certain(&self) -> Result<()> {
+        self.batch.flush().map_err(|_| Error::NoFolder)
     }
 
     /// Makes sure that this is what was saved, and that it can be read back from there.
-    fn unchanged(&mut self, folder: &RecoveryFolder, name: &Raw, now: &Node) -> Done<Fingerprint> {
+    fn unchanged(
+        &mut self,
+        folder: &RecoveryFolder<'a>,
+        name: &Raw,
+        now: &Node,
+    ) -> Done<Fingerprint> {
         let name = name.os().ok_or(NO_NAME)?;
         match now {
             Node::File(kept) => {
                 let mut file = folder.open(name)?;
+                if file.names() > 1 && self.settle()? > 0 {
+                    // Another name of it was replaced, and to Linux that is a change to it.
+                    file = folder.open(name)?;
+                }
                 if file.size() != kept.bytes || file.mode() != kept.mode {
                     return Err(CHANGED);
                 }
@@ -453,7 +501,7 @@ impl Work<'_> {
     /// Works in a folder that may be write-protected.
     fn opened<T>(
         &mut self,
-        folder: &RecoveryFolder,
+        folder: &RecoveryFolder<'a>,
         work: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Done<T> {
         let mode = folder.mode()?;
@@ -463,26 +511,42 @@ impl Work<'_> {
         }
         let done = work(self)?;
         if closed {
-            folder.set_mode(mode)?;
-            folder.sync()?;
+            self.close(folder, mode)?;
         }
         Ok(done)
+    }
+
+    fn close(&mut self, folder: &RecoveryFolder<'a>, mode: u32) -> Done<()> {
+        if mode & 0o700 != 0o700 {
+            // Afterwards nothing in there can get its name any more.
+            self.settle()?;
+        }
+        folder.set_mode(mode)?;
+        Ok(folder.sync()?)
     }
 
     /// Writes down what stays as it is.
     fn note<T>(&mut self, done: Done<T>) -> Result<Option<T>> {
         match done {
             Ok(done) => Ok(Some(done)),
-            Err(Stop::Fail(error)) => Err(error),
-            Err(Stop::Skip(why)) => {
-                let path = tree::shown(&self.path);
-                self.skipped.entry(path).or_insert(why);
+            Err(stop) => {
+                self.skip(tree::shown(&self.path), stop)?;
                 Ok(None)
             }
         }
     }
 
-    fn flush(&self, folder: &RecoveryFolder, before: u64) -> Result<()> {
+    fn skip(&mut self, path: String, stop: Stop) -> Result<()> {
+        match stop {
+            Stop::Fail(error) => Err(error),
+            Stop::Skip(why) => {
+                self.skipped.entry(path).or_insert(why);
+                Ok(())
+            }
+        }
+    }
+
+    fn flush(&self, folder: &RecoveryFolder<'a>, before: u64) -> Result<()> {
         if self.changes != before {
             folder.sync().map_err(|_| Error::NoFolder)?;
         }

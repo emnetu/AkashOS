@@ -22,7 +22,7 @@ use crate::{
 /// all of a project's history can be in one.
 const MOST_FILE_BYTES: u64 = 100 << 20;
 pub(crate) const MOST_ENTRIES: usize = 500_000;
-const DEEPEST: usize = 128;
+pub(crate) const DEEPEST: usize = 128;
 /// How much is written at once. A single file that is saved meanwhile waits for one of these.
 const BATCH: usize = 16 << 20;
 /// How often something that changes meanwhile is read.

@@ -359,7 +359,7 @@ fn links_pipes_and_odd_names_neither_mislead_nor_hold_up() {
     let made = std::process::Command::new("mkfifo").arg(&pipe).status();
     assert!(made.unwrap().success());
     fs::write(folder.at("locked"), "secret").unwrap();
-    fs::set_permissions(folder.at("locked"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(folder.at("locked"), fs::Permissions::from_mode(0o000)).unwrap();
     let may_read_all = fs::read(folder.at("locked")).is_ok();
 
     let saved = folder.save_all(&checkpoints);
