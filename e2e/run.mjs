@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { withChrome } from "./browser.mjs";
 import { proof } from "./capture.mjs";
+import { labDay } from "./day-lab.mjs";
 import { developerDay } from "./day.mjs";
 import { demo, persistence } from "./flows.mjs";
 import { hostile } from "./hostile.mjs";
@@ -20,10 +21,11 @@ function practice(cases, includeMisses) {
 }
 
 const [command, binary] = process.argv.slice(2);
+const day = command === "day" || command === "day-lab";
 const flows = { demo, persistence };
 const apiFlows = { score, learn: practice(learning, true), daily: practice(daily, false), lookup: lookups };
-if (command !== "proof" && (!binary || ![...Object.keys(flows), ...Object.keys(apiFlows), "day", "hostile", "measure", "measure-next"].includes(command))) {
-  throw new Error("Usage: node e2e\\run.mjs proof | <day|score|learn|daily|lookup|hostile|persistence|measure|measure-next|demo> <path-to-akashd.exe>");
+if (command !== "proof" && (!binary || (!day && ![...Object.keys(flows), ...Object.keys(apiFlows), "hostile", "measure", "measure-next"].includes(command)))) {
+  throw new Error("Usage: node e2e\\run.mjs proof | day-lab <copy-commit> | <day|score|learn|daily|lookup|hostile|persistence|measure|measure-next|demo> <path-to-akashd.exe>");
 }
 
 const root = String.raw`D:\akash-build\quality`;
@@ -33,6 +35,7 @@ process.env.TMP = process.env.TEMP = dir;
 console.log(`Run directory: ${dir}`);
 async function run() {
   if (command === "proof") return withChrome(browser => proof(browser, dir));
+  if (command === "day-lab") return labDay(binary, dir);
   const executable = resolve(binary);
   if (command === "day") return developerDay(executable, dir);
   if (command === "measure-next") return measureNext(executable, dir);
@@ -47,7 +50,7 @@ async function run() {
 }
 const result = await run();
 await writeFile(join(dir, "report.json"), JSON.stringify(result, null, 2));
-if (command === "day") {
+if (day) {
   console.table(Object.fromEntries(result.steps.map(({ step, task, status, ms, seen }) =>
     [step, { task, status, ms: ms ?? "-", seen }])));
   console.log(join(dir, "day.html"));

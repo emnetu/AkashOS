@@ -106,9 +106,7 @@ impl Meant {
     pub fn offers(self, below: Option<&Found>) -> Vec<Offer> {
         let mut offers = self.understood.with(|(_, offers)| offers.clone());
         offers.retain(|offer| match (&offer.deed, below) {
-            (Deed::OpenFile { path, .. }, Some(below)) => {
-                !below.looking && !below.rows.iter().any(|row| shown(row) == *path)
-            }
+            (Deed::OpenFile { path, .. }, Some(below)) => !below.looking && !has(below, path),
             _ => true,
         });
         for offer in &mut offers {
@@ -237,6 +235,15 @@ fn is_sentence(text: &str) -> bool {
 /// The path as a row shows it.
 fn shown(row: &Row) -> String {
     format!("{}{}", row.folder, row.title)
+}
+
+/// Whether that file was found too. "src/board.rs:8:21" is the same file, and more exact.
+fn has(found: &Found, path: &str) -> bool {
+    found.rows.iter().any(|row| {
+        let row = shown(row);
+        let rest = row.strip_prefix(path);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+    })
 }
 
 /// Whether what was found is called that. A search also takes names that only have the letters
@@ -418,9 +425,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_file_comes_before_the_question_only_if_it_is_called_that() {
-        let found = |folder: &str, title: &str| Found {
+    fn found(folder: &str, title: &str) -> Found {
+        Found {
             asks: None,
             name: String::new(),
             line: String::new(),
@@ -431,7 +437,24 @@ mod tests {
             }]
             .into(),
             looking: false,
-        };
+        }
+    }
+
+    #[test]
+    fn a_place_in_a_file_is_that_file_too() {
+        for (title, is) in [
+            ("board.rs", true),
+            ("board.rs:8", true),
+            ("board.rs:8:21", true),
+            ("board.rst", false),
+            ("other.rs:8", false),
+        ] {
+            assert_eq!(has(&found("src/", title), "src/board.rs"), is, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_file_comes_before_the_question_only_if_it_is_called_that() {
         for (typed, folder, title, first) in [
             ("timeta", "src/", "timetable.rs", true),
             ("open Timeta", "src/", "timetable.rs", true),

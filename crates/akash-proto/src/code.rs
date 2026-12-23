@@ -236,6 +236,9 @@ pub enum Comparison {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ProjectDiff {
     pub files: Vec<FileDiff>,
+    /// Working files Git excluded within this comparison, independently of `partial`.
+    #[serde(default)]
+    pub skipped: usize,
     pub partial: bool,
     pub reasons: Vec<DiffIssue>,
 }

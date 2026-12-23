@@ -42,7 +42,7 @@ fn by_night(asked: &Asked) -> bool {
 /// How many days from one name below a picture to the next: weeks, when there are many.
 fn every(days: usize) -> usize {
     match days {
-        0..=8 => 1,
+        ..=8 => 1,
         9..=14 => 2,
         many => many.div_ceil(6).div_ceil(7) * 7,
     }
