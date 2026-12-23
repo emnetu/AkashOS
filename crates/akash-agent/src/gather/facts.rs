@@ -103,6 +103,8 @@ pub(crate) enum Given {
     Share,
     Time,
     Score,
+    /// What is left after costs, which is nothing that is counted here.
+    Profit,
 }
 
 impl Given {
@@ -114,6 +116,7 @@ impl Given {
             "percent" | "percentag" | "proportion" | "fraction" | "shar" => Self::Share,
             "hour" | "minut" => Self::Time,
             "star" | "scor" | "rating" => Self::Score,
+            "profit" | "margin" => Self::Profit,
             _ => return None,
         })
     }
@@ -242,6 +245,14 @@ impl Quantity {
             });
         }
         let words = read(sentence);
+        // "Read it out loud, twice" says how many times.
+        let times = |w: &Word| matches!(w.text.as_str(), "twice" | "once" | "thrice");
+        if let Self::Of(named) = self
+            && named.iter().any(|(w, sure)| *sure > 0.9 && w == "time")
+            && words.iter().any(times)
+        {
+            return true;
+        }
         let close = |i: usize| {
             let mut near = words[i + 1..].iter().take(3);
             near.any(|w| {

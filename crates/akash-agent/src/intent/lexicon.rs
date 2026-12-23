@@ -121,7 +121,7 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Kind(Todo),
         "todo task to_do to_dos chore errand checklist reminder to_do_list todo_list task_list deadline
-         thing_to_do have_to_do job assignment action_item",
+         thing_to_do have_to_do job assignment action_item on_my_list",
     ),
     (
         Sense::Kind(Event),
@@ -147,12 +147,13 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Leans(Email),
         "write say ask tell send hear mention offer want contact correspond forward sender
-         subject touch reply respond promise newsletter receipt letter request enquiry inquiry",
+         subject touch reply respond promise newsletter receipt letter request enquiry inquiry
+         receive",
     ),
     (
         Sense::Leans(Event),
         "meet call chat visit fly flight attend lunch dinner breakfast coffee session conference
-         talk speak trip join plan happen going_on set_up party",
+         talk speak trip join plan happen going_on set_up party rehearsal",
     ),
     (
         Sense::Leans(Todo),
@@ -193,7 +194,8 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::State(State::Overdue),
         "overdue late past_due behind let_slip slip lapsed miss_deadline deadline_miss
-         behind_schedule",
+         behind_schedule let_slide past_their_due past_its_due past_the_due past_their_deadline
+         past_its_deadline past_the_deadline past_deadline by_now",
     ),
     (Sense::State(State::Due), "due deadline"),
     (
@@ -208,7 +210,7 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Asks(Asks::When),
         "when what_time what_day what_date which_day time_of time_is what_hour eta by_when
-         which_date on_which_day on_what_day",
+         which_date on_which_day on_what_day date_of",
     ),
     (Sense::Asks(Asks::Where), "where whereabouts"),
     (Sense::Asks(Asks::Who), "who whose whom"),
@@ -245,7 +247,7 @@ const WORDS: &[(Sense, &str)] = &[
         Sense::Asks(Asks::Contact),
         "email_address address phone_number contact_detail reach get_hold_of get_in_touch",
     ),
-    (Sense::Asks(Asks::Attached), "attached attachment enclosed"),
+    (Sense::Asks(Asks::Attached), "attached attachment attach enclosed"),
     (
         Sense::Asks(Asks::Goal),
         "goal target on_track enough quota on_course how_far_from how_close how_ready how_far_along",
@@ -275,7 +277,7 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Shape(Shape::Compare),
         "compare comparison versus vs against side_by_side affect influence impact correlate
-         correlation relationship relate",
+         correlation relationship relate overlay superimpose",
     ),
     (
         Sense::Order(Order::Newest),
@@ -346,7 +348,7 @@ const WORDS: &[(Sense, &str)] = &[
          data bit piece something nothing someone anyone somebody anybody everyone everybody
          person place way kind sort type lot list set group number time version question name
          part amount minute hour matching corresponding relevant word date entry record guy man
-         woman lady folks spot copy unpaid",
+         woman lady folks spot copy unpaid single official product",
     ),
     (
         Sense::Quiet,
@@ -368,7 +370,7 @@ const WORDS: &[(Sense, &str)] = &[
          say write ask tell send hear mention want contact forward touch promise happen edit
          matter thought work start stop finish away look_like coming_in
          good nice great big small little long short whole
-         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out
+         who's let's gonna wanna gotta cannot end_up ended_up wind_up turn_out together mark flag label sender behind where when who whom whose why
          aren isn wasn weren doesn didn don won haven hasn hadn couldn shouldn wouldn",
     ),
 ];
@@ -485,6 +487,13 @@ const TOGETHER: &[(&str, &str)] = &[
     ("come back", "return"),
     ("be back", "return"),
     ("fly back", "return"),
+    ("left over", "profit"),
+    ("been called", "names"),
+    ("be called", "names"),
+    ("no date", "no due"),
+    ("without date", "without due"),
+    ("without a date", "without due"),
+    ("middle of the night", "awake"),
     ("bring in", "earn"),
     ("we take in", "we earn"),
     ("advance order", "preorder"),
@@ -620,7 +629,7 @@ const ALIKE: &str = "
     visit traffic visitor pageview hit
     visit tour walkthrough walkaround
     conversion convert
-    sleep rest bed asleep insomnia tired slumber snooze nap
+    sleep rest bed asleep insomnia tired slumber snooze nap awake
     focus concentration productive productivity concentrate
     rating review star satisfaction score feedback satisfy happy happiness
     insurance cover policy
@@ -652,7 +661,8 @@ const ALIKE: &str = "
     investor advisor
     engineer electronics
     photographer photography
-    photo picture image shot snap photographer
+    photo picture image shot snap photographer photograph
+    company firm business studio agency
     expensive costly
     water plant
     study studies experiment

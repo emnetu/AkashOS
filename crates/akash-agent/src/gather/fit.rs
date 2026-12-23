@@ -299,6 +299,15 @@ impl Finder<'_> {
                 return (second, plain);
             }
         }
+        // "What does Dad need instead of gloves": it need not be a letter from him.
+        if found.is_err()
+            && let Some(wider) = clause.unassumed()
+        {
+            let second = self.pick_as(&wider, intent);
+            if matches!(second, Ok((_, None))) {
+                return (second, wider);
+            }
+        }
         // "How tall is the lamp" is not answered by a call that has to do with lamps.
         let about = |i: &usize| {
             let known = |p: &Part| {
@@ -561,10 +570,25 @@ impl Finder<'_> {
         if !tracked.is_empty() {
             clause.parts.push(Part::kind(ItemKind::Metric));
         }
+        let stated = clause.states().next().is_some();
+        // "When do Noor and I meet": the word already said that it is an event, so only events
+        // count as having it.
+        let hinted: Vec<ItemKind> = clause.leans.iter().map(|(kind, _)| *kind).collect();
+        let likely: Vec<usize> = (framed.iter().copied())
+            .filter(|&i| hinted.contains(&self.item(i).kind()))
+            .collect();
         for part in &mut clause.parts {
+            let framed = if part.spare && part.doing && !likely.is_empty() {
+                &likely
+            } else {
+                &framed
+            };
             // "How much does Ines charge" may be answered by a bill.
             let named = measuring && names_a_quantity(&part.said);
-            let loose = (part.spare || part.doing || named) && !explained(part, &framed, 0.4);
+            // "Who is still owed a response": the state says it, and the verb adds nothing.
+            let stated = part.doing && stated && part.echoes.first().is_none_or(|(_, s)| *s < 0.9);
+            let loose = (part.spare || part.doing || named) && !explained(part, framed, 0.4);
+            let loose = loose || stated;
             let aside = !tracked.is_empty() && !part.must && !explained(part, &tracked, FOUND);
             if part.need == Need::Topic && (loose || aside) {
                 part.cost = 0.0;
@@ -892,8 +916,17 @@ impl Finder<'_> {
         if strongest < INSISTS {
             return fits;
         }
-        // What someone needs to do or bring may be on a list in their notes.
+        // What someone needs to do or bring may be on a list in their notes. "What should I
+        // pack" is answered by the list, and not by the task to pack.
         let ought = strongest >= 2.0;
+        let listed = |f: &Fit| match &self.item(f.item).body {
+            ItemBody::Note(n) => whole(f) && n.text.starts_with("- "),
+            _ => false,
+        };
+        let doing = |p: &Part| matches!(p.said.as_str(), "do" | "done" | "finish" | "finished");
+        if ought && !clause.parts.iter().any(doing) && fits.iter().any(listed) {
+            return fits.into_iter().filter(listed).collect();
+        }
         fits.into_iter()
             .filter(|f| {
                 let note = ought && self.item(f.item).kind() == ItemKind::Note;
@@ -964,7 +997,10 @@ impl Finder<'_> {
                     || asks(&factual) && subject);
         let total = |f: &Fit| f.topic + f.edge;
         // When only one can win, a better match beats a more pressing one.
-        let timely = matches!(clause.order, Some(Order::Newest | Order::Oldest)) && single;
+        let timely = matches!(
+            clause.order,
+            Some(Order::Newest | Order::Oldest | Order::First)
+        ) && single;
         fits.sort_by(|a, b| {
             if subject && single && !timely && (total(a) - total(b)).abs() > 0.12 {
                 return total(b).total_cmp(&total(a));
@@ -987,6 +1023,10 @@ impl Finder<'_> {
             items.sort_by_key(|&i| kinds.iter().position(|k| *k == self.item(i).kind()));
         }
         if let Some(n) = clause.nth {
+            // "His second email" counts from the first he sent.
+            if clause.order.is_none() && clause.kinds().all(|k| k == ItemKind::Email) {
+                items.sort_by_key(|&i| self.order(Some(Order::Oldest), i));
+            }
             return items.get(n).map(|&i| vec![i]).unwrap_or_default();
         }
         if clause.definite {
@@ -995,6 +1035,24 @@ impl Finder<'_> {
                 events += usize::from(self.item(i).kind() == ItemKind::Event);
                 self.item(i).kind() != ItemKind::Event || events < 2
             });
+        }
+        // "What did Dad write about his garden": two letters may both be about it.
+        if single
+            && subject
+            && !timely
+            && clause.who().is_some()
+            && clause.asks.is_empty()
+            && clause.kinds().all(|k| k == ItemKind::Email)
+        {
+            let best = fits.iter().map(total).fold(0.0, f32::max);
+            let close: HashSet<usize> = (fits.iter())
+                .filter(|f| total(f) > best - 0.12)
+                .map(|f| f.item)
+                .collect();
+            if (2..4).contains(&close.len()) {
+                items.retain(|i| close.contains(i));
+                return items;
+            }
         }
         let narrow = subject || clause.who().is_some() || clause.order.is_some();
         match clause.count {

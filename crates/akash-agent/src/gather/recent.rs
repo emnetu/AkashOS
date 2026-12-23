@@ -139,7 +139,12 @@ impl Recent {
             return self.theirs(finder, intent, &clause, &shown);
         }
 
-        let about = clause.topics().next().is_some() || clause.who().is_some();
+        // Slides are what kind of file, and not what it is about.
+        let kind = |p: &Part| {
+            let mut parts = clause.parts.iter();
+            parts.any(|k| matches!(k.need, Need::Kind(_)) && k.said == p.said)
+        };
+        let about = clause.topics().any(|p| !kind(p)) || clause.who().is_some();
         if matches!(intent.points, Some(Points::One | Points::Many)) && !limits {
             // "Is there a task for that?"
             let kinds: Vec<ItemKind> = clause.kinds().collect();
@@ -155,6 +160,7 @@ impl Recent {
                 named.parts.extend(self.topics().cloned());
                 if self.topics().next().is_some()
                     && let Ok((items, None)) = finder.pick(&named, &Intent::default())
+                    && (!within || finder.covers(&named, &items))
                     && items
                         .iter()
                         .all(|&i| kinds.contains(&world.items[i].kind()))

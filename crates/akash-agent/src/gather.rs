@@ -533,6 +533,7 @@ impl Finder<'_> {
         let own = |c: &Clause| c.topics().next().is_some();
         let apart = intent.clauses.len() > 1 && intent.clauses.iter().all(own);
         self.share(&mut intent.clauses);
+        self.join(&mut intent.clauses, &intent.asks);
         lean_back(&mut intent.clauses);
         let whole = self
             .in_question(intent)
@@ -574,6 +575,10 @@ impl Finder<'_> {
                 found.add(by_kind(self.world, items, clause));
                 continue;
             }
+            if let Some(linked) = self.through(clause, intent) {
+                found.add(by_kind(self.world, linked, clause));
+                continue;
+            }
             let (mut picked, clause) = self.pick_and_read(clause, intent);
             // "Gift ideas for Dad" are in a note, if there is one about that.
             let written = |items: &[usize]| self.item(items[0]).kind() == ItemKind::Note;
@@ -593,7 +598,8 @@ impl Finder<'_> {
                     }
                     let mut groups = groups;
                     // "The launch, its budget and my talk": of several things, one of each.
-                    if apart {
+                    let named = clause.topics().next().is_some() && clause.kinds().next().is_none();
+                    if apart || named && intent.clauses.len() > 1 {
                         groups.truncate(1);
                         found.scope = Scope::Search;
                     }
@@ -609,7 +615,11 @@ impl Finder<'_> {
             return near;
         }
         if intent.asks(Asks::Attached) {
-            found.groups = self.attached(&found.groups);
+            // Nothing is attached, and the letter says why.
+            let attached = self.attached(&found.groups);
+            if !attached.is_empty() || !intent.clauses.iter().any(|c| c.kinds().next().is_some()) {
+                found.groups = attached;
+            }
         }
         if intent.shape == Some(Shape::Compare) {
             found.compare();
@@ -624,6 +634,43 @@ impl Finder<'_> {
             found.groups.sort_by_key(|g| self.urgency(g));
         }
         found
+    }
+
+    /// "Which pictures did Ines choose": no picture says so. Her letter does, and the
+    /// pictures are linked to it.
+    fn through(&self, clause: &Clause, intent: &Intent) -> Option<Vec<usize>> {
+        let mut kinds = clause.kinds();
+        let kind = kinds
+            .next()
+            .filter(|k| matches!(k, ItemKind::Media | ItemKind::File))?;
+        let own = |p: &Part| {
+            let mut parts = clause.parts.iter();
+            !parts.any(|k| matches!(k.need, Need::Kind(_)) && k.said == p.said)
+        };
+        if kinds.next().is_some() || clause.count == Count::One || !clause.topics().any(own) {
+            return None;
+        }
+        let all = |i: usize| {
+            let known = |p: &Part| {
+                p.need != Need::Topic || !p.weighs() || !own(p) || self.explains(p, i) >= 0.35
+            };
+            let who = |p: &Part| !matches!(p.need, Need::Who(..)) || self.explains(p, i) >= 0.6;
+            clause
+                .parts
+                .iter()
+                .filter(|p| !p.not)
+                .all(|p| known(p) && who(p))
+        };
+        let items = || 0..self.world.items.len();
+        if items().any(|i| self.item(i).kind() == kind && all(i)) {
+            return None;
+        }
+        let says = items().find(|&i| self.item(i).kind() != kind && all(i))?;
+        let linked = self.world.linked(says).into_iter().map(|(other, _)| other);
+        let mut linked: Vec<usize> = linked.filter(|&i| self.item(i).kind() == kind).collect();
+        linked.sort_by_key(|&i| self.order(None, i));
+        let _ = intent;
+        (!linked.is_empty()).then_some(linked)
     }
 
     /// Whether one item, and not just the clause as a whole, covers every subject.
@@ -649,6 +696,8 @@ impl Finder<'_> {
             .retain(|p| !matches!(p.need, Need::State(_) | Need::When(_)));
         task.parts.push(Part::kind(ItemKind::Todo));
         task.count = Count::One;
+        // "The last six" is what they are called, and not the latest.
+        task.order = None;
         let (items, gap) = self.pick(&task, intent).ok()?;
         (gap.is_none() && self.covers(&task, &items)).then(|| Found {
             groups: by_kind(self.world, items, &task),
@@ -676,6 +725,31 @@ impl Finder<'_> {
             groups: by_kind(self.world, items, &one),
             ..Found::default()
         })
+    }
+
+    /// "The email with the loading times" is one thing, if one thing has it all. "The email
+    /// with the matching task" is two.
+    fn join(&self, clauses: &mut Vec<Clause>, asks: &[Asks]) {
+        let mut i = 1;
+        while i < clauses.len() {
+            // What came before it is often no more than a kind: "the email".
+            let bare = clauses[i - 1].only_a_kind() && clauses[i].kinds().next().is_none();
+            if clauses[i].with || bare && i + 1 < clauses.len() {
+                let mut one = clauses[i - 1].clone();
+                one.parts.extend(clauses[i].described().parts);
+                let asked = Intent {
+                    asks: asks.to_vec(),
+                    ..Intent::default()
+                };
+                let found = self.pick(&one, &asked);
+                if found.is_ok_and(|(items, gap)| gap.is_none() && self.covers(&one, &items)) {
+                    clauses[i - 1] = one;
+                    clauses.remove(i);
+                    continue;
+                }
+            }
+            i += 1;
+        }
     }
 
     /// "The launch and its budget": the subject before it, with this one's own words.
@@ -848,6 +922,16 @@ impl Finder<'_> {
     /// "My tasks and meetings for tomorrow": what one side leaves out, the other lends.
     fn share(&self, clauses: &mut [Clause]) {
         for i in 0..clauses.len() {
+            // "Tomorrow's meetings and anything due then"
+            if clauses[i].then && clauses[i].when().is_none() && i > 0 {
+                let when = clauses[i - 1]
+                    .parts
+                    .iter()
+                    .find(|p| matches!(p.need, Need::When(_)));
+                let when = when.cloned();
+                clauses[i].parts.extend(when);
+                continue;
+            }
             let clause = &clauses[i];
             if clause.points.is_some() {
                 continue;
@@ -1049,7 +1133,8 @@ impl Clause {
 
     /// "My ideas", "my thoughts": in a note, about whatever was mentioned before.
     fn jotted(&self) -> bool {
-        self.hints(ItemKind::Note)
+        // A list may be a file as well.
+        self.hints(ItemKind::Note) && !self.leans.contains(&(ItemKind::File, 1.5))
     }
 
     /// The same clause, looking for a note, when it asks for ideas about something.
@@ -1081,6 +1166,23 @@ impl Clause {
             self.parts.push(Part::kind(ItemKind::Note));
         }
         self
+    }
+
+    /// The same clause without what was only assumed: that what Dad needs is in a letter from
+    /// him. `None` when nothing was.
+    fn unassumed(&self) -> Option<Self> {
+        let assumed = |p: &Part| matches!(p.need, Need::Kind(_)) && p.said.is_empty() && !p.not;
+        if !self.parts.iter().any(assumed) || self.topics().next().is_none() {
+            return None;
+        }
+        let mut clause = self.clone();
+        clause.parts.retain(|p| !assumed(p));
+        for part in &mut clause.parts {
+            if let Need::Who(who, _) = part.need {
+                part.need = Need::Who(who, world::Tie::Any);
+            }
+        }
+        Some(clause)
     }
 
     /// The same clause with its states taken as words like any other. `None` when there is

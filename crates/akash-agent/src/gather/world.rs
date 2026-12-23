@@ -163,7 +163,12 @@ impl World {
     fn entry(&mut self, item: &Item) -> Entry {
         let mut entry = Entry::default();
         let title = read(&item.title);
-        let head = head(&title).map(str::to_owned);
+        // "Read the talk to Noor" is something to do, and not the talk.
+        let deed = title
+            .get(1)
+            .is_some_and(|w| matches!(w.text.as_str(), "the" | "a" | "an" | "my"))
+            && title.first().is_some_and(|w| !little(&w.text));
+        let head = head(&title).filter(|_| !deed).map(str::to_owned);
         match &item.body {
             // "Preorder revenue" must not answer for preorders, and a rate between two
             // things is about neither of them.
