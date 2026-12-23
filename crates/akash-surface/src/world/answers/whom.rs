@@ -4,7 +4,7 @@
 use akash_proto::{ProviderId, ProviderState};
 use leptos::prelude::*;
 
-use super::{Asks, Body, Here, question::name, waiting::Connect};
+use super::{Asks, Body, Here, WHOLE, question::name, waiting::Connect};
 use crate::world::state::World;
 
 /// Who reads if the chosen model can't.
@@ -70,7 +70,7 @@ pub fn Let(body: Body) -> impl IntoView {
     };
     view! {
         <Show when=move || there.get() fallback=|| view! { <Connect class="primary" /> }>
-            <button type="button" class="primary" on:click=ask>
+            <button type="button" class="primary" data-field=WHOLE on:click=ask>
                 "Ask "
                 {name(OTHER)}
             </button>

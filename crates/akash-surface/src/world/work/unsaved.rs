@@ -34,6 +34,13 @@ impl Area {
 }
 
 impl Work {
+    /// The files with something typed that isn't saved. Private ones aren't among them:
+    /// what is in those only shows where someone opens them.
+    pub fn drafts(&self) -> impl Iterator<Item = File> {
+        let drafts = self.all().into_iter();
+        drafts.filter(|file| file.has_draft() && !file.private.get_value())
+    }
+
     fn unsaved(&self) -> Vec<Unsaved> {
         let told = |path: String, line: Option<usize>, changed_ms: i64| {
             Some(Unsaved {
@@ -43,16 +50,13 @@ impl Work {
                 changed_ms,
             })
         };
-        let is_there = |file: &File| file.state.get_untracked() == State::Ready;
-        let here = self.all().into_iter().filter(is_there);
-        let here = here.filter(|file| file.draft.is_open() && !file.private.get_value());
-        let here = here.filter_map(|file| {
+        let here = self.drafts().filter_map(|file| {
             let (_, typed_ms) = file.draft.typed.get_value();
             told(file.path.get_value(), file.stopped(), typed_ms)
         });
         // What this window hasn't read yet is only in the store.
         let kept = self.kept_files().into_iter();
-        let kept = kept.filter(|(path, _)| !self.known(path).as_ref().is_some_and(is_there));
+        let kept = kept.filter(|(path, _)| !self.known(path).is_some_and(|file| file.is_there()));
         let kept = kept.filter_map(|(path, kept)| {
             let line = stopped(&split(&kept.base).0, &split(&kept.mine).0);
             told(path, line, kept.at_ms)
@@ -62,6 +66,15 @@ impl Work {
 }
 
 impl File {
+    /// It has been read, so what the window shows is more than what the service knows.
+    fn is_there(&self) -> bool {
+        self.state.get_untracked() == State::Ready
+    }
+
+    pub fn has_draft(&self) -> bool {
+        self.is_there() && self.draft.is_open()
+    }
+
     /// What is typed and not saved, against what is saved. Nothing without a draft.
     pub fn differences(&self) -> akash_diff::Result<Vec<DiffHunk>> {
         self.draft.edits.track();

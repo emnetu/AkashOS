@@ -8,7 +8,7 @@ use leptos::prelude::*;
 
 use super::{
     focus,
-    layout::{self, NEAR, READABLE},
+    layout::{NEAR, READABLE},
     state::{Thing, World},
 };
 
@@ -28,8 +28,7 @@ pub fn follow(world: World) {
         if ahead.zoom > NEAR {
             let eye = ahead.eye(view.screen());
             for place in world.places.get_untracked() {
-                let middle = place.spot.get_untracked();
-                if layout::frame(middle).grown(-200.0).touches(&eye) {
+                if world.frame(place).grown(-200.0).touches(&eye) {
                     world.draw_place(place);
                     world.see(place, true);
                 }
@@ -58,7 +57,7 @@ fn draw_for(world: World, camera: Camera) {
     let around = eye.grown(eye.w * 0.2);
     let drawn = world.drawn.get_untracked();
     for place in world.places.get_untracked() {
-        let frame = layout::frame(place.spot.get_untracked());
+        let frame = world.frame(place);
         let in_sight = frame.touches(&around) || world.ground(place).touches(&around);
         if in_sight && !drawn.contains(&place) {
             world.slices.add(move || world.draw_place(place));

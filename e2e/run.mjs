@@ -20,7 +20,10 @@ function practice(cases, includeMisses) {
   };
 }
 
-const [command, binary] = process.argv.slice(2);
+const [command, binary, option, agent, ...extra] = process.argv.slice(2);
+if (command === "day" && option !== undefined && (option !== "--project-agent" || !agent || extra.length)) {
+  throw new Error("Usage: node e2e\\run.mjs day <shipping.exe> [--project-agent <test-hooks.exe>]");
+}
 const day = command === "day" || command === "day-lab";
 const flows = { demo, persistence };
 const apiFlows = { score, learn: practice(learning, true), daily: practice(daily, false), lookup: lookups };
@@ -36,7 +39,7 @@ async function run(dir, screen, source) {
   if (command === "proof") return withChrome(browser => proof(browser, dir));
   if (command === "day-lab") return labDay(binary, dir);
   const executable = resolve(binary);
-  if (command === "day") return developerDay(executable, dir, screen, source);
+  if (command === "day") return developerDay(executable, dir, screen, source, agent && resolve(agent));
   if (command === "measure-next") return measureNext(executable, dir);
   if (command === "hostile") return hostile(executable, dir);
   if (Object.hasOwn(apiFlows, command)) {
@@ -55,7 +58,8 @@ for (const screen of command === "day" ? dayScreens : [null]) {
   if (screen) await mkdir(dir);
   process.env.TMP = process.env.TEMP = dir;
   const result = await run(dir, screen, source);
-  if (screen) source ??= { revision: result.revision, binarySha256: result.binarySha256 };
+  if (screen) source ??= { revision: result.revision, binarySha256: result.binarySha256,
+    projectAgentSha256: result.projectAgentSha256 };
   await writeFile(join(dir, "report.json"), JSON.stringify(result, null, 2));
   if (day) {
     console.table(Object.fromEntries(result.steps.map(({ step, task, status, ms, seen }) =>

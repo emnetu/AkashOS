@@ -302,17 +302,19 @@ quote() {
 }
 
 # The folder's tools get a container and a network of their own, and a home that stays.
-# They meet AkashOS only in the folder and at a socket.
+# They meet AkashOS only in the folder and at a socket. Installers start programs in /tmp and
+# builds unpack there, so it may hold half as much as all of them may use.
 start_tools() {
   make_network akashos-tools
   problem=$(docker run --detach --name akashos-tools --pull never \
     --network akashos-tools --user "$worker" \
     --mount "$(bind "$folder" /work)" --volume "akashos-home-$id:/home/workspace" \
-    --volume "akashos-bridge-$id:/bridge" --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=128m \
+    --volume "akashos-bridge-$id:/bridge" \
+    --tmpfs "/tmp:rw,exec,nosuid,nodev,mode=1777,size=$((memory / 2))m" \
     --env "AKASH_SERVICE_UID=${owner%:*}" --env "AKASH_WORKER_UID=${worker%:*}" \
     --env "AKASH_WORKSPACE_GID=${worker#*:}" \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --memory "${memory}m" --memory-swap "${memory}m" --pids-limit 256 --cpus "$cpus" \
+    --memory "${memory}m" --memory-swap "${memory}m" --pids-limit 2048 --cpus "$cpus" \
     akashos-tools 2>&1 >/dev/null) || could_not_start
   wait_until_ready akashos-tools "AkashOS can't work in that folder. To start it without, run ./akash." \
     docker exec akashos-tools test -S /bridge/pty.sock

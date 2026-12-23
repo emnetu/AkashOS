@@ -220,10 +220,15 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(store.search(&find).unwrap().len(), 1);
-        store.set_consent(MemoryConsent { enabled: false }).unwrap();
+        store.set_consent(MemoryConsent::default()).unwrap();
         assert!(query() == Recall::default());
         assert_eq!(store.export().unwrap().len(), 5);
-        store.set_consent(MemoryConsent { enabled: true }).unwrap();
+        store
+            .set_consent(MemoryConsent {
+                enabled: true,
+                automatic: false,
+            })
+            .unwrap();
         assert!(query() == selected);
     }
 

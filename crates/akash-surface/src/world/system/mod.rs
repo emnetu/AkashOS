@@ -13,6 +13,8 @@ mod deletion;
 mod earlier;
 mod effect;
 mod list;
+#[allow(dead_code)]
+mod load;
 mod missing;
 mod page;
 mod past;
