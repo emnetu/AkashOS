@@ -223,3 +223,39 @@ fn a_new_file_replaces_nothing_and_only_known_contents_are_removed() {
     assert_eq!(fs::read(outside.join("other")).unwrap(), b"outside");
     assert_eq!(fs::read_dir(&outside).unwrap().count(), kept);
 }
+
+#[test]
+fn moves_never_replace_another_entry_or_change_which_bytes_are_private() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let grant = project(tmp.path());
+    let edit = grant.editor(false);
+    edit.create_folder("src").unwrap();
+    grant.create("old", b"hello", true).unwrap();
+    grant.create("src/kept", b"untouched", false).unwrap();
+    for dest in ["src/kept", "src", ".git", ".env", "../new"] {
+        assert!(edit.rename("old", dest, Some(b"hello")).is_err());
+    }
+    assert!(edit.rename("old", "src/new", Some(b"stale")).is_err());
+    assert!(edit.rename("old", "src/new", None).is_err());
+    edit.rename("old", "src/new", Some(b"hello")).unwrap();
+    assert!(grant.read("old", 10).is_err());
+    assert!(edit.remove_folder("src").is_err());
+    edit.create_folder("existing").unwrap();
+    assert!(edit.rename("src", "existing", None).is_err());
+    edit.rename("src", "dest", None).unwrap();
+    assert_eq!(grant.read("dest/kept", 10).unwrap(), b"untouched");
+    assert_eq!(grant.read("dest/new", 10).unwrap(), b"hello");
+    grant.replace("dest/new", b"hello", b"saved").unwrap();
+    #[cfg(unix)]
+    assert_eq!(grant.read_tracked("dest/new", 10).unwrap().1, Some(true));
+    grant
+        .editor(true)
+        .create(".env.example", b"sample", false)
+        .unwrap();
+    assert!(grant.replace(".env.example", b"sample", b"wrong").is_err());
+    grant
+        .editor(true)
+        .replace(".env.example", b"sample", b"demo")
+        .unwrap();
+    assert_eq!(grant.read_private(".env.example", 10).unwrap(), b"demo");
+}
