@@ -10,8 +10,8 @@ use std::{
 
 use akash_kernel::{Project, SharedKernel};
 use akash_proto::{
-    ProjectId, QuestionOutcome, Run, RunAgent, RunId, RunState, RunStep, RunStepKind, RunUpdates,
-    RunWith,
+    ProjectId, QuestionId, QuestionState, Run, RunAgent, RunId, RunState, RunStep, RunStepKind,
+    RunUpdates, RunWith,
 };
 use tokio::{
     runtime::Handle,
@@ -22,6 +22,7 @@ use tokio::{
 use crate::{
     Agent, Agents, Brief, Checkpoints, Desk, Error, Result,
     practice::Practice,
+    question::{Asked, same},
     store::{Record, Store, Write},
     tools::{SAID, said},
 };
@@ -111,18 +112,66 @@ impl Draft {
         self.record.because = because.into();
     }
 
-    /// Takes back a question that nobody needs to answer any more.
-    pub fn withdraw(&mut self, why: &str) {
-        let at_ms = self.now_ms;
-        let open = self.record.question.as_mut();
-        if let Some(question) = open.filter(|question| question.outcome.is_none()) {
-            question.outcome = Some(QuestionOutcome::Withdrawn {
-                at_ms,
-                why: why.into(),
-            });
-            let step = format!("Took its question back. {why}");
-            self.step(RunStepKind::Withdrawn, step);
+    /// A new question, or the same one again after the agent had another look.
+    pub fn ask(&mut self, asked: Asked) {
+        let Asked {
+            mut question,
+            asking,
+        } = asked;
+        self.record.asked += 1;
+        question.question_id = QuestionId(self.record.asked.to_string());
+        let again = self.record.question.as_ref().filter(|before| {
+            matches!(before.state, QuestionState::LookingAgain { .. }) && same(before, &question)
+        });
+        (question.first, question.asked_ms) = match again {
+            Some(before) => (before.first.clone(), before.asked_ms),
+            None => (question.question_id.clone(), self.now_ms),
+        };
+        if again.is_none() {
+            self.settle();
         }
+        self.record.question = Some(question);
+        self.record.asking = Some(asking);
+        self.state(
+            RunState::NeedsYou,
+            "It asked you something and waits for the answer.",
+        );
+    }
+
+    /// The agent looked again and went on, so nobody needs to answer any more.
+    pub fn settle(&mut self) {
+        let question = self.record.question.as_ref();
+        if let Some(QuestionState::LookingAgain { path, .. }) = question.map(|q| &q.state) {
+            let path = path.clone();
+            self.withdraw(
+                "This file changed, and then the agent could go on without an answer.",
+                Some(path),
+            );
+        }
+    }
+
+    /// Takes back a question that is still open. `why` is about `path`, if there is one.
+    pub fn withdraw(&mut self, why: &str, path: Option<String>) {
+        let Some(question) = &mut self.record.question else {
+            return;
+        };
+        match question.state {
+            // This call never got its answer, so an agent that goes on makes it again.
+            QuestionState::Open => self.record.calls = self.record.calls.saturating_sub(1),
+            QuestionState::LookingAgain { .. } => {}
+            QuestionState::Answered { .. } | QuestionState::Withdrawn { .. } => return,
+        }
+        question.state = QuestionState::Withdrawn {
+            at_ms: self.now_ms,
+            why: why.into(),
+            path: path.clone(),
+        };
+        for choice in &mut question.choices {
+            choice.writes.clear();
+        }
+        self.record.asking = None;
+        let step = format!("Took its question back. {why}");
+        self.step(RunStepKind::Withdrawn, step).path = path;
     }
 
     fn take_saying(&mut self, saying: &str) {
@@ -375,25 +424,47 @@ impl Office {
         self.changed.send_replace(cursor);
     }
 
-    /// More of a sentence. `false` when this worker isn't the run's any more.
-    pub fn saying(&self, run: &RunId, stop: &Arc<AtomicBool>, piece: &str) -> bool {
+    /// More of a sentence.
+    pub fn saying(&self, run: &RunId, stop: &Arc<AtomicBool>, piece: &str) {
+        self.touch(run, stop, |live| {
+            let room = SAYING.saturating_sub(live.saying.len());
+            let piece = &piece[..piece.floor_char_boundary(room)];
+            live.saying.push_str(piece);
+            !piece.is_empty()
+        });
+    }
+
+    /// The agent has shown that it knows the latest answer.
+    pub fn heard(&self, run: &RunId, stop: &Arc<AtomicBool>) {
+        let now = self.kernel.now_ms();
+        self.touch(run, stop, |live| {
+            let question = live.record.question.as_mut();
+            let Some(QuestionState::Answered { read_ms, .. }) = question.map(|q| &mut q.state)
+            else {
+                return false;
+            };
+            let news = read_ms.is_none();
+            read_ms.get_or_insert(now);
+            news
+        });
+    }
+
+    /// Changes what isn't stored until the next step. `change` says whether it did.
+    fn touch(&self, run: &RunId, stop: &Arc<AtomicBool>, change: impl FnOnce(&mut Live) -> bool) {
         let mut shown = self.shown();
         let cursor = shown.cursor + 1;
+        // More is reserved with the next step, and a cursor may never be used twice.
         let used_up = cursor >= shown.reserved;
-        let Some(live) = shown.employing(run, stop) else {
-            return false;
+        let Some(live) = shown.employing(run, stop).filter(|_| !used_up) else {
+            return;
         };
-        let room = SAYING.saturating_sub(live.saying.len());
-        let piece = &piece[..piece.floor_char_boundary(room)];
-        if piece.is_empty() || used_up {
-            return true;
+        if !change(live) {
+            return;
         }
-        live.saying.push_str(piece);
         live.at = cursor;
         shown.cursor = cursor;
         drop(shown);
         self.changed.send_replace(cursor);
-        true
     }
 
     /// Room for one more agent at work.

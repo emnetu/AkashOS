@@ -325,16 +325,18 @@ fn in_project(project: &dyn Project, path: &str) -> Tried<Option<Current>> {
 pub(crate) struct Changed {
     pub path: String,
     /// The file as it is in the copy after this.
-    pub now: Side,
+    pub side: Side,
     /// How many files differ from the project after this.
     pub count: usize,
     /// `None` when the file is again as the agent found it.
     pub change: Option<Change>,
-    /// Only with the first change to a file.
-    pub start: Option<Vec<u8>>,
-    pub agent: Option<Vec<u8>>,
+    /// The agent had not changed this file before.
+    pub first: bool,
+    pub was: Option<Vec<u8>>,
+    pub now: Option<Vec<u8>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Copy<'a> {
     pub project: &'a dyn Project,
     pub store: &'a Store,
@@ -655,8 +657,8 @@ impl<'a> Copy<'a> {
             .as_deref()
             .map_or(Side::Missing, |data| Side::of(data, executable));
         let known = self.changes.get(path);
-        let now = current.as_ref().map_or(&Side::Missing, |c| &c.side);
-        if agent.same(now) {
+        let was = current.as_ref().map_or(&Side::Missing, |c| &c.side);
+        if agent.same(was) {
             return Err(No::new(
                 path,
                 "Wrote a file exactly as it already was.",
@@ -664,15 +666,18 @@ impl<'a> Copy<'a> {
             )
             .into());
         }
-        let start = known.map_or(now, |known| &known.start).clone();
+        let start = known.map_or(was, |known| &known.start).clone();
+        let first = known.is_none();
+        let was = current.map(|current| current.data);
         if agent.same(&start) {
             return Ok(Changed {
                 path: path.into(),
-                now: agent,
-                count: self.changes.len() - known.map_or(0, |_| 1),
+                side: agent,
+                count: self.changes.len() - usize::from(!first),
                 change: None,
-                start: None,
-                agent: None,
+                first,
+                was,
+                now: data,
             });
         }
         let others = self.changes.iter().filter(|(other, _)| *other != path);
@@ -693,14 +698,12 @@ impl<'a> Copy<'a> {
         }
         Ok(Changed {
             path: path.into(),
-            now: agent.clone(),
+            side: agent.clone(),
             count,
             change: Some(Change { start, agent }),
-            start: match known {
-                Some(_) => None,
-                None => current.map(|current| current.data),
-            },
-            agent: data,
+            first,
+            was,
+            now: data,
         })
     }
 }

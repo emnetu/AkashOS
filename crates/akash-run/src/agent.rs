@@ -29,18 +29,18 @@ pub trait Agents: Send + Sync + 'static {
 pub struct Brief {
     pub project: String,
     pub task: String,
-    /// Only when it goes on after a restart of the service.
+    /// Only when it goes on with a run that had stopped.
     pub before: Option<Before>,
 }
 
+/// What a new conversation needs to know about the one before it.
 #[derive(Debug, Clone)]
 pub struct Before {
     pub steps: Vec<RunStep>,
-    /// Tools used so far, the question included.
+    /// Tools used so far, an answered question included.
     pub calls: u32,
-    pub question: String,
-    /// The same words the agent would have got without the restart.
-    pub answer: String,
+    /// Its latest question that was answered, and what it would have heard.
+    pub answered: Option<(String, String)>,
 }
 
 /// How a model should work, for every provider alike. Goes where instructions go, never
@@ -84,9 +84,9 @@ impl Brief {
             return text;
         };
         text.push_str(
-            "\n\nYou have already worked on this, and then AkashOS was restarted. Your copy \
-             still has your changes, but this conversation starts anew, so read a file again \
-             before you change it. These were your latest steps:",
+            "\n\nYou have already worked on this and were interrupted. Your copy still has \
+             your changes, but this conversation starts anew, so read a file again before you \
+             change it. These were your latest steps:",
         );
         let skipped = before.steps.len().saturating_sub(RETOLD);
         for step in &before.steps[skipped..] {
@@ -99,11 +99,10 @@ impl Brief {
                 let _ = write!(text, " “{}”", short.replace('\n', " "));
             }
         }
-        let _ = write!(
-            text,
-            "\n\nYour last question was: {}\n{}\n\nGo on from here.",
-            before.question, before.answer
-        );
+        if let Some((question, answer)) = &before.answered {
+            let _ = write!(text, "\n\nYou asked: {question}\n{answer}");
+        }
+        text.push_str("\n\nGo on from here.");
         text
     }
 }

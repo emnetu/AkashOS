@@ -15,7 +15,7 @@ use redb::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use crate::{Error, Result};
+use crate::{Error, Result, copy::Changed, question::Asking};
 
 const RUNS: TableDefinition<&str, &[u8]> = TableDefinition::new("runs");
 const STEPS: TableDefinition<(&str, u32), &[u8]> = TableDefinition::new("steps");
@@ -131,9 +131,12 @@ pub(crate) struct Record {
     pub because: String,
     pub started_ms: i64,
     pub question: Option<RunQuestion>,
-    /// The lines the question shows were in the project itself when it was asked.
+    /// Only while the question is open.
     #[serde(default)]
-    pub question_in_project: bool,
+    pub asking: Option<Asking>,
+    /// The latest answer, in the words the agent got.
+    #[serde(default)]
+    pub told: Option<String>,
     pub report: Option<Said>,
     pub last: RunStep,
     pub steps: u32,
@@ -322,14 +325,23 @@ impl Write {
     }
 
     /// A new conversation doesn't know what the one before had read.
-    pub fn forget_known(&self, run: &RunId, marks: BTreeMap<String, Mark>) -> Result<()> {
-        for (path, mark) in marks {
+    pub fn forget_known(&self, run: &RunId) -> Result<()> {
+        let mut marks = self.0.open_table(READS).map_err(broken)?;
+        let mut forgotten = Vec::new();
+        let range = (run.0.as_str(), "")..=(run.0.as_str(), LAST);
+        for entry in marks.range(range).map_err(broken)? {
+            let (key, mark) = entry.map_err(broken)?;
             let mark = Mark {
                 knows: None,
                 so_far: None,
-                ..mark
+                ..parse(mark.value())?
             };
-            self.put(READS, run, &path, &mark)?;
+            forgotten.push((key.value().1.to_owned(), bytes(&mark)?));
+        }
+        for (path, mark) in forgotten {
+            marks
+                .insert((run.0.as_str(), path.as_str()), mark.as_slice())
+                .map_err(broken)?;
         }
         Ok(())
     }
@@ -340,40 +352,25 @@ impl Write {
         Ok(before.is_none())
     }
 
-    /// `start` comes with the first change to a file and stays. Without `agent` it is deleted.
-    pub fn change(
-        &self,
-        run: &RunId,
-        path: &str,
-        change: &Change,
-        start: Option<&[u8]>,
-        agent: Option<&[u8]>,
-    ) -> Result<()> {
-        self.put(CHANGES, run, path, change)?;
+    pub fn change(&self, run: &RunId, changed: &Changed) -> Result<()> {
+        let key = (run.0.as_str(), changed.path.as_str());
+        let (start, own) = ((key.0, key.1, true), (key.0, key.1, false));
         let mut texts = self.0.open_table(TEXTS).map_err(broken)?;
-        if let Some(start) = start {
-            texts
-                .insert((run.0.as_str(), path, true), start)
-                .map_err(broken)?;
+        let Some(change) = &changed.change else {
+            let mut changes = self.0.open_table(CHANGES).map_err(broken)?;
+            changes.remove(key).map_err(broken)?;
+            texts.remove(start).map_err(broken)?;
+            texts.remove(own).map_err(broken)?;
+            return Ok(());
+        };
+        self.put(CHANGES, run, &changed.path, change)?;
+        if let Some(was) = changed.was.as_deref().filter(|_| changed.first) {
+            texts.insert(start, was).map_err(broken)?;
         }
-        let own = (run.0.as_str(), path, false);
-        match agent {
-            Some(agent) => texts.insert(own, agent).map_err(broken)?,
+        match changed.now.as_deref() {
+            Some(now) => texts.insert(own, now).map_err(broken)?,
             None => texts.remove(own).map_err(broken)?,
         };
-        Ok(())
-    }
-
-    /// The file is again as it was at the start.
-    pub fn unchanged(&self, run: &RunId, path: &str) -> Result<()> {
-        let mut changes = self.0.open_table(CHANGES).map_err(broken)?;
-        changes.remove((run.0.as_str(), path)).map_err(broken)?;
-        let mut texts = self.0.open_table(TEXTS).map_err(broken)?;
-        for start in [true, false] {
-            texts
-                .remove((run.0.as_str(), path, start))
-                .map_err(broken)?;
-        }
         Ok(())
     }
 

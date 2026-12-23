@@ -9,11 +9,21 @@ use akash_proto::{PracticeStep, RunAgent};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::{Agent, Brief, Desk, Error, Result};
+use crate::{
+    Agent, Brief, Desk, Error, Result,
+    question::{LEFT_TO_AGENT, chose},
+};
 
 const WORD: Duration = Duration::from_millis(40);
 const STEPS: usize = 500;
 const WAIT_MS: u32 = 600_000;
+
+const FILE: &str = "\
+# Practice run
+
+A practice run of AkashOS added this file. No model took part.
+You can undo it or delete it.
+";
 
 pub(crate) struct Practice {
     script: Vec<PracticeStep>,
@@ -57,6 +67,7 @@ impl Agent for Practice {
                     if desk.call(tool, input.clone()).await.over {
                         return Ok(());
                     }
+                    desk.heard();
                 }
             }
         }
@@ -77,10 +88,12 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
     let call = async |tool: &str, input: Value| {
         sleep(WORD * 10).await;
         let answer = desk.call(tool, input).await;
+        desk.heard();
         (!answer.over).then_some(answer.text)
     };
-    let answer = match &brief.before {
-        Some(before) => before.answer.clone(),
+    let answered = brief.before.as_ref().and_then(|b| b.answered.as_ref());
+    let answer = match answered {
+        Some((_, answer)) => answer.clone(),
         None => {
             say(
                 desk,
@@ -106,37 +119,31 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
                 "ask_person",
                 json!({
                     "doing": "Showing what a run looks like. This is practice, not real work.",
-                    "question": "Should this practice run add a small file to its copy?",
+                    "sentence": "This practice run ___.",
                     "path": readme.unwrap_or_default(),
                     "line": usize::from(readme.is_some()),
+                    "found": [{ "says": "A made-up finding, to show how a guess looks." }],
                     "choices": [
                         {
-                            "answer": "Add a file",
-                            "effect": "practice-run.md is added to the copy, so there is \
-                                       something to review, apply and undo.",
+                            "answer": "adds a small file to its copy",
+                            "effect": "Then there is something to review, apply and undo.",
+                            "edits": [{ "path": "practice-run.md", "new": FILE }],
                         },
                         {
-                            "answer": "Change nothing",
-                            "effect": "The practice run ends without a change.",
+                            "answer": "changes nothing",
+                            "effect": "It ends right after your answer.",
                         },
                     ],
-                    "waiting": "Only the end of this practice run.",
+                    "why_first": "you see more that way",
+                    "waiting": "Only the end of this practice run. Nothing happens if you \
+                                leave it.",
                 }),
             )
             .await?
         }
     };
-    if answer.starts_with(&chose(0)) {
-        call(
-            "write_file",
-            json!({
-                "path": "practice-run.md",
-                "text": "# Practice run\n\nA practice run of AkashOS added this file. No model \
-                         took part.\nYou can undo it or delete it.\n",
-            }),
-        )
-        .await?;
-    } else if !answer.starts_with(&chose(1)) {
+    let understood = [chose(0), chose(1), LEFT_TO_AGENT.into()];
+    if !understood.iter().any(|known| answer.starts_with(known)) {
         say(
             desk,
             "I follow a script and can't understand an answer in words, so I change nothing.",
@@ -152,9 +159,4 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
     )
     .await?;
     Some(())
-}
-
-/// How the answer to a question begins when the person took one of the choices.
-pub(crate) fn chose(choice: usize) -> String {
-    format!("The person chose answer {}: ", choice + 1)
 }

@@ -95,7 +95,7 @@ pub struct Run {
     /// Why it is in this state, in one sentence.
     pub because: String,
     pub started_ms: i64,
-    /// The latest question. It waits for an answer while `outcome` is `None`.
+    /// The latest question, also after it was answered or withdrawn.
     pub question: Option<RunQuestion>,
     /// The sentence it is in the middle of.
     pub saying: Option<Said>,
@@ -143,19 +143,32 @@ pub enum RunStepKind {
     Undone,
 }
 
-/// Everything someone needs to answer after an hour away.
+/// Everything someone needs to answer after an hour away. What the person asked for, and
+/// when, is the run's `task` and `started_ms`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunQuestion {
+    /// Stands for exactly these words and choices. An answer names it.
     pub question_id: QuestionId,
+    /// The id it had when it was first asked. The agent may look again and ask the same
+    /// thing with other choices; this stays, and so can a half-written answer.
+    pub first: QuestionId,
     pub asked_ms: i64,
     pub doing: Said,
-    pub question: Said,
+    /// The sentence to be completed, on both sides of its gap.
+    pub before: Said,
+    pub after: Said,
     pub place: Option<RunPlace>,
-    /// At most four, the one the agent suggests first. None when only words can answer.
+    /// What the agent already knows about it.
+    pub found: Vec<RunFinding>,
+    /// At most four, the one the agent would take first. None when only words can answer.
     pub choices: Vec<RunChoice>,
-    /// What waits for the answer.
+    /// Why it would take the first choice. `None` when only the person can decide this.
+    pub suggestion: Option<Said>,
+    /// What can't go on, and what happens without an answer.
     pub waiting: Said,
-    pub outcome: Option<QuestionOutcome>,
+    /// Files it rests on that have changed since, while no agent was there to look again.
+    pub outdated: Vec<String>,
+    pub state: QuestionState,
 }
 
 /// The agent names the place. AkashOS checks it and reads the lines itself.
@@ -168,28 +181,61 @@ pub struct RunPlace {
     pub lines: Vec<String>,
 }
 
+/// Without a place the agent can't show it. Mark it as a guess.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunChoice {
-    pub answer: Said,
-    pub effect: Said,
+pub struct RunFinding {
+    pub says: Said,
+    pub place: Option<RunPlace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunChoice {
+    /// Fills the gap.
+    pub answer: Said,
+    pub effect: Said,
+    /// Exactly what AkashOS writes into the agent's copy together with this answer. Empty
+    /// when the agent works it out afterwards.
+    pub writes: Vec<RunLines>,
+}
+
+/// Lines of one file and what takes their place, in the agent's copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunLines {
+    pub path: String,
+    pub line: u32,
+    pub was: Vec<String>,
+    pub becomes: Vec<String>,
+}
+
+/// Only what is known. Whether an answer can reach the service at all is for the window to say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
-pub enum QuestionOutcome {
+pub enum QuestionState {
+    Open,
+    /// The place in `path` has changed. The agent looks again before the person answers.
+    LookingAgain {
+        since_ms: i64,
+        path: String,
+    },
     Answered {
         at_ms: i64,
         answer: RunReply,
+        /// The agent has done something with it in hand. Until then it is only sent.
+        read_ms: Option<i64>,
+        /// Where the agent's copy is different because of it.
+        used: Option<RunPlace>,
     },
-    /// It no longer matters. `why` is one sentence.
+    /// It no longer matters. `why` is one sentence, about `path` if there is one.
     Withdrawn {
         at_ms: i64,
         why: String,
+        path: Option<String>,
     },
 }
 
 /// `POST /api/run/answer`: answers with the [`Run`]. After a restart of the service
-/// this is also what sets the agent to work again.
+/// this is also what sets the agent to work again. An answer to a question that has
+/// changed or is closed is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunAnswer {
@@ -208,10 +254,12 @@ pub enum RunReply {
     Words {
         text: String,
     },
+    /// "You decide": the first choice, for the reason in `suggestion`. Only with one.
+    Agent,
 }
 
-/// `POST /api/run/stop` answers with the [`Run`], `/api/run/get` with [`RunDetail`],
-/// `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
+/// `POST /api/run/stop` and `/api/run/resume` answer with the [`Run`], `/api/run/get` with
+/// [`RunDetail`], `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
 /// `/api/run/remove` deletes a run and its copy. It never touches the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
