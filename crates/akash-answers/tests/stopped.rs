@@ -1,4 +1,4 @@
-use akash_answers::{Answer, Clock, Day, Project, Spot, Trace, What, pick, spot, stopped};
+use akash_answers::{Answer, Clock, Day, Looked, Project, Spot, Trace, What, pick, spot, stopped};
 use akash_proto::{Deed, Person, PlaceId, ProjectId};
 
 const MINUTE: i64 = 60_000;
@@ -10,6 +10,11 @@ const TODAY: i64 = 1_770_076_800_000;
 const CLOCK: Clock = Clock {
     now_ms: TODAY + 9 * HOUR,
     utc_offset_min: 0,
+};
+
+const ALL: Looked = Looked {
+    projects: 1,
+    missed: &[],
 };
 
 fn trace(at_ms: i64, what: What) -> Trace {
@@ -55,7 +60,7 @@ fn says(answer: Answer) -> String {
 }
 
 fn told(day: Day, traces: &[Trace], spot: Option<Spot>) -> String {
-    says(stopped(day, traces, spot, true, CLOCK))
+    says(stopped(day, traces, spot, ALL, CLOCK))
 }
 
 fn line(line: u32) -> Option<Spot> {
@@ -78,7 +83,7 @@ fn one_sentence_leads_to_the_line_of_the_last_edit_yesterday() {
 
     let (picked, _) = pick(&traces, Day::Yesterday, CLOCK).unwrap();
     assert_eq!(picked, &traces[1]);
-    let evidence = stopped(Day::Yesterday, &traces, line(12), true, CLOCK).evidence;
+    let evidence = stopped(Day::Yesterday, &traces, line(12), ALL, CLOCK).evidence;
     let mention = &evidence.mentions[0];
     assert_eq!(mention.words, "line 12 of src/board.rs");
     let led = evidence.records.iter().find(|r| r.id == mention.record);
@@ -141,6 +146,15 @@ fn what_is_known_is_said_and_what_is_not_is_never_made_up() {
         ),
         (
             Day::Last,
+            vec![
+                saved(friday, "a.rs"),
+                committed(TODAY - 5 * HOUR, "Sort berths"),
+            ],
+            None,
+            "The last thing I know of is a commit in crossing, yesterday at 19:00.",
+        ),
+        (
+            Day::Last,
             vec![],
             None,
             "I can't know that. No edit was recorded yet.",
@@ -148,8 +162,36 @@ fn what_is_known_is_said_and_what_is_not_is_never_made_up() {
     ] {
         assert_eq!(told(day, &traces, spot), said);
     }
-    let none = stopped(Day::Yesterday, &[], None, false, CLOCK);
-    assert_eq!(says(none), "I can't know that. No project is open.");
+}
+
+#[test]
+fn a_project_that_could_not_be_read_is_named() {
+    let told = |projects, missed: &[&str], traces: &[Trace]| {
+        let missed: Vec<String> = missed.iter().map(|&name| name.into()).collect();
+        let looked = Looked {
+            projects,
+            missed: &missed,
+        };
+        let answer = stopped(Day::Yesterday, traces, None, looked, CLOCK);
+        (answer.note.clone(), says(answer))
+    };
+    let (_, said) = told(0, &[], &[]);
+    assert_eq!(said, "I can't know that. No project is open.");
+    let (note, said) = told(1, &["harbor"], &[]);
+    assert_eq!(
+        (note, said.as_str()),
+        (
+            None,
+            "I can't know that. Not everything in harbor could be read."
+        )
+    );
+
+    let traces = [saved(TODAY - 5 * HOUR, "src/board.rs")];
+    let (note, said) = told(4, &["harbor", "pier", "tide"], &traces);
+    assert_eq!(said, "In crossing, in src/board.rs, at 19:00.");
+    let missing = "Not everything in harbor and 2 more projects could be read, so there may be \
+                   something later.";
+    assert_eq!(note.as_deref(), Some(missing));
 }
 
 #[test]
@@ -183,7 +225,7 @@ fn commits_stand_below_the_sentence_with_whoever_made_them() {
         committed(TODAY - 60 * HOUR, "Not yesterday"),
         committed(TODAY - 8 * HOUR, "  \u{202e} "),
     ];
-    let answer = stopped(Day::Yesterday, &traces, None, true, CLOCK);
+    let answer = stopped(Day::Yesterday, &traces, None, ALL, CLOCK);
     let rows: Vec<_> = answer.evidence.parts[0].rows.iter().collect();
     let record = |id| answer.evidence.records.iter().find(|r| &r.id == id);
     let names: Vec<_> = rows

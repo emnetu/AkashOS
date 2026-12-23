@@ -185,9 +185,9 @@ impl Start {
     }
 }
 
-/// Changed files and the latest commits of a project, with room for so many files. A file
-/// opens where it is. In a window with this project `alone`, the way to all its files
-/// stands here too. As a `part` of the work it has that name, and may have the focus.
+/// Changed files and the latest commits of a project, with room for so many files. In a
+/// window with this project `alone`, the way to all its files stands here too. As a `part`
+/// of the work it has that name, and may have the focus.
 #[component]
 pub fn Brief(
     work: Work,
@@ -230,21 +230,16 @@ pub fn Brief(
                 };
                 let branch = repository.branch.clone();
                 let branch = branch.unwrap_or_else(|| "no branch".to_owned());
-                Some(view! {
-                    <div class="w-work-head">
-                        <h3>{what} " " <code>{branch}</code></h3>
-                        <Show when=move || alone.get()>
-                            <button class="link" on:click=move |_| work.ask(FILE)>
-                                "All files "
-                                <kbd>"Ctrl P"</kbd>
-                            </button>
-                        </Show>
-                    </div>
-                })
+                Some(view! { <h3>{what} " " <code>{branch}</code></h3> })
             }
             _ => None,
         })
     };
+    let is_repository = Memo::new(move |_| {
+        start
+            .now
+            .with(|now| matches!(now.known, Known::Repository(_)))
+    });
     let said = move || {
         let (said, is_late) = start.now.with(|now| match &now.known {
             Known::Repository(_) => None,
@@ -275,7 +270,14 @@ pub fn Brief(
     };
     view! {
         <section class="w-work-brief" aria-label="What changed" data-field=part tabindex=part.map(|_| "-1")>
-            {head}
+            <div class="w-work-head">
+                {head}
+                <Show when=move || alone.get() && is_repository.get()>
+                    <button class="link" on:click=move |_| work.ask(FILE)>
+                        "All files " <kbd>"Ctrl P"</kbd>
+                    </button>
+                </Show>
+            </div>
             {said}
             <For each=shown key=|change| format!("{change:?}") let:change>
                 <Changed work change />

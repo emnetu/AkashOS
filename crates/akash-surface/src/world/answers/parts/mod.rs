@@ -15,6 +15,7 @@
 //! of its width and a height is in pixels, so a part fits any width and its height is known
 //! before the first value arrives.
 
+mod cell;
 mod change;
 mod compare;
 mod moments;
@@ -25,8 +26,11 @@ mod text;
 
 use leptos::{either::EitherOf3, prelude::*};
 
-pub use table::{Cell, Column, Row, Table};
+pub use cell::{Cell, Column, Row, Voice};
+pub use table::Table;
 pub use text::Text;
+
+pub use crate::world::icon::{Icon, Sign};
 
 /// The sentence of a part, and a line about it. A part that is the whole answer has none:
 /// its sentence is the headline then, and nothing is said twice.
@@ -69,42 +73,6 @@ pub fn Heading(
             <header>{says.map(|says| view! { <h3 class="says">{says}</h3> })} {about}</header>
         }
     })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Icon {
-    Check,
-    File,
-    Flag,
-    Mail,
-    Pin,
-    Play,
-    Right,
-    Search,
-}
-
-/// One of B's signs. They have no words, so they never stand alone.
-#[component]
-pub fn Sign(icon: Icon) -> impl IntoView {
-    let drawn = match icon {
-        Icon::Check => r#"<path d="m4 12 5 5 11-11" stroke-width="2"/>"#,
-        Icon::File => {
-            r#"<path d="M5 4q0-1.5 1.5-1.5H14l5 5v12q0 2-2 2H7q-2 0-2-2Zm9-1v5h5M9 12h6m-6 4h4"/>"#
-        }
-        Icon::Flag => {
-            r#"<path d="M5 21V4"/><path fill="currentColor" d="M5 4c5.8-4 10 3.5 15.7-.2l-1.4 9.4C13.5 16.7 10 10.1 5 13.7Z"/>"#
-        }
-        Icon::Mail => {
-            r#"<rect x="2" y="4.5" width="20" height="15" rx="3.5"/><path d="m3 6 8 6.3q1 .8 2 0L21 6"/>"#
-        }
-        Icon::Pin => r#"<path d="m8 8 6.5-4.5L14 2l8 8-1.5-.5L16 16l.4 3L5 7.6ZM10.5 13.5 3 21"/>"#,
-        Icon::Play => {
-            r#"<path fill="currentColor" d="M6.5 4.6q0-1.9 1.7-.9L20 11q1.4 1 0 2L8.2 20.3q-1.7 1-1.7-.9Z"/>"#
-        }
-        Icon::Right => r#"<path d="m9 5 7 7-7 7"/>"#,
-        Icon::Search => r#"<circle cx="10" cy="10" r="7.25"/><path d="m15.5 15.5 6 6"/>"#,
-    };
-    view! { <svg viewBox="0 0 24 24" aria-hidden="true" inner_html=drawn></svg> }
 }
 
 /// "14,020".
