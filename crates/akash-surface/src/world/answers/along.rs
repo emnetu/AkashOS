@@ -7,6 +7,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, KeyboardEvent, WheelEvent};
 
+use super::slide::Slide;
 use crate::world::{
     layout::GAP,
     state::{Thing, World},
@@ -50,8 +51,11 @@ fn beginning_at(top: f64, seen: Rect, view: Camera) -> Camera {
 pub struct Along {
     world: World,
     thing: Thing,
+    slide: Slide,
     /// Whether the wheel is turning along it, and until when.
     turn: StoredValue<(bool, f64)>,
+    /// The view a key left, until the next frame: a second one may come before that.
+    left: StoredValue<Option<Camera>>,
 }
 
 impl Along {
@@ -59,14 +63,22 @@ impl Along {
         Self {
             world,
             thing,
+            slide: Slide::new(world),
             turn: StoredValue::new((false, 0.0)),
+            left: StoredValue::new(None),
         }
+    }
+
+    /// Where the view will rest.
+    fn goal(self) -> Camera {
+        let goal = self.slide.goal();
+        goal.unwrap_or_else(|| self.world.view.goal())
     }
 
     /// A picture that can be read, and text that scrolls by itself, keep their keys.
     pub fn key(self, event: &KeyboardEvent) {
         let view = self.world.view;
-        let goal = view.goal();
+        let goal = self.goal();
         let seen = goal.eye(view.screen());
         let step = match event.key().as_str() {
             "ArrowDown" => Step::By(LINES),
@@ -87,7 +99,7 @@ impl Along {
         }
         if let Some(top) = after(step, seen, self.world.rect(self.thing)) {
             event.prevent_default();
-            view.fly(beginning_at(top, seen, goal));
+            self.slide.go(beginning_at(top, seen, goal));
         }
     }
 
@@ -130,7 +142,8 @@ impl Along {
     /// and the answer only comes by below it.
     fn begins(self, event: &WheelEvent, across: f64, down: f64) -> bool {
         let view = self.world.view;
-        let in_hand = view.moving.get_untracked() && !view.is_flying();
+        let by_itself = view.is_flying() || self.slide.goal().is_some();
+        let in_hand = view.moving.get_untracked() && !by_itself;
         let room = view.screen().h / view.goal().zoom.min(1.0);
         let is_long = self.world.rect(self.thing).h + 2.0 * GAP > room;
         let scrolls = element(event).is_some_and(|at| scrolls(&at, across, down));
@@ -148,13 +161,15 @@ impl Along {
         let Some(at) = element(event).filter(|at| !at.has_attribute("data-first")) else {
             return;
         };
-        let was = world.view.goal();
+        let was = self.left.get_value().unwrap_or_else(|| self.goal());
+        self.left.set_value(Some(was));
         let inside = world.at.get_untracked().thing == Some(self.thing.key);
         // Once the frame has said where it goes.
         request_animation_frame(move || {
             let Some(thing) = world.thing(self.thing.key) else {
                 return;
             };
+            let _ = self.left.try_set_value(None);
             let (whole, screen) = (world.rect(thing), world.view.screen());
             let Some(part) = place_of(&at, whole) else {
                 return;
@@ -165,7 +180,9 @@ impl Along {
                 was.showing(whole, screen, GAP, was.zoom)
             };
             let to = from.showing(part, screen, GAP, was.zoom);
-            if !world.view.is_at(to) {
+            if inside {
+                self.slide.go(to);
+            } else if !world.view.is_at(to) {
                 world.view.fly(to);
             }
         });

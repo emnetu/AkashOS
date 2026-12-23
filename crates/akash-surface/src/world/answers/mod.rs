@@ -15,7 +15,7 @@
 //! | `project`, `whom` | a question that somebody reads a project for, and who that is |
 //! | `reading`, `attend` | how far they are, and whether somebody waits for it here |
 //! | `kept` | answers that stand in the world again the next time |
-//! | `along` | reading an answer that is taller than the window |
+//! | `along`, `slide` | reading an answer that is taller than the window |
 
 mod along;
 mod attend;
@@ -32,6 +32,7 @@ mod reading;
 mod room;
 mod rows;
 mod said;
+mod slide;
 mod waiting;
 mod way;
 mod whom;
