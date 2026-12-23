@@ -71,8 +71,7 @@ fn look(
     let mut open = false;
     for word in words(&piece.text) {
         let (mut terms, mut worth) = (0u16, 0.0);
-        let known = vocabulary.id(&word.plain);
-        for (term, likely) in known.map_or(&[][..], |word| reading.of(word)) {
+        for (term, likely) in reading.of(vocabulary.number(&word.plain)) {
             let weight = piece.field.weight(reading.terms[*term].is_name);
             if likely * weight >= 0.25 {
                 terms |= 1 << term;

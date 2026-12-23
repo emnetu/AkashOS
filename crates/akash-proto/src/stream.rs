@@ -3,13 +3,18 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{SessionId, TerminalCursor, TerminalEvent};
+use crate::{FileEvent, SessionId, TerminalCursor, TerminalEvent, WatchFile};
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StreamRequest {
     #[serde(default)]
     pub terminals: Vec<TerminalCursor>,
+    #[serde(default)]
+    pub files: Vec<WatchFile>,
+    /// How every place stands.
+    #[serde(default)]
+    pub world: bool,
 }
 
 /// One JSON object per line. Sources advance and end independently.
@@ -21,4 +26,11 @@ pub enum StreamEvent {
         #[serde(flatten)]
         event: TerminalEvent,
     },
+    File {
+        #[serde(flatten)]
+        event: FileEvent,
+    },
+    /// A place stands differently now. Read `GET /api/world` again. The first one comes at
+    /// once, so nothing that happened before the stream began is missed.
+    World,
 }

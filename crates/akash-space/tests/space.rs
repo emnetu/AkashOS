@@ -332,6 +332,6 @@ fn everything_is_as_large_as_it_can_be_at_once() {
         w: 1440.0,
         h: 760.0,
     };
-    let laid = [1, 2, 4, 9, 50].map(|count| columns(count, cell, sky));
+    let laid = [1, 2, 4, 9, 50].map(|count| columns(count, cell, sky, 1.0));
     assert_eq!(laid, [1, 2, 2, 3, 8]);
 }
