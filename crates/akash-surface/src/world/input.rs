@@ -1,0 +1,443 @@
+//! Hands and keys.
+//!
+//! A hand on the ground moves the world, and a hand on what stands there uses it. Keys go
+//! to whatever has the focus, and the world takes only those nobody else wants.
+
+use akash_proto::Deed;
+use akash_space::{Direction, Point};
+use leptos::prelude::*;
+use wasm_bindgen::{JsCast, prelude::Closure};
+use web_sys::{
+    AddEventListenerOptions, Element, Event, FocusEvent, HtmlElement, KeyboardEvent, PointerEvent,
+    WheelEvent,
+};
+
+use super::{
+    flag, focus,
+    focus::Why,
+    layout,
+    state::{At, World},
+    thing::{is_ground, scrolls},
+};
+
+/// A hand that moved less than this pressed something.
+const SLACK: f64 = 5.0;
+const WHEEL: f64 = 0.0023;
+/// A pinch on a touchpad arrives as a wheel with Ctrl, in much smaller steps.
+const PINCH: f64 = 0.008;
+/// A turn of the wheel that began in a text stays there this long after its last step.
+const SAME_TURN_MS: f64 = 300.0;
+
+#[derive(Default)]
+struct Hands {
+    fingers: Vec<(i32, Point)>,
+    /// Where a drag may begin, and with which finger.
+    from: Option<(i32, Point)>,
+    dragging: bool,
+    /// The click that ends a drag presses nothing.
+    spent: bool,
+    space: bool,
+    /// Whether the wheel is turning something's text, and until when.
+    wheel: (bool, f64),
+}
+
+pub fn listen(world: World, sky: HtmlElement) {
+    let hands = StoredValue::new_local(Hands::default());
+    pointer(world, &sky, hands);
+    wheel(world, &sky, hands);
+    keys(world, hands);
+
+    let entered = move |event: Event| {
+        let Some(element) = target(&event) else {
+            return;
+        };
+        world.trail.left(None);
+        if world.trail.is_own() {
+            return;
+        }
+        world.trail.taken();
+        let at = focus::at_of(&element, world);
+        if at == At::default() {
+            return;
+        }
+        if world.at.get_untracked() != at {
+            focus::remember(world);
+            world.at.set(at);
+        }
+        if !world.trail.by_hand.get_value() {
+            bring_into_sight(world, at);
+        }
+    };
+    on(&sky, "focusin", false, entered);
+    on(&sky, "focusout", false, move |event: FocusEvent| {
+        let stays = event
+            .related_target()
+            .and_then(|next| next.dyn_into::<Element>().ok())
+            .is_some_and(|next| next.closest(".w-world").ok().flatten().is_some());
+        if !stays {
+            world
+                .trail
+                .left(target(&event).and_then(|element| element.dyn_into().ok()));
+        }
+    });
+}
+
+/// Somebody does something in the contents of a thing. If it is out of sight, it comes
+/// back, so nobody writes where they can't see it.
+fn works(world: World, element: &Element, writes: bool) {
+    if element.closest(".w-body").ok().flatten().is_none() {
+        return;
+    }
+    let Some(thing) = focus::at_of(element, world).thing else {
+        return;
+    };
+    world.trail.works_in(world, thing);
+    if writes && let Some(thing) = world.thing(thing) {
+        let rect = world.rect(thing);
+        let view = world.view;
+        let most = rect.grown(-0.35 * rect.w.min(rect.h));
+        if !view.goal().eye(view.screen()).touches(&most) {
+            world.show(rect);
+        }
+    }
+}
+
+/// The view follows a caret that has gone somewhere it can't be seen.
+fn bring_into_sight(world: World, at: At) {
+    let rect = match (at.thing.and_then(|key| world.thing(key)), at.place) {
+        (Some(thing), _) => world.rect(thing),
+        (None, Some(place)) => {
+            let Some(place) = world.place(place) else {
+                return;
+            };
+            let spot = place.spot.get_untracked();
+            if world.inside.get_untracked() {
+                layout::frame(spot)
+            } else {
+                layout::cell(spot)
+            }
+        }
+        _ => return,
+    };
+    world.show(rect);
+}
+
+fn on<E: JsCast + 'static>(
+    element: &web_sys::EventTarget,
+    name: &str,
+    capture: bool,
+    f: impl Fn(E) + 'static,
+) {
+    let heard = Closure::<dyn Fn(Event)>::new(move |event: Event| f(event.unchecked_into()));
+    let options = AddEventListenerOptions::new();
+    options.set_capture(capture);
+    options.set_passive(false);
+    let added = element.add_event_listener_with_callback_and_add_event_listener_options(
+        name,
+        heard.as_ref().unchecked_ref(),
+        &options,
+    );
+    if added.is_err() {
+        leptos::logging::warn!("The world can't hear {name}");
+    }
+    // The world lives as long as its window.
+    heard.forget();
+}
+
+fn target(event: &Event) -> Option<Element> {
+    event.target()?.dyn_into().ok()
+}
+
+fn now() -> f64 {
+    window()
+        .performance()
+        .map_or(0.0, |performance| performance.now())
+}
+
+fn local(sky: &HtmlElement, event: &web_sys::MouseEvent) -> Point {
+    let bounds = sky.get_bounding_client_rect();
+    Point {
+        x: f64::from(event.client_x()) - bounds.x(),
+        y: f64::from(event.client_y()) - bounds.y(),
+    }
+}
+
+fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStorage>) {
+    let own = sky.clone();
+    on(sky, "pointerdown", false, move |event: PointerEvent| {
+        world.trail.by_hand.set_value(true);
+        let Some(element) = target(&event) else {
+            return;
+        };
+        works(world, &element, false);
+        let at = local(&own, &event);
+        hands.update_value(|hands| {
+            hands.spent = false;
+            hands.fingers.push((event.pointer_id(), at));
+            let anywhere = event.button() == 1 || hands.space;
+            if hands.fingers.len() == 2 {
+                hands.dragging = true;
+                for (finger, _) in &hands.fingers {
+                    let _ = own.set_pointer_capture(*finger);
+                }
+            } else if anywhere || (event.button() == 0 && is_ground(&element)) {
+                hands.from = Some((event.pointer_id(), at));
+            }
+            if anywhere {
+                event.prevent_default();
+            }
+        });
+    });
+
+    let own = sky.clone();
+    on(sky, "pointermove", false, move |event: PointerEvent| {
+        let to = local(&own, &event);
+        let moved = hands.try_update_value(|hands| {
+            let at = hands
+                .fingers
+                .iter()
+                .position(|(finger, _)| *finger == event.pointer_id())?;
+            let was = std::mem::replace(&mut hands.fingers[at].1, to);
+            if let [(_, a), (_, b)] = hands.fingers[..] {
+                let other = if at == 0 { b } else { a };
+                let (before, after) = (was.distance(other).max(1.0), to.distance(other).max(1.0));
+                let middle = Point {
+                    x: (to.x + other.x) / 2.0,
+                    y: (to.y + other.y) / 2.0,
+                };
+                let by = ((to.x - was.x) / 2.0, (to.y - was.y) / 2.0);
+                return Some((by, Some((middle, after / before))));
+            }
+            let (finger, from) = hands.from?;
+            if finger != event.pointer_id() {
+                return None;
+            }
+            if !hands.dragging {
+                if from.distance(to) < SLACK {
+                    return None;
+                }
+                hands.dragging = true;
+                let _ = own.set_pointer_capture(finger);
+                let _ = own.class_list().add_1("w-held");
+                return Some(((to.x - from.x, to.y - from.y), None));
+            }
+            Some(((to.x - was.x, to.y - was.y), None))
+        });
+        if let Some(((dx, dy), pinch)) = moved.flatten() {
+            world.view.nudge(|camera| camera.dragged(dx, dy));
+            if let Some((middle, factor)) = pinch {
+                world.view.zoom_about(middle, factor);
+            }
+        }
+    });
+
+    let own = sky.clone();
+    let let_go = move |event: PointerEvent| {
+        hands.update_value(|hands| {
+            hands
+                .fingers
+                .retain(|(finger, _)| *finger != event.pointer_id());
+            if hands.fingers.is_empty() {
+                hands.spent = std::mem::take(&mut hands.dragging);
+                hands.from = None;
+                let _ = own.class_list().remove_1("w-held");
+            }
+        });
+        // A drag that ended over nothing has no click to spend.
+        set_timeout(
+            move || {
+                hands.try_update_value(|hands| hands.spent = false);
+            },
+            std::time::Duration::ZERO,
+        );
+    };
+    on(sky, "pointerup", false, let_go.clone());
+    on(sky, "pointercancel", false, let_go);
+    on(sky, "click", true, move |event: Event| {
+        if hands.with_value(|hands| hands.spent) {
+            event.stop_propagation();
+            event.prevent_default();
+        }
+    });
+}
+
+fn wheel(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStorage>) {
+    let own = sky.clone();
+    on(sky, "wheel", false, move |event: WheelEvent| {
+        let unit = match event.delta_mode() {
+            WheelEvent::DOM_DELTA_LINE => 32.0,
+            WheelEvent::DOM_DELTA_PAGE => world.view.screen().h,
+            _ => 1.0,
+        };
+        let (across, down) = (event.delta_x() * unit, event.delta_y() * unit);
+        let now = now();
+        if !event.ctrl_key() {
+            let (in_text, until) = hands.with_value(|hands| hands.wheel);
+            let in_text = if now < until {
+                in_text
+            } else {
+                target(&event).is_some_and(|element| scrolls(&element, across, down))
+            };
+            hands.update_value(|hands| hands.wheel = (in_text, now + SAME_TURN_MS));
+            if in_text {
+                return;
+            }
+        }
+        event.prevent_default();
+        let pointer = local(&own, &event);
+        if event.ctrl_key() {
+            world.view.zoom_about(pointer, (-down * PINCH).exp());
+        } else if event.shift_key() || across.abs() > down.abs() {
+            let across = if across == 0.0 { down } else { across };
+            let down = if event.shift_key() { 0.0 } else { down };
+            world.view.nudge(|camera| camera.dragged(-across, -down));
+        } else {
+            world.view.zoom_about(pointer, (-down * WHEEL).exp());
+        }
+    });
+}
+
+fn keys(world: World, hands: StoredValue<Hands, LocalStorage>) {
+    on(&window(), "keydown", true, move |event: KeyboardEvent| {
+        // A key that only builds a letter belongs to whoever builds it.
+        if event.is_composing() || event.key_code() == 229 {
+            return;
+        }
+        world.trail.by_hand.set_value(false);
+        if press(world, hands, &event) {
+            event.prevent_default();
+            event.stop_propagation();
+        }
+    });
+    on(&window(), "keyup", true, move |event: KeyboardEvent| {
+        if event.key() == " " {
+            hands.update_value(|hands| hands.space = false);
+        }
+    });
+    on(&window(), "blur", false, move |_: Event| {
+        hands.update_value(|hands| *hands = Hands::default());
+    });
+}
+
+/// Whether the world took the key.
+fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &KeyboardEvent) -> bool {
+    let key = event.key();
+    let element = target(event);
+    let inside = |selector: &str| {
+        element
+            .as_ref()
+            .and_then(|element| element.closest(selector).ok().flatten())
+            .is_some()
+    };
+    let command = event.ctrl_key() || event.meta_key();
+    let writing = inside("input, textarea, select, [contenteditable='true']");
+    match key.as_str() {
+        "F8" => {
+            flag::next(world, event.shift_key());
+            return true;
+        }
+        "k" | "K" | " " if command && !event.alt_key() => {
+            world.asking.open(world);
+            return true;
+        }
+        "Escape" => {
+            if inside("[data-keys='own']") && !event.shift_key() {
+                return false;
+            }
+            world.escape();
+            return true;
+        }
+        "z" | "Z" if command && !writing && !event.shift_key() => {
+            world.undo();
+            return true;
+        }
+        _ => {}
+    }
+    let changes =
+        key.chars().count() == 1 || matches!(key.as_str(), "Enter" | "Backspace" | "Delete");
+    if let Some(element) = &element {
+        works(world, element, writing && changes && !command);
+    }
+    if writing || command || event.alt_key() || inside("[data-keys='own']") {
+        return false;
+    }
+    let pressable = inside("button, a, summary, [role='button']");
+    let in_contents = inside(".w-body");
+    let arrow = match key.as_str() {
+        "ArrowLeft" => Some(Direction::Left),
+        "ArrowRight" => Some(Direction::Right),
+        "ArrowUp" => Some(Direction::Up),
+        "ArrowDown" => Some(Direction::Down),
+        _ => None,
+    };
+    if let Some(direction) = arrow {
+        if in_contents {
+            return false;
+        }
+        world.arrow(direction);
+        return true;
+    }
+    let middle = Point {
+        x: world.view.screen().w / 2.0,
+        y: world.view.screen().h / 2.0,
+    };
+    match key.as_str() {
+        "Enter" if !pressable && !in_contents => {
+            world.enter();
+            true
+        }
+        " " if !pressable => {
+            hands.update_value(|hands| hands.space = true);
+            !in_contents
+        }
+        "0" => {
+            world.look_around();
+            true
+        }
+        "+" | "=" => {
+            world.view.zoom_about(middle, 1.25);
+            true
+        }
+        "-" => {
+            world.view.zoom_about(middle, 0.8);
+            true
+        }
+        number if matches!(number.as_bytes(), [b'1'..=b'9']) => {
+            let at = usize::from(number.as_bytes()[0] - b'1');
+            let place = world.places.with_untracked(|places| {
+                places.iter().filter(|place| !place.desk).nth(at).copied()
+            });
+            if let Some(place) = place {
+                world.go(place);
+            }
+            true
+        }
+        // Whoever starts to write wants to ask. The letter itself goes into the field.
+        "?" => {
+            world.run(Deed::Help);
+            true
+        }
+        letter if letter.chars().count() == 1 && letter != " " => {
+            world.asking.open(world);
+            false
+        }
+        _ => false,
+    }
+}
+
+impl World {
+    /// A look at everything, with a way back to where someone was.
+    pub fn look_out(&self) {
+        if self.inside.get_untracked() {
+            self.trail.interrupt(*self, Why::Around);
+        }
+        self.everything();
+    }
+
+    /// The same key leads there and back.
+    pub fn look_around(&self) {
+        if !(self.trail.is(Why::Around) && self.trail.back(*self)) {
+            self.look_out();
+        }
+    }
+}

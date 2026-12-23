@@ -7,7 +7,8 @@ mod stream;
 
 use akash_proto::{
     Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemId, Notice,
-    NoticeReason, Placement, PlacementContent, ProviderId, ProviderStatus, Settings, Stage,
+    NoticeReason, PlaceId, Placement, PlacementContent, ProviderId, ProviderStatus, Settings, Spot,
+    Stage, Viewpoint, World,
 };
 use gloo_net::http::Request;
 use leptos::prelude::*;
@@ -207,6 +208,33 @@ pub async fn act(id: ItemId, action: ItemAction) -> Result<Item, String> {
     }
     let path = format!("/api/item/{}/act", http::segment(id.as_str()));
     http::json(Request::post(&path).json(&action)).await
+}
+
+/// Every place, and how it stands. A preview has none.
+pub async fn world() -> Result<World, String> {
+    if preview() {
+        return Ok(World::default());
+    }
+    http::json(Request::get("/api/world").build()).await
+}
+
+pub async fn look_at(view: Viewpoint) -> Result<(), String> {
+    if preview() {
+        return Ok(());
+    }
+    http::send(Request::put("/api/world/view").json(&view))
+        .await
+        .map(|_| ())
+}
+
+pub async fn put_place(id: &PlaceId, spot: Spot) -> Result<(), String> {
+    if preview() {
+        return Ok(());
+    }
+    let path = format!("/api/world/place/{}/spot", http::segment(&id.0));
+    http::send(Request::put(&path).json(&spot))
+        .await
+        .map(|_| ())
 }
 
 pub async fn settings(settings: &Settings) -> Result<(), String> {

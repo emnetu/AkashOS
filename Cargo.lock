@@ -179,6 +179,7 @@ dependencies = [
  "akash-cards",
  "akash-figures",
  "akash-proto",
+ "akash-space",
  "console_error_panic_hook",
  "futures-util",
  "gloo-net 0.8.0",
