@@ -1,9 +1,26 @@
 /* The sentence and the place it refers to share a thing, not the editor's space. */
-.w-agents-pair {
+.w-agents-pair,
+.w-agents-follow {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   height: 100%;
+}
+
+.w-agents-pair {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+}
+
+.w-agents-steps li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--w-3);
+  padding: var(--w-2) 0;
+  border-top: 1px solid var(--w-line);
+}
+
+.w-agents-steps time {
+  color: var(--w-ink-2);
+  font-variant-numeric: tabular-nums;
 }
 
 .w-agents-roll {
@@ -32,7 +49,8 @@
   font: 430 var(--w-name) / var(--w-tight) var(--voice);
 }
 
-.w-agents-pair q {
+.w-agents-pair q,
+.w-agents-follow q {
   quotes: "“" "”" "‘" "’";
   unicode-bidi: isolate;
 }
@@ -168,7 +186,7 @@
   min-height: 2.375rem;
   padding: var(--w-1) var(--w-3);
   border: 1px solid var(--w-edge);
-  border-radius: var(--w-corner-button, var(--w-corner));
+  border-radius: var(--w-corner-button);
 }
 
 .w .w-agents-actions .w-agents-go {

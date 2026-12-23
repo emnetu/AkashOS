@@ -341,6 +341,15 @@ pub(super) fn plain(e: &KeyboardEvent) -> bool {
 fn outcome(crew: Crew, thing: Thing, run: Run, q: RunQuestion, draft: Draft) -> AnyView {
     let clock = crew.clock();
     let who = crew.name(&run);
+    let resume = (run.state == akash_proto::RunState::Stopped).then(|| {
+        let who = who.clone();
+        let id = run.run_id.clone();
+        view! {
+            <button aria-keyshortcuts="F9" on:click=move |e| if e.is_trusted() { crew.resume(id.clone(), None); }>
+                <kbd aria-hidden="true">"F9"</kbd> "Let " {who} " go on"
+            </button>
+        }
+    });
     let context = lines::show(q.clone(), &who, Signal::stored(None));
     let (text, told) = match q.state {
         QuestionState::Open => unreachable!(),
@@ -415,6 +424,7 @@ fn outcome(crew: Crew, thing: Thing, run: Run, q: RunQuestion, draft: Draft) -> 
                 <button class="w-agents-go" data-first on:click=move |_| crew.world.close(thing)>
                     <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
                 </button>
+                {resume}
             </footer>
         </section>
     }.into_any()

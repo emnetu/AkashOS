@@ -1,6 +1,7 @@
 //! Keep one open thing through the trip with F8. The frame remembers the original
 //! caret and view; the agent area remembers the answers still being written.
 
+mod follow;
 mod lines;
 mod question;
 mod sample;
@@ -9,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use akash_proto::{
     Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunId,
-    RunQuestion, RunReply,
+    RunQuestion, RunRef, RunReply, RunResume, RunState,
 };
 use akash_space::Size;
 use leptos::prelude::*;
@@ -22,6 +23,7 @@ use super::{
     stream::{StreamEvent, StreamRequest},
 };
 use crate::{canvas::cards::format::Clock, live};
+use follow::Following;
 use question::{Draft, Question};
 
 const ATTENTION: &str = "agents/question";
@@ -53,7 +55,7 @@ impl Asked {
 #[derive(Clone, Copy)]
 struct Crew {
     world: World,
-    sample: Option<sample::Moment>,
+    sample: Option<sample::Sample>,
     runs: RwSignal<Vec<Run>>,
     pending: RwSignal<HashSet<RunId>>,
     current: RwSignal<Option<Asked>>,
@@ -68,7 +70,7 @@ impl Crew {
             }
             let crew = Self {
                 world,
-                sample: sample::moment(world),
+                sample: sample::Sample::of(world),
                 runs: RwSignal::new(Vec::new()),
                 pending: RwSignal::new(HashSet::new()),
                 current: RwSignal::new(None),
@@ -108,11 +110,50 @@ impl Crew {
         }
     }
 
+    fn in_place(self, run: &Run, place: Place) -> bool {
+        if self.world.sample {
+            run.project == place.name.get_untracked()
+        } else {
+            run.project_id.is_some() && run.project_id == place.project.get_untracked()
+        }
+    }
+
+    fn find(self, id: &RunId) -> Option<Run> {
+        self.runs
+            .with_untracked(|runs| runs.iter().find(|r| r.run_id == *id).cloned())
+    }
+
+    fn follow(self, id: &RunId) {
+        if let Some(run) = self.find(id) {
+            let new = follow::card(self, &run);
+            let place = self
+                .world
+                .places
+                .with_untracked(|all| all.iter().find(|p| self.in_place(&run, **p)).copied());
+            if let Some(place) = place {
+                self.world.draw_place(place);
+                let existing = place.things.with_untracked(|things| {
+                    things
+                        .iter()
+                        .find(|t| t.id.with_value(|own| *own == new.id))
+                        .copied()
+                });
+                if let Some(thing) = existing {
+                    self.world
+                        .trail
+                        .interrupt(self.world, focus::Why::Opened(thing.key));
+                    self.world.approach(thing);
+                    return;
+                }
+            }
+            self.world.open(new, None);
+        } else {
+            self.world.trouble("That agent isn’t here any more.");
+        }
+    }
+
     fn show(self, asked: Asked) {
-        let Some(run) = self
-            .runs
-            .with_untracked(|runs| runs.iter().find(|run| run.run_id == asked.run).cloned())
-        else {
+        let Some(run) = self.find(&asked.run) else {
             self.world.trouble("That agent isn’t here any more.");
             return;
         };
@@ -132,8 +173,8 @@ impl Crew {
             thing.last.set_value(None);
             self.refocus(thing);
         }
-        if let Some(moment) = self.sample {
-            moment.opened(self, &run);
+        if let Some(sample) = self.sample {
+            sample.opened(self, &run);
         }
     }
 
@@ -152,18 +193,38 @@ impl Crew {
     fn answer(self, answer: RunAnswer) {
         let valid = self.runs.with_untracked(|runs| {
             runs.iter()
-                .find(|r| r.run_id == answer.run_id && r.state == akash_proto::RunState::NeedsYou)
+                .find(|r| r.run_id == answer.run_id && r.state == RunState::NeedsYou)
                 .and_then(|r| r.question.as_ref())
                 .is_some_and(|q| question::valid(q, &answer))
         });
         if !valid {
             self.world
                 .trouble("That answer no longer fits the question.");
-        } else if self.sample.is_some() {
-            sample::answer(self, answer);
+        } else if let Some(sample) = self.sample {
+            sample.answer(self, answer);
         } else {
             self.request(answer.run_id.clone(), async move {
                 live::post("/api/run/answer", &answer, None).await
+            });
+        }
+    }
+
+    fn stop(self, id: RunId) {
+        if let Some(sample) = self.sample {
+            sample.stop(self, &id);
+        } else {
+            self.request(id.clone(), async move {
+                live::post("/api/run/stop", &RunRef { run_id: id }, None).await
+            });
+        }
+    }
+
+    fn resume(self, id: RunId, words: Option<String>) {
+        if let Some(sample) = self.sample {
+            sample.resume(self, &id);
+        } else {
+            self.request(id.clone(), async move {
+                live::post("/api/run/resume", &RunResume { run_id: id, words }, None).await
             });
         }
     }
@@ -199,12 +260,14 @@ impl Crew {
 #[derive(Clone)]
 pub enum Body {
     Question,
+    Following(RunId),
 }
 
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
             Self::Question => Size { w: 906.0, h: 590.0 },
+            Self::Following(_) => Size { w: 516.0, h: 394.0 },
         }
     }
 
@@ -212,12 +275,19 @@ impl Body {
         let crew = Crew::of(world);
         match self {
             Self::Question => view! { <Question crew thing /> }.into_any(),
+            Self::Following(id) => view! { <Following crew thing id /> }.into_any(),
         }
     }
 }
 
-pub fn things_in(_world: World, _place: Place) -> Vec<New> {
-    Vec::new()
+pub fn things_in(world: World, place: Place) -> Vec<New> {
+    let crew = Crew::of(world);
+    crew.runs.with_untracked(|runs| {
+        runs.iter()
+            .filter(|run| crew.in_place(run, place))
+            .map(|run| follow::card(crew, run))
+            .collect()
+    })
 }
 
 /// Carries out what belongs here, and gives back what doesn't.
@@ -233,17 +303,8 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             question_id: question,
             answer: RunReply::Choice { choice },
         }),
-        Deed::ReviewRun { run } => {
-            let asked = crew
-                .runs
-                .with_untracked(|runs| runs.iter().find(|r| r.run_id == run).and_then(Asked::of));
-            if let Some(asked) = asked {
-                crew.show(asked);
-            } else {
-                world.trouble("That question isn’t here any more.");
-            }
-        }
-        Deed::StopRun { run } if crew.sample.is_some() => sample::stop(crew, &run),
+        Deed::ReviewRun { run } => crew.follow(&run),
+        Deed::StopRun { run } => crew.stop(run),
         other => return Some(other),
     }
     None
@@ -265,11 +326,11 @@ pub fn needs(world: World) -> Vec<(Need, Key)> {
                     .filter(|q| q.state == QuestionState::Open)?;
                 let place = places
                     .iter()
-                    .find(|p| run.project_id.is_some() && p.project.get() == run.project_id)
+                    .find(|p| crew.in_place(run, **p))
                     .or_else(|| places.iter().find(|p| p.desk))?;
                 let name = crew.label(run);
                 let need = Need {
-                    id: format!("question:{}:{}", run.run_id.0, q.first.0),
+                    id: format!("run:{}:{}", run.run_id.0, q.first.0),
                     asks: format!("1 needs you, in {}", run.project),
                     since_ms: q.asked_ms,
                     by_ms: None,
@@ -317,11 +378,32 @@ pub fn next(world: World, backwards: bool) -> bool {
     true
 }
 
-pub const KEYS: &[(&str, &str)] = &[];
+pub const KEYS: &[(&str, &str)] = &[("F9", "Stop an agent or let it go on")];
 
-/// Whether this area took the key.
-pub fn press(_world: World, _key: &Pressed) -> bool {
-    false
+pub fn press(world: World, key: &Pressed) -> bool {
+    let event = key.event;
+    if event.key() != "F9" || event.shift_key() || !question::plain(event) {
+        return false;
+    }
+    let crew = Crew::of(world);
+    let Some(id) = key.thing.and_then(|thing| {
+        thing.body.with_value(|body| match body {
+            areas::Body::Agents(Body::Following(id)) => Some(id.clone()),
+            areas::Body::Agents(Body::Question) => crew.current.get_untracked().map(|q| q.run),
+            _ => None,
+        })
+    }) else {
+        return false;
+    };
+    if event.repeat() {
+        return true;
+    }
+    match crew.find(&id).map(|run| run.state) {
+        Some(RunState::Working | RunState::NeedsYou) => world.run(Deed::StopRun { run: id }),
+        Some(RunState::Stopped | RunState::Failed) => crew.resume(id, None),
+        _ => return false,
+    }
+    true
 }
 
 /// What can be done here and fits the words, for the asking field.
@@ -333,18 +415,33 @@ pub fn offers(_world: World, _words: &Words) -> Vec<Offer> {
 pub fn Rail() -> impl IntoView {
     let world = World::expect();
     let crew = Crew::of(world);
-    if let Some(moment) = crew.sample {
+    if let Some(sample) = crew.sample {
         Effect::new(move |_| {
             if world.ready.get() {
-                moment.begin(crew);
+                sample.begin(crew);
             }
         });
     }
+    follow::furnish(crew);
+    let label = Memo::new(move |_| {
+        crew.runs.with(|runs| match runs.as_slice() {
+            [] => String::new(),
+            [run] if run.by == RunAgent::Practice => "Practice agent".into(),
+            [run] => crew.label(run),
+            all => format!("{} agents", all.len()),
+        })
+    });
+    let show = move |_| {
+        if let Some(id) = crew
+            .runs
+            .with_untracked(|runs| runs.first().map(|r| r.run_id.clone()))
+        {
+            crew.follow(&id);
+        }
+    };
     view! {
         <Show when=move || !crew.runs.with(Vec::is_empty)>
-            <button class="w-agents-link" on:click=move |_| { next(world, true); }>
-                "Practice agent"
-            </button>
+            <button class="w-agents-link" on:click=show>{label}</button>
         </Show>
     }
 }
