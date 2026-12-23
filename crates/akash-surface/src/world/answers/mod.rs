@@ -15,7 +15,9 @@
 //! | `project`, `whom` | a question that somebody reads a project for, and who that is |
 //! | `reading`, `attend` | how far they are, and whether somebody waits for it here |
 //! | `kept` | answers that stand in the world again the next time |
+//! | `along` | reading an answer that is taller than the window |
 
+mod along;
 mod attend;
 mod frame;
 mod kept;
@@ -51,6 +53,7 @@ use crate::{
     canvas::cards::format::Clock,
     live::{self, Answer},
 };
+use along::Along;
 pub use kept::{on_desk, restore};
 pub use project::{follow, needs};
 pub use question::{found, offer, related, run};
@@ -293,8 +296,17 @@ impl Body {
             }
         };
         let told = move || self.state.with(State::line);
+        let along = Along::new(world, thing);
         view! {
-            <div class="w-answer-body" data-first data-field=WHOLE tabindex="-1">
+            <div
+                class="w-answer-body"
+                data-first
+                data-field=WHOLE
+                tabindex="-1"
+                on:keydown=move |event| along.key(&event)
+                on:wheel=move |event| along.wheel(&event)
+                on:focusin=move |event| along.focus(&event)
+            >
                 <p class="unseen" role="status">
                     {told}
                 </p>
