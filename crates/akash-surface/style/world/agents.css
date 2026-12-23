@@ -64,6 +64,20 @@
   font: var(--weight-body) var(--w-read) / var(--w-tight) var(--w-face);
 }
 
+.w-agents-project select {
+  appearance: none;
+  field-sizing: content;
+  max-width: 90%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: var(--weight-action);
+  color: var(--action);
+  cursor: pointer;
+  vertical-align: baseline;
+}
+
 .w-agents-roll {
   min-width: 0;
   min-height: 0;
@@ -86,8 +100,13 @@
 
 .w-agents-pair q,
 .w-agents-follow q {
-  quotes: "“" "”" "‘" "’";
+  font-family: var(--voice);
+  quotes: none;
   unicode-bidi: isolate;
+}
+
+.w-agents-pair .w-agents-inline {
+  quotes: "“" "”" "‘" "’";
 }
 
 .w-agents-said {
@@ -150,12 +169,24 @@
 
 .w-agents-block :is(ins, del) {
   display: block;
+  text-decoration: none;
+  color: var(--w-ink);
 }
 
 .w-agents-block ins {
-  color: var(--w-accent);
-  text-decoration: none;
-  background: color-mix(in srgb, var(--w-accent) 10%, transparent);
+  background: var(--added);
+}
+
+.w-agents-block del {
+  background: var(--removed);
+}
+
+.w-agents-block ins li span::before {
+  content: "+ ";
+}
+
+.w-agents-block del li span::before {
+  content: "− ";
 }
 
 .w-agents-lines li {
@@ -171,14 +202,15 @@
 }
 
 .w-agents-lines code {
+  color: var(--w-ink);
   font: inherit;
   white-space: pre-wrap;
   unicode-bidi: isolate;
 }
 
 .w-agents-lines [data-here] {
-  color: var(--w-needs-text);
-  background: color-mix(in srgb, var(--w-needs) 10%, transparent);
+  background: var(--wash);
+  box-shadow: inset var(--hairline) 0 var(--w-edge);
 }
 
 .w-agents-actions {
