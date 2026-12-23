@@ -34,6 +34,8 @@ pub enum Error {
         "Use one plain line of at most 280 characters, with a valid scope and up to eight connections."
     )]
     Invalid,
+    #[error("Use a short, plain question with a valid project and up to eight connections.")]
+    InvalidQuestion,
     #[error("That memory has already expired.")]
     Expired,
     #[error("That memory already exists. Correct it instead.")]

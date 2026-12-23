@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use akash_memory::{Error, Memories};
 use akash_proto::{
-    ConfirmForget, ConfirmGuess, Forget, Memory, MemoryConsent, MemoryId, MemoryQuery, Remember,
-    Remembered, StreamEvent,
+    ConfirmForget, ConfirmGuess, Forget, Memory, MemoryConsent, MemoryId, MemoryQuery, RecallQuery,
+    Remember, Remembered, StreamEvent,
 };
 use axum::{
     Json,
@@ -31,6 +31,7 @@ pub(super) fn routes(api: Routes) -> Routes {
         .route("/api/memory/confirm-guess", post(guess).layer(SMALL))
         .route("/api/memory/correct/{id}", post(correct).layer(SMALL))
         .route("/api/memory/search", post(search).layer(SMALL))
+        .route("/api/memory/recall", post(recall).layer(SMALL))
         .route("/api/memory/export", post(export).layer(SMALL))
         .route("/api/memory/import", post(import).layer(WHOLE_ITEMS))
         .route("/api/memory/forget/preview", post(preview).layer(SMALL))
@@ -42,9 +43,11 @@ impl From<Error> for Fault {
         let status = match error {
             Error::Missing => StatusCode::NOT_FOUND,
             Error::Exists | Error::Changed | Error::Off | Error::NotAGuess => StatusCode::CONFLICT,
-            Error::Secret | Error::Invalid | Error::Expired | Error::Full => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
+            Error::Secret
+            | Error::Invalid
+            | Error::InvalidQuestion
+            | Error::Expired
+            | Error::Full => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Storage(_) | Error::Kernel(_) => {
                 tracing::error!(%error, "could not access memories");
                 return Self::internal();
@@ -124,6 +127,14 @@ async fn correct(
 
 async fn search(State(s): Shared, Body(query): Body<MemoryQuery>) -> Reply<Response> {
     access(s, move |m| m.search(&query).map(Json)).await
+}
+
+async fn recall(State(s): Shared, Body(query): Body<RecallQuery>) -> Reply<Response> {
+    access(s, move |m| {
+        m.recall(&query.question, query.scope.project(), &query.related)
+            .map(Json)
+    })
+    .await
 }
 
 async fn export(State(s): Shared, _: Body<Empty>) -> Reply<Response> {

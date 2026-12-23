@@ -39,6 +39,15 @@ pub enum MemoryScope {
     Everywhere,
 }
 
+impl MemoryScope {
+    pub fn project(&self) -> Option<&PlaceId> {
+        match self {
+            Self::Project(place) => Some(place),
+            Self::Everywhere => None,
+        }
+    }
+}
+
 /// Only on a submitted ask. The window marks the whole line pasted if any
 /// of it came from elsewhere. Missing context never means typed or global.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,4 +199,14 @@ pub struct ConfirmForget {
 pub struct MemoryQuery {
     pub words: String,
     pub scope: Option<MemoryScope>,
+}
+
+/// Deliberately ask about a memory without a model or a new candidate.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecallQuery {
+    pub question: String,
+    pub scope: MemoryScope,
+    #[serde(default)]
+    pub related: Vec<ItemId>,
 }

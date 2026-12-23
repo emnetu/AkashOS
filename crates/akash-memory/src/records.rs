@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use akash_proto::{Actor, Memory, MemoryId, MemoryScope, MemorySource, Remember, Remembered};
+use akash_proto::{Actor, ItemId, Memory, MemoryId, MemorySource, PlaceId, Remember, Remembered};
 use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
@@ -212,12 +212,18 @@ fn validate(memory: &Memory, now: i64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn validate_fact(fact: &Remember) -> Result<()> {
+pub(super) fn valid_context(project: Option<&PlaceId>, related: &[ItemId]) -> bool {
     let id = |s: &str| {
         (1..=128).contains(&s.len())
             && s.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
     };
+    project.is_none_or(|place| id(&place.0))
+        && related.len() <= 8
+        && related.iter().all(|item| id(item.as_str()))
+}
+
+pub(super) fn validate_fact(fact: &Remember) -> Result<()> {
     if fact.sentence.len() > 4 * 280 {
         return Err(Error::Invalid);
     }
@@ -225,9 +231,7 @@ pub(super) fn validate_fact(fact: &Remember) -> Result<()> {
         return Err(Error::Secret);
     }
     if !akash_cards::typed_text(&fact.sentence, 280)
-        || matches!(&fact.scope, MemoryScope::Project(place) if !id(&place.0))
-        || fact.related.len() > 8
-        || fact.related.iter().any(|item| !id(item.as_str()))
+        || !valid_context(fact.scope.project(), &fact.related)
     {
         return Err(Error::Invalid);
     }

@@ -43,6 +43,49 @@ async fn leaving_checks_only_submissions_since_consent() {
     assert_eq!(leave().await, json!([]));
 }
 
+#[tokio::test]
+async fn local_recall_distinguishes_a_match_from_a_question_and_stays_in_scope() {
+    let app = service().await;
+    enable(&app).await;
+    let path = "/api/memory/recall";
+    let words = "What about that one thing with the labels?";
+    let look = async |project| {
+        post(
+            &app,
+            path,
+            json!({"question":words, "scope":{"project":project}}),
+        )
+        .await
+        .json::<Value>()
+    };
+    let save = async |sentence| {
+        let mut entry = fact(sentence);
+        entry["scope"] = json!({"project":"lake"});
+        post(&app, SAVE, entry).await.json::<Value>()
+    };
+    let first = save("Blue labels go on the maps.").await;
+    let answer = look("lake").await;
+    assert_eq!(answer["confidence"], "clear");
+    assert_eq!(answer["memories"][0]["id"], first["memory"]["id"]);
+    assert_eq!(look("river").await["memories"], json!([]));
+    save("Green labels go on the lamps.").await;
+    let uncertain = look("lake").await;
+    assert_eq!(uncertain["confidence"], "ambiguous");
+    assert_eq!(uncertain["memories"], json!([]));
+    let question = uncertain["question"].as_str().unwrap();
+    assert!(question.contains("maps") && question.contains("lamps"));
+    assert_eq!(question.matches('?').count(), 1);
+    assert_eq!(
+        post(&app, path, json!({"question":words})).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    post(&app, CONSENT, json!({"enabled":false})).await;
+    assert_eq!(
+        look("lake").await,
+        json!({"confidence":"none", "memories":[]})
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_pause_since_the_last_ask_sends_an_undoable_receipt_on_the_same_stream() {
     use futures_util::StreamExt;

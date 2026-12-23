@@ -7,7 +7,7 @@ use akash_proto::{
     Confidence, ItemId, Memory, MemoryCue, MemoryQuery, MemoryScope, PlaceId, Recall,
 };
 
-use crate::{Memories, Result};
+use crate::{Error, Memories, Result, records::valid_context};
 
 fn terms(text: &str) -> BTreeSet<String> {
     search_terms(text).into_iter().collect()
@@ -43,6 +43,11 @@ impl Memories {
         let mut book = self.lock()?;
         if !book.consent.enabled {
             return Ok(Recall::default());
+        }
+        if !akash_cards::typed_text(question, akash_cards::MAX_REQUEST)
+            || !valid_context(project, connected)
+        {
+            return Err(Error::InvalidQuestion);
         }
         let mut asked = terms(question);
         // These say what kind of answer is wanted, not what it is about.
