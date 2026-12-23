@@ -30,8 +30,9 @@ gain a one-command start once that command has been run and checked.
 ## How it stays trustworthy
 
 - **The agent points at things. It does not retype them.** It chooses which cards to
-  show and which of your items go in them. Every email, number and date is then read
-  from your own data, so a model cannot invent one.
+  show and which of your items go in them. Every email, number and date on a card is
+  then read from your own data. If a model writes a sentence beside the cards, those are
+  its own words and can be wrong, so AkashOS always shows who wrote it.
 - **Every generated view is checked before it is drawn.** If something is wrong with
   it, you get a calm message and never a broken screen.
 - **It works without an AI account.** AkashOS includes an invented sample life, and it

@@ -6,14 +6,15 @@ use akash_cards::{MAX_REQUEST, plain_text};
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_proto::{
-    AgentEvent, Ask, AskRequest, Connect, DrillTarget, Glance, GlanceRequest, Notice, NoticeReason,
-    Provenance, ProviderId, ProviderStatus, Stage, Timing, ViewSpec,
+    AgentEvent, Ask, AskRequest, DrillTarget, Glance, GlanceRequest, Notice, NoticeReason,
+    Provenance, ProviderId, Stage, Timing, ViewSpec,
 };
 use tokio::sync::mpsc;
 
 mod compose;
 mod gather;
 mod intent;
+mod providers;
 mod resolve;
 #[cfg(test)]
 mod tests;
@@ -35,15 +36,21 @@ pub type Result<T> = std::result::Result<T, AgentError>;
 pub struct Agent {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
+    providers: providers::Providers,
 }
 
 impl Agent {
     pub fn new(fs: Arc<AkashFs>, kernel: SharedKernel) -> Result<Self> {
-        Ok(Self { fs, kernel })
+        Ok(Self {
+            fs,
+            kernel,
+            providers: providers::Providers::new()?,
+        })
     }
 
     /// The launcher's as-you-type answer. Local only.
     pub fn glance(&self, request: &GlanceRequest) -> Result<Glance> {
+        let start = self.kernel.uptime_us();
         let day = Day {
             now: self.kernel.now_ms(),
             offset: request.utc_offset_min,
@@ -64,7 +71,7 @@ impl Agent {
                 took_us: 0,
             }
         };
-        glance.took_us = self.elapsed(day.now) as u64 * 1000;
+        glance.took_us = self.kernel.uptime_us().saturating_sub(start);
         Ok(glance)
     }
 
@@ -76,7 +83,7 @@ impl Agent {
         provider: Option<ProviderId>,
         out: mpsc::Sender<AgentEvent>,
     ) {
-        let start = self.kernel.now_ms();
+        let start = self.kernel.uptime_us();
         let mut timing = Timing::default();
         if thinking(&out, Stage::Listening).await.is_err() {
             return;
@@ -96,8 +103,8 @@ impl Agent {
         }
     }
 
-    fn elapsed(&self, start: i64) -> f64 {
-        self.kernel.now_ms().saturating_sub(start).max(0) as f64
+    fn elapsed(&self, start: u64) -> f64 {
+        self.kernel.uptime_us().saturating_sub(start) as f64 / 1000.0
     }
 
     async fn answer(
@@ -120,6 +127,7 @@ impl Agent {
             ));
         }
         thinking(out, Stage::Gathering).await?;
+        let start = self.kernel.uptime_us();
         let day = Day {
             now: self.kernel.now_ms(),
             offset: request.utc_offset_min,
@@ -131,7 +139,7 @@ impl Agent {
                 false,
             )
         })?;
-        timing.gather_ms = self.elapsed(day.now);
+        timing.gather_ms = self.elapsed(start);
         let Some(selection) = selection.filter(|s| !s.hits.is_empty()) else {
             return Err(notice(
                 NoticeReason::NothingFound,
@@ -140,25 +148,21 @@ impl Agent {
             ));
         };
         thinking(out, Stage::Composing).await?;
-        let start = self.kernel.now_ms();
+        let start = self.kernel.uptime_us();
         let mut entropy = [0; 16];
         self.kernel
             .fill_random(&mut entropy)
             .map_err(|_| notice(NoticeReason::Internal, "Could not create a view id.", false))?;
         let id = format!("v-{:032x}", u128::from_be_bytes(entropy));
-        if provider.is_some() && !request.compose_locally {
-            return Err(notice(
-                NoticeReason::ProviderRejected,
-                "Connect this provider before asking.",
-                true,
-            ));
+        if let Some(provider) = provider.filter(|_| !request.compose_locally) {
+            return self.model_view(provider, selection, id, out, timing).await;
         }
         let plan = selection
             .plan()
             .ok_or_else(|| notice(NoticeReason::NothingFound, "Try another subject.", false))?;
         timing.compose_ms = self.elapsed(start);
         thinking(out, Stage::Checking).await?;
-        let start = self.kernel.now_ms();
+        let start = self.kernel.uptime_us();
         let view = selection.resolve(plan, id, Provenance::Local).map_err(|_| {
             notice(
                 NoticeReason::InvalidView,
@@ -190,19 +194,5 @@ fn notice(reason: NoticeReason, detail: &str, can_compose_locally: bool) -> Noti
         title: title.into(),
         detail: detail.into(),
         can_compose_locally,
-    }
-}
-
-impl Agent {
-    pub async fn providers(&self) -> Vec<ProviderStatus> {
-        Vec::new()
-    }
-
-    pub async fn connect(&self, _id: ProviderId, _how: Connect) -> Result<ProviderStatus> {
-        Err(AgentError::Provider("Not available yet.".into()))
-    }
-
-    pub async fn disconnect(&self, _id: ProviderId) -> Result<ProviderStatus> {
-        Err(AgentError::Provider("Not available yet.".into()))
     }
 }

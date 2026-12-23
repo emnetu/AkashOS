@@ -1,0 +1,524 @@
+[
+  {
+    "id": "email-venue-headcount",
+    "title": "Final headcount for Kura Hall",
+    "created": { "day": 0, "time": "01:41" },
+    "updated": { "day": 0, "time": "01:41" },
+    "tags": ["kura hall", "launch", "guests"],
+    "links": [
+      { "to": "event-moth-launch", "relation": "about" },
+      { "to": "todo-headcount", "relation": "about" },
+      { "to": "file-kura-floorplan", "relation": "attachment" },
+      { "to": "file-kura-contract", "relation": "mentions" },
+      { "to": "media-kura-04", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Kenji Mori", "address": "kenji@kurahall.example", "role": "Events at Kura Hall" },
+      "gist": "Kenji needs the headcount by tomorrow evening, or you lose the second room.",
+      "text": "Good morning,\n\nCould I have your final headcount by tomorrow evening? I am holding the second room for you, but a calligraphy class has asked for it twice, and after tomorrow I will have to let it go. This is clause 6 in the contract. I would rather ask you than point at clause 6.\n\nAs a guide, for up to 80 people the main hall is enough. For more than 80 you need both rooms. I attach the floor plan again so you can picture it.\n\nThe last figure I have is from Noor, \"around 90, probably more\". I enjoyed it very much. The caterer did not.\n\nOne number is plenty.\n\nKenji\n\nP.S. The floor by the third beam has started creaking again. I think it knows you are coming.",
+      "sent": { "day": 0, "time": "01:41" },
+      "unread": true,
+      "needs_reply": true,
+      "importance": "high"
+    }
+  },
+  {
+    "id": "email-brass-delay",
+    "title": "Hinges are late, need a yes or no",
+    "created": { "day": 0, "time": "00:52" },
+    "updated": { "day": 0, "time": "00:52" },
+    "tags": ["hinge", "brass", "freight", "launch"],
+    "links": [
+      { "to": "event-theo-call", "relation": "about" },
+      { "to": "file-hinge-drawing", "relation": "about" },
+      { "to": "note-hinge-ideas", "relation": "about" },
+      { "to": "email-freight-quote", "relation": "mentions" },
+      { "to": "email-hinge-samples", "relation": "follows_up" }
+    ],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" },
+      "gist": "Theo's brass hinges are four days late. Fly the 40 finished lamps, or wait?",
+      "text": "The brass hinges are four days late. The plating came out cloudy, so they stripped the whole batch and started again. I've seen it. They were right to.\n\nEverything with a wire in it is fine, before you ask.\n\nSo I have 40 lamps finished, tested and boxed. The other 20 have no hinge and are lying flat, like unopened post.\n\nOption one, the 40 fly tomorrow and wait for us at Kura Hall. $1,870.\nOption two, we wait for the hinges and send all 60 together. They land the morning of setup, if nothing else goes wrong.\n\nI'd fly the 40. Nobody at a party counts lamps.\n\nWrite back, or tell me on the 14:30 call. The courier wants an answer by four.\n\nT",
+      "sent": { "day": 0, "time": "00:52" },
+      "unread": true,
+      "needs_reply": true,
+      "importance": "high"
+    }
+  },
+  {
+    "id": "email-noor-checkin",
+    "title": "ten o'clock",
+    "created": { "day": -1, "time": "21:48" },
+    "updated": { "day": -1, "time": "21:48" },
+    "tags": ["guests", "launch", "money"],
+    "links": [
+      { "to": "event-noor-checkin", "relation": "about" },
+      { "to": "file-launch-budget", "relation": "mentions" },
+      { "to": "todo-invoice-ines", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" },
+      "gist": "Noor counts 96 yes and 14 maybe, and would tell Kenji 110.",
+      "text": "three things for tomorrow at ten\n\n1. guest list is 96 yes, 14 maybe. i'd tell kenji 110 and feed whoever turns up\n2. theo rang about the hinges, he's writing to you tonight. if it's air freight we can pay for it, there's 2,000 in the reserve and nobody's touched it\n3. ines's invoice. please. her washing machine died\n\ni'm bringing the good bread\n\nn",
+      "sent": { "day": -1, "time": "21:48" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-press-embargo",
+    "title": "Moth in the next issue (embargoed)",
+    "created": { "day": -1, "time": "16:20" },
+    "updated": { "day": -1, "time": "16:20" },
+    "tags": ["press", "slow objects", "launch"],
+    "links": [
+      { "to": "todo-press-images", "relation": "about" },
+      { "to": "file-press-kit", "relation": "mentions" },
+      { "to": "media-moth-01", "relation": "mentions" },
+      { "to": "media-moth-02", "relation": "mentions" },
+      { "to": "media-moth-03", "relation": "mentions" },
+      { "to": "media-moth-04", "relation": "mentions" },
+      { "to": "media-moth-05", "relation": "mentions" },
+      { "to": "media-moth-06", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Saoirse Quinn", "address": "saoirse@slowobjects.example", "role": "Editor at Slow Objects" },
+      "gist": "Saoirse needs three images and a quote to fill four pages of Slow Objects.",
+      "text": "You have four pages in the next issue, between a man who restores ladders and a long piece about soap. When we spoke I said one page, so that you'd be pleased now.\n\nI need two things within three days. The printer is less fond of you than I am.\n\nThree images from the final set, full resolution. Make one of them the lamp switched off. Everybody sends me lamps switched on.\n\nA quote, two sentences, your own words. If \"journey\" is in there I'll take it out and you won't be consulted.\n\nAll of it is embargoed until your doors open in Tokyo. That means you, Noor, and whichever parent you've already told.\n\nSaoirse",
+      "sent": { "day": -1, "time": "16:20" },
+      "unread": false,
+      "needs_reply": true,
+      "importance": "high"
+    }
+  },
+  {
+    "id": "email-freight-quote",
+    "title": "Quote 40217: 40 cartons by air, Tokyo",
+    "created": { "day": -1, "time": "15:40" },
+    "updated": { "day": -1, "time": "15:40" },
+    "tags": ["freight", "shipping", "tokyo"],
+    "links": [],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Tern Freight", "address": "quotes@ternfreight.example", "role": "Courier" },
+      "to": [
+        { "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" },
+        { "name": "You" }
+      ],
+      "gist": "Flying the 40 finished lamps to Tokyo would cost $1,870.",
+      "text": "Quote 40217\n\nService: air, door to door\nDeliver to: Kura Hall, Tokyo\nCartons: 40, at 3.1 kg each, 124 kg in all\nTransit: 3 to 4 days, customs included\nPrice: $1,870.00\n\nWe hold this price until 16:00 tomorrow. To accept, reply with the quote number and a collection time.\n\nBatteries: none declared. If that changes, please tell us before collection and not after.\n\nTern Freight",
+      "sent": { "day": -1, "time": "15:40" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-dentist-reminder",
+    "title": "Appointment reminder",
+    "created": { "day": -1, "time": "09:00" },
+    "updated": { "day": -1, "time": "09:00" },
+    "tags": ["health", "dentist"],
+    "links": [{ "to": "event-dentist", "relation": "about" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Quill Street Dental", "address": "reminders@quillstreetdental.example", "role": "Dentist" },
+      "gist": "The dentist has you down for 08:40. Nothing to confirm.",
+      "text": "This is a reminder that you have an appointment with the hygienist in 3 days, at 08:40.\n\nPlease arrive 5 minutes early. The street door sticks, so give it a push.\n\nIf you can't come, tell us at least 24 hours before and there is no charge.\n\nQuill Street Dental",
+      "sent": { "day": -1, "time": "09:00" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "low"
+    }
+  },
+  {
+    "id": "email-investor-note",
+    "title": "1,039 preorders",
+    "created": { "day": -1, "time": "08:05" },
+    "updated": { "day": -1, "time": "08:05" },
+    "tags": ["investor", "preorders", "kyoto", "retail"],
+    "links": [
+      { "to": "metric-preorders", "relation": "about" },
+      { "to": "email-slow-objects-letter", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Priya Raman", "address": "priya@raman.example", "role": "Advisor and first investor" },
+      "gist": "Priya loved the preorder numbers and will introduce a Kyoto shop after the launch.",
+      "text": "1,039 preorders as of this morning. I said \"oh\" out loud in a taxi and the driver asked if I was all right. When you first showed me that paper thing with the paperclip in it, we agreed 300 would be a good year.\n\nAlso. There's a shop in Kyoto I've been saving for you. One room, eleven objects, and a waiting list for the teapot. The owner saw Moth in Slow Objects and asked me who you were, and I pretended to have to think.\n\nI'll introduce you after the launch. Enough people want things from you right now.\n\nNothing to do. Don't write back, eat something.\n\nPriya",
+      "sent": { "day": -1, "time": "08:05" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "high"
+    }
+  },
+  {
+    "id": "email-library-loans",
+    "title": "Two books due back",
+    "created": { "day": -2, "time": "06:00" },
+    "updated": { "day": -2, "time": "06:00" },
+    "tags": ["books", "library"],
+    "links": [],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Fennel Street Library", "address": "loans@fennelstreetlibrary.example", "role": "Library" },
+      "gist": "Two library books are due, and someone is waiting for one of them.",
+      "text": "Dear reader,\n\nThese loans are due in 4 days:\n\n- How to Fold a River\n- A Short History of Waiting Rooms\n\nThe second has been reserved by another reader and can't be renewed.\n\nThe returns slot is open all night. Please don't post wet books.\n\nFennel Street Library",
+      "sent": { "day": -2, "time": "06:00" },
+      "unread": true,
+      "needs_reply": false,
+      "importance": "low"
+    }
+  },
+  {
+    "id": "email-noor-thousand",
+    "title": "one thousand",
+    "created": { "day": -3, "time": "18:12" },
+    "updated": { "day": -3, "time": "18:12" },
+    "tags": ["preorders", "moth"],
+    "links": [{ "to": "metric-preorders", "relation": "about" }, { "to": "metric-revenue", "relation": "mentions" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" },
+      "gist": "Preorder number 1,000 came in, and it's going to a lighthouse.",
+      "text": "order 1000 just came in!!\n\nit's going to a lighthouse. i rang them because i thought it was a joke. they said yes, they know\n\n1000 x 240 is 240,000. i did it on paper as well\n\nn",
+      "sent": { "day": -3, "time": "18:12" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-ines-invoice",
+    "title": "a small thing",
+    "created": { "day": -3, "time": "11:26" },
+    "updated": { "day": -3, "time": "11:26" },
+    "tags": ["invoice", "money", "photography"],
+    "links": [{ "to": "todo-invoice-ines", "relation": "about" }, { "to": "event-moth-shoot", "relation": "mentions" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Ines Duarte", "address": "ines@duarte.example", "role": "Photographer" },
+      "gist": "Ines is still waiting for her $1,800 from the shoot.",
+      "text": "no rush at all, but I think my invoice slipped behind something? it was $1,800 for the shoot day\n\nI'm only asking because the washing machine died yesterday. there was steam everywhere and the light was coming in sideways through it, and I took forty pictures before I thought to turn it off at the wall\n\nno need to answer this, just the invoice\n\nbeijos\nInes",
+      "sent": { "day": -3, "time": "11:26" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-blunt-chisel",
+    "title": "You don't need a pencil sharpener",
+    "created": { "day": -3, "time": "07:00" },
+    "updated": { "day": -3, "time": "07:00" },
+    "tags": ["newsletter", "tools"],
+    "links": [],
+    "body": {
+      "kind": "email",
+      "from": { "name": "The Blunt Chisel", "address": "hello@thebluntchisel.example", "role": "Newsletter" },
+      "gist": "How to sharpen a pencil with a chisel. It can wait.",
+      "text": "Issue 88\n\nYou don't need a pencil sharpener. You need a chisel, a thumb you're fond of, and about a minute.\n\n1. Hold the chisel still and pull the pencil back along it. Not the other way round.\n2. Take off less than you want to.\n3. Stop when it looks like a pencil.\n\nNext time: glue, and why you used too much.\n\nYou signed up for this at a market. You can leave whenever you like.",
+      "sent": { "day": -3, "time": "07:00" },
+      "unread": true,
+      "needs_reply": false,
+      "importance": "low"
+    }
+  },
+  {
+    "id": "email-dad-garden-again",
+    "title": "Garden photos, attached",
+    "created": { "day": -4, "time": "10:57" },
+    "updated": { "day": -4, "time": "10:57" },
+    "tags": ["family", "garden", "photos"],
+    "links": [{ "to": "email-dad-garden", "relation": "follows_up" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Dad", "address": "dad@family.example", "role": "Family" },
+      "gist": "Dad's photos are still in the camera, and he'd like a call.",
+      "text": "They were not attached. Margaret next door had a look and says they are still in the camera.\n\nRing when you have a minute. Nothing is wrong.\n\nDad",
+      "sent": { "day": -4, "time": "10:57" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal",
+      "thread": "garden-photos"
+    }
+  },
+  {
+    "id": "email-dad-garden",
+    "title": "Garden photos",
+    "created": { "day": -4, "time": "10:32" },
+    "updated": { "day": -4, "time": "10:32" },
+    "tags": ["family", "garden", "photos"],
+    "links": [{ "to": "metric-rating", "relation": "mentions" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Dad", "address": "dad@family.example", "role": "Family" },
+      "gist": "Dad's leeks are fine, and his lamp noticed a cloud.",
+      "text": "Photos of the garden attached. The leeks are standing up well. The robin sat on the fork handle the whole time I was digging and I think he believes he did it.\n\nYour lamp is on the hall table. It went dim at lunchtime and I thought it had broken, then I looked out and it had clouded over. I gave it a five again.\n\nDad",
+      "sent": { "day": -4, "time": "10:32" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal",
+      "thread": "garden-photos"
+    }
+  },
+  {
+    "id": "email-tillfern-resolved",
+    "title": "Resolved: card payments failing at checkout",
+    "created": { "day": -4, "time": "08:30" },
+    "updated": { "day": -4, "time": "08:30" },
+    "tags": ["checkout", "shop"],
+    "links": [
+      { "to": "email-checkout-broken", "relation": "follows_up" },
+      { "to": "metric-conversion", "relation": "about" }
+    ],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Tillfern", "address": "support@tillfern.example", "role": "Runs the online shop" },
+      "gist": "Checkout was down for about 40 hours and is fixed. Nobody was charged twice.",
+      "text": "This incident is resolved.\n\nWhat happened: an expired certificate stopped card payments for some shops, including yours. It lasted about 40 hours.\nWhat we did: renewed it, and set a reminder for the next one.\nWhat you need to do: nothing. No customer was charged twice.\n\nWe're sorry for the trouble.\n\nTillfern Support",
+      "sent": { "day": -4, "time": "08:30" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-millrace-parcel",
+    "title": "Your parcel has left the mill",
+    "created": { "day": -5, "time": "12:14" },
+    "updated": { "day": -5, "time": "12:14" },
+    "tags": ["shipping", "paper"],
+    "links": [],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Millrace Paper", "address": "orders@millracepaper.example", "role": "Paper mill" },
+      "gist": "Fifty sheets of paper and a sample book are on the way.",
+      "text": "Order 5561 left the mill this morning.\n\n25 sheets, mulberry, 48 g, natural\n25 sheets, mulberry, 60 g, natural\n1 sample book, no charge\n\nAllow 3 to 5 working days. The tube is meant to look like that.\n\nMillrace Paper",
+      "sent": { "day": -5, "time": "12:14" },
+      "unread": true,
+      "needs_reply": false,
+      "importance": "low"
+    }
+  },
+  {
+    "id": "email-checkout-broken",
+    "title": "checkout is broken",
+    "created": { "day": -6, "time": "23:04" },
+    "updated": { "day": -6, "time": "23:04" },
+    "tags": ["checkout", "shop", "preorders"],
+    "links": [{ "to": "metric-conversion", "relation": "about" }, { "to": "metric-preorders", "relation": "mentions" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" },
+      "gist": "Checkout broke. 7 orders came in on a day that should have had 30.",
+      "text": "checkout's broken. cards go through to a white page and then nothing\n\n7 orders today, there should be about 30. i've been on hold with tillfern since six and the hold music is whales\n\ni'm making a list of everyone who got the white page so we can write to them after. don't tell theo, he'll offer to rebuild it\n\nn",
+      "sent": { "day": -6, "time": "23:04" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-ines-picks-reply",
+    "title": "Re: moth picks",
+    "created": { "day": -8, "time": "18:33" },
+    "updated": { "day": -8, "time": "18:33" },
+    "tags": ["photos", "moth"],
+    "links": [{ "to": "email-noor-picks", "relation": "follows_up" }, { "to": "media-moth-04", "relation": "about" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Ines Duarte", "address": "ines@duarte.example", "role": "Photographer" },
+      "to": [{ "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }, { "name": "You" }],
+      "gist": "Ines is keeping number 4, the one with the lamp off.",
+      "text": "it's not off, it's waiting",
+      "sent": { "day": -8, "time": "18:33" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal",
+      "thread": "moth-picks"
+    }
+  },
+  {
+    "id": "email-noor-picks",
+    "title": "Re: moth picks",
+    "created": { "day": -8, "time": "18:31" },
+    "updated": { "day": -8, "time": "18:31" },
+    "tags": ["photos", "moth"],
+    "links": [{ "to": "email-ines-picks", "relation": "follows_up" }, { "to": "media-moth-04", "relation": "about" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" },
+      "to": [{ "name": "Ines Duarte", "address": "ines@duarte.example", "role": "Photographer" }, { "name": "You" }],
+      "gist": "Noor thinks the lamp being off in number 4 is a mistake.",
+      "text": "love them. why is it off in 4, is that a mistake\n\nalso i was calm\n\nn",
+      "sent": { "day": -8, "time": "18:31" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal",
+      "thread": "moth-picks"
+    }
+  },
+  {
+    "id": "email-ines-picks",
+    "title": "moth picks",
+    "created": { "day": -8, "time": "18:20" },
+    "updated": { "day": -8, "time": "18:20" },
+    "tags": ["photos", "moth"],
+    "links": [
+      { "to": "media-moth-01", "relation": "about" },
+      { "to": "media-moth-02", "relation": "about" },
+      { "to": "media-moth-03", "relation": "about" },
+      { "to": "media-moth-04", "relation": "about" },
+      { "to": "media-moth-05", "relation": "about" },
+      { "to": "media-moth-06", "relation": "about" },
+      { "to": "file-press-kit", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Ines Duarte", "address": "ines@duarte.example", "role": "Photographer" },
+      "to": [{ "name": "You" }, { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }],
+      "gist": "Ines chose six final shots of Moth out of 214.",
+      "text": "214 frames and six of them good, which is a very good day actually\n\n1 on the table, lit, this is the one everybody will use\n2 the hinge\n3 the paper, so close it stops being a lamp\n4 off\n5 in the window at dusk\n6 from above. I was on the ladder, Noor was holding the ladder, Noor was not calm\n\nI know you'll argue about 4. look at it again before you argue\n\nfull size is in the press kit\n\nbeijos\nInes",
+      "sent": { "day": -8, "time": "18:20" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal",
+      "thread": "moth-picks"
+    }
+  },
+  {
+    "id": "email-theo-headlights",
+    "title": "It no longer believes headlights",
+    "created": { "day": -9, "time": "22:17" },
+    "updated": { "day": -9, "time": "22:17" },
+    "tags": ["lamp", "firmware"],
+    "links": [],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" },
+      "gist": "Moth has stopped mistaking headlights for sunrise.",
+      "text": "Found it. Every time a bus turned into the street, Moth thought it was dawn.\n\nFixed. It now waits 90 seconds before it believes anything. I recommend this in general.\n\nAll the lamps here have it. The trial lamps get it tonight while people are asleep.\n\nT",
+      "sent": { "day": -9, "time": "22:17" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-coffee-receipt",
+    "title": "Your receipt",
+    "created": { "day": -10, "time": "08:02" },
+    "updated": { "day": -10, "time": "08:02" },
+    "tags": ["receipt", "coffee"],
+    "links": [],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Night Bus Coffee", "address": "receipts@nightbuscoffee.example", "role": "Coffee" },
+      "gist": "Coffee for the studio, $34.50.",
+      "text": "Thanks for your order.\n\n2 x Last Stop, whole bean, 500 g: $29.00\nDelivery: $5.50\nTotal: $34.50\n\nYour next bags leave in four weeks. You can skip them, but you never have.\n\nNight Bus Coffee",
+      "sent": { "day": -10, "time": "08:02" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "low"
+    }
+  },
+  {
+    "id": "email-slow-objects-letter",
+    "title": "Four things worth waiting for",
+    "created": { "day": -12, "time": "07:00" },
+    "updated": { "day": -12, "time": "07:00" },
+    "tags": ["newsletter", "press", "moth"],
+    "links": [],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Slow Objects", "address": "letters@slowobjects.example", "role": "Newsletter" },
+      "gist": "The newsletter that sent nearly 4,000 people to Moth in a day.",
+      "text": "Good morning from Slow Objects. Today, four things you can't have yet.\n\n1. A bread knife, from a smith who makes one a week and is booked for two years.\n2. Blankets from a mill that runs only when the river does.\n3. Moth, a paper and brass lamp from a two-person studio called Small Hours. A cloud crosses your window and the lamp dims with it. $240, and our own names are on the list.\n4. Pencils. Ordinary ones. They're just late.\n\nPictures and links are on the site. The river has its own page.\n\nYou get this letter because you asked for it, possibly at night.",
+      "sent": { "day": -12, "time": "07:00" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "low"
+    }
+  },
+  {
+    "id": "email-kura-loading",
+    "title": "Floor plan and loading times",
+    "created": { "day": -15, "time": "02:36" },
+    "updated": { "day": -15, "time": "02:36" },
+    "tags": ["kura hall", "setup"],
+    "links": [
+      { "to": "file-kura-floorplan", "relation": "attachment" },
+      { "to": "event-kura-setup", "relation": "about" }
+    ],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Kenji Mori", "address": "kenji@kurahall.example", "role": "Events at Kura Hall" },
+      "gist": "On setup day the loading door shuts at 11:00, and everyone needs a photo pass.",
+      "text": "Good morning,\n\nHere is the floor plan, both rooms to scale. The main hall holds 80 people standing, the second room 45. The dotted line is the part of the floor that complains.\n\nOn setup day the loading door is open from 09:00 to 11:00. After that the street belongs to the primary school. Everyone who carries something needs a pass, and the pass needs a passport photograph. The guard is a serious man. Please do not send him a holiday picture.\n\nI will ask for your final headcount closer to the night.\n\nKenji",
+      "sent": { "day": -15, "time": "02:36" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-nine-mats",
+    "title": "Your rooms are confirmed",
+    "created": { "day": -19, "time": "14:05" },
+    "updated": { "day": -19, "time": "14:05" },
+    "tags": ["travel", "tokyo", "hotel"],
+    "links": [{ "to": "email-flight-confirmation", "relation": "follows_up" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Nine Mats", "address": "stay@ninemats.example", "role": "Inn in Tokyo" },
+      "gist": "Two rooms in Tokyo for four nights, ten minutes on foot from Kura Hall.",
+      "text": "Thank you for choosing Nine Mats.\n\nTwo single rooms, four nights, breakfast included\nKura Hall is ten minutes on foot, or fifteen with luggage\n\nRooms are ready from 15:00. If you land early, leave your bags and have some tea.\n\nThe front door is locked at midnight. After that please ring. Somebody will come, slowly.\n\nNine Mats, Tokyo",
+      "sent": { "day": -19, "time": "14:05" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-flight-confirmation",
+    "title": "Booking confirmed: Tokyo, 2 passengers",
+    "created": { "day": -20, "time": "19:33" },
+    "updated": { "day": -20, "time": "19:33" },
+    "tags": ["travel", "tokyo", "flight"],
+    "links": [{ "to": "event-flight-tokyo", "relation": "about" }, { "to": "event-flight-home", "relation": "about" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Plover Air", "address": "bookings@ploverair.example", "role": "Airline" },
+      "gist": "Two seats to Tokyo and back. The flight out leaves at 10:55.",
+      "text": "Your booking is confirmed.\n\nReference: QX7M2H\nPassengers: 2\nOut: departs 10:55, Terminal 2\nBack: departs 11:10\nBags: 2 each, up to 23 kg\nMeals: 1 standard, 1 vegetarian\n\nCheck-in opens 48 hours before each flight. Spare batteries travel in hand luggage, not in the hold.\n\nThank you for flying Plover Air.",
+      "sent": { "day": -20, "time": "19:33" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  },
+  {
+    "id": "email-hinge-samples",
+    "title": "Hinge samples, rev F",
+    "created": { "day": -21, "time": "20:10" },
+    "updated": { "day": -21, "time": "20:10" },
+    "tags": ["hinge", "brass"],
+    "links": [{ "to": "file-hinge-drawing", "relation": "about" }],
+    "body": {
+      "kind": "email",
+      "from": { "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" },
+      "gist": "The new hinge stays wherever you leave it, so Theo ordered the rest.",
+      "text": "Samples came. Rev F, 2.5 mm pin.\n\nIt stays wherever you leave it. I opened and closed one 2,000 times during a film. No play. The film was not as good.\n\nI've told them to make the rest. Drawing is updated.\n\nDon't throw out the old rev E ones. Too stiff to sell, but they work.\n\nT",
+      "sent": { "day": -21, "time": "20:10" },
+      "unread": false,
+      "needs_reply": false,
+      "importance": "normal"
+    }
+  }
+]

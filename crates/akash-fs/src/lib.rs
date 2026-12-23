@@ -3,6 +3,8 @@
 //! There are no paths and no folders. Things are found by what they mean, who
 //! they involve, how recent they are and what they are connected to.
 
+mod media;
+mod sample;
 mod store;
 
 use std::{
@@ -12,6 +14,7 @@ use std::{
 
 use akash_kernel::SharedKernel;
 use akash_proto::{Hit, Item, ItemId, ItemKind};
+use sample::Today;
 use store::Store;
 
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +48,7 @@ pub struct Blob {
 
 /// Safe to share between threads. Reading never waits for a change to reach the disk.
 pub struct AkashFs {
+    kernel: SharedKernel,
     store: Store,
     items: RwLock<HashMap<ItemId, Item>>,
     /// Held for a whole change, so memory follows the disk in the same order.
@@ -65,6 +69,7 @@ impl AkashFs {
             Err(error) => tracing::error!(id, %error, "left out an item that cannot be read"),
         })?;
         Ok(Self {
+            kernel,
             store,
             items: RwLock::new(items),
             changing: Mutex::default(),
@@ -74,8 +79,50 @@ impl AkashFs {
     /// Plants the bundled sample world in an empty store, around the person's local
     /// day. On a later day, moves untouched sample items forward by whole days so
     /// "today" in the sample world is always today. Returns whether anything changed.
-    pub fn prepare_sample_world(&self, _utc_offset_min: i32) -> Result<bool> {
-        Ok(false)
+    ///
+    /// The world is written again for the day and only what differs is stored, so
+    /// weekdays in the text keep up too, and so does a new version of AkashOS that
+    /// ships other pictures or words. Whatever the person changed or removed is theirs
+    /// and stays as they left it.
+    pub fn prepare_sample_world(&self, utc_offset_min: i32) -> Result<bool> {
+        let _changing = self.change();
+        let planted = self.store.samples()?;
+        let (changed, retired) = {
+            let known = self.read();
+            if planted.is_empty() && !known.is_empty() {
+                return Ok(false);
+            }
+            let world = sample::world(&Today::new(self.kernel.now_ms(), utc_offset_min));
+            let retired: Vec<ItemId> = planted
+                .iter()
+                .filter(|(id, theirs)| !**theirs && !world.iter().any(|item| item.id == **id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            let is_ours = |id: &ItemId| match planted.get(id) {
+                Some(theirs) => !theirs,
+                None => !known.contains_key(id),
+            };
+            let changed: Vec<Item> = world
+                .into_iter()
+                .filter(|item| is_ours(&item.id) && known.get(&item.id) != Some(item))
+                .collect();
+            (changed, retired)
+        };
+        if changed.is_empty() && retired.is_empty() {
+            return Ok(false);
+        }
+        self.store.write(|change| {
+            changed
+                .iter()
+                .try_for_each(|item| change.plant_sample(item))?;
+            retired.iter().try_for_each(|id| change.uproot_sample(id))
+        })?;
+        let mut items = self.write();
+        items.extend(changed.into_iter().map(|item| (item.id.clone(), item)));
+        for id in &retired {
+            items.remove(id);
+        }
+        Ok(true)
     }
 
     pub fn get(&self, id: &ItemId) -> Result<Option<Item>> {
@@ -135,8 +182,12 @@ impl AkashFs {
         Ok(Vec::new())
     }
 
-    pub fn blob(&self, _name: &str) -> Result<Option<Blob>> {
-        Ok(None)
+    /// The bytes behind [`akash_proto::Media::blob`], by that name.
+    pub fn blob(&self, name: &str) -> Result<Option<Blob>> {
+        Ok(media::picture(name).map(|picture| Blob {
+            mime: media::MIME.into(),
+            bytes: picture.bytes.into(),
+        }))
     }
 
     /// Small private records for the services: settings, canvas, sealed keys.

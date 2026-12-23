@@ -89,8 +89,11 @@ pub struct GlanceRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Glance {
     pub seq: u32,
-    /// The answer itself, when the items support one: "3 emails need a reply".
+    /// The one thing most worth knowing, drawn largest: "Kenji needs a headcount by
+    /// tomorrow evening". Not a restatement of the question, and not a bare count when
+    /// one item clearly matters more than the rest.
     pub headline: Option<String>,
+    /// What frames it: "The most urgent of three emails waiting for a reply".
     pub detail: Option<String>,
     pub hits: Vec<Hit>,
     /// Requests worth asking next.
@@ -219,7 +222,8 @@ pub struct ProviderStatus {
 #[serde(rename_all = "snake_case")]
 pub enum ConnectMethod {
     ApiKey,
-    /// The provider's own sign-in page, confirmed with a short code.
+    /// The provider's own sign-in page. Some show a short code to type, others return
+    /// to `GET /auth/callback` when the person is done.
     SignIn,
 }
 
@@ -227,10 +231,11 @@ pub enum ConnectMethod {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ProviderState {
     Disconnected,
-    /// Waiting for the person to finish on the provider's page.
+    /// Waiting for the person to finish on the provider's page, opened from `url`.
     AwaitingSignIn {
         url: String,
-        code: String,
+        /// Shown for the person to type there. `None` when the page comes back by itself.
+        code: Option<String>,
         expires_ms: i64,
     },
     Connected {

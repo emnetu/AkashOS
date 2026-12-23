@@ -36,7 +36,9 @@ person's things and runs the agent. The surface draws whatever the agent compose
    no field for markup, code, links or data values.
 4. The plan is checked against the card library.
 5. The service swaps each id for the real item, producing a `ViewSpec`. A model
-   can choose what to show, but it cannot invent an email or a number.
+   can choose what to show, but it cannot put an invented email or number on a card.
+   Its title, summary and notes are its own prose. They carry no markup or links, but
+   being valid does not make them true.
 6. The surface checks the `ViewSpec` again and the swarm gathers into it.
 
 If any check fails, the person sees a designed notice.
@@ -56,8 +58,8 @@ the store never opens a host file itself.
 (Model2Vec) ships with AkashOS. Search works offline and takes well under a
 millisecond of model time.
 
-**The agent refers to things, it does not retype them.** Plans carry ids. This is
-what makes generated views safe and correct.
+**The agent refers to things, it does not retype them.** Plans carry ids, so what a
+card shows is always the person's own data.
 
 ## The swappable-kernel boundary
 
