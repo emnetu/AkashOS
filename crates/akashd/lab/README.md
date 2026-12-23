@@ -35,7 +35,7 @@ ssh -F D:\akash-build\lab\ssh_config akash-lab docker exec akashos /akashd windo
 ```
 
 Open `http://127.0.0.1:7803/#enter=` with the ticket after it. A script trades the ticket
-for a proof and sends that with every request, as `Enter-Window` and `Send` in `prove.ps1`
+for a proof and sends that with every request, as `Enter-Window` and `Send` in `checks.ps1`
 do. After a restart of AkashOS, both need a new ticket.
 
 ## What is emulated

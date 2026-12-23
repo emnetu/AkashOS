@@ -238,6 +238,10 @@ bind() {
     "$(printf %s "$1" | sed 's/"/""/g')" "$(printf %s "$2" | sed 's/"/""/g')"
 }
 
+quote() {
+  printf '"%s"' "$(printf %s "$1" | sed 's/["\\]/\\&/g')"
+}
+
 # The folder's tools get a container and a network of their own, and a home that stays.
 # They meet AkashOS only in the folder and at a socket.
 start_tools() {
@@ -286,8 +290,11 @@ start() {
       --mount "$(bind "$folder" "/projects/$name")" --volume "akashos-bridge-$id:/bridge:ro" \
       --env "AKASH_SERVICE_UID=${owner%:*}" --env "AKASH_WORKER_UID=${worker%:*}" \
       --env "AKASH_WORKSPACE_GID=${worker#*:}"
-    project="\"path\":\"/projects/$(printf %s "$name" | sed 's/["\\]/\\&/g')\""
-    project="$project,\"id\":\"$id\",\"bridge\":\"/bridge\""
+    project="\"path\":$(quote "/projects/$name"),\"id\":\"$id\",\"bridge\":\"/bridge\""
+    # Where it lies tells it apart from another folder of the same name.
+    inside=${folder%/*}
+    inside=${inside##*/}
+    case $inside in '' | *[[:cntrl:]]*) ;; *) project="$project,\"inside\":$(quote "$inside")" ;; esac
     if [ -n "$repository" ]; then
       set -- "$@" --label "akashos.repository=$repository" --mount "$(bind "$repository" /git),readonly"
       project="$project,\"git_dir\":\"/git\""

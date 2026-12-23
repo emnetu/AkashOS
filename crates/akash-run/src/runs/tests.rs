@@ -1,202 +1,13 @@
-use std::{
-    fs,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{fs, time::Duration};
 
-use akash_checkpoints::Checkpoints;
-use akash_kernel::LinuxKernel;
 use akash_proto::{
-    Deed, Pace, PracticeStep, ProjectId, ProviderId, QuestionState, Run, RunAgent, RunAnswer,
-    RunId, RunReply, RunResume, RunStart, RunState, RunStepKind, RunWith,
+    Deed, Pace, ProviderId, QuestionState, Run, RunAgent, RunReply, RunResume, RunState,
+    RunStepKind, RunWith,
 };
-use serde_json::{Value, json};
-use tempfile::TempDir;
-use tokio::time::{sleep, timeout};
+use serde_json::json;
+use tokio::time::sleep;
 
-use crate::{Agent, Agents, Brief, Desk, Error, Place, Runs};
-
-const HOURS: &str = "monday = 7\ntuesday = 7\nsaturday = 7\nsunday = 0\n";
-
-/// A project on disk and a kernel that can be opened again, as after a restart.
-struct Lab {
-    folder: TempDir,
-    kernel: Arc<LinuxKernel>,
-    briefs: Arc<Mutex<Vec<Brief>>>,
-}
-
-impl Lab {
-    fn new() -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let project = folder.path().join("shop");
-        fs::create_dir(&project).unwrap();
-        fs::write(project.join("hours.toml"), HOURS).unwrap();
-        let (data, keys) = (folder.path().join("data"), folder.path().join("keys"));
-        let kernel = LinuxKernel::new(data, keys, "127.0.0.1:0").unwrap();
-        Self {
-            kernel: Arc::new(kernel.with_project(project).unwrap()),
-            folder,
-            briefs: Arc::default(),
-        }
-    }
-
-    fn project(&self) -> PathBuf {
-        self.folder.path().join("shop")
-    }
-
-    async fn open(&self) -> Runs {
-        let place = Place {
-            id: shop(),
-            project: akash_kernel::Kernel::projects(&*self.kernel)[0].clone(),
-        };
-        // What the runs before were doing lets go of the volume a moment after they end.
-        for _ in 0..100 {
-            let agents = Arc::new(StandIn(self.briefs.clone()));
-            let checkpoints = Arc::new(Checkpoints::new(self.kernel.clone()));
-            let places = vec![place.clone()];
-            match Runs::open(self.kernel.clone(), places, agents, checkpoints) {
-                Ok(runs) => return runs,
-                Err(_) => sleep(Duration::from_millis(50)).await,
-            }
-        }
-        panic!("the volume was never free again");
-    }
-}
-
-fn shop() -> ProjectId {
-    ProjectId("shop".into())
-}
-
-/// In place of a provider: notes what it is asked to do and finishes at once.
-struct StandIn(Arc<Mutex<Vec<Brief>>>);
-
-impl Agents for StandIn {
-    fn find(&self, provider: ProviderId) -> Result<Arc<dyn Agent>, String> {
-        match provider {
-            ProviderId::Claude => Ok(Arc::new(StandIn(self.0.clone()))),
-            _ => Err("Nobody is signed in.".into()),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl Agent for StandIn {
-    fn by(&self) -> RunAgent {
-        RunAgent::Model {
-            provider: ProviderId::Claude,
-            model: "stand-in".into(),
-        }
-    }
-
-    async fn work(&self, brief: Brief, desk: Desk) -> Result<(), String> {
-        self.0.lock().unwrap().push(brief);
-        desk.call("finish", json!({ "report": "Done." })).await;
-        Ok(())
-    }
-}
-
-fn say(text: &str) -> PracticeStep {
-    PracticeStep::Say { text: text.into() }
-}
-
-fn wait(ms: u32) -> PracticeStep {
-    PracticeStep::Wait { ms }
-}
-
-fn using(tool: &str, input: Value) -> PracticeStep {
-    PracticeStep::Use {
-        tool: tool.into(),
-        input,
-    }
-}
-
-fn finish() -> PracticeStep {
-    using("finish", json!({ "report": "This was practice." }))
-}
-
-fn ask_for_saturday() -> PracticeStep {
-    using(
-        "ask_person",
-        json!({
-            "doing": "Correcting the opening hours.",
-            "sentence": "On Saturdays the shop opens at ___.",
-            "path": "hours.toml",
-            "line": 3,
-            "choices": [
-                {
-                    "answer": "9",
-                    "effect": "Two hours later than on weekdays.",
-                    "edits": [{ "path": "hours.toml", "old": "saturday = 7", "new": "saturday = 9" }],
-                },
-                { "answer": "7", "effect": "The same as on weekdays." },
-            ],
-            "waiting": "The sign for the door.",
-        }),
-    )
-}
-
-fn start(runs: &Runs, script: Vec<PracticeStep>) -> Run {
-    let with = RunWith::Practice { script };
-    start_with(runs, with).unwrap()
-}
-
-fn start_with(runs: &Runs, with: RunWith) -> crate::Result<Run> {
-    runs.start(RunStart {
-        project_id: shop(),
-        task: "Correct the opening hours.".into(),
-        with,
-    })
-}
-
-fn answer(runs: &Runs, run: &Run, answer: RunReply) -> crate::Result<Run> {
-    runs.answer(RunAnswer {
-        run_id: run.run_id.clone(),
-        question_id: run.question.as_ref().unwrap().question_id.clone(),
-        answer,
-    })
-}
-
-fn now(runs: &Runs, run: &RunId) -> Run {
-    let mut all = runs.since(0).runs.into_iter();
-    all.find(|shown| shown.run_id == *run).unwrap()
-}
-
-async fn until(runs: &Runs, run: &RunId, wanted: impl Fn(&Run) -> bool) -> Run {
-    let mut changed = runs.changed();
-    let waiting = async {
-        loop {
-            changed.borrow_and_update();
-            let shown = now(runs, run);
-            if wanted(&shown) {
-                return shown;
-            }
-            changed.changed().await.unwrap();
-        }
-    };
-    let Ok(found) = timeout(Duration::from_secs(20), waiting).await else {
-        panic!("{:#?}", now(runs, run));
-    };
-    found
-}
-
-async fn until_it(runs: &Runs, run: &Run, state: RunState) -> Run {
-    until(runs, &run.run_id, |shown| shown.state == state).await
-}
-
-fn kinds(runs: &Runs, run: &Run) -> Vec<RunStepKind> {
-    let steps = runs.get(&run.run_id).unwrap().steps;
-    assert!(steps.iter().map(|step| step.seq).eq(1..=run.steps));
-    steps.into_iter().map(|step| step.kind).collect()
-}
-
-fn conflict<T>(result: crate::Result<T>) -> String {
-    match result {
-        Err(Error::Conflict(why)) => why,
-        Err(other) => panic!("{other:?}"),
-        Ok(_) => panic!("it was done"),
-    }
-}
+use crate::{Error, lab::*};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stopping_ends_an_agent_in_the_middle_of_a_sentence() {
@@ -297,7 +108,7 @@ async fn an_answer_brings_its_lines_and_is_seen_to_be_read() {
     };
     assert!(read_ms.is_some());
     use RunStepKind::*;
-    let steps = [Started, Looked, Asked, Answered, Changed, Finished];
+    let steps = [Started, Looked, Asked, Answered, Changed, Looked, Finished];
     assert_eq!(kinds(&runs, &done), steps);
     assert_eq!(done.changed, 1);
     let hours = fs::read_to_string(lab.project().join("hours.toml")).unwrap();
@@ -533,8 +344,33 @@ async fn the_demonstration_works_without_a_script_and_is_always_called_practice(
     assert_eq!(writes[0].path, "practice-run-2.md");
     answer(&runs, &asking, RunReply::Agent).unwrap();
     let done = until_it(&runs, &run, RunState::Ready).await;
-    assert_eq!(done.changed, 1);
+    assert_eq!(done.changed, 2);
+    let quiet = "It doesn't mention 1 of the places it changed. It says that 1 thing isn't done.";
+    assert!(done.because.ends_with(quiet), "{}", done.because);
     assert!(done.report.unwrap().0.contains("No model took part"));
     let detail = runs.get(&run.run_id).unwrap();
     assert!(detail.steps[0].text.contains("No model takes part"));
+
+    let back = runs.resume(RunResume {
+        run_id: run.run_id.clone(),
+        words: Some("Another colour, please.".into()),
+    });
+    back.unwrap();
+    let again = until_it(&runs, &run, RunState::Ready).await;
+    assert_eq!((again.changed, again.because), (2, done.because));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_gets_its_places_again_after_it_changed_something() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let provider = ProviderId::Copilot;
+    let run = start_with(&runs, RunWith::Model { provider }).unwrap();
+    let done = until_it(&runs, &run, RunState::Ready).await;
+    use RunStepKind::*;
+    let steps = [Started, Looked, Changed, Looked, Changed, Looked, Finished];
+    assert_eq!(kinds(&runs, &done), steps);
+    assert_eq!(done.report.unwrap().0, "Done.");
+    let quiet = "It doesn't say what each change is for.";
+    assert!(done.because.ends_with(quiet), "{}", done.because);
 }
