@@ -24,6 +24,7 @@ use crate::{
     },
 };
 
+mod delete;
 mod glance;
 mod mail;
 mod numbers;

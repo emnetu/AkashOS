@@ -143,7 +143,7 @@ test("The words of every line the window offers lead to that line", async () => 
 
 test("What the computer is doing is measured, and never looked for in the mail", async () => {
   for (const [words, line] of [
-    ["What is using my computer?", "Show what keeps this computer busy"],
+    ["What is using my computer?", "See what's running"],
     ["What takes so much memory?", "Show how much memory is in use"],
   ]) {
     assert.equal((await say(words)).taken, line, words);
@@ -194,6 +194,21 @@ test("Questions about mail are asked, and a note is opened by its name", async (
   await enter();
   await page.locator(".w-answer-body h1").first().waitFor();
   assert.ok(!(await things()).some(name => /AGENTS|day\.md|mail\.rs/.test(name)), "None of the files was opened");
+});
+
+test("One thing is deleted by its name, and comes back", async () => {
+  const { taken, about } = await say("delete packing for tokyo");
+  assert.equal(taken, "Delete “Packing for Tokyo”");
+  assert.match(about, /^Note\. You can put it back/);
+  await enter();
+  assert.match(await said(), /Packing for Tokyo/);
+  assert.notEqual((await say("packing")).taken, "Packing for Tokyo", "It is in the bin");
+  await say("undo that");
+  await enter();
+  assert.equal((await say("packing")).taken, "Packing for Tokyo");
+  // Several things at once can't be deleted, and nothing is.
+  assert.match((await say("delete all my emails")).taken, /can't delete several things at once/);
+  await page.keyboard.press("Escape");
 });
 
 test("A setting is changed by saying it, and undone the same way", async () => {
