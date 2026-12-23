@@ -17,7 +17,7 @@ Only the active step should be actionable. Labels, layout and CSS can change.
 | `view` | One per generated or restored view. `data-view-id` = `ViewSpec.id`, `data-pinned` = `true` or `false`, `data-provenance` = `local` or `model`. |
 | `card` | Inside `view`, with `data-kind` = wire `CardKind` (e.g. `email`, `chart`). |
 | `item` | Inside a card, `data-item-id` = wire id, one per displayed item. |
-| `drill` | Actual drill-down trigger inside an item or card (can wrap its content). A drill produces a new `view` id. |
+| `drill` | Actual trigger inside an item or card (can wrap its content). `data-to` = `item`, `related` or `ask`; `data-item-id` = target id for `item` and `related`. A drill produces a new `view` id. |
 | `pin` | Pin control inside the view it acts on. Switch `data-pinned` on save. |
 | `notice` | Visible designed error, including stream loss and surface validation failure. `data-reason` = snake_case `NoticeReason` (use `internal` for transport loss if needed). Include real title and detail text. |
 

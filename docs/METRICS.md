@@ -72,6 +72,53 @@ the all-correct gate; the run completed without protocol or transport failures.
 | Service `took_us` converted to ms | 0.558 | 1.111 | 1.223 |
 | Loopback including JSON parsing | 1.177 | 1.865 | 2.758 |
 
+## First surface run, 2026-12-22 (diagnostic)
+
+`main` at `41bdfff`, release service and surface without `test-hooks`.
+Chrome 159, 1920x1080, WebGL2 and D3D11 compositing on the RTX 3070.
+The results below are from the full lower-load repeat (`measure-3lUaJd`),
+not a cleared host. Median system CPU/GPU use was 16%/17% at native speed
+and 15%/12% at 4x. The first run and a later instrument check had substantial
+concurrent load. No individual trials were removed.
+
+| Presented latency (ms) | Native p50 | Native p95/max | 4x p50 | 4x p95/max |
+| --- | ---: | ---: | ---: | ---: |
+| Launcher | 62.9 | 79.7 | 140.4 | 190.2 |
+| Concise result | 112.3 | 129.6 | 323.9 | 366.2 |
+| Swarm onset | 62.4 | 63.8 | 90.5 | 92.4 |
+| First item | 544.6 | 561.6 | 1009.0 | 1075.6 |
+| Finished view | 1044.6 | 1061.5 | 1509.0 | 1575.7 |
+
+With ten trials per rate, nearest-rank p95 equals max. Native met all three
+latency targets every time. At 4x, 7 launchers and 6 concise results missed;
+all swarm onsets met the target. Only 1/10 native and 0/10 throttled trials
+met the frame gate.
+
+| From launcher to finish | fps | Missed slots | Chrome drops | Longest gap | Start after Enter |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | 58.3 | 23 | 27 | 183.3 ms | 61.3 ms |
+| 4x | 36.2 | 507 | 508 | 516.6 ms | 108.2 ms |
+
+In those worst trials `/api/ask` finished 4.8 and 42.3 ms after Enter,
+respectively. In a separate 4x letter trace a 470 ms long animation frame
+included 236 ms in the stream callback (126 ms forced layout) and 211 ms in
+`ResizeObserver`. Investigate card layout and the first synchronous `Ground`
+draw. This does not isolate the cost of each Rust function.
+
+**Restart passed** (`persistence-Dhp4B3`, median CPU/GPU 17.1%/1%).
+Listener PID 24348 changed to 24904. Theo's letter and its placement
+survived; the temporary letter did not.
+
+**Email dry run rejected** (`demo-VyFKIG`, median CPU/GPU 27.7%/12%).
+577 frames over 10.4 s, 48 missing slots, three out-of-order deliveries,
+zero adjacent duplicate JPEGs. Two gaps around pinning were 250 and 267 ms.
+No movie was made. Without the recorder (`raster-F1VC3q`), the first pin's
+HTTP response arrived at 13.6 ms, followed by Chrome GPU raster flushes
+lasting 284 and 273 ms. The repeat in a new context and store in the same
+Chrome process had a 13.4 ms response and no flush over 1 ms near the pin.
+This points to first-use raster work, not a slow save; repeat on a cleared
+machine before drawing conclusions about final performance.
+
 ## Request accuracy
 
 `score` forces local composition on a freshly planted world. The public cases
