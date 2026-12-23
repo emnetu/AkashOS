@@ -220,10 +220,31 @@ bridge (65531:65532, 0750) for each pair and retain only that project's
 home (65531:65532, 0700) across runs. Only `akashd` has its usual private
 volumes, separate network and loopback-published browser port.
 
-For a bare, non-shipping browser harness, build `akashd` with
-`AKASH_EMBED_SURFACE` set to the absolute `crates/akashd/lab/live` folder.
-Unset `AKASH_SURFACE`. Open it through the normal launcher: `akashd window-ticket`
-supplies the single-use ticket for `/#enter=<ticket>`. Do not log it or the
-URL. The page clears the fragment before exchange, attaches only on request
-and shows a plain text transcript, not a terminal emulator. This lab is
-excluded from the product build context.
+### Browser lab
+
+For a manual window reload, keep the disposable worker above and use this
+test service **instead of** the smoke container. Only this target embeds
+the lab page and a checksum-pinned copy of xterm.js. There is no CDN or
+project-supplied script. Use an available loopback port for the lab service;
+the worker still has no published port.
+
+```sh
+docker build -f crates/akash-live/Dockerfile --target lab \
+  --build-context live-page=crates/akashd/lab/live -t akash-pty-lab .
+docker run -d --name live-window --read-only --cap-drop ALL \
+  --security-opt no-new-privileges -p 127.0.0.1:17777:7777 \
+  --mount type=volume,src=live-check-bridge,dst=/bridge,readonly \
+  --mount type=volume,src=live-check-project,dst=/project \
+  --tmpfs /state:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=128m \
+  akash-pty-lab
+```
+
+Capture `docker exec live-window /akashd window-ticket` in the launcher
+and open `http://127.0.0.1:17777/#enter=<ticket>`. Do not print or log the
+ticket or URL. The page removes the fragment before exchange. Start a shell,
+accept the warning once and run `git status`. In separate sessions start
+Vim with an unsaved edit, htop and `python3 -m http.server 8000 --bind 127.0.0.1`.
+Resize, detach, reload and explicitly **Attach** to each original ID. Check
+the edit, live counters, `Ctrl+Z`, `fg`, `Ctrl+C` and `q`. Use `curl` inside
+the workspace to check the server, not the browser. Reloading or switching
+sessions never creates a new shell. Only **End session** closes one.

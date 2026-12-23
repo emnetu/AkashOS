@@ -20,12 +20,31 @@ RUN set -eu; target="$(uname -m)-unknown-linux-musl"; \
     find "target/$target/debug" -type f -name 'service-*' -executable -exec install '{}' /service-test ';'; \
     test -x /service-test
 
-FROM scratch AS smoke
-COPY --from=tests /service-test /service-test
+FROM scratch AS test-service
 ENV AKASH_ADDR=0.0.0.0:7777 AKASH_VESSEL=docker AKASH_DATA=/state/data AKASH_KEYS=/state/keys
 ENV AKASH_PROJECTS="[{\"path\":\"/project\",\"bridge\":\"/bridge\"}]"
 USER 65532:65532
+
+FROM test-service AS smoke
+COPY --from=tests /service-test /service-test
 ENTRYPOINT ["/service-test", "--ignored", "--exact", "live::isolated::real_pty_through_the_service"]
+
+# The lab page is deliberately absent from the normal build context. Override
+# this empty stage with --build-context live-page=crates/akashd/lab/live.
+FROM scratch AS live-page
+FROM tests AS lab-build
+COPY --from=live-page /index.html /lab/index.html
+ADD --checksum=sha256:908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6 \
+    https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz /tmp/xterm.tgz
+RUN set -eu; target="$(uname -m)-unknown-linux-musl"; \
+    tar -xzf /tmp/xterm.tgz -C /lab --transform='s|.*/||' \
+        package/lib/xterm.js package/css/xterm.css package/LICENSE; \
+    CARGO_PROFILE_DEV_DEBUG=0 AKASH_EMBED_SURFACE=/lab cargo build --locked --target "$target" -p akashd; \
+    install "target/$target/debug/akashd" /lab-service
+
+FROM test-service AS lab
+COPY --from=lab-build /lab-service /akashd
+ENTRYPOINT ["/akashd"]
 
 FROM debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea AS worker
 RUN apt-get update -q \
