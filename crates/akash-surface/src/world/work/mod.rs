@@ -9,6 +9,7 @@ pub(crate) mod diff;
 mod find;
 mod hits;
 mod lines;
+mod merge;
 mod query;
 mod service;
 mod spot;

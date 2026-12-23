@@ -12,6 +12,7 @@ akash-proto.workspace = true
 akash-space.workspace = true
 console_error_panic_hook = "0.1"
 futures-util = "0.3"
+imara-diff = { version = "0.2", default-features = false }
 gloo-net = { version = "0.8", default-features = false, features = ["http", "json"] }
 js-sys = "0.3"
 leptos = { version = "0.8", features = ["csr"] }
