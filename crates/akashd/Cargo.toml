@@ -3,6 +3,7 @@ name = "akashd"
 description = "The AkashOS service: one process that serves the surface and answers it."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [features]
