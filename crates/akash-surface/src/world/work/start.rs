@@ -318,21 +318,16 @@ fn Changed(work: Work, change: Change) -> impl IntoView {
         notes.push("Staged");
     }
     let note = (!notes.is_empty()).then(|| view! { <small>{notes.join(" · ")}</small> });
-    // What is gone can't be opened.
-    if kind == Some(ChangeKind::Deleted) {
-        return view! { <p class="w-work-change"><code>{path}</code>{note}</p> }.into_any();
-    }
     let field = format!("row-{path}");
-    let open = {
+    let compare = {
         let path = path.clone();
-        move |_| work.open(&path, None)
+        move |_| work.compare(Some(path.clone()))
     };
     view! {
-        <button class="w-work-change" data-field=field on:click=open>
+        <button class="w-work-change" data-field=field on:click=compare>
             <Sign icon=Icon::File />
             <code class="link">{path}</code>
             {note}
         </button>
     }
-    .into_any()
 }
