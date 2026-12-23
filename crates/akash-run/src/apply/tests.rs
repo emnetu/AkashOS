@@ -152,3 +152,101 @@ async fn what_the_person_chose_goes_in_and_comes_out_again() {
     let only = with(&page(), 11, "agent 11.");
     assert_eq!(all(&lab)["page.md"], only);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_person_changed_meanwhile_stays() {
+    let lab = Lab::new();
+    let file = lab.project().join("page.md");
+    let is = || fs::read_to_string(&file).unwrap();
+    fs::write(&file, page()).unwrap();
+    let runs = lab.open().await;
+    let run = finished(&runs, two_places()).await;
+
+    let mine = with(&with(&page(), 6, "mine 6."), 11, "mine 11.");
+    fs::write(&file, &mine).unwrap();
+    let why = conflict(runs.apply(&accept(&runs, &run, &[0, 1], &[])));
+    assert_eq!(
+        why,
+        "Nothing was applied, because of page.md. The project has something else in the same \
+         place now. Decide which of the two stays."
+    );
+    assert_eq!((is(), checkpoints(&lab, &runs)), (mine.clone(), 0));
+    assert_eq!(now(&runs, &run.run_id), run);
+
+    runs.apply(&accept(&runs, &run, &[0], &[])).unwrap();
+    assert_eq!(is(), with(&mine, 2, "agent 2."));
+    runs.undo(&run.run_id).unwrap();
+    assert_eq!(is(), mine);
+
+    // The agent's line in place of theirs, and an edit after that. Undo gives theirs back.
+    runs.apply(&accept(&runs, &run, &[0, 1], &[1])).unwrap();
+    let both = with(&with(&page(), 2, "agent 2."), 6, "mine 6.");
+    let both = with(&both, 11, "agent 11.");
+    assert_eq!(is(), both);
+    fs::write(&file, with(&both, 8, "mine 8.")).unwrap();
+    runs.undo(&run.run_id).unwrap();
+    let mine = with(&mine, 8, "mine 8.");
+    assert_eq!(is(), mine);
+
+    // They went on with what the agent wrote, so it is theirs now.
+    runs.apply(&accept(&runs, &run, &[0], &[])).unwrap();
+    let further = is().replace("agent 2.", "agent 2 and mine.");
+    fs::write(&file, &further).unwrap();
+    let undone = runs.undo(&run.run_id).unwrap();
+    let because = "You undid it. Your own version stayed in 1 file.";
+    assert_eq!(undone.run.because, because);
+    assert_eq!(undone.run.state, RunState::Ready);
+    let kept = ("page.md".to_owned(), FileOutcome::KeptYours);
+    assert_eq!(outcomes(undone), [kept]);
+    assert_eq!((is(), checkpoints(&lab, &runs)), (further, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_results_in_one_file_come_out_in_any_order() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("page.md"), page()).unwrap();
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let first = vec![read("page.md"), edit("page.md", "line 2.", "first.")];
+    let first = finished(&runs, first).await;
+    let second = vec![
+        read("page.md"),
+        edit("page.md", "line 11.", "second."),
+        write("new/second.md", "New.\n"),
+    ];
+    let second = finished(&runs, second).await;
+
+    runs.apply(&accept(&runs, &first, &[0], &[])).unwrap();
+    runs.apply(&accept(&runs, &second, &[0, 1], &[])).unwrap();
+    runs.undo(&first.run_id).unwrap();
+    let now = all(&lab);
+    assert_eq!(now["page.md"], with(&page(), 11, "second."));
+    assert_eq!(now["new/second.md"], "New.\n");
+    runs.undo(&second.run_id).unwrap();
+    assert_eq!(all(&lab), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_the_person_has_read_is_applied() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("page.md"), page()).unwrap();
+    let runs = lab.open().await;
+    let run = finished(&runs, two_places()).await;
+    let read = accept(&runs, &run, &[0, 1], &[]);
+
+    // Not in the way of the agent's lines, but they haven't seen the two together.
+    fs::write(lab.project().join("page.md"), with(&page(), 6, "mine 6.")).unwrap();
+    let before = all(&lab);
+    let why = conflict(runs.apply(&read));
+    assert!(
+        why.starts_with("The result or the project has changed"),
+        "{why}"
+    );
+
+    for (blocks, replace) in [(&[2][..], &[][..]), (&[0], &[1]), (&[0, 9], &[9])] {
+        let unknown = runs.apply(&accept(&runs, &run, blocks, replace));
+        assert!(matches!(unknown, Err(Error::Invalid(_))));
+    }
+    assert_eq!((all(&lab), checkpoints(&lab, &runs)), (before, 0));
+    assert_eq!(now(&runs, &run.run_id), run);
+}
