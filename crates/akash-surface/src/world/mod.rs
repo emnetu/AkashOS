@@ -37,6 +37,7 @@ mod system;
 mod thing;
 mod work;
 
+use akash_proto::Settings;
 use akash_space::Camera;
 use leptos::{html, prelude::*};
 
@@ -89,10 +90,13 @@ fn Window() -> impl IntoView {
         }
     });
     let error = world.shell.connection.boot_error;
+    let size = move |of: fn(&Settings) -> u8| world.shell.settings.with(of).to_string();
     view! {
         <main
             class="w"
             data-testid="world"
+            style=("--w-size", move || size(|settings| settings.text_size))
+            style=("--w-code-size", move || size(|settings| settings.code_size))
             data-ready=move || world.ready.get()
             data-near=move || world.near.get()
             data-moving=move || world.view.moving.get()

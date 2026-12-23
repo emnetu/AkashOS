@@ -35,6 +35,15 @@ impl Words {
             .all(|typed| name.iter().any(|word| word.starts_with(typed)))
     }
 
+    /// The same without one of these in front, so "go to harbor" finds Harbor.
+    pub fn after(&self, openings: &[&str]) -> Self {
+        let text = self.text.to_lowercase();
+        let rest = openings
+            .iter()
+            .find_map(|opening| text.strip_prefix(opening)?.strip_prefix(' '));
+        Self::new(rest.unwrap_or(&text))
+    }
+
     /// Whether the name begins with exactly what was typed.
     pub fn begin(&self, name: &str) -> bool {
         name.to_lowercase().starts_with(&self.text.to_lowercase())
@@ -74,6 +83,20 @@ mod tests {
             ),
         ] {
             assert_eq!(Words::new(typed).fit(name), fits, "{typed:?} in {name:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_found_with_and_without_the_verb() {
+        for (typed, fits) in [
+            ("harb", true),
+            ("Go to Harbor", true),
+            ("open harbor", true),
+            ("go", false),
+            ("openers", false),
+        ] {
+            let words = Words::new(typed).after(&["go to", "open"]);
+            assert_eq!(words.fit("Harbor"), fits, "{typed:?}");
         }
     }
 }

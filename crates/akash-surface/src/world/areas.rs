@@ -13,17 +13,21 @@
 //! Open it at once and fill it when the service has answered, because opening takes the
 //! focus. Room, movement, focus, `Esc` and the way back come by themselves. In what you
 //! draw, `data-first` marks where writing starts, `data-field="name"` what may have the
-//! caret and be drawn anew, `data-keys="own"` what wants every key (a terminal: then only
-//! `F8`, `Ctrl+K` and `Shift+Esc` still belong to the world), and `data-drag` what moves
-//! the world. `thing.title` and `thing.line` can change at any time.
+//! caret and be drawn anew, and `data-drag` what moves the world. `thing.title` and
+//! `thing.line` can change at any time.
 //!
-//! **A key.** Keys of a thing belong into what it draws, with `on:keydown`. A key that works
-//! anywhere goes into your `press`, which says whether it took it, and into your `KEYS`, so
-//! that people can find it.
+//! **A key.** What has the focus gets a key first. A thing takes one in what it draws, with
+//! `on:keydown` and `prevent_default()`, and then the world leaves it alone: digits, arrows,
+//! `Space`, even `Esc`. Around a terminal, `data-keys="own"` keeps all of them. Only `F8`,
+//! `Ctrl+K` and `Shift+Esc` always lead out. A key that works anywhere goes into your
+//! `press`, which says whether it took it, and into your `KEYS`, so that people can find it.
 //!
 //! **An entry in the asking field.** Return an [`Offer`] from your `offers` when the words
 //! [`fit`](Words::fit) its label. Its deed arrives in your `run`, exactly as if a button had
-//! been pressed.
+//! been pressed, and one without a way back is asked about first. `offers` runs again when a
+//! signal it has read changes, so what a search finds can come later: watch
+//! `world.asking.text` in an `Effect`, and keep the finds in a signal.
+//! `world.asking.begin_with(world, "find ")` opens the field with the start of a sentence.
 //!
 //! **Something that changes by itself.** Ask for it in `wants`, with the last cursor you
 //! have, and take it in `hears`. Call `world.stream.listen_again()` when you want something
