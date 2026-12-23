@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use akash_proto::{Boot, MotionPreference, ProviderStatus, Settings, Stage};
+use akash_proto::{Boot, MotionPreference, Placement, ProviderStatus, Settings, Stage};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, prelude::Closure};
 
@@ -36,6 +36,8 @@ pub struct Shell {
     pub preferences: RwSignal<bool>,
     pub motion: Motion,
     pub canvas: Canvas,
+    /// What was kept when the window opened, for the world to stand again.
+    pub kept: StoredValue<Vec<Placement>>,
 }
 
 impl Shell {
@@ -65,6 +67,7 @@ impl Shell {
             preferences: RwSignal::new(false),
             motion,
             canvas: Canvas::new(motion),
+            kept: StoredValue::new(Vec::new()),
         };
         Effect::new(move |_| {
             if !shell.booted.get() {
@@ -101,6 +104,7 @@ impl Shell {
         self.now_ms.set(boot.now_ms);
         self.settings.set(boot.settings);
         self.providers.set(boot.providers);
+        self.kept.set_value(boot.canvas.clone());
         self.canvas.restore(boot.canvas);
         self.booted.set(true);
     }
