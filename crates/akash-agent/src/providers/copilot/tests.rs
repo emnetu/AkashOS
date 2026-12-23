@@ -21,6 +21,7 @@ use crate::{
     providers::tests::{drill, mail},
 };
 
+mod lab;
 mod work;
 
 const ASKING: &str = "session.sendAndWait";
