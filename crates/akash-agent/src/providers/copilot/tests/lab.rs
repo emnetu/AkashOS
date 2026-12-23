@@ -78,6 +78,22 @@ impl Lab {
         }
     }
 
+    /// The played model speaks, whether or not the CLI understands it.
+    async fn rehearse(&self) {
+        let start = json!({"role": "system", "content": INSTRUCTIONS});
+        for stream in [true, false] {
+            self.played
+                .model
+                .play([Use(vec![("finish", json!({"report": "Done."}))])]);
+            let asked = json!({"model": "played", "stream": stream, "messages": [start]});
+            let address = format!("{}/chat/completions", self.played.address);
+            let request = reqwest::Client::new().post(address).json(&asked);
+            let answer = request.send().await.unwrap().text().await.unwrap();
+            assert!(answer.contains("\"finish\""), "{answer}");
+            assert_eq!(answer.ends_with("data: [DONE]\n\n"), stream, "{answer}");
+        }
+    }
+
     fn check(&self, what: &str, holds: bool) {
         say(format!("{} {what}", if holds { "YES" } else { "NO " }));
         if !holds {
@@ -194,8 +210,9 @@ async fn the_pinned_copilot_cli_gives_a_model_our_tools_and_nothing_else() {
 
     let kernel: SharedKernel = Arc::new(LinuxKernel::from_env().unwrap());
     drop(PrivateScratch::new(kernel.as_ref()).expect("It needs private memory"));
-    assert!(alone(), "It must not have a network");
     let lab = Arc::new(Lab::open(kernel).await);
+    lab.rehearse().await;
+    assert!(alone(), "It must not have a network");
     say(format!("Ready. Running next to it: {:?}", running()));
     if std::env::var_os("AKASH_LAB_DRY").is_some() {
         return;
