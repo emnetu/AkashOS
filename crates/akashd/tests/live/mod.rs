@@ -789,7 +789,7 @@ async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
     let lines = timeout(Duration::from_secs(5), first).await.unwrap();
     assert!(lines.iter().any(|line| matches!(line, StreamEvent::World)));
     assert!(lines.iter().any(|line| matches!(line,
-        StreamEvent::Checkpoints { works } if works.is_empty()
+        StreamEvent::Checkpoints { works, trouble } if works.is_empty() && trouble.is_empty()
     )));
     assert!(
         lines
