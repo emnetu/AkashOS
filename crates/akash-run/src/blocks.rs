@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use akash_diff::{diff_text, line_diff};
-use akash_proto::{BlockStanding, DiffLine, DiffLineKind, LineEnding};
+use akash_proto::{BlockStanding, DiffLine, DiffLineKind};
 use serde::Serialize;
 
 /// Blocks in one review. After that, every further file is a single one.
@@ -335,26 +335,7 @@ fn as_far_as(lines: &[&str], room: &mut usize) -> usize {
 }
 
 fn line(raw: &str, old: Option<usize>, new: Option<usize>) -> DiffLine {
-    let (text, ending) = match raw.strip_suffix('\n') {
-        Some(text) => match text.strip_suffix('\r') {
-            Some(text) => (text, LineEnding::CrLf),
-            None => (text, LineEnding::Lf),
-        },
-        None => (raw, LineEnding::None),
-    };
-    let number = |at: usize| at as u32 + 1;
-    DiffLine {
-        kind: match (old, new) {
-            (Some(_), Some(_)) => DiffLineKind::Context,
-            (Some(_), None) => DiffLineKind::Removal,
-            _ => DiffLineKind::Addition,
-        },
-        old_line: old.map(number),
-        new_line: new.map(number),
-        text: text.into(),
-        ending,
-        changed: Vec::new(),
-    }
+    akash_diff::line(raw, old.map(|at| at as u32), new.map(|at| at as u32))
 }
 
 /// Marks what differs in a line and the one that takes its place.
