@@ -569,8 +569,10 @@ mod tests {
 
     #[test]
     fn a_line_says_what_is_now_before_anything_is_changed() {
-        let mut now = Settings::default();
-        now.text_size = 22;
+        let now = Settings {
+            text_size: 22,
+            ..Settings::default()
+        };
         let claude = ProviderStatus {
             id: ProviderId::Claude,
             label: "Claude".into(),
