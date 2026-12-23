@@ -208,6 +208,7 @@ pub fn Standing(place: Place) -> impl IntoView {
                 })
             }}
         </p>
+        <areas::ProjectLine place />
     }
 }
 
