@@ -3,6 +3,8 @@
 //! A clear place for the area "work". What a project contains comes from [`things_in`].
 //! What a person asks for besides that is opened with [`World::open`].
 
+mod page;
+
 use akash_proto::{Deed, Offer};
 use akash_space::Size;
 use leptos::prelude::*;
@@ -14,26 +16,35 @@ use super::{
 };
 
 #[derive(Clone)]
-pub enum Body {}
+pub enum Body {
+    Page(page::Page),
+}
 
 impl Body {
     pub fn size(&self) -> Size {
-        match *self {}
+        match self {
+            Self::Page(_) => page::SIZE,
+        }
     }
 
-    pub fn draw(self, _world: World, _thing: Thing) -> AnyView {
-        match self {}
+    pub fn draw(self, _world: World, thing: Thing) -> AnyView {
+        match self {
+            Self::Page(page) => page::draw(page, thing),
+        }
     }
 }
 
 /// What stands in a project, the work itself first.
-pub fn things_in(_world: World, _place: Place) -> Vec<New> {
-    Vec::new()
+pub fn things_in(world: World, place: Place) -> Vec<New> {
+    if place.project.with_untracked(Option::is_none) {
+        return Vec::new();
+    }
+    vec![page::thing(world, place)]
 }
 
 /// Carries out what belongs here, and gives back what doesn't.
-pub fn run(_world: World, deed: Deed) -> Option<Deed> {
-    Some(deed)
+pub fn run(world: World, deed: Deed) -> Option<Deed> {
+    page::run(world, deed)
 }
 
 pub fn wants(_world: World, _request: &mut StreamRequest) {}
@@ -49,7 +60,13 @@ pub fn press(_world: World, _key: &Pressed) -> bool {
 }
 
 /// What can be done here and fits the words, for the asking field.
-pub fn offers(_world: World, _words: &Words) -> Vec<Offer> {
+pub fn offers(world: World, words: &Words) -> Vec<Offer> {
+    if world
+        .here()
+        .is_some_and(|place| place.project.with(Option::is_some))
+    {
+        return page::offer(words).into_iter().collect();
+    }
     Vec::new()
 }
 
