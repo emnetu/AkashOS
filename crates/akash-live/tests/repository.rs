@@ -490,7 +490,7 @@ async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
         Err(Error::GitGrant)
     ));
     fs::write(root.path().join("work").join("visible.rs"), "sample").unwrap();
-    let search = workspace
+    let mut page = workspace
         .search(akash_proto::ProjectSearch {
             project_id: project.project_id.clone(),
             kind: akash_proto::SearchKind::Text,
@@ -500,7 +500,21 @@ async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
         })
         .await
         .unwrap();
-    assert_eq!(search.matches.len(), 1);
+    let mut matches = page.matches;
+    while let Some(cursor) = page.cursor {
+        page = workspace
+            .search_more(akash_proto::SearchMore {
+                project_id: project.project_id.clone(),
+                cursor,
+            })
+            .await
+            .unwrap();
+        matches.extend(page.matches);
+    }
+    assert!(matches!(
+        matches.as_slice(),
+        [akash_proto::SearchHit::Text { path, .. }] if path == "visible.rs"
+    ));
     let git = root.path().join("work").join(".git");
     fs::remove_file(&git).unwrap();
     fs::create_dir(&git).unwrap();
