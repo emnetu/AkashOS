@@ -30,12 +30,13 @@ fn room(card: &Card) -> f64 {
         "letter" | "lightbox" => 868.0,
         "timeline" => 608.0,
         "week" if items > 3 => 1056.0,
-        "event" | "stat" | "goal" => 640.0,
+        "event" => 640.0,
+        // One width for every number, so that asking on about it moves nothing.
+        "stat" | "goal" | "line" | "bars" | "strip" | "compare" => 920.0,
         "stack" if items == 1 => 440.0,
         "stack" if items > 4 || items == 3 => 992.0,
         "stack" | "task" | "preview" | "headline" | "brief" => 704.0,
-        "line" | "compare" | "grid" | "filmstrip" | "covers" => 992.0,
-        "bars" => 832.0,
+        "grid" | "filmstrip" | "covers" => 992.0,
         _ => 832.0,
     }
 }
@@ -56,8 +57,8 @@ pub fn height(card: &Card) -> f64 {
         "covers" => 240.0 * rows(4.0),
         "stack" => 200.0 * rows(3.0),
         "lightbox" => 560.0,
-        "line" | "bars" | "compare" => 320.0,
-        "stat" | "goal" => 160.0,
+        "line" | "bars" | "stat" | "goal" => 330.0,
+        "compare" => 104.0 + 113.0 * items,
         "filmstrip" | "week" | "preview" => 260.0,
         "headline" | "brief" => 80.0 + card.note.as_ref().map_or(0.0, |it| it.len() as f64 / 3.0),
         "timeline" => 60.0 + 72.0 * items,

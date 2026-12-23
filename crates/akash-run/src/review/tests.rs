@@ -41,6 +41,7 @@ async fn a_result_is_compared_with_the_project_as_it_is_now() {
         ("same.md", "Read too.\n"),
         ("sign.md", "Open.\n"),
         ("stand.md", "One.\n"),
+        ("verify.sh", "cargo test\n"),
     ];
     for (path, text) in files {
         fs::write(project.join(path), text).unwrap();
@@ -57,6 +58,7 @@ async fn a_result_is_compared_with_the_project_as_it_is_now() {
         write("prices.toml", "tea = 3\n"),
         write("sign.md", "Closed.\n"),
         write("stand.md", "Two.\n"),
+        using("delete_file", json!({ "path": "verify.sh" })),
         using(
             "finish",
             json!({
@@ -93,6 +95,7 @@ async fn a_result_is_compared_with_the_project_as_it_is_now() {
         ("prices.toml", "changed_meanwhile", 1, 1),
         ("sign.md", "already_there", 1, 1),
         ("stand.md", "blocked", 1, 1),
+        ("verify.sh", "fits", 0, 1),
     ];
     assert!(shown.eq(expected.map(|(path, is, added, removed)| (path, is.into(), added, removed))));
 
@@ -112,14 +115,17 @@ async fn a_result_is_compared_with_the_project_as_it_is_now() {
         files(|file| file.changed_meanwhile),
         ["hours.toml", "prices.toml"]
     );
-    assert_eq!(files(|file| file.runs_later.is_some()), ["build.rs"]);
+    assert_eq!(
+        files(|file| file.runs_later.is_some()),
+        ["build.rs", "verify.sh"]
+    );
     let later = review.files[0].runs_later.as_ref().unwrap();
     assert_eq!(later.kind, RunsLaterKind::Build);
     assert_eq!(review.outdated, ["read.md"]);
 
     let handed = review.handed.unwrap();
     assert_eq!(handed.sentences[0].blocks, [1]);
-    assert_eq!(handed.unsaid, [0, 2, 3, 4, 5, 6]);
+    assert_eq!(handed.unsaid, [0, 2, 3, 4, 5, 6, 7]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
