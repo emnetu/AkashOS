@@ -9,7 +9,10 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlElement, KeyboardEvent};
 
 use super::{Asked, Crew, New, Place, Thing, World, areas, question, things_in, together};
-use crate::live;
+use crate::{
+    live,
+    world::keys::{self, Keys},
+};
 
 fn status(run: &Run) -> &'static str {
     match run.state {
@@ -91,7 +94,9 @@ fn scope(agent: &RunAgent) -> &'static str {
 pub(super) fn project_agent(crew: Crew, place: Place) -> Option<RunId> {
     crew.runs.with(|runs| {
         let mut here = runs.iter().filter(|run| {
-            crew.in_place(run, place) && !matches!(run.state, RunState::Ready | RunState::Applied)
+            crew.in_place(run, place)
+                && !super::reader::only_reads(run)
+                && !matches!(run.state, RunState::Ready | RunState::Applied)
         });
         let one = here.next()?;
         here.next().is_none().then(|| one.run_id.clone())
@@ -124,7 +129,7 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
                             .body
                             .with_value(|body| matches!(body, areas::Body::Work(_)))
                     }))
-            .then_some("F9")
+            .then(|| keys::spoken("F9"))
         };
         let status = Memo::new(move |_| {
             crew.runs.with(|runs| {
@@ -161,7 +166,7 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
                     on:keydown=|e| if super::held_enter(&e) { e.prevent_default(); }
                     disabled=move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)))
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { crew.toggle(id.get_value()); }>
-                    <kbd aria-hidden="true">"F9"</kbd>
+                    <Keys of="F9" attr:aria-hidden="true" />
                     {move || if matches!(status.get(), Some((true, _, _))) { "Let it go on" } else { "Stop" }}
                 </button>
             </p>
@@ -316,16 +321,19 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
     let toggle = move || crew.toggle(id.get_value());
     let focused = RwSignal::new(false);
     let key = move |e: KeyboardEvent| {
-        if !question::plain(&e) || e.shift_key() {
+        if !question::trusted(&e) {
             return;
         }
-        match e.key().as_str() {
-            "F9" if !e.repeat() => {
+        if keys::pressed("F9", &e) {
+            if !e.repeat() {
                 toggle();
             }
-            "ArrowRight" if !e.repeat() => read(),
-            "F9" | "ArrowRight" => {}
-            _ => return,
+        } else if keys::pressed("Right", &e) {
+            if !e.repeat() {
+                read();
+            }
+        } else {
+            return;
         }
         e.prevent_default();
     };
@@ -350,10 +358,10 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
                     _ => return None,
                 };
                 Some(view! {
-                    <button class="secondary" aria-keyshortcuts=move || focused.get().then_some("F9")
+                    <button class="secondary" aria-keyshortcuts=move || focused.get().then(|| keys::spoken("F9"))
                         disabled=move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)))
                         on:click=move |e| if e.is_trusted() { toggle(); }>
-                        <kbd aria-hidden="true">"F9"</kbd> {label}
+                        <Keys of="F9" attr:aria-hidden="true" /> {label}
                     </button>
                 })
             }}
@@ -465,9 +473,9 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
                     </button>
                 })}
                 <Show when=move || matches!(state.get(), Some(RunState::Working | RunState::NeedsYou | RunState::Stopped | RunState::Failed))>
-                    <button class="secondary" aria-keyshortcuts=move || (world.at.get().thing == Some(thing.key)).then_some("F9")
+                    <button class="secondary" aria-keyshortcuts=move || (world.at.get().thing == Some(thing.key)).then(|| keys::spoken("F9"))
                         on:click=stop disabled=pending>
-                        <kbd aria-hidden="true">"F9"</kbd>
+                        <Keys of="F9" attr:aria-hidden="true" />
                         {let name = name.clone(); move || match state.get() {
                             Some(RunState::Stopped | RunState::Failed) => format!("Let {name} go on"),
                             _ => "Stop".into(),

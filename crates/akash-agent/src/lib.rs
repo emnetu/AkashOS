@@ -22,7 +22,7 @@ mod tests;
 
 use gather::{Answer, Recent, world::World};
 use intent::Day;
-pub use offer::{Files, Here};
+pub use offer::{Files, Here, Reader};
 pub use providers::Workers;
 
 #[derive(Debug, thiserror::Error)]
@@ -58,7 +58,13 @@ impl Agent {
     }
 
     /// The as-you-type answer, and what the words ask to be done. Local only.
-    pub fn glance(&self, request: &GlanceRequest, here: Here, files: Files<'_>) -> Result<Glance> {
+    pub fn glance(
+        &self,
+        request: &GlanceRequest,
+        here: Here,
+        files: Files<'_>,
+        reader: Reader<'_>,
+    ) -> Result<Glance> {
         let start = self.kernel.uptime_us();
         let day = Day {
             now: self.kernel.now_ms(),
@@ -106,6 +112,9 @@ impl Agent {
                 if offers.is_empty() {
                     let told = || Answer::told(&world, query, day);
                     offers = offer::tasks(query, &here, files, &told);
+                    if offers.is_empty() {
+                        offers = offer::questions(query, &here, files, &told, reader);
+                    }
                 }
                 // Whoever can have it done needn't hear that AkashOS can't do it.
                 if !offers.iter().any(prepares) {
