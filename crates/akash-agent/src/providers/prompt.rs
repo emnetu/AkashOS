@@ -217,7 +217,11 @@ pub(super) fn input(selection: &mut Selection) -> Call<Value> {
         .hits
         .retain(|hit| akash_cards::valid_item(&hit.item));
     for hit in selection.hits.iter().take(MAX_ITEMS) {
-        let item = describe(&hit.item, selection.day, window);
+        let mut item = describe(&hit.item, selection.day, window);
+        // A stranger may sign with the name of somebody known.
+        if let Some((_, alias)) = selection.aliases.iter().find(|(id, _)| *id == hit.item.id) {
+            item["facts"]["from"] = Value::String(text(alias, 120));
+        }
         let size = item.to_string().len() + usize::from(!items.is_empty());
         if size > remaining {
             break;

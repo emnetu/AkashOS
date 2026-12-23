@@ -1,5 +1,10 @@
-use akash_cards::{Fault, check_plan, check_view, variant};
-use akash_proto::{Card, CardKind, DrillTarget, Provenance, VIEW_VERSION, ViewPlan, ViewSpec};
+use akash_cards::{
+    Fault, MAX_REQUEST, MAX_TITLE, check_plan_about, check_view, cleaned, plain_text_about,
+    typed_text, valid_item, variant,
+};
+use akash_proto::{
+    Card, CardKind, DrillTarget, Item, Provenance, VIEW_VERSION, ViewPlan, ViewSpec,
+};
 
 use crate::{Agent, Result, gather::Selection};
 
@@ -12,7 +17,8 @@ impl Selection {
         id: String,
         provenance: Provenance,
     ) -> std::result::Result<ViewSpec, Vec<Fault>> {
-        check_plan(&plan)?;
+        let known: Vec<&Item> = self.hits.iter().map(|hit| &hit.item).collect();
+        check_plan_about(&plan, &known)?;
         let mut view = ViewSpec {
             version: VIEW_VERSION,
             id,
@@ -27,7 +33,7 @@ impl Selection {
         };
         for (i, card) in plan.cards.into_iter().enumerate() {
             let style = variant(card.kind, card.variant.as_deref(), card.items.len())
-                .expect("check_plan resolved this variant and count");
+                .expect("check_plan_about resolved this variant and count");
             let mut items = vec![];
             for (j, key) in card.items.iter().enumerate() {
                 let Some(hit) = self.hits.iter().find(|h| h.item.id == *key) else {
@@ -58,25 +64,33 @@ impl Selection {
 
 impl Agent {
     /// Re-read every item in a pinned view. Don't keep old counts or generated
-    /// claims about items that have since changed or disappeared.
+    /// claims about items that have since changed or disappeared. One item that can no
+    /// longer be drawn is left out, and the card says so.
     pub fn refresh(&self, mut view: ViewSpec) -> Result<Option<ViewSpec>> {
-        if check_view(&view).is_err() {
-            return Ok(None);
-        }
         let mut changed = false;
         let mut cards = vec![];
         for mut card in view.cards {
             let mut current = vec![];
+            let mut unfit = 0;
             for prior in &card.items {
                 if let Some(item) = self.fs.get(&prior.id)?
                     && item.kind() == prior.kind()
                 {
-                    current.push(item);
+                    let item = cleaned(item);
+                    if valid_item(&item) {
+                        current.push(item);
+                    } else {
+                        unfit += 1;
+                    }
                 }
             }
             if current != card.items {
                 changed = true;
-                card.note = None;
+                card.note = match unfit {
+                    0 => None,
+                    1 => Some("One more can't be shown.".into()),
+                    n => Some(format!("{n} more can't be shown.")),
+                };
                 card.items = current;
                 if card.items.is_empty() {
                     continue;
@@ -100,6 +114,34 @@ impl Agent {
             cards.retain(|card| card.kind != CardKind::Answer);
         }
         view.cards = cards;
+        reworded(&mut view);
         Ok(check_view(&view).is_ok().then_some(view))
     }
+}
+
+/// Drops what was written beside the cards where it would not pass today, instead of taking
+/// the whole view from the person who pinned it.
+fn reworded(view: &mut ViewSpec) {
+    let shown: Vec<Item> = view.cards.iter().flat_map(|c| c.items.clone()).collect();
+    let plain = |text: &str, max: usize| plain_text_about(text, max, &shown);
+    if !plain(&view.title, MAX_TITLE) {
+        let named = shown.iter().map(|item| &item.title);
+        let named = named.into_iter().find(|title| plain(title, MAX_TITLE));
+        view.title = named.map_or_else(|| "Pinned".into(), Clone::clone);
+    }
+    if !typed_text(&view.request, MAX_REQUEST) {
+        view.request.clone_from(&view.title);
+    }
+    view.summary = view.summary.take().filter(|text| plain(text, 280));
+    view.followups.retain(|text| plain(text, 120));
+    view.cards.retain_mut(|card| {
+        let plain = |text: &str, max: usize| plain_text_about(text, max, &card.items);
+        card.title = card.title.take().filter(|text| plain(text, MAX_TITLE));
+        card.note = card.note.take().filter(|text| plain(text, 280));
+        if matches!(&card.drill, Some(DrillTarget::Ask { request }) if !plain(request, MAX_REQUEST))
+        {
+            card.drill = None;
+        }
+        card.kind != CardKind::Answer || card.note.is_some()
+    });
 }
