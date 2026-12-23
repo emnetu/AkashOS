@@ -3,14 +3,36 @@
 
 use crate::Day;
 
+/// What a question is about, when it isn't about mail, notes, tasks and the like.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Question {
     /// "Where did I stop yesterday?"
     Stopped(Day),
+    /// "What did the agents do last night?"
+    Agents(Day),
+    /// "Why is my computer slow?"
+    Computer,
+    /// "Where is this name used?" Without a name it's the one at the caret.
+    Uses(Option<String>),
+    /// "Which test failed?" It is surely about this, and nothing AkashOS keeps answers it.
+    Unseen(Subject),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject {
+    /// This computer and what runs on it.
+    Computer,
+    /// What the person did, and what builds and tests said.
+    Work,
+    Agents,
+    /// A project as it is: its files, its history.
+    Project,
 }
 
 pub fn read(request: &str) -> Option<Question> {
-    stopped(Said::new(request))
+    let said = Said::new(request);
+    let known = [stopped, agents, computer, tests];
+    known.into_iter().find_map(|read| read(said.clone()))
 }
 
 fn stopped(mut said: Said) -> Option<Question> {
@@ -23,21 +45,43 @@ fn stopped(mut said: Said) -> Option<Question> {
             "i left off",
             "was i",
         ]);
-    let day = if said.take(&["yesterday", "last night"]) {
-        Day::Yesterday
-    } else if said.take(&["today", "this morning"]) {
-        Day::Today
-    } else {
-        said.take(&["last time", "last"]);
-        Day::Last
-    };
+    let day = said.day();
     (asked && said.is_done()).then_some(Question::Stopped(day))
 }
 
+fn agents(mut said: Said) -> Option<Question> {
+    let asked = said.take(&["what"]) && said.take(&["agents", "agent"]);
+    let did =
+        said.take(&["did", "have", "has", "are", "is"]) && said.take(&["do", "done", "doing"]);
+    let day = said.day();
+    (asked && did && said.is_done()).then_some(Question::Agents(day))
+}
+
+fn computer(mut said: Said) -> Option<Question> {
+    let asked = said.take(&[
+        "why is",
+        "why s",
+        "what makes",
+        "what is making",
+        "what slows",
+    ]);
+    let it = said.take(&["computer", "machine", "laptop", "pc"]);
+    said.take(&["slow", "sluggish", "down"]);
+    (asked && it && said.is_done()).then_some(Question::Computer)
+}
+
+/// Builds and tests run in a terminal, and nothing records how they ended.
+fn tests(mut said: Said) -> Option<Question> {
+    let asked = said.take(&["which", "why did", "did", "do"]);
+    let it = said.take(&["test", "tests", "build"]);
+    let ended = said.take(&["failed", "fail", "pass", "succeed", "break"]);
+    (asked && it && ended && said.is_done()).then_some(Question::Unseen(Subject::Work))
+}
+
 /// Words that a question can have or not and still be the same.
-const FILLERS: [&str; 17] = [
-    "again", "at", "code", "evening", "exactly", "in", "it", "my", "on", "please", "s", "so",
-    "the", "then", "work", "working", "with",
+const FILLERS: [&str; 20] = [
+    "again", "all", "at", "code", "exactly", "in", "it", "my", "now", "on", "please", "right", "s",
+    "so", "the", "then", "this", "work", "working", "with",
 ];
 
 /// The words of a question without anything around them, and whatever was understood so far
@@ -65,10 +109,22 @@ impl Said {
         })
     }
 
+    fn day(&mut self) -> Day {
+        if self.take(&["yesterday evening", "yesterday"]) {
+            Day::Yesterday
+        } else if self.take(&["last night", "overnight", "during the night", "tonight"]) {
+            Day::LastNight
+        } else if self.take(&["today", "this morning"]) {
+            Day::Today
+        } else {
+            self.take(&["last time", "last"]);
+            Day::Last
+        }
+    }
+
     fn is_done(&self) -> bool {
-        self.0
-            .split_whitespace()
-            .all(|word| FILLERS.contains(&word))
+        let mut left = self.0.split_whitespace();
+        left.all(|word| FILLERS.contains(&word))
     }
 }
 
@@ -78,15 +134,30 @@ mod tests {
 
     #[test]
     fn a_question_is_known_by_its_words_whatever_is_around_them() {
-        for (asked, day) in [
-            ("Where did I stop yesterday?", Day::Yesterday),
-            ("where did i stop working last night", Day::Yesterday),
-            ("So, where was I yesterday evening?", Day::Yesterday),
-            ("Where did I stop?", Day::Last),
-            ("where did I leave off last time", Day::Last),
-            ("Where was I this morning?", Day::Today),
+        use Question::{Agents, Computer, Stopped, Unseen};
+        for (asked, meant) in [
+            ("Where did I stop yesterday?", Stopped(Day::Yesterday)),
+            (
+                "where did i stop working last night",
+                Stopped(Day::LastNight),
+            ),
+            (
+                "So, where was I yesterday evening?",
+                Stopped(Day::Yesterday),
+            ),
+            ("Where did I stop?", Stopped(Day::Last)),
+            ("where did I leave off last time", Stopped(Day::Last)),
+            ("Where was I this morning?", Stopped(Day::Today)),
+            ("What did the agents do last night?", Agents(Day::LastNight)),
+            ("what have my agents done today", Agents(Day::Today)),
+            ("What are the agents doing right now?", Agents(Day::Last)),
+            ("Why is my computer slow?", Computer),
+            ("Why's this computer so slow", Computer),
+            ("What slows my laptop down?", Computer),
+            ("Which test failed?", Unseen(Subject::Work)),
+            ("Did the build pass?", Unseen(Subject::Work)),
         ] {
-            assert_eq!(read(asked), Some(Question::Stopped(day)), "{asked}");
+            assert_eq!(read(asked), Some(meant), "{asked}");
         }
     }
 
@@ -98,6 +169,11 @@ mod tests {
             "Where did Mira stop yesterday?",
             "Why did I stop yesterday?",
             "Remind me where I stopped",
+            "What did the travel agents do about Lisbon?",
+            "Why is my computer slow, asks Kenji",
+            "Why is the shop slow?",
+            "What did Mira do last night?",
+            "Which mail failed?",
             "stop",
             "",
         ] {

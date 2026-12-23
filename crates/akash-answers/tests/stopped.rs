@@ -1,5 +1,5 @@
 use akash_answers::{Answer, Clock, Day, Project, Spot, Trace, What, pick, spot, stopped};
-use akash_proto::{Deed, PlaceId, ProjectId};
+use akash_proto::{Deed, Person, PlaceId, ProjectId};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -30,14 +30,17 @@ fn saved(at_ms: i64, path: &str) -> Trace {
 }
 
 fn committed(at_ms: i64, message: &str) -> Trace {
-    let message = message.into();
-    trace(
-        at_ms,
-        What::Committed {
-            message,
-            author: None,
-        },
-    )
+    let author = Person {
+        name: "Mira".into(),
+        address: None,
+        role: None,
+    };
+    let what = What::Committed {
+        id: format!("c{at_ms}"),
+        message: message.into(),
+        author,
+    };
+    trace(at_ms, what)
 }
 
 /// What the window gets, if it would show it.
@@ -52,7 +55,7 @@ fn says(answer: Answer) -> String {
 }
 
 fn told(day: Day, traces: &[Trace], spot: Option<Spot>) -> String {
-    says(stopped(day, pick(traces, day, CLOCK), spot, 1, CLOCK))
+    says(stopped(day, traces, spot, true, CLOCK))
 }
 
 fn line(line: u32) -> Option<Spot> {
@@ -73,8 +76,9 @@ fn one_sentence_leads_to_the_line_of_the_last_edit_yesterday() {
     let said = told(Day::Yesterday, &traces, line(12));
     assert_eq!(said, "In crossing, on line 12 of src/board.rs, at 18:52.");
 
-    let picked = pick(&traces, Day::Yesterday, CLOCK);
-    let evidence = stopped(Day::Yesterday, picked, line(12), 1, CLOCK).evidence;
+    let (picked, _) = pick(&traces, Day::Yesterday, CLOCK).unwrap();
+    assert_eq!(picked, &traces[1]);
+    let evidence = stopped(Day::Yesterday, &traces, line(12), true, CLOCK).evidence;
     let mention = &evidence.mentions[0];
     assert_eq!(mention.words, "line 12 of src/board.rs");
     let led = evidence.records.iter().find(|r| r.id == mention.record);
@@ -96,7 +100,7 @@ fn what_is_known_is_said_and_what_is_not_is_never_made_up() {
             Day::Yesterday,
             vec![saved(TODAY + HOUR + 12 * MINUTE, "src/board.rs")],
             line(12),
-            "In crossing, on line 12 of src/board.rs, at 1:12 last night.",
+            "In crossing, on line 12 of src/board.rs, at 01:12 last night.",
         ),
         (
             Day::Last,
@@ -127,14 +131,13 @@ fn what_is_known_is_said_and_what_is_not_is_never_made_up() {
                 committed(TODAY - 5 * HOUR, "Sort berths"),
             ],
             None,
-            "In crossing, with “Sort berths”, committed at 19:00.",
+            "The last thing I know of is a commit in crossing, at 19:00.",
         ),
         (
             Day::Today,
             vec![committed(friday, "Keep berths sorted\n\nThey jumped.")],
             None,
-            "I know of no edit today. The last commit was on Friday at 17:03, “Keep berths \
-             sorted” in crossing.",
+            "I know of no edit today. The last thing was a commit in crossing, on Friday at 17:03.",
         ),
         (
             Day::Last,
@@ -145,7 +148,7 @@ fn what_is_known_is_said_and_what_is_not_is_never_made_up() {
     ] {
         assert_eq!(told(day, &traces, spot), said);
     }
-    let none = stopped(Day::Yesterday, None, None, 0, CLOCK);
+    let none = stopped(Day::Yesterday, &[], None, false, CLOCK);
     assert_eq!(says(none), "I can't know that. No project is open.");
 }
 
@@ -158,6 +161,42 @@ fn names_that_are_far_too_long_still_give_a_sentence() {
     let one = format!("{}.rs", "x".repeat(400));
     told(Day::Yesterday, &[saved(TODAY - HOUR, &one)], line(1));
     told(Day::Today, &[committed(TODAY - DAY, &one.repeat(9))], None);
+}
+
+#[test]
+fn last_night_someone_stopped_in_the_evening_and_never_in_the_future() {
+    let traces = [
+        saved(TODAY - 3 * HOUR, "src/board.rs"),
+        saved(TODAY + DAY, "src/main.rs"),
+    ];
+    let said = told(Day::LastNight, &traces, line(12));
+    assert_eq!(said, "In crossing, on line 12 of src/board.rs, at 21:00.");
+    let said = told(Day::Last, &traces[1..], None);
+    assert_eq!(said, "I can't know that. No edit was recorded yet.");
+}
+
+#[test]
+fn commits_stand_below_the_sentence_with_whoever_made_them() {
+    let traces = [
+        committed(TODAY - 9 * HOUR, "Sort berths\n\nBy name."),
+        committed(TODAY - 6 * HOUR, "The last thing I know of is a commit"),
+        committed(TODAY - 60 * HOUR, "Not yesterday"),
+        committed(TODAY - 8 * HOUR, "  \u{202e} "),
+    ];
+    let answer = stopped(Day::Yesterday, &traces, None, true, CLOCK);
+    let rows: Vec<_> = answer.evidence.parts[0].rows.iter().collect();
+    let record = |id| answer.evidence.records.iter().find(|r| &r.id == id);
+    let names: Vec<_> = rows
+        .into_iter()
+        .map(|id| &record(id).unwrap().name)
+        .collect();
+    let known = [
+        "The last thing I know of is a commit",
+        "A commit without a message",
+        "Sort berths",
+    ];
+    assert_eq!(names, known);
+    says(answer);
 }
 
 #[test]

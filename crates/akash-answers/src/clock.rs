@@ -38,6 +38,28 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
+/// Which day a question is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Day {
+    Yesterday,
+    LastNight,
+    Today,
+    /// Whenever there was something last, because nobody said which day.
+    Last,
+}
+
+impl Day {
+    /// "I know of no edit yesterday."
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Self::Yesterday => "yesterday",
+            Self::LastNight => "last night",
+            Self::Today => "today",
+            Self::Last => "so far",
+        }
+    }
+}
+
 /// Now, and how far the person's time is from UTC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Clock {
@@ -87,10 +109,19 @@ impl Clock {
         midnight - DAY + LATE..end
     }
 
-    /// "9:04".
+    pub fn span(self, day: Day) -> Range<i64> {
+        match day {
+            Day::Yesterday => self.yesterday(),
+            Day::LastNight => self.last_night(),
+            Day::Today => self.today(),
+            Day::Last => i64::MIN..self.now_ms + 1,
+        }
+    }
+
+    /// "09:04", as everywhere in the window.
     pub fn time(self, ms: i64) -> String {
         let minutes = self.local(ms).rem_euclid(DAY) / MINUTE;
-        format!("{}:{:02}", minutes / 60, minutes % 60)
+        format!("{:02}:{:02}", minutes / 60, minutes % 60)
     }
 
     /// "today", "yesterday", "on Friday", and from a week on "on 20 December".
@@ -169,11 +200,11 @@ mod tests {
             utc_offset_min: 120,
         };
         for (ms, said) in [
-            (TUESDAY + 7 * HOUR + 4 * MINUTE, "today at 9:04"),
-            (TUESDAY - HOUR, "today at 1:00"),
+            (TUESDAY + 7 * HOUR + 4 * MINUTE, "today at 09:04"),
+            (TUESDAY - HOUR, "today at 01:00"),
             (TUESDAY - 3 * HOUR, "yesterday at 23:00"),
-            (TUESDAY - 4 * DAY, "on Friday at 2:00"),
-            (TUESDAY - 34 * DAY, "on 31 December at 2:00"),
+            (TUESDAY - 4 * DAY, "on Friday at 02:00"),
+            (TUESDAY - 34 * DAY, "on 31 December at 02:00"),
         ] {
             assert_eq!(clock.when(ms), said);
         }
