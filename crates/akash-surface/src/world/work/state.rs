@@ -20,7 +20,7 @@ use super::{
         stream::{StreamEvent, StreamRequest},
     },
     away::Away,
-    diff,
+    back, diff,
     draft::{Draft, Standing},
     find::{FILE, Find},
     kept::{Kept, Mark},
@@ -177,6 +177,7 @@ impl Area {
         area.find.follow(area);
         area.keep_all();
         area.away.begin(area);
+        back::meet(area);
         area
     }
 

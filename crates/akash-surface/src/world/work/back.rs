@@ -5,9 +5,99 @@
 //! typing goes on at once.
 
 use akash_proto::Need;
+use leptos::{either::Either, prelude::*};
 
-use super::{away::Break, last::Found};
+use super::{
+    super::state::{Key, World},
+    away::{Break, now},
+    head::stay,
+    last::Found,
+    state::{Area, File, State, Work},
+    text::Target,
+};
 use crate::canvas::cards::format::Clock;
+
+/// Welcomes whoever comes back in the file they left, once for each break.
+pub fn meet(area: Area) {
+    type Met = (Option<File>, Option<(Key, Break)>);
+    Effect::new(move |met: Option<Met>| {
+        let met = met.unwrap_or_default();
+        let break_in = area.away.from.get().zip(area.away.gone.get());
+        // From the first key on they may go to other files, and these say nothing of it.
+        let is_here = break_in.is_some_and(|(_, gone)| gone.came_ms.is_some());
+        if is_here && met.1 == break_in {
+            return met;
+        }
+        let file = break_in.and_then(|(place, _)| {
+            let current = area.work(area.world.place(place)?).current;
+            match is_here {
+                true => current.get_untracked(),
+                false => current.get(),
+            }
+        });
+        if (file, break_in) == met {
+            return met;
+        }
+        if let Some(before) = met.0.filter(|before| Some(*before) != file) {
+            before.go_on();
+        }
+        if let Some((file, (_, gone))) = file.zip(break_in) {
+            if file.state.get() != State::Ready {
+                return Met::default();
+            }
+            file.welcome(gone);
+        }
+        (file, break_in)
+    });
+}
+
+/// "You were away from 18:48 to 22:28. You stopped on line 12, and what you changed last is
+/// marked."
+#[component]
+pub fn Returned(work: Work, file: File) -> impl IntoView {
+    let world = work.area.world;
+    let away = Memo::new(move |_| Some(away(file.draft.back.get()?, &clock(world))));
+    let stopped = Memo::new(move |_| {
+        let (gone, found) = file.draft.back.get().zip(file.draft.marked.get())?;
+        Some((found.stopped, stopped(&found, gone.left_ms, &clock(world))))
+    });
+    let head = Memo::new(move |_| file.span.get().head.line);
+    let to = move |line: usize| {
+        let target = Target {
+            line: line as u32 + 1,
+            column: None,
+            length: 0,
+        };
+        work.open(&file.path.get_value(), Some(target));
+    };
+    let stopped = move || {
+        let (line, rest) = stopped.get()?;
+        let named = format!("line {}", line + 1);
+        let named = match head.get() == line {
+            true => Either::Left(named),
+            false => Either::Right(view! {
+                <button class="link word" on:mousedown=stay on:click=move |_| to(line)>
+                    {named}
+                </button>
+            }),
+        };
+        Some(view! { " You stopped on " {named} {rest} })
+    };
+    move || {
+        let is_back = away.with(Option::is_some);
+        is_back.then(|| view! { <p class="w-work-returned">{away} {stopped}</p> })
+    }
+}
+
+fn clock(world: World) -> Clock {
+    // The one of the window goes on every half a minute, and stands still while the computer
+    // sleeps.
+    world.shell.now_ms.track();
+    Clock {
+        now_ms: now(),
+        offset_min: world.shell.offset_min,
+    }
+}
 
 /// "You were away from 18:48 to 22:28."
 fn away(gone: Break, clock: &Clock) -> String {
@@ -95,6 +185,7 @@ fn day(ms: i64, clock: &Clock) -> String {
 mod tests {
     use akash_proto::{NeedFrom, RunId};
 
+    use super::super::text::{How, Spot, Text};
     use super::*;
 
     const MINUTE: i64 = 60_000;
@@ -112,6 +203,38 @@ mod tests {
 
     fn at(hour: i64, minute: i64) -> i64 {
         TUESDAY + hour * HOUR + minute * MINUTE
+    }
+
+    #[test]
+    fn what_was_changed_last_is_marked_until_someone_types_again() {
+        let owner = Owner::new();
+        owner.set();
+        let file = File::new(1, "src/board.rs");
+        let add = |line| {
+            let spot = Spot::new(line, 1);
+            file.write(spot, spot, "x", How::Typed);
+        };
+        let marked = || {
+            let marked = file.draft.marked.get_untracked();
+            marked.map(|found| (found.lines, found.stopped))
+        };
+        let gone = Break {
+            left_ms: at(18, 48),
+            came_ms: None,
+        };
+        file.begin(Text::new("a\nb\nc\n"));
+        file.welcome(gone);
+        assert_eq!(
+            (file.draft.back.get_untracked(), marked()),
+            (Some(gone), None)
+        );
+
+        add(1);
+        assert_eq!(file.draft.back.get_untracked(), None);
+        file.welcome(gone);
+        assert_eq!(marked(), Some((vec![1], 1)));
+        add(2);
+        assert_eq!((file.draft.back.get_untracked(), marked()), (None, None));
     }
 
     #[test]

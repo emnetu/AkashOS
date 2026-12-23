@@ -228,9 +228,19 @@
   font-size: var(--size-control);
 }
 
-.w-work-told .link {
+.w-work-told .line > .link {
   flex: none;
   margin-left: auto;
+}
+
+/* Someone comes back */
+.w-work-returned {
+  color: var(--quiet);
+}
+
+.w-work-returned .link {
+  font: inherit;
+  vertical-align: baseline;
 }
 
 .w-work-file > .notice {
