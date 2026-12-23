@@ -18,6 +18,7 @@ use std::{
 };
 
 use akash_agent::Agent;
+use akash_checkpoints::Checkpoints;
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_live::Workspace;
@@ -59,9 +60,10 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
     let live = Workspace::new(kernel.clone())?;
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
     let agent = Agent::new(fs.clone(), kernel.clone())?;
+    let checkpoints = Arc::new(Checkpoints::new(kernel.clone()));
     let services = Services {
         window: Window::open(kernel.clone())?,
-        runs: runs::open(&kernel, &live)?,
+        runs: runs::open(&kernel, &live, &checkpoints)?,
         fs,
         kernel,
         agent,

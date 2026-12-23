@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use akash_checkpoints::Checkpoints;
 use akash_kernel::LinuxKernel;
 use akash_proto::{
     Deed, Pace, PracticeStep, ProjectId, ProviderId, QuestionState, Run, RunAgent, RunAnswer,
@@ -52,7 +53,9 @@ impl Lab {
         // What the runs before were doing lets go of the volume a moment after they end.
         for _ in 0..100 {
             let agents = Arc::new(StandIn(self.briefs.clone()));
-            match Runs::open(self.kernel.clone(), vec![place.clone()], agents, None) {
+            let checkpoints = Arc::new(Checkpoints::new(self.kernel.clone()));
+            let places = vec![place.clone()];
+            match Runs::open(self.kernel.clone(), places, agents, checkpoints) {
                 Ok(runs) => return runs,
                 Err(_) => sleep(Duration::from_millis(50)).await,
             }
