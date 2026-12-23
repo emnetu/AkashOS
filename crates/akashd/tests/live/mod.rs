@@ -991,6 +991,7 @@ async fn two_places_with_the_same_name_say_where_they_lie() {
 #[tokio::test(start_paused = true)]
 async fn a_window_that_follows_the_world_hears_when_a_place_changes() {
     use futures_util::StreamExt;
+    use tokio::time::{Duration, timeout};
 
     let (tmp, kernel) = projects();
     let app = granted(kernel, tmp.path()).await;
@@ -1015,6 +1016,17 @@ async fn a_window_that_follows_the_world_hears_when_a_place_changes() {
     while river().await != "One file changed on main." {
         assert_eq!(next().await, json!({"source": "world"}));
     }
+
+    // The same sentence, but about another file.
+    let soon = Duration::from_secs(30);
+    while timeout(soon, next()).await.is_ok() {}
+    fs::rename(
+        tmp.path().join("river/boat.txt"),
+        tmp.path().join("river/oar.txt"),
+    )
+    .unwrap();
+    assert!(timeout(soon, next()).await.is_ok());
+    assert_eq!(river().await, "One file changed on main.");
 }
 
 /// What is offered comes from the service's own records: its settings, places and history.
