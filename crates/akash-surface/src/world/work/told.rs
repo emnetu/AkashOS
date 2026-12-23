@@ -5,7 +5,6 @@
 use leptos::prelude::*;
 
 use super::{
-    draft::Undo,
     head::stay,
     state::{File, Work},
 };
@@ -15,14 +14,13 @@ const GONE: &str = "This file isn't in the project any more. What you see is its
 
 #[component]
 pub fn Told(work: Work, file: File) -> impl IntoView {
-    let note = Memo::new(move |_| {
-        let note = file.draft.note.get();
-        note.filter(|note| !note.text.is_empty())
-    });
     let sentence = move || {
-        let note = note.get()?;
-        let undo = (note.undo == Some(Undo::Choice)).then(|| {
-            let undo = move |_| work.take_back(file, Undo::Choice);
+        let note = file.draft.note.get()?;
+        let undo = note.is_choice.then(|| {
+            let undo = move |_| {
+                file.undo_choice();
+                work.go_on(file);
+            };
             view! {
                 <button class="link" on:mousedown=stay on:click=undo>"Undo choice"</button>
             }

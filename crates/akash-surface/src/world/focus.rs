@@ -10,8 +10,8 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusOptions, HtmlElement, HtmlInputElement, HtmlTextAreaElement, Node};
 
 use super::{
-    camera::Corner,
     layout::NEAR,
+    seen::Seen,
     state::{At, Key, Place, Thing, World},
 };
 
@@ -43,7 +43,7 @@ pub struct Trail {
     /// The person's last move was with a pointer. The view doesn't follow a click.
     pub by_hand: StoredValue<bool>,
     /// The thing somebody last did something in, and the view they had of it.
-    worked: StoredValue<Option<(Key, Corner)>>,
+    worked: StoredValue<Option<(Key, Seen)>>,
     /// What had the focus when it went to the lines around the world, by a click or a tab.
     /// By the time anyone asks where the person was, it is there already.
     left: StoredValue<Option<Field>, LocalStorage>,
@@ -135,8 +135,7 @@ impl Trail {
     /// for it, this is the view they get back.
     pub fn works_in(&self, world: World, thing: Key) {
         if !world.view.moving.get_untracked() {
-            let view = Corner::of(world.view.goal(), world.view.screen());
-            self.worked.set_value(Some((thing, view)));
+            self.worked.set_value(Some((thing, world.seen())));
         }
     }
 
@@ -204,7 +203,7 @@ impl Trail {
     pub fn leads_to(&self, place: Key) -> bool {
         self.steps.with_value(|steps| {
             steps.iter().any(|Step { moment, .. }| {
-                moment.at.place == Some(place) && moment.view.zoom > NEAR
+                moment.at.place == Some(place) && moment.view.camera.zoom > NEAR
             })
         })
     }
@@ -262,7 +261,7 @@ impl Trail {
 #[derive(Clone)]
 pub struct Moment {
     at: At,
-    view: Corner,
+    view: Seen,
     field: Option<Field>,
 }
 
@@ -270,15 +269,15 @@ impl Moment {
     pub fn here(world: World) -> Self {
         Self {
             at: world.at.get_untracked(),
-            view: Corner::of(world.view.goal(), world.view.screen()),
+            view: world.seen(),
             field: Field::here().or_else(|| world.trail.left.get_value()),
         }
     }
 
     pub fn restore(self, world: World) -> bool {
         world.at.set(self.at);
-        if self.view.zoom > NEAR {
-            world.travel(self.view.camera(world.view.screen()));
+        if self.view.camera.zoom > NEAR {
+            world.travel(world.again(self.view));
         } else {
             world.travel_out(self.at.place);
         }
@@ -318,7 +317,7 @@ pub fn went_far(world: World) {
     let worked = world.trail.worked.get_value();
     moment.view = match worked.filter(|(key, _)| at.thing == Some(*key)) {
         Some((_, view)) => view,
-        None => Corner::of(world.camera_for(at), world.view.screen()),
+        None => world.seen_at(at),
     };
     if !world.trail.is(Why::Around) {
         world.trail.keep(Why::Around, moment);
