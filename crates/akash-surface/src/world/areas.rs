@@ -49,15 +49,13 @@ use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
-    agents, answers, help,
-    layout::READABLE,
-    sample,
+    agents, answers, help, sample,
     state::{New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
     system, work,
 };
 pub use super::{
-    agents::{needs, open_need},
+    agents::{ProjectLine, needs, open_need},
     ask::{
         found::{Found, Row, grouped},
         words::Words,
@@ -89,13 +87,10 @@ impl Body {
         }
     }
 
-    /// How far the view may step back to have all of it in sight. An answer is read from
-    /// its top, so it keeps the size it is meant to be read at.
-    pub fn least(&self) -> f64 {
-        match self {
-            Body::Answer(_) => 1.0,
-            _ => READABLE,
-        }
+    /// Whether nothing gets smaller to have all of it in sight. In the settings someone
+    /// judges how large something looks, and an answer is read from its top.
+    pub fn keeps_size(&self) -> bool {
+        matches!(self, Body::System(_) | Body::Answer(_))
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
@@ -116,6 +111,18 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     let mut things = work::things_in(world, place);
     things.extend(agents::things_in(world, place));
     things
+}
+
+/// What is going on in a project, for the sheet while few projects share it: what has
+/// changed, the latest commits, what runs. `room` is how many rows a list may have there.
+/// Without it a project has its name, its sentence and its question.
+pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
+    world.sample.then(|| sample::brief(world, place, room))
+}
+
+/// The way to any file, at the right end of a heading: of one project, or of all of them.
+pub fn find_file(_world: World, _place: Option<Place>) -> Option<AnyView> {
+    None
 }
 
 /// Carries out a deed that belongs to an area. Gives it back if none of them knows it.

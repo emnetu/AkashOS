@@ -1,7 +1,7 @@
 /* The parts an answer is made of. Look N draws them, and every value comes from tokens.css.
    Nested, so that they win over the frame and the styles of the old window.
    Loads after parts.css and frame.css, before answers.css. */
-.w-answer {
+.w-answer-body {
   --leading-name: 1.2;
   --leading-rail: 1.35;
   --leading-quote: 1.44;
@@ -9,12 +9,12 @@
   --size-quote: var(--size-sentence);
   --line-number: #d5ccdb;
 }
-[data-mode="light"] .w-answer { --line-number: #483a51; }
+[data-mode="light"] .w-answer-body { --line-number: #483a51; }
 @media (max-height: 865px), (max-width: 1350px) {
-  .w-answer { --size-quote: calc(var(--size-body) * 21 / 15); }
+  .w-answer-body { --size-quote: calc(var(--size-body) * 21 / 15); }
 }
 
-.w-answer {
+.w-answer-body {
   .part { container-type:inline-size; min-width:0; color:var(--ink); }
   .part :is(ul,ol,dl) { list-style:none; margin:0; padding:0; }
   .part .link { display:inline; white-space:normal; text-align:left; border-radius:var(--radius-mark); }
@@ -276,7 +276,7 @@
 }
 
 /* What the frame and the styles of the old window would otherwise change in here. */
-.w-answer {
+.w-answer-body {
   .name { font: inherit; letter-spacing: inherit; }
   .part.reading { position: static; padding: 0; }
   .figure, .part.number > .says { display: block; }

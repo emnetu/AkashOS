@@ -16,7 +16,7 @@ use crate::{
     live,
     world::{
         areas,
-        state::{New, Place, World},
+        state::{New, Place, Thing, World},
     },
 };
 
@@ -50,12 +50,23 @@ pub fn restore(world: World) {
     }
 }
 
-/// How many kept answers stand in a place.
-pub fn kept_in(world: World, place: Place) -> usize {
-    world.loose.with(|loose| {
-        let here = loose.iter().filter(|it| it.place == Some(place.key));
-        here.filter(|it| it.kept.get()).count()
-    })
+/// What lies on the desk, as its card says it. Nothing while no answer stands there.
+pub fn on_desk(world: World, desk: Place) -> Option<String> {
+    let (kept, open) = world.loose.with(|loose| {
+        let answers = loose.iter().filter(|thing| {
+            let is_answer = |body: &areas::Body| matches!(body, areas::Body::Answer(_));
+            thing.place == Some(desk.key) && thing.body.with_value(is_answer)
+        });
+        let (kept, open): (Vec<&Thing>, Vec<&Thing>) = answers.partition(|it| it.kept.get());
+        (kept.len(), open.len())
+    });
+    match (kept, open) {
+        (0, 0) => None,
+        (0, 1) => Some("One open answer".to_owned()),
+        (0, n) => Some(format!("{n} open answers")),
+        (1, _) => Some("One answer you kept".to_owned()),
+        (n, _) => Some(format!("{n} answers you kept")),
+    }
 }
 
 #[component]

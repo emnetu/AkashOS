@@ -41,7 +41,7 @@ use crate::{
     canvas::cards::format::Clock,
     live::{self, Answer},
 };
-pub use kept::{kept_in, restore};
+pub use kept::{on_desk, restore};
 pub use question::{offer, run};
 use way::{Drill, Here, Way};
 
@@ -231,7 +231,7 @@ impl Body {
         };
         let told = move || self.state.with(State::line);
         view! {
-            <div class="w-answer" data-first tabindex="-1">
+            <div class="w-answer-body" data-first tabindex="-1">
                 <p class="unseen" role="status">
                     {told}
                 </p>

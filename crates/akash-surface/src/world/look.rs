@@ -21,6 +21,7 @@ pub fn follow(world: World) {
             focus::went_far(world);
         }
     });
+    view.when_left_between(move |closer| world.far.let_go(world, closer));
     // What a flight leads to is there before it starts.
     Effect::new(move |_| {
         let ahead = view.ahead.get();

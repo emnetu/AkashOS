@@ -10,7 +10,7 @@ use leptos::{leptos_dom::helpers::TimeoutHandle, prelude::*};
 use wasm_bindgen::JsValue;
 use web_sys::HtmlElement;
 
-use super::layout::NEAR;
+use super::layout::{FAR, NEAR};
 
 /// After the last turn of a wheel, this long until text is drawn sharp again.
 const REST: Duration = Duration::from_millis(105);
@@ -18,8 +18,8 @@ const REST: Duration = Duration::from_millis(105);
 const CROSSING: f64 = 0.54;
 /// A frame that took longer than this makes a flight later, not jumpier.
 const LONGEST_FRAME_MS: f64 = 34.0;
-/// A hand can come close enough to read a small sheet, and step back past everything.
-const LIMITS: std::ops::RangeInclusive<f64> = 0.02..=8.0;
+/// A hand can come close enough to read a small letter, and step back to everything.
+const LIMITS: std::ops::RangeInclusive<f64> = FAR..=8.0;
 
 #[derive(Clone, Copy)]
 pub struct View {
@@ -49,6 +49,8 @@ struct Hand {
     rest: Option<TimeoutHandle>,
     /// The last turn of the hand went closer.
     closer: bool,
+    /// A finger is still on it, so it hasn't let go however still it is.
+    held: bool,
     /// The size of the browser's window.
     window: (f64, f64),
     /// What was in sight, and around it, when the layer was last drawn.
@@ -82,7 +84,7 @@ impl View {
         let start = Camera {
             x: 0.0,
             y: 0.0,
-            zoom: 0.1,
+            zoom: FAR,
         };
         Self {
             hand: StoredValue::new_local(Hand {
@@ -92,6 +94,7 @@ impl View {
                 ticking: false,
                 rest: None,
                 closer: false,
+                held: false,
                 window: (0.0, 0.0),
                 drawn: Rect::default(),
             }),
@@ -186,6 +189,16 @@ impl View {
         }
         self.ask_for_a_frame();
         self.rest_soon();
+    }
+
+    /// A finger has taken hold of the view, or has let go of it.
+    pub fn hold(&self, held: bool) {
+        let was = self
+            .hand
+            .try_update_value(|hand| std::mem::replace(&mut hand.held, held));
+        if was == Some(true) && !held {
+            self.rest_soon();
+        }
     }
 
     pub fn zoom_about(&self, pointer: Point, factor: f64) {
@@ -374,6 +387,9 @@ impl View {
                     hand.rest = None;
                 });
                 view.draw();
+                if camera.zoom <= NEAR && view.hand.with_value(|hand| hand.held) {
+                    return;
+                }
                 let closer = view
                     .hand
                     .try_update_value(|hand| std::mem::take(&mut hand.closer))

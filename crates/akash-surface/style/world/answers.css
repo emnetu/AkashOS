@@ -2,7 +2,7 @@
 
 /* An answer has no sheet around it: its pieces stand on the ground. Only the way back
    remains of the bar. */
-.w-thing:has(> .w-full > .w-body > .w-answer) {
+.w-thing:has(> .w-full > .w-body > .w-answer-body) {
   & > .w-full {
     overflow: visible;
     border-color: transparent;
@@ -25,7 +25,7 @@
   }
 }
 
-.w-answer {
+.w-answer-body {
   color: var(--ink);
   font: var(--weight-body) var(--size-body) / var(--leading-body) var(--plain);
 }
@@ -141,7 +141,7 @@
 
 /* What is small follows its words where there is room for both. */
 
-.w-answer .part.table {
+.w-answer-body .part.table {
   & > .find:first-child {
     margin-top: 0;
   }
@@ -168,7 +168,7 @@
 
 /* While it is being made, and when there is no answer. */
 
-.w-answer:has(> .w-answer-doing) {
+.w-answer-body:has(> .w-answer-doing) {
   /* The room of an answer with a few rows. */
   min-height: 480px;
 }

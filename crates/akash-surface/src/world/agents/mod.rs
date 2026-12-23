@@ -4,6 +4,7 @@
 mod follow;
 mod lines;
 mod question;
+mod review;
 mod sample;
 mod start;
 mod together;
@@ -26,6 +27,7 @@ use super::{
 };
 use crate::{canvas::cards::format::Clock, live};
 use follow::Following;
+pub use follow::ProjectLine;
 use question::{Draft, Question};
 use together::Group;
 
@@ -64,6 +66,7 @@ struct Crew {
     pending: RwSignal<HashSet<RunId>>,
     current: RwSignal<Option<Group>>,
     drafts: StoredValue<HashMap<Asked, (QuestionId, Draft)>>,
+    send_back: StoredValue<HashMap<RunId, String>>,
 }
 
 impl Crew {
@@ -80,6 +83,7 @@ impl Crew {
                 pending: RwSignal::new(HashSet::new()),
                 current: RwSignal::new(None),
                 drafts: StoredValue::new(HashMap::new()),
+                send_back: StoredValue::new(HashMap::new()),
             };
             provide_context(crew);
             crew
@@ -284,26 +288,43 @@ impl Crew {
         }
     }
 
-    fn request(self, id: RunId, send: impl Future<Output = Result<Run, live::Refused>> + 'static) {
-        if self.pending.with_untracked(|busy| busy.contains(&id)) {
+    fn begin(self, id: &RunId) -> bool {
+        if self.pending.with_untracked(|busy| busy.contains(id)) {
             self.world.say("Still waiting for the agent.", None);
-            return;
+            return false;
         }
         self.pending.update(|busy| {
             busy.insert(id.clone());
         });
+        true
+    }
+
+    fn received(self, id: &RunId, run: &Run) -> Result<(), String> {
+        if run.run_id != *id {
+            return Err("That reply was for a different agent.".into());
+        }
+        self.runs.update(|runs| {
+            // The shared stream may already have brought the next step.
+            if let Some(old) = runs.iter_mut().find(|old| old.run_id == *id)
+                && old.steps < run.steps
+            {
+                old.clone_from(run);
+            }
+        });
+        Ok(())
+    }
+
+    fn request(self, id: RunId, send: impl Future<Output = Result<Run, live::Refused>> + 'static) {
+        if !self.begin(&id) {
+            return;
+        }
         spawn_local(async move {
-            match send.await {
-                Ok(run) if run.run_id == id => self.runs.update(|runs| {
-                    // The shared stream may already have brought the next step.
-                    if let Some(old) = runs.iter_mut().find(|old| old.run_id == id)
-                        && old.steps < run.steps
-                    {
-                        *old = run;
-                    }
-                }),
-                Ok(_) => self.world.trouble("That reply was for a different agent."),
-                Err(error) => self.world.trouble(error.message),
+            if let Err(message) = send
+                .await
+                .map_err(|e| e.message)
+                .and_then(|run| self.received(&id, &run))
+            {
+                self.world.trouble(message);
             }
             self.pending.update(|busy| {
                 busy.remove(&id);
@@ -317,6 +338,7 @@ pub enum Body {
     Question,
     All,
     Following(RunId),
+    Review(RunId),
     Prepare { project: Option<Key>, task: String },
 }
 
@@ -326,6 +348,10 @@ impl Body {
             Self::Question => Size { w: 906.0, h: 590.0 },
             Self::All => Size { w: 966.0, h: 622.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
+            Self::Review(_) => Size {
+                w: 1040.0,
+                h: 650.0,
+            },
             Self::Prepare { .. } => Size { w: 534.0, h: 438.0 },
         }
     }
@@ -336,6 +362,7 @@ impl Body {
             Self::Question => view! { <Question crew thing /> }.into_any(),
             Self::All => view! { <follow::All crew thing /> }.into_any(),
             Self::Following(id) => view! { <Following crew thing id /> }.into_any(),
+            Self::Review(id) => view! { <review::Review crew thing id /> }.into_any(),
             Self::Prepare { project, task } => {
                 view! { <start::Prepare crew thing project task /> }.into_any()
             }
@@ -367,7 +394,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             question_id: question,
             answer: RunReply::Choice { choice },
         }),
-        Deed::ReviewRun { run } => crew.follow(&run),
+        Deed::ReviewRun { run } => review::open(crew, &run),
         Deed::StopRun { run } => crew.stop(run),
         other => return Some(other),
     }
@@ -419,8 +446,8 @@ fn question_id(run: &RunId, q: &RunQuestion) -> String {
     format!("run:{}:{}", run.0, q.first.0)
 }
 
-/// The project standing has one need per run. The stream also has the checked
-/// places and choices, so it can replace those needs with one per decision.
+/// Use the stream's checked groups for the flag as well as the answer. It
+/// includes questions for runs that no longer have a project on the sheet.
 pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
     let crew = Crew::of(world);
     let places = world.places.get();
@@ -479,7 +506,7 @@ pub fn open_need(world: World, need: &Need) -> Option<Key> {
         world.trail.back_to(world, focus::Why::Needs);
     }
     if review {
-        crew.follow(&run.run_id);
+        review::open(crew, &run.run_id);
     } else if need.id == question_id(&run.run_id, run.question.as_ref()?) {
         crew.show(Asked::of(&run)?);
     } else {
@@ -496,16 +523,21 @@ pub fn press(world: World, key: &Pressed) -> bool {
         return false;
     }
     let crew = Crew::of(world);
-    let Some(thing) = key.thing else {
-        return false;
-    };
-    match thing.body.get_value() {
-        areas::Body::Agents(Body::Following(id)) => event.repeat() || crew.toggle(id),
-        areas::Body::Agents(Body::Question) => {
+    match key.thing.map(|thing| thing.body.get_value()) {
+        Some(areas::Body::Agents(Body::Following(id))) => event.repeat() || crew.toggle(id),
+        Some(areas::Body::Agents(Body::Question)) => {
             if !event.repeat() {
                 crew.toggle_question();
             }
             true
+        }
+        None | Some(areas::Body::Work(_))
+            if world.inside.get_untracked() && !world.asking.is_open() =>
+        {
+            world
+                .here()
+                .and_then(|place| untrack(|| follow::project_agent(crew, place)))
+                .is_some_and(|id| event.repeat() || crew.toggle(id))
         }
         _ => false,
     }

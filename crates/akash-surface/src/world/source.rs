@@ -109,6 +109,7 @@ fn settle(world: World, new: Vec<(NewPlace, Option<Point>)>) {
         a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
     });
     world.places.set(places);
+    world.far.rows.update(|rows| rows.follow(world));
 }
 
 /// Saves where a place stands. One that can't be saved gets the same spot next time.

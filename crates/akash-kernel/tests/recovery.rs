@@ -203,6 +203,75 @@ fn only_the_spelling_of_a_name_can_change() {
     assert_eq!(fs::read(folder.at("src/a")).unwrap(), b"one");
 }
 
+#[test]
+fn only_what_was_left_half_done_is_cleared() {
+    let folder = Folder::new();
+    let drafts = folder.recovery.drafts();
+    assert_ne!(drafts, Folder::new().recovery.drafts());
+    let mut fill = |out: &mut dyn Write| {
+        let mut names = fs::read_dir(folder.at("")).unwrap();
+        let name = names.next().unwrap().unwrap().file_name();
+        assert!(name.to_str().unwrap().starts_with(drafts));
+        out.write_all(b"whole")
+    };
+    let put = folder.root().put(name("a"), None, 0o644, &mut fill);
+    put.unwrap();
+
+    let write = |path: &str| {
+        let path = folder.at(path.replace('*', drafts));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "text").unwrap();
+    };
+    let outside = folder.dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("text"), "outside").unwrap();
+    link(&outside, &folder.at(format!("{drafts}-9")));
+    let left = ["*-0", ".git/objects/12/*-7", "deep/er/*-3", "*=Src/*-4"];
+    // Neither a folder nor another name is one.
+    let others = [
+        "*",
+        "*-",
+        "*-7.txt",
+        "*-8/a",
+        ".akash-0123456789abcdef-0",
+        "deep/er/b",
+        "*=Src/c",
+        "*=taken",
+        "taken",
+    ];
+    left.iter().chain(&others).for_each(|path| write(path));
+    let protected = folder.at(format!(".git/objects/12/{drafts}-7"));
+    let mut mode = fs::metadata(&protected).unwrap().permissions();
+    mode.set_readonly(true);
+    fs::set_permissions(&protected, mode).unwrap();
+
+    let clear = |drafts: &str, levels| folder.recovery.clear(&[drafts.into()], levels);
+    for wrong in ["", "a", ".akash-", ".akash-0123456789abcde", "deep/er/b"] {
+        clear(wrong, 9).unwrap();
+        assert!(folder.at("a").exists() && folder.at("deep/er/b").exists());
+    }
+    assert!(clear(drafts, 1).is_err());
+    assert!(folder.at(format!("deep/er/{drafts}-3")).exists());
+    let taken = clear(drafts, 9).unwrap_err();
+    assert_eq!(taken.kind(), ErrorKind::AlreadyExists);
+
+    let there = |path: &str| {
+        let path = path.replace('*', drafts);
+        fs::symlink_metadata(folder.at(path)).is_ok()
+    };
+    for path in left.into_iter().chain(["*-9", "*=Src", "Src/*-4"]) {
+        assert!(!there(path), "{path}");
+    }
+    let others = others.map(|path| path.replace("*=Src", "Src"));
+    for path in others.iter().map(String::as_str).chain(["a"]) {
+        assert!(there(path), "{path}");
+    }
+    assert_eq!(fs::read(outside.join("text")).unwrap(), b"outside");
+
+    fs::remove_file(folder.at("taken")).unwrap();
+    clear(drafts, 9).unwrap();
+    assert!(there("taken") && !there("*=taken"));
+}
 /// Git protects everything it stores.
 #[test]
 fn a_write_protected_file_can_be_replaced_and_removed() {

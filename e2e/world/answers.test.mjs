@@ -12,7 +12,7 @@ before(async () => {
 });
 after(() => chrome?.close());
 
-const answer = ".w-answer";
+const answer = ".w-answer-body";
 const kept = `${answer} [data-testid=pin][aria-pressed=true]`;
 
 /// The real desk, once the ticket has been exchanged.
@@ -62,7 +62,7 @@ function size(page) {
 /// Whether the answer covers anything, and how large its text is drawn.
 function look(page) {
   return page.evaluate(() => {
-    const shown = document.querySelector(".w-answer").closest("[data-testid=thing]");
+    const shown = document.querySelector(".w-answer-body").closest("[data-testid=thing]");
     const a = shown.getBoundingClientRect();
     const others = document.querySelectorAll(".w-head, .w-need, [data-testid=thing]");
     const covered = [...others].filter(other => {

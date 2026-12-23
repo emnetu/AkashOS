@@ -3,7 +3,7 @@
 //! The contents are laid out at their own size and drawn at the scale of their slot. The
 //! short form covers them while they are too small to read.
 
-use leptos::{either::EitherOf3, html, prelude::*};
+use leptos::{either::Either, html, prelude::*};
 use wasm_bindgen::JsCast;
 
 use super::{
@@ -58,7 +58,7 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
     };
     let bar = move || {
         if thing.loose && !thing.kept.get() {
-            EitherOf3::A(view! {
+            Either::Left(view! {
                 <button
                     class="w-close"
                     data-testid="close"
@@ -68,10 +68,9 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
                     <kbd>"Esc"</kbd>
                 </button>
             })
-        } else if world.at.get().thing == Some(thing.key) {
-            EitherOf3::B(view! { <kbd class="w-hint">"Esc"</kbd> })
         } else {
-            EitherOf3::C(())
+            // It keeps its room, so what is below it stays as tall as it was.
+            Either::Right(view! { <kbd class="w-hint w-out">"Esc"</kbd> })
         }
     };
     view! {
