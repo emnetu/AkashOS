@@ -40,7 +40,7 @@ impl Looks {
 /// `all` answers are there where only one or two projects share the window. Elsewhere it is
 /// the suggested one, and the others stand in the project itself.
 #[component]
-pub fn Tile(place: Place, needs: Needs, #[prop(optional)] all: bool) -> impl IntoView {
+pub fn Tile(place: Place, needs: Needs, #[prop(optional)] all: Signal<bool>) -> impl IntoView {
     let world = World::expect();
     let need = Memo::new(move |_| {
         needs.with(|needs| {
@@ -112,7 +112,7 @@ pub fn Tile(place: Place, needs: Needs, #[prop(optional)] all: bool) -> impl Int
                     (looks.get() == Looks::Working).then(|| view! { <Activity seed=place.key /> })
                 }}
             </button>
-            {move || need.get().map(|need| view! { <Answers place need all /> })}
+            {move || need.get().map(|need| view! { <Answers place need all=all.get() /> })}
         </article>
     }
 }

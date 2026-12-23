@@ -93,20 +93,21 @@ fn Few(needs: Needs, count: Memo<usize>) -> impl IntoView {
         2 => 5,
         _ => 3,
     });
-    let across = move |place: Place| {
+    let at = move |place: Place| {
         let at = places.with(|places| places.iter().position(|other| *other == place));
-        6 / beside(count.get(), at.unwrap_or_default())
+        at.unwrap_or_default()
     };
-    let all = move || count.get() < 3;
+    let all = Signal::derive(move || count.get() < 3);
     view! {
         <div class="w-few" role="list" aria-label="Projects">
             <For each=move || places.get() key=|place| place.key let:place>
                 <div
                     class="w-briefing"
                     role="none"
-                    style=("--across", move || across(place).to_string())
+                    data-first=move || at(place) < beside(count.get(), 0)
+                    style=("--across", move || (6 / beside(count.get(), at(place))).to_string())
                 >
-                    {move || view! { <Tile place needs all=all() /> }}
+                    <Tile place needs all />
                     <div class="w-nearby">{areas::brief(world, place, room)}</div>
                 </div>
             </For>
@@ -146,47 +147,47 @@ fn Many(needs: Needs) -> impl IntoView {
                 </For>
             </div>
         </Show>
-        <div class="w-lower" role="list" aria-label="Projects">
+        <div
+            class="w-lower"
+            role="list"
+            aria-label="Projects"
+            style=("--work-rows", move || longest(rows, |rows| &rows.working).to_string())
+            style=("--quiet-rows", move || longest(rows, |rows| &rows.quiet).to_string())
+        >
             <Columns needs kind="working" of=|rows| &rows.working />
             <Columns needs kind="quiet" of=|rows| &rows.quiet />
         </div>
     }
 }
 
-/// Columns of one kind. All of them have rows of the same height, as many as the longest.
+type Of = fn(&Rows) -> &Vec<Vec<Place>>;
+
+/// How many rows the columns of one kind need. An empty desk takes none.
+fn longest(rows: RwSignal<Rows>, of: Of) -> usize {
+    let shows = |place: &&Place| !place.desk || place.things.with(|things| !things.is_empty());
+    rows.with(|rows| {
+        let columns = of(rows).iter();
+        let lengths = columns.map(|column| column.iter().filter(shows).count());
+        lengths.max().unwrap_or_default().max(1)
+    })
+}
+
+/// Columns of one kind. All of them have rows of the same height.
 #[component]
-fn Columns(needs: Needs, kind: &'static str, of: fn(&Rows) -> &Vec<Vec<Place>>) -> impl IntoView {
+fn Columns(needs: Needs, kind: &'static str, of: Of) -> impl IntoView {
     let rows = World::expect().far.rows;
     let count = Memo::new(move |_| rows.with(|rows| of(rows).len()));
-    let shows = |place: &&Place| !place.desk || place.things.with(|things| !things.is_empty());
-    let longest = Memo::new(move |_| {
-        rows.with(|rows| {
-            let lengths = of(rows)
-                .iter()
-                .map(|column| column.iter().filter(shows).count());
-            lengths.max().unwrap_or_default()
-        })
-    });
+    let column = move |at: usize| rows.with(|rows| of(rows).get(at).cloned().unwrap_or_default());
     view! {
         <For each=move || 0..count.get() key=|at| *at let:at>
-            <div
-                class="w-column"
-                role="none"
-                data-kind=kind
-                style=("--rows", move || longest.get().to_string())
-            >
-                <For
-                    each=move || rows.with(|rows| of(rows).get(at).cloned().unwrap_or_default())
-                    key=|place| place.key
-                    let:place
-                >
+            <div class="w-column" role="none" data-kind=kind>
+                <For each=move || column(at) key=|place| place.key let:place>
                     <Tile place needs />
                 </For>
             </div>
         </For>
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::beside;
