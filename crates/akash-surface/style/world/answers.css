@@ -134,6 +134,7 @@
   min-width: 0;
 
   &.plane {
+    --inside: var(--inset);
     padding: var(--inset);
   }
 
@@ -205,10 +206,11 @@
     }
   }
 
-  /* Beside what somebody says stands the line that shows it. */
+  /* Beside what somebody says stands what shows it. A line of code needs more room. The
+     second column begins at two fifths of the answer, on a plane and below it. */
   @container (min-width: 50em) {
     & > li {
-      grid-template-columns: minmax(0, 0.46fr) minmax(0, 0.54fr);
+      grid-template-columns: minmax(0, calc(40% - 0.2 * var(--inside, 0px))) minmax(0, 1fr);
       align-items: baseline;
     }
   }
@@ -233,7 +235,6 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
-
 }
 
 /* The numbers begin where the name of the file does. What marks a line reaches beyond both. */
@@ -241,9 +242,12 @@
   justify-self: stretch;
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  margin: 0 calc(-1 * var(--space-2));
   padding: 0;
   list-style: none;
+
+  .w-answer-body .w-answer-place > & {
+    margin: 0 calc(-1 * var(--space-2));
+  }
 
   & > li {
     grid-column: 1 / -1;
@@ -269,6 +273,11 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     tab-size: 4;
+
+    /* An empty line is as high as any other. */
+    &:empty::before {
+      content: "\200b";
+    }
   }
 
   /* The neighbours are there for a look. Nobody needs all of a line without end. */
