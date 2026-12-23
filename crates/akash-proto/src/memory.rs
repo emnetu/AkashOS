@@ -1,0 +1,69 @@
+//! Off until the person opts in. No screen capture or activity log. Only the
+//! person can save, confirm a guess, correct or import, never content or an agent.
+//! Secret detection can miss things. Forgetting removes the record and its undo
+//! history, not exported files, backups or words already sent to a provider.
+//! A planned key change needs the old key; losing it is not a rotation.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{ItemId, PlaceId};
+
+/// Answers cite the few memories sent, chosen locally. That does not prove a
+/// model relied on any one of them or that an ambiguous question matched.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MemoryId(pub String);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryConsent {
+    pub enabled: bool,
+}
+
+/// A missing field must never turn a project's memory into a general one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryScope {
+    Project(PlaceId),
+    Everywhere,
+}
+
+/// The person's words. A correction replaces the same id, not a second entry.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Remember {
+    /// One line, at most 280 characters.
+    pub sentence: String,
+    pub scope: MemoryScope,
+    #[serde(default)]
+    pub related: Vec<ItemId>,
+    pub expires_ms: Option<i64>,
+}
+
+/// Supplied by the service. An imported guess must stay a guess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MemorySource {
+    RememberThis,
+    Correction,
+    ConfirmedGuess,
+    Import { guessed: bool },
+}
+
+/// Plain JSON for the person to read, search or export. Not a model instruction.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Memory {
+    pub id: MemoryId,
+    pub at_ms: i64,
+    pub source: MemorySource,
+    pub fact: Remember,
+}
+
+/// "Remembered: ..." and the sequence for `POST /api/history/{seq}/undo`.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Remembered {
+    pub memory: Memory,
+    pub message: String,
+    pub undo: u64,
+}
