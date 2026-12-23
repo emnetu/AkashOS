@@ -5,7 +5,9 @@ use akash_proto::{
 use futures_util::StreamExt;
 use gloo_net::http::{Request, Response};
 use serde::{Serialize, de::DeserializeOwned};
-use web_sys::{AbortSignal, RequestInit, RequestMode, RequestRedirect};
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{AbortSignal, Blob, RequestInit, RequestMode, RequestRedirect};
 
 use super::{
     entry,
@@ -74,7 +76,7 @@ async fn reach(request: Result<Request, gloo_net::Error>) -> Result<Response, Re
     let path = web_sys::Url::new(&request.url())
         .map_err(|_| UNPREPARED)?
         .pathname();
-    if path.starts_with("/api/") && path != "/api/enter" {
+    if path.starts_with("/media/") || path.starts_with("/api/") && path != "/api/enter" {
         request
             .headers()
             .set(WINDOW_HEADER, &entry::proof()?)
@@ -112,6 +114,14 @@ pub async fn post<A: DeserializeOwned>(
     signal: Option<&AbortSignal>,
 ) -> Result<A, Refused> {
     read(reach(Request::post(path).abort_signal(signal).json(question)).await?).await
+}
+
+/// What isn't text, as the browser keeps it: the bytes of a picture and what kind it is.
+pub async fn blob(path: &str) -> Result<Blob, Refused> {
+    let response: web_sys::Response = reach(Request::get(path).build()).await?.into();
+    let blob = response.blob().map_err(|_| UNREADABLE)?;
+    let blob = JsFuture::from(blob).await.map_err(|_| OFFLINE)?;
+    blob.dyn_into().map_err(|_| UNREADABLE.into())
 }
 
 pub async fn delete<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {

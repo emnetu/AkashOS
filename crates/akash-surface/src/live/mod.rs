@@ -3,6 +3,7 @@
 mod entry;
 mod fixture;
 mod http;
+mod picture;
 mod stream;
 
 use akash_proto::{
@@ -22,6 +23,7 @@ use crate::{
 };
 pub use entry::{Reopen, window_open};
 pub use http::Refused;
+pub use picture::{Picture, picture};
 pub use stream::Answer;
 
 const NO_SERVICE: &str = "A preview has no service to ask.";

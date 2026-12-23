@@ -1,9 +1,9 @@
 //! One picture, as large as there is room for it, with its words below it or beside it.
 
-use leptos::{html, prelude::*};
+use leptos::prelude::*;
 
 use super::pictures::Shot;
-use crate::world::answers::Drill;
+use crate::{live, world::answers::Drill};
 
 /// The words of all of them share a place, and only those of the one that is shown can be
 /// read. So going from one to the next changes the height of nothing.
@@ -60,17 +60,10 @@ pub fn Large(
 
 /// A picture in the place it takes, whether it is there yet or not.
 pub fn framed(shot: &Shot, large: bool) -> impl IntoView + use<> {
-    let image = NodeRef::<html::Img>::new();
-    let (there, lost) = (RwSignal::new(false), RwSignal::new(false));
-    Effect::new(move |_| {
-        // The browser may have had it before anybody listened.
-        if image
-            .get()
-            .is_some_and(|image| image.complete() && image.natural_width() > 0)
-        {
-            there.set(true);
-        }
-    });
+    let picture = live::picture(&shot.source);
+    let coming = picture.clone();
+    let (there, broken) = (RwSignal::new(false), RwSignal::new(false));
+    let lost = move || broken.get() || picture.with(|picture| *picture == live::Picture::Lost);
     // The words below a large one say the rest.
     let alt = if large {
         shot.name.clone()
@@ -85,17 +78,15 @@ pub fn framed(shot: &Shot, large: bool) -> impl IntoView + use<> {
             style:background-color=shot.colour.clone()
         >
             <img
-                node_ref=image
-                src=shot.source.clone()
+                src=move || coming.with(live::Picture::source)
                 alt=alt
-                loading=if large { "eager" } else { "lazy" }
                 decoding="async"
                 draggable="false"
                 on:load=move |_| there.set(true)
-                on:error=move |_| lost.set(true)
+                on:error=move |_| broken.set(true)
             />
             {move || {
-                lost.get().then(|| view! { <span class="gone">"This picture can\u{2019}t be read."</span> })
+                lost().then(|| view! { <span class="gone">"This picture can\u{2019}t be read."</span> })
             }}
         </span>
     }
