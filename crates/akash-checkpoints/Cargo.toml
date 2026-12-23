@@ -3,6 +3,7 @@ name = "akash-checkpoints"
 description = "Earlier versions of a project's files, and the way back to them."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [dependencies]

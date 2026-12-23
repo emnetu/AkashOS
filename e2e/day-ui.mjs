@@ -32,26 +32,47 @@ export function onScreen(locator) {
   });
 }
 
+// The standing shares a wide paragraph with a timestamp and sometimes an action.
+function textEdges(locator, sentence) {
+  return locator.evaluateAll((elements, sentence) => elements.map(el => {
+    const text = new Range();
+    text.selectNodeContents(el);
+    if (sentence) {
+      const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = nodes.nextNode())) {
+        const start = node.data.indexOf(sentence);
+        if (start < 0) continue;
+        text.setStart(node, start);
+        text.setEnd(node, start + sentence.length);
+        break;
+      }
+      if (!node) return { start: false, end: false };
+    }
+    const { left, right, top, bottom } = text.getBoundingClientRect();
+    const visible = x => right > left && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+      el.contains(document.elementFromPoint(x, (top + bottom) / 2));
+    return { start: visible(left + 1), end: visible(right - 1), width: right - left };
+  }), sentence);
+}
+
+export async function textInSight(locator, sentence) {
+  const edges = await textEdges(locator, sentence);
+  return edges.length === 1 && edges[0].start && edges[0].end;
+}
+
 export async function readLines(page, code, { path, lines }, photo, name) {
   await show(code, `the text of ${path}`);
   assert.deepEqual(await code.allTextContents(), lines.filter(Boolean), `Wrong lines for ${path}.`);
   await code.first().hover({ position: { x: 4, y: 4 } });
-  // Highlighted words can be separate elements. Check the text, not the enclosing row.
-  const edges = () => code.evaluateAll(elements => elements.map(el => {
-    const text = new Range();
-    text.selectNodeContents(el);
-    const { left, right, top, bottom } = text.getBoundingClientRect();
-    const visible = x => el.contains(document.elementFromPoint(x, (top + bottom) / 2));
-    return { start: visible(left + 1), end: visible(right - 1), width: right - left };
-  }));
-  const before = await edges();
+  const before = await textEdges(code);
   assert(before.every(line => line.start), `The starts of the lines in ${path} are out of sight.`);
   await photo(name);
   if (before.every(line => line.end)) return;
   await page.mouse.wheel(Math.ceil(Math.max(...before.map(line => line.width))), 0);
   const deadline = performance.now() + 2_000;
   for (;;) {
-    const after = await edges();
+    const after = await textEdges(code);
     if (before.every((line, i) => line.end || after[i]?.end)) break;
     assert(performance.now() < deadline, `Cannot read the ends of the lines in ${path}.`);
     await delay(50);

@@ -4,7 +4,7 @@ use akash_proto::{CreatePath, FileRevision, ProjectFile, ProjectId, SaveConflict
 use leptos::{prelude::*, task::spawn_local};
 
 use super::{
-    draft::{Note, Standing, Undo},
+    draft::Standing,
     service,
     state::{File, State, Work},
     text::{Line, Span, Text, same, split},
@@ -29,21 +29,16 @@ impl Work {
         match draft.standing.get_untracked() {
             Standing::Two => self.to_choice(file),
             Standing::Saved if !file.gone.get_untracked() => {
-                // The save before this one can still be taken back.
-                let undo = |note: &Option<Note>| note.as_ref()?.undo.clone();
-                let undo = draft.note.with_untracked(undo);
-                draft.say("Already saved. No files changed.", undo);
+                draft.say("Already saved. No files changed.");
             }
             Standing::Saved | Standing::Draft => spawn_local(self.put_down(file)),
         }
     }
 
-    /// Takes back a save or a choice.
-    pub fn take_back(&self, file: File, undo: Undo) {
-        match undo {
-            Undo::Choice => file.undo_choice(),
-            Undo::Save(revision) => spawn_local(self.undo_save(file, revision)),
-        }
+    /// Takes back the save that led to this revision.
+    pub fn take_back(&self, file: File, revision: String) {
+        self.go_on(file);
+        spawn_local(self.undo_save(file, revision));
     }
 
     async fn put_down(self, file: File) {
@@ -65,13 +60,12 @@ impl Work {
     async fn put_once(self, file: File) -> bool {
         let Some(project_id) = self.project() else {
             let told = format!("Not saved. This project isn’t open any more. {SAFE}");
-            file.draft.say(told, None);
+            file.draft.say(told);
             return false;
         };
         // What was asked before this would come back older.
         file.next_turn();
-        let sent = file.text.with_value(|text| text.lines().to_vec());
-        let text = file.text.with_value(Text::whole);
+        let (sent, text) = file.sends();
         let answer = match file.gone.get_untracked() {
             true => create(project_id, file, text).await,
             false => {
@@ -80,6 +74,7 @@ impl Work {
                     path: file.path.get_value(),
                     revision: file.revision.get_value(),
                     text: text.clone(),
+                    keep_final_newline: false,
                     allow_private: file.private.get_value(),
                 };
                 match service::ask("/api/live/save", &question, None).await {
@@ -123,17 +118,16 @@ impl Work {
         };
         match service::ask::<ProjectFile>("/api/live/undo", &question, None).await {
             Ok(before) => {
-                file.revision.set_value(before.revision);
+                file.is_at(before.revision);
                 file.saved(split(&before.text).0);
-                draft.say("Save undone. Your changes are back in the draft.", None);
+                draft.say("Save undone. Your changes are back in the draft.");
             }
             Err(Refused {
                 status: Some(409), ..
             }) => draft.say(
                 "There are newer edits. Undoing this would erase them. Your copy is unchanged.",
-                None,
             ),
-            Err(refused) => draft.say(format!("Not undone. {}", refused.message), None),
+            Err(refused) => draft.say(format!("Not undone. {}", refused.message)),
         }
         draft.saving.set(false);
         self.area.world.stream.listen_again();
@@ -154,12 +148,19 @@ async fn create(project_id: ProjectId, file: File, text: String) -> Result<Proje
 }
 
 impl File {
+    /// What is saved now. Undo stops here on its way back, whatever is typed from now on.
+    fn sends(&self) -> (Vec<Line>, String) {
+        self.text.update_value(Text::settle);
+        self.text
+            .with_value(|text| (text.lines().to_vec(), text.whole()))
+    }
+
     /// What was sent is on disk now. The service keeps to the line endings of a file, so what
     /// it wrote can differ from what was sent.
     fn arrived_there(&self, sent: Vec<Line>, saved: ProjectFile) {
         let is_back = self.gone.get_untracked();
         self.gone.set(false);
-        self.revision.set_value(saved.revision.clone());
+        self.is_at(saved.revision.clone());
         let written = split(&saved.text).0;
         let mut ended = Text::of(sent.clone());
         ended.end_like(&written, Span::default());
@@ -170,13 +171,8 @@ impl File {
             self.saved(sent);
             self.meet(written);
         }
-        if self.draft.is_open() {
-            // They typed on, and that is a draft of its own.
-            self.draft.note.set(None);
-        } else {
-            let undo = (!is_back).then_some(Undo::Save(saved.revision));
-            self.draft.say("", undo);
-        }
+        self.draft.note.set(None);
+        self.draft.wrote.set((!is_back).then_some(saved.revision));
     }
 
     /// Nothing was written. Says why, and what else is on disk.
@@ -186,22 +182,63 @@ impl File {
             .flatten();
         let Some(SaveConflict { current, .. }) = conflict else {
             let told = format!("Not saved. {} {SAFE}", refused.message);
-            self.draft.say(told, None);
+            self.draft.say(told);
             return;
         };
-        self.revision.set_value(current.revision);
+        self.is_at(current.revision);
         let came = self.meet(split(&current.text).0);
         match (self.draft.standing.get_untracked(), came) {
             // The two versions speak for themselves.
             (Standing::Two, _) => self.draft.note.set(None),
             (Standing::Saved, _) => self.draft.note.set(None),
             (Standing::Draft, Some(came)) => {
-                self.draft.say(format!("{came} Ctrl S saves both."), None);
+                self.draft.say(format!("{came} Ctrl S saves both."));
             }
             (Standing::Draft, None) => {
                 self.draft
-                    .say(format!("Not saved. {} {SAFE}", refused.message), None);
+                    .say(format!("Not saved. {} {SAFE}", refused.message));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::text::{How, Spot};
+    use super::*;
+
+    #[test]
+    fn a_save_can_be_undone_whenever_what_it_wrote_stands_here() {
+        let owner = Owner::new();
+        owner.set();
+        let file = File::new(1, "src/board.rs");
+        let write = |at, text| file.write(Spot::new(0, at), Spot::new(0, at), text, How::Typed);
+        let saved = |text: &str, revision: &str| ProjectFile {
+            text: text.to_owned(),
+            revision: revision.to_owned(),
+        };
+        file.begin(Text::new("Six rows\n"));
+        assert_eq!(file.last_save(), None);
+
+        write(8, ".");
+        file.arrived_there(file.sends().0, saved("Six rows.\n", "2"));
+        assert_eq!(file.last_save().as_deref(), Some("2"));
+        write(9, "x");
+        assert_eq!(file.last_save(), None);
+        file.undo();
+        assert_eq!(file.last_save().as_deref(), Some("2"));
+
+        // It is the last thing that happened to the file only until someone else saves.
+        file.is_at("3".to_owned());
+        assert_eq!(file.last_save(), None);
+
+        // They typed on while the second save was on its way.
+        write(9, "!");
+        let (sent, _) = file.sends();
+        write(10, "!");
+        file.arrived_there(sent, saved("Six rows.!\n", "4"));
+        assert_eq!(file.last_save(), None);
+        file.undo();
+        assert_eq!(file.last_save().as_deref(), Some("4"));
     }
 }
