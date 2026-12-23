@@ -4,8 +4,9 @@ mod code;
 
 use akash_live::Error;
 use akash_proto::{
-    OpenFile, PartialInput, ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository, SaveFile,
-    TerminalClose, TerminalInput, TerminalOpen, TerminalResize, TerminalSession, WatchFile,
+    OpenFile, PartialInput, ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository,
+    SaveFile, TerminalClose, TerminalInput, TerminalOpen, TerminalResize, TerminalSession,
+    WatchFile,
 };
 use axum::{
     Json,
