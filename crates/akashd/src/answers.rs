@@ -9,7 +9,8 @@ mod stopped;
 
 use std::sync::Arc;
 
-use akash_answers::{Answer, Clock, Question, read, unseen, uses};
+use akash_agent::about;
+use akash_answers::{Answer, Clock, Question, unseen, uses};
 use akash_proto::{AgentEvent, Ask, AskRequest, DrillTarget, Stage, ViewSpec};
 use tokio::{sync::mpsc, task::spawn_blocking};
 
@@ -31,7 +32,7 @@ pub async fn answer(
     else {
         return false;
     };
-    let Some(question) = read(asked) else {
+    let Some(question) = about(asked, request.beside.as_ref()) else {
         return false;
     };
     let clock = Clock {

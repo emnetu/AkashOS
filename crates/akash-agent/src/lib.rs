@@ -11,6 +11,7 @@ use akash_proto::{
 };
 use tokio::sync::mpsc;
 
+mod about;
 mod compose;
 mod gather;
 mod intent;
@@ -20,6 +21,7 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 
+pub use about::about;
 use gather::{Answer, Recent, world::World};
 use intent::Day;
 pub use offer::{Files, Here, Reader};
@@ -83,7 +85,10 @@ impl Agent {
             ..here
         };
         let newest = || self.fs.newest_undoable().ok().flatten();
-        let offers = offer::offers(query, &here, &newest, files);
+        let mut offers = offer::offers(query, &here, &newest, files);
+        if offers.is_empty() {
+            offers = offer::kept(query, &here);
+        }
         // "Light" by itself is a setting, and may be a subject of theirs as well. So may the
         // name of a file.
         let file = |offer: &Offer| matches!(offer.deed, Deed::OpenFile { .. } | Deed::Find { .. });

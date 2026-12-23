@@ -433,6 +433,15 @@ fn outcome(
             }
             .into_any(),
         ),
+        QuestionState::Found { answer, place, .. } => (
+            answer.0,
+            view! {
+                <p role="status">
+                    {who} " found this itself: " <bdi>{place.path}</bdi> ", line " {place.line} "."
+                </p>
+            }
+            .into_any(),
+        ),
         QuestionState::Answered {
             at_ms,
             answer,

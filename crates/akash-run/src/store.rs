@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Error, Result,
+    answers::Told,
     blocks::{Data, ended_like},
     copy::Changed,
     handover::{Handed, Listed},
@@ -183,12 +184,15 @@ pub(crate) struct Record {
     pub cut_off: bool,
     pub started_ms: i64,
     pub question: Option<RunQuestion>,
+    /// Those before it that found their own answer, the oldest first.
+    #[serde(default)]
+    pub earlier: Vec<RunQuestion>,
     /// Only while the question is open.
     #[serde(default)]
     pub asking: Option<Asking>,
-    /// The latest question that was answered, and what the agent heard.
+    /// What the person decided, the latest last.
     #[serde(default)]
-    pub told: Option<(String, String)>,
+    pub answers: Vec<Told>,
     pub report: Option<Said>,
     /// The person has opened what it handed over.
     #[serde(default)]
