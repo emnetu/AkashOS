@@ -239,19 +239,18 @@ async fn two_windows_take_a_change_back_only_once() {
 }
 
 #[tokio::test]
-async fn an_item_deleted_while_it_is_being_changed_stays_deleted() {
-    // Reading and writing this much takes long enough for the other window to get between.
+async fn an_item_changed_while_it_is_being_deleted_stays_deleted() {
+    // Deleting this much takes long enough for the other window to get between.
     let mut long = todo("todo-tickets");
     long["body"]["detail"] = json!("word ".repeat(600_000));
     let app = service_on(with_item(&long)).await;
-    let body = r#"{"action":"set_done","done":true}"#;
-    let act = format!("{TICKETS}/act");
-    let change = call(&app, Method::POST, &act, body);
-    let delete = async {
+    let change = async {
         sleep(Duration::from_millis(5)).await;
-        delete(&app, TICKETS).await
+        let body = r#"{"action":"set_done","done":true}"#;
+        call(&app, Method::POST, &format!("{TICKETS}/act"), body).await
     };
-    let (_, deleted) = tokio::join!(change, delete);
+    let (deleted, changed) = tokio::join!(delete(&app, TICKETS), change);
+    assert_eq!(changed.status, StatusCode::NOT_FOUND);
     let gone = call(&app, Method::GET, TICKETS, "").await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
     assert_eq!(changes(&app, BIN).await, [deleted]);
