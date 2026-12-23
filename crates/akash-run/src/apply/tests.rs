@@ -1,1 +1,154 @@
+use std::{collections::BTreeMap, fs, path::Path};
 
+use akash_kernel::Kernel;
+use akash_proto::{PracticeStep, RunReview};
+use serde_json::json;
+
+use super::*;
+use crate::lab::*;
+
+fn read(path: &str) -> PracticeStep {
+    using("read_file", json!({ "path": path }))
+}
+
+fn write(path: &str, text: &str) -> PracticeStep {
+    using("write_file", json!({ "path": path, "text": text }))
+}
+
+fn edit(path: &str, old: &str, new: &str) -> PracticeStep {
+    let input = json!({ "path": path, "old": old, "new": new });
+    using("edit_file", input)
+}
+
+/// Twelve lines, far enough apart that changes in two of them are two places.
+fn page() -> String {
+    (1..=12).map(|line| format!("line {line}.\n")).collect()
+}
+
+fn with(text: &str, line: usize, new: &str) -> String {
+    text.replace(&format!("line {line}.\n"), &format!("{new}\n"))
+}
+
+/// Changes line 2 and line 11.
+fn two_places() -> Vec<PracticeStep> {
+    vec![
+        read("page.md"),
+        edit("page.md", "line 2.", "agent 2."),
+        edit("page.md", "line 11.", "agent 11."),
+    ]
+}
+
+async fn finished(runs: &Runs, mut script: Vec<PracticeStep>) -> Run {
+    script.push(finish());
+    let run = start(runs, script);
+    until_it(runs, &run, RunState::Ready).await
+}
+
+fn look_at(runs: &Runs, run: &Run) -> RunReview {
+    runs.review(&run.run_id).ok().unwrap()
+}
+
+/// What accepting these places sends, right after a look at the result.
+fn accept(runs: &Runs, run: &Run, blocks: &[u32], replace: &[u32]) -> RunApply {
+    RunApply {
+        run_id: run.run_id.clone(),
+        revision: look_at(runs, run).revision,
+        blocks: blocks.into(),
+        replace: replace.into(),
+    }
+}
+
+fn outcomes(result: RunResult) -> Vec<(String, FileOutcome)> {
+    let files = result.files.into_iter();
+    files.map(|file| (file.path, file.result)).collect()
+}
+
+/// Every file of a project with its text, and every folder.
+fn all(lab: &Lab) -> BTreeMap<String, String> {
+    fn collect(folder: &Path, name: &str, found: &mut BTreeMap<String, String>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            let name = format!("{name}{}", entry.file_name().to_str().unwrap());
+            if entry.file_type().unwrap().is_dir() {
+                let name = format!("{name}/");
+                collect(&entry.path(), &name, found);
+                found.insert(name, String::new());
+            } else {
+                found.insert(name, fs::read_to_string(entry.path()).unwrap());
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    collect(&lab.project(), "", &mut found);
+    found
+}
+
+fn checkpoints(lab: &Lab, runs: &Runs) -> usize {
+    let project = &lab.kernel.projects()[0];
+    runs.0.checkpoints.list(&**project).unwrap().len()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_person_chose_goes_in_and_comes_out_again() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("old.md"), "Old.\n").unwrap();
+    fs::write(lab.project().join("page.md"), page()).unwrap();
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let mut script = two_places();
+    script.extend([
+        write("a/b/new.md", "New.\n"),
+        read("old.md"),
+        using("delete_file", json!({ "path": "old.md" })),
+    ]);
+    let run = finished(&runs, script).await;
+    assert_eq!(all(&lab), before);
+
+    // Everything but the second place in the page.
+    let applied = runs.apply(&accept(&runs, &run, &[0, 1, 2], &[])).unwrap();
+    let shown = &applied.run;
+    assert_eq!((shown.state, shown.can_undo), (RunState::Applied, true));
+    let because = "You put a part of it into the project. 3 files changed.";
+    assert_eq!(shown.because, because);
+    assert!(
+        outcomes(applied)
+            .iter()
+            .all(|(_, is)| *is == FileOutcome::Applied)
+    );
+    let mut expected = before.clone();
+    expected.remove("old.md");
+    expected.extend([
+        ("a/".into(), String::new()),
+        ("a/b/".into(), String::new()),
+        ("a/b/new.md".into(), "New.\n".into()),
+        ("page.md".into(), with(&page(), 2, "agent 2.")),
+    ]);
+    assert_eq!(all(&lab), expected);
+    let twice = conflict(runs.apply(&accept(&runs, &run, &[3], &[])));
+    assert_eq!(twice, "It is in the project already.");
+
+    let undone = runs.undo(&run.run_id).unwrap();
+    let shown = &undone.run;
+    assert_eq!((shown.state, shown.can_undo), (RunState::Ready, false));
+    let because = "You undid it. Nothing of it is in the project any more.";
+    assert_eq!(shown.because, because);
+    assert!(
+        outcomes(undone)
+            .iter()
+            .all(|(_, is)| *is == FileOutcome::Restored)
+    );
+    assert_eq!(all(&lab), before);
+    assert_eq!(checkpoints(&lab, &runs), 0);
+    let twice = conflict(runs.undo(&run.run_id));
+    assert_eq!(twice, "There is nothing to undo.");
+    let shown = now(&runs, &run.run_id);
+    let since = &kinds(&runs, &shown)[run.steps as usize..];
+    assert_eq!(since, [RunStepKind::Applied, RunStepKind::Undone]);
+
+    // The other place on its own, as nothing of the first time is left.
+    let applied = runs.apply(&accept(&runs, &run, &[3], &[])).unwrap();
+    let left_out = |(_, is): &&(String, FileOutcome)| *is == FileOutcome::LeftOut;
+    assert_eq!(outcomes(applied).iter().filter(left_out).count(), 2);
+    let only = with(&page(), 11, "agent 11.");
+    assert_eq!(all(&lab)["page.md"], only);
+}
