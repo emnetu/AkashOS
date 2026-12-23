@@ -17,7 +17,7 @@ use crate::{
         lexicon::{Sense, lexicon},
         words::{Word, stem},
     },
-    offer::{Told, not_possible, opens, verb_of},
+    offer::{Told, is_software, not_possible, opens, verb_of},
 };
 
 use super::text::{quoted, short, spoken};
@@ -124,11 +124,28 @@ impl Answer {
             let mut parts = clauses().flat_map(|clause| &clause.parts);
             parts.any(|part| what(&part.need))
         };
+        // A word that neither their things nor the lexicon know says that it's about something else.
+        let parts = || clauses().flat_map(|clause| &clause.parts);
+        let strange = |part: &&Part| {
+            let known = lexicon().writes(&part.said) && !is_software(&part.said);
+            part.need == Need::Topic && part.echoes.is_empty() && !known
+        };
+        let unknown = parts().filter(strange).count();
+        let subjects = || clauses().flat_map(|clause| clause.topics());
+        let weighing = subjects().filter(|part| !strange(part)).count();
+        let everywhere = |part: &Part| part.echoes.iter().any(|(word, _)| world.everywhere(word));
+        let used = |part: &Part| first.is_some_and(|i| world.uses(i, &part.echoes) >= 0.35);
+        let known = subjects().filter(|part| used(part) || everywhere(part));
+        let all = weighing + unknown;
+        let explained = (all > 0).then(|| known.count() as f32 / all as f32);
+        let counts = |i: usize| subjects().any(|part| world.counts(i, &part.echoes));
         Told {
             refused,
-            item: refused.is_some() && first.is_some()
-                || !topics.is_empty() && whole
-                || clauses().any(|clause| clause.when().is_some()),
+            item: refused.is_some() && first.is_some() || !topics.is_empty() && whole,
+            time: clauses().any(|clause| clause.when().is_some()),
+            explained,
+            counted: unknown == 0 && first.is_some_and(counts),
+            day: matches!(read.intent.scope, Scope::Briefing | Scope::Missed),
             person: says(|need| matches!(need, Need::Who(..))),
             kinds: clauses()
                 .flat_map(|clause| &clause.parts)
@@ -138,6 +155,7 @@ impl Answer {
                 })
                 .map(|part| part.said.clone())
                 .collect(),
+            state: clauses().any(|clause| clause.states().next().is_some()),
         }
     }
 

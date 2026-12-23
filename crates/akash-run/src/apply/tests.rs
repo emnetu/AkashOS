@@ -57,6 +57,7 @@ fn accept(runs: &Runs, run: &Run, blocks: &[u32], replace: &[u32]) -> RunApply {
         revision: look_at(runs, run).revision,
         blocks: blocks.into(),
         replace: replace.into(),
+        runs_later: vec![],
     }
 }
 
@@ -72,6 +73,39 @@ fn all(lab: &Lab) -> BTreeMap<String, String> {
 fn checkpoints(lab: &Lab, runs: &Runs) -> usize {
     let project = &lab.kernel.projects()[0];
     runs.0.checkpoints.list(&**project).unwrap().len()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_works_on_code_about_secrets_but_not_on_what_git_leaves_out() {
+    let lab = Lab::new();
+    let files = ["api_key.rs", "auth/token.ts", "secrets/manager.go"];
+    for file in files {
+        let file = lab.project().join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "wrong\n").unwrap();
+    }
+    fs::write(lab.project().join(".gitignore"), "local_secrets.py\n").unwrap();
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let change = |file: &&str| [read(file), edit(file, "wrong", "right")];
+    let mut script: Vec<_> = files.iter().flat_map(change).collect();
+    // It can make one, because then it knows what is in it.
+    script.push(write("auth/local_secrets.py", "demo\n"));
+    let run = finished(&runs, script).await;
+    let accept = accept(&runs, &run, &[0, 1, 2, 3], &[]);
+    let applied = outcomes(runs.apply(&accept).unwrap());
+    assert!(applied.iter().all(|(_, is)| *is == FileOutcome::Applied));
+    for file in files {
+        assert_eq!(all(&lab)[file], "right\n");
+    }
+
+    // In the project it may have something else in it by now.
+    let undone = outcomes(runs.undo(&run.run_id).unwrap());
+    let why = "It looks private now, so AkashOS leaves it alone.".into();
+    assert_eq!(undone[1].1, FileOutcome::Blocked { why });
+    let mut expected = before;
+    expected.insert("auth/local_secrets.py".into(), "demo\n".into());
+    assert_eq!(all(&lab), expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -138,6 +172,65 @@ async fn what_the_person_chose_goes_in_and_comes_out_again() {
     assert_eq!(outcomes(applied).iter().filter(left_out).count(), 2);
     let only = with(&page(), 11, "agent 11.");
     assert_eq!(all(&lab)["page.md"], only);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_runs_by_itself_needs_a_yes_of_its_own() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("check.sh"), "cargo test\n").unwrap();
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let install = "{ \"scripts\": { \"postinstall\": \"node a.js\" } }\n";
+    let sentence = json!({ "says": "The page is new.", "files": [
+        "check.sh", "package.json", "page.md",
+    ]});
+    let end = json!({ "report": "Done.", "sentences": [sentence] });
+    let script = vec![
+        read("check.sh"),
+        using("delete_file", json!({ "path": "check.sh" })),
+        write("package.json", install),
+        write("page.md", "New.\n"),
+        using("finish", end),
+    ];
+    let run = start(&runs, script);
+    let run = until_it(&runs, &run, RunState::Ready).await;
+    assert_eq!(
+        look_at(&runs, &run).handed.unwrap().sentences[0].blocks,
+        [0, 1, 2]
+    );
+
+    let yes = |files: &[&str], blocks: &[u32]| {
+        let mut asked = accept(&runs, &run, blocks, &[]);
+        asked.runs_later = files.iter().map(|file| (*file).into()).collect();
+        runs.apply(&asked)
+    };
+    for (files, blocks, missing) in [
+        (&[][..], &[0, 1, 2][..], "check.sh"),
+        (&["check.sh"], &[0, 1, 2], "package.json"),
+        (&["package.json"], &[0, 2], "check.sh"),
+    ] {
+        assert_eq!(
+            conflict(yes(files, blocks)),
+            format!(
+                "Nothing was applied, because of {missing}. It does something without being \
+                 opened, so it needs a yes of its own."
+            )
+        );
+    }
+    for (files, blocks) in [
+        (&["page.md"][..], &[2][..]),
+        (&["check.sh"], &[2]),
+        (&["check.sh", "package.json", "other.sh"], &[0, 1, 2]),
+    ] {
+        assert!(matches!(yes(files, blocks), Err(Error::Invalid(_))));
+    }
+    assert_eq!((all(&lab), checkpoints(&lab, &runs)), (before.clone(), 0));
+
+    yes(&["package.json"], &[1, 2]).unwrap();
+    let mut expected = before;
+    expected.insert("package.json".into(), install.into());
+    expected.insert("page.md".into(), "New.\n".into());
+    assert_eq!(all(&lab), expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]

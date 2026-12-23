@@ -2,20 +2,17 @@
 
 use std::sync::Arc;
 
-use akash_proto::{
-    Card, CardKind, Deed, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId,
-    ProviderState, ViewSpec,
-};
+use akash_proto::{Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ViewSpec};
 use leptos::prelude::*;
 
 use super::{
     Drill, Here, Way, kept, mail, note, numbers,
     parts::{Head, Heading},
     pictures, proof,
-    question::name as called,
     room::{columns, height},
     rows::{Days, Rows},
     said::{Top, around, facts, invented, is_opened, maker, only, read, size, title},
+    waiting::{Connect, is_alone},
 };
 use crate::{
     canvas::{
@@ -30,7 +27,7 @@ use crate::{
 };
 
 #[component]
-pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
+pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
     let here = Here::expect();
     let clock = here.clock;
     let (whole, told) = (only(&view, &WHOLE), only(&view, &TOLD));
@@ -85,25 +82,10 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
     // A model may say more about what people wrote. What AkashOS keeps itself needs none.
     let better = view.evidence.is_none() && matches!(view.provenance, Provenance::Local);
     let connect = better.then(|| {
-        let provider = ProviderId::Copilot;
-        let alone = move || {
-            let connected =
-                |state: &ProviderState| matches!(state, ProviderState::Connected { .. });
-            let providers = here.world.shell.providers;
-            !here.thing.kept.get()
-                && providers.with(|all| !all.iter().any(|one| connected(&one.state)))
-        };
         view! {
-            <Show when=alone>
+            <Show when=move || !here.thing.kept.get() && is_alone(here.world)>
                 " \u{b7} "
-                <button
-                    type="button"
-                    class="link"
-                    on:click=move |_| here.world.run(Deed::Connect { provider })
-                >
-                    "Connect "
-                    {called(provider)}
-                </button>
+                <Connect class="link" />
             </Show>
         }
     });
@@ -131,6 +113,7 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
             data-view-id=view.id.clone()
             data-pinned=move || here.thing.kept.get().to_string()
             data-provenance=provenance
+            data-fresh=fresh.then_some("")
             data-whole=whole.then_some("")
             data-told=told.then_some("")
             aria-label=title(&view)
