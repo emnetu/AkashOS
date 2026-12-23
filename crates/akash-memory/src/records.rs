@@ -129,12 +129,7 @@ impl Memories {
         let mut out = Vec::new();
         let mut expired = Vec::new();
         for (id, sealed) in self.fs.sealed_memories()? {
-            let key = book.keys.get(&id).ok_or(Error::Locked)?;
-            let bytes = seal::open(key, &id.0, &sealed)?;
-            let memory: Memory = serde_json::from_slice(&bytes).map_err(|_| Error::Locked)?;
-            if memory.id != id {
-                return Err(Error::Locked);
-            }
+            let memory = book.decode(&id, &sealed)?;
             if memory.fact.expires_ms.is_none_or(|end| end > now) {
                 out.push(memory);
             } else {
@@ -145,6 +140,18 @@ impl Memories {
             self.erase(book, expired)?;
         }
         Ok(out)
+    }
+}
+
+impl Book {
+    pub(super) fn decode(&self, id: &MemoryId, sealed: &[u8]) -> Result<Memory> {
+        let key = self.keys.get(id).ok_or(Error::Locked)?;
+        let bytes = seal::open(key, &id.0, sealed)?;
+        let memory: Memory = serde_json::from_slice(&bytes).map_err(|_| Error::Locked)?;
+        if memory.id != *id {
+            return Err(Error::Locked);
+        }
+        Ok(memory)
     }
 }
 

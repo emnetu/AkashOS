@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use akash_fs::LOGINS;
 use akash_proto::{Deed, Forget, MemoryId, MemoryStatus, Offer};
 use sha2::{Digest, Sha256};
@@ -13,7 +15,7 @@ impl Memories {
         let enabled = book.consent.enabled;
         let (message, offer) = if enabled {
             ("Memory is on.", None)
-        } else if book.keys.is_empty() {
+        } else if book.empty() {
             ("Memory is off.", Some(turn_on()))
         } else {
             (
@@ -66,6 +68,8 @@ impl Memories {
     }
 
     pub(super) fn erase(&self, book: &mut Book, ids: Vec<MemoryId>) -> Result<()> {
+        let removed: BTreeSet<_> = ids.iter().collect();
+        book.declined.retain(|_, id| !removed.contains(id));
         self.erase_keys(book, ids)?;
         self.finish_forgetting(book)
     }
@@ -84,7 +88,8 @@ impl Memories {
             .cloned()
             .collect();
         if !stale.is_empty() {
-            self.erase(book, stale)?;
+            self.erase_keys(book, stale)?;
+            self.finish_forgetting(book)?;
         }
         Ok(())
     }
@@ -97,8 +102,11 @@ impl Memories {
         let ids: Vec<_> = book
             .keys
             .keys()
+            .chain(book.declined.values())
             .filter(|id| includes(id))
             .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect();
         if ids.is_empty() {
             return Err(Error::Missing);

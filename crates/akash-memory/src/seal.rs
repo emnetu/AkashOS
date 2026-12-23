@@ -23,6 +23,9 @@ const NONCE: usize = 24;
 pub(super) struct Book {
     pub consent: MemoryConsent,
     pub keys: BTreeMap<MemoryId, Zeroizing<[u8; 32]>>,
+    /// Scoped fingerprints only, so undo still counts after the bin empties.
+    #[serde(default)]
+    pub declined: BTreeMap<String, MemoryId>,
     #[serde(default)]
     pub erasing: Vec<MemoryId>,
     #[serde(skip)]
@@ -30,6 +33,10 @@ pub(super) struct Book {
 }
 
 impl Book {
+    pub fn empty(&self) -> bool {
+        self.keys.is_empty() && self.declined.is_empty() && self.erasing.is_empty()
+    }
+
     pub fn open(fs: &AkashFs, kernel: &dyn Kernel) -> Result<(Self, bool)> {
         let Some(record) = fs.record(LOGINS, SLOT)? else {
             return Ok((Self::default(), false));
@@ -49,7 +56,7 @@ impl Book {
 
 impl Memories {
     pub(super) fn write(&self, book: &Book, next: Option<&[u8; 32]>) -> Result<()> {
-        if !book.consent.enabled && book.keys.is_empty() && book.erasing.is_empty() {
+        if !book.consent.enabled && book.empty() {
             self.fs.remove_record(LOGINS, SLOT)?;
             return Ok(());
         }

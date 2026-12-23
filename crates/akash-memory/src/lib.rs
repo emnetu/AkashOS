@@ -50,7 +50,7 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// One per store. Only keys stay in memory, not a second copy of the sentences.
+/// One per store. The book never carries a second copy of the sentences.
 pub struct Memories {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
@@ -93,7 +93,7 @@ impl Memories {
     /// cut keeps only that wrapping, without rewriting even the undo revisions.
     pub fn prepare_key_change(self, next: &[u8; 32]) -> Result<()> {
         let book = self.lock()?;
-        if book.consent.enabled || !book.keys.is_empty() {
+        if book.consent.enabled || !book.empty() {
             self.write(&book, Some(next))?;
         }
         Ok(())

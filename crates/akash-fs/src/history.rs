@@ -233,6 +233,20 @@ impl AkashFs {
             .collect())
     }
 
+    /// Only the current sealed value about to be undone, never a past version.
+    /// The service serializes this and the undo with other memory changes.
+    pub fn memory_to_undo(&self, seq: u64) -> Result<Option<(MemoryId, Vec<u8>)>> {
+        let Some(PastChange {
+            target: HistoryTarget::Memory { id },
+            can_undo: true,
+            ..
+        }) = self.past_change(Some(seq))?
+        else {
+            return Ok(None);
+        };
+        Ok(self.record(MEMORIES, &id.0)?.map(|bytes| (id, bytes)))
+    }
+
     /// A key is still needed if its memory is here, or the history could bring
     /// it back. Look at both in one snapshot, including during a concurrent undo.
     pub fn retained_memory_ids(&self) -> Result<BTreeSet<MemoryId>> {

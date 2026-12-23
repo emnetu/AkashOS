@@ -59,7 +59,7 @@ async fn undo(State(services): Shared, Path(seq): Path<u64>) -> Reply<Json<UndoO
     wait(services, move |services| {
         let outcome = {
             let _alone = services.alone();
-            services.fs.by(Actor::Person).undo(seq)?
+            services.memories.undo(seq)?
         };
         let mut outcome = outcome.ok_or_else(|| {
             let words = "This change can no longer be undone.";

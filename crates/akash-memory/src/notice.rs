@@ -1,13 +1,37 @@
-use akash_proto::{MemorySource, Remembered};
+use akash_proto::{Actor, MemorySource, Remember, Remembered, UndoOutcome};
+use sha2::{Digest, Sha256};
 
-use crate::{Candidate, Memories, Result, candidate::normalized};
+use crate::{Candidate, Error, Memories, Result, candidate::normalized};
+
+fn fingerprint(fact: &Remember) -> Result<String> {
+    let bytes = serde_json::to_vec(&(&fact.scope, normalized(&fact.sentence)))
+        .map_err(|_| Error::Invalid)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
 
 impl Memories {
+    /// Persist the veto before the undo. If interrupted, replaying the undo
+    /// is safe and cannot leave a removed sentence eligible for noticing.
+    pub fn undo(&self, seq: u64) -> Result<Option<UndoOutcome>> {
+        let person = self.fs.by(Actor::Person);
+        let Some((id, sealed)) = self.fs.memory_to_undo(seq)? else {
+            return Ok(person.undo(seq)?);
+        };
+        let mut book = self.lock()?;
+        let memory = book.decode(&id, &sealed)?;
+        book.declined.insert(fingerprint(&memory.fact)?, id);
+        self.save(&mut book)?;
+        Ok(person.undo(seq)?)
+    }
+
     /// Only the original candidate can cross this boundary, not model prose.
     /// Check again under the same lock as a correction or a change of consent.
     pub fn notice(&self, candidate: Candidate) -> Result<Option<Remembered>> {
         let mut book = self.enabled()?;
         let fact = candidate.fact;
+        if book.declined.contains_key(&fingerprint(&fact)?) {
+            return Ok(None);
+        }
         let line = normalized(&fact.sentence);
         let subject = topic(&line);
         let mut previous = None;
@@ -96,7 +120,11 @@ fn topic(line: &str) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use akash_proto::{Actor, Ask, AskMemory, MemoryInput, MemoryScope, PlaceId};
+    use std::sync::Arc;
+
+    use akash_fs::AkashFs;
+    use akash_kernel::Kernel;
+    use akash_proto::{Ask, AskMemory, Deed, Forget, MemoryInput, MemoryScope, PlaceId};
 
     use super::*;
     use crate::tests::{fact, on};
@@ -136,13 +164,35 @@ mod tests {
             all.iter()
                 .all(|m| m.fact.sentence == new && m.source.guessed())
         );
-        store
-            .fs
-            .by(Actor::Person)
-            .undo(change.undo)
-            .unwrap()
-            .unwrap();
+        store.undo(change.undo).unwrap().unwrap();
         assert!(store.export().unwrap().contains(&first.memory));
+        assert!(store.notice(typed(new, "lake")).unwrap().is_none());
+    }
+
+    #[test]
+    fn undo_prevents_noticing_again_after_restart_until_forgotten() {
+        let (kernel, store) = on();
+        let line = "I prefer green labels.";
+        let first = store.notice(typed(line, "lake")).unwrap().unwrap();
+        store.undo(first.undo).unwrap().unwrap();
+        kernel.set_now_ms(kernel.now_ms() + akash_proto::HISTORY_DAYS * 86_400_000);
+        let disk = Arc::new(kernel.after_power_cut(1));
+        let fs = Arc::new(AkashFs::open(disk.clone()).unwrap());
+        let store = Memories::open(fs, disk).unwrap();
+        assert!(
+            store
+                .notice(typed("I prefer  green labels", "lake"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(store.notice(typed(line, "river")).unwrap().is_some());
+        let target = Forget::One(first.memory.id);
+        let offer = store.preview_forget(target.clone()).unwrap();
+        let Deed::ForgetMemories { seen, .. } = offer.deed else {
+            panic!()
+        };
+        store.forget(&target, &seen).unwrap();
+        assert!(store.notice(typed(line, "lake")).unwrap().is_some());
     }
 
     #[test]
