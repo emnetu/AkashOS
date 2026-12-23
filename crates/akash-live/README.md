@@ -215,6 +215,9 @@ Each of `files` has `path`, `old_path` for moves, `kind`, executable flags,
 `hunks` in the format above and an optional `issue`. The comparison pairs
 identical moves by object ID. For at most eight unmatched additions and
 eight deletions it also compares word sequences in short text files.
+For working files, `kind: "line_endings"` with no hunks means only LF/CRLF
+differs. This is a complete comparison, not an `issue`. A missing final
+newline is a real edit. Context lines retain the working file's endings.
 `partial` comes with `reasons`: do not present omitted lines as unchanged.
 The whole-project preview caps hunks at 64 files and about 1 MiB in total;
 request a path separately for `file_required`. At most 4,096 changed paths.
@@ -263,8 +266,16 @@ This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
 local ignore files. For `git clone --local` the kernel permits shared
 object files only after verifying the loose object ID or the pack and
 v2 pack-index checksums against their names. Hard-linked working files,
-refs and Git indexes are still refused. Working bytes are compared literally: no filters or
-line-ending conversion. The compact status reports both paths of a rename
+refs and Git indexes are still refused.
+
+Status, folder marks and working comparisons first compare exact bytes.
+For UTF-8 text without NUL, a CRLF checkout matching an LF blob after
+conversion also counts as clean. Without Git settings this cannot be
+distinguished from manually converting LF to CRLF with `core.autocrlf=false`.
+An exact match to a staged blob takes precedence. Working line history and
+diffs match lines across LF/CRLF changes. Comparisons between stored Git
+objects, binary data and editor revision checks remain byte-exact. No Git
+filters run. The compact status reports both paths of a rename
 as delete/add; `diff` pairs them. Only editor-visible
 untracked files are listed. No split or sparse indexes, recursive submodule
 inspection, network requests, issues or pull requests.
