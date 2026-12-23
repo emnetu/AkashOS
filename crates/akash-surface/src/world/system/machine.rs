@@ -216,7 +216,8 @@ impl Machine {
         }
     }
 
-    /// Why it's slow, in one sentence, for someone who is where they are now.
+    /// Why it's slow, in one sentence, for someone who is where they are now. Where nothing can
+    /// be measured the page has the rest.
     pub fn why(self, world: World) -> Option<String> {
         let here = world.here().map(|place| place.key);
         let is_here = |owner: &MachineOwner| {
@@ -225,7 +226,10 @@ impl Machine {
         };
         self.now.with(|now| match now {
             Now::Unheard => None,
-            Now::Blind => Some(Computer::here().blind().into()),
+            Now::Blind => {
+                let first = Computer::here().blind().split_inclusive('.').next();
+                first.map(Into::into)
+            }
             Now::Measured(loads) => words::why(loads, |owner| self.who(world, owner), is_here),
         })
     }

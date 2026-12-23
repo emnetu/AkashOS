@@ -171,11 +171,11 @@ fn theirs(glance: &Glance, clock: Clock) -> Vec<Theirs> {
         .collect()
 }
 
-/// What the computer is doing is an answer here, so its line asks for it.
+/// How much memory is in use is an answer here, so its line asks for it.
 fn answered(mut offers: Vec<Offer>, text: &str) -> Vec<Offer> {
     for offer in &mut offers {
         if let Deed::ShowMachine {
-            about: MachineQuestion::Memory | MachineQuestion::Processor,
+            about: MachineQuestion::Memory,
         } = offer.deed
         {
             offer.deed = Deed::Ask {
@@ -223,9 +223,12 @@ pub fn ordered(
     question: Option<Offer>,
     found: Option<&Found>,
 ) -> Lines {
+    // The page about the computer is offered only when every word is about that, and there
+    // someone can do something about it.
+    let page = |offer: &Offer| matches!(offer.deed, Deed::ShowMachine { .. });
     let (exact, others): (Vec<_>, Vec<_>) = others
         .into_iter()
-        .partition(|offer| words.are(&offer.label));
+        .partition(|offer| page(offer) || words.are(&offer.label));
     // Whoever typed the beginning of a line means that line.
     let (begun, mut rest): (Vec<_>, Vec<_>) = others
         .into_iter()
@@ -247,15 +250,7 @@ pub fn ordered(
         theirs,
         ..
     } = understood;
-    // The window has every reading of the computer, so its own line says why it's slow.
-    let machine = |offer: &Offer| match offer.deed {
-        Deed::ShowMachine { about } => Some(about),
-        _ => None,
-    };
-    let ours = [&exact, &begun, &rest].into_iter().flatten();
-    let ours: Vec<_> = ours.filter_map(machine).collect();
-    let is_ours = |offer: &Offer| machine(offer).is_some_and(|about| ours.contains(&about));
-    understood.retain(|offer| !(can && refuses(offer) || is_ours(offer)));
+    understood.retain(|offer| !(can && refuses(offer)));
     let inside = if understood.is_empty() {
         inside
     } else {
@@ -350,6 +345,8 @@ fn is_same(a: &Deed, b: &Deed) -> bool {
     match (a, b) {
         (Deed::Compare { project: a, .. }, Deed::Compare { project: b, .. }) => a == b,
         (Deed::PrepareRun { .. }, Deed::PrepareRun { .. }) => true,
+        // One page shows who takes the time and the memory of the computer.
+        (Deed::ShowMachine { .. }, Deed::ShowMachine { .. }) => true,
         _ => a == b || setting(a).is_some() && setting(a) == setting(b),
     }
 }
@@ -453,14 +450,22 @@ mod tests {
         ];
         assert_eq!(labels(&lines.above), above);
         assert!(lines.below.is_empty(), "Nobody asked for files");
+        let busy = Deed::ShowMachine {
+            about: MachineQuestion::Processor,
+        };
+        let request = "what is using the processor".to_owned();
         let lines = ordered(
-            &Words::new(text),
-            heard(vec![offer("Why it is slow", Deed::ShowMachine { about })]),
+            &Words::new(&request),
+            heard(vec![
+                offer("What keeps it busy", Deed::Ask { request }),
+                offer("What keeps the processor busy", busy),
+            ]),
             vec![offer("See what's running", Deed::ShowMachine { about })],
             question.clone(),
             None,
         );
-        assert_eq!(labels(&lines.above), ["See what's running", "Ask"]);
+        let above = ["See what's running", "What keeps it busy", "Ask"];
+        assert_eq!(labels(&lines.above), above);
         // "HourTick" could be a file, so what was found stands before the question.
         let inside = vec![offer("Find it in files", find("find HourTick"))];
         let lines = ordered(
