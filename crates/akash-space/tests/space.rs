@@ -399,6 +399,19 @@ fn the_work_gives_what_is_opened_beside_it_only_as_much_as_that_needs() {
 }
 
 #[test]
+fn what_has_the_whole_width_gives_some_of_it_to_what_is_opened_beside_it() {
+    let page = Size { w: 440.0, h: 280.0 };
+    for (width, beside_a_page) in [(1188.0, 708.0), (1336.0, 856.0), (3192.0, 2712.0)] {
+        let whole = |open| {
+            let Slot { rect, scale } = table(width).whole(open);
+            (rect.x, rect.y, rect.w, rect.bottom(), scale)
+        };
+        assert_eq!(whole(None), (0.0, 112.0, width, 560.0, 1.0));
+        assert_eq!(whole(Some(page)), (0.0, 112.0, beside_a_page, 560.0, 1.0));
+    }
+}
+
+#[test]
 fn something_new_waits_until_nobody_has_to_move_for_it() {
     let size = Size { w: 700.0, h: 440.0 };
     for (width, room) in [(1188.0, 0), (1336.0, 0), (1782.0, 2), (3192.0, 3)] {

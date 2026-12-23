@@ -209,7 +209,8 @@ impl World {
         let things = own
             .into_iter()
             .flatten()
-            .chain(open.filter(|thing| thing.placed.get_untracked()))
+            .chain(open)
+            .filter(|thing| thing.placed.get_untracked())
             .map(|thing| Part::Thing(thing.key));
         let said = place.into_iter().flat_map(|place| {
             let asks = self.needs(place).h > 0.0;

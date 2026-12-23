@@ -99,6 +99,8 @@ pub struct Place {
     /// The things that share what is seen at once, in the order of their columns. What came
     /// while somebody was working here waits below everything.
     sharing: StoredValue<Vec<Key>>,
+    /// The thing that has the whole width for now, and covers what stands beside it.
+    wide: RwSignal<Option<Key>>,
     /// When it was last drawn, came into sight, or had someone come to it, until they do
     /// something there.
     came: StoredValue<f64>,
@@ -209,7 +211,8 @@ pub struct Thing {
     pub near: RwSignal<bool>,
     /// Its contents have been made. They are kept, whether or not they show.
     pub filled: RwSignal<bool>,
-    /// A loose thing is measured before it gets its spot.
+    /// Whether it is there to be seen. A loose thing is measured before it gets its spot,
+    /// and in a place something with the whole width may cover it.
     pub placed: RwSignal<bool>,
     /// Where the caret was when someone left.
     pub last: StoredValue<Option<Field>, LocalStorage>,
@@ -224,6 +227,10 @@ impl PartialEq for Thing {
 impl Thing {
     fn stands_aside(&self) -> bool {
         self.aside && self.placed.get_untracked() && !self.kept.get_untracked()
+    }
+
+    fn is_covered(&self) -> bool {
+        !self.loose && !self.placed.get_untracked()
     }
 }
 
@@ -390,6 +397,7 @@ impl World {
             takes: RwSignal::new(Takes::GUESS),
             table: RwSignal::new(self.room.get_untracked().table(Takes::GUESS, 0)),
             sharing: StoredValue::new(Vec::new()),
+            wide: RwSignal::new(None),
             came: StoredValue::new(f64::NEG_INFINITY),
             laid: StoredValue::new(f64::NEG_INFINITY),
             in_sight: RwSignal::new(false),
@@ -519,6 +527,48 @@ impl World {
         });
         if waits == Some(true) {
             self.arrange(place);
+        }
+    }
+
+    /// Gives a thing the whole width of its place, or takes that back. It stays as tall as
+    /// everything there, and its text keeps its size. What it covers keeps its own spot and
+    /// width, so nothing in there is laid out anew, and `Esc` and the arrows pass it by. It
+    /// is there again when this ends, or when somebody goes into it: a link, `Esc` out of an
+    /// answer, a comparison. Whatever is open beside the work stands beside this instead.
+    pub fn wide(&self, thing: Thing, wide: bool) {
+        let place = thing.place.filter(|_| !thing.loose);
+        let Some(place) = place.and_then(|key| self.place(key)) else {
+            return;
+        };
+        if (place.wide.get_untracked() == Some(thing.key)) == wide {
+            return;
+        }
+        if wide {
+            self.let_in(place, thing.key, None);
+        }
+        place.wide.set(wide.then_some(thing.key));
+        self.lay(place, Some(thing));
+        let in_hand = self.at.get_untracked().thing;
+        match in_hand.and_then(|key| self.thing(key)) {
+            Some(in_hand) if in_hand == thing => self.look_into(thing),
+            Some(in_hand) if in_hand.is_covered() => self.approach(thing),
+            _ => {}
+        }
+    }
+
+    /// Whether a thing has the whole width of its place.
+    pub fn is_wide(&self, thing: Thing) -> bool {
+        let place = thing.place.and_then(|key| self.place(key));
+        place.is_some_and(|place| place.wide.get() == Some(thing.key))
+    }
+
+    /// Somebody goes into this, so nothing may cover it any more.
+    pub fn uncover(&self, thing: Key) {
+        let covered = self.thing(thing).filter(Thing::is_covered);
+        let place = covered.and_then(|thing| self.place(thing.place?));
+        if let Some(place) = place {
+            place.wide.set(None);
+            self.lay(place, covered);
         }
     }
 
@@ -689,13 +739,21 @@ impl World {
             .collect();
         let open = self.aside(place).first().copied();
         let open = open.map(|thing| self.size_beside(place, thing));
-        let slots = place
-            .table
-            .get_untracked()
-            .arrange_with(&sizes, share, open);
-        for (thing, slot) in things.into_iter().zip(slots) {
+        let table = place.table.get_untracked();
+        let wide = place.wide.get_untracked();
+        let wide = things.iter().position(|thing| Some(thing.key) == wide);
+        let mut slots = table.arrange_with(&sizes, share, open.filter(|_| wide.is_none()));
+        let cover = wide.map(|at| {
+            slots[at] = table.whole(open);
+            (at, slots[at].rect)
+        });
+        for (at, (thing, slot)) in things.into_iter().zip(slots).enumerate() {
             if thing.slot.get_untracked() != slot {
                 thing.slot.set(slot);
+            }
+            let is_there = cover.is_none_or(|(wide, by)| at == wide || !by.touches(&slot.rect));
+            if thing.placed.get_untracked() != is_there {
+                thing.placed.set(is_there);
             }
         }
     }
@@ -964,10 +1022,8 @@ impl World {
         let from = match thing.and_then(|key| self.thing(key)) {
             Some(thing) => self.rect(thing).center(),
             None => {
-                let first = place
-                    .and_then(|key| self.place(key))
-                    .and_then(|place| place.things.with_untracked(|t| t.first().copied()));
-                if let Some(first) = first {
+                let mut here = near.iter().filter(|thing| thing.place == place);
+                if let Some(first) = here.find(|thing| !thing.loose).copied() {
                     self.choose(first);
                 }
                 return;
@@ -997,6 +1053,7 @@ impl World {
             .into_iter()
             .filter(|place| place.in_sight.get_untracked() || Some(place.key) == here)
             .flat_map(|place| place.things.get_untracked())
+            .filter(|thing| !thing.is_covered())
             .chain(self.loose.get_untracked())
             .collect()
     }
@@ -1394,6 +1451,7 @@ impl World {
         }
         let needs = Some(self.needs(place)).filter(|needs| needs.h > 0.0);
         let things = place.things.get_untracked().into_iter();
+        let things = things.filter(|thing| !thing.is_covered());
         [self.head(place)]
             .into_iter()
             .chain(needs)
@@ -1430,6 +1488,9 @@ impl World {
                 .update(|things| things.retain(|open| *open != thing));
             if place.last.get_value() == Some(thing.key) {
                 place.last.set_value(None);
+            }
+            if place.wide.get_untracked() == Some(thing.key) {
+                place.wide.set(None);
             }
         }
         // The work has its whole width again before anyone is back in it.

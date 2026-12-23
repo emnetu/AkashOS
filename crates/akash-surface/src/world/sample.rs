@@ -11,9 +11,10 @@ use akash_space::Size;
 use gloo_net::http::Request;
 use leptos::prelude::*;
 use serde::Deserialize;
+use web_sys::KeyboardEvent;
 
 use super::{
-    areas,
+    areas, keys,
     state::{self, New, NewPlace, Thing, World},
 };
 
@@ -138,7 +139,7 @@ impl Body {
         Size { w, h }
     }
 
-    pub fn draw(self, _world: World, thing: Thing) -> AnyView {
+    pub fn draw(self, world: World, thing: Thing) -> AnyView {
         let text = self.text.to_string();
         let name = thing.title.get_untracked();
         match self.kind {
@@ -164,12 +165,28 @@ impl Body {
                 ></textarea>
             }
             .into_any(),
-            Kind::Log => view! {
-                <pre class="w-log" data-field="log" data-first tabindex="0" aria-label=name>
-                    {text}
-                </pre>
+            Kind::Log => {
+                // Long lines have the key of a terminal for the whole width.
+                let widen = move |event: KeyboardEvent| {
+                    if keys::pressed("Ctrl Shift `", &event) {
+                        event.prevent_default();
+                        world.wide(thing, !untrack(|| world.is_wide(thing)));
+                    }
+                };
+                view! {
+                    <pre
+                        class="w-log"
+                        data-field="log"
+                        data-first
+                        tabindex="0"
+                        aria-label=name
+                        on:keydown=widen
+                    >
+                        {text}
+                    </pre>
+                }
+                .into_any()
             }
-            .into_any(),
             Kind::Letter => view! {
                 <div class="w-letter">
                     <div class="w-letter-text" data-field="letter" tabindex="0" aria-label=name>

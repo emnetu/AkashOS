@@ -162,6 +162,16 @@ impl Table {
         slots
     }
 
+    /// Where the one thing stands that has the whole width for now, except for what is open
+    /// beside it.
+    pub fn whole(&self, open: Option<Size>) -> Slot {
+        let size = Size {
+            w: self.width,
+            h: 0.0,
+        };
+        self.arrange_with(&[size], 1, open)[0]
+    }
+
     /// Makes room at the right for something of this size, and says how far down what
     /// stands there has to begin. The work gives up as much width as that takes.
     fn give_way(&self, columns: &mut [(f64, f64)], open: Size) -> f64 {
