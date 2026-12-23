@@ -12,6 +12,9 @@ use super::{
     text::{How, Line, Moved, Span, Spot, Text, behind, same},
 };
 
+/// How long a sentence stays at least.
+const READING_MS: f64 = 4_000.0;
+
 /// How what stands here compares with the file on disk.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Standing {
@@ -27,8 +30,8 @@ pub enum Standing {
 pub struct Note {
     pub text: String,
     pub undo: Option<Undo>,
-    /// It stays while someone types, because they haven't seen it yet.
-    pub stays: bool,
+    /// When the next letter may take it away.
+    until: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +51,8 @@ pub struct Draft {
     /// Goes up with every change that was made here.
     pub edits: RwSignal<u32>,
     pub saving: RwSignal<bool>,
+    /// Someone pressed save again before the last one was done.
+    pub again: StoredValue<bool>,
     /// Changes that aren't drawn yet.
     moves: StoredValue<Vec<Moved>>,
     disk: StoredValue<Disk, LocalStorage>,
@@ -76,6 +81,7 @@ impl Draft {
             note: RwSignal::new(None),
             edits: RwSignal::new(0),
             saving: RwSignal::new(false),
+            again: StoredValue::new(false),
             moves: StoredValue::new(Vec::new()),
             disk: StoredValue::new_local(Disk::default()),
             before: StoredValue::new_local(None),
@@ -86,9 +92,15 @@ impl Draft {
         self.standing.get_untracked() != Standing::Saved
     }
 
+    /// Something new can come while someone types, so it stays long enough to be read. What
+    /// can be undone goes with the next letter, because then it is no longer the last thing.
     pub fn say(&self, text: impl Into<String>, undo: Option<Undo>) {
-        let (text, stays) = (text.into(), undo.is_none());
-        self.note.set(Some(Note { text, undo, stays }));
+        let until = match undo {
+            Some(_) => 0.0,
+            None => now() + READING_MS,
+        };
+        let text = text.into();
+        self.note.set(Some(Note { text, undo, until }));
     }
 }
 
@@ -120,7 +132,7 @@ impl File {
         self.draft.moves.update_value(|moves| moves.push(moved));
         self.span.set(span);
         self.compare();
-        let is_over = |note: &Option<Note>| note.as_ref().is_some_and(|note| !note.stays);
+        let is_over = |note: &Option<Note>| note.as_ref().is_some_and(|note| note.until < now());
         if self.draft.note.with_untracked(is_over) {
             self.draft.note.set(None);
         }
@@ -160,8 +172,24 @@ impl File {
         self.saved(base);
     }
 
-    /// Someone else saved the file. What was typed here stays, and what they changed
-    /// elsewhere comes in. Says what came.
+    /// Someone else saved the file.
+    pub fn hear(&self, theirs: Vec<Line>) {
+        let is_draft = self.draft.is_open();
+        let came = self.meet(theirs);
+        if self.draft.standing.get_untracked() == Standing::Two {
+            // The two versions speak for themselves.
+            self.draft.note.set(None);
+        } else if let Some(came) = came {
+            let told = match is_draft {
+                true => format!("{came} Your draft stayed put."),
+                false => came,
+            };
+            self.draft.say(told, None);
+        }
+    }
+
+    /// Brings in what someone else changed. What was typed here stays, also where both
+    /// changed the same lines. Says what came.
     pub fn meet(&self, theirs: Vec<Line>) -> Option<String> {
         let is_draft = self.draft.is_open();
         let found = self.text.with_value(|text| {
@@ -196,13 +224,13 @@ impl File {
             disk.base = rebase(&disk.base, &theirs, &found.clashes);
             disk.saved = theirs;
         });
-        self.span
-            .set(self.text.with_value(|text| text.clamp_span(span)));
         self.compare();
-        said(&found.bring).map(|came| match is_draft {
-            true => format!("{came} Your draft stayed put."),
-            false => came,
-        })
+        if !found.bring.is_empty() {
+            self.span
+                .set(self.text.with_value(|text| text.clamp_span(span)));
+            self.turn.update(|turn| *turn += 1);
+        }
+        said(&found.bring)
     }
 
     /// Finds out whether what stands here is saved.
@@ -237,6 +265,10 @@ impl File {
             draft.standing.set(standing);
         }
     }
+}
+
+fn now() -> f64 {
+    window().performance().map_or(0.0, |clock| clock.now())
 }
 
 /// "Line 8 was saved from elsewhere."

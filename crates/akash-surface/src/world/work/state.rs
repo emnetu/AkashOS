@@ -576,8 +576,7 @@ impl Work {
         if file.state.get_untracked() != State::Ready {
             file.state.set(State::Loading);
         }
-        let turn = file.asked.get_value().wrapping_add(1);
-        file.asked.set_value(turn);
+        let turn = file.next_turn();
         let work = *self;
         spawn_local(async move {
             let question = OpenFile {
@@ -628,6 +627,13 @@ impl File {
         format!("file-{}", self.key)
     }
 
+    /// Whatever was asked about it before counts no longer.
+    pub fn next_turn(&self) -> u32 {
+        let turn = self.asked.get_value().wrapping_add(1);
+        self.asked.set_value(turn);
+        turn
+    }
+
     /// "41 lines", once the text is there.
     pub fn long(&self) -> Option<String> {
         self.turn.track();
@@ -656,12 +662,10 @@ impl File {
         }
         self.revision.set_value(read.revision);
         if was_there {
-            if let Some(came) = self.meet(split(&read.text).0) {
-                self.draft.say(came, None);
-            }
-        } else {
-            self.begin(Text::new(&read.text));
+            self.hear(split(&read.text).0);
+            return;
         }
+        self.begin(Text::new(&read.text));
         let wanted = self.wanted.get_value();
         self.wanted.set_value(None);
         self.span.update(|span| {

@@ -12,6 +12,7 @@ mod hits;
 mod lines;
 mod merge;
 mod query;
+mod save;
 mod service;
 mod spot;
 mod start;

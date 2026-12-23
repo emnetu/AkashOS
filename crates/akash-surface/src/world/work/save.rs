@@ -175,17 +175,17 @@ impl File {
             return;
         };
         self.revision.set_value(current.revision);
-        let came = self.came(split(&current.text).0);
+        let came = self.meet(split(&current.text).0);
         match (self.draft.standing.get_untracked(), came) {
             // The two versions speak for themselves.
             (Standing::Two, _) => self.draft.note.set(None),
             (Standing::Saved, _) => self.draft.say("Saved", None),
             (Standing::Draft, Some(came)) => {
-                self.draft
-                    .say(format!("{came} Ctrl S saves both."), None);
+                self.draft.say(format!("{came} Ctrl S saves both."), None);
             }
             (Standing::Draft, None) => {
-                self.draft.say(format!("Not saved. {} {SAFE}", refused.message), None);
+                self.draft
+                    .say(format!("Not saved. {} {SAFE}", refused.message), None);
             }
         }
     }
