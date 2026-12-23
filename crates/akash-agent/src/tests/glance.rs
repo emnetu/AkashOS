@@ -223,7 +223,7 @@ fn keystrokes() {
             };
             let here = super::offers::here("");
             let start = Instant::now();
-            agent.glance(&ask, here, &|_| None).unwrap();
+            agent.glance(&ask, here, &|_| None, &|| None).unwrap();
             let took = start.elapsed().as_secs_f64() * 1000.0;
             times.push(took);
             slowest.push((took, ask.query));

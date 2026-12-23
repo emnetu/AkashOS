@@ -1,14 +1,21 @@
 //! Check the container before accepting a lease. The worker never sets up a
 //! sandbox itself and must not start as a normal program on the host.
 
+#[cfg(target_os = "linux")]
+use std::{
+    fs, io,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::Path,
+};
+
+#[cfg(target_os = "linux")]
+use akash_kernel::WorkspaceIds;
+
 pub const HOME: &str = "/home/workspace";
 pub const PROJECT: &str = "/work";
 
 #[cfg(target_os = "linux")]
-pub fn check(session: bool) -> std::io::Result<akash_kernel::WorkspaceIds> {
-    use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
-
-    use akash_kernel::WorkspaceIds;
+pub fn check(session: bool) -> io::Result<WorkspaceIds> {
     use nix::{
         sys::prctl,
         unistd::{AccessFlags, Uid, User, access, getppid},
@@ -71,26 +78,12 @@ pub fn check(session: bool) -> std::io::Result<akash_kernel::WorkspaceIds> {
             "Check the workspace mounts and read-only root.",
         ));
     }
-    let project = fs::symlink_metadata(PROJECT)?;
-    let home = fs::symlink_metadata(HOME)?;
-    let bridge = fs::symlink_metadata("/bridge")?;
-    if !project.is_dir()
-        || !home.is_dir()
-        || home.uid() != ids.worker
-        || home.gid() != ids.group
-        || home.mode() & 0o777 != 0o700
-        || !bridge.is_dir()
-        || bridge.uid() != ids.worker
-        || bridge.gid() != ids.group
-        || bridge.mode() & 0o777 != 0o750
-        || [home, bridge]
-            .iter()
-            .any(|dir| (dir.dev(), dir.ino()) == (project.dev(), project.ino()))
-    {
-        return Err(io::Error::other(
-            "The project, home and bridge must be separate directories.",
-        ));
-    }
+    prepare_home(
+        Path::new(HOME),
+        Path::new(PROJECT),
+        Path::new("/bridge"),
+        ids,
+    )?;
     for dir in [PROJECT, HOME, "/bridge", "/tmp"] {
         access(
             dir,
@@ -98,6 +91,42 @@ pub fn check(session: bool) -> std::io::Result<akash_kernel::WorkspaceIds> {
         )?;
     }
     Ok(ids)
+}
+
+#[cfg(target_os = "linux")]
+fn prepare_home(path: &Path, project: &Path, bridge: &Path, ids: WorkspaceIds) -> io::Result<()> {
+    use rustix::{fs::lremovexattr, io::Errno};
+
+    let home = fs::symlink_metadata(path)?;
+    let project = fs::symlink_metadata(project)?;
+    let bridge = fs::symlink_metadata(bridge)?;
+    let identity = |dir: &fs::Metadata| (dir.dev(), dir.ino());
+    if !project.is_dir()
+        || !home.is_dir()
+        || home.uid() != ids.worker
+        || home.gid() != ids.group
+        || !bridge.is_dir()
+        || bridge.uid() != ids.worker
+        || bridge.gid() != ids.group
+        || bridge.mode() & 0o777 != 0o750
+        || identity(&home) == identity(&project)
+        || identity(&home) == identity(&bridge)
+        || identity(&bridge) == identity(&project)
+    {
+        return Err(io::Error::other(
+            "The project, home and bridge must be separate directories.",
+        ));
+    }
+    if home.mode() & 0o7777 != 0o700 {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    for name in ["system.posix_acl_access", "system.posix_acl_default"] {
+        match lremovexattr(path, name) {
+            Ok(()) | Err(Errno::NODATA | Errno::OPNOTSUPP) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -165,6 +194,37 @@ fn mounts_allowed(info: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_separate_workspace_home_is_made_private_again() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let bridge = tempfile::tempdir().unwrap();
+        let owner = fs::metadata(home.path()).unwrap();
+        let ids = WorkspaceIds {
+            worker: owner.uid(),
+            group: owner.gid(),
+            service: owner.uid(),
+        };
+        fs::set_permissions(bridge.path(), fs::Permissions::from_mode(0o750)).unwrap();
+        fs::set_permissions(project.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let prepare = |path| prepare_home(path, project.path(), bridge.path(), ids);
+        assert!(prepare(project.path()).is_err());
+        assert!(prepare(bridge.path()).is_err());
+        let mode = |path| fs::metadata(path).unwrap().mode() & 0o7777;
+        assert_eq!(mode(project.path()), 0o755);
+        assert_eq!(mode(bridge.path()), 0o750);
+
+        let saved = home.path().join("note");
+        fs::write(&saved, "kept").unwrap();
+        for bits in [0o755, 0, 0o700] {
+            fs::set_permissions(home.path(), fs::Permissions::from_mode(bits)).unwrap();
+            prepare(home.path()).unwrap();
+            assert_eq!(mode(home.path()), 0o700);
+            assert_eq!(fs::read_to_string(&saved).unwrap(), "kept");
+        }
+    }
 
     #[test]
     fn refuse_incomplete_writable_or_extra_mounts() {

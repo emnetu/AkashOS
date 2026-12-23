@@ -154,6 +154,7 @@ impl Reading {
             revision: self.review.revision.clone(),
             blocks: Vec::new(),
             replace: Vec::new(),
+            runs_later: Vec::new(),
         };
         let mut blocked = None;
         let mut withheld = false;
@@ -165,11 +166,14 @@ impl Reading {
                     continue;
                 }
                 // Neither a sentence nor consent to unasked work grants this permission.
-                if self.later.contains_key(&block.path)
-                    && !permissions.allowed.contains(&block.path)
-                {
-                    withheld = true;
-                    continue;
+                if self.later.contains_key(&block.path) {
+                    if !permissions.allowed.contains(&block.path) {
+                        withheld = true;
+                        continue;
+                    }
+                    if !request.runs_later.contains(&block.path) {
+                        request.runs_later.push(block.path.clone());
+                    }
                 }
                 request.blocks.push(at);
                 let missing = permissions
@@ -332,7 +336,12 @@ mod tests {
         allowed.allowed.insert(path.clone());
         assert_eq!(decision(&read, Take::All, false).unwrap().blocks, [0, 2]);
         assert_eq!(read.select(Take::Asked, &allowed).request.blocks, [0, 2]);
-        assert_eq!(read.select(Take::All, &allowed).request.blocks, [0, 1, 2]);
+        let all = read.select(Take::All, &allowed).request;
+        assert_eq!(all.blocks, [0, 1, 2]);
+        // The service refuses such a file unless it is named, and only what goes in is.
+        assert_eq!(all.runs_later, ["build.rs"]);
+        let asked = read.select(Take::Asked, &allowed).request;
+        assert!(asked.runs_later.is_empty());
         read.review.blocks[2].path = path;
         assert!(decision(&read, Take::All, true).is_none());
         assert!(decision(&read, Take::Asked, true).is_none());

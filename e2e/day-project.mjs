@@ -14,22 +14,24 @@ export const file = "crates/akash-figures/src/timetable.rs";
 export const halfName = "timeta";
 export const word = "HourTick";
 
-export async function withProjectCopy(executable, dir, run) {
+export async function withProjectCopy(executable, dir, run, source) {
   const sandbox = await mkdtemp(join(dir, "work-"));
   try {
-    const repo = await copyProject(sandbox);
+    const repo = await copyProject(sandbox, source?.revision);
     // Don't lock another developer's build output on Windows.
     const binary = join(sandbox, "akashd.exe");
     await copyFile(executable, binary);
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(binary)) hash.update(chunk);
-    return await run({ binary, sandbox, repo, binarySha256: hash.digest("hex") });
+    const binarySha256 = hash.digest("hex");
+    if (source) assert.equal(binarySha256, source.binarySha256, "The executable changed between screen sizes.");
+    return await run({ binary, sandbox, repo, binarySha256 });
   } finally {
     await rm(sandbox, { recursive: true, maxRetries: 3 });
   }
 }
 
-export async function copyProject(dir) {
+export async function copyProject(dir, ref = "refs/heads/main") {
   const path = join(dir, projectName);
   await mkdir(path);
   const git = async (...args) => {
@@ -41,10 +43,10 @@ export async function copyProject(dir) {
     return stdout.trim();
   };
   // Never share the original's object store, hard links, remotes or uncommitted files.
-  await git("clone", "--quiet", "--no-local", "--depth=1", "--branch", "main", "--no-tags",
+  await git("clone", "--quiet", "--no-local", "--depth=1", `--revision=${ref}`, "--no-tags",
     "-c", "core.autocrlf=false", "--", resolve(import.meta.dirname, ".."), ".");
   await git("remote", "remove", "origin");
-  await git("branch", "-m", "day");
+  await git("switch", "--quiet", "-c", "day");
   assert.equal(await git("status", "--porcelain"), "", "The project copy is not clean");
   const revision = await git("rev-parse", "HEAD");
   const lines = matchingLines(await git("grep", "-IinFo", "-e", word, "--"));
@@ -81,8 +83,7 @@ export function grant(boot) {
   return projects[0];
 }
 
-export async function standing(boot) {
-  const project = grant(boot);
+export async function currentStanding(project) {
   // The first world response may arrive before Git has finished reading the copy.
   const deadline = performance.now() + windowTimeout(5_000);
   for (;;) {
@@ -90,18 +91,21 @@ export async function standing(boot) {
     const place = places.find(p => p.id === project.place);
     assert(place && place.name === projectName && place.project === project.project_id,
       "The world did not connect this place to the granted project");
-    const { line, pace } = place.standing;
-    if (line) {
-      const repo = await route("/api/live/repository", { project_id: project.project_id });
-      assert(repo.branch === "day" && repo.changes.length === 0, "Repository status differs from Git");
-      // A clean Git copy can still contain files the service can't compare.
-      const expected = repo.partial ? "Some files couldn't be compared." : "Everything is committed on day.";
-      assert(pace === "quiet" && line === expected, "Standing disagrees with the repository report");
-      return line;
-    }
+    if (place.standing.line) return place.standing;
     assert(performance.now() < deadline, "The place stayed silent after the first repository scan");
     await delay(100);
   }
+}
+
+export async function standing(boot) {
+  const project = grant(boot);
+  const { line, pace } = await currentStanding(project);
+  const repo = await route("/api/live/repository", { project_id: project.project_id });
+  assert(repo.branch === "day" && repo.changes.length === 0, "Repository status differs from Git");
+  // A clean Git copy can still contain files the service can't compare.
+  const expected = repo.partial ? "Some files couldn't be compared." : "Everything is committed on day.";
+  assert(pace === "quiet" && line === expected, "Standing disagrees with the repository report");
+  return line;
 }
 
 async function search(project_id, kind, query) {

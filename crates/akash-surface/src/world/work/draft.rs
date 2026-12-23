@@ -9,6 +9,7 @@ use std::ops::Range;
 use leptos::prelude::*;
 
 use super::{
+    away::Break,
     last::{Found, Last, stopped},
     merge::{Clash, Hunk, Merge, hunks, merge, rebase, waiting},
     state::File,
@@ -57,7 +58,9 @@ pub struct Draft {
     pub typed: StoredValue<(u32, i64)>,
     /// What the last save from here changed.
     pub last: StoredValue<Option<Last>>,
-    /// Shows someone who comes back where they were, until they type again.
+    /// Since when someone was away who comes back to this file, until they type again.
+    pub back: RwSignal<Option<Break>>,
+    /// What they find marked then.
     pub marked: RwSignal<Option<Found>>,
     /// Changes that aren't drawn yet.
     moves: StoredValue<Vec<Moved>>,
@@ -91,6 +94,7 @@ impl Draft {
             again: StoredValue::new(false),
             typed: StoredValue::new((0, 0)),
             last: StoredValue::new(None),
+            back: RwSignal::new(None),
             marked: RwSignal::new(None),
             moves: StoredValue::new(Vec::new()),
             disk: RwSignal::new_local(Disk::default()),
@@ -165,9 +169,7 @@ impl File {
         self.draft.moves.update_value(|moves| moves.push(moved));
         self.span.set(span);
         self.compare();
-        if self.draft.marked.with_untracked(Option::is_some) {
-            self.draft.marked.set(None);
-        }
+        self.go_on();
         let is_over = |note: &Option<Note>| note.as_ref().is_some_and(|note| note.until < now());
         if self.draft.note.with_untracked(is_over) {
             self.draft.note.set(None);
@@ -203,11 +205,20 @@ impl File {
         self.draft.disk.with_untracked(find)
     }
 
-    /// Marks what was changed here last, until someone types again.
-    pub fn mark_last(&self) {
+    /// Marks what was changed here last for someone who was away, until they type again.
+    pub fn welcome(&self, gone: Break) {
         let last = self.last_change();
         let find = |last: Last| self.text.with_value(|text| last.find(text.lines()));
         self.draft.marked.set(last.and_then(find));
+        self.draft.back.set(Some(gone));
+    }
+
+    /// Whoever types again needs no welcome.
+    pub fn go_on(&self) {
+        if self.draft.back.with_untracked(Option::is_some) {
+            self.draft.back.set(None);
+            self.draft.marked.set(None);
+        }
     }
 
     /// What someone typed to arrive at this text, without what others saved meanwhile.
