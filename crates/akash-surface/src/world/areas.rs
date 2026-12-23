@@ -65,7 +65,7 @@
 //! [`live::post`](crate::live::post). Class names begin with `w-work`, `w-agents` or
 //! `w-system`, and all values come from `style/world/look.css`.
 
-use akash_proto::{Deed, MachineQuestion, Need, Offer};
+use akash_proto::{Deed, MachineQuestion, Need, Offer, RunAbout};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -205,6 +205,24 @@ pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
 /// Whether what someone is at shows code.
 pub fn is_at_code(world: World) -> bool {
     system::is_at_code(world)
+}
+
+/// A selection left in a different file or behind another thing isn't part of a task.
+pub fn selected(world: World, place: Place) -> Result<Option<RunAbout>, &'static str> {
+    let here = world
+        .at
+        .get_untracked()
+        .thing
+        .and_then(|key| world.thing(key));
+    if here.is_some_and(|thing| {
+        thing.body.with_value(
+            |body| matches!(body, Body::Work(work::Body::Code(key)) if *key == place.key),
+        )
+    }) {
+        work::selected(world, place)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Whether an area took a key that works anywhere.

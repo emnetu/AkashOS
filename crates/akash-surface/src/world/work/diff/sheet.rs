@@ -127,10 +127,8 @@ fn lines(
             // Removing the focused row would hand Alt Up/Down back to the browser.
             if let Some(active) = document().active_element()
                 && node.contains(Some(&active))
-                && let Some(field) = active.get_attribute("data-field")
-                && let Some(at) = field
-                    .strip_prefix("change-")
-                    .or_else(|| field.strip_prefix("restore-"))
+                && let Some(at) = active
+                    .get_attribute("data-row")
                     .and_then(|n| n.parse().ok())
                 && !(start..start + WINDOW).contains(&at)
             {
@@ -184,7 +182,7 @@ impl Sheet {
         };
         view! {
             <button class="link" style="position:sticky;left:0;display:block;height:1lh;padding-left:2ch"
-                data-field=format!("restore-{at}") title="Restore the saved lines in your draft"
+                data-row=at data-field=format!("restore-{at}") title="Restore the saved lines in your draft"
                 aria-label=format!("Take back change {} in your draft", i+1)
                 on:click=undo>"Take back this change"</button>
         }.into_any()
@@ -195,7 +193,7 @@ impl Sheet {
             Row::Between { count, .. } => {
                 let label = quantity(*count as usize, "line");
                 view! {
-                    <button class="link" disabled=self.busy data-field=format!("change-{at}")
+                    <button class="link" disabled=self.busy data-row=at data-field=format!("gap-{at}")
                         style="position:sticky;left:0;display:block;height:1lh;padding-left:2ch"
                         on:click=move |_| self.expand(index)>
                         "Show what's between " <small>{label}</small>
@@ -221,6 +219,13 @@ impl Sheet {
                     Some(n) => format!("See line {n} in file"),
                     None => "See where this line was removed".into(),
                 };
+                // Esc finds a line by its number, even if a draft edit has put a
+                // different number of actions or context rows in front of it.
+                let field = match (line.old_line, line.new_line) {
+                    (_, Some(n)) => format!("after-{n}"),
+                    (Some(n), None) => format!("before-{n}"),
+                    (None, None) => format!("change-{at}"),
+                };
                 let open = move |_| {
                     let path = self.path.get_value();
                     let mut target = target;
@@ -234,7 +239,7 @@ impl Sheet {
                 };
                 view! {
                     <button style="display:block;width:100%;height:1lh;user-select:text"
-                        title=title data-field=format!("change-{at}") on:click=open>
+                        title=title data-row=at data-field=field on:click=open>
                         {row}
                     </button>
                 }

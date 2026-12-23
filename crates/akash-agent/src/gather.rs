@@ -11,7 +11,7 @@ use crate::{
     compose::capital,
     intent::{
         Asks, Clause, Count, Day, Intent, Need, Part, Points, Scope, Shape, When,
-        deeds::{About, Deed},
+        deeds::{About, DELETE, Deed},
         lexicon::{Sense, lexicon},
         words::{self, Word},
     },
@@ -276,6 +276,7 @@ impl Answer {
     /// what is only a guess did not match, so it stays here.
     pub fn stays_local(&self) -> bool {
         let settled = matches!(self.gap, Some(Gap::Cannot(_) | Gap::Unknown));
+        let settled = settled || self.intent.deed.is_some();
         self.hits.is_empty() || self.guess || settled
     }
 }
@@ -480,8 +481,28 @@ impl Finder<'_> {
             let carried = recent.and_then(|recent| recent.carry_on(self, intent, false));
             return carried.unwrap_or_else(|| self.find(intent));
         };
+        let meant = by_kind(self.world, self.meant(&deed, recent), &Clause::default());
+        // One thing can go into the bin, and whoever sees it can do that there. Several at once
+        // can't, and what isn't here is only that.
+        if deed.what == DELETE {
+            let found = Found {
+                groups: meant,
+                ..Found::default()
+            };
+            let found = match found.groups.is_empty() {
+                true => self.find(intent),
+                false => return found,
+            };
+            if found.groups.is_empty() && matches!(found.gap, Some(Gap::Unmatched(_))) {
+                return found;
+            }
+            return Found {
+                gap: Some(Gap::Cannot(deed.what)),
+                ..Found::default()
+            };
+        }
         Found {
-            groups: by_kind(self.world, self.meant(&deed, recent), &Clause::default()),
+            groups: meant,
             gap: Some(Gap::Cannot(deed.what)),
             ..Found::default()
         }

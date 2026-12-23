@@ -46,3 +46,23 @@ pub fn show_question(world: World, run: &Run) {
         Crew::of(world).show(asked);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::slice::from_ref;
+
+    use super::*;
+    use crate::world::agents::sample;
+
+    #[test]
+    fn a_question_is_over_once_its_answer_was_read_and_work_is_not() {
+        let mut run = sample::kite();
+        run.state = RunState::Ready;
+        run.seen = true;
+        assert_eq!(without_read(from_ref(&run)).len(), 1);
+        run.may_change = MayChange::Nothing;
+        assert!(without_read(from_ref(&run)).is_empty());
+        run.seen = false;
+        assert_eq!(without_read(from_ref(&run)).len(), 1);
+    }
+}

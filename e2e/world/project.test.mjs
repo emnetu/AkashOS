@@ -163,6 +163,9 @@ test("Whoever goes back in the meantime finds the answer at the top", async () =
   await ask(page, "What comes first?");
   await page.locator(reading).waitFor();
   await page.keyboard.press("Escape");
+  const said = page.locator("[data-testid=said]").filter({ hasText: "The reading goes on." });
+  await said.waitFor();
+  await said.waitFor({ state: "detached" });
   await page.locator(`[data-testid=flag][data-count="${before + 1}"]`).waitFor();
   await flag.click();
   await heading(page, "It puts the earliest first.");

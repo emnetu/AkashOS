@@ -159,6 +159,18 @@ pub struct Run {
     pub can_undo: bool,
 }
 
+/// What someone asked for, short enough to stand in front of what is said about it. That is
+/// how people tell agents apart, sooner than by a name.
+pub fn in_short(task: &str) -> String {
+    const LONGEST: usize = 40;
+    let task = task.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((end, next)) = task.char_indices().nth(LONGEST) else {
+        return task.trim_end_matches('.').into();
+    };
+    let whole_words = task[..end + next.len_utf8()].rfind(' ');
+    format!("{} …", &task[..whole_words.unwrap_or(end)])
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunStep {
     /// Grows within a run.
@@ -229,6 +241,7 @@ pub struct RunQuestion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunPlace {
     pub path: String,
+    /// The one it named. The others stand around it, in one piece.
     pub line: u32,
     pub first_line: u32,
     /// From the agent's copy, as project text: untrusted.
@@ -736,4 +749,30 @@ pub struct RunUpdates {
     pub runs: Vec<Run>,
     /// Every run there is, when some were removed. Drop the others.
     pub present: Option<Vec<RunId>>,
+}
+
+#[test]
+fn a_task_in_short_ends_with_a_whole_word() {
+    for (task, short) in [
+        ("Open later\n on Saturdays.", "Open later on Saturdays"),
+        ("What does rounding do here?", "What does rounding do here?"),
+        (
+            "Correct the sign that hangs on the door.",
+            "Correct the sign that hangs on the door",
+        ),
+        (
+            "Correct the sign that hangs on the doors in winter",
+            "Correct the sign that hangs on the doors …",
+        ),
+        (
+            "Correct the sign that hangs on the doorway",
+            "Correct the sign that hangs on the …",
+        ),
+        (
+            "ααααααααααααααααααααααααααααααααααααααααα",
+            "αααααααααααααααααααααααααααααααααααααααα …",
+        ),
+    ] {
+        assert_eq!(in_short(task), short);
+    }
 }
