@@ -69,8 +69,7 @@ pub(super) fn file(work: Work, file: &FileDiff) -> AnyView {
         (start..count().min(start + WINDOW)).map(move |at| (version, at))
     };
     view! {
-        <small>"- before · + after · line numbers on each version"</small>
-        {note}
+        {note.map(|note| view! { <p class="notice">{note}</p> })}
         {move || sheet.trouble.get().map(|why| view! { <p class="notice" role="alert">{why}</p> })}
         <div class="source w-work-lines" node_ref=node tabindex="0" data-field="changes"
             aria-label="Changed lines" aria-busy=move || sheet.busy.get().to_string()
@@ -100,7 +99,7 @@ impl Sheet {
                 .into_any()
             }
             Row::Line { line, .. } if self.deleted => row(line),
-            Row::Line { line, to } => {
+            Row::Line { line, to, .. } => {
                 let target = Target {
                     line: *to,
                     column: None,
