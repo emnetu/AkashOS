@@ -35,6 +35,8 @@ pub enum FsError {
     Store(String),
     #[error("damaged record: {:?} error at line {}, column {}", .0.classify(), .0.line(), .0.column())]
     Damaged(serde_json::Error),
+    #[error("{0} has a reading or a goal that is not a finite number")]
+    NotFinite(ItemId),
 }
 
 impl From<serde_json::Error> for FsError {
@@ -177,8 +179,8 @@ impl AkashFs {
     }
 
     /// Saves an item, replacing any with the same id. Once this returns, the item
-    /// survives a power cut. An item that could not be read back is refused, such as a
-    /// metric with an infinite value.
+    /// survives a power cut. A metric is refused when a reading or its goal is not a
+    /// finite number, because that could not be read back.
     ///
     /// Every item is kept whole, however large. For finding it, only its first 100 KB
     /// of text count, and only the first 200 of its tags and of its people.
