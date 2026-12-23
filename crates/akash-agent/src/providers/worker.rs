@@ -111,7 +111,9 @@ fn why(provider: ProviderId, problem: Problem) -> String {
         Problem::SignIn | Problem::Expired | Problem::Unreadable | Problem::Storage => {
             format!("The sign-in to {name} doesn't work any more. Sign in again to let it go on.")
         }
-        Problem::Cli => format!("AkashOS can't start the {name} program, or it is another version."),
+        Problem::Cli => {
+            format!("AkashOS can't start the {name} program, or it is another version.")
+        }
         Problem::Offline | Problem::Interrupted => {
             format!("The connection to {name} broke off. You can let it go on.")
         }

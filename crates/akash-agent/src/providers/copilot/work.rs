@@ -18,7 +18,7 @@ use copilot_sdk::{
 };
 use serde_json::Value;
 use tokio::{
-    sync::mpsc,
+    sync::{mpsc, oneshot},
     time::{sleep, timeout},
 };
 
@@ -30,7 +30,8 @@ const SILENCE: Duration = Duration::from_secs(300);
 
 /// What the handlers tell the conversation. They run in tasks of the SDK.
 enum News {
-    Began,
+    /// A call. It waits until all that the model said before it was heard.
+    Began(oneshot::Sender<()>),
     Ended,
     /// The run is over. Nothing the model says or does counts from here on.
     Over,
@@ -162,16 +163,19 @@ impl Talk<'_> {
         loop {
             tokio::select! {
                 biased;
-                Some(news) = self.news.recv() => match news {
-                    News::Began => self.open += 1,
-                    News::Ended => self.open -= 1,
-                    News::Over => return Ok(true),
-                    News::Beyond(what) => return Err(beyond(&what)),
-                },
                 event = events.recv() => {
                     let event = event.map_err(|_| Problem::Offline)?;
                     self.hear(&event, &mut spoke).await?;
                 }
+                Some(news) = self.news.recv() => match news {
+                    News::Began(go) => {
+                        self.open += 1;
+                        let _ = go.send(());
+                    }
+                    News::Ended => self.open -= 1,
+                    News::Over => return Ok(true),
+                    News::Beyond(what) => return Err(beyond(&what)),
+                },
                 done = &mut turn => {
                     done.map_err(failure)?;
                     return Ok(false);
@@ -193,10 +197,13 @@ impl Talk<'_> {
             }
             "assistant.message" => {
                 self.desk.heard();
+                let whole = text("content");
                 if !std::mem::take(spoke) {
-                    self.desk.saying(text("content"));
+                    self.desk.saying(whole);
                 }
-                self.desk.said().await;
+                if !whole.is_empty() {
+                    self.desk.said().await;
+                }
             }
             "tool.execution_start" => {
                 self.desk.heard();
@@ -227,10 +234,12 @@ fn named<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
     let mut shown: Vec<&str> = names
         .iter()
         .take(3)
-        .map(|name| match !name.is_empty() && name.len() <= 40 && name.chars().all(plain) {
-            true => name,
-            false => "one without a proper name",
-        })
+        .map(
+            |name| match !name.is_empty() && name.len() <= 40 && name.chars().all(plain) {
+                true => name,
+                false => "one without a proper name",
+            },
+        )
         .collect();
     let more = format!("{} more", names.len().saturating_sub(3));
     if names.len() > 3 {
@@ -256,8 +265,10 @@ impl Drop for Open<'_> {
 #[async_trait::async_trait]
 impl ToolHandler for Hands {
     async fn call(&self, call: ToolInvocation) -> Result<ToolResult, Error> {
-        let _ = self.news.send(News::Began);
+        let (go, may) = oneshot::channel();
+        let _ = self.news.send(News::Began(go));
         let _open = Open(&self.news);
+        let _ = may.await;
         let answer = self.desk.call(&call.tool_name, call.arguments).await;
         if answer.over {
             let _ = self.news.send(News::Over);

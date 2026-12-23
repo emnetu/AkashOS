@@ -9,7 +9,7 @@ use akash_kernel::MemoryKernel;
 use akash_proto::{AgentEvent, NoticeReason};
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, WriteHalf},
     sync::mpsc,
     task::JoinSet,
     time::sleep,
@@ -21,7 +21,11 @@ use crate::{
     providers::tests::{drill, mail},
 };
 
+mod work;
+
 const ASKING: &str = "session.sendAndWait";
+const ANSWERING: &str = "session.tools.handlePendingToolCall";
+const DECIDING: &str = "session.permissions.handlePendingPermissionRequest";
 
 type Launch = Box<dyn Fn(Option<&Path>) -> Call<(Client, Program)>>;
 
@@ -43,8 +47,22 @@ enum Reply {
     Say(Value),
     Refuse,
     Silence,
+    /// What happens before it answers, for the first request, the second and so on.
+    Play(Vec<Vec<Act>>),
 }
-use Reply::{Refuse, Say, Silence};
+use Reply::{Play, Refuse, Say, Silence};
+
+/// Something the model or the CLI does while a request is running.
+#[derive(Clone)]
+enum Act {
+    Speak(&'static [&'static str]),
+    /// The model uses a tool it was given. The CLI first asks whether it may.
+    Use(&'static str, Value),
+    /// The CLI asks whether it may do something else.
+    Want(Value),
+    Tell(&'static str, Value),
+    Hang,
+}
 
 /// Speaks the CLI's protocol inside the test and, like the CLI, keeps every
 /// conversation until it is told to delete it. It is gone the moment it is killed.
@@ -57,6 +75,8 @@ struct StandIn {
 #[derive(Clone, Default)]
 struct State {
     calls: Vec<String>,
+    /// What came with each of them.
+    sent: Vec<Value>,
     kept: HashSet<String>,
     writing: bool,
     ended: bool,
@@ -67,6 +87,38 @@ struct Ended(Arc<Mutex<State>>);
 impl Drop for Ended {
     fn drop(&mut self) {
         self.0.lock().unwrap().ended = true;
+    }
+}
+
+impl State {
+    fn all<'a>(&'a self, method: &'a str) -> impl Iterator<Item = &'a Value> {
+        let calls = self.calls.iter().zip(&self.sent);
+        calls
+            .filter(move |(call, _)| *call == method)
+            .map(|(_, sent)| sent)
+    }
+}
+
+/// The program's end of the connection.
+#[derive(Clone)]
+struct Line(Arc<tokio::sync::Mutex<WriteHalf<DuplexStream>>>);
+
+impl Line {
+    async fn send(&self, message: Value) {
+        let message = message.to_string();
+        let frame = format!("Content-Length: {}\r\n\r\n{message}", message.len());
+        let mut stream = self.0.lock().await;
+        stream.write_all(frame.as_bytes()).await.unwrap();
+    }
+
+    async fn event(&self, session: &Value, kind: &str, data: Value) {
+        let event = json!({
+            "id": uuid::Uuid::from_u128(next()).to_string(), "parentId": null,
+            "timestamp": "2026-01-01T00:00:00Z", "type": kind, "data": data
+        });
+        let params = json!({"sessionId": session, "event": event});
+        self.send(json!({"jsonrpc": "2.0", "method": "session.event", "params": params}))
+            .await;
     }
 }
 
@@ -105,15 +157,18 @@ impl StandIn {
 
     async fn serve(self, stream: DuplexStream) {
         let _ended = Ended(self.state.clone());
-        let mut stream = BufReader::new(stream);
+        let (reader, writer) = tokio::io::split(stream);
+        let mut stream = BufReader::new(reader);
+        let line = Line(Arc::new(tokio::sync::Mutex::new(writer)));
+        let mut requests = JoinSet::new();
         loop {
             let mut size = 0;
             loop {
-                let mut line = String::new();
-                if stream.read_line(&mut line).await.unwrap() == 0 {
+                let mut header = String::new();
+                if stream.read_line(&mut header).await.unwrap() == 0 {
                     return;
                 }
-                match line.trim().split_once(": ") {
+                match header.trim().split_once(": ") {
                     Some((_, value)) => size = value.parse().unwrap(),
                     None => break,
                 }
@@ -131,23 +186,80 @@ impl StandIn {
                 Say(result) => reply["result"] = result,
                 Refuse => reply["error"] = json!({"code": -32000, "message": "no"}),
                 Silence => continue,
+                Play(mut acts) => {
+                    let session = message["params"]["sessionId"].clone();
+                    let acts = acts.remove(0);
+                    requests.spawn(self.clone().play(acts, session, reply, line.clone()));
+                    continue;
+                }
             }
-            let reply = reply.to_string();
-            let frame = format!("Content-Length: {}\r\n\r\n{reply}", reply.len());
-            stream.write_all(frame.as_bytes()).await.unwrap();
+            if method == "session.abort" {
+                requests.abort_all();
+            }
+            line.send(reply).await;
         }
+    }
+
+    async fn play(self, acts: Vec<Act>, session: Value, mut reply: Value, line: Line) {
+        let event = async |kind: &str, data| line.event(&session, kind, data).await;
+        let answered = async |method: &'static str, request: String| {
+            while !self.state().all(method).any(|s| s["requestId"] == *request) {
+                sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let may = async |request: Value| {
+            let id = format!("permission-{}", next());
+            let data = json!({"requestId": id, "permissionRequest": request});
+            event("permission.requested", data).await;
+            answered(DECIDING, id).await;
+        };
+        for act in acts {
+            match act {
+                Act::Speak(pieces) => {
+                    for piece in pieces {
+                        let piece = json!({"messageId": "said", "deltaContent": piece});
+                        event("assistant.message_delta", piece).await;
+                    }
+                    let whole = json!({"messageId": "said", "content": pieces.concat()});
+                    event("assistant.message", whole).await;
+                }
+                Act::Use(tool, input) => {
+                    let id = format!("call-{}", next());
+                    let asked = json!({"kind": "custom-tool", "toolName": tool, "args": input});
+                    let call = json!({
+                        "requestId": id, "sessionId": session, "toolCallId": id,
+                        "toolName": tool, "arguments": input
+                    });
+                    event("tool.execution_start", call.clone()).await;
+                    may(asked).await;
+                    event("external_tool.requested", call).await;
+                    answered(ANSWERING, id).await;
+                }
+                Act::Want(request) => may(request).await,
+                Act::Tell(kind, data) => event(kind, data).await,
+                Act::Hang => std::future::pending().await,
+            }
+        }
+        self.state.lock().unwrap().writing = false;
+        reply["result"] = json!({"aborted": false, "messageId": "question"});
+        line.send(reply).await;
     }
 
     fn handle(&self, method: &str, params: &Value) -> Reply {
         let id = params["sessionId"].as_str().unwrap_or_default().to_owned();
         let scripted = self.script.get(method).cloned();
         let mut state = self.state.lock().unwrap();
+        let before = state.all(method).count();
         state.calls.push(method.into());
+        state.sent.push(params.clone());
         match method {
             "session.create" => drop(state.kept.insert(id.clone())),
-            ASKING => state.writing = matches!(scripted, Some(Silence)),
+            ASKING => state.writing = matches!(scripted, Some(Silence | Play(_))),
             "session.abort" => state.writing = false,
             _ => {}
+        }
+        if let Some(Play(acts)) = scripted {
+            return Play(vec![acts.get(before).cloned().unwrap_or_default()]);
         }
         scripted.unwrap_or_else(|| {
             Say(match method {
@@ -167,6 +279,10 @@ impl StandIn {
                         "type": "assistant.message", "data": {"content": plan.to_string()}
                     }})
                 }
+                "session.tools.getCurrentMetadata" => {
+                    let created = state.all("session.create").next().unwrap();
+                    json!({"tools": created["tools"]["definitions"]})
+                }
                 "session.delete" => {
                     json!({"success": !state.writing && state.kept.remove(&id)})
                 }
@@ -174,6 +290,13 @@ impl StandIn {
             })
         })
     }
+}
+
+/// Never the same twice.
+fn next() -> u128 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed).into()
 }
 
 fn agent() -> Agent {

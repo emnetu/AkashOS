@@ -40,9 +40,11 @@ uuid = { version = "1", default-features = false }
 zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+akash-checkpoints.workspace = true
 axum.workspace = true
 rand_chacha = "0.3"
 rsa = { version = "0.9", default-features = false, features = ["u64_digit"] }
+tempfile = "3"
 tokio = { workspace = true, features = ["io-util", "test-util"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
