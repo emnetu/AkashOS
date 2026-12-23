@@ -229,6 +229,7 @@ pub struct RunQuestion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunPlace {
     pub path: String,
+    /// The one it named. The others stand around it, in one piece.
     pub line: u32,
     pub first_line: u32,
     /// From the agent's copy, as project text: untrusted.

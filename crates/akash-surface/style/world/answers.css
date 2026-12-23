@@ -239,10 +239,62 @@
     overflow-wrap: anywhere;
   }
 
+}
+
+/* The numbers begin where the name of the file does. What marks a line reaches beyond both. */
+.w-answer-lines {
+  justify-self: stretch;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0 calc(-1 * var(--space-2));
+  padding: 0;
+  list-style: none;
+
+  & > li {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    column-gap: var(--space-3);
+    align-items: baseline;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-mark);
+  }
+
+  & span {
+    color: var(--line-number);
+    font: var(--size-line-number) / 1 var(--code);
+    text-align: right;
+    user-select: none;
+  }
+
   & code {
+    padding-left: 4ch;
     font: var(--size-control) / var(--leading-code) var(--code);
+    text-indent: -4ch;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    tab-size: 4;
+  }
+
+  /* The neighbours are there for a look. Nobody needs all of a line without end. */
+  & > li:not([data-here]) code {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  /* The name of the file already says which line it is. */
+  & > li:only-child > span {
+    display: none;
+  }
+
+  & > li:only-child > code {
+    grid-column: 1 / -1;
+  }
+
+  & > li[data-here]:not(:only-child) {
+    background: var(--wash);
   }
 }
 
@@ -284,10 +336,14 @@
   min-height: 600px;
 }
 
-/* What is read stands where the sentence will stand, and stays quiet until it's there. */
+/* What is read stands where the sentence will stand, and stays quiet until it's there. It
+   changes many times, so it always takes one line. */
 
 .w-answer-head[data-reading="on"] h1 {
+  overflow: hidden;
   color: var(--quiet);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .w-answer-far {

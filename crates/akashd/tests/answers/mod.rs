@@ -2,6 +2,8 @@
 
 use std::fs;
 
+use akash_agent::about;
+use akash_answers::Question;
 use akash_proto::{
     Deed, FieldName, PlacementContent, ProjectId, RecordId, Run, RunDetail, RunState,
     Value as Known, ViewSpec,
@@ -24,7 +26,13 @@ async fn asked(app: &Router, question: &str) -> ViewSpec {
         _ => None,
     });
     assert!(matches!(events.next(), Some(AgentEvent::Done { .. })));
-    view.unwrap()
+    let view = view.unwrap();
+    for next in &view.followups {
+        let meant = about(next, None);
+        let known = !matches!(meant, None | Some(Question::Unseen(_)));
+        assert!(known, "{question} leads on to {next}, which nobody answers");
+    }
+    view
 }
 
 async fn save(app: &Router, project: &str, path: &str, text: &str) {
@@ -77,6 +85,15 @@ async fn the_mail_never_answers_a_question_about_the_work_or_the_computer() {
         ),
         ("What did the agents do last night?", "No agent has worked"),
         ("Which test failed?", "I can't know that. Builds and tests"),
+        (
+            "How full is the disk?",
+            "I can't know that. Of this computer",
+        ),
+        (
+            "What did the agents cost?",
+            "I can't know that. Of the agents",
+        ),
+        ("What does board.rs do?", "I can't know that. Of a project"),
     ] {
         let view = asked(&app, question).await;
         assert!(view.title.contains(says), "{question} {}", view.title);
