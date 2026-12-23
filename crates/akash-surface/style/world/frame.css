@@ -33,6 +33,13 @@
   font-weight: 600;
 }
 
+.w-hint {
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+  font-weight: 400;
+}
+
+
 /* A card and a short form are one large button with sentences in it. */
 .w :is(.w-card-go, .w-short) {
   justify-content: start;
@@ -244,11 +251,14 @@
 .w-card .w-name {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--w-1);
 }
 
-.w-card .w-name span {
+.w-card .w-name kbd {
+  margin-left: auto;
+}
+
+.w-card .w-name :is(span, .w-hint) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

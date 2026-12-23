@@ -88,6 +88,7 @@ pub async fn read() -> Result<(i64, Vec<NewPlace>), String> {
         .map(|place| NewPlace {
             id: place.id,
             name: place.name,
+            hint: None,
             project: None,
             standing: place.standing,
             things: place.things.into_iter().map(thing).collect(),

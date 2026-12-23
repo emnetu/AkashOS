@@ -71,6 +71,8 @@ pub struct Place {
     pub key: Key,
     pub id: StoredValue<PlaceId>,
     pub name: RwSignal<String>,
+    /// The folder it lies in, while another place has the same name.
+    pub hint: RwSignal<Option<String>>,
     pub project: RwSignal<Option<ProjectId>>,
     pub standing: RwSignal<Standing>,
     /// Its middle.
@@ -94,6 +96,7 @@ pub struct Place {
 pub struct NewPlace {
     pub id: PlaceId,
     pub name: String,
+    pub hint: Option<String>,
     pub project: Option<ProjectId>,
     pub standing: Standing,
     pub things: Vec<New>,
@@ -106,6 +109,15 @@ impl PartialEq for Place {
 }
 
 impl Place {
+    /// Its name as nobody can mistake it, for where it is only text.
+    pub fn called(&self) -> String {
+        let name = self.name.get();
+        match self.hint.get() {
+            Some(hint) => format!("{name} in {hint}"),
+            None => name,
+        }
+    }
+
     /// Where its questions begin, from its top: right below the work, where room was made
     /// for them, or else below everything.
     pub fn foot(&self) -> f64 {
@@ -268,6 +280,7 @@ impl World {
             desk: new.id.0 == DESK,
             id: StoredValue::new(new.id),
             name: RwSignal::new(new.name),
+            hint: RwSignal::new(new.hint),
             project: RwSignal::new(new.project),
             standing: RwSignal::new(new.standing),
             spot: RwSignal::new(spot),
@@ -286,6 +299,7 @@ impl World {
         let new = NewPlace {
             id: PlaceId(DESK.into()),
             name: "Desk".into(),
+            hint: None,
             project: None,
             standing: Standing {
                 line: String::new(),

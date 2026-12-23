@@ -3,8 +3,6 @@
 //! With `#next/fixture` they are the sample. Otherwise they are what the service knows.
 //! How they stand is asked for again when the window comes back.
 
-use std::collections::HashMap;
-
 use akash_proto::{PlaceId, Spot, Viewpoint};
 use akash_space::{Camera, Point};
 use leptos::prelude::*;
@@ -57,6 +55,7 @@ async fn ask(world: World) -> Result<Told, String> {
         let new = NewPlace {
             id: place.id,
             name: place.name,
+            hint: place.hint,
             project: place.project,
             standing: place.standing,
             things: Vec::new(),
@@ -125,31 +124,37 @@ pub async fn refresh(world: World) {
     let Ok(told) = ask(world).await else {
         return;
     };
-    let mut told: HashMap<PlaceId, (NewPlace, Option<Point>)> = told
-        .places
-        .into_iter()
-        .map(|(place, spot)| (place.id.clone(), (place, spot)))
-        .collect();
-    for place in world.places.get_untracked() {
-        let Some((now, _)) = told.remove(&place.id.get_value()) else {
+    let places = world.places.get_untracked();
+    let mut more = Vec::new();
+    for (now, spot) in told.places {
+        let known = places
+            .iter()
+            .find(|place| place.id.with_value(|id| *id == now.id));
+        let Some(place) = known else {
+            more.push((now, spot));
             continue;
         };
-        if place.standing.with_untracked(|was| *was != now.standing) {
-            place.standing.set(now.standing);
-        }
-        if place.name.with_untracked(|was| *was != now.name) {
-            place.name.set(now.name);
-        }
-        if place.project.with_untracked(|was| *was != now.project) {
-            place.project.set(now.project);
-            if world.drawn.with_untracked(|drawn| drawn.contains(&place)) {
-                world.furnish(place, world.things_in(place));
-            }
+        renew(place.standing, now.standing);
+        renew(place.name, now.name);
+        renew(place.hint, now.hint);
+        if renew(place.project, now.project)
+            && world.drawn.with_untracked(|drawn| drawn.contains(place))
+        {
+            world.furnish(*place, world.things_in(*place));
         }
     }
-    if !told.is_empty() {
-        settle(world, told.into_values().collect());
+    if !more.is_empty() {
+        settle(world, more);
     }
+}
+
+/// Only what is different is drawn again.
+fn renew<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, now: T) -> bool {
+    let other = signal.with_untracked(|was| *was != now);
+    if other {
+        signal.set(now);
+    }
+    other
 }
 
 /// Saves where someone looks once they have stayed there for a moment.

@@ -14,6 +14,19 @@ use super::{
     thing::ThingFrame,
 };
 
+/// What a place is called. Where another one has the same name, it says where it lies.
+#[component]
+pub fn Name(place: Place) -> impl IntoView {
+    let hint = move || {
+        let hint = place.hint.get()?;
+        Some(view! { <small class="w-hint">" in "{hint}</small> })
+    };
+    view! {
+        <span>{move || place.name.get()}</span>
+        {hint}
+    }
+}
+
 /// Every place in its short form.
 #[component]
 pub fn Cards() -> impl IntoView {
@@ -109,7 +122,7 @@ fn Card(place: Place) -> impl IntoView {
         >
             <button class="w-card-go" on:click=move |_| world.go(place)>
                 <strong class="w-name">
-                    <span>{move || place.name.get()}</span>
+                    <Name place />
                     {number}
                 </strong>
                 <span class="w-line">{line}</span>
@@ -157,11 +170,13 @@ pub fn Ground(place: Place) -> impl IntoView {
             data-id=place.id.get_value().0
             data-sight=move || place.in_sight.get()
             data-pace=move || place.standing.with(|standing| flag::pace(standing.pace))
-            aria-label=move || place.name.get()
+            aria-label=move || place.called()
             style=style
         >
             <div class="w-head" node_ref=head>
-                <h2 class="w-name">{move || place.name.get()}</h2>
+                <h2 class="w-name">
+                    <Name place />
+                </h2>
                 {move || {
                     if place.desk {
                         Either::Left(view! { <p class="w-line">"Answers you keep stand here."</p> })
