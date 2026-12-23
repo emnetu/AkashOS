@@ -6,8 +6,10 @@
 //! something else means writing one new implementation of this trait.
 
 mod linux;
+mod memory;
 
 pub use linux::LinuxKernel;
+pub use memory::MemoryKernel;
 
 use std::{fmt::Debug, net::TcpListener, sync::Arc};
 
@@ -19,6 +21,15 @@ pub enum KernelError {
     Entropy(String),
     #[error("invalid volume name: {0}")]
     VolumeName(String),
+    #[error("volume {0} is in use, probably by another running AkashOS")]
+    VolumeBusy(String),
+    #[error("cannot listen on {address}: {source}")]
+    Listen {
+        address: String,
+        source: std::io::Error,
+    },
+    #[error("{name} has an unusable value: {value}")]
+    Setting { name: &'static str, value: String },
 }
 
 pub type Result<T> = std::result::Result<T, KernelError>;
@@ -33,11 +44,17 @@ pub struct KernelInfo {
 
 /// A flat, growable run of bytes. The agent-first filesystem is built on this,
 /// not on the host's files and folders.
+///
+/// Dropping the volume gives it back, so someone else can open it.
 pub trait Volume: Debug + Send + Sync + 'static {
     fn len(&self) -> Result<u64>;
+    /// Bytes gained by growing read as zero.
     fn set_len(&self, len: u64) -> Result<()>;
+    /// Fills all of `out`. Reaching past the end is an error, never a short read.
     fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<()>;
+    /// Writes all of `data`, growing the volume when it reaches past the end.
     fn write_at(&self, offset: u64, data: &[u8]) -> Result<()>;
+    /// Returns once everything written so far would survive a power cut.
     fn sync(&self) -> Result<()>;
 
     fn is_empty(&self) -> Result<bool> {
@@ -47,10 +64,14 @@ pub trait Volume: Debug + Send + Sync + 'static {
 
 pub trait Kernel: Send + Sync + 'static {
     fn info(&self) -> KernelInfo;
-    /// Milliseconds since the Unix epoch.
+    /// Milliseconds since the Unix epoch. Can jump when the clock is corrected.
     fn now_ms(&self) -> i64;
+    /// Microseconds on a clock that only moves forward, for measuring how long
+    /// something took. Where it starts counting means nothing.
+    fn uptime_us(&self) -> u64;
     fn fill_random(&self, out: &mut [u8]) -> Result<()>;
-    /// Opens a named volume, creating it when it does not exist.
+    /// Opens a named volume, creating it when it does not exist. A volume has one
+    /// holder at a time; anyone else gets [`KernelError::VolumeBusy`].
     fn volume(&self, name: &str) -> Result<Box<dyn Volume>>;
     /// A key that never leaves this machine, used to seal provider credentials.
     fn sealing_key(&self) -> Result<[u8; 32]>;
@@ -59,3 +80,15 @@ pub trait Kernel: Send + Sync + 'static {
 }
 
 pub type SharedKernel = Arc<dyn Kernel>;
+
+fn check_volume_name(name: &str) -> Result<()> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+    if name.is_empty() || !name.bytes().all(plain) {
+        return Err(KernelError::VolumeName(name.into()));
+    }
+    Ok(())
+}
+
+fn system_random(out: &mut [u8]) -> Result<()> {
+    getrandom::fill(out).map_err(|e| KernelError::Entropy(e.to_string()))
+}

@@ -1,12 +1,14 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    ffi::OsString,
+    fs::{self, DirBuilder, File, OpenOptions, TryLockError},
     io::{self, Read, Write},
     net::TcpListener,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{Kernel, KernelError, KernelInfo, Result, Volume};
+use crate::{Kernel, KernelError, KernelInfo, Result, Volume, check_volume_name, system_random};
 
 /// AkashOS on a Linux userland. Also runs on a developer's machine, where the
 /// same `std` calls apply.
@@ -15,6 +17,7 @@ pub struct LinuxKernel {
     keys: PathBuf,
     address: String,
     fixed_now: Option<i64>,
+    started: Instant,
 }
 
 impl LinuxKernel {
@@ -25,27 +28,51 @@ impl LinuxKernel {
     ) -> Result<Self> {
         let (data, keys) = (data.into(), keys.into());
         fs::create_dir_all(&data)?;
-        fs::create_dir_all(&keys)?;
+        create_private_dir(&keys)?;
         Ok(Self {
             data,
             keys,
             address: address.into(),
             fixed_now: None,
+            started: Instant::now(),
         })
     }
 
     /// Reads `AKASH_DATA`, `AKASH_KEYS`, `AKASH_ADDR` and, for repeatable tests,
-    /// `AKASH_NOW_MS`.
+    /// `AKASH_NOW_MS`. An empty variable counts as unset, an unusable one is an error.
     pub fn from_env() -> Result<Self> {
-        let var = |key: &str, default: &str| std::env::var(key).unwrap_or_else(|_| default.into());
+        Self::from_settings(|name| std::env::var_os(name))
+    }
+
+    fn from_settings(read: impl Fn(&str) -> Option<OsString>) -> Result<Self> {
+        let set = |name| read(name).filter(|value| !value.is_empty());
+        let path = |name, default: &str| set(name).unwrap_or_else(|| default.into());
+        let text = |name: &'static str| {
+            set(name)
+                .map(|value| {
+                    value.into_string().map_err(|raw| KernelError::Setting {
+                        name,
+                        value: raw.to_string_lossy().into_owned(),
+                    })
+                })
+                .transpose()
+        };
+
+        let address = text("AKASH_ADDR")?.unwrap_or_else(|| "127.0.0.1:7777".into());
+        let fixed_now = text("AKASH_NOW_MS")?
+            .map(|value| {
+                value.trim().parse().map_err(|_| KernelError::Setting {
+                    name: "AKASH_NOW_MS",
+                    value,
+                })
+            })
+            .transpose()?;
         let mut kernel = Self::new(
-            var("AKASH_DATA", "data/volumes"),
-            var("AKASH_KEYS", "data/keys"),
-            var("AKASH_ADDR", "127.0.0.1:7777"),
+            path("AKASH_DATA", "data/volumes"),
+            path("AKASH_KEYS", "data/keys"),
+            address,
         )?;
-        kernel.fixed_now = std::env::var("AKASH_NOW_MS")
-            .ok()
-            .and_then(|v| v.parse().ok());
+        kernel.fixed_now = fixed_now;
         Ok(kernel)
     }
 
@@ -80,24 +107,24 @@ impl Kernel for LinuxKernel {
         })
     }
 
+    fn uptime_us(&self) -> u64 {
+        self.started.elapsed().as_micros() as u64
+    }
+
     fn fill_random(&self, out: &mut [u8]) -> Result<()> {
-        getrandom::fill(out).map_err(|e| KernelError::Entropy(e.to_string()))
+        system_random(out)
     }
 
     fn volume(&self, name: &str) -> Result<Box<dyn Volume>> {
-        let safe = !name.is_empty()
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        if !safe {
-            return Err(KernelError::VolumeName(name.into()));
-        }
+        check_volume_name(name)?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(self.data.join(format!("{name}.akv")))?;
+        claim(&file, name)?;
+        sync_dir(&self.data);
         Ok(Box::new(FileVolume(file)))
     }
 
@@ -106,24 +133,55 @@ impl Kernel for LinuxKernel {
         if let Some(key) = read_key(&path)? {
             return Ok(key);
         }
-        let mut key = [0u8; 32];
+        let (mut key, mut nonce) = ([0; 32], [0; 8]);
         self.fill_random(&mut key)?;
-        match write_new_private(&path, &key) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                read_key(&path)?.ok_or(KernelError::Storage(e))
-            }
-            other => {
-                other?;
-                Ok(key)
-            }
-        }
+        self.fill_random(&mut nonce)?;
+        let nonce = u64::from_le_bytes(nonce);
+        let draft = self.keys.join(format!("seal.{nonce:016x}.tmp"));
+        write_private(&draft, &key)?;
+        let placed = place_new(&draft, &path);
+        let _ = fs::remove_file(&draft);
+        placed?;
+        sync_dir(&self.keys);
+        read_key(&path)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound).into())
     }
 
     fn surface_listener(&self) -> Result<TcpListener> {
-        let listener = TcpListener::bind(&self.address)?;
-        listener.set_nonblocking(true)?;
-        Ok(listener)
+        TcpListener::bind(&self.address)
+            .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+            .map_err(|source| KernelError::Listen {
+                address: self.address.clone(),
+                source,
+            })
     }
+}
+
+/// Two writers would destroy each other's data, so a volume has one holder. The
+/// short wait is for a holder that was just killed: the system may release its claim
+/// a moment after the process is gone.
+fn claim(file: &File, name: &str) -> Result<()> {
+    let give_up = Instant::now() + Duration::from_secs(1);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(TryLockError::WouldBlock) => return Err(KernelError::VolumeBusy(name.into())),
+            // Some shared folders have no locks. Running unguarded beats not running.
+            Err(TryLockError::Error(e)) if e.kind() == io::ErrorKind::Unsupported => return Ok(()),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
+}
+
+/// Makes a newly created name in `dir` survive a power cut. Best effort, because some
+/// filesystems refuse to sync a directory and Windows has no such call.
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    let _ = File::open(dir).and_then(|dir| dir.sync_all());
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// A key of the wrong length is an error rather than a reason to make a new one:
@@ -144,7 +202,17 @@ fn read_key(path: &Path) -> Result<Option<[u8; 32]>> {
     })
 }
 
-fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Gives a finished draft its final name in one step, so a crash can never leave half
+/// a key. A key someone else placed first is kept.
+fn place_new(draft: &Path, path: &Path) -> io::Result<()> {
+    if fs::hard_link(draft, path).is_ok() || path.exists() {
+        return Ok(());
+    }
+    // No hard links on this filesystem. A rename is still all or nothing.
+    fs::rename(draft, path)
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -157,8 +225,26 @@ fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+fn create_private_dir(path: &Path) -> io::Result<()> {
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
 #[derive(Debug)]
 struct FileVolume(File);
+
+impl Drop for FileVolume {
+    fn drop(&mut self) {
+        // Closing releases the claim too, but Windows may take its time about it.
+        let _ = self.0.unlock();
+    }
+}
 
 impl Volume for FileVolume {
     fn len(&self) -> Result<u64> {
@@ -213,5 +299,35 @@ impl Volume for FileVolume {
 
     fn sync(&self) -> Result<()> {
         Ok(self.0.sync_data()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_strict_about_the_clock_and_relaxed_about_empty_values() {
+        let folder = std::env::temp_dir().join(format!("akash-settings-{}", std::process::id()));
+        let start = |now: &'static str| {
+            LinuxKernel::from_settings(|name| match name {
+                "AKASH_NOW_MS" => Some(now.into()),
+                "AKASH_ADDR" => Some("".into()),
+                _ => Some(folder.join(name).into()),
+            })
+        };
+
+        let kernel = start("1700000000000").unwrap();
+        assert_eq!(kernel.now_ms(), 1_700_000_000_000);
+        assert_eq!(kernel.address, "127.0.0.1:7777");
+        assert!(start("").unwrap().fixed_now.is_none());
+        assert!(matches!(
+            start("tomorrow"),
+            Err(KernelError::Setting {
+                name: "AKASH_NOW_MS",
+                ..
+            })
+        ));
+        fs::remove_dir_all(folder).unwrap();
     }
 }
