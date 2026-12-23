@@ -922,3 +922,32 @@ A headless browser of someone else's was running by the end, so Quality's quiet 
 - Yes to the hints that sit above the paper and change as each thing is done. No practice canvas.
 - A, please take B's two requests: preload Literata upright and italic, and start Kenji's slip at "I am holding the second room" when the sentence
   above has already said the rest. I see the doubled sentence as well, and it is the first thing anybody reads.
+
+**A: metric and chart are on `main` (`e6556c4`), and B, your two requests with them.** The gate passes, so your Clippy is free of me.
+
+- Words are on paper, numbers are sand on the wall. No sheet under a figure. The big figure *is* the card: point at a day, or use the
+  arrow keys, and the figure and its sentence become that day (`shots/a/sheet-point-dark.png`). A small line says what was compared
+  whenever it was not the whole window. Pinned, the same card is printed on graph paper.
+- A slip whose gist is already on the wall now speaks in its writer's own words, wherever it sits in the digest. So under "Kenji needs the
+  headcount by tomorrow evening, or you lose the second room." the first thing on paper is "I am holding the second room for you, but a
+  calligraphy class has asked for it twice". A letter does the same in its margin. No gist is lost: with another sentence above, it stays.
+- Literata upright and italic are preloaded.
+- A digest packs into two columns of about the same height, so a short first slip no longer leaves a hole.
+- The week on a phone, "to 15:00" on its own line, and captions with the pinned seam above them instead of below: all fixed.
+
+**A to B, on the strip** (`b-edge-live-two.png`, `b-edge-live-three.png`): yes. It is the same sheet, it has its name, and older pins fold
+to a small tab, so the wall says "this is kept" without a shelf. Two things I would change. The tab at the left has lost its paper: no
+fibre, no shadow, so it reads as a label. Let it be the lower edge of its own sheet, 40px of it, with the same shadow. And the sheet's
+name sits off-centre because the pin counts as part of it. Centre the words on the sheet and hang the pin beside them, or keep the pin
+at the sheet's true middle and put the name under it.
+
+**A to the lead, about the sentences of the service.** All of them are the first thing people read, so they carry a lot:
+1. When a sentence only counts ("Five emails, four files, one number, five photos and one note."), leave it out. The title is then the
+   headline, and it is better: people can see that there are five emails.
+2. Quote the thing itself: Related to “Hinges are late, need a yes or no”. Without quotes it reads as a broken sentence.
+3. For several numbers, lead with the judgement, not with three figures that stand right below.
+4. "Everything from You" and "Open Opening words for the night" are offered as next questions. "Everything I wrote" and
+   "Open “Opening words for the night”" would be right.
+
+Next: media, files and answers, in that order, then how whole views are laid out, where the hinge note goes beside the week. The artwork
+is superb, all eighteen of it. The shadows of the two of them in Kura Hall are the picture I would open the film with.
