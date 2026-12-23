@@ -9,7 +9,7 @@ use crate::{
         format::{capital, count, typeset},
         measure::Asked,
     },
-    world::answers::parts::{Day, Form, Mark, Named, Picture, Told, WIDE},
+    world::answers::parts::{Day, Form, Mark, Named, Picture, Told, WIDE, beside},
 };
 
 const HEIGHT: f64 = 236.0;
@@ -156,6 +156,13 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     };
     let scale = ticks.into_iter();
     let scale = scale.filter(|tick| !roomy && tick.value != 0.0 && apart(tick.y));
+    let scale: Vec<Mark> = scale.map(mark).collect();
+    let goal = goal.map(|(y, text)| Mark {
+        value: bars.aim.as_ref().and(metric.goal).unwrap_or_default(),
+        y,
+        text,
+    });
+    let beside = beside(scale.iter().chain(&goal));
     let days = spots.iter().enumerate().map(|(at, spot)| Day {
         x: spot.x,
         y: spot.y,
@@ -176,20 +183,14 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
             Vec::new()
         },
         named: named.collect(),
-        scale: scale.map(mark).collect(),
-        goal: goal.map(|(y, text)| Mark {
-            value: bars.aim.as_ref().and(metric.goal).unwrap_or_default(),
-            y,
-            text,
-        }),
+        scale,
+        goal,
+        beside,
         told: if roomy {
             Vec::new()
         } else {
-            told(
-                &spots,
-                highest,
-                matches!(form, Form::Line { .. }).then_some(under),
-            )
+            let floor = matches!(form, Form::Line { .. }).then_some(under);
+            told(&spots, highest, floor, WIDTHS.map(|width| width - beside))
         },
         days: days.collect(),
         slot,
@@ -281,7 +282,7 @@ fn stretches(spots: &[Spot], slot: f64) -> Vec<(f64, f64)> {
 
 /// The highest and the newest value stand in the picture itself. Below a line there is room
 /// for one down to `floor`.
-fn told(spots: &[Spot], highest: usize, floor: Option<f64>) -> Vec<Told> {
+fn told(spots: &[Spot], highest: usize, floor: Option<f64>, widths: [f64; 2]) -> Vec<Told> {
     let tell = |at: usize, over| Told {
         at,
         text: spots[at].text.clone(),
@@ -293,7 +294,7 @@ fn told(spots: &[Spot], highest: usize, floor: Option<f64>) -> Vec<Told> {
     let newest = &spots[last];
     let long = |at: usize| spots[at].text.chars().count() as f64 * LETTER;
     let long = [long(highest) / 2.0, long(last)];
-    let touch = WIDTHS.map(|width| {
+    let touch = widths.map(|width| {
         let between = (newest.x - spots[highest].x) * width;
         between < long[0] + long[1] + LETTER
     });
@@ -302,7 +303,7 @@ fn told(spots: &[Spot], highest: usize, floor: Option<f64>) -> Vec<Told> {
         words.near = touch[1];
         let long = long[1];
         // It ends at the edge, so the days before it can stand in its way.
-        let beside = WIDTHS.map(|width| {
+        let beside = widths.map(|width| {
             let days = spots.iter().filter(|spot| spot.value.is_some());
             let days = days.filter(|spot| newest.x - spot.x < long / width);
             days.fold((newest.y, newest.y), |(top, low), spot| {
