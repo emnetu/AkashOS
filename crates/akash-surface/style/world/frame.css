@@ -13,6 +13,8 @@
   color: var(--w-ink);
   background: var(--w-ground);
   font: 400 var(--w-text) / var(--w-tight) var(--w-face);
+  /* Whoever chooses larger text has a smaller window, so sizes are asked in letters. */
+  container: window / size;
 }
 
 .w :where(p, h2, h3, dl, dt, dd) {
@@ -136,6 +138,27 @@
 .w-foot-middle {
   position: relative;
   min-width: 0;
+}
+
+@media (max-height: 865px), (max-width: 1350px) {
+  .w-rail-end,
+  .w-foot-end {
+    gap: 22px;
+  }
+
+  .w-now {
+    padding-left: 22px;
+  }
+}
+
+@container window (width < 81em) or (height < 50em) {
+  :is(.w-rail, .w-foot, .w-rail-end, .w-foot-end) {
+    gap: var(--space-3);
+  }
+
+  .w-now {
+    padding-left: var(--space-3);
+  }
 }
 
 /* The window, and the one layer that moves in it */

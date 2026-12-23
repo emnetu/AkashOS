@@ -13,7 +13,7 @@
 
 .w-far > * {
   flex: none;
-  width: min(var(--widest, 100%), 100% - 2 * var(--gutter));
+  width: min(var(--widest, 100%), 100% - 2 * var(--side, var(--gutter)));
   margin-inline: auto;
 }
 
@@ -184,8 +184,8 @@
 }
 
 .w-far > .w-lower {
-  --row-least: max(40px, var(--size-body) * 2.5);
-  --work-least: max(60px, var(--size-body) * 3.9);
+  --row-least: max(32px, var(--size-body) * 2.2);
+  --work-least: calc(var(--size-body) * 3.8);
   flex: 1 1 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -435,6 +435,188 @@
 
 .w-few[data-count="1"] .w-card .project-name {
   font-size: var(--size-title);
+}
+
+/* A small window: less air between the parts */
+
+@media (max-height: 865px), (max-width: 1350px) {
+  .w-far {
+    --side: 4.25%;
+    gap: var(--space-3);
+  }
+
+  .w-far:is([data-form="few"], [data-form="two"], [data-form="one"]) {
+    gap: var(--space-5);
+  }
+
+  .w-few {
+    --below: var(--space-6);
+  }
+
+  .w-card:is([data-looks="asks"], [data-looks="answered"]) .w-way-in {
+    gap: var(--space-2);
+    padding-left: var(--space-3);
+  }
+
+  .w-answers {
+    padding-right: var(--space-3);
+  }
+
+  .w-card:not([data-looks="quiet"]) .w-words > small,
+  .w-few .w-card .w-words > small {
+    margin-top: 1px;
+  }
+}
+
+/* Large text, or a window that is small for it. The sentence of one that works gets the whole
+   width, and that of a quiet one stands beside the title once it is chosen. */
+
+.w-hinted {
+  display: none;
+}
+
+@container window (width < 81em) or (height < 50em) or (height < 780px) {
+  .w-far,
+  .w-far:is([data-form="few"], [data-form="two"], [data-form="one"]) {
+    --project-gap: var(--space-5);
+    gap: var(--space-3);
+  }
+
+  .w-urgent {
+    margin-bottom: 0;
+  }
+
+  .w-few {
+    --below: var(--space-4);
+  }
+
+  .w-few[data-count="2"] {
+    column-gap: var(--space-6);
+  }
+
+  .w-few:is([data-count="1"], [data-count="2"]) .w-tile {
+    min-height: var(--height-decision);
+  }
+
+  .w-card:is([data-looks="asks"], [data-looks="answered"]) .project-name,
+  .w-few .w-card .project-name,
+  .w-card:is([data-looks="working"], [data-looks="broken"]) .project-name {
+    font-size: var(--size-name);
+  }
+
+  .w-card:not([data-looks="quiet"]) .w-words > small,
+  .w-few .w-card .w-words > small {
+    margin-top: 0;
+    font-size: var(--size-meta);
+  }
+
+  .w-card[data-looks="working"] .w-way-in {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 29%;
+    align-content: center;
+    gap: 0;
+  }
+
+  .w-card[data-looks="working"] .w-words {
+    display: contents;
+  }
+
+  .w-card[data-looks="working"] .w-words > small {
+    grid-column: 1 / -1;
+  }
+
+  .w-card[data-looks="working"] .activity {
+    grid-area: 1 / 2;
+    width: 100%;
+  }
+
+  .w-nearby {
+    padding: var(--space-1) var(--space-2) var(--below);
+  }
+
+  .w-nearby h3 {
+    margin-block: var(--space-2) var(--space-1);
+  }
+
+  .w-few:not([data-count="4"]) .w-card:nth-child(n + 4):not([data-looks="asks"], [data-looks="answered"]) .w-way-in {
+    padding-inline: var(--space-2);
+  }
+
+  .w-hinted:not(:empty) {
+    display: block;
+  }
+
+  .w-part[data-kind="quiet"] .w-card[data-looks="quiet"] .w-words > small {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+/* Very large text, or half a window: one below the other, and the sheet can be turned. */
+
+@container window (width < 57em) or (height < 35em) {
+  .w-far {
+    --side: 3%;
+  }
+
+  .w-card:is([data-looks="asks"], [data-looks="answered"]) .w-way-in {
+    padding-block: var(--space-1);
+    padding-left: var(--space-2);
+  }
+
+  .w-answers {
+    padding-right: var(--space-2);
+  }
+}
+
+@container window (width < 57em) {
+  .w-few,
+  .w-urgent {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .w-few[data-count]:not([data-count="1"]) .w-card:nth-child(n) {
+    grid-column: span 1;
+  }
+
+  .w-far > .w-lower {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-4);
+    min-height: 0;
+    max-height: none;
+    container: none;
+  }
+
+  .w-part[data-kind] {
+    grid-column: 1;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17em), 1fr));
+  }
+
+  .w-part[data-kind="quiet"] {
+    grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr));
+  }
+
+  .w-column {
+    display: contents;
+  }
+
+  .w-part[data-kind="quiet"] .w-card[data-looks="asks"] {
+    grid-column: 1 / -1;
+  }
+}
+
+@container window (width < 40em) {
+  .w-few,
+  .w-urgent {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .w-few[data-count="1"] .w-nearby > * {
+    columns: 1;
+  }
 }
 
 /* The contents of the sample. Those of a real project come from the area "work". */
