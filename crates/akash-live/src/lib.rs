@@ -8,6 +8,7 @@ mod repository;
 mod search;
 mod terminal;
 
+pub use checkpoints::CheckpointListener;
 pub use files::{FileListener, SaveOutcome};
 pub use terminal::Listener;
 
@@ -27,6 +28,10 @@ pub enum Error {
     Busy,
     #[error("The isolated terminal is unavailable for this project.")]
     Terminal,
+    #[error(
+        "The terminal isn't answering. Run AkashOS again to get it back. Your files stay as they are."
+    )]
+    TerminalBlocked,
     #[error("Terminal input must contain between 1 and 8192 bytes.")]
     Input,
     #[error("The terminal accepted {written} of {total} bytes. Check the line before typing more.")]
@@ -67,10 +72,8 @@ pub enum Error {
     NoUndo,
     #[error(transparent)]
     Checkpoint(#[from] akash_checkpoints::Error),
-    #[error(
-        "Close this project's terminals first. What runs in them could write to the same files."
-    )]
-    OpenTerminal,
+    #[error("{}", still_open(project, *open))]
+    OpenTerminal { project: String, open: usize },
     #[error("Choose up to 32 different files and their current revisions.")]
     InvalidWatch,
     #[error("This is a binary file, not editable text.")]
@@ -111,6 +114,14 @@ impl From<akash_diff::Error> for Error {
 /// The same comparison as [`akash_diff::diff_text`], with workspace errors.
 pub fn diff_text(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
     akash_diff::diff_text(before, after).map_err(Error::from)
+}
+
+fn still_open(project: &str, open: usize) -> String {
+    let (terminals, them) = match open {
+        1 => (format!("The terminal in {project} is"), "it"),
+        _ => (format!("{open} terminals in {project} are"), "them"),
+    };
+    format!("{terminals} still open and could change the same files. End {them}, then go back.")
 }
 
 pub struct Workspace {

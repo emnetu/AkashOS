@@ -1,15 +1,17 @@
 //! The files that are open in a project, one below the other. One of them shows its lines.
 
 use leptos::{either::Either, html, prelude::*};
-use web_sys::MouseEvent;
 
 use super::{
+    clash::Choice,
     find::{FILE, FIND},
+    head::{Head, stay},
     lines::Lines,
     spot::Refusal,
     start::Brief,
     state::{FIRST, File, State, Work},
     text::{Text, characters},
+    told::Told,
 };
 
 /// How many changed files show before the rest is counted.
@@ -57,11 +59,6 @@ pub fn Code(work: Work) -> impl IntoView {
     }
 }
 
-/// A button pressed with the mouse leaves the caret in the lines, so that going back finds it.
-fn stay(event: MouseEvent) {
-    event.prevent_default();
-}
-
 /// How to get to another file. It stands beside the project's name, or below the code.
 #[component]
 fn Ways(work: Work) -> impl IntoView {
@@ -92,67 +89,29 @@ fn Ways(work: Work) -> impl IntoView {
 
 #[component]
 fn Opened(work: Work, file: File) -> impl IntoView {
-    let path = file.path.get_value();
     let is_current = Memo::new(move |_| work.current.get() == Some(file));
     let refusal = Memo::new(move |_| match file.state.get() {
         State::Refused(refusal) => Some(refusal),
         State::Loading | State::Ready => None,
     });
-    let name = {
-        let path = path.clone();
-        move || match is_current.get() {
-            true => Either::Left(view! { <h3><code>{path.clone()}</code></h3> }),
-            false => Either::Right(view! {
-                <button
-                    data-field=format!("turn-{}", file.key)
-                    on:mousedown=stay
-                    on:click=move |_| work.turn_to(file)
-                >
-                    <code class="link">{path.clone()}</code>
-                </button>
-            }),
-        }
-    };
     view! {
         <article
             class="w-work-file"
-            aria-label=path.clone()
+            aria-label=file.path.get_value()
             data-current=move || is_current.get().then_some("")
+            // The browser would move rows about, or leave for a file that was dropped.
+            on:dragstart=|event| event.prevent_default()
+            on:dragover=|event| event.prevent_default()
+            on:drop=|event| event.prevent_default()
         >
-            <header class="line">
-                {name}
-                <small>{move || file.long()}</small>
-                <span class="line tail">
-                    <Show when=move || is_current.get()>
-                        <button
-                            class="link"
-                            on:mousedown=stay
-                            on:click=move |_| work.area.world.escape()
-                        >
-                            "Back " <kbd>"Esc"</kbd>
-                        </button>
-                    </Show>
-                    <button
-                        class="link"
-                        aria-label=format!("Close {path}")
-                        data-field=format!("close-{}", file.key)
-                        on:mousedown=stay
-                        on:click=move |_| work.close(file)
-                    >
-                        "Close"
-                    </button>
-                </span>
-            </header>
+            <Head work file current=is_current />
             <Show when=move || is_current.get()>
                 {move || match refusal.get() {
                     Some(refusal) => Either::Left(view! { <Refused work file refusal /> }),
                     None => Either::Right(view! {
-                        <Show when=move || file.gone.get()>
-                            <p class="notice" role="status">
-                                "This file isn't in the project any more. What you see is its last text."
-                            </p>
-                        </Show>
                         <Lines work file />
+                        <Told work file />
+                        <Choice work file />
                         <Show when=move || file.state.get() == State::Loading>
                             <p class="w-work-opening w-work-late">"Opening"</p>
                         </Show>
@@ -175,6 +134,7 @@ fn Position(work: Work, file: File) -> impl IntoView {
 
 fn place(file: File) -> String {
     file.turn.track();
+    file.draft.edits.track();
     let head = file.span.get().head;
     let column = file
         .text

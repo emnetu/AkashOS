@@ -28,9 +28,14 @@ pub struct Asked {
 
 impl Asked {
     pub fn all(card: &Card, around: &Around) -> Vec<Self> {
+        let offset_min = Desk::expect().clock.get_untracked().offset_min;
+        Self::of(card, around, offset_min)
+    }
+
+    pub fn of(card: &Card, around: &Around, offset_min: i32) -> Vec<Self> {
         let clock = Clock {
             now_ms: around.made_ms,
-            offset_min: Desk::expect().clock.get_untracked().offset_min,
+            offset_min,
         };
         let now = Now {
             ms: clock.now_ms,

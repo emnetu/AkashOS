@@ -124,7 +124,10 @@ fn checklist(tasks: Vec<(Todo, Item)>) -> impl IntoView {
 }
 
 /// By project. When there is only one of those, by when it has to be done.
-fn groups(tasks: Vec<(Todo, Item)>, days: impl Fn(i64) -> i64) -> Vec<(String, Vec<(Todo, Item)>)> {
+pub(crate) fn groups(
+    tasks: Vec<(Todo, Item)>,
+    days: impl Fn(i64) -> i64,
+) -> Vec<(String, Vec<(Todo, Item)>)> {
     let project = |todo: &Todo| todo.project.clone().unwrap_or_else(|| "Other".into());
     let first = tasks.first().map(|(todo, _)| project(todo));
     let several = tasks.iter().any(|(todo, _)| Some(project(todo)) != first);

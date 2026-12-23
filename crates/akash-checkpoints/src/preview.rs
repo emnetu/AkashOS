@@ -13,6 +13,8 @@ use akash_proto::{
 use crate::{
     Error, Result,
     plan::{Area, Plan, Step, respelled},
+    progress::Amount,
+    seal::Name,
     tree::{self, Listing, MOST_NAMED, Node, Raw, Whole},
 };
 
@@ -23,19 +25,11 @@ pub(crate) fn preview(
     now: &Whole,
     then: &Whole,
 ) -> Result<RestorePreview> {
-    let mut look = Look {
-        plan,
-        path: Vec::new(),
-        lists: Lists::default(),
-        blocked: Vec::new(),
-        blocked_count: 0,
-        history_changed: false,
-    };
     let listings = (
         plan.view.listing(&now.root)?,
         plan.view.listing(&then.root)?,
     );
-    look.folder(Some(root), Area::Files, &listings.0, &listings.1)?;
+    let look = Look::at(plan, root, &listings.0, &listings.1)?;
 
     let blocked: HashSet<_> = look.blocked.iter().map(|it| &it.path).collect();
     let git_stays = !plan.history && listings.0.get(b".git").is_some();
@@ -78,6 +72,26 @@ pub(crate) fn preview(
     })
 }
 
+/// How much there is to do to get from one to the other.
+pub(crate) fn amount(
+    plan: &Plan,
+    root: &RecoveryFolder,
+    now: &Name,
+    then: &Name,
+) -> Result<Amount> {
+    let (now, then) = (plan.view.listing(now)?, plan.view.listing(then)?);
+    let look = Look::at(plan, root, &now, &then)?;
+    let lists = [
+        look.lists.comes_back,
+        look.lists.changes_back,
+        look.lists.goes_away,
+    ];
+    Ok(Amount {
+        files: lists.iter().map(|list| list.files).sum(),
+        bytes: look.bytes,
+    })
+}
+
 #[derive(Default)]
 struct Lists {
     comes_back: RestoreList,
@@ -89,12 +103,33 @@ struct Look<'a> {
     plan: &'a Plan<'a>,
     path: Vec<Raw>,
     lists: Lists,
+    /// What has to be written.
+    bytes: u64,
     blocked: Vec<RestoreSkipped>,
     blocked_count: u64,
     history_changed: bool,
 }
 
-impl Look<'_> {
+impl<'a> Look<'a> {
+    fn at(
+        plan: &'a Plan<'a>,
+        root: &RecoveryFolder,
+        now: &Listing,
+        then: &Listing,
+    ) -> Result<Self> {
+        let mut look = Self {
+            plan,
+            path: Vec::new(),
+            lists: Lists::default(),
+            bytes: 0,
+            blocked: Vec::new(),
+            blocked_count: 0,
+            history_changed: false,
+        };
+        look.folder(Some(root), Area::Files, now, then)?;
+        Ok(look)
+    }
+
     /// `folder` is the real one, if it can be opened.
     fn folder(
         &mut self,
@@ -165,13 +200,15 @@ impl Look<'_> {
                 )?;
             }
             Step::ComeBack(then) => {
-                let files = self.plan.coming(then)?;
+                let coming = self.plan.coming(then)?;
                 let path = self.shown(then);
-                add(&mut self.lists.comes_back, path, files);
+                add(&mut self.lists.comes_back, path, coming.files);
+                self.bytes += coming.bytes;
             }
             Step::ChangeBack(_, then) => {
                 let path = self.shown(then);
                 add(&mut self.lists.changes_back, path, 1);
+                self.bytes += self.plan.coming(then)?.bytes;
             }
             Step::Swap(now, then) => {
                 let (leaving, coming) = (
@@ -181,7 +218,8 @@ impl Look<'_> {
                 self.history_changed |= leaving.history;
                 let paths = (self.shown(now), self.shown(then));
                 add(&mut self.lists.goes_away, paths.0, leaving.files);
-                add(&mut self.lists.comes_back, paths.1, coming);
+                add(&mut self.lists.comes_back, paths.1, coming.files);
+                self.bytes += coming.bytes;
             }
             Step::GoAway(now) => {
                 let leaving = self.plan.leaving(area.leaving(name), now)?;

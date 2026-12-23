@@ -4,7 +4,10 @@
 use akash_proto::{QuestionState, RunFinding, RunLines, RunPlace, RunQuestion};
 use leptos::prelude::*;
 
-fn code(start: u32, here: Option<u32>, lines: Vec<String>) -> impl IntoView {
+use crate::world::work::diff::{Source, paint};
+
+fn code(path: &str, start: u32, here: Option<u32>, lines: Vec<String>) -> impl IntoView + use<> {
+    let source = Source::new(path);
     let rows = lines
         .into_iter()
         .enumerate()
@@ -12,7 +15,7 @@ fn code(start: u32, here: Option<u32>, lines: Vec<String>) -> impl IntoView {
             let n = start.saturating_add(index as u32);
             view! {
                 <li data-here=here == Some(n)>
-                    <span>{n}</span><code dir="ltr">{line}</code>
+                    <span>{n}</span><code dir="ltr" use:paint=source>{line}</code>
                 </li>
             }
         })
@@ -27,18 +30,18 @@ fn location(place: &RunPlace) -> String {
 fn source(place: RunPlace) -> impl IntoView {
     view! {
         <p><strong><bdi>{location(&place)}</bdi></strong> " in the agent’s copy"</p>
-        {code(place.first_line, Some(place.line), place.lines)}
+        {code(&place.path, place.first_line, Some(place.line), place.lines)}
     }
 }
 
 fn change(lines: RunLines) -> impl IntoView {
     view! {
-        <p><bdi>{lines.path}</bdi> ", line " {lines.line}</p>
+        <p><bdi>{lines.path.clone()}</bdi> ", line " {lines.line}</p>
         {(!lines.was.is_empty()).then(|| view! {
-            <del aria-label="Before">{code(lines.line, None, lines.was)}</del>
+            <del aria-label="Before">{code(&lines.path, lines.line, None, lines.was)}</del>
         })}
         {(!lines.becomes.is_empty()).then(|| view! {
-            <ins aria-label="After">{code(lines.line, None, lines.becomes)}</ins>
+            <ins aria-label="After">{code(&lines.path, lines.line, None, lines.becomes)}</ins>
         })}
     }
 }
@@ -48,7 +51,7 @@ fn finding(found: RunFinding) -> impl IntoView {
         Some(place) => view! {
             <details>
                 <summary><bdi>{location(&place)}</bdi></summary>
-                {code(place.first_line, Some(place.line), place.lines)}
+                {code(&place.path, place.first_line, Some(place.line), place.lines)}
             </details>
             <q dir="auto">{found.says.0}</q>
         }

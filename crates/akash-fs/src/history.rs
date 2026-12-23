@@ -228,7 +228,7 @@ impl AkashFs {
         Ok(pins.iter().filter_map(readable).collect())
     }
 
-    /// What changed, the newest first. With `bin`, only what is gone since.
+    /// What changed, the newest first. With `bin`, only what was deleted and is still gone.
     pub fn history(&self, query: &HistoryQuery) -> Result<History> {
         const USUAL: usize = 50;
         const MOST: usize = 200;
@@ -252,11 +252,9 @@ impl AkashFs {
             let row = row?;
             let is_someone_else = query.by.is_some_and(|who| who != row.by.who());
             let is_told_elsewhere = query.without_undos && !query.bin && row.undoes.is_some();
-            if is_someone_else
-                || is_told_elsewhere
-                || query.bin && row.after.is_some()
-                || !says(&row)
-            {
+            let is_item = matches!(row.target, HistoryTarget::Item { .. });
+            let is_deletion = is_item && row.after.is_none();
+            if is_someone_else || is_told_elsewhere || query.bin && !is_deletion || !says(&row) {
                 continue;
             }
             let change = store.past(&row, now_ms)?;
@@ -280,19 +278,26 @@ impl AkashFs {
         self.newest(|_, row| Ok(row.undoes.is_none()))
     }
 
-    /// The newest undo that can be undone itself, for "bring that back". Asking for this and
-    /// undoing it again and again brings back one change after the other, beginning with the
-    /// one that was undone last.
+    /// The change that was undone last, for "bring that back". What it says of itself since
+    /// then names the undo to undo. Doing that again and again brings back one change after
+    /// the other. Once the change is forgotten, its undo stands for it.
     pub fn newest_undone(&self) -> Result<Option<PastChange>> {
         let now_ms = self.kernel.now_ms();
-        self.newest(|store, row| {
+        let undo = self.newest(|store, row| {
             let Some(undone) = row.undoes else {
                 return Ok(false);
             };
             // An undo of an undo is what brought something back.
             let undone = store.row(undone, now_ms)?;
             Ok(undone.is_none_or(|undone| undone.undoes.is_none()))
-        })
+        })?;
+        let Some(undo) = undo else {
+            return Ok(None);
+        };
+        let undone = self.past_change(undo.undoes)?.filter(|undone| {
+            matches!(undone.since, Some(Since::Undone { by: Some(by), .. }) if by == undo.seq)
+        });
+        Ok(undone.or(Some(undo)))
     }
 
     fn newest(
@@ -571,11 +576,13 @@ impl Recording<'_> {
     }
 
     /// Lets the oldest changes go: those that are too old, and others for as long as there
-    /// is too little room. What was only just recorded stays.
+    /// is too little room. What is in the bin has no other copy, so it goes last. What was
+    /// only just recorded stays.
     fn make_room(&mut self, room: u64) -> Result<()> {
         let rows = self.change.0.open_table(ROWS).map_err(broken)?;
         let mut used = self.used;
         let mut leaving = Vec::new();
+        let mut last = Vec::new();
         for entry in rows.range(..self.first).map_err(broken)? {
             let (seq, row) = entry.map_err(broken)?;
             let (at_ms, size, address, _) = row.value();
@@ -587,12 +594,25 @@ impl Recording<'_> {
                     }
                     break;
                 }
+                let row = parse(seq.value(), row.value(), self.now_ms);
+                if row.map_or(Ok(false), |row| self.change.is_in_bin(&row))? {
+                    last.push((seq.value(), address.to_owned(), at_ms, size));
+                    continue;
+                }
                 self.left_early_ms = self.left_early_ms.max(Some(at_ms.min(self.now_ms)));
             }
             used = used.saturating_sub(size);
             leaving.push((seq.value(), address.to_owned()));
         }
         drop(rows);
+        for (seq, address, at_ms, size) in last {
+            if used <= room {
+                break;
+            }
+            self.left_early_ms = self.left_early_ms.max(Some(at_ms.min(self.now_ms)));
+            used = used.saturating_sub(size);
+            leaving.push((seq, address));
+        }
         self.forget(&leaving)
     }
 
@@ -764,9 +784,16 @@ trait Reads {
         newer.map_or(Ok(None), |seq| self.row(seq, now_ms))
     }
 
+    /// Whether a change deleted its thing, and nothing has happened to that since.
+    fn is_in_bin(&self, row: &Row) -> Result<bool> {
+        Ok(row.after.is_none()
+            && self.last(&address(&row.target))?.0 == row.seq
+            && self.stored(&row.target)?.is_none())
+    }
+
     /// A change as it is shown. Undoing goes by this as well.
     fn past(&self, row: &Row, now_ms: i64) -> Result<PastChange> {
-        let (last, state) = self.last(&address(&row.target))?;
+        let (_, state) = self.last(&address(&row.target))?;
         let stored = hash(self.stored(&row.target)?.as_deref());
         let is_as_left_by = |row: &Row| state == row.to && stored == row.after;
         let can_undo = is_as_left_by(row);
@@ -787,7 +814,6 @@ trait Reads {
                 },
             }),
         };
-        let in_bin = can_undo && row.after.is_none() && last == row.seq;
         Ok(PastChange {
             seq: row.seq,
             at_ms: row.at_ms,
@@ -799,7 +825,7 @@ trait Reads {
             since,
             removed: row.after.is_none(),
             undoes: row.undoes,
-            bin_until_ms: in_bin.then_some(row.at_ms + KEPT_MS),
+            bin_until_ms: self.is_in_bin(row)?.then_some(row.at_ms + KEPT_MS),
         })
     }
 }

@@ -1,10 +1,11 @@
 //! The asking field. It is always there, and every letter typed outside a text goes into it.
 //!
 //! Above it stands what can be done and fits the words. `Enter` takes the chosen line,
-//! which is the first unless someone went to another. Below that stands what an area found,
-//! which can be a lot more.
+//! which is the first unless someone went to another. [`meant`] knows what comes first, and
+//! what stands below the files that an area found, which can be a lot more.
 
 pub mod found;
+pub mod meant;
 pub mod words;
 
 use akash_proto::{Deed, Offer};
@@ -13,12 +14,13 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
 
 use super::{
-    areas, flag,
+    answers, areas, flag,
     focus::Why,
     icon::{Icon, Sign},
     state::{Key, Place, World},
 };
-use found::PAGE;
+use found::{Found, PAGE};
+use meant::{Lines, Meant};
 use words::Words;
 
 /// Nobody reads more than this while writing.
@@ -32,6 +34,7 @@ const SAID_LEAST: usize = 3;
 #[derive(Clone, Copy)]
 pub struct Asking {
     pub text: RwSignal<String>,
+    pub meant: Meant,
     open: RwSignal<bool>,
     field: NodeRef<html::Input>,
     chosen: RwSignal<usize>,
@@ -47,6 +50,7 @@ impl Asking {
     pub fn new() -> Self {
         Self {
             text: RwSignal::new(String::new()),
+            meant: Meant::new(),
             open: RwSignal::new(false),
             field: NodeRef::new(),
             chosen: RwSignal::new(0),
@@ -162,18 +166,21 @@ impl Asking {
     }
 }
 
-/// What can be done and fits the words. Lines that begin with exactly what was typed come
-/// first.
-fn entries(world: World, most: usize) -> Vec<Offer> {
+/// Every line that fits the words, but for the files that an area found.
+fn lines(world: World, found: Option<&Found>) -> Lines {
     let words = Words::new(&world.asking.text.get());
-    let mut all = projects(world, &words);
-    all.extend(areas::offers(world, &words));
-    all.extend(own(world, &words));
-    if !words.is_empty() {
-        all.sort_by_key(|offer| !words.begin(&offer.label));
-    }
-    all.truncate(most);
-    all
+    let mut named = projects(world, &words);
+    named.extend(areas::offers(world, &words));
+    named.extend(own(world, &words));
+    // Whoever says "find" isn't asking.
+    let looks = found.is_some_and(|found| found.asks.is_some());
+    let question = (!looks).then(|| answers::offer(world, &words)).flatten();
+    let understood = world.asking.meant.offers(found);
+    let mut lines = meant::ordered(&words, understood, named, question, found);
+    lines
+        .above
+        .truncate(if found.is_some() { FEW } else { MOST });
+    lines
 }
 
 /// The projects with this name. If there is none, those that say something with these words.
@@ -252,29 +259,29 @@ fn own(world: World, words: &Words) -> Vec<Offer> {
 pub fn Field() -> impl IntoView {
     let world = World::expect();
     let asking = world.asking;
+    asking.meant.follow(world);
     let found = Memo::new(move |_| {
         let open = asking.open.get();
         open.then(|| areas::found(world)).flatten()
     });
-    let entries = Memo::new(move |_| {
+    let lines = Memo::new(move |_| {
         if asking.open.get() {
-            entries(
-                world,
-                if found.with(Option::is_some) {
-                    FEW
-                } else {
-                    MOST
-                },
-            )
+            found.with(|found| lines(world, found.as_ref()))
         } else {
-            Vec::new()
+            Lines::default()
         }
     });
     let rows = move || found.with(|found| found.as_ref().map_or(0, |found| found.rows.len()));
-    let above = move || entries.with(Vec::len);
-    let count = move || above() + rows();
+    let above = move || lines.with(|lines| lines.above.len());
+    let below = move || lines.with(|lines| lines.below.len());
+    let fits = move || above() + rows();
+    let count = move || fits() + below();
     let chosen = Signal::derive(move || asking.chosen.get().min(count().saturating_sub(1)));
-    let row = Signal::derive(move || chosen.get().saturating_sub(above()));
+    // The rows in sight stay when someone goes on to what is below them.
+    let row = Memo::<usize>::new(move |before: Option<&usize>| match chosen.get() {
+        at if at < fits() => at.saturating_sub(above()),
+        _ => before.copied().unwrap_or_default(),
+    });
     let page = Memo::new(move |_| {
         found
             .with(|found| {
@@ -285,23 +292,31 @@ pub fn Field() -> impl IntoView {
             .unwrap_or_default()
     });
     let take = move |at: usize| {
-        let entry = entries.with_untracked(|entries| entries.get(at).cloned());
-        match entry {
+        let (above, fits) = untrack(|| (above(), fits()));
+        let offer = lines.with_untracked(|lines| match at.checked_sub(fits) {
+            Some(at) => lines.below.get(at).cloned(),
+            None => lines.above.get(at).cloned(),
+        });
+        match offer {
             Some(offer) => asking.take(world, offer),
-            None => asking.take_found(world, at - untrack(above)),
+            None => asking.take_found(world, at - above),
         }
     };
     let turn = move |by: isize| {
         let last = untrack(count).saturating_sub(1);
         asking.choose(chosen.get_untracked().saturating_add_signed(by).min(last));
     };
-    // `Enter` was quicker than the answer.
+    // Until it's known whether anything was found, `Enter` waits and no line is marked.
+    let waits = Memo::new(move |_| {
+        let looks = found.with(|found| found.as_ref().is_some_and(|found| found.looking));
+        looks && fits() == 0
+    });
+    // The lines are still about the words before the last letter, so `Enter` waits as well.
+    let pending = Memo::new(move |_| asking.open.get() && asking.meant.is_pending(world));
     Effect::new(move |_| {
-        let looking = found.with(|found| found.as_ref().is_some_and(|found| found.looking));
-        let any = count() > 0;
-        if (any || !looking) && asking.soon.get_value() {
+        if !waits.get() && !pending.get() && asking.soon.get_value() {
             asking.soon.set_value(false);
-            if any {
+            if untrack(count) > 0 {
                 untrack(|| take(0));
             }
         }
@@ -313,11 +328,9 @@ pub fn Field() -> impl IntoView {
         let (count, at) = untrack(|| (count(), chosen.get()));
         let command = event.ctrl_key() || event.meta_key();
         let long = found.with_untracked(Option::is_some);
+        let more = untrack(below) > 0;
         match event.key().as_str() {
-            "Enter"
-                if count == 0
-                    && found.with_untracked(|f| f.as_ref().is_some_and(|f| f.looking)) =>
-            {
+            "Enter" if waits.get_untracked() || at == 0 && pending.get_untracked() => {
                 asking.soon.set_value(true);
             }
             // A key held down doesn't mean it twice.
@@ -325,7 +338,7 @@ pub fn Field() -> impl IntoView {
             _ if count == 0 => return,
             "Enter" => take(at),
             "ArrowDown" if long => turn(1),
-            "ArrowUp" if long => turn(-1),
+            "ArrowUp" if long && !(more && at == 0) => turn(-1),
             "PageDown" if long => turn(PAGE as isize),
             "PageUp" if long => turn(-(PAGE as isize)),
             "End" if long && command => turn(isize::MAX),
@@ -344,9 +357,8 @@ pub fn Field() -> impl IntoView {
             asking.leave(world);
         }
     };
-    let nothing = move || asking.open.get() && count() == 0 && found.with(Option::is_none);
     let asks = move || found.with(|found| found.as_ref()?.asks);
-    let shows = move || count() > 0 || nothing() || found.with(Option::is_some);
+    let shows = move || count() > 0 || found.with(Option::is_some);
     // In a text a stroke is one, so there it takes two keys.
     let key = move || match world.at.get().thing {
         Some(_) => "Ctrl K",
@@ -355,7 +367,7 @@ pub fn Field() -> impl IntoView {
     view! {
         <div class="w-ask" data-open=move || asking.open.get() on:focusout=left>
             <div class="w-ask-more" hidden=move || !asking.open.get() || !shows()>
-                <found::Line found chosen=row turn=turn />
+                <found::Line found chosen=row.into() turn=turn />
                 <div
                     class="w-entries"
                     id="w-entries"
@@ -366,8 +378,8 @@ pub fn Field() -> impl IntoView {
                     }
                 >
                     {move || {
-                        entries
-                            .get()
+                        let above = lines.with(|lines| lines.above.clone());
+                        above
                             .into_iter()
                             .enumerate()
                             .map(|(at, offer)| {
@@ -386,15 +398,20 @@ pub fn Field() -> impl IntoView {
                             })
                             .collect_view()
                     }}
-                </div>
-                <p class="w-nothing" role="status">
                     {move || {
-                        nothing()
-                            .then_some(
-                                "Nothing here has that name. This window can't answer questions yet.",
-                            )
+                        let below = lines.with(|lines| lines.below.clone());
+                        below
+                            .into_iter()
+                            .zip(fits()..)
+                            .map(|(offer, at)| {
+                                let chosen = Signal::derive(move || {
+                                    chosen.get() == at && !waits.get()
+                                });
+                                view! { <Entry at offer chosen /> }
+                            })
+                            .collect_view()
                     }}
-                </p>
+                </div>
             </div>
             <label class="w-ask-line" on:pointerdown=move |_| asking.open(world)>
                 <input
@@ -406,7 +423,9 @@ pub fn Field() -> impl IntoView {
                     aria-autocomplete="list"
                     aria-controls="w-entries"
                     aria-expanded=move || (count() > 0).to_string()
-                    aria-activedescendant=move || (count() > 0).then(|| format!("w-entry-{}", chosen.get()))
+                    aria-activedescendant=move || {
+                        (count() > 0 && !waits.get()).then(|| format!("w-entry-{}", chosen.get()))
+                    }
                     placeholder=move || {
                         if asking.open.get() { "A project, or what to do" } else { "Type to ask" }
                     }

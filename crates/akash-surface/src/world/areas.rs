@@ -24,7 +24,9 @@
 //!
 //! **An entry in the asking field.** Return an [`Offer`] from your `offers` when the words
 //! [`fit`](Words::fit) its label. Its deed arrives in your `run`, exactly as if a button had
-//! been pressed, and one without a way back is asked about first. `offers` runs again when a
+//! been pressed, and one without a way back is asked about first. Which line stands first is
+//! decided in `ask/meant.rs` alone. Whole sentences are understood by the service, so an
+//! offer of yours only has to know its own name. `offers` runs again when a
 //! signal it has read changes, so what a search finds can come later: watch
 //! `world.asking.text` in an `Effect`, and keep the finds in a signal.
 //! `world.asking.begin_with(world, "find ")` opens the field with the start of a sentence.
@@ -44,7 +46,7 @@
 //! [`live::post`](crate::live::post). Class names begin with `w-work`, `w-agents` or
 //! `w-system`, and all values come from `style/world/look.css`.
 
-use akash_proto::{Deed, Offer};
+use akash_proto::{Deed, MachineQuestion, Offer};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -87,9 +89,10 @@ impl Body {
         }
     }
 
-    /// Whether someone judges here how large something looks, as in the settings.
-    pub fn shows_sizes(&self) -> bool {
-        matches!(self, Body::System(_))
+    /// Whether nothing gets smaller to have all of it in sight. In the settings someone
+    /// judges how large something looks, and an answer is read from its top.
+    pub fn keeps_size(&self) -> bool {
+        matches!(self, Body::System(_) | Body::Answer(_))
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
@@ -122,10 +125,15 @@ pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView>
     }
 }
 
+/// Whether that already says how a quiet project stands, so its sentence can stay away.
+pub fn tells(world: World, place: Place) -> bool {
+    !world.sample && work::tells(world, place)
+}
+
 /// What the sheet shows while there is no project: how to begin. Without it, one sentence
 /// says where projects come from.
-pub fn first_start(_world: World) -> Option<AnyView> {
-    None
+pub fn first_start(world: World) -> Option<AnyView> {
+    (!world.sample).then(|| system::connect::first_start(world).into_any())
 }
 
 /// The way to any file, at the right end of a heading: of one project, or of all of them.
@@ -138,6 +146,26 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     system::run(world, deed)
         .and_then(|deed| agents::run(world, deed))
         .and_then(|deed| work::run(world, deed))
+        .and_then(|deed| answers::run(world, deed))
+}
+
+/// What nobody here carries out yet. It finishes "This window can't …". The service may offer
+/// it already, so take out what you add to your `run`.
+pub fn missing(deed: &Deed) -> Option<&'static str> {
+    Some(match deed {
+        Deed::ShowHistory => "show everything that changed",
+        Deed::OpenTerminal { .. } | Deed::ShowTerminal { .. } => "open a terminal",
+        Deed::Connect { .. } | Deed::Disconnect { .. } => "change who is connected",
+        Deed::ShowMachine { about } if *about != MachineQuestion::WhySlow => {
+            "show what the computer is doing"
+        }
+        _ => return None,
+    })
+}
+
+/// Whether what someone is at shows code.
+pub fn is_at_code(world: World) -> bool {
+    system::is_at_code(world)
 }
 
 /// Whether an area took a key that works anywhere.
@@ -177,6 +205,7 @@ pub fn wants(world: World, request: &mut StreamRequest) {
 }
 
 pub fn hears(world: World, event: &StreamEvent) {
+    world.asking.meant.hears(event);
     system::hears(world, event);
     agents::hears(world, event);
     work::hears(world, event);

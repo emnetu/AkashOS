@@ -398,15 +398,23 @@ async fn a_project_only_goes_back_while_it_has_no_terminal() {
         })
     };
 
-    let peer = start_as(&workspace, session("one")).await;
-    assert!(matches!(restore().await, Err(Error::OpenTerminal)));
-    let session_id = peer.id;
-    workspace.close(TerminalClose { session_id }).await.unwrap();
+    let mut peers = Vec::new();
+    for name in ["one", "two"] {
+        peers.push(start_as(&workspace, session(name)).await);
+    }
+    while let Some(peer) = peers.pop() {
+        let Err(Error::OpenTerminal { project, open }) = restore().await else {
+            panic!("went back");
+        };
+        assert_eq!((&*project, open), ("river", peers.len() + 1));
+        let session_id = peer.id;
+        workspace.close(TerminalClose { session_id }).await.unwrap();
+    }
     assert_eq!(restore().await.unwrap().files, 0);
 
     let _going_back = workspace.terminals.pause(&project_id).unwrap();
     let connect = async { panic!("created a PTY") };
-    let refused = workspace.terminals.start(session("two"), connect).await;
+    let refused = workspace.terminals.start(session("three"), connect).await;
     assert!(matches!(refused, Err(Error::Busy)));
 }
 
@@ -426,6 +434,25 @@ async fn an_invalid_open_never_contacts_the_worker() {
     };
     assert!(matches!(workspace.open(request).await, Err(Error::Ended)));
     assert!(workspace.catalog().terminals.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_distinguishes_a_files_only_project_from_an_unresponsive_worker() {
+    let sessions = Sessions::new();
+    let failed = |kind: io::ErrorKind| sessions.start(info("one"), async move { Err(kind.into()) });
+    assert!(matches!(
+        failed(io::ErrorKind::Unsupported).await,
+        Err(Error::Terminal)
+    ));
+    assert!(matches!(
+        failed(io::ErrorKind::ConnectionRefused).await,
+        Err(Error::TerminalBlocked)
+    ));
+    assert!(matches!(
+        sessions.start(info("one"), std::future::pending()).await,
+        Err(Error::TerminalBlocked)
+    ));
+    assert!(sessions.catalog().is_empty());
 }
 
 #[test]

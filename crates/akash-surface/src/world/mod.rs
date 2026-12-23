@@ -8,7 +8,7 @@
 //! | `input.rs`, `focus.rs` | hands and keys, and coming back |
 //! | `far/` | everything at once: one sheet with every project on it |
 //! | `place.rs`, `thing.rs` | a project and a thing, from near |
-//! | `ask/`, `answers.rs` | the asking field, and what comes of it |
+//! | `ask/`, `answers/` | the asking field, and what comes of it |
 //! | `deeds.rs`, `flag.rs` | doing something with a way back, and what needs the person |
 //! | `help.rs` | the page about keys |
 //! | `icon.rs` | the signs |

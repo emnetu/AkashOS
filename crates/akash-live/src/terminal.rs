@@ -152,10 +152,20 @@ impl Sessions {
         projects.entry(id.clone()).or_default().clone()
     }
 
-    /// Keeps terminals out of a project for as long as the answer lives. `None` while one
-    /// is open.
-    pub(super) fn pause(&self, id: &ProjectId) -> Option<OwnedRwLockWriteGuard<()>> {
-        self.project(id).try_write_owned().ok()
+    /// Keeps terminals out of a project for as long as the answer lives. Otherwise it is how
+    /// many are open.
+    pub(super) fn pause(
+        &self,
+        id: &ProjectId,
+    ) -> std::result::Result<OwnedRwLockWriteGuard<()>, usize> {
+        self.project(id).try_write_owned().map_err(|_| {
+            let active = self.active();
+            let open = active
+                .iter()
+                .filter(|s| s.tail.borrow().info.project_id == *id);
+            // One that is just opening isn't there yet.
+            open.count().max(1)
+        })
     }
 
     fn active(&self) -> MutexGuard<'_, Vec<Session>> {
@@ -182,10 +192,13 @@ impl Sessions {
             .map_err(|_| Error::Busy)?;
         let project = self.project(&info.project_id);
         let project = project.try_read_owned().map_err(|_| Error::Busy)?;
-        let pty = timeout(IO_TIMEOUT, connect)
-            .await
-            .map_err(|_| Error::Terminal)?
-            .map_err(|_| Error::Terminal)?;
+        let pty = match timeout(IO_TIMEOUT, connect).await {
+            Ok(Ok(pty)) => pty,
+            Ok(Err(error)) if error.kind() == io::ErrorKind::Unsupported => {
+                return Err(Error::Terminal);
+            }
+            Ok(Err(_)) | Err(_) => return Err(Error::TerminalBlocked),
+        };
         let id = info.session_id.clone();
         let mut display = Display::new(info.size);
         let (output, tail) = watch::channel(Tail {
