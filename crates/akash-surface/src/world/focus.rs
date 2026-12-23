@@ -27,6 +27,8 @@ pub enum Why {
     /// A look at everything.
     Around,
     Opened(Key),
+    /// A thing shows something else than before.
+    Within,
 }
 
 #[derive(Clone, Copy)]
@@ -49,6 +51,17 @@ pub struct Trail {
 struct Step {
     why: Why,
     moment: Moment,
+    /// Puts back what a thing showed.
+    leave: Option<Box<dyn FnOnce()>>,
+}
+
+impl Step {
+    fn take_back(self, world: World) -> bool {
+        if let Some(leave) = self.leave {
+            leave();
+        }
+        self.moment.restore(world)
+    }
 }
 
 impl Trail {
@@ -89,12 +102,31 @@ impl Trail {
     }
 
     fn keep(&self, why: Why, moment: Moment) {
+        self.steps
+            .update_value(|steps| steps.retain(|step| step.why != why));
+        self.push(Step {
+            why,
+            moment,
+            leave: None,
+        });
+    }
+
+    fn push(&self, step: Step) {
         self.steps.update_value(|steps| {
-            steps.retain(|step| step.why != why);
             if steps.len() == LONGEST {
                 steps.remove(0);
             }
-            steps.push(Step { why, moment });
+            steps.push(step);
+        });
+    }
+
+    /// Keeps where someone is, before a thing shows something else. `leave` puts back what
+    /// it showed.
+    pub fn step(&self, world: World, leave: impl FnOnce() + 'static) {
+        self.push(Step {
+            why: Why::Within,
+            moment: Moment::here(world),
+            leave: Some(Box::new(leave)),
         });
     }
 
@@ -116,8 +148,7 @@ impl Trail {
             let last = steps.iter().rposition(|step| !left(step.why))?;
             Some(steps.remove(last))
         });
-        step.flatten()
-            .is_some_and(|step| step.moment.restore(world))
+        step.flatten().is_some_and(|step| step.take_back(world))
     }
 
     /// Back to before this interruption, wherever someone went during it.
@@ -126,8 +157,7 @@ impl Trail {
             let at = steps.iter().rposition(|step| step.why == why)?;
             steps.drain(at..).next()
         });
-        step.flatten()
-            .is_some_and(|step| step.moment.restore(world))
+        step.flatten().is_some_and(|step| step.take_back(world))
     }
 
     pub fn is(&self, why: Why) -> bool {
