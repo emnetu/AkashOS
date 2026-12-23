@@ -1,0 +1,122 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AkashOS live workspace test</title>
+<h1>Workspace test</h1>
+<p>Local test only. The terminal works on disposable copies. Never enter a credential.</p>
+<p><label>Project <select id="project"></select></label> <button id="refresh">Refresh</button></p>
+<p role="status" id="status"></p>
+<fieldset>
+  <legend>Terminal (plain transcript, not a VT renderer)</legend>
+  <label>Columns <input id="cols" type="number" min="1" max="512" value="80"></label>
+  <label>Rows <input id="rows" type="number" min="1" max="512" value="24"></label>
+  <button id="open">Start new shell</button>
+  <p><label>Existing session <select id="session"></select></label>
+    <button id="attach">Attach</button> <button id="detach">Detach</button></p>
+  <p id="current">Not attached</p>
+  <pre id="output"></pre>
+  <label>Line <input id="line" size="60" autocomplete="off" spellcheck="false"></label>
+  <button id="send">Send line</button> <button id="interrupt">Ctrl+C</button>
+  <button id="resize">Resize</button> <button id="close">End session</button>
+</fieldset>
+<script type="module">
+const el = id => document.getElementById(id);
+const status = message => { el("status").textContent = message; };
+const handle = (id, action) => {
+  el(id).addEventListener("click", async event => {
+    if (!event.isTrusted) return;
+    el(id).disabled = true;
+    status("");
+    try { await action(); } catch (error) { status(error.message); }
+    finally { el(id).disabled = false; }
+  });
+};
+async function send(path, body, signal) {
+  const response = await fetch(path, {
+    ...(body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}),
+    redirect: "error", cache: "no-store", signal,
+  });
+  if (!response.ok) throw Error((await response.json()).message);
+  return response;
+}
+function options(id, entries) {
+  const before = el(id).value;
+  el(id).replaceChildren(...entries.map(([value, text]) => new Option(text, value)));
+  if (entries.some(([value]) => value === before)) el(id).value = before;
+}
+async function refresh() {
+  const {live} = await (await send("/api/boot")).json();
+  options("project", live.projects.map(p => [p.project_id, p.name + " " + p.project_id]));
+  options("session", live.terminals.map(s => [s.session_id, s.session_id]));
+  if (!live.projects.length) status("No projects were granted at startup.");
+}
+const size = () => ({cols: el("cols").valueAsNumber, rows: el("rows").valueAsNumber});
+const terminal = (action, body, signal) => send("/api/live/terminal/" + action, body, signal);
+let attached;
+function detach(message = "Not attached") {
+  attached?.controller.abort();
+  attached = undefined;
+  el("current").textContent = message;
+  el("line").value = "";
+}
+function attach(id) {
+  if (!id) throw Error("Select a session.");
+  detach();
+  el("output").textContent = "";
+  el("current").textContent = "Attached to " + id;
+  const controller = new AbortController();
+  attached = {id, controller};
+  stream(id, controller.signal).catch(error => {
+    if (!controller.signal.aborted) detach(error.message);
+  });
+}
+async function stream(session_id, signal) {
+  const response = await terminal("stream", {session_id, after: 0}, signal);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "", decoder = new TextDecoder();
+  while (!signal.aborted) {
+    const {done, value} = await reader.read();
+    if (signal.aborted) return;
+    if (done) throw Error("Disconnected. Attach to replay the session.");
+    const lines = (pending + value).split("\n");
+    pending = lines.pop();
+    for (const line of lines) {
+      const event = JSON.parse(line);
+      if (event.type === "ended") { detach("Session ended"); return; }
+      if (event.type === "resized") {
+        el("cols").value = event.size.cols;
+        el("rows").value = event.size.rows;
+      }
+      if (event.type === "gap") {
+        decoder = new TextDecoder();
+        el("output").textContent = "[Earlier output unavailable]\n";
+      }
+      if (event.type === "output") {
+        const bytes = Uint8Array.from(atob(event.bytes_b64), c => c.charCodeAt(0));
+        const text = decoder.decode(bytes, {stream: true});
+        el("output").textContent = (el("output").textContent + text).slice(-65536);
+      }
+    }
+  }
+}
+function change(action, values) {
+  if (!attached) throw Error("Attach to a session first.");
+  return terminal(action, {session_id: attached.id, ...values});
+}
+handle("refresh", refresh);
+handle("open", async () => {
+  const response = await terminal("open", {project_id: el("project").value, size: size()});
+  attach((await response.json()).session_id);
+  await refresh();
+});
+handle("attach", () => attach(el("session").value));
+handle("detach", () => detach());
+handle("send", async () => {
+  const line = el("line").value;
+  await change("input", {input: line + "\r"});
+  if (el("line").value === line) el("line").value = "";
+});
+handle("interrupt", () => change("input", {input: "\u0003"}));
+handle("resize", () => change("resize", {size: size()}));
+handle("close", async () => { await change("close", {}); await refresh(); });
+refresh().catch(error => status(error.message));
+</script>
