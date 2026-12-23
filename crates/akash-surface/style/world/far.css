@@ -1,0 +1,678 @@
+/* Everything from far away: one sheet with every project on it, laid out like a page. */
+
+.w-far {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  gap: var(--space-5);
+  width: 100vw;
+  min-height: calc(100dvh - 2 * var(--rail));
+  padding: 1.8dvh max(0px, (100vw - 1550px) / 2) 1.4dvh;
+  container: sheet / inline-size;
+}
+
+.w-far > * {
+  flex: none;
+  width: min(var(--widest, 100%), 100% - 2 * var(--side, var(--gutter)));
+  margin-inline: auto;
+}
+
+.w-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.w-hinted {
+  display: none;
+  flex: 1;
+  color: var(--quiet);
+  font-size: var(--size-control);
+}
+
+.w-all > :is(h1, .w-hinted) {
+  align-self: baseline;
+}
+
+.w-far[data-form="none"] .w-all {
+  display: block;
+  max-width: 36em;
+}
+
+.w-far[data-form="none"] p {
+  margin-top: var(--space-3);
+  color: var(--body);
+  font-size: var(--read-size);
+}
+
+/* A project: its name leads there. An answer stands beside it, and below it what goes on
+   there, where few enough share the window. */
+
+.w-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Somebody is asking for another one. */
+.w-card[data-missed] {
+  opacity: 0.19;
+}
+
+.w-tile {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--radius-row);
+}
+
+/* The answers stand beside the words as long as those have room for themselves. */
+.w-way-in {
+  flex: 1 1 13em;
+  align-self: stretch;
+  min-width: 0;
+  padding-inline: var(--space-2);
+  white-space: normal;
+}
+
+.w-words {
+  min-width: 0;
+}
+
+.w-words .project-name {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: fit-content;
+  max-width: 100%;
+}
+
+.w-words .project-name > span {
+  overflow-x: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The key that leads there is told where one points at it, and takes no room. */
+.w-words kbd {
+  position: absolute;
+  left: calc(100% + var(--space-2));
+  opacity: 0;
+}
+
+.w-way-in:is(:hover, :focus-visible) kbd {
+  opacity: 1;
+}
+
+.w-words > small {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: var(--step);
+  font-size: var(--size-meta);
+  line-height: var(--leading-compact);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+.w-marker {
+  display: flex;
+}
+
+.w-marker svg {
+  width: var(--icon);
+  height: var(--icon);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.w-tile .activity {
+  flex: none;
+  width: 30%;
+  height: var(--space-6);
+  margin-left: auto;
+}
+
+.w-card:is([data-looks="working"], [data-looks="broken"]) .project-name {
+  font-size: var(--size-summary);
+}
+
+.w-card:not([data-looks="quiet"]) .w-words > small {
+  margin-top: var(--space-1);
+  color: var(--body);
+  font-size: var(--size-control);
+  -webkit-line-clamp: 2;
+}
+
+/* One that waits for an answer, or has just got it */
+
+.w-card:is([data-looks="asks"], [data-looks="answered"]) .w-tile {
+  min-height: var(--height-decision);
+  background: var(--surface);
+  box-shadow: var(--rim);
+}
+
+.w-card:is([data-looks="asks"], [data-looks="answered"]) .w-way-in {
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+  padding-left: var(--space-4);
+}
+
+.w-card:is([data-looks="asks"], [data-looks="answered"]) .project-name {
+  font-size: var(--size-sentence);
+}
+
+.w-card[data-looks="asks"] .w-marker {
+  color: var(--needs);
+}
+
+.w-answers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  align-items: center;
+  gap: 0 var(--space-4);
+  margin-left: auto;
+  padding-right: var(--space-4);
+}
+
+.w-answer {
+  flex: none;
+  min-height: var(--height-control);
+  font-size: var(--size-control);
+  font-weight: var(--weight-action);
+}
+
+/* Many: what needs someone, what is going on, and the names of the others */
+
+.w-urgent {
+  display: grid;
+  grid-template-columns: repeat(var(--across), minmax(0, 1fr));
+  gap: var(--space-3) var(--project-gap);
+  margin-bottom: var(--space-2);
+}
+
+.w-far > .w-lower {
+  --row-least: max(32px, var(--size-body) * 2.2);
+  --work-least: calc(var(--size-body) * 3.8);
+  flex: 1 1 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: var(--project-gap);
+  min-height: max(var(--quiet-rows) * var(--row-least), var(--work-rows) * var(--work-least));
+  max-height: max(var(--quiet-rows) * 56px, var(--work-rows) * 84px, 28em);
+  container: lower / size;
+}
+
+.w-part {
+  display: grid;
+  min-width: 0;
+}
+
+.w-part[data-kind="working"] {
+  grid-column: span var(--work-across);
+  grid-template-columns: repeat(var(--work-across), minmax(0, 1fr));
+  column-gap: var(--project-gap);
+}
+
+.w-part[data-kind="quiet"] {
+  grid-column: calc(var(--work-across) + 1) / -1;
+  grid-template-columns: repeat(var(--quiet-across), minmax(0, 1fr));
+}
+
+.w-column {
+  display: flex;
+  flex-direction: column;
+  height: 100cqh;
+  min-width: 0;
+  container: column / inline-size;
+}
+
+.w-column .w-card {
+  --least: var(--row-least);
+  --row: clamp(var(--least), 100cqh / var(--quiet-rows), 56px);
+  flex: 0 1 var(--row);
+  min-height: var(--least);
+}
+
+.w-part[data-kind="working"] .w-card {
+  --least: var(--work-least);
+  --row: clamp(var(--least), 100cqh / var(--work-rows), 84px);
+}
+
+/* It grows where it is, and what stands below it gives way first. */
+.w-column .w-card[data-looks="asks"] {
+  flex: 0 0 auto;
+  margin-block: var(--space-1);
+}
+
+.w-column .w-card[data-looks="asks"] ~ .w-card {
+  flex-shrink: 1000;
+}
+
+/* In a narrow column the answer has its own line. */
+@container column (width < 19em) {
+  .w-column .w-card .w-way-in {
+    gap: var(--space-2);
+  }
+
+  .w-column .w-card[data-looks="asks"] .w-way-in {
+    align-items: start;
+    padding: var(--space-2) var(--space-3) var(--space-1);
+  }
+
+  .w-column .w-card:is([data-looks="asks"], [data-looks="answered"]) .project-name {
+    font-size: var(--size-ask);
+  }
+
+  .w-column .w-card:is([data-looks="asks"], [data-looks="answered"]) .w-tile {
+    min-height: 0;
+  }
+
+  .w-column .w-card[data-looks="asks"] .w-words > small {
+    font-size: var(--size-meta);
+    -webkit-line-clamp: 3;
+  }
+
+  .w-column .w-card .activity {
+    display: none;
+  }
+
+  .w-column .w-way-in {
+    flex-basis: 100%;
+  }
+
+  .w-column .w-answers {
+    margin: 0 0 var(--space-1);
+    padding-inline: calc(var(--space-3) + var(--icon) + var(--space-2)) var(--space-3);
+  }
+
+  .w-column .w-answer {
+    min-height: var(--height-quiet);
+  }
+}
+
+/* A few share the window with what goes on in them. */
+
+.w-far:is([data-form="few"], [data-form="two"], [data-form="one"]) {
+  gap: var(--space-8);
+}
+
+.w-far[data-form="few"] {
+  --widest: 1200px;
+}
+
+.w-far[data-form="two"] {
+  --widest: 1072px;
+}
+
+.w-far[data-form="one"] {
+  --widest: 936px;
+}
+
+/* The cards of one row are equally high, so what goes on begins at one height. */
+.w-few {
+  --below: var(--space-8);
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  column-gap: var(--project-gap);
+  margin-bottom: calc(-1 * var(--below));
+}
+
+.w-few .w-card {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+  grid-column: span 2;
+}
+
+.w-few .w-card:not(:has(> .w-nearby)) {
+  padding-bottom: var(--below);
+}
+
+.w-few:is([data-count="2"], [data-count="4"]) .w-card,
+.w-few:is([data-count="5"], [data-count="7"]) .w-card:nth-child(n + 4),
+.w-few[data-count="8"] .w-card:nth-child(n + 7) {
+  grid-column: span 3;
+}
+
+.w-few .w-tile {
+  flex: none;
+  min-height: var(--height-decision);
+  background: var(--surface);
+  box-shadow: var(--rim);
+}
+
+.w-few .w-way-in {
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+}
+
+.w-few .w-card .project-name {
+  font-size: var(--size-sentence);
+}
+
+/* Here a quiet one has room for its sentence too. */
+.w-few .w-card .w-words > small {
+  margin-top: var(--space-1);
+  color: var(--body);
+  font-size: var(--size-control);
+  opacity: 1;
+  -webkit-line-clamp: 4;
+}
+
+.w-nearby {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4) var(--below);
+}
+
+/* The rows below the first are plain, unless somebody is needed there. */
+.w-few:not([data-count="4"]) .w-card:nth-child(n + 4) {
+  &:not([data-looks="asks"], [data-looks="answered"]) .w-tile {
+    background: none;
+    box-shadow: none;
+  }
+
+  .project-name {
+    font-size: var(--size-summary);
+  }
+
+  .w-nearby {
+    padding-top: 0;
+  }
+
+  /* What goes on there takes one line. */
+  .w-nearby > section {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-4);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--rule);
+  }
+
+  .w-nearby h3 {
+    margin: 0;
+
+    &::after {
+      display: none;
+    }
+  }
+}
+
+.w-few[data-count="2"] {
+  column-gap: var(--space-12);
+}
+
+.w-few:is([data-count="1"], [data-count="2"]) .w-tile {
+  min-height: 94px;
+  padding-block: var(--space-2);
+}
+
+.w-few:is([data-count="1"], [data-count="2"]) .w-card .project-name {
+  font-size: var(--size-clock);
+}
+
+.w-few:is([data-count="1"], [data-count="2"]) .w-card .w-words > small,
+.w-few:is([data-count="1"], [data-count="2"]) .w-answer.link {
+  font-size: var(--size-body);
+}
+
+.w-few[data-count="1"] .w-card {
+  grid-column: 1 / -1;
+}
+
+/* What goes on there fills two columns, and a heading stays with what it is about. */
+.w-few[data-count="1"] .w-nearby > * {
+  columns: 2;
+  column-gap: var(--space-12);
+}
+
+.w-few[data-count="1"] .w-nearby :is(h3, .line) {
+  break-inside: avoid;
+}
+
+.w-few[data-count="1"] .w-nearby h3 {
+  break-after: avoid;
+}
+
+.w-few[data-count="1"] .w-card .w-tile {
+  margin-bottom: var(--space-4);
+  background: none;
+  box-shadow: none;
+}
+
+.w-few[data-count="1"] .w-card .project-name {
+  font-size: var(--size-title);
+}
+
+/* A small window: less air between the parts */
+
+@media (max-height: 865px), (max-width: 1350px) {
+  .w-far {
+    --side: 4.25%;
+    gap: var(--space-3);
+  }
+
+  .w-far:is([data-form="few"], [data-form="two"], [data-form="one"]) {
+    gap: var(--space-5);
+  }
+
+  .w-few {
+    --below: var(--space-6);
+  }
+
+  .w-card:is([data-looks="asks"], [data-looks="answered"]) .w-way-in {
+    gap: var(--space-2);
+    padding-left: var(--space-3);
+  }
+
+  .w-answers {
+    padding-right: var(--space-3);
+  }
+
+  .w-card:not([data-looks="quiet"]) .w-words > small,
+  .w-few .w-card .w-words > small {
+    margin-top: 1px;
+  }
+}
+
+/* Large text, or a window that is small for it. The sentence of one that works gets the whole
+   width, and that of a quiet one stands beside the title once it is chosen. */
+
+@container window (width < 81em) or (height < 50em) or (height < 780px) {
+  .w-far,
+  .w-far:is([data-form="few"], [data-form="two"], [data-form="one"]) {
+    --project-gap: var(--space-5);
+    gap: var(--space-3);
+  }
+
+  .w-urgent {
+    margin-bottom: 0;
+  }
+
+  .w-few {
+    --below: var(--space-4);
+  }
+
+  .w-few[data-count="2"] {
+    column-gap: var(--space-6);
+  }
+
+  .w-few:is([data-count="1"], [data-count="2"]) .w-tile {
+    min-height: var(--height-decision);
+  }
+
+  .w-card:is([data-looks="asks"], [data-looks="answered"]) .project-name,
+  .w-few .w-card .project-name,
+  .w-card:is([data-looks="working"], [data-looks="broken"]) .project-name {
+    font-size: var(--size-name);
+  }
+
+  .w-card:not([data-looks="quiet"]) .w-words > small,
+  .w-few .w-card .w-words > small {
+    margin-top: 0;
+    font-size: var(--size-meta);
+  }
+
+  .w-card[data-looks="working"] .w-way-in {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 29%;
+    align-content: center;
+    gap: 0;
+  }
+
+  .w-card[data-looks="working"] .w-words {
+    display: contents;
+  }
+
+  .w-card[data-looks="working"] .w-words > small {
+    grid-column: 1 / -1;
+  }
+
+  .w-card[data-looks="working"] .activity {
+    grid-area: 1 / 2;
+    width: 100%;
+  }
+
+  .w-nearby {
+    padding: var(--space-1) var(--space-2) var(--below);
+  }
+
+  .w-nearby h3 {
+    margin-block: var(--space-2) var(--space-1);
+  }
+
+  .w-few:not([data-count="4"]) .w-card:nth-child(n + 4):not([data-looks="asks"], [data-looks="answered"]) .w-way-in {
+    padding-inline: var(--space-2);
+  }
+
+  .w-hinted:not(:empty) {
+    display: block;
+  }
+
+  .w-part[data-kind="quiet"] .w-card[data-looks="quiet"] .w-words > small {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+/* Very large text, or half a window: one below the other, and the sheet can be turned. */
+
+@container window (width < 57em) or (height < 35em) {
+  .w-far {
+    --side: 3%;
+  }
+
+  .w-card:is([data-looks="asks"], [data-looks="answered"]) .w-way-in {
+    padding-block: var(--space-1);
+    padding-left: var(--space-2);
+  }
+
+  .w-answers {
+    padding-right: var(--space-2);
+  }
+}
+
+@container window (width < 57em) {
+  .w-few,
+  .w-urgent {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .w-few[data-count]:not([data-count="1"]) .w-card:nth-child(n) {
+    grid-column: span 1;
+  }
+
+  .w-far > .w-lower {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-4);
+    min-height: 0;
+    max-height: none;
+    container: none;
+  }
+
+  .w-part[data-kind] {
+    grid-column: 1;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17em), 1fr));
+  }
+
+  .w-part[data-kind="quiet"] {
+    grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr));
+  }
+
+  .w-column {
+    display: contents;
+  }
+
+  .w-part[data-kind="quiet"] .w-card[data-looks="asks"] {
+    grid-column: 1 / -1;
+  }
+}
+
+@container window (width < 40em) {
+  .w-few,
+  .w-urgent {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .w-few[data-count="1"] .w-nearby > * {
+    columns: 1;
+  }
+}
+
+/* The contents of the sample. Those of a real project come from the area "work". */
+
+.w-brief h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block: var(--space-3) var(--space-1);
+  color: var(--quiet);
+  font-size: var(--size-control);
+  font-weight: var(--weight-action);
+}
+
+.w-brief h3::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--rule);
+}
+
+/* What has no room beside the name is left out as a whole: it wraps and is out of sight. */
+.w-brief .line {
+  flex-wrap: wrap;
+  align-items: center;
+  height: var(--height-quiet);
+  min-width: 0;
+  overflow: clip;
+  overflow-clip-margin: var(--space-1);
+  color: var(--body);
+}
+
+.w-brief .line > * {
+  height: var(--height-quiet);
+  min-height: 0;
+  line-height: var(--height-quiet);
+  white-space: nowrap;
+}
+
+.w-brief .line > .link {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow-x: clip;
+  text-align: start;
+  text-overflow: ellipsis;
+}

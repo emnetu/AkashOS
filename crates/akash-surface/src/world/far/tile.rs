@@ -4,15 +4,20 @@ use akash_proto::{Need, Offer, Pace};
 use leptos::{either::Either, prelude::*};
 
 use super::super::{
-    flag, focus,
+    areas, flag, focus,
     icon::{Icon, Sign},
     place::Name,
     state::{Key, Place, World},
 };
 use super::activity::Activity;
 
-/// What needs someone, once for the whole sheet.
-pub type Needs = Memo<Vec<(Need, Key)>>;
+/// What every card looks at, worked out once for the whole sheet.
+#[derive(Clone, Copy)]
+pub struct Shared {
+    pub needs: Memo<Vec<(Need, Key)>>,
+    /// The projects somebody is asking for right now. The others step back.
+    pub named: Memo<Option<Vec<Key>>>,
+}
 
 /// How a project looks from far away. One that needed someone and has its answer keeps the
 /// room it had, so nothing below it moves twice.
@@ -37,13 +42,19 @@ impl Looks {
     }
 }
 
-/// `all` answers are there where only one or two projects share the window. Elsewhere it is
-/// the suggested one, and the others stand in the project itself.
+/// When few share the window, there is `room` for so many lines about what goes on in this
+/// one. With room for more than three, all answers are there. Elsewhere it is the suggested
+/// one, and the others stand in the project itself.
 #[component]
-pub fn Tile(place: Place, needs: Needs, #[prop(optional)] all: bool) -> impl IntoView {
+pub fn Card(
+    place: Place,
+    shared: Shared,
+    #[prop(optional, into)] room: Option<Signal<usize>>,
+) -> impl IntoView {
     let world = World::expect();
+    let all = move || room.is_some_and(|room| room.get() > 3);
     let need = Memo::new(move |_| {
-        needs.with(|needs| {
+        shared.needs.with(|needs| {
             let own = needs.iter().find(|(_, at)| *at == place.key);
             own.map(|(need, _)| need.clone())
         })
@@ -79,40 +90,60 @@ pub fn Tile(place: Place, needs: Needs, #[prop(optional)] all: bool) -> impl Int
         Looks::Answered => Some(Icon::Check),
         _ => None,
     };
+    let missed = move || {
+        let named = shared.named;
+        named.with(|named| {
+            named
+                .as_ref()
+                .is_some_and(|named| !named.contains(&place.key))
+        })
+    };
     // The desk is only there while something lies on it.
     let bare =
         move || place.desk && place.things.with(Vec::is_empty) && looks.get() == Looks::Quiet;
     view! {
         <article
-            class="w-tile"
+            class="w-card"
             role="listitem"
             id=format!("card-{}", place.key)
             data-testid="place-card"
             data-id=place.id.get_value().0
             data-looks=move || looks.get().name()
             data-chosen=move || world.at.get().place == Some(place.key)
+            data-missed=missed
+            inert=missed
             hidden=bare
         >
-            <button
-                class="project-row w-way-in"
-                class:quiet=move || looks.get() == Looks::Quiet
-                on:click=move |_| world.go(place)
-            >
+            <div class="w-tile">
+                <button
+                    class="project-row w-way-in"
+                    class:quiet=move || looks.get() == Looks::Quiet
+                    on:click=move |_| world.go(place)
+                >
+                    {move || {
+                        sign().map(|icon| view! { <span class="w-marker"><Sign icon /></span> })
+                    }}
+                    <span class="w-words">
+                        <b class="project-name">
+                            <Name place />
+                            {number}
+                        </b>
+                        <small title=move || line.get()>{move || line.get()}</small>
+                    </span>
+                    {move || {
+                        (looks.get() == Looks::Working).then(|| view! { <Activity seed=place.key /> })
+                    }}
+                </button>
                 {move || {
-                    sign().map(|icon| view! { <span class="w-marker"><Sign icon /></span> })
+                    need.get()
+                        .map(|need| {
+                            view! { <div class="w-answers"><Answers place need all=all() /></div> }
+                        })
                 }}
-                <span class="w-words">
-                    <b class="project-name">
-                        <Name place />
-                        {number}
-                    </b>
-                    <small title=move || line.get()>{move || line.get()}</small>
-                </span>
-                {move || {
-                    (looks.get() == Looks::Working).then(|| view! { <Activity seed=place.key /> })
-                }}
-            </button>
-            {move || need.get().map(|need| view! { <Answers place need all /> })}
+            </div>
+            {room
+                .and_then(|room| areas::brief(world, place, room))
+                .map(|facts| view! { <div class="w-nearby">{facts}</div> })}
         </article>
     }
 }
@@ -142,8 +173,9 @@ fn Answers(place: Place, need: Need, all: bool) -> impl IntoView {
         let label = offer.label.clone();
         let press = move |_| {
             if offer.way_back {
-                world.run(offer.deed.clone());
+                // The answer goes away with its question, and the focus stays in the card.
                 focus::to_card(world, Some(place.key));
+                world.run(offer.deed.clone());
             } else {
                 // What can't be undone is decided where all of it can be read.
                 flag::show(world, place, &need);

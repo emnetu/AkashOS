@@ -22,7 +22,8 @@ mod tests;
 
 use gather::{Answer, Recent, world::World};
 use intent::Day;
-pub use offer::Here;
+pub use offer::{Files, Here};
+pub use providers::Workers;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -57,7 +58,7 @@ impl Agent {
     }
 
     /// The as-you-type answer, and what the words ask to be done. Local only.
-    pub fn glance(&self, request: &GlanceRequest, here: Here) -> Result<Glance> {
+    pub fn glance(&self, request: &GlanceRequest, here: Here, files: Files<'_>) -> Result<Glance> {
         let start = self.kernel.uptime_us();
         let day = Day {
             now: self.kernel.now_ms(),
@@ -76,9 +77,13 @@ impl Agent {
             ..here
         };
         let newest = || self.fs.newest_undoable().ok().flatten();
-        let offers = offer::offers(query, &here, &newest);
-        // "Light" by itself is a setting, and may be a subject of theirs as well.
-        let named = || world.labelled(&intent::words::stem(&query.to_lowercase()));
+        let offers = offer::offers(query, &here, &newest, files);
+        // "Light" by itself is a setting, and may be a subject of theirs as well. So may the
+        // name of a file.
+        let file = |offer: &Offer| matches!(offer.deed, Deed::OpenFile { .. } | Deed::Find { .. });
+        let named = || {
+            offers.iter().any(file) || world.labelled(&intent::words::stem(&query.to_lowercase()))
+        };
         // The wall can't do what is offered, so only what is true there as well is a headline.
         let refused = |offer: &&Offer| matches!(offer.deed, Deed::NotPossible { .. });
         let refusal = offers.first().filter(refused);

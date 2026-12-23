@@ -6,8 +6,10 @@
 
 use std::ops::Range;
 
-use akash_diff::{diff_text, line_diff};
-use akash_proto::{BlockStanding, DiffLine, DiffLineKind, LineEnding};
+use akash_diff::{line_diff, mark_words};
+#[cfg(test)]
+use akash_proto::DiffLineKind;
+use akash_proto::{BlockStanding, DiffLine};
 use serde::Serialize;
 
 /// Blocks in one review. After that, every further file is a single one.
@@ -303,7 +305,7 @@ fn show(edits: &[Edit], old: &[&str], new: &[&str], room: &mut usize) -> (Vec<Di
         );
         let (removed, added) = shown[first..].split_at_mut(gone);
         for (removed, added) in removed.iter_mut().zip(added) {
-            words(removed, added);
+            mark_words(removed, added);
         }
         if gone + come < changed(edit) {
             break;
@@ -335,38 +337,7 @@ fn as_far_as(lines: &[&str], room: &mut usize) -> usize {
 }
 
 fn line(raw: &str, old: Option<usize>, new: Option<usize>) -> DiffLine {
-    let (text, ending) = match raw.strip_suffix('\n') {
-        Some(text) => match text.strip_suffix('\r') {
-            Some(text) => (text, LineEnding::CrLf),
-            None => (text, LineEnding::Lf),
-        },
-        None => (raw, LineEnding::None),
-    };
-    let number = |at: usize| at as u32 + 1;
-    DiffLine {
-        kind: match (old, new) {
-            (Some(_), Some(_)) => DiffLineKind::Context,
-            (Some(_), None) => DiffLineKind::Removal,
-            _ => DiffLineKind::Addition,
-        },
-        old_line: old.map(number),
-        new_line: new.map(number),
-        text: text.into(),
-        ending,
-        changed: Vec::new(),
-    }
-}
-
-/// Marks what differs in a line and the one that takes its place.
-fn words(removed: &mut DiffLine, added: &mut DiffLine) {
-    let hunks = diff_text(&removed.text, &added.text).unwrap_or_default();
-    for found in hunks.into_iter().flat_map(|hunk| hunk.lines) {
-        match found.kind {
-            DiffLineKind::Removal => removed.changed = found.changed,
-            DiffLineKind::Addition => added.changed = found.changed,
-            DiffLineKind::Context => {}
-        }
-    }
+    akash_diff::line(raw, old.map(|at| at as u32), new.map(|at| at as u32))
 }
 
 #[cfg(test)]

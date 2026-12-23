@@ -488,6 +488,16 @@ pub fn same(a: &[Line], b: &[Line]) -> bool {
         })
 }
 
+/// How many bytes two lines have in common at the start, and behind that at the end.
+pub fn alike(a: &str, b: &str) -> (usize, usize) {
+    let head = a.chars().zip(b.chars());
+    let head = head.take_while(|(a, b)| a == b);
+    let head = head.map(|(letter, _)| letter.len_utf8()).sum();
+    let tail = a[head..].chars().rev().zip(b[head..].chars().rev());
+    let tail = tail.take_while(|(a, b)| a == b);
+    (head, tail.map(|(letter, _)| letter.len_utf8()).sum())
+}
+
 /// Where the caret stands after text was written at a spot.
 pub fn behind(from: Spot, text: &str) -> Spot {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");

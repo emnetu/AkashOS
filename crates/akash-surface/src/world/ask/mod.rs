@@ -12,7 +12,12 @@ use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
 
-use super::{areas, flag, focus::Why, state::World};
+use super::{
+    areas, flag,
+    focus::Why,
+    icon::{Icon, Sign},
+    state::{Key, Place, World},
+};
 use found::PAGE;
 use words::Words;
 
@@ -21,6 +26,8 @@ const MOST: usize = 8;
 /// The same above what was found.
 const FEW: usize = 3;
 const PROJECTS: usize = 4;
+/// Fewer letters than this are in nearly every sentence.
+const SAID_LEAST: usize = 3;
 
 #[derive(Clone, Copy)]
 pub struct Asking {
@@ -51,6 +58,15 @@ impl Asking {
 
     pub fn is_open(&self) -> bool {
         self.open.get_untracked()
+    }
+
+    /// The projects somebody is asking for right now, if the words fit any.
+    pub fn names(&self, world: World) -> Option<Vec<Key>> {
+        if !self.open.get() {
+            return None;
+        }
+        let named = named(world, &Words::new(&self.text.get()));
+        (!named.is_empty()).then(|| named.iter().map(|place| place.key).collect())
     }
 
     /// The caret is in the field when this returns, so the letter that led here goes into
@@ -160,33 +176,47 @@ fn entries(world: World, most: usize) -> Vec<Offer> {
     all
 }
 
-fn projects(world: World, words: &Words) -> Vec<Offer> {
+/// The projects with this name. If there is none, those that say something with these words.
+fn named(world: World, words: &Words) -> Vec<Place> {
     let words = words.after(&["go to", "open", "show"]);
     if words.is_empty() {
         return Vec::new();
     }
+    let says = |place: &Place| {
+        place.standing.with(|standing| {
+            let asks = standing.needs.iter().map(|need| &need.asks);
+            asks.chain([&standing.line]).any(|said| words.fit(said))
+        })
+    };
     world.places.with(|places| {
-        places
-            .iter()
-            .filter(|place| !place.desk && words.fit(&place.called()))
-            .take(PROJECTS)
-            .map(|place| {
-                let line = place.standing.with(|standing| standing.line.clone());
-                Offer {
-                    label: place.called(),
-                    effect: if line.is_empty() {
-                        "Go there".into()
-                    } else {
-                        line
-                    },
-                    way_back: true,
-                    deed: Deed::Go {
-                        place: place.id.get_value(),
-                    },
-                }
-            })
-            .collect()
+        let projects = places.iter().filter(|place| !place.desk).copied();
+        let (mut found, others): (Vec<_>, Vec<_>) =
+            projects.partition(|place| words.fit(&place.called()));
+        if found.is_empty() && words.text.len() >= SAID_LEAST {
+            found = others.into_iter().filter(says).collect();
+        }
+        found
     })
+}
+
+fn projects(world: World, words: &Words) -> Vec<Offer> {
+    let go = |place: Place| {
+        let line = place.standing.with(|standing| standing.line.clone());
+        Offer {
+            label: place.called(),
+            effect: if line.is_empty() {
+                "Go there".into()
+            } else {
+                line
+            },
+            way_back: true,
+            deed: Deed::Go {
+                place: place.id.get_value(),
+            },
+        }
+    };
+    let named = named(world, words);
+    named.into_iter().take(PROJECTS).map(go).collect()
 }
 
 /// What the world itself can do.
@@ -316,49 +346,57 @@ pub fn Field() -> impl IntoView {
     };
     let nothing = move || asking.open.get() && count() == 0 && found.with(Option::is_none);
     let asks = move || found.with(|found| found.as_ref()?.asks);
+    let shows = move || count() > 0 || nothing() || found.with(Option::is_some);
+    // In a text a stroke is one, so there it takes two keys.
+    let key = move || match world.at.get().thing {
+        Some(_) => "Ctrl K",
+        None => "/",
+    };
     view! {
         <div class="w-ask" data-open=move || asking.open.get() on:focusout=left>
-            <found::Line found chosen=row turn=turn />
-            <div
-                class="w-entries"
-                id="w-entries"
-                role="listbox"
-                aria-label=move || match found.with(Option::is_some) {
-                    true => "Files, lines and actions",
-                    false => "What you can do",
-                }
-            >
-                {move || {
-                    entries
-                        .get()
-                        .into_iter()
-                        .enumerate()
-                        .map(|(at, offer)| {
-                            let chosen = Signal::derive(move || chosen.get() == at);
-                            view! { <Entry at offer chosen /> }
-                        })
-                        .collect_view()
-                }}
-                {move || {
-                    let (first, rows) = page.get();
-                    rows.into_iter()
-                        .zip(first..)
-                        .map(|(row, at)| {
-                            let chosen = Signal::derive(move || chosen.get() == at);
-                            view! { <Match at row chosen count=Signal::derive(count) take=take /> }
-                        })
-                        .collect_view()
-                }}
+            <div class="w-ask-more" hidden=move || !asking.open.get() || !shows()>
+                <found::Line found chosen=row turn=turn />
+                <div
+                    class="w-entries"
+                    id="w-entries"
+                    role="listbox"
+                    aria-label=move || match found.with(Option::is_some) {
+                        true => "Files, lines and actions",
+                        false => "What you can do",
+                    }
+                >
+                    {move || {
+                        entries
+                            .get()
+                            .into_iter()
+                            .enumerate()
+                            .map(|(at, offer)| {
+                                let chosen = Signal::derive(move || chosen.get() == at);
+                                view! { <Entry at offer chosen /> }
+                            })
+                            .collect_view()
+                    }}
+                    {move || {
+                        let (first, rows) = page.get();
+                        rows.into_iter()
+                            .zip(first..)
+                            .map(|(row, at)| {
+                                let chosen = Signal::derive(move || chosen.get() == at);
+                                view! { <Match at row chosen count=Signal::derive(count) take=take /> }
+                            })
+                            .collect_view()
+                    }}
+                </div>
+                <p class="w-nothing" role="status">
+                    {move || {
+                        nothing()
+                            .then_some(
+                                "Nothing here has that name. This window can't answer questions yet.",
+                            )
+                    }}
+                </p>
             </div>
-            <p class="w-nothing" role="status">
-                {move || {
-                    nothing()
-                        .then_some(
-                            "Nothing here has that name. This window can't answer questions yet.",
-                        )
-                }}
-            </p>
-            <div class="w-ask-line">
+            <label class="w-ask-line" on:pointerdown=move |_| asking.open(world)>
                 <input
                     node_ref=asking.field
                     type="text"
@@ -369,18 +407,20 @@ pub fn Field() -> impl IntoView {
                     aria-controls="w-entries"
                     aria-expanded=move || (count() > 0).to_string()
                     aria-activedescendant=move || (count() > 0).then(|| format!("w-entry-{}", chosen.get()))
-                    placeholder="Ask, or say what to do"
+                    placeholder=move || {
+                        if asking.open.get() { "A project, or what to do" } else { "Type to ask" }
+                    }
                     autocomplete="off"
                     spellcheck="false"
                     maxlength=akash_cards::MAX_REQUEST
                     prop:value=move || asking.text.get()
-                    on:pointerdown=move |_| asking.open(world)
                     on:focus=move |_| asking.open(world)
                     on:input=move |event| asking.write(event_target_value(&event))
                     on:keydown=press
                 />
-                <kbd>"Ctrl K"</kbd>
-            </div>
+                <kbd>{key}</kbd>
+                <Sign icon=Icon::Return />
+            </label>
         </div>
     }
 }

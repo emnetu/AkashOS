@@ -35,14 +35,32 @@ fn deleted() -> Option<PastChange> {
         name: None,
         target: HistoryTarget::Pin { id: "pin".into() },
         can_undo: true,
+        since: None,
+        removed: true,
         undoes: None,
         bin_until_ms: None,
     })
 }
 
+/// What lies in the two projects that have files.
+fn files(project: &ProjectId) -> Option<Arc<[String]>> {
+    let files = match project.0.as_str() {
+        "harbor" => {
+            "README.md Cargo.toml Cargo.lock .gitignore docs/README.md docs/release.md src/main.rs
+             src/lib.rs src/checkout.rs src/checkout/form.rs src/checkout/summary.rs src/theme.rs
+             src/settings.rs src/run_state.rs src/world/mod.rs src/world/deeds.rs
+             src/world/ask/mod.rs src/world/work/mod.rs src/ui/CheckoutForm.tsx
+             src/ui/mod.rs tests/checkout.rs tests/world.rs scripts/deploy.sh assets/logo.svg"
+        }
+        "akash-notes" => "README.md package.json notes/index.md",
+        _ => return None,
+    };
+    Some(files.split_whitespace().map(str::to_owned).collect())
+}
+
 /// What is offered for these words, when nothing else is known but `here`.
 fn offered(text: &str, here: &Here) -> Vec<Offer> {
-    offers(text, here, &deleted)
+    offers(text, here, &deleted, &files)
 }
 
 /// What is so when someone asks, as `offers.txt` says it.
@@ -123,6 +141,17 @@ fn brief(offer: &Offer) -> String {
         Deed::Compare { project, .. } => format!("compare {}", project.0),
         Deed::OpenTerminal { project } => format!("terminal {}", project.0),
         Deed::OpenServer { port } => format!("server {port}"),
+        Deed::OpenFile {
+            project,
+            path,
+            line,
+        } => {
+            let line = line.map_or(String::new(), |line| format!(":{line}"));
+            format!("open {} {path}{line}", project.0)
+        }
+        Deed::Find { project, words } => {
+            format!("find {} {words}", project.as_ref().unwrap().0)
+        }
         Deed::PrepareRun { project, task } => {
             let place = project
                 .as_ref()
@@ -202,7 +231,7 @@ fn what_is_said_is_offered_and_what_only_sounds_like_it_is_not() {
     let mut wrong = vec![];
     for case in cases() {
         let newest = || deleted().filter(|_| !case.new);
-        let offered = offers(&case.asked, &case.here, &newest);
+        let offered = offers(&case.asked, &case.here, &newest, &files);
         let offered: Vec<String> = offered.iter().map(brief).collect();
         let offered = if offered.is_empty() {
             "nothing".into()
@@ -224,6 +253,38 @@ fn what_is_said_is_offered_and_what_only_sounds_like_it_is_not() {
     );
 }
 
+#[test]
+fn a_label_says_which_file_and_where() {
+    let labels = |asked: &str, at: &str| {
+        let offers = offered(asked, &here(at)).into_iter();
+        offers
+            .map(|offer| offer.label)
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    for (asked, at, wanted) in [
+        ("deeds.rs:40", "harbor", "Open deeds.rs at line 40"),
+        (
+            "open the readme",
+            "harbor",
+            "Open README.md; Open docs/README.md",
+        ),
+        (
+            "open mod.rs",
+            "harbor",
+            "Open ui/mod.rs; Open world/mod.rs; Show all 4 files that fit “mod.rs”",
+        ),
+        ("open index.md", "harbor", "Open index.md in akash-notes"),
+        (
+            "open the ask folder",
+            "",
+            "Show the files in src/world/ask in Harbor",
+        ),
+    ] {
+        assert_eq!(labels(asked, at), wanted, "{asked}");
+    }
+}
+
 /// The glance as a window gets it. An instruction brings up nothing that only shares a word
 /// with it, and a thing that was named stays.
 #[test]
@@ -236,7 +297,7 @@ fn a_glance_offers_what_can_be_done_and_keeps_what_was_named() {
             utc_offset_min: TODAY.offset,
             ..GlanceRequest::default()
         };
-        let glance = agent.glance(&request, here("")).unwrap();
+        let glance = agent.glance(&request, here(""), &files).unwrap();
         let hits: Vec<String> = glance
             .hits
             .iter()
@@ -317,6 +378,47 @@ fn questions_about_things_are_never_taken_for_something_to_do() {
         taken.len(),
         taken.join("\n")
     );
+}
+
+/// `cargo test -p akash-agent --release many_files -- --ignored --nocapture`
+#[test]
+#[ignore = "measures a project with 100,000 files"]
+fn many_files() {
+    let names = [
+        "checkout",
+        "Settings",
+        "theme",
+        "RunState",
+        "ask_words",
+        "index",
+        "mod",
+        "deeds",
+    ];
+    let path = |i: usize| {
+        let (a, b, c) = (names[i % 8], names[i / 8 % 8], names[i / 64 % 8]);
+        format!("packages/{a}-{}/src/{b}/{c}{}.rs", i % 97, i / 512)
+    };
+    let mut all: Vec<String> = (0..100_000).map(path).collect();
+    all.sort();
+    let all: Arc<[String]> = all.into();
+    let files = |id: &ProjectId| (id.0 == "harbor").then(|| all.clone());
+    for asked in [
+        "open deeds",
+        "open the checkout theme file",
+        "open chekcout12.rs",
+        "open nothing.rs",
+        "make it dark",
+        "how is checkout.rs tested",
+        "open packages/theme-9/src",
+    ] {
+        let began = std::time::Instant::now();
+        let found = offers(asked, &here("harbor"), &deleted, &files);
+        println!(
+            "{:?} {asked}: {:?}",
+            began.elapsed(),
+            found.iter().map(|o| &o.label).collect::<Vec<_>>()
+        );
+    }
 }
 
 /// `cargo test -p akash-agent while_typing -- --ignored --nocapture`

@@ -40,16 +40,15 @@ fn Versions(work: Work, file: File, clash: Clash) -> impl IntoView {
         true => format!("Remove {} here too", spoken(&clash.mine)),
         false => format!("Use saved {} only", spoken(&clash.theirs)),
     };
+    let clash = StoredValue::new(clash);
     // They change with every letter that is typed into them.
-    let ranges = (clash.theirs.clone(), clash.mine.clone());
     let both = Memo::new(move |_| {
         file.draft.edits.track();
         file.turn.track();
-        file.versions(&ranges.0, &ranges.1, SHOWN)
+        clash.with_value(|clash| file.versions(clash, SHOWN))
     });
     let saved = move || both.with(|(saved, mine)| pieces(saved, mine));
     let mine = move || both.with(|(saved, mine)| pieces(mine, saved));
-    let clash = StoredValue::new(clash);
     let choose = move |choice: fn(&File, &Clash)| {
         clash.with_value(|clash| choice(&file, clash));
         work.go_on(file);
@@ -130,7 +129,11 @@ fn Version(
 fn said(clash: &Clash) -> String {
     const WAITS: &str = "while you were typing. Saving waits for your choice.";
     if clash.mine.is_empty() {
-        let was = if clash.theirs.len() == 1 { "A line" } else { "Lines" };
+        let was = if clash.theirs.len() == 1 {
+            "A line"
+        } else {
+            "Lines"
+        };
         return format!("{was} that you removed changed elsewhere {WAITS}");
     }
     let was = if clash.mine.len() == 1 { "was" } else { "were" };

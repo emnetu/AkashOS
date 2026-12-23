@@ -19,11 +19,12 @@ use super::{
         state::{At, Key, Place, Thing, World},
         stream::{StreamEvent, StreamRequest},
     },
+    diff,
     draft::Draft,
     find::{FILE, Find},
     service,
     spot::{Refusal, quantity},
-    start::Start,
+    start::{Start, Turns},
     text::{Span, Target, Text, split},
 };
 use crate::live;
@@ -48,6 +49,7 @@ pub struct Area {
     /// Goes up when something changed in a project, so that its folder is read again.
     pub news: RwSignal<u32>,
     works: StoredValue<Vec<Work>>,
+    pub turns: Turns,
     /// The window onto the world, as large as it is while nobody asks.
     room: RwSignal<Size>,
 }
@@ -59,8 +61,9 @@ pub struct Work {
     pub place: Place,
     /// Open, in the order they were opened.
     pub files: RwSignal<Vec<File>>,
-    /// The one that shows its lines. Without one, the project itself shows.
+    /// Without a current file, the comparison or the project itself shows.
     pub current: RwSignal<Option<File>>,
+    pub reading: diff::Reading,
     pub start: Start,
     /// Every file that was ever opened here.
     all: StoredValue<Vec<File>>,
@@ -113,6 +116,7 @@ pub struct Top {
 struct Shown {
     files: Vec<File>,
     current: Option<(File, Span, Option<Top>)>,
+    comparing: bool,
     tall: bool,
 }
 
@@ -151,6 +155,7 @@ impl Area {
             meant: RwSignal::new(None),
             news: RwSignal::new(0),
             works: StoredValue::new(Vec::new()),
+            turns: Turns::new(),
             room: RwSignal::new(world.view.screen()),
         };
         // The list of the asking field takes a part of the window, and gives it back.
@@ -297,6 +302,7 @@ impl Work {
             place,
             files: RwSignal::new(Vec::new()),
             current: RwSignal::new(None),
+            reading: diff::Reading::new(),
             start: Start::new(),
             all: StoredValue::new(Vec::new()),
             tall: RwSignal::new(false),
@@ -306,6 +312,9 @@ impl Work {
             work.place.things.track();
             let (title, line) = match work.current.get() {
                 Some(file) => (file.path.get_value(), file.long().unwrap_or_default()),
+                None if work.reading.open.get() => {
+                    (TITLE.to_owned(), "Changes since the last commit".to_owned())
+                }
                 None => (TITLE.to_owned(), "No file open".to_owned()),
             };
             if let Some(thing) = work.thing() {
@@ -352,6 +361,24 @@ impl Work {
     }
 
     // Steps. Each of them can be taken back.
+
+    pub fn compare(&self, path: Option<String>) {
+        self.area.world.draw_place(self.place);
+        if self.current.get_untracked().is_some() || !self.reading.open.get_untracked() {
+            self.step();
+            self.current.set(None);
+        }
+        self.reading.start(path);
+        self.go_in();
+    }
+
+    pub fn close_comparison(&self) {
+        self.step();
+        self.reading.open.set(false);
+        self.current
+            .set(self.files.with_untracked(|files| files.last().copied()));
+        self.go_in();
+    }
 
     /// Opens a file, and goes to a line if one is meant.
     pub fn open(&self, path: &str, target: Option<Target>) {
@@ -445,6 +472,7 @@ impl Work {
         let was = Shown {
             files: self.files.get_untracked(),
             current: current.map(|file| (file, file.span.get_untracked(), file.top.get_value())),
+            comparing: self.reading.open.get_untracked(),
             tall: self.tall.get_untracked(),
         };
         focus::remember(world);
@@ -453,6 +481,7 @@ impl Work {
 
     fn put_back(&self, was: Shown) {
         self.files.set(was.files);
+        self.reading.open.set(was.comparing);
         self.current.set(was.current.map(|(file, ..)| file));
         if let Some((file, span, top)) = was.current {
             let span = file.text.with_value(|text| text.clamp_span(span));
@@ -484,6 +513,7 @@ impl Work {
         self.look(thing);
         let field = match self.current.get_untracked() {
             Some(file) => file.field(),
+            None if self.reading.open.get_untracked() => diff::FIELD.to_owned(),
             None => FIRST.to_owned(),
         };
         focus::to_field(world, thing, field);
@@ -494,6 +524,23 @@ impl Work {
         if let Some(thing) = self.thing() {
             focus::to_field(self.area.world, thing, file.choice());
         }
+    }
+
+    /// After a choice, whoever used the keyboard goes to the next one, or back into the text.
+    pub fn go_on(self, file: File) {
+        let world = self.area.world;
+        let Some(thing) = self.thing() else { return };
+        let at = document().active_element();
+        let at = at.and_then(|element| element.get_attribute("data-field"));
+        if at == Some(file.field()) {
+            return;
+        }
+        spawn_local(async move {
+            tick().await;
+            let is_done = file.draft.clashes.with_untracked(Vec::is_empty);
+            let field = if is_done { file.field() } else { file.choice() };
+            focus::to_field(world, thing, field);
+        });
     }
 
     /// What had the focus is about to be drawn anew, and the new one takes it.

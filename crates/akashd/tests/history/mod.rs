@@ -3,7 +3,8 @@
 use std::{slice::from_ref, time::Duration};
 
 use akash_proto::{
-    Actor, Appearance, Glance, History, HistoryEntry, HistoryVersion, Item, PastChange, UndoOutcome,
+    Actor, Appearance, Glance, History, HistoryEntry, HistoryVersion, Item, PastChange, Since,
+    UndoOutcome,
 };
 use tokio::{sync::Barrier, task::JoinSet, time::sleep};
 
@@ -51,6 +52,11 @@ async fn changes(app: &Router, path: &str) -> Vec<PastChange> {
     entries.map(|HistoryEntry::Change(change)| change).collect()
 }
 
+async fn next(app: &Router, back: bool) -> Option<PastChange> {
+    let path = format!("/api/history/next?back={back}");
+    call(app, Method::GET, &path, "").await.json()
+}
+
 async fn canvas(app: &Router) -> Vec<Placement> {
     call(app, Method::GET, "/api/canvas", "").await.json()
 }
@@ -84,9 +90,16 @@ async fn a_deleted_item_waits_in_the_bin_and_comes_back_as_it_was() {
     let gone = call(&app, Method::GET, TICKETS, "").await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 
-    let UndoOutcome::Done { change, now } = undo(&app, deleted.seq).await else {
+    let UndoOutcome::Done {
+        change,
+        undone,
+        now,
+    } = undo(&app, deleted.seq).await
+    else {
         panic!("nothing stands in the way")
     };
+    let listed = changes(&app, "/api/history?without_undos=true").await;
+    assert_eq!(listed[0], undone);
     let back = Some(HistoryVersion::Item {
         item: before[0].clone(),
     });
@@ -236,6 +249,40 @@ async fn changing_one_setting_keeps_what_another_window_changed() {
         ..Settings::default()
     };
     assert_eq!(settings(&app).await, expected);
+}
+
+#[tokio::test]
+async fn undo_without_saying_more_goes_further_back_and_everything_can_come_back() {
+    let app = service_on(with_item(&todo("todo-tickets"))).await;
+    // AkashOS put the item there, and nobody means that.
+    assert_eq!(next(&app, false).await, None);
+    set_done(&app, true).await;
+    delete(&app, TICKETS).await;
+    let mut made = [
+        "Deleted Book the tickets",
+        "Marked Book the tickets as done",
+    ];
+    for expected in made {
+        let change = next(&app, false).await.unwrap();
+        assert_eq!(change.sentence, expected);
+        undo(&app, change.seq).await;
+    }
+    assert_eq!(next(&app, false).await, None);
+    let without_undos = "/api/history?by=person&without_undos=true&words=tickets%20del";
+    let [deleted] = changes(&app, without_undos).await.try_into().unwrap();
+    assert!(deleted.removed && matches!(deleted.since, Some(Since::Undone { by: None, .. })));
+
+    made.reverse();
+    for expected in made {
+        let change = next(&app, true).await.unwrap();
+        let UndoOutcome::Done { change, .. } = undo(&app, change.seq).await else {
+            panic!("nothing stands in the way")
+        };
+        assert_eq!(change.sentence, expected);
+    }
+    assert_eq!(next(&app, true).await, None);
+    let [deleted] = changes(&app, BIN).await.try_into().unwrap();
+    assert_eq!(next(&app, false).await.unwrap().target, deleted.target);
 }
 
 #[tokio::test]

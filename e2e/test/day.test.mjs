@@ -4,7 +4,7 @@ import test from "node:test";
 import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
 import { servicePractice } from "../day-practice.mjs";
 import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
-import { serviceExplanation, serviceHistory } from "../day-system.mjs";
+import { serviceExplanation, serviceHistory, terminalRefusal } from "../day-system.mjs";
 import { checkStep, dayHtml } from "../day.mjs";
 import { checkDiff, edits, serviceConflict } from "../day-work.mjs";
 import { use } from "../day-ui.mjs";
@@ -48,14 +48,15 @@ test("project search follows empty pages and checks every matching line across f
   await service(t, (path, body) => {
     if (path === "/api/live/search/more") {
       assert.equal(body.cursor, 2);
-      return page([{ kind: "text", path: other, line: 8, snippet: word },
-        { kind: "text", path: file, line: 3, snippet: word }]);
+      return Response.json({ matches: [{ kind: "text", path: other, line: 8, snippet: word },
+        { kind: "text", path: file, line: 3, snippet: word }], partial: true, cursor: null });
     }
     assert.equal(path, "/api/live/search");
     return body.kind === "name" ? page([{ kind: "name", path: file }]) : page([], 2);
   }, async () => {
     const lines = [`${file}:3`, `${other}:8`];
-    assert.deepEqual(await findInProject(boot, lines), { matches: 2, files: 2, partial: false });
+    assert.deepEqual(await findInProject(boot, lines),
+      { matches: 2, files: 2, namesPartial: false, textPartial: true });
     await assert.rejects(findInProject(boot, [...lines, `${other}:9`]), /differ from git grep/);
   });
 });
@@ -111,6 +112,23 @@ test("no hidden save shortcut substitutes for a missing control", async () => {
   await assert.rejects(use(page, { isVisible: () => false }, "Save", { key: "Control+s", hint: /Ctrl S/ }),
     /No visible Save/);
   assert.equal(pressed, undefined);
+});
+
+test("Windows requires the specific worker refusal and no terminal session", async t => {
+  let message = "The isolated terminal is unavailable for this project.";
+  const terminals = [];
+  await service(t, (path, body) => {
+    if (path === "/api/boot") return Response.json({ live: { terminals } });
+    assert.equal(path, "/api/live/terminal/open");
+    assert.deepEqual(Object.keys(body).sort(), ["project_id", "size"]);
+    return Response.json({ message }, { status: 503 });
+  }, async () => {
+    await terminalRefusal(boot);
+    terminals.push({});
+    await assert.rejects(terminalRefusal(boot), /started despite/);
+    message = "The workspace is busy. Try again in a moment.";
+    await assert.rejects(terminalRefusal(boot), /did not explain/);
+  });
 });
 
 const repo = { original: "use crate::Clock;\n/// One column.\npub struct Day;\n" };

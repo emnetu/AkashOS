@@ -13,7 +13,7 @@ use web_sys::{ClipboardEvent, CompositionEvent, InputEvent, KeyboardEvent, Stati
 use super::{
     lines::Sheet,
     state::State,
-    text::{How, Span, Spot, units},
+    text::{How, Span, Spot, alike, units},
 };
 
 impl Sheet {
@@ -214,19 +214,10 @@ impl Sheet {
 
 /// The piece of `was` that has to go, and what stands there `now`.
 fn differs<'a>(was: &str, now: &'a str) -> (usize, usize, &'a str) {
-    let same = |(a, b): &(char, char)| a == b;
-    let bytes = |letters: usize, text: &str| text.chars().take(letters).map(char::len_utf8).sum();
-    let head = was.chars().zip(now.chars()).take_while(same).count();
-    let head: usize = bytes(head, was);
-    let (left, new) = (&was[head..], &now[head..]);
-    let tail = left.chars().rev().zip(new.chars().rev());
-    let tail: usize = tail
-        .take_while(same)
-        .map(|(letter, _)| letter.len_utf8())
-        .sum();
+    let (head, tail) = alike(was, now);
     let start = units(&was[..head]);
-    let end = start + units(&left[..left.len() - tail]);
-    (start, end, &new[..new.len() - tail])
+    let end = start + units(&was[head..was.len() - tail]);
+    (start, end, &now[head..now.len() - tail])
 }
 
 #[cfg(test)]

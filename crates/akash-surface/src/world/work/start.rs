@@ -1,12 +1,17 @@
 //! What a project shows while no file is open in it: what changed, and the latest commits.
 
+use std::collections::VecDeque;
+
 use akash_proto::{
     Change, ChangeKind, HistoryPage, ProjectHistory, ProjectId, ProjectRef, Repository,
 };
 use leptos::{prelude::*, task::spawn_local};
 
-use super::{service, state::Work};
-use crate::canvas::cards::format::Clock;
+use super::{find::FILE, service, state::Work};
+use crate::{
+    canvas::cards::format::Clock,
+    world::icon::{Icon, Sign},
+};
 
 /// As many commits as tell what was done last.
 const COMMITS: usize = 3;
@@ -18,9 +23,6 @@ const GATHER_MS: i32 = 400;
 #[derive(Clone, Copy)]
 pub struct Start {
     now: RwSignal<Now>,
-    /// The project to look at, and how often something happened in it.
-    asked: StoredValue<(u32, Option<ProjectId>)>,
-    looking: StoredValue<bool>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -46,12 +48,54 @@ struct Commit {
     authored_ms: Option<i64>,
 }
 
+/// Projects that are still to be looked at. The service looks into one repository at a
+/// time, so a window that shows several asks for them in turn. One that changes while it is
+/// looked at gets another turn.
+#[derive(Clone, Copy)]
+pub struct Turns {
+    waiting: StoredValue<VecDeque<(ProjectId, Start)>>,
+    goes_on: StoredValue<bool>,
+}
+
+impl Turns {
+    pub fn new() -> Self {
+        Self {
+            waiting: StoredValue::new(VecDeque::new()),
+            goes_on: StoredValue::new(false),
+        }
+    }
+
+    fn add(&self, project: ProjectId, start: Start) {
+        self.waiting.update_value(|waiting| {
+            if waiting.iter().all(|(other, _)| *other != project) {
+                waiting.push_back((project, start));
+            }
+        });
+        let goes_on = |on: &mut bool| std::mem::replace(on, true);
+        if self.goes_on.try_update_value(goes_on) != Some(false) {
+            return;
+        }
+        let turns = *self;
+        spawn_local(async move {
+            let next = |waiting: &mut VecDeque<_>| waiting.pop_front();
+            while let Some((project, start)) = turns.waiting.try_update_value(next).flatten() {
+                start.read(project.clone()).await;
+                let is_next = |waiting: &VecDeque<(ProjectId, Start)>| {
+                    waiting.front().is_some_and(|(next, _)| *next == project)
+                };
+                if turns.waiting.try_with_value(is_next) == Some(true) {
+                    service::wait(GATHER_MS).await;
+                }
+            }
+            turns.goes_on.try_set_value(false);
+        });
+    }
+}
+
 impl Start {
     pub fn new() -> Self {
         Self {
             now: RwSignal::new(Now::default()),
-            asked: StoredValue::new((0, None)),
-            looking: StoredValue::new(false),
         }
     }
 
@@ -61,30 +105,7 @@ impl Start {
             .with(|now| !matches!(now.known, Known::Folder | Known::Trouble(_)))
     }
 
-    /// Looks at the project, or once more when the look that goes on is done. The service
-    /// looks into one repository at a time, so nothing here asks twice at once.
-    fn read(&self, project_id: ProjectId) {
-        self.asked
-            .update_value(|asked| *asked = (asked.0.wrapping_add(1), Some(project_id)));
-        if self.looking.get_value() {
-            return;
-        }
-        self.looking.set_value(true);
-        let start = *self;
-        spawn_local(async move {
-            while let Some((turn, Some(project_id))) = start.asked.try_get_value() {
-                start.look(project_id).await;
-                let is_done = start.asked.try_with_value(|asked| asked.0 == turn);
-                if is_done != Some(false) {
-                    break;
-                }
-                service::wait(GATHER_MS).await;
-            }
-            start.looking.try_set_value(false);
-        });
-    }
-
-    async fn look(&self, project_id: ProjectId) {
+    async fn read(self, project_id: ProjectId) {
         let project = ProjectRef {
             project_id: project_id.clone(),
         };
@@ -159,16 +180,21 @@ impl Start {
 }
 
 /// Changed files and the latest commits of a project, with room for so many files. A file
-/// opens where it is.
+/// opens where it is. In a window with this project `alone`, the way to all its files
+/// stands here too.
 #[component]
-pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
+pub fn Brief(
+    work: Work,
+    #[prop(into)] room: Signal<usize>,
+    #[prop(optional, into)] alone: Signal<bool>,
+) -> impl IntoView {
     let start = work.start;
     let news = work.area.news;
     let project = Memo::new(move |_| work.place.project.get());
     Effect::new(move |_| {
         news.track();
         if let Some(project) = project.get() {
-            start.read(project);
+            work.area.turns.add(project, start);
         }
     });
     let shell = work.area.world.shell;
@@ -198,7 +224,15 @@ pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
                 let branch = repository.branch.clone();
                 let branch = branch.unwrap_or_else(|| "no branch".to_owned());
                 Some(view! {
-                    <h3>{what} " " <code>{branch}</code></h3>
+                    <div class="w-work-head">
+                        <h3>{what} " " <code>{branch}</code></h3>
+                        <Show when=move || alone.get()>
+                            <button class="link" on:click=move |_| work.ask(FILE)>
+                                "All files "
+                                <kbd>"Ctrl P"</kbd>
+                            </button>
+                        </Show>
+                    </div>
                 })
             }
             _ => None,
@@ -213,7 +247,16 @@ pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
         })?;
         Some(view! { <p class:w-work-late=is_late>{said}</p> })
     };
-    let commits = Memo::new(move |_| start.now.with(|now| now.commits.clone()));
+    let commits = Memo::new(move |_| {
+        let some = (room.get() / 2).max(1);
+        start
+            .now
+            .with(|now| now.commits.iter().take(some).cloned().collect::<Vec<_>>())
+    });
+    let latest = move || match commits.with(Vec::len) {
+        1 => "Latest commit",
+        _ => "Latest commits",
+    };
     let time = move |ms: i64| {
         let clock = Clock {
             now_ms: shell.now_ms.get(),
@@ -234,7 +277,7 @@ pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
                 </button>
             </Show>
             <Show when=move || commits.with(|commits| !commits.is_empty())>
-                <h3>"Latest commits"</h3>
+                <h3>{latest}</h3>
                 <ul>
                     <For each=move || commits.get() key=|one| one.id.clone() let:commit>
                         <li>
@@ -278,6 +321,7 @@ fn Changed(work: Work, change: Change) -> impl IntoView {
     };
     view! {
         <button class="w-work-change" data-field=field on:click=open>
+            <Sign icon=Icon::File />
             <code class="link">{path}</code>
             {note}
         </button>

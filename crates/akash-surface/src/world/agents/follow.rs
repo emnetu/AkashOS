@@ -1,8 +1,12 @@
-use akash_proto::{Deed, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, RunState};
-use leptos::prelude::*;
-use wasm_bindgen_futures::spawn_local;
+use std::collections::HashSet;
 
-use super::{Asked, Crew, New, Thing, areas, question, things_in, together};
+use akash_proto::{Deed, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, RunState};
+use leptos::{html, prelude::*};
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{HtmlElement, KeyboardEvent};
+
+use super::{Asked, Crew, New, Place, Thing, World, areas, question, things_in, together};
 use crate::live;
 
 pub(super) fn card(crew: Crew, run: &Run) -> New {
@@ -49,8 +53,165 @@ pub(super) fn reach(project: &str, practice: bool) -> String {
     }
 }
 
+fn scope(agent: &RunAgent) -> &'static str {
+    match agent {
+        RunAgent::Practice => "Only its copy. No model.",
+        RunAgent::Model { .. } => "Only its copy. Its provider gets what it reads.",
+    }
+}
+
+/// F9 in a project must never pick one of several agents for the person.
+pub(super) fn project_agent(crew: Crew, place: Place) -> Option<RunId> {
+    crew.runs.with(|runs| {
+        let mut here = runs.iter().filter(|run| {
+            crew.in_place(run, place) && !matches!(run.state, RunState::Ready | RunState::Applied)
+        });
+        let one = here.next()?;
+        here.next().is_none().then(|| one.run_id.clone())
+    })
+}
+
+#[component]
+pub fn ProjectLine(place: Place) -> impl IntoView {
+    let crew = Crew::of(World::expect());
+    let one = Memo::new(move |_| {
+        place.project.track();
+        place.name.track();
+        project_agent(crew, place)
+    });
+    move || {
+        let run = crew.find(&one.get()?)?;
+        let name = if crew.sample.is_none() && run.by == RunAgent::Practice {
+            "the practice agent".to_owned()
+        } else {
+            crew.label(&run)
+        };
+        let id = StoredValue::new(run.run_id);
+        let status = Memo::new(move |_| {
+            crew.runs.with(|runs| {
+                let run = runs.iter().find(|r| id.with_value(|id| *id == r.run_id))?;
+                let stopped = matches!(run.state, RunState::Stopped | RunState::Failed);
+                let words = match run.state {
+                    RunState::NeedsYou => run.question.as_ref().map(|q| &q.doing),
+                    RunState::Working => run.saying.as_ref().or(run.last.said.as_ref()),
+                    _ => None,
+                };
+                let text = match words {
+                    Some(said) => said.0.clone(),
+                    None if stopped => run.because.clone(),
+                    None => run.last.text.clone(),
+                };
+                Some((stopped, words.is_some(), text))
+            })
+        });
+        let now = move || {
+            let (_, quoted, text) = status.get()?;
+            Some(if quoted {
+                view! { <q dir="auto">{text}</q> }.into_any()
+            } else {
+                text.into_any()
+            })
+        };
+        Some(view! {
+            <p class="line w-agents-project-line">
+                <button class="link" on:mousedown=|e| e.prevent_default()
+                    on:click=move |_| crew.follow(&id.get_value())>"Follow " {name}</button>
+                <span>{now}</span>
+                <small>{scope(&run.by)}</small>
+                <button class="link" aria-keyshortcuts="F9" on:mousedown=|e| e.prevent_default()
+                    disabled=move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)))
+                    on:click=move |e| if e.is_trusted() && e.detail() < 2 { crew.toggle(id.get_value()); }>
+                    <kbd aria-hidden="true">"F9"</kbd>
+                    {move || if matches!(status.get(), Some((true, _, _))) { "Let it go on" } else { "Stop" }}
+                </button>
+            </p>
+        })
+    }
+}
+
+/// Put projects with questions first on entry. After that, changes stay in
+/// their rows and new agents join at the end, away from the person's hand.
+fn order(runs: &[Run], previous: &[RunId]) -> Vec<RunId> {
+    let mut rows: Vec<_> = runs.iter().collect();
+    let waiting = runs
+        .iter()
+        .filter(|run| run.state == RunState::NeedsYou)
+        .map(|run| &run.project)
+        .collect::<HashSet<_>>();
+    rows.sort_by_cached_key(|run| {
+        (
+            previous
+                .iter()
+                .position(|id| *id == run.run_id)
+                .unwrap_or(usize::MAX),
+            !waiting.contains(&run.project),
+            &run.project,
+            run.state != RunState::NeedsYou,
+            run.started_ms,
+        )
+    });
+    rows.into_iter().map(|r| r.run_id.clone()).collect()
+}
+
 #[component]
 pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
+    let grid = NodeRef::<html::Ul>::new();
+    let rows = Memo::new(move |was: Option<&Vec<RunId>>| {
+        crew.runs
+            .with(|runs| order(runs, was.map_or(&[], Vec::as_slice)))
+    });
+    let working = Memo::new(move |_| {
+        crew.runs.with(|runs| {
+            let at_work = runs.iter().filter(|r| r.state == RunState::Working).count();
+            (at_work, runs.len())
+        })
+    });
+    Effect::new(move |_| {
+        let (at_work, total) = working.get();
+        let verb = if at_work == 1 { "is" } else { "are" };
+        thing.line.set(match total {
+            0 | 1 => String::new(),
+            n if at_work == n => format!("All {n} agents are working."),
+            n => format!("{at_work} of your {n} agents {verb} working."),
+        });
+    });
+    let common = Memo::new(move |_| {
+        crew.runs.with(|runs| {
+            let practice = runs.first()?.by == RunAgent::Practice;
+            if runs
+                .iter()
+                .any(|run| (run.by == RunAgent::Practice) != practice)
+            {
+                None
+            } else if practice {
+                Some("They can only change their copies. No model takes part.")
+            } else {
+                Some("They can only change their copies. Their providers get what they read.")
+            }
+        })
+    });
+    let key = move |e: KeyboardEvent| {
+        if !question::plain(&e) || !matches!(e.key().as_str(), "ArrowDown" | "ArrowUp") {
+            return;
+        }
+        e.prevent_default();
+        let Some(grid) = grid.get_untracked() else {
+            return;
+        };
+        let down = e.key() == "ArrowDown";
+        let next = match grid.query_selector("li:focus-within").ok().flatten() {
+            Some(row) if down => row.next_element_sibling(),
+            Some(row) => row.previous_element_sibling(),
+            None if down => grid.first_element_child(),
+            None => grid.last_element_child(),
+        };
+        if let Some(button) = next
+            .and_then(|row| row.query_selector("button").ok().flatten())
+            .and_then(|button| button.dyn_into::<HtmlElement>().ok())
+        {
+            let _ = button.focus();
+        }
+    };
     let questions = Memo::new(move |_| {
         crew.runs.with(|runs| {
             let groups = together::waiting(runs);
@@ -65,13 +226,17 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
         })
     });
     view! {
-        <section class="w-agents-follow" aria-label="All agents">
+        <section class="w-agents-follow" aria-label="All agents" on:keydown=key>
             <div class="w-agents-roll">
-                <ul class="w-agents-grid" aria-label="Agents">
+                <Show when=move || rows.with(Vec::is_empty)>
+                    <p role="status">"Nobody is working for you."</p>
+                </Show>
+                <ul class="w-agents-grid" aria-label="Agents" node_ref=grid
+                    tabindex="-1" data-first=move || questions.with(Option::is_none)>
                     <For
-                        each=move || crew.runs.with(|runs| runs.iter().map(|run| run.run_id.clone()).collect::<Vec<_>>())
+                        each=move || rows.get()
                         key=|id| id.clone()
-                        children=move |id| view! { <Person crew id /> }
+                        children=move |id| view! { <Person crew id common /> }
                     />
                 </ul>
             </div>
@@ -81,6 +246,8 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
                         <kbd aria-hidden="true">"F8"</kbd> {label}
                     </button>
                 })}
+                <small><kbd>"↑ ↓"</kbd> " Choose " <kbd>"→"</kbd> " Follow"</small>
+                <small>{move || common.get()}</small>
                 <button class="secondary w-agents-back" on:click=move |_| crew.world.close(thing)>
                     <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
                 </button>
@@ -90,7 +257,7 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
 }
 
 #[component]
-fn Person(crew: Crew, id: RunId) -> impl IntoView {
+fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl IntoView {
     let Some(run) = crew.find(&id) else {
         return ().into_any();
     };
@@ -103,29 +270,33 @@ fn Person(crew: Crew, id: RunId) -> impl IntoView {
     });
     let read = move || crew.follow(&id.get_value());
     let toggle = move || crew.toggle(id.get_value());
-    let key = move |e: web_sys::KeyboardEvent| {
-        if question::plain(&e) && !e.shift_key() && e.key() == "F9" {
-            e.prevent_default();
-            if !e.repeat() {
+    let key = move |e: KeyboardEvent| {
+        if !question::plain(&e) || e.shift_key() {
+            return;
+        }
+        match e.key().as_str() {
+            "F9" if !e.repeat() => {
                 toggle();
             }
+            "ArrowRight" if !e.repeat() => read(),
+            "F9" | "ArrowRight" => {}
+            _ => return,
         }
+        e.prevent_default();
     };
     let label = format!("{} · {}", run.project, crew.label(&run));
-    let scope = if run.by == RunAgent::Practice {
-        "Only its copy. No model."
-    } else {
-        "Only its copy. Its provider gets what it reads."
-    };
+    let task = format!("Follow {label}: {}", run.task);
+    let since = crew.clock().stamp(run.started_ms);
     view! {
         <li on:keydown=key>
             <div>
-                <button class="link" on:click=move |_| read()>{label}</button>
-                <p><q dir="auto">{run.task}</q></p>
+                <button class="link" aria-label=task on:click=move |_| read()>{label}</button>
+                " " <small>{since}</small>
+                <p><bdi>{run.task}</bdi></p>
                 <p class:needs=move || matches!(status.get(), Some((_, RunState::NeedsYou)))>
                     {move || status.get().map(|(line, _)| line)}
                 </p>
-                <small>{scope}</small>
+                {move || common.get().is_none().then(|| view! { <small>{scope(&run.by)}</small> })}
             </div>
             {move || {
                 let label = match status.get()?.1 {
@@ -157,6 +328,8 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
         return view! { <p role="status">"That agent isn’t here any more."</p> }.into_any();
     };
     let state = Memo::new(move |_| current.with(|run| run.as_ref().map(|r| r.state)));
+    let review =
+        Memo::new(move |_| current.with(|run| run.as_ref().is_some_and(super::review::available)));
     let question = Memo::new(move |_| {
         current.with(|run| {
             let run = run.as_ref()?;
@@ -192,6 +365,14 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     let count = Memo::new(move |_| current.with(|run| run.as_ref().map(|r| r.steps)));
     let since = crew.clock().stamp(run.started_ms);
     let scope = reach(&run.project, run.by == RunAgent::Practice);
+    let back = move |e: KeyboardEvent| {
+        if e.key() == "ArrowLeft" && question::plain(&e) {
+            e.prevent_default();
+            if !e.repeat() {
+                world.escape();
+            }
+        }
+    };
     let stop = move |e: web_sys::MouseEvent| {
         if !e.is_trusted() {
             return;
@@ -207,9 +388,9 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     let name = crew.name(&run);
     let step_id = format!("steps-{}", thing.key);
     view! {
-        <section class="w-agents-follow" aria-label="Following the agent">
+        <section class="w-agents-follow" aria-label="Following the agent" on:keydown=back>
             <div class="w-agents-roll w-agents-stack" tabindex="0" data-first>
-                <p>"At " {since} " you said: " <q dir="auto">{run.task}</q></p>
+                <p>"At " {since} " you said: " <bdi>{run.task}</bdi></p>
                 <p role="status"><strong>{now}</strong></p>
                 {said}
                 <p class="w-agents-quiet">{scope}</p>
@@ -225,6 +406,11 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
                 </div>
             </div>
             <footer class="w-agents-actions">
+                <Show when=move || review.get()>
+                    <button class="primary" on:click=move |_| world.run(Deed::ReviewRun { run: id.get_value() })>
+                        "Review the result"
+                    </button>
+                </Show>
                 {move || question.get().map(|(asked, open)| view! {
                     <button class=if open { "primary" } else { "secondary" } on:click=move |_| crew.show(asked.clone())>
                         {if open { "Answer the question" } else { "See the question" }}
@@ -301,5 +487,28 @@ fn Steps(crew: Crew, id: StoredValue<RunId>, count: Memo<Option<u32>>) -> impl I
             }
             .into_any()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::agents::sample;
+
+    #[test]
+    fn a_question_leads_on_entry_but_never_moves_a_row_under_the_hand() {
+        let waiting = sample::kite();
+        let mut working = waiting.clone();
+        working.run_id = RunId("other".into());
+        working.state = RunState::Working;
+        working.started_ms -= 1;
+        let mut runs = [working, waiting];
+        let opened = order(&runs, &[]);
+        assert_eq!(opened[0], runs[1].run_id);
+        runs[0].state = RunState::NeedsYou;
+        assert_eq!(order(&runs, &opened), opened);
+        assert_eq!(order(&runs, &[])[0], runs[0].run_id);
+        let left = order(&runs[1..], &opened);
+        assert_eq!(order(&runs, &left), opened);
     }
 }

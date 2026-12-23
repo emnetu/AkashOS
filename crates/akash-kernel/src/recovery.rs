@@ -4,7 +4,10 @@ use std::{
     ffi::{OsStr, OsString},
     io::{self, ErrorKind, Read, Write},
     path::{Component, Path},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
 };
 
 use cap_fs_ext::{DirExt, MetadataExt};
@@ -15,24 +18,39 @@ use cap_std::{
 
 use crate::project::{DENIED, ProjectDir, descend, move_new, plain_file, sync_parent};
 
+mod batch;
+pub use batch::RecoveryBatch;
+
+const DRAFT: &str = ".akash-";
+/// Between the name of a draft and the one that something is about to get.
+const RESPELL: &str = "=";
+
 /// Reaches what [`crate::Project`] never hands out: `.git`, hidden and private files, and
 /// files with several names. Only for saving a whole project and bringing it back.
 ///
 /// Like everywhere else, no link is followed and nothing outside the folder is reached.
 #[derive(Clone)]
-pub struct ProjectRecovery(Arc<ProjectDir>);
+pub struct ProjectRecovery(Arc<Recovery>);
+
+struct Recovery {
+    project: Arc<ProjectDir>,
+    drafts: String,
+    count: AtomicU64,
+}
 
 /// An open folder. It stays the same one, whatever happens to its name. What is put here or
 /// removed is only certain to survive a power cut after [`Self::sync`].
+#[derive(Clone)]
 pub struct RecoveryFolder<'a> {
-    project: &'a ProjectDir,
-    dir: Dir,
+    recovery: &'a Recovery,
+    dir: Arc<Dir>,
 }
 
 pub struct RecoveryFile {
     file: File,
     opened: Fingerprint,
     mode: u32,
+    names: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,15 +73,38 @@ pub struct Fingerprint {
 }
 
 impl ProjectRecovery {
-    pub(crate) fn new(project: Arc<ProjectDir>) -> Self {
-        Self(project)
+    pub(crate) fn new(project: Arc<ProjectDir>) -> io::Result<Self> {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).map_err(|e| io::Error::other(e.to_string()))?;
+        Ok(Self(Arc::new(Recovery {
+            project,
+            drafts: format!("{DRAFT}{:016x}", u64::from_le_bytes(random)),
+            count: AtomicU64::default(),
+        })))
     }
 
     pub fn root(&self) -> io::Result<RecoveryFolder<'_>> {
         Ok(RecoveryFolder {
-            project: &self.0,
-            dir: self.0.root()?,
+            recovery: &self.0,
+            dir: self.0.project.root()?.into(),
         })
+    }
+
+    /// How the names start that this gives to what isn't complete yet. No two kernels have
+    /// the same. Write it down before the first change: after a crash, [`Self::clear`]
+    /// needs it to tell what was left from the person's own files.
+    pub fn drafts(&self) -> &str {
+        &self.0.drafts
+    }
+
+    /// Removes what was left half done under these names, up to `levels` folders deep, and
+    /// nothing else. What only was about to get another spelling gets its name back.
+    pub fn clear(&self, drafts: &[String], levels: usize) -> io::Result<()> {
+        let drafts: Vec<_> = drafts.iter().filter(|name| is_draft(name)).collect();
+        match drafts.is_empty() {
+            true => Ok(()),
+            false => self.root()?.clear(&drafts, levels),
+        }
     }
 }
 
@@ -88,8 +129,8 @@ impl RecoveryFolder<'_> {
     pub fn folder(&self, name: &OsStr) -> io::Result<Self> {
         leaf(name)?;
         Ok(Self {
-            project: self.project,
-            dir: descend(&self.dir, name)?,
+            recovery: self.recovery,
+            dir: descend(&self.dir, name)?.into(),
         })
     }
 
@@ -100,6 +141,7 @@ impl RecoveryFolder<'_> {
             file,
             opened: Fingerprint::of(&meta),
             mode: mode(&meta),
+            names: meta.nlink(),
         })
     }
 
@@ -150,19 +192,9 @@ impl RecoveryFolder<'_> {
         fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
         leaf(name)?;
-        let draft = draft()?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        // Nobody else may read a private file while it is written.
-        #[cfg(unix)]
-        {
-            use cap_std::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = self.dir.open_with(&draft, &options)?;
-        let written = fill(&mut file).and_then(|()| finish(&file, mode));
-        drop(file);
-        self.place(&draft, written, name, expected)
+        let draft = self.draft();
+        let written = self.write(&draft, mode, fill, File::sync_all);
+        self.place(&draft, written.map(drop), name, expected)
     }
 
     /// Like [`Self::put`], with a link that points to `to`.
@@ -182,7 +214,7 @@ impl RecoveryFolder<'_> {
         if expected.is_none() {
             return link(name);
         }
-        let draft = draft()?;
+        let draft = self.draft();
         self.place(&draft, link(&draft), name, expected)
     }
 
@@ -190,11 +222,13 @@ impl RecoveryFolder<'_> {
     pub fn respell(&self, name: &OsStr, to: &OsStr) -> io::Result<()> {
         leaf(name)?;
         leaf(to)?;
-        let _guard = self.project.guard()?;
-        // Some file systems do nothing when both are the same, so this takes two steps.
-        let draft = draft()?;
+        let _guard = self.recovery.project.guard()?;
+        // Some file systems do nothing when both are the same, so this takes two steps. The
+        // name in between says which one it should get.
+        let to = to.to_str().ok_or(DENIED)?;
+        let draft = OsString::from(format!("{}{RESPELL}{to}", self.recovery.drafts));
         self.dir.rename(name, &self.dir, &draft)?;
-        let moved = self.move_new(&draft, to);
+        let moved = self.move_new(&draft, to.as_ref());
         if moved.is_err() {
             self.dir.rename(&draft, &self.dir, name)?;
         }
@@ -210,7 +244,7 @@ impl RecoveryFolder<'_> {
     /// Removes a file or a link, never what it points to.
     pub fn remove(&self, name: &OsStr, expected: &Fingerprint) -> io::Result<()> {
         leaf(name)?;
-        let _guard = self.project.guard()?;
+        let _guard = self.recovery.project.guard()?;
         self.release(name, expected)?;
         self.dir.remove_file_or_symlink(name)
     }
@@ -218,7 +252,7 @@ impl RecoveryFolder<'_> {
     /// Only when nothing is in it.
     pub fn remove_folder(&self, name: &OsStr) -> io::Result<()> {
         leaf(name)?;
-        let _guard = self.project.guard()?;
+        let _guard = self.recovery.project.guard()?;
         // Windows would remove a junction as if it were an empty folder.
         drop(descend(&self.dir, name)?);
         self.dir.remove_dir(name)
@@ -234,6 +268,30 @@ impl RecoveryFolder<'_> {
         }
     }
 
+    /// Returns how much was written.
+    fn write(
+        &self,
+        draft: &OsStr,
+        mode: u32,
+        fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+        flush: impl FnOnce(&File) -> io::Result<()>,
+    ) -> io::Result<u64> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // Nobody else may read a private file while it is written.
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = self.dir.open_with(draft, &options)?;
+        fill(&mut file)?;
+        let meta = file.metadata()?;
+        file.set_permissions(permissions(meta.permissions(), mode))?;
+        flush(&file)?;
+        Ok(meta.len())
+    }
+
     /// Gives a draft its name, or removes it.
     fn place(
         &self,
@@ -243,20 +301,67 @@ impl RecoveryFolder<'_> {
         expected: Option<&Fingerprint>,
     ) -> io::Result<()> {
         let placed = written.and_then(|()| {
-            let _guard = self.project.guard()?;
+            let _guard = self.recovery.project.guard()?;
             let Some(expected) = expected else {
                 return self.move_new(draft, name);
             };
             self.release(name, expected)?;
             self.dir.rename(draft, &self.dir, name)
         });
-        if placed.is_err()
-            && let Ok(meta) = self.dir.symlink_metadata(draft)
-        {
-            self.unprotect(draft, &meta)?;
-            self.dir.remove_file_or_symlink(draft)?;
+        if placed.is_err() {
+            self.discard(draft)?;
         }
         placed
+    }
+
+    fn discard(&self, draft: &OsStr) -> io::Result<()> {
+        match self.dir.symlink_metadata(draft) {
+            Ok(meta) => {
+                self.unprotect(draft, &meta)?;
+                self.dir.remove_file_or_symlink(draft)
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn draft(&self) -> OsString {
+        let Recovery { drafts, count, .. } = self.recovery;
+        format!("{drafts}-{}", count.fetch_add(1, Relaxed)).into()
+    }
+
+    fn clear(&self, drafts: &[&String], levels: usize) -> io::Result<()> {
+        let mut cleared = Ok(());
+        for (name, kind) in self.entries(usize::MAX)? {
+            let left = drafts
+                .iter()
+                .find_map(|draft| name.to_str()?.strip_prefix(*draft));
+            let folder = kind == RecoveryKind::Folder;
+            let inside = |name: &OsStr| match self.folder(name) {
+                Ok(inner) if levels > 0 => inner.clear(drafts, levels - 1),
+                // Where this can't go, nothing was put either.
+                _ => Ok(()),
+            };
+            let done = match left.and_then(|left| left.split_at_checked(1)) {
+                Some(("-", number)) if !folder && number.parse::<u64>().is_ok() => {
+                    self.discard(&name)
+                }
+                Some((RESPELL, to)) => self.give(&name, to.as_ref()).and_then(|()| match folder {
+                    true => inside(to.as_ref()),
+                    false => Ok(()),
+                }),
+                _ if folder => inside(&name),
+                _ => Ok(()),
+            };
+            cleared = cleared.and(done);
+        }
+        cleared
+    }
+
+    fn give(&self, draft: &OsStr, name: &OsStr) -> io::Result<()> {
+        leaf(name)?;
+        let _guard = self.recovery.project.guard()?;
+        self.move_new(draft, name)
     }
 
     fn move_new(&self, name: &OsStr, to: &OsStr) -> io::Result<()> {
@@ -310,6 +415,11 @@ impl RecoveryFile {
     /// The nine permission bits. Where files have none, only whether it is write-protected.
     pub fn mode(&self) -> u32 {
         self.mode
+    }
+
+    /// How many names lead to it, here and anywhere else.
+    pub fn names(&self) -> u64 {
+        self.names
     }
 
     /// Whether this is the file that was read before, and nobody has changed it since.
@@ -374,17 +484,9 @@ fn leaf(name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
-/// A new name for something that isn't done yet.
-fn draft() -> io::Result<OsString> {
-    let mut random = [0; 8];
-    getrandom::fill(&mut random).map_err(|e| io::Error::other(e.to_string()))?;
-    Ok(format!(".akash-{:016x}", u64::from_le_bytes(random)).into())
-}
-
-fn finish(file: &File, mode: u32) -> io::Result<()> {
-    let now = file.metadata()?.permissions();
-    file.set_permissions(permissions(now, mode))?;
-    file.sync_all()
+fn is_draft(name: &str) -> bool {
+    let random = name.strip_prefix(DRAFT);
+    random.is_some_and(|it| it.len() == 16 && it.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn mode(meta: &Metadata) -> u32 {

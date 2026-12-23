@@ -247,6 +247,22 @@ impl File {
 
     // Choosing between two versions.
 
+    /// The saved lines at one place and the ones here, at most so many of each.
+    pub fn versions(&self, place: &Clash, most: usize) -> (Vec<String>, Vec<String>) {
+        let some = |lines: &[Line], range: &Range<usize>| {
+            let lines = lines.get(range.clone()).unwrap_or_default().iter();
+            lines
+                .take(most)
+                .map(|line| line.text.to_string())
+                .collect::<Vec<_>>()
+        };
+        let disk = self.draft.disk;
+        (
+            disk.with_value(|disk| some(&disk.saved, &place.theirs)),
+            self.text.with_value(|text| some(text.lines(), &place.mine)),
+        )
+    }
+
     /// Takes the saved lines at one place. Whatever else was typed stays.
     pub fn use_saved(&self, place: &Clash) {
         self.choose(|disk, text| {
