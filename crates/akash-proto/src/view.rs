@@ -118,7 +118,7 @@ pub struct ViewSpec {
     /// What a model said about it. The service sends it afterwards, sentence by sentence,
     /// and the window puts it here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub words: Option<Words>,
+    pub words: Option<Box<Words>>,
     /// Set by the service. An agent cannot claim it.
     pub provenance: Provenance,
     pub created_ms: i64,

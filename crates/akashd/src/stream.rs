@@ -133,6 +133,8 @@ mod tests {
     const DONE: AgentEvent = AgentEvent::Done {
         memory: None,
         timing: Timing {
+            view_ms: 0.0,
+            words_ms: None,
             gather_ms: 1.0,
             compose_ms: 2.0,
             check_ms: 3.0,

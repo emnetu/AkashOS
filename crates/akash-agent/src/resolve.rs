@@ -113,6 +113,7 @@ impl Agent {
         }
         if changed {
             view.summary = None;
+            view.words = None;
             cards.retain(|card| card.kind != CardKind::Answer);
         }
         view.cards = cards;
