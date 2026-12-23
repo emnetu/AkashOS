@@ -1,6 +1,6 @@
 //! Whose answer it is, and whether somebody stands in front of it.
 
-use akash_proto::{ProjectId, Run, RunId, RunRef, RunState};
+use akash_proto::{ProjectId, ProviderId, Run, RunId, RunRef, RunState};
 use akash_space::Rect;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -21,6 +21,14 @@ use crate::{
 const SENTENCE: f64 = 160.0;
 
 impl Body {
+    /// Whom the person let read for it.
+    pub fn allowed(self) -> Option<ProviderId> {
+        self.asks.with_value(|asks| match asks {
+            Asks::Reader(asked) => asked.allowed,
+            Asks::Service(_) => None,
+        })
+    }
+
     /// Somebody reads for it already.
     pub(super) fn read_by(world: World, run: &Run) -> Self {
         let body = Self::new(world, Asks::Reader(Asked::of(run)));

@@ -21,7 +21,7 @@ impl Workers {
 impl akash_run::Agents for Workers {
     fn find(&self, provider: ProviderId) -> Result<Arc<dyn akash_run::Agent>, String> {
         let agent = &self.0;
-        if provider != ProviderId::Copilot {
+        if !provider.works_on_projects() {
             let name = label(provider);
             return Err(format!(
                 "{name} can't work on a project yet. Copilot can, with a GitHub sign-in."

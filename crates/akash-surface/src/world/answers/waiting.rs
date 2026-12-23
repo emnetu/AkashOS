@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use akash_proto::{Deed, Notice, NoticeReason, ProviderId, ProviderState, Stage};
+use akash_proto::{Deed, Notice, NoticeReason, ProviderId, Stage};
 use leptos::prelude::*;
 
-use super::{Asks, Body, Here, State, question::name, said::size};
+use super::{Asks, Body, Here, State, question::name, said::size, whom};
 use crate::{onboarding::plan, world::state::World};
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.
@@ -89,15 +89,26 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
     } = notice;
     let shell = world.shell;
     let limited = move || reason == NoticeReason::UsageLimit && plan::using(shell);
-    // Without a model nobody reads a project, however often someone asks.
+    // Nobody reads the project before somebody may. What is missing changes as soon as one
+    // of them is connected.
     let reads = body.asks.with_value(|asks| matches!(asks, Asks::Reader(_)));
-    let alone = move || reads && is_alone(world);
+    let unread = reads && reason == NoticeReason::ProviderUnreachable;
+    let says = (unread || !detail.is_empty()).then(|| {
+        let says = move || {
+            if unread {
+                whom::why(world)
+            } else {
+                detail.clone()
+            }
+        };
+        view! { <p class="w-answer-says">{says}</p> }
+    });
     view! {
         <section class="w-answer-view">
         <header class="w-answer-head" role="alert" data-testid="notice" data-reason=named(reason)>
             <Asked />
             <h1 data-size=size(&title)>{title.clone()}</h1>
-            {(!detail.is_empty()).then(|| view! { <p class="w-answer-says">{detail}</p> })}
+            {says}
         </header>
         <p class="line">
             {can_compose_locally
@@ -113,7 +124,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                     }
                 })}
             <Show
-                when=alone
+                when=move || unread
                 fallback=move || {
                     view! {
                         <button
@@ -126,7 +137,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                     }
                 }
             >
-                <Connect class="primary" />
+                <whom::Let body />
             </Show>
             {move || {
                 limited()
@@ -150,9 +161,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
 
 /// Whether there is no model yet that could do more.
 pub fn is_alone(world: World) -> bool {
-    let connected = |state: &ProviderState| matches!(state, ProviderState::Connected { .. });
-    let providers = world.shell.providers;
-    providers.with(|all| !all.iter().any(|one| connected(&one.state)))
+    whom::connected(world).is_empty()
 }
 
 /// The way to a first model.

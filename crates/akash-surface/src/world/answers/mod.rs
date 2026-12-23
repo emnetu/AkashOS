@@ -12,7 +12,7 @@
 //! | `rows` | anything as a table, for what has no piece of its own |
 //! | `parts` | what the pieces are drawn with |
 //! | `waiting` | before there is an answer, and when there is none |
-//! | `project` | a question that somebody reads a project for |
+//! | `project`, `whom` | a question that somebody reads a project for, and who that is |
 //! | `reading`, `attend` | how far they are, and whether somebody waits for it here |
 //! | `kept` | answers that stand in the world again the next time |
 
@@ -31,6 +31,7 @@ mod rows;
 mod said;
 mod waiting;
 mod way;
+mod whom;
 
 use std::{collections::HashMap, sync::Arc};
 
