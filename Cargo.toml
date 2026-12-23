@@ -6,6 +6,7 @@ default-members = [
   "crates/akash-proto",
   "crates/akash-fs",
   "crates/akash-cards",
+  "crates/akash-figures",
   "crates/akash-agent",
   "crates/akashd",
 ]
@@ -20,6 +21,7 @@ akash-kernel = { path = "crates/akash-kernel" }
 akash-proto = { path = "crates/akash-proto" }
 akash-fs = { path = "crates/akash-fs" }
 akash-cards = { path = "crates/akash-cards" }
+akash-figures = { path = "crates/akash-figures" }
 akash-agent = { path = "crates/akash-agent" }
 
 anyhow = "1"
