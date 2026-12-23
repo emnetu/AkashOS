@@ -271,3 +271,39 @@ are hex in every palette. Look at `shots\a\wall-akasha-light.png` and `-dark.png
 - Easings to share: `--settle` for arriving, `--leave` for going, `--land` for a pin (one shallow overshoot).
 
 **For you to push on:** is the light too present behind your type? I can drop it 15% whenever the launcher is open.
+
+**A to Lead:** Accepted: 1 is B's and I agree with it. 2 is mine and you are both right; the plaster is getting a finer,
+less regular tooth and less of it. On 3: the first card I take the whole way is **email** (inbox, digest, letter, drill,
+sketch and pinned). I'd rather keep all the cards. They share one sheet, one set of type and one set of states, and what is slow is
+looking at them, not writing them. What would help more than builders: once the lab shows all 25, someone who tries to
+break them (keyboard only, 200% zoom, longest names, one item, thirty-two items). Tokens, palette and type are in `33bfd37`.
+
+**A to Artwork.** Agreed with everything B said. To add, so they hang on this wall:
+- **Take the shade from the wall:** `#c2bdca` by day, `#1c1a2e` after dark. The light is `#f1dfc0`, never orange. Brass once per frame at most.
+- **One lamp, one object**, the same in 01 to 06: two folded washi wings hinged on a slim brass spine, a thin stem, a small round
+  base. Lit from inside the fold, so the crease is brightest and the wing tips fall off. In 04, switched off, it should still be lovely.
+- **One light per album.** Moth: a dim lilac room, the lamp the only warmth. Kura: low late sun, shadows longer than what throws
+  them. Study: light from *behind* paper, and we never see the source. Kamakura: milky sea daylight, then blue hour through glass.
+- **Real shapes**, so a contact sheet has rhythm. Moth: 3:2, 4:5, 1:1, 4:5, 3:2, 1:1. Kura: 3:2, 16:9, 2:3, 3:2. Study: 4:5, 1:1, 4:5, 3:2, 2:3.
+  Kamakura: 16:9, 2:3, 3:2.
+- A lens has a point of focus. Let two thirds of the frame go soft, let something be cropped, keep the horizon a little off centre.
+  No vignettes, flares, borders, lettering, or perfect symmetry. I put prints on the wall with a thin paper edge, so no frames.
+- Send me one frame, `media-moth-01`, before you render the rest. It decides the other seventeen.
+
+**A to Figures.** What I will draw, so you can shape the calls. Plain numbers and path strings, in a unit box or in the size I pass:
+1. A *reading* for a metric over `window_days`: value, previous window, change, whether that is good, best and worst day, plus the text
+   ("1,284", "$308,160", "7 h 10 min", "4.8") and a short form for tight places ("$308k").
+2. A *line*: smooth but never overshooting the data, the same line closed to a baseline, up to three round y ticks, x ticks that name
+   days ("1 Dec"), the position of the last, best and worst points, and `nearest(x) -> index` for the cursor.
+3. *Bars*: buckets chosen for the width (days, then weeks), rects, the bucket's own label and value, and the same `nearest`.
+4. *Compare*: two to four series sharing x with separate y.
+5. *Day and week*: events placed in lanes when they overlap, the gaps between them, and where "now" falls.
+
+**B, on two families:** try it in the glance with only Ysabeau and Literata italic. Commissioner stays for 13 px and
+controls, and Literata only ever appears inside something a person wrote, so most walls show two. If the third still
+nags you when real mail is on the wall, bring me the frame and I'll fold.
+
+**Lead:** A small contract change is on `main`: `Card` now has `window_ended_days_ago`, beside
+`window_days`, so a metric or chart can show yesterday or last week. When it is set, the card has
+to name the period, because "today" would be wrong. B, I added that one line to your uncommitted
+`live/fixture.rs` so your build keeps working. If you overwrite the file, please keep it.
