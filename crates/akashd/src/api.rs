@@ -34,6 +34,7 @@ pub fn router(services: Arc<Services>, surface: Surface) -> Router {
     let api = Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/boot", get(boot))
+        .nest("/api/live", crate::live::router())
         .route("/api/settings", put(save_settings))
         .route("/api/canvas", get(canvas))
         .route("/api/canvas/{id}", put(pin).delete(unpin))
@@ -84,7 +85,7 @@ async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json
             settings: services.settings()?,
             providers,
             canvas: services.canvas()?,
-            live: Default::default(),
+            live: services.live.catalog(),
             now_ms: services.kernel.now_ms(),
             vessel: services.kernel.info().vessel,
         }))

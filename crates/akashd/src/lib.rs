@@ -2,6 +2,7 @@
 
 mod api;
 mod guard;
+mod live;
 mod reply;
 mod store;
 mod stream;
@@ -16,6 +17,7 @@ use std::{
 use akash_agent::Agent;
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
+use akash_live::Workspace;
 use axum::{Router, serve::ListenerExt};
 use tokio::{net::TcpListener, sync::oneshot, time::sleep};
 
@@ -28,18 +30,25 @@ struct Services {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
     agent: Agent,
+    live: Workspace,
     /// Held while something is read, changed and written back.
     changing: Mutex<()>,
 }
 
 /// Opens the person's data and returns everything that answers requests about it.
 pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
+    // Writable files must never become same-origin scripts with terminal access.
+    if !kernel.projects().is_empty() && matches!(surface, Surface::Folder(_)) {
+        anyhow::bail!("Live projects require a trusted, embedded surface.");
+    }
+    let live = Workspace::new(kernel.clone())?;
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
     let agent = Agent::new(fs.clone(), kernel.clone())?;
     let services = Services {
         fs,
         kernel,
         agent,
+        live,
         changing: Mutex::new(()),
     };
     Ok(api::router(Arc::new(services), surface))

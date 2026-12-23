@@ -83,6 +83,17 @@ fn is_ours(method: &Method, path: &str, headers: &HeaderMap) -> bool {
     {
         return false;
     }
+    if path.starts_with("/api/live/") {
+        // Only a direct same-origin JSON fetch, not navigation, a development
+        // proxy, or a caller which omitted its origin. No CORS preflight.
+        return method == Method::POST
+            && headers.contains_key(header::ORIGIN)
+            && !headers.contains_key(FORWARDED_HOST)
+            && (!headers.contains_key(FETCH_SITE)
+                || single(headers, &FETCH_SITE) == Some("same-origin"))
+            && (!headers.contains_key(FETCH_DEST)
+                || single(headers, &FETCH_DEST) == Some("empty"));
+    }
     let navigation = single(headers, &FETCH_MODE) == Some("navigate")
         && single(headers, &FETCH_DEST) == Some("document");
     if path == CALLBACK {

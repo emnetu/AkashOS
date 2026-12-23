@@ -17,6 +17,8 @@ use axum::{
 use serde_json::json;
 use tower::ServiceExt;
 
+mod live;
+
 const NOW: i64 = 1_798_000_000_000;
 
 static SURFACE: &[(&str, &[u8])] = &[

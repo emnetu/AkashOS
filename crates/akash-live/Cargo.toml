@@ -1,0 +1,18 @@
+[package]
+name = "akash-live"
+description = "The person's live terminal, code and local repository."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+akash-kernel.workspace = true
+akash-proto.workspace = true
+base64.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-trait = "0.1"
+serde_json.workspace = true

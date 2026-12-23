@@ -132,6 +132,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-live"
+version = "0.1.0"
+dependencies = [
+ "akash-kernel",
+ "akash-proto",
+ "async-trait",
+ "base64 0.22.1",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "akash-proto"
 version = "0.1.0"
 dependencies = [
@@ -168,6 +182,7 @@ dependencies = [
  "akash-cards",
  "akash-fs",
  "akash-kernel",
+ "akash-live",
  "akash-proto",
  "anyhow",
  "axum",
@@ -176,6 +191,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tower",
  "tracing",
