@@ -113,23 +113,28 @@ async function saveInWindow(page) {
     "Save", { key: "Control+s", hint: /\bsave\b.*ctrl\s*\+?\s*s\b/i });
 }
 
-export async function edit({ page, boot, repo, photo, confirm }) {
+async function openEditor(page) {
   const field = editor(page);
   if (!await field.isVisible()) {
     await ask(page, `open ${file}`);
     await answer(page, field, `an editor named ${filename}`);
   }
+  return field;
+}
+
+export async function edit({ page, boot, repo, photo, confirm, probe }) {
+  const field = await openEditor(page);
   const { index, saved, draft, incoming } = edits(repo.original);
   await replaceLine(field, index, saved.line);
   await saveInWindow(page);
   await show(page.getByText(/^saved\b/i), "a saved-file confirmation");
-  const first = await read(boot);
+  const first = await probe(() => read(boot));
   assert(first.text === saved.text, "The saved copy does not match the edit in the window.");
   await photo("saved");
 
   await replaceLine(field, index, draft.line);
   // The runner is a separate admitted window; only it plays the competing writer.
-  await save(boot, first.revision, incoming.text);
+  await probe(() => save(boot, first.revision, incoming.text));
   const conflict = page.getByText(/two versions|changed (?:on disk|elsewhere|while)|while you were typing|conflict/i);
   if (!await conflict.first().isVisible()) await saveInWindow(page);
   await show(conflict, "a warning about the competing save");
@@ -138,6 +143,47 @@ export async function edit({ page, boot, repo, photo, confirm }) {
   await confirm(() => verifyIncoming(boot, incoming));
   await photo("conflict");
   return `Saved ${filename}. A competing edit raised a warning and my draft was still there.`;
+}
+
+function position(field) {
+  return field.evaluate(el => ({
+    focused: el === document.activeElement, text: el.value, start: el.selectionStart, end: el.selectionEnd,
+    top: el.scrollTop, left: el.scrollLeft,
+  }));
+}
+
+export async function pauseLine({ page, boot, probe }) {
+  const field = await openEditor(page);
+  const saved = await probe(() => read(boot));
+  const disk = saved.text.split(/\r?\n/);
+  await field.click();
+  await field.press("Control+End");
+  // Pick a unique line in the last loaded section, not a fixed screen coordinate.
+  const lines = (await field.inputValue()).split("\n");
+  const index = lines.findLastIndex(line => line.trim().length > 16 && line.length < 70 &&
+    disk.includes(line) && disk.indexOf(line) === disk.lastIndexOf(line));
+  assert(index >= 0, "Could not locate an unambiguous line in the saved file.");
+  const line = lines[index];
+  for (let i = lines.length - 1; i > index; i--) await field.press("ArrowUp");
+  await field.press("End");
+  const middle = Math.floor(line.length / 2);
+  for (let i = line.length; i > middle; i--) await field.press("ArrowLeft");
+  await field.press("Space");
+  const draft = await position(field);
+  const column = draft.start - draft.text.lastIndexOf("\n", draft.start - 1);
+  const typed = line.slice(0, middle) + " " + line.slice(middle);
+  assert(draft.focused && draft.top > 0 && draft.start === draft.end &&
+    draft.text.split("\n")[index] === typed && column === middle + 2,
+  "Could not leave an unsaved edit in the middle of a scrolled line.");
+  return {
+    location: `${filename}:${disk.indexOf(line) + 1}:${column}`,
+    same: async () => assert.deepEqual(await position(field), draft, "Focus, draft, caret or scroll position changed."),
+    unsaved: async () => {
+      const current = await read(boot);
+      assert(current.revision === saved.revision && current.text === saved.text, "The interruption wrote the draft.");
+      return "The project still has the saved version, not the interrupted draft.";
+    },
+  };
 }
 
 export function checkDiff(diff, { original, incoming, index }) {

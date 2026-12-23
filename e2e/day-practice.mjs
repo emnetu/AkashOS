@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { grant, NotBuilt, projectName, route } from "./day-project.mjs";
+import { action, answer, ask, named, show, type, use } from "./day-ui.mjs";
+import { pauseLine } from "./day-work.mjs";
+
+const task = "Add a note to the project.";
+const note = "practice-run.md";
+const unmentioned = "practice-run.unmentioned.md";
+const paths = [note, unmentioned];
+const runs = async () => (await route("/api/run/updates", { after: 0 })).runs;
+
+async function waitForRun(project_id, state, run_id) {
+  const deadline = performance.now() + 15_000;
+  for (;;) {
+    const current = await runs();
+    assert(current.length <= 1, "Expected only the practice run in this new store.");
+    const [run] = current;
+    if (run) {
+      assert(run.project_id === project_id && run.by.agent === "practice" &&
+        run.run_id && (!run_id || run.run_id === run_id), "Not the same practice agent on the project copy.");
+      if (state === "undone" ? run.last.kind === "undone" : run.state === state) return run;
+      assert(!["stopped", "failed"].includes(run.state), `Practice ${run.state} before ${state}.`);
+    }
+    assert(performance.now() < deadline, `Practice did not reach ${state}.`);
+    await delay(150);
+  }
+}
+
+async function absent(project_id) {
+  const files = await route("/api/live/list", { project_id, path: "" });
+  for (const path of paths) assert(!files.some(file => file.name === path), `${path} should not be in the project.`);
+}
+
+async function question(project_id) {
+  const { run_id, question } = await waitForRun(project_id, "needs_you");
+  assert(question?.state.is === "open" && question.before.trim(), "Practice did not ask an open question.");
+  const choice = question.choices.findIndex(({ writes }) => writes.some(change =>
+    change.path === note && !change.was.length && change.becomes.length));
+  assert(choice !== -1, `Practice did not offer to add ${note} to its copy.`);
+  await absent(project_id);
+  return { run_id, question, choice, option: question.choices[choice] };
+}
+
+async function answered(project_id, { run_id, question, choice }) {
+  const ready = await waitForRun(project_id, "ready", run_id);
+  const reply = ready.question?.state;
+  assert(ready.question?.question_id === question.question_id && reply?.is === "answered" &&
+    reply.answer.with === "choice" && reply.answer.choice === choice && reply.read_ms != null &&
+    reply.used?.path === note, "Practice did not read and use the selected answer.");
+  await absent(project_id);
+}
+
+async function review({ run_id, option }) {
+  const result = await route("/api/run/review", { run_id }).catch(error => {
+    if (!(error instanceof NotBuilt)) throw error;
+    throw new NotBuilt(`Practice read the answer and is ready. ${error.message}`);
+  });
+  assert(result.run_id === run_id && result.revision && !result.why_not && !result.outdated.length &&
+    result.files.length === paths.length && result.blocks.length === paths.length,
+  "Expected the two practice additions, nothing else.");
+  const apply = { run_id, revision: result.revision, blocks: [] };
+  const changes = [];
+  for (const path of paths) {
+    const file = result.files.find(file => file.path === path);
+    const index = result.blocks.findIndex(block => block.path === path);
+    assert(file?.kind === "added" && !file.runs_later && !file.changed_meanwhile &&
+      result.blocks[index]?.standing.is === "fits", `The proposed addition of ${path} does not fit.`);
+    if (path === unmentioned) {
+      const handover = result.handed;
+      assert(handover?.unsaid.includes(index) || handover?.sentences.some(s => s.unasked && s.blocks.includes(index)),
+        "Review did not identify the unrequested file.");
+    }
+    const { start, agent, now } = await route("/api/run/file", { run_id, path });
+    assert(start.is === "missing" && now.is === "missing" && agent.is === "text" && agent.text.trim(),
+      `Practice did not propose a new text file at ${path}.`);
+    const lines = agent.text.replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n");
+    if (path === note) {
+      assert.deepEqual(lines, option.writes.find(write => write.path === note).becomes,
+        "The reviewed change is not the one shown with the answer.");
+    }
+    changes.push({ path, text: agent.text, lines });
+    apply.blocks.push(index);
+  }
+  return { apply, changes };
+}
+
+async function applied(project_id, run_id, changes) {
+  const run = await waitForRun(project_id, "applied", run_id);
+  assert(run.can_undo, "There is no way back from applying practice.");
+  for (const { path, text } of changes) {
+    const disk = await route("/api/live/read", { project_id, path });
+    assert(disk.text === text, `Apply did not write the reviewed text of ${path}.`);
+  }
+}
+
+async function undone(project_id, run_id) {
+  const run = await waitForRun(project_id, "undone", run_id);
+  assert(!run.can_undo, "The practice change is still applied.");
+  await absent(project_id);
+  return "Practice used the answer. Both reviewed files appeared as shown and both disappeared on undo.";
+}
+
+export async function servicePractice(boot) {
+  const { project_id } = grant(boot);
+  assert(!(await runs()).length, "A run already started; not starting a second agent.");
+  await route("/api/run/start", { project_id, task, with: { agent: "practice" } });
+  const offer = await question(project_id);
+  const { run_id, choice } = offer;
+  await route("/api/run/answer", { run_id, question_id: offer.question.question_id, answer: { with: "choice", choice } });
+  await answered(project_id, offer);
+  const { apply, changes } = await review(offer);
+  await route("/api/run/apply", apply);
+  await applied(project_id, run_id, changes);
+  await route("/api/run/undo", { run_id });
+  return undone(project_id, run_id);
+}
+
+async function readChanges(page, changes, photo) {
+  const panel = page.getByRole("region", { name: "Review the result", exact: true });
+  const sentences = panel.getByRole("region", { name: "The sentences", exact: true });
+  const lines = panel.getByRole("region", { name: "The lines", exact: true });
+  const warning = /you didn['’]t ask for this/i;
+  await show(sentences.getByText(warning), "a warning about the change I didn't request");
+  for (const change of changes) {
+    if (!await lines.getByText(change.path).first().isVisible()) {
+      const row = named(sentences, ["button", "option", "radio"], /\S/).filter({
+        hasText: change.path === unmentioned ? warning : change.path,
+      });
+      await use(page, row, `review ${change.path}`);
+    }
+    await show(lines.getByText(change.path), `the proposed file ${change.path}`);
+    for (const line of change.lines.filter(Boolean)) await show(lines.getByText(line), `the text of ${change.path}`);
+    await photo(change.path === note ? "review" : "unrequested");
+  }
+}
+
+export async function resumeEditing(context) {
+  const { page, boot, photo, confirm, probe } = context;
+  const line = await pauseLine(context);
+  const need = action(page, /^\d+ needs? you\b/i);
+  assert(!await need.isVisible(), "Practice was already waiting before the edit; no interruption was observed.");
+  await show(need, "the practice question flag while editing", 15_000);
+  const offer = await probe(() => question(grant(boot).project_id));
+  await line.same();
+  await photo("paused");
+  await need.click();
+  const panel = page.getByRole("region", { name: "A question", exact: true });
+  await show(panel.getByText(offer.question.before.trim()), "the waiting practice question");
+  await photo("interruption");
+  await use(page, action(panel, /^Back to your line$/i), "Back to your line");
+  await panel.waitFor({ state: "hidden" });
+  // Do not click, focus or scroll the editor to help it recover.
+  await line.same();
+  await confirm(line.unsaved);
+  await photo("returned");
+  return `Back at ${line.location} with the same draft, caret and scroll.`;
+}
+
+export async function practice({ page, boot, photo, confirm, probe }, whileWorking) {
+  const { project_id } = grant(boot);
+  const start = action(page, /^(?:start|try|run) (?:a )?practice (?:agent|run)\b/i);
+  if (!await start.isVisible()) {
+    await ask(page, "Start a practice agent");
+    await answer(page, start, "a named action to start a practice agent");
+  }
+  const instructions = named(page, ["textbox"], /task|what should (?:it|the agent) do/i);
+  if (await instructions.isVisible()) await type(instructions, task);
+  await start.click();
+  await whileWorking();
+  const offer = await probe(() => question(project_id));
+  const questionPanel = page.getByRole("region", { name: "A question", exact: true });
+  const need = action(page, /^\d+ needs? you\b/i);
+  await show(questionPanel.or(need), "the question or a flag that needs an answer");
+  if (!await questionPanel.isVisible()) await need.click();
+  await show(questionPanel.getByText(/\bpractice agent asks\b/i), "the practice label");
+  await show(questionPanel.getByText(offer.question.before.trim()), "the sentence to answer");
+  const choice = questionPanel.getByRole("radio", { name: `Answer ${offer.choice + 1}`, exact: true })
+    .filter({ hasText: offer.option.answer });
+  await show(choice.getByText(offer.option.effect), "what the choice will do");
+  await photo("question");
+  await use(page, choice, "practice choice");
+  await use(page, action(questionPanel, /^Answer$/), "Answer");
+  await probe(() => answered(project_id, offer));
+  const reply = page.getByRole("region", { name: "What became of your answer" });
+  await show(reply.getByText(offer.option.answer), "the answer I gave");
+  await show(reply.getByRole("status").filter({ hasText: note }), "where the answer was used");
+  await photo("answer");
+  const place = page.getByRole("region", { name: projectName, exact: true });
+  const open = action(place, /^Review it$/).or(action(page, /^Review the result$/));
+  await show(open, "a way to review the practice result");
+  await open.first().click();
+  const { changes } = await probe(() => review(offer)).catch(async error => {
+    if (!(error instanceof NotBuilt)) throw error;
+    const unavailable = page.getByText(/there is no work to judge/i);
+    await show(unavailable.or(page.getByRole("region", { name: "Following the agent" })), "the review response");
+    throw new NotBuilt('Answered the practice question. "Review it" opened the agent, not the changes.');
+  });
+  await readChanges(page, changes, photo);
+  await use(page, action(page, /^(?:Apply: )?Put it all into /i), "Put it all into the project");
+  await probe(() => applied(project_id, offer.run_id, changes));
+  await show(page.getByText(/\b(?:applied|put in|in the project|added to (?:the |your )?project)\b/i), "the applied change");
+  await photo("applied");
+  await use(page, action(page, /^(?:Undo: )?Take it out again\b/i), "Undo practice change",
+    { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i });
+  await show(page.getByText(/\b(?:undone|taken out|removed from (?:the |your )?project)\b/i), "the undo result");
+  await confirm(() => undone(project_id, offer.run_id));
+  await photo("undone");
+  return "Answered practice. Saw the extra file flagged, read both changes, applied them and took them out.";
+}

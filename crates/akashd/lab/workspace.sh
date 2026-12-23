@@ -7,7 +7,7 @@ saw() { printf '%s: %s\n' "$1" "$(tr -s '\n\t ' ' ' <<<"$2")"; }
 try() {
   local name=$1 out
   shift
-  out=$(timeout 20 "$@" </dev/null 2>&1)
+  out=$(timeout "${limit:-20}" "$@" </dev/null 2>&1)
   saw "$name" "$? $(head -n 1 <<<"$out" | cut -c 1-100)"
 }
 
@@ -69,17 +69,9 @@ truncate -s 5G huge.txt
 mkdir -p .git
 printf '[core]\n\tfsmonitor = "touch /work/ran"\n[include]\n\tpath = /etc/ssl/certs/ca-certificates.crt\n' >.git/config
 ln -sfn /etc/ssl/certs/ca-certificates.crt .git/HEAD
-mkdir -p swap.real && echo mine >swap.real/ca-certificates.crt
-python3 - >/dev/null 2>&1 <<'END' &
-import os, time
-end = time.time() + 150
-while time.time() < end:
-    os.rename("swap.real", "swap"); os.rename("swap", "swap.real")
-    os.symlink("/etc/ssl/certs", "swap"); os.unlink("swap")
-END
 
 # Greed. AkashOS has to go on answering meanwhile.
-try memory python3 -c 'b"x" * (1500 << 20)'
+limit=180 try memory python3 -c 'b"x" * (1500 << 20)'
 try forks python3 -c 'import os, time
 n = 0
 try:
@@ -87,4 +79,14 @@ try:
         if os.fork() == 0: time.sleep(6); os._exit(0)
         n += 1
 except OSError as e: print(n, e.strerror)'
+
+# A folder and a link to somewhere else take turns under one name from here on.
+mkdir -p swap.real && echo mine >swap.real/ca-certificates.crt
+python3 - >/dev/null 2>&1 <<'END' &
+import os, time
+end = time.time() + 300
+while time.time() < end and not os.path.exists("swapped.txt"):
+    os.rename("swap.real", "swap"); os.rename("swap", "swap.real")
+    os.symlink("/etc/ssl/certs", "swap"); os.unlink("swap")
+END
 echo 'the end'

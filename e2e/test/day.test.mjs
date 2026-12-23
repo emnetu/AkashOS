@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
+import { servicePractice } from "../day-practice.mjs";
 import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
+import { serviceExplanation, serviceHistory } from "../day-system.mjs";
 import { checkStep, dayHtml } from "../day.mjs";
 import { checkDiff, edits, serviceConflict } from "../day-work.mjs";
 import { use } from "../day-ui.mjs";
@@ -12,14 +14,12 @@ const boot = { live: { projects: [project] } };
 
 function service(t, reply, check) {
   const value = () => randomBytes(32).toString("base64url");
-  t.mock.method(globalThis, "fetch", async (url, { headers, body }) => {
-    const path = new URL(url).pathname;
+  t.mock.method(globalThis, "fetch", async (url, { headers, body, method }) => {
+    const { pathname: path, searchParams } = new URL(url);
     if (path === "/api/enter") return Response.json({ proof: value() });
-    if (path.startsWith("/api/live/")) {
-      assert.equal(headers.Origin, origin);
-      assert.equal(JSON.parse(body).project_id, project.project_id);
-    }
-    return reply(path, body && JSON.parse(body));
+    if (/^\/api\/(live\/|run\/|stream$)/.test(path)) assert.equal(headers.Origin, origin);
+    if (path.startsWith("/api/live/")) assert.equal(JSON.parse(body).project_id, project.project_id);
+    return reply(path, body && JSON.parse(body), method, searchParams);
   });
   return withWindows(value, async () => {
     await enterWindow();
@@ -90,6 +90,20 @@ test("a step needs both proofs and never retries a broken interaction as service
   }
 });
 
+test("a missing review after a real answer does not start another agent as a fallback", async () => {
+  const row = {};
+  let replayed = false;
+  await checkStep(row, async (_confirm, probe) => {
+    await probe(() => { throw new NotBuilt("No review route."); });
+  }, () => {
+    replayed = true;
+    return "Another run.";
+  });
+  assert.equal(row.status, "not built yet");
+  assert.equal(row.service, "No review route.");
+  assert(!replayed);
+});
+
 test("no hidden save shortcut substitutes for a missing control", async () => {
   let pressed;
   const page = { getByText: () => ({ filter: () => ({ count: () => 0 }) }),
@@ -130,6 +144,131 @@ test("a diff of the draft rather than the version on disk cannot pass", () => {
   assert.doesNotThrow(() => checkDiff(diff, versions));
   addition.text = versions.draft.line;
   assert.throws(() => checkDiff(diff, versions), /working diff/);
+});
+
+test("practice requires disclosure, exact review, and undo of both additions", async t => {
+  const path = "practice-run.md";
+  const extra = "practice-run.unmentioned.md";
+  const text = "A note.\n";
+  const other = "A second note.\n";
+  const run_id = "practice";
+  let run, onDisk, fault;
+  await service(t, (url, body) => {
+    switch (url) {
+      case "/api/run/updates": return Response.json({ runs: run ? [run] : [] });
+      case "/api/run/start":
+        assert.deepEqual(body.with, { agent: "practice" });
+        run = { run_id, by: body.with, project_id: body.project_id, state: "needs_you", question: {
+          question_id: "q", state: { is: "open" }, before: "This run", choices: [
+            { writes: [] }, { writes: [{ path, was: [], becomes: ["A note."] }] },
+          ],
+        } };
+        return Response.json(run);
+      case "/api/live/list": return Response.json(onDisk ? [{ name: extra }] : []);
+      case "/api/run/answer":
+        assert.deepEqual(body, { run_id, question_id: "q", answer: { with: "choice", choice: 1 } });
+        run.state = "ready";
+        run.question.state = { is: "answered", answer: body.answer, read_ms: 10, used: { path } };
+        return Response.json(run);
+      case "/api/run/review":
+        if (fault === "unbuilt") return new Response(null, { status: 404 });
+        return Response.json({ run_id, revision: "read", outdated: [],
+          files: [path, extra].map(path => ({ path, kind: "added" })),
+          blocks: [extra, path].map(path => ({ path, standing: { is: "fits" } })),
+          handed: { unsaid: fault === "hidden" ? [] : [0], sentences: [] } });
+      case "/api/run/file":
+        return Response.json({ start: { is: "missing" }, now: { is: "missing" },
+          agent: { is: "text", text: body.path === extra ? other : fault === "different" ? "Another change." : text } });
+      case "/api/run/apply":
+        assert.deepEqual(body, { run_id, revision: "read", blocks: [1, 0] });
+        onDisk = true;
+        run.state = "applied";
+        run.can_undo = true;
+        return Response.json({ run });
+      case "/api/live/read":
+        return Response.json({ text: body.path === extra ? (fault === "partial" ? "" : other) : text });
+      case "/api/run/undo":
+        onDisk = fault === "left behind";
+        run.last = { kind: "undone" };
+        run.can_undo = false;
+        return Response.json({ run });
+      default: assert.fail(`Unexpected request to ${url}`);
+    }
+  }, async () => {
+    await servicePractice(boot);
+    for (const [scenario, reason] of [["unbuilt", NotBuilt], ["different", /reviewed change/],
+      ["hidden", /unrequested/], ["partial", /did not write/], ["left behind", /should not be in the project/]]) {
+      run = undefined;
+      onDisk = false;
+      fault = scenario;
+      await assert.rejects(servicePractice(boot), reason);
+    }
+  });
+});
+
+test("setting and note undos must restore the originals, not just report success", async t => {
+  const note = { id: "note-packing", title: "Packing", body: { text: "A lamp." } };
+  const appearance = { what: "setting", setting: "appearance" };
+  const target = { what: "item", id: note.id };
+  const entries = [];
+  function record(target, extra) {
+    const change = { seq: entries.length + 1, target, by: { who: "person" }, can_undo: true, ...extra };
+    entries.unshift(change);
+    return change;
+  }
+  let settings = { appearance: "auto" };
+  let item = note;
+  let corrupt = false;
+  await service(t, (path, body, method, params) => {
+    if (path === "/api/boot") return Response.json({ settings });
+    if (path === "/api/settings" && method === "PUT") {
+      settings = body;
+      record(appearance);
+      return new Response(null);
+    }
+    if (path === "/api/history") {
+      return Response.json({ entries: params.get("bin") ? entries.filter(e => !item && e.bin_until_ms) : entries });
+    }
+    if (path === "/api/item/note-packing") {
+      if (method === "GET") return item ? Response.json({ item }) : new Response(null, { status: 404 });
+      assert.equal(method, "DELETE");
+      item = null;
+      return Response.json(record(target, { name: note.title, at_ms: 1, bin_until_ms: 2 }));
+    }
+    const last = entries[0];
+    assert.equal(path, `/api/history/${last.seq}/undo`);
+    if (last.target === appearance) settings = { appearance: "auto" };
+    else item = corrupt ? { ...note, body: { text: "" } } : note;
+    return Response.json({ outcome: "done", change: record(last.target, { undoes: last.seq }) });
+  }, async () => {
+    await serviceHistory();
+    corrupt = true;
+    await assert.rejects(serviceHistory(), /original note/);
+  });
+});
+
+test("the machine proof needs a dated explanation, not a missing stream or an unrelated error", async t => {
+  const reading = { source: "machine", current: { scope: "container", at_ms: 321 },
+    why_slow: "These readings do not explain the slowdown." };
+  let response;
+  await service(t, (path, body) => {
+    assert.equal(path, "/api/stream");
+    assert.deepEqual(body, { machine: true });
+    return response;
+  }, async () => {
+    const data = new TextEncoder().encode(`${JSON.stringify(reading)}\n`);
+    response = new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(data.slice(0, 30));
+      controller.enqueue(data.slice(30));
+    } }));
+    assert.equal(await serviceExplanation(), reading.why_slow);
+    response = new Response(`${JSON.stringify({ ...reading, current: {} })}\n`);
+    await assert.rejects(serviceExplanation(), /dated machine explanation/);
+    response = Response.json({ message: "AkashOS did not understand that request." }, { status: 422 });
+    await assert.rejects(serviceExplanation(), NotBuilt);
+    response = Response.json({ message: "Bad data" }, { status: 422 });
+    await assert.rejects(serviceExplanation(), ProtocolError);
+  });
 });
 
 test("a failed navigation preserves safe observations, not driver URLs, in both reports", async () => {
