@@ -1,44 +1,60 @@
 import assert from "node:assert/strict";
-import { basename } from "node:path";
-import { send } from "./contract.mjs";
-import { file, findInProject, grant, halfName, route, word } from "./day-project.mjs";
-import { action, answer, ask, named, show, type, use } from "./day-ui.mjs";
+import { readFile } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { origin, send } from "./contract.mjs";
+import { file, findInProject, grant, halfName, NotBuilt, route, word } from "./day-project.mjs";
+import { action, answer, ask, named, onScreen, show, type, use } from "./day-ui.mjs";
+import { loopback } from "./faults.mjs";
 
 const filename = basename(file);
 const fileLabel = new RegExp(RegExp.escape(filename), "i");
-const editor = page => page.getByRole("textbox", { name: fileLabel });
+const editor = (page, path = file) => page.getByRole("textbox", { name: new RegExp(RegExp.escape(basename(path)), "i") });
 const target = boot => ({ project_id: grant(boot).project_id, path: file });
 const read = boot => route("/api/live/read", target(boot));
 const save = (boot, revision, text) => route("/api/live/save", { ...target(boot), revision, text });
 
 async function search(page, label, prefix, query) {
   const field = named(page, ["searchbox", "textbox", "combobox"], label);
-  if (await field.isVisible()) return type(field, query);
-  const open = page.getByRole("button", { name: label });
-  if (await open.isVisible()) {
+  if (!await field.isVisible()) {
+    const open = page.getByRole("button", { name: label });
+    if (!await open.isVisible()) return ask(page, `${prefix} ${query}`, false);
     await open.click();
-    return type(field, query);
   }
-  await ask(page, `${prefix} ${query}`, false);
+  // The named actions put "file " or "find " in Ask. Selecting all would undo the action.
+  if (await field.inputValue() === `${prefix} `) return field.pressSequentially(query);
+  return type(field, query);
+}
+
+function searchSummary({ matches, files, namesPartial, textPartial }) {
+  return `"${halfName}" found ${filename}. "${word}": ${matches} matches in ${files} files, ` +
+    `as in git grep.${namesPartial || textPartial ? " Scan marked partial." : ""}`;
 }
 
 export async function serviceSearch(boot, repo) {
-  const { matches, files, partial } = await findInProject(boot, repo.lines);
-  return `"${halfName}" found ${filename}. "${word}": ${matches} matches in ${files} files, ` +
-    `as in git grep.${partial ? " Scan marked partial." : ""}`;
+  return searchSummary(await findInProject(boot, repo.lines));
 }
 
-export async function find({ page, repo, photo, confirm }) {
-  await confirm();
+export async function find({ page, boot, repo, photo, confirm, probe }) {
+  const result = await probe(() => findInProject(boot, repo.lines));
+  await confirm(() => searchSummary(result));
+  const status = page.getByRole("group", { name: /^Matches in /i }).getByRole("status");
+  const partial = status.filter({ hasText: /there may be more/i });
   await search(page, /find (a )?file|file name|go to file|open file/i, "file", halfName);
   const hit = named(page, ["option", "button", "link", "treeitem"], fileLabel);
   await answer(page, hit, `${filename} for "${halfName}"`);
+  if (result.namesPartial) await show(partial, "the partial file search warning");
   await photo("file");
   await hit.click();
   await show(editor(page), `an editor named ${filename}`);
   await search(page, /find in files|search (all files|project|in files)|project search/i, "find", word);
 
+  // The window publishes batches as the scan advances, including an incomplete first page.
   const remaining = new Set(repo.lines);
+  const total = remaining.size;
+  const count = new RegExp(`^${total} matching lines?\\b`, "i");
+  await answer(page, status.filter({ hasText: count }), `the count of ${total} matching lines for "${word}"`);
+  if (result.textPartial) await show(partial, "the partial word search warning");
   for (let n = 1; remaining.size; n++) {
     const matches = named(page, ["option", "button", "link", "treeitem", "row"], /\S/)
       .filter({ hasText: word });
@@ -46,15 +62,18 @@ export async function find({ page, repo, photo, confirm }) {
     const before = remaining.size;
     for (const location of remaining) {
       const hit = matches.filter({ hasText: new RegExp(`${RegExp.escape(location)}\\b`, "i") });
-      if (await hit.count()) remaining.delete(location);
+      if (await onScreen(hit.first())) remaining.delete(location);
     }
     await photo(`word-${n}`);
     if (!remaining.size) break;
     const next = action(page, /^next\b.*(?:pgdn|matches|results)/i);
-    assert(before > remaining.size && await next.isVisible(), `No visible "${word}" result at ${[...remaining][0]}.`);
+    assert(before > remaining.size && await next.isVisible() && await next.isEnabled(),
+      `No visible "${word}" result at ${[...remaining][0]}.`);
     await next.click();
   }
-  return `Opened ${filename} from "${halfName}" and saw "${word}" on all ${new Set(repo.lines).size} lines.`;
+  await page.keyboard.press("Escape");
+  return `Opened ${filename} from "${halfName}" and saw "${word}" on all ${total} lines.` +
+    (result.textPartial ? " The window warned there may be more." : "");
 }
 
 // Edit one real documentation line. Keeping all three versions distinct catches
@@ -113,11 +132,14 @@ async function saveInWindow(page) {
     "Save", { key: "Control+s", hint: /\bsave\b.*ctrl\s*\+?\s*s\b/i });
 }
 
-async function openEditor(page) {
-  const field = editor(page);
+async function openEditor(page, path = file) {
+  const field = editor(page, path);
   if (!await field.isVisible()) {
-    await ask(page, `open ${file}`);
-    await answer(page, field, `an editor named ${filename}`);
+    await ask(page, `open ${path}`);
+    await answer(page, field, `an editor named ${basename(path)}`);
+  }
+  if (await field.getAttribute("aria-readonly") === "true" || await field.getAttribute("readonly") !== null) {
+    throw new NotBuilt(`${basename(path)} is open for reading, not editing.`);
   }
   return field;
 }
@@ -210,9 +232,66 @@ export async function compare({ page, repo, photo, confirm }) {
   const open = action(page, /^(compare( changes| last commit)?|show (diff|changes)|working changes)$/i);
   if (await open.isVisible()) await open.click();
   else await ask(page, `compare changes in ${file}`);
-  await answer(page, page.getByText(versions.original), "the original line in a comparison");
-  await show(page.getByText(versions.incoming.line), "the other writer's line in the same comparison");
-  await show(page.getByText(/before.*after|removed|added|differences|working changes|comparison/i), "a labelled difference");
+  const diff = page.getByRole("article", { name: /changes since the last commit|working changes/i });
+  const before = diff.getByText(versions.original);
+  const after = diff.getByText(versions.incoming.line);
+  await answer(page, before, "the original line in a comparison");
+  await show(after, "the other writer's line in the same comparison");
+  await show(diff.getByText(/before.*after/i), "a labelled difference");
+  assert(await onScreen(before) && await onScreen(after), "Both sides of the change must be in sight.");
   await photo("changes");
   return `Read the old and new text at ${filename}:${versions.index + 1}.`;
+}
+
+export async function preview({ page, boot, repo, photo, probe, confirm }) {
+  const path = "day-preview.html";
+  const source = join(repo.path, path);
+  const before = "Morning departures";
+  const after = "Evening departures";
+  const html = heading => `<!doctype html>\n<meta charset="utf-8">\n<h1>${heading}</h1>\n`;
+  await writeFile(source, html(before), { flag: "wx" });
+  const saved = () => route("/api/live/read", { project_id: grant(boot).project_id, path });
+  const field = await openEditor(page, path);
+  assert((await probe(saved)).text === html(before), "The preview source does not match the project.");
+
+  // A single-file dev server. Refresh reads the actual saved bytes, never the editor's draft.
+  await loopback((request, response) => {
+    if (request.method !== "GET" || request.url !== "/") return response.writeHead(404).end();
+    readFile(source, "utf8", (error, text) => {
+      if (error || (text !== html(before) && text !== html(after))) return response.writeHead(500).end();
+      response.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Refresh: "1",
+        "Content-Security-Policy": `default-src 'none'; frame-ancestors ${origin}`,
+      }).end(text);
+    });
+  }, async url => {
+    const address = page.getByRole("textbox", { name: "Local address or port", exact: true });
+    if (await onScreen(address)) {
+      await type(address, `${url}/`);
+      await use(page, action(page, /^Open page\b/i), "Open page");
+    } else {
+      await ask(page, `open page ${new URL(url).port}`);
+    }
+    const frame = page.getByTitle("Local development server", { exact: true });
+    await answer(page, frame, "the local development server beside the code");
+    assert.equal(await frame.evaluate(el => el.src), `${url}/`, "The preview opened a different address.");
+    async function together(heading) {
+      await show(frame.contentFrame().getByRole("heading", { name: heading, exact: true }), `the page saying "${heading}"`);
+      assert(await onScreen(field) && await onScreen(frame), "The editor and the page are not both in sight.");
+      const a = await field.boundingBox();
+      const b = await frame.boundingBox();
+      assert(a.x + a.width <= b.x || b.x + b.width <= a.x, "The page is not beside the editor.");
+    }
+    await together(before);
+    await photo("page");
+    await replaceLine(field, 2, `<h1>${after}</h1>`);
+    await saveInWindow(page);
+    await together(after);
+    await confirm(async () => {
+      assert((await saved()).text === html(after), "The displayed change did not reach the saved file.");
+      return `Read back the new heading in ${path} from the granted project.`;
+    });
+    await photo("changed");
+  });
+  return `Beside the editor the local page changed from "${before}" to "${after}" after Save.`;
 }

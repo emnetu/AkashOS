@@ -5,11 +5,14 @@ import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withChrome, withPage } from "./browser.mjs";
-import { enterWindow, origin, ProtocolError } from "./contract.mjs";
+import { origin, ProtocolError } from "./contract.mjs";
 import { practice, resumeEditing, servicePractice } from "./day-practice.mjs";
 import { copyProject, NotBuilt, projectName, standing } from "./day-project.mjs";
-import { serviceExplanation, serviceHistory, undoAndRestore, whySlow } from "./day-system.mjs";
-import { compare, edit, find, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
+import {
+  restartWindow, serviceExplanation, serviceHistory, terminal, terminalRefusal, undoAndRestore, whySlow,
+} from "./day-system.mjs";
+import { enterNext } from "./day-ui.mjs";
+import { compare, edit, find, preview, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
 import { withService } from "./service.mjs";
 
 function itinerary() {
@@ -18,8 +21,8 @@ function itinerary() {
     ["Find file and word", "No project search opened."],
     ["Save and conflict", "No file was edited."],
     ["Read the diff", "No difference was opened."],
-    ["Terminal and reload", process.platform === "win32" ? "Windows: the terminal needs Linux." :
-      "Needs a shell, a full-screen program and reattachment on reload."],
+    process.platform === "win32" ? ["Terminal availability", "No Windows terminal explanation checked."] :
+      ["Terminal and reload", "System tests the shell, full-screen program and reattachment in Docker."],
     ["Local preview", "Needs the developer's server beside the editor and a visible page update."],
     ["Practice agent", "Needs a question, reply, review, apply and undo in the project."],
     ["Resume editing", "Needs an interruption and a return to the same line, caret and scroll."],
@@ -41,13 +44,7 @@ function failure(error) {
 
 async function openPlace({ page, photo, boot: initial, confirm }) {
   const line = await confirm(() => standing(initial));
-  // The ticket and #next both use the fragment. Enter first, then boot #next in the same tab.
-  const [boot] = await Promise.all([
-    page.waitForResponse(r => r.url().startsWith(`${origin}/api/boot`)),
-    enterWindow(page),
-  ]);
-  assert(boot.ok(), `Window boot returned HTTP ${boot.status()}`);
-  await page.goto(`${origin}/#next`);
+  await enterNext(page);
   const welcome = page.getByRole("button", { name: "Try the sample studio", exact: true });
   const sample = page.getByRole("button", { name: "Appearance and connections" });
   const lab = page.getByRole("heading", { name: "Workspace test", exact: true });
@@ -127,7 +124,8 @@ export async function checkStep(row, interact, serviceOnly) {
   }
 }
 
-async function visit(page, dir, steps, boot, repo, started) {
+async function visit(page, dir, steps, service, repo, started) {
+  const { boot } = service;
   async function step(number, interact, serviceOnly) {
     const row = steps[number - 1];
     const start = number === 1 ? started : performance.now();
@@ -152,9 +150,12 @@ async function visit(page, dir, steps, boot, repo, started) {
   await step(2, find, () => serviceSearch(boot, repo));
   await step(3, edit, () => serviceConflict(boot, repo));
   await step(4, compare, () => serviceDiff(boot, repo));
+  if (process.platform === "win32") await step(5, terminal, () => terminalRefusal(boot));
+  await step(6, preview);
   await step(7, context => practice(context, () => step(8, resumeEditing)), () => servicePractice(boot));
   await step(9, undoAndRestore, serviceHistory);
   await step(10, whySlow, serviceExplanation);
+  await step(11, context => restartWindow(context, service));
 }
 
 function escape(text) {
@@ -193,8 +194,8 @@ export async function developerDay(executable, dir) {
     for await (const chunk of createReadStream(binary)) hash.update(chunk);
     const started = performance.now();
     try {
-      await withService(binary, sandbox, ({ boot }) => withChrome(browser =>
-        withPage(browser, page => visit(page, dir, steps, boot, repo, started)), { checkGraphics: false }),
+      await withService(binary, sandbox, service => withChrome(browser =>
+        withPage(browser, page => visit(page, dir, steps, service, repo, started)), { checkGraphics: false }),
       { project: repo.path });
     } catch (error) {
       const row = steps.findLast(step => step.ms !== null) ?? steps[0];

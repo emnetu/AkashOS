@@ -8,12 +8,14 @@
 //!
 //! An offer does nothing by itself. Its label says exactly what will happen.
 
+mod files;
 mod said;
 
 use akash_proto::{
     Appearance, Deed, MachineQuestion, MotionPreference, Offer, PastChange, Place, PlaceId,
     ProjectId, ProviderId, Setting, SettingName, Settings, WhyNot,
 };
+pub use files::Files;
 use said::*;
 
 /// Nobody reads more than this while writing.
@@ -37,9 +39,25 @@ pub struct Here {
 pub(crate) type Newest<'a> = &'a dyn Fn() -> Option<PastChange>;
 
 /// What a request asks to be done. Empty when it doesn't.
-pub(crate) fn offers(text: &str, here: &Here, newest: Newest<'_>) -> Vec<Offer> {
+pub(crate) fn offers(text: &str, here: &Here, newest: Newest<'_>, files: Files<'_>) -> Vec<Offer> {
+    let file = || files::offers(text, here, files).unwrap_or_default();
+    // "Open theme.rs" is about no theme.
+    let written = files::written_in(text);
+    let mut found = if written { file() } else { vec![] };
+    if found.is_empty() {
+        found = settled(text, here, newest);
+    }
+    if found.is_empty() && !written {
+        found = file();
+    }
+    found.truncate(MOST_OFFERS);
+    found
+}
+
+/// What AkashOS itself can do.
+fn settled(text: &str, here: &Here, newest: Newest<'_>) -> Vec<Offer> {
     let names = here.names();
-    let mut found = agent(text, here).unwrap_or_else(|| {
+    agent(text, here).unwrap_or_else(|| {
         let words = said::words(text);
         if explains_itself(&words) {
             return vec![help()];
@@ -84,9 +102,7 @@ pub(crate) fn offers(text: &str, here: &Here, newest: Newest<'_>) -> Vec<Offer> 
             return so_far;
         }
         goes_on.into_iter().next().unwrap_or_default()
-    });
-    found.truncate(MOST_OFFERS);
-    found
+    })
 }
 
 /// How a request is read, word by word.
@@ -554,7 +570,9 @@ impl Heard<'_> {
         } else {
             around | FILES
         };
-        let ways = CHANGES | CHANGED | DIFF | OTHER;
+        // "The new files" changed. "A new file" is still to come.
+        let one = self.says("file");
+        let ways = CHANGES | CHANGED | DIFF | if one { Roles::NONE } else { OTHER };
         // "What can I change" asks for something else.
         if !self.only(around | ways) || self.forbids() || self.says("can") {
             return None;
@@ -981,6 +999,7 @@ impl Heard<'_> {
                 "Choose a size for the text",
             ),
             (MOTION, SettingName::Motion, "Choose how things move"),
+            (THEME, SettingName::Theme, "Choose other colours"),
             (MODE, SettingName::Appearance, "Choose light or dark"),
         ];
         let about = about.into_iter().find(|(roles, ..)| self.has(*roles));

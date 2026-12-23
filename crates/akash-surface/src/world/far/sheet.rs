@@ -23,7 +23,7 @@ pub fn Everything() -> impl IntoView {
     let node = NodeRef::<html::Section>::new();
     Effect::new(move |_| {
         if let Some(node) = node.get() {
-            world.far.carry(node.into());
+            world.far.carry(node);
         }
     });
     let shared = Shared {

@@ -1,6 +1,7 @@
 //! The files that are open in a project, one below the other. One of them shows its lines.
 
-use leptos::{either::Either, prelude::*};
+use leptos::{either::Either, html, prelude::*};
+use web_sys::MouseEvent;
 
 use super::{
     find::{FILE, FIND},
@@ -16,35 +17,49 @@ const CHANGES: usize = 8;
 
 #[component]
 pub fn Code(work: Work) -> impl IntoView {
-    let is_empty = Memo::new(move |_| work.current.get().is_none());
+    let has_file = Memo::new(move |_| work.current.with(Option::is_some));
+    let is_empty = Memo::new(move |_| !has_file.get() && !work.reading.open.get());
+    let node = NodeRef::<html::Div>::new();
+    // The frame around the files looks different then. `:has()` could say so too, but it
+    // looks at every row that comes or goes.
+    Effect::new(move |_| {
+        let shows = if is_empty.get() { "project" } else { "files" };
+        let frame = node.get().and_then(|node| node.closest(".w-full").ok()?);
+        if let Some(frame) = frame {
+            let _ = frame.set_attribute("data-work", shows);
+        }
+    });
     view! {
-        <div class="w-work" data-empty=move || is_empty.get().then_some("")>
-            {move || {
-                if is_empty.get() {
-                    Either::Left(view! {
-                        <Ways work />
-                        <Brief work room=CHANGES />
-                    })
-                } else {
-                    Either::Right(view! {
-                        <div class="w-work-files">
-                            <For each=move || work.files.get() key=|file| file.key let:file>
-                                <Opened work file />
-                            </For>
-                        </div>
-                        <footer class="line">
-                            {move || {
-                                let file = work.current.get()?;
-                                let is_there = file.state.get() == State::Ready;
-                                is_there.then(|| view! { <Position work file /> })
-                            }}
-                            <Ways work />
-                        </footer>
-                    })
-                }
-            }}
+        <div node_ref=node class="w-work" data-empty=move || is_empty.get().then_some("")>
+            <Show when=move || is_empty.get()>
+                <Ways work />
+                <Brief work room=CHANGES />
+            </Show>
+            <Show when=move || has_file.get()>
+                <div class="w-work-files">
+                    <For each=move || work.files.get() key=|file| file.key let:file>
+                        <Opened work file />
+                    </For>
+                </div>
+                <footer class="line">
+                    {move || {
+                        let file = work.current.get()?;
+                        let is_there = file.state.get() == State::Ready;
+                        is_there.then(|| view! { <Position work file /> })
+                    }}
+                    <Ways work />
+                </footer>
+            </Show>
+            <Show when=move || work.reading.open.get()>
+                {work.thing().map(|thing| work.reading.draw(work.area.world, thing))}
+            </Show>
         </div>
     }
+}
+
+/// A button pressed with the mouse leaves the caret in the lines, so that going back finds it.
+fn stay(event: MouseEvent) {
+    event.prevent_default();
 }
 
 /// How to get to another file. It stands beside the project's name, or below the code.
@@ -55,7 +70,7 @@ fn Ways(work: Work) -> impl IntoView {
     view! {
         <nav class="w-work-ways" aria-label="Files">
             <Show when=many>
-                <button class="link" on:click=move |_| work.turn(1)>
+                <button class="link" on:mousedown=stay on:click=move |_| work.turn(1)>
                     "Next file " <kbd>"F6"</kbd>
                 </button>
             </Show>
@@ -63,11 +78,12 @@ fn Ways(work: Work) -> impl IntoView {
                 class="link"
                 data-field=FIRST
                 data-first=is_empty
+                on:mousedown=stay
                 on:click=move |_| work.ask(FILE)
             >
                 "Find a file " <kbd>"Ctrl P"</kbd>
             </button>
-            <button class="link" on:click=move |_| work.ask(FIND)>
+            <button class="link" on:mousedown=stay on:click=move |_| work.ask(FIND)>
                 "Find in files " <kbd>"Ctrl Shift F"</kbd>
             </button>
         </nav>
@@ -87,7 +103,11 @@ fn Opened(work: Work, file: File) -> impl IntoView {
         move || match is_current.get() {
             true => Either::Left(view! { <h3><code>{path.clone()}</code></h3> }),
             false => Either::Right(view! {
-                <button data-field=format!("turn-{}", file.key) on:click=move |_| work.turn_to(file)>
+                <button
+                    data-field=format!("turn-{}", file.key)
+                    on:mousedown=stay
+                    on:click=move |_| work.turn_to(file)
+                >
                     <code class="link">{path.clone()}</code>
                 </button>
             }),
@@ -104,13 +124,19 @@ fn Opened(work: Work, file: File) -> impl IntoView {
                 <small>{move || file.long()}</small>
                 <span class="line tail">
                     <Show when=move || is_current.get()>
-                        <button class="link" on:click=move |_| work.area.world.escape()>
+                        <button
+                            class="link"
+                            on:mousedown=stay
+                            on:click=move |_| work.area.world.escape()
+                        >
                             "Back " <kbd>"Esc"</kbd>
                         </button>
                     </Show>
                     <button
                         class="link"
                         aria-label=format!("Close {path}")
+                        data-field=format!("close-{}", file.key)
+                        on:mousedown=stay
                         on:click=move |_| work.close(file)
                     >
                         "Close"
@@ -141,7 +167,7 @@ fn Opened(work: Work, file: File) -> impl IntoView {
 #[component]
 fn Position(work: Work, file: File) -> impl IntoView {
     view! {
-        <button class="link" on:click=move |_| work.ask_line()>
+        <button class="link" on:mousedown=stay on:click=move |_| work.ask_line()>
             {move || place(file)} " " <kbd>"Ctrl G"</kbd>
         </button>
     }

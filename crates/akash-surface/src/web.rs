@@ -270,6 +270,19 @@ pub fn Web(
 
 #[component]
 fn ServerPreview(server: DevServer, state: RwSignal<WebState>) -> impl IntoView {
+    view! {
+        <ServerCheck server state />
+        <Show when=move || state.get() == WebState::Answered>
+            <iframe title="Local development server" sandbox="allow-scripts allow-same-origin"
+                prop:credentialless=true referrerpolicy="no-referrer"
+                style="flex:1;min-height:0;border:0;width:100%" src=server.url()></iframe>
+        </Show>
+    }
+}
+
+/// Check just the loopback port the person opened. The caller owns the visible frame.
+#[component]
+pub(crate) fn ServerCheck(server: DevServer, state: RwSignal<WebState>) -> impl IntoView {
     // A frame fires load even on connection refusal. A no-CORS HEAD needs no
     // cooperation from the server, but must follow redirects. Give the check a
     // scriptless document whose CSP restricts even redirects to the chosen port.
@@ -283,8 +296,8 @@ fn ServerPreview(server: DevServer, state: RwSignal<WebState>) -> impl IntoView 
         if !loaded.get() {
             return;
         }
-        // Vite's modules need their own origin. Don't share ambient cookies
-        // across ports in a browser that can't give the frame fresh storage.
+        // Don't share ambient cookies across ports in a browser that can't
+        // give the frame fresh storage.
         let Some(scope) = probe
             .get_untracked()
             .filter(|frame| frame.has_attribute("credentialless"))
@@ -339,11 +352,6 @@ fn ServerPreview(server: DevServer, state: RwSignal<WebState>) -> impl IntoView 
         <iframe hidden title="Local server check" node_ref=probe sandbox="allow-same-origin"
             prop:credentialless=true referrerpolicy="no-referrer" srcdoc=policy
             on:load=move |_| loaded.set(true)></iframe>
-        <Show when=move || state.get() == WebState::Answered>
-            <iframe title="Local development server" sandbox="allow-scripts allow-same-origin"
-                prop:credentialless=true referrerpolicy="no-referrer"
-                style="flex:1;min-height:0;border:0;width:100%" src=server.url()></iframe>
-        </Show>
     }
 }
 

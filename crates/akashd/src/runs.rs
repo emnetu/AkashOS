@@ -2,16 +2,18 @@
 
 use std::sync::Arc;
 
+use akash_agent::{Agent, Workers};
 use akash_checkpoints::Checkpoints;
 use akash_kernel::SharedKernel;
 use akash_live::Workspace;
-use akash_proto::{Pace, ProviderId, Standing};
-use akash_run::{Agent, Agents, Place, Runs};
+use akash_proto::{Pace, Standing};
+use akash_run::{Place, Runs};
 
 pub fn open(
     kernel: &SharedKernel,
     live: &Workspace,
     checkpoints: &Arc<Checkpoints>,
+    agent: &Arc<Agent>,
 ) -> akash_run::Result<Runs> {
     let places = live.catalog().projects.into_iter().filter_map(|granted| {
         let mut projects = kernel.projects().iter();
@@ -21,22 +23,13 @@ pub fn open(
             project: project.clone(),
         })
     });
-    let agents = Arc::new(NoModels);
+    let agents = Arc::new(Workers::new(agent.clone()));
     Runs::open(
         kernel.clone(),
         places.collect(),
         agents,
         checkpoints.clone(),
     )
-}
-
-/// Until the providers can hand their models tools.
-struct NoModels;
-
-impl Agents for NoModels {
-    fn find(&self, _: ProviderId) -> Result<Arc<dyn Agent>, String> {
-        Err("No model can work on a project yet. Try a practice run.".into())
-    }
 }
 
 /// Agents have more to say about a place than its files, unless those have a conflict.
