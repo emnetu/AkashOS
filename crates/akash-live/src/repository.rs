@@ -7,7 +7,6 @@ mod objects;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, ErrorKind},
-    path::Path,
 };
 
 use akash_kernel::Project;
@@ -15,7 +14,10 @@ use akash_proto::{Change, ChangeKind, ProjectRef, RecentCommit, Repository};
 use gix_hash::{Kind::Sha1, ObjectId};
 use gix_object::{CommitRef, Kind, TreeRefIter, bstr::ByteSlice, tree::EntryMode};
 
-use crate::{Error, Result, Workspace};
+use crate::{
+    Error, Result, Workspace,
+    search::walk::{Step, Walk},
+};
 use objects::Objects;
 
 const FILES: usize = 16_384;
@@ -40,8 +42,6 @@ fn inspect(project: &dyn Project) -> Result<Repository> {
     let mut changes = BTreeMap::new();
     let mut tracked = BTreeSet::new();
     let mut budget = Budget {
-        files: FILES,
-        rules: 1024 * 1024,
         bytes: WORKTREE,
         partial: false,
     };
@@ -79,23 +79,28 @@ fn inspect(project: &dyn Project) -> Result<Repository> {
             },
         );
     }
-    let mut ignore = gix_ignore::Search::default();
-    if let Some(bytes) = optional(project.git_file("info/exclude", 64 * 1024))? {
-        ignore.add_patterns_buffer(&bytes, "info/exclude", None, Default::default())?;
+    let mut walk = Walk::start(project, false, FILES)?;
+    loop {
+        match walk.step(project, |path| tracked.contains(path))? {
+            Step::File { path, .. } => {
+                changes
+                    .entry(path.clone())
+                    .or_insert(Change {
+                        path,
+                        staged: None,
+                        unstaged: None,
+                    })
+                    .unstaged = Some(ChangeKind::Untracked);
+            }
+            Step::Continue => {}
+            Step::Done => break,
+        }
     }
-    untracked(
-        project,
-        "",
-        &tracked,
-        &mut changes,
-        &mut ignore,
-        &mut budget,
-    )?;
     Ok(Repository {
         branch,
         changes: changes.into_values().collect(),
         commits,
-        partial: budget.partial,
+        partial: budget.partial || walk.partial,
     })
 }
 
@@ -187,8 +192,6 @@ fn history(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<Rec
 }
 
 struct Budget {
-    files: usize,
-    rules: usize,
     bytes: usize,
     partial: bool,
 }
@@ -230,63 +233,4 @@ impl Budget {
             Err(e) => Err(e.into()),
         }
     }
-}
-
-fn untracked(
-    project: &dyn Project,
-    dir: &str,
-    tracked: &BTreeSet<String>,
-    changes: &mut BTreeMap<String, Change>,
-    ignore: &mut gix_ignore::Search,
-    budget: &mut Budget,
-) -> Result<()> {
-    let files = project.list(dir)?;
-    budget.files = budget.files.checked_sub(files.len()).ok_or(Error::Limit)?;
-    let before = ignore.patterns.len();
-    let path = |name: &str| {
-        if dir.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{dir}/{name}")
-        }
-    };
-    if files.iter().any(|e| e.name == ".gitignore" && !e.directory) {
-        let rules = path(".gitignore");
-        let bytes = project.read(&rules, budget.rules.min(64 * 1024))?;
-        budget.rules -= bytes.len();
-        let base = Path::new("project");
-        ignore.add_patterns_buffer(&bytes, base.join(rules), Some(base), Default::default())?;
-    }
-    for file in files {
-        let path = path(&file.name);
-        if akash_kernel::check_project_path(&path).is_err() {
-            budget.partial = true;
-            continue;
-        }
-        if tracked.contains(&path)
-            || ignore
-                .pattern_matching_relative_path(
-                    path.as_bytes().as_bstr(),
-                    Some(file.directory),
-                    gix_glob::pattern::Case::Sensitive,
-                )
-                .is_some_and(|m| !m.pattern.is_negative())
-        {
-            continue;
-        }
-        if file.directory {
-            untracked(project, &path, tracked, changes, ignore, budget)?;
-        } else {
-            changes
-                .entry(path.clone())
-                .or_insert(Change {
-                    path,
-                    staged: None,
-                    unstaged: None,
-                })
-                .unstaged = Some(ChangeKind::Untracked);
-        }
-    }
-    ignore.patterns.truncate(before);
-    Ok(())
 }

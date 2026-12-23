@@ -97,6 +97,28 @@ streams. Linux also requires `openat2` without symlinks or mount crossings.
 Limit: 32,768 names or 2 MiB of names per directory. A regular file over
 256 KiB returns 413; binary (NUL) and non-UTF-8 data return distinct 422s.
 
+## Find
+
+`POST /api/live/search` with `{project_id, kind, query, case_sensitive?,
+include_ignored?}`. Both switches default to false. `name` matches basenames
+and path fragments, allowing a missing or wrong letter or transposition.
+Sort by descending `score` across pages. `text` is literal, `regex` is a
+Rust regex, both line by line. `line` and `column` are one-based Unicode
+scalar positions. `length` is the full match; `highlight` is a zero-based,
+half-open scalar range inside the clipped `snippet`. Only names, never
+contents, are searched for private files. No descent into private folders
+or Git metadata. Default ignores include nested `.gitignore` and the local
+repository's `info/exclude`.
+
+Responses have `{matches, partial, cursor}`. Append pages with
+`POST /api/live/search/more {project_id, cursor}` until the cursor is null,
+even if a page is empty. No connection stays open. A newer search cancels
+the old scan for that grant (409); each cursor is good once. Work yields at
+file boundaries after 35 ms or 64 hits. Limits: two search workers, 256
+query bytes, 512 hits, 100,000 entries, 128 MiB of editable files, 1 MiB
+of ignore rules. `partial` means a limit or inaccessible entry prevented a
+complete search, not that another page is available.
+
 ## Local repository
 
 `POST /api/live/repository` with `{project_id}` returns `branch` (null for a
