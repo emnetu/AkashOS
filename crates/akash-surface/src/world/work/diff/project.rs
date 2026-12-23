@@ -87,10 +87,12 @@ pub(super) fn draw(work: Work, thing: Thing, wanted: RwSignal<Option<String>>) -
         })
     };
     view! {
-        <div class="w-work w-work-diff" data-first data-field=FIELD tabindex="0"
+        <div class="w-work-diff" data-first data-field=FIELD tabindex="0"
+            style="display:flex;flex-direction:column;height:100%;contain:inline-size;
+                padding:var(--space-3) var(--space-4);gap:var(--space-2)"
             on:keydown=press>
             {read}
-            <footer class="change">
+            <footer class="change" style="margin-top:auto">
                 <button class="link" on:click=again>"Compare again"</button>
             </footer>
         </div>
