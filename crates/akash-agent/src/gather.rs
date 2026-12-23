@@ -1,6 +1,13 @@
 //! Finds what a request is about and sorts it into what belongs on each card.
 
-use std::{collections::HashSet, ops::Deref, sync::Arc};
+use std::{
+    collections::HashSet,
+    ops::Deref,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use akash_cards::{MAX_TITLE, plain_text, valid_item};
 use akash_fs::{AkashFs, Query};
@@ -297,6 +304,11 @@ impl World {
     /// Everything there is, indexed. Reading the items is quick and indexing them is not,
     /// so while nothing has changed the `last` index still serves.
     pub fn load(fs: &Arc<AkashFs>, last: Option<Arc<Self>>) -> akash_fs::Result<Arc<Self>> {
+        let revision = fs.revision();
+        let read = |last: &&Arc<Self>| last.revision.load(Ordering::Relaxed) == revision;
+        if let Some(last) = last.as_ref().filter(read) {
+            return Ok(last.clone());
+        }
         let hits = fs.find(&Query {
             limit: EVERYTHING,
             ..Query::default()
@@ -305,12 +317,14 @@ impl World {
         let mut items: Vec<Item> = hits.into_iter().map(|hit| hit.item).collect();
         items.sort_by(|a, b| a.id.cmp(&b.id));
         if let Some(last) = last.filter(|last| last.holds(&items)) {
+            last.revision.store(revision, Ordering::Relaxed);
             return Ok(last);
         }
         // One item that cannot be drawn must not keep the person from the others.
         items.retain(valid_item);
         let mut world = Self::new(items);
         world.fs = Some(fs.clone());
+        world.revision = AtomicU64::new(revision);
         Ok(Arc::new(world))
     }
 
@@ -848,8 +862,7 @@ impl Finder<'_> {
             .filter(|w| !world::little(&w.text))
             .map(|w| (w.stem, 1.0))
             .collect();
-        let numbers =
-            (0..self.world.items.len()).filter(|&i| self.item(i).kind() == ItemKind::Metric);
+        let numbers = self.world.metrics.iter().copied();
         let named = numbers.map(|i| (i, self.world.uses(i, &names)));
         let best = named
             .filter(|(_, sure)| *sure >= 0.8)
@@ -915,7 +928,7 @@ impl Finder<'_> {
             return;
         }
         let tracked = |part: &Part| {
-            let mut items = 0..self.world.items.len();
+            let mut items = self.world.metrics.iter().copied();
             part.need == Need::Topic && items.any(|i| self.world.counts(i, &part.echoes))
         };
         let mut parts: Vec<&mut Part> = intent

@@ -351,11 +351,8 @@ impl Finder<'_> {
     pub fn apart(&self, clause: &Clause) -> Option<Vec<usize>> {
         let said: HashSet<String> = clause.stems().collect();
         let topics: Vec<&Part> = clause.topics().collect();
-        let numbers = || {
-            self.all()
-                .filter(|&i| self.item(i).kind() == ItemKind::Metric)
-                .filter(|&i| !self.other_unit(clause, i))
-        };
+        let numbers =
+            || (self.world.metrics.iter().copied()).filter(|&i| !self.other_unit(clause, i));
         let counts = |i: usize| topics.iter().any(|p| self.world.counts(i, &p.echoes));
         let compared = clause.shape == Some(Shape::Compare);
         let one = |i: usize| self.world.named(i, &said) > 0.99 && counts(i);
@@ -402,7 +399,7 @@ impl Finder<'_> {
         }
         let unmatched: Vec<&Part> = topics
             .iter()
-            .filter(|p| self.all().all(|i| self.explains(p, i) < FOUND))
+            .filter(|p| self.world.best(&p.echoes) < FOUND)
             .collect();
         let missing = || Gap::Unmatched(unmatched.iter().map(|p| p.said.clone()).collect());
         if unmatched.iter().any(|p| p.must) {
@@ -526,7 +523,7 @@ impl Finder<'_> {
         // "Preorders" means the number before it means anything that mentions them, unless
         // the question is who.
         let head = |i: usize| clause.topics().any(|p| self.world.counts(i, &p.echoes));
-        let counted = self.all().any(head);
+        let counted = self.world.metrics.iter().copied().any(head);
         if counted {
             // "What do the last 90 days of revenue look like" is after a graph.
             clause.leans.retain(|(kind, _)| *kind != ItemKind::Media);
@@ -561,8 +558,7 @@ impl Finder<'_> {
             Asks::Doing,
         ];
         let counting = clause.kinds().next().is_none() && amounts.iter().any(|a| clause.asks(*a));
-        let tracked: Vec<usize> = self
-            .all()
+        let tracked: Vec<usize> = (self.world.metrics.iter().copied())
             .filter(|&i| counting && clause.topics().any(|p| self.world.counts(i, &p.echoes)))
             .collect();
         let explained = |p: &Part, among: &[usize], least: f32| {
@@ -579,11 +575,11 @@ impl Finder<'_> {
         let tracked: Vec<usize> = tracked.into_iter().filter(given).collect();
         // "How much money is in the reserve" is about the reserve.
         let by = |p: &&Part| tracked.iter().any(|&i| self.world.counts(i, &p.echoes));
-        let everything: Vec<usize> = self.all().collect();
+
         let other = |p: &Part| {
             !names_a_quantity(&p.said)
                 && !explained(p, &tracked, FOUND)
-                && explained(p, &everything, 0.6)
+                && self.world.best(&p.echoes) >= 0.6
         };
         let loosely = clause
             .topics()
@@ -625,7 +621,7 @@ impl Finder<'_> {
 
     /// Whether nothing here says this word, and it does more than name the quantity.
     fn unheard(&self, part: &Part) -> bool {
-        !names_a_quantity(&part.said) && self.all().all(|i| self.explains(part, i) < FOUND)
+        !names_a_quantity(&part.said) && self.world.best(&part.echoes) < FOUND
     }
 
     /// Whether this is a number, but not in what was asked for: a count, when the question is
@@ -851,7 +847,7 @@ impl Finder<'_> {
             _ => false,
         };
         let subject = clause.topics().find(|p| {
-            let known = self.all().any(|other| self.explains(p, other) >= FOUND);
+            let known = self.world.best(&p.echoes) >= FOUND;
             known && !names_a_quantity(&p.said) && !counts(p)
         });
         // "How long do the lamps take" is not about a call that touches on them.

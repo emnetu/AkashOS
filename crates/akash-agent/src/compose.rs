@@ -1,6 +1,9 @@
 //! Chooses the fewest cards that answer, one of them in the lead.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, PoisonError},
+};
 
 use akash_cards::{MAX_TITLE, plain_text, variant};
 use akash_proto::{
@@ -9,7 +12,7 @@ use akash_proto::{
 };
 
 use crate::{
-    gather::{Answer, Finder, Gap, Group, facts::Given},
+    gather::{Answer, Finder, Gap, Group, facts::Given, world::Lead},
     intent::{Asks, Clause, Count, Part, Scope, Shape, State},
 };
 
@@ -442,6 +445,34 @@ impl Answer {
         }
     }
 
+    /// Where a next step would lead. People type faster than that changes, so it is worked
+    /// out once a minute at most.
+    fn lead(&self, ask: &str) -> Arc<Lead> {
+        const MOST: usize = 256;
+        let known = || {
+            let leads = self.world.leads.lock();
+            leads.unwrap_or_else(PoisonError::into_inner)
+        };
+        let key = (ask.to_owned(), self.day.now.div_euclid(60_000));
+        if let Some(lead) = known().get(&key) {
+            return lead.clone();
+        }
+        let found = Self::read(&self.world, ask, self.day, None);
+        let lead = Arc::new(Lead {
+            shown: found.hits.iter().map(|hit| hit.item.id.clone()).collect(),
+            days: found.intent.days,
+            shaped: found.intent.shape.is_some(),
+            numbers: found.groups.iter().all(|g| g.kind == ItemKind::Metric),
+            whole: found.gap.is_none(),
+        });
+        let mut known = known();
+        if known.len() >= MOST {
+            known.clear();
+        }
+        known.insert(key, lead.clone());
+        lead
+    }
+
     // ---- What next
 
     /// Up to three requests that lead somewhere from here. Each one makes sense by
@@ -508,10 +539,8 @@ impl Answer {
         );
         // Only what leads somewhere new. "Which emails need a reply?" is no follow-up to
         // "What needs a reply?"
-        let ids = |answer: &Self| -> BTreeSet<ItemId> {
-            answer.hits.iter().map(|hit| hit.item.id.clone()).collect()
-        };
-        let mut seen = vec![ids(self)];
+        let mut seen: Vec<BTreeSet<ItemId>> =
+            vec![self.hits.iter().map(|hit| hit.item.id.clone()).collect()];
         let mut fresh = vec![];
         for ask in next {
             if fresh.len() == 3 {
@@ -520,14 +549,12 @@ impl Answer {
             if fresh.contains(&ask) || !plain_text(&ask, 120) {
                 continue;
             }
-            let found = Self::read(&self.world, &ask, self.day, None);
-            let shown = ids(&found);
+            let lead = self.lead(&ask);
             // The same number over other days is something new.
-            let moved = found.intent.days != self.intent.days || found.intent.shape.is_some();
-            let numbers = found.groups.iter().all(|g| g.kind == ItemKind::Metric);
-            let new = !seen.contains(&shown) || numbers && moved && !shown.is_empty();
-            if new && !shown.is_empty() && found.gap.is_none() {
-                seen.push(shown);
+            let moved = lead.days != self.intent.days || lead.shaped;
+            let new = !seen.contains(&lead.shown) || lead.numbers && moved;
+            if new && !lead.shown.is_empty() && lead.whole {
+                seen.push(lead.shown.clone());
                 fresh.push(ask);
             }
         }

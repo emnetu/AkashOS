@@ -1,8 +1,8 @@
 //! What the person has, indexed by the words they would use for it.
 
 use std::{
-    collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
 };
 
 use akash_fs::{AkashFs, Query};
@@ -35,6 +35,23 @@ pub(crate) struct World {
     echoed: Mutex<HashMap<String, Vec<(String, f32)>>>,
     /// The photos in each album.
     pub albums: HashMap<String, Vec<usize>>,
+    /// The numbers that are tracked.
+    pub metrics: Vec<usize>,
+    /// Which state of the store this was read from.
+    pub revision: AtomicU64,
+    /// Where requests lead that were offered as a next step, by the minute it was then.
+    pub leads: Mutex<HashMap<(String, i64), Arc<Lead>>>,
+}
+
+/// Where a request leads, as far as that matters for offering it.
+pub(crate) struct Lead {
+    pub shown: BTreeSet<ItemId>,
+    pub days: u16,
+    pub shaped: bool,
+    /// Only numbers.
+    pub numbers: bool,
+    /// Everything that was asked for is there.
+    pub whole: bool,
 }
 
 pub(crate) struct Somebody {
@@ -127,6 +144,9 @@ impl World {
             begin: HashMap::new(),
             echoed: Mutex::default(),
             albums: HashMap::new(),
+            metrics: vec![],
+            revision: AtomicU64::new(0),
+            leads: Mutex::default(),
             items: vec![],
         };
         for item in &items {
@@ -146,6 +166,9 @@ impl World {
             world.begin.entry(start).or_default().push(word.clone());
         }
         for (i, item) in items.iter().enumerate() {
+            if item.kind() == ItemKind::Metric {
+                world.metrics.push(i);
+            }
             if let ItemBody::Media(m) = &item.body {
                 let album = m.album.clone().unwrap_or_default();
                 world.albums.entry(album).or_default().push(i);
@@ -560,6 +583,12 @@ impl World {
         // A map has no order of its own, and two readings of a word are compared.
         found.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         found
+    }
+
+    /// How strongly any item at all uses these words.
+    pub fn best(&self, echoes: &[(String, f32)]) -> f32 {
+        let known = |(word, sure): &(String, f32)| Some(self.known.get(word)?.1 * sure);
+        echoes.iter().filter_map(known).fold(0.0, f32::max)
     }
 
     /// How strongly an item uses any of these words.
