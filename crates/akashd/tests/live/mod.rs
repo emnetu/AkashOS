@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::*;
 
+mod checkpoints;
 #[cfg(target_os = "linux")]
 mod isolated;
 
