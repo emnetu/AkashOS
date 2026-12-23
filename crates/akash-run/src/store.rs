@@ -12,7 +12,12 @@ use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition, 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use crate::{Error, Result, copy::Changed, question::Asking};
+use crate::{
+    Error, Result,
+    copy::Changed,
+    handover::{Handed, Listed},
+    question::Asking,
+};
 
 const RUNS: TableDefinition<&str, &[u8]> = TableDefinition::new("runs");
 const STEPS: TableDefinition<(&str, u32), &[u8]> = TableDefinition::new("steps");
@@ -69,6 +74,11 @@ impl Side {
 
 pub(crate) fn digest(data: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(data))
+}
+
+/// The same for equal values.
+pub(crate) fn digest_of(value: &impl Serialize) -> String {
+    digest(&serde_json::to_vec(value).unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +153,10 @@ pub(crate) struct Record {
     #[serde(default)]
     pub told: Option<(String, String)>,
     pub report: Option<Said>,
+    #[serde(default)]
+    pub listed: Option<Listed>,
+    #[serde(default)]
+    pub handed: Option<Handed>,
     pub last: RunStep,
     pub steps: u32,
     pub read: u32,
