@@ -7,33 +7,112 @@ use super::{super::areas::grouped, text};
 
 /// A file, with a break wherever the comparison left out unchanged lines.
 pub(crate) fn lines(hunks: Vec<DiffHunk>) -> AnyView {
-    let mut rows = Vec::new();
-    let mut next = None;
-    for hunk in hunks {
-        if let Some(first) = next
-            && hunk.new_start > first
-        {
-            rows.push(Row::Between((hunk.new_start - first) as usize));
-        }
-        let count = hunk
-            .lines
-            .iter()
-            .filter(|line| line.new_line.is_some())
-            .count();
-        next = Some(hunk.new_start + count as u32);
-        rows.extend(hunk.lines.into_iter().map(Row::Line));
-    }
-    read(rows)
+    read(rows(hunks))
 }
 
 /// A single block from a review. Its numbers are already absolute.
 pub(crate) fn excerpt(lines: Vec<DiffLine>) -> AnyView {
-    read(lines.into_iter().map(Row::Line).collect())
+    read(
+        lines
+            .into_iter()
+            .map(|line| Row::Line {
+                to: line.new_line.unwrap_or(1),
+                line,
+            })
+            .collect(),
+    )
 }
 
 enum Row {
-    Line(DiffLine),
-    Between(usize),
+    Line { line: DiffLine, to: u32 },
+    Between { old: u32, new: u32, count: u32 },
+}
+
+/// A removal leads to its replacement, or to the place it left in the file.
+fn rows(hunks: Vec<DiffHunk>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut next = None::<(u32, u32)>;
+    for hunk in hunks {
+        if let Some((old, new)) = next
+            && hunk.new_start > new
+        {
+            rows.push(Row::Between {
+                old,
+                new,
+                count: hunk.new_start - new,
+            });
+        }
+        let (mut old, mut new) = (hunk.old_start, hunk.new_start);
+        let mut removed = rows.len();
+        for line in hunk.lines {
+            if line.kind == DiffLineKind::Addition
+                && let Some(Row::Line { to, line: before }) = rows.get_mut(removed)
+                && before.kind == DiffLineKind::Removal
+            {
+                *to = new;
+                removed += 1;
+            }
+            let to = new;
+            old += u32::from(line.old_line.is_some());
+            new += u32::from(line.new_line.is_some());
+            if line.kind == DiffLineKind::Context {
+                removed = rows.len() + 1;
+            }
+            rows.push(Row::Line { line, to });
+        }
+        next = Some((old, new));
+    }
+    rows
+}
+
+fn ending(ending: text::Ending) -> LineEnding {
+    match ending {
+        text::Ending::None => LineEnding::None,
+        text::Ending::Lf => LineEnding::Lf,
+        text::Ending::CrLf => LineEnding::CrLf,
+    }
+}
+
+/// Fill just the requested break. Never splice a different saved version into the
+/// comparison when the lines on either side have moved.
+fn reveal(rows: &mut Vec<Row>, at: usize, saved: &str) -> Result<(), &'static str> {
+    const STALE: &str = "The saved file changed. Compare again to see its current lines.";
+    let Some(&Row::Between { old, new, count }) = rows.get(at) else {
+        return Err(STALE);
+    };
+    let (lines, marked) = text::split(saved);
+    for item in rows.iter() {
+        if let Row::Line { line, .. } = item
+            && let Some(n) = line.new_line
+        {
+            let Some(current) = lines.get(n as usize - 1) else {
+                return Err(STALE);
+            };
+            let expected = if n == 1 && marked {
+                line.text.strip_prefix('\u{feff}').ok_or(STALE)?
+            } else {
+                &line.text
+            };
+            if current.text.as_ref() != expected || ending(current.ending) != line.ending {
+                return Err(STALE);
+            }
+        }
+    }
+    let start = new as usize - 1;
+    let between = lines.get(start..start + count as usize).ok_or(STALE)?;
+    let context = (0..count).zip(between).map(|(i, line)| Row::Line {
+        to: new + i,
+        line: DiffLine {
+            kind: DiffLineKind::Context,
+            old_line: Some(old + i),
+            new_line: Some(new + i),
+            text: line.text.to_string(),
+            ending: ending(line.ending),
+            changed: Vec::new(),
+        },
+    });
+    rows.splice(at..=at, context);
+    Ok(())
 }
 
 fn read(rows: Vec<Row>) -> AnyView {
@@ -52,9 +131,9 @@ fn read(rows: Vec<Row>) -> AnyView {
             rows[start..end]
                 .iter()
                 .map(|item| match item {
-                    Row::Line(line) => row(line),
-                    Row::Between(n) => {
-                        let words = super::spot::quantity(*n, "unchanged line");
+                    Row::Line { line, .. } => row(line),
+                    Row::Between { count, .. } => {
+                        let words = super::spot::quantity(*count as usize, "unchanged line");
                         view! { <div class="evidence" style="padding-left:2ch">{words}</div> }
                             .into_any()
                     }
@@ -111,7 +190,7 @@ fn row(line: &DiffLine) -> AnyView {
         LineEnding::Lf => None,
     };
     view! {
-        <div class=class style="grid-template-columns:5ch 5ch 4ch 1fr;text-align:left">
+        <span class=class style="grid-template-columns:5ch 5ch 4ch 1fr;text-align:left">
             <span title="Before" style="user-select:none">{line.old_line}</span>
             <span title="After" style="user-select:none">{line.new_line}</span>
             <b style="user-select:none">{sign}</b>
@@ -119,7 +198,7 @@ fn row(line: &DiffLine) -> AnyView {
                 {words}
                 {end.map(|end| view! { <small style="margin-left:2ch">{end}</small> })}
             </code>
-        </div>
+        </span>
     }
     .into_any()
 }
@@ -132,8 +211,8 @@ fn parts<'a>(mut text: &'a str, spans: &[TextSpan]) -> Vec<(&'a str, bool)> {
     for span in spans {
         for (end, changed) in [(span.start, false), (span.end, true)] {
             if end > at {
-                let units = text::unit(text, (end - at) as usize);
-                let (part, rest) = text.split_at(text::byte(text, units));
+                let next = text.char_indices().nth((end - at) as usize);
+                let (part, rest) = text.split_at(next.map_or(text.len(), |(byte, _)| byte));
                 parts.push((part, changed));
                 text = rest;
                 at = end;
@@ -149,6 +228,61 @@ fn parts<'a>(mut text: &'a str, spans: &[TextSpan]) -> Vec<(&'a str, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn change(old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
+        DiffLine {
+            kind: if old.is_some() {
+                DiffLineKind::Removal
+            } else {
+                DiffLineKind::Addition
+            },
+            old_line: old,
+            new_line: new,
+            text: text.into(),
+            ending: LineEnding::Lf,
+            changed: vec![],
+        }
+    }
+
+    #[test]
+    fn a_gap_keeps_both_numberings_and_rejects_moved_lines() {
+        let mut rows = rows(vec![
+            DiffHunk {
+                old_start: 1,
+                new_start: 1,
+                lines: vec![
+                    change(Some(1), None, "old"),
+                    change(Some(2), None, "two"),
+                    change(None, Some(1), "first"),
+                    change(None, Some(2), "second"),
+                    change(None, Some(3), "third"),
+                ],
+            },
+            DiffHunk {
+                old_start: 5,
+                new_start: 6,
+                lines: vec![change(None, Some(6), "end")],
+            },
+        ]);
+        assert!(matches!(rows[1], Row::Line { to: 2, .. }));
+        assert!(matches!(
+            rows[5],
+            Row::Between {
+                old: 3,
+                new: 4,
+                count: 2
+            }
+        ));
+        assert!(reveal(&mut rows, 5, "first\nsecond\nthird\nmoved\nend\n").is_err());
+        reveal(&mut rows, 5, "first\nsecond\nthird\na\r\nb\nend\n").unwrap();
+        let Row::Line { line, .. } = &rows[5] else {
+            panic!()
+        };
+        assert_eq!((line.old_line, line.new_line), (Some(3), Some(4)));
+        assert_eq!(line.ending, LineEnding::CrLf);
+        assert!(matches!(rows[6], Row::Line { to: 5, .. }));
+        assert!(matches!(rows[7], Row::Line { to: 6, .. }));
+    }
 
     #[test]
     fn marks_after_a_surrogate_pair_keep_tabs_and_untrusted_text() {
