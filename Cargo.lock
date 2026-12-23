@@ -87,6 +87,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-checkpoints"
+version = "0.1.0"
+dependencies = [
+ "akash-kernel",
+ "akash-proto",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "redb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "akash-figures"
 version = "0.1.0"
 dependencies = [
@@ -101,6 +119,7 @@ dependencies = [
  "akash-cards",
  "akash-kernel",
  "akash-proto",
+ "hashbrown 0.17.2",
  "image-webp",
  "model2vec-rs",
  "redb",
@@ -127,6 +146,7 @@ dependencies = [
  "getrandom 0.3.4",
  "junction",
  "nix",
+ "redb",
  "rustix",
  "serde",
  "serde_json",
@@ -175,6 +195,29 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "akash-run"
+version = "0.1.0"
+dependencies = [
+ "akash-kernel",
+ "akash-proto",
+ "async-trait",
+ "base64 0.22.1",
+ "bstr",
+ "gix-glob",
+ "gix-ignore",
+ "junction",
+ "redb",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
