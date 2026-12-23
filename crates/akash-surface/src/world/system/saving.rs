@@ -226,7 +226,7 @@ impl Saving {
     async fn take_back(self, change: u64) {
         let path = format!("/api/history/{change}/undo");
         let said = match live::post::<UndoOutcome>(&path, &(), None).await {
-            Ok(UndoOutcome::Done { change, now }) => {
+            Ok(UndoOutcome::Done { change, now, .. }) => {
                 self.take_over(&change.target, now);
                 Said {
                     text: format!("{}.", change.sentence),
