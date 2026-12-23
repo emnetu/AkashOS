@@ -156,18 +156,10 @@ impl Terminal for Pty {
             .await
     }
 
-    async fn write(&self, mut bytes: &[u8]) -> io::Result<()> {
-        while !bytes.is_empty() {
-            let n = self
-                .master
-                .async_io(Interest::WRITABLE, |fd| Ok(rustix::io::write(fd, bytes)?))
-                .await?;
-            if n == 0 {
-                return Err(ErrorKind::WriteZero.into());
-            }
-            bytes = &bytes[n..];
-        }
-        Ok(())
+    async fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+        self.master
+            .async_io(Interest::WRITABLE, |fd| Ok(rustix::io::write(fd, bytes)?))
+            .await
     }
 
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
@@ -239,7 +231,7 @@ mod tests {
             let size = tcgetwinsize(&slave).unwrap();
             assert_eq!((size.ws_col, size.ws_row), (132, 45));
             let mut bytes = [0; 128];
-            pty.write(b"\x1b[A").await.unwrap();
+            assert_eq!(pty.write(b"\x1b[A").await.unwrap(), 3);
             let n = rustix::io::read(&slave, &mut bytes[..]).unwrap();
             assert_eq!(&bytes[..n], b"\x1b[A");
             rustix::io::write(&slave, b"\x1b[32m\xf0\x9f").unwrap();

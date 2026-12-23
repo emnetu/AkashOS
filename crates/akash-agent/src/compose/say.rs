@@ -12,7 +12,7 @@ use super::text::{
 };
 use crate::{
     gather::{Answer, Finder, Gap, Group, Selection, world::Tie},
-    intent::{Asks, Clause, Intent, Scope, State},
+    intent::{Asks, Clause, Intent, Scope, State, words::stem},
 };
 
 const SUMMARY: usize = 260;
@@ -184,10 +184,10 @@ impl Answer {
         match &self.gap {
             // What was understood comes first, then what was not.
             Some(Gap::Unmatched(words)) => {
-                let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
                 // Only names are worth it. "Nothing here mentions gorgeous" helps nobody.
-                let missed = |word: &String| self.introduced(word);
-                let words: Vec<String> = words.into_iter().filter(missed).collect();
+                let first = |phrase: &str| phrase.split(' ').next().unwrap_or_default().to_owned();
+                let missed = |phrase: &String| self.introduced(&first(phrase));
+                let words: Vec<String> = self.phrases(words).into_iter().filter(missed).collect();
                 if !words.is_empty() {
                     said = said.framed(&format!("Nothing here mentions {}", list(&words)));
                 }
@@ -204,11 +204,28 @@ impl Answer {
             }
             Some(Gap::Cannot(what)) => {
                 let point = said.lines.first().cloned().unwrap_or_default();
+                let point = self.here().unwrap_or(point);
                 said = Said::new(format!("AkashOS can't {what} yet"), point);
             }
             _ => {}
         }
         said
+    }
+
+    /// Names what something was to be done to, when nothing in it says so: "Here is “Kura Hall
+    /// floor plan”".
+    fn here(&self) -> Option<String> {
+        let shown: Vec<usize> = self.shown().collect();
+        let first = self.item(*shown.first()?);
+        if !matches!(
+            first.kind(),
+            ItemKind::File | ItemKind::Note | ItemKind::Media
+        ) {
+            return None;
+        }
+        let names: Vec<String> = shown.iter().map(|&i| quoted(&self.item(i).title)).collect();
+        let said = format!("Here {} {}", verb(names.len(), "is", "are"), join(&names));
+        Some(said).filter(|said| self.plain(said, SUMMARY))
     }
 
     /// Says that a number was asked for and is written down nowhere.
@@ -298,13 +315,50 @@ impl Answer {
         false
     }
 
+    /// Whether something here is about each of these after all, and it was only not found as what
+    /// was asked for. Then "nothing about the hinge" would not be true.
+    pub(super) fn there(&self, words: &[String]) -> bool {
+        words.iter().all(|word| self.world.titled(&stem(word)))
+    }
+
     /// The words nothing was found for.
     pub(super) fn missing(&self) -> Option<String> {
         let Some(Gap::Unmatched(words)) = &self.gap else {
             return None;
         };
-        let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
-        Some(list(&words))
+        Some(list(&self.phrases(words)))
+    }
+
+    /// Words as they were typed, and next to each other if they were: "Barack Obama".
+    fn phrases(&self, words: &[String]) -> Vec<String> {
+        let mut phrases: Vec<String> = vec![];
+        let mut open = false;
+        let mut left: Vec<&String> = words.iter().collect();
+        for piece in self.request.split_whitespace() {
+            let typed = piece.trim_matches(|c: char| !c.is_alphanumeric());
+            let known = left.iter().position(|w| **w == typed.to_lowercase());
+            let typed = if typed.contains('@') {
+                "that address"
+            } else {
+                typed
+            };
+            match (known, phrases.last_mut()) {
+                (Some(at), Some(phrase)) if open => {
+                    left.remove(at);
+                    phrase.push(' ');
+                    phrase.push_str(typed);
+                }
+                (Some(at), _) => {
+                    left.remove(at);
+                    phrases.push(typed.to_owned());
+                }
+                (None, _) => {}
+            }
+            open = known.is_some() && piece.ends_with(char::is_alphanumeric);
+        }
+        // What was read differently from how it was typed.
+        phrases.extend(left.into_iter().map(|w| self.as_typed(w)));
+        phrases
     }
 
     /// The same person and day with nothing asked, for plain statements.
@@ -585,10 +639,33 @@ impl Answer {
             return capital(&unshown);
         }
         if let Some(Gap::Unmatched(words)) = &self.gap {
+            if self.there(words) {
+                let kind = match clause.kinds().next() {
+                    Some(ItemKind::Email) => "No email",
+                    Some(ItemKind::Todo) => "No task",
+                    Some(ItemKind::Event) => "No event",
+                    Some(ItemKind::Metric) => "No number",
+                    Some(ItemKind::Media) => "No photo",
+                    Some(ItemKind::File) => "No file",
+                    Some(ItemKind::Note) => "No note",
+                    None => "Nothing like that",
+                };
+                return format!("{kind} about {}", list(&self.phrases(words)));
+            }
             let from = clause.topics().any(|p| p.must && p.from);
-            let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
             let how = if from { "from" } else { "about" };
-            return format!("Nothing {how} {}", list(&words));
+            let phrases = self.phrases(words);
+            // "Nothing about poem and autumn" is not how anybody would say it.
+            if let ([first, .., last], false) = (phrases.as_slice(), from)
+                && let (Some(start), Some(end)) =
+                    (self.request.find(first), self.request.rfind(last))
+                && start < end
+                && end + last.len() - start <= 48
+            {
+                let said = &self.request[start..end + last.len()];
+                return format!("Nothing matches {}", quoted(said));
+            }
+            return format!("Nothing {how} {}", list(&phrases));
         }
         if clause.asks(Asks::Free) {
             let free = if self.intent.busy { "No" } else { "Yes" };

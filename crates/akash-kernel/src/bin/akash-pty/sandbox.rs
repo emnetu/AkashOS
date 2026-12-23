@@ -1,18 +1,19 @@
 //! Check the container before accepting a lease. The worker never sets up a
 //! sandbox itself and must not start as a normal program on the host.
 
-use std::{fs, io, os::unix::fs::MetadataExt};
-
-use akash_kernel::{SERVICE_UID, WORKER_UID};
-use nix::{
-    sys::prctl,
-    unistd::{AccessFlags, Gid, Uid, access, getgroups, getppid},
-};
-
 pub const HOME: &str = "/home/workspace";
 pub const PROJECT: &str = "/work";
 
-pub fn check(session: bool) -> io::Result<()> {
+#[cfg(target_os = "linux")]
+pub fn check(session: bool) -> std::io::Result<()> {
+    use std::{fs, io, os::unix::fs::MetadataExt};
+
+    use akash_kernel::{SERVICE_UID, WORKER_UID};
+    use nix::{
+        sys::prctl,
+        unistd::{AccessFlags, Gid, Uid, access, getgroups, getppid},
+    };
+
     let isolated = if session {
         getppid().as_raw() == 1
     } else {
@@ -30,6 +31,9 @@ pub fn check(session: bool) -> io::Result<()> {
         ));
     }
     prctl::set_dumpable(false)?;
+    // Confirm support before listening. Each session also needs to set
+    // this itself: the subreaper flag is not inherited across fork.
+    prctl::set_child_subreaper(true)?;
     fs::read_to_string("/proc/thread-self/children")?;
     for file in ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/pids.max"] {
         if !fs::read_to_string(file)?
@@ -90,6 +94,7 @@ pub fn check(session: bool) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn unprivileged(status: &str) -> bool {
     ["CapInh:", "CapPrm:", "CapEff:", "CapBnd:", "CapAmb:"]
         .iter()
@@ -102,13 +107,18 @@ fn unprivileged(status: &str) -> bool {
 }
 
 fn mounts_allowed(info: &str) -> bool {
-    let mut required = vec![
-        ("/", "ro"),
-        (PROJECT, "rw"),
-        (HOME, "rw"),
-        ("/bridge", "rw"),
-        ("/tmp", "rw"),
+    const REQUIRED: &[(&str, Option<&str>, &[&str])] = &[
+        ("/", None, &["ro"]),
+        (PROJECT, None, &["rw"]),
+        (HOME, None, &["rw"]),
+        ("/bridge", None, &["rw"]),
+        ("/tmp", Some("tmpfs"), &["rw", "nosuid", "nodev"]),
+        ("/proc", Some("proc"), &[]),
+        ("/sys", Some("sysfs"), &["ro"]),
+        ("/sys/fs/cgroup", Some("cgroup2"), &["ro"]),
+        ("/dev/pts", Some("devpts"), &["rw"]),
     ];
+    let mut seen = [false; REQUIRED.len()];
     for line in info.lines() {
         let Some((mount, source)) = line.split_once(" - ") else {
             return false;
@@ -120,20 +130,20 @@ fn mounts_allowed(info: &str) -> bool {
         let Some(kind) = source.split_ascii_whitespace().next() else {
             return false;
         };
-        if let Some(index) = required.iter().position(|(name, _)| *name == path) {
-            let (_, mode) = required.swap_remove(index);
-            let has = |flag| flags.split(',').any(|f| f == flag);
-            if !has(mode) || (path == "/tmp" && !(kind == "tmpfs" && has("nosuid") && has("nodev")))
+        if let Some(index) = REQUIRED.iter().position(|&(name, _, _)| name == path) {
+            let (_, filesystem, options) = REQUIRED[index];
+            if seen[index]
+                || filesystem.is_some_and(|fs| fs != kind)
+                || !options
+                    .iter()
+                    .all(|&opt| flags.split(',').any(|f| f == opt))
             {
                 return false;
             }
+            seen[index] = true;
         } else {
             match path {
-                "/proc" if kind == "proc" => {}
-                "/sys" if kind == "sysfs" => {}
-                "/sys/fs/cgroup" if kind == "cgroup2" => {}
                 "/dev" | "/dev/shm" if kind == "tmpfs" => {}
-                "/dev/pts" if kind == "devpts" => {}
                 "/dev/mqueue" if kind == "mqueue" => {}
                 "/etc/hosts" | "/etc/resolv.conf" | "/etc/hostname" => {}
                 // Docker makes parts of proc read-only and masks others with tmpfs.
@@ -143,7 +153,7 @@ fn mounts_allowed(info: &str) -> bool {
             }
         }
     }
-    required.is_empty()
+    seen.into_iter().all(|present| present)
 }
 
 #[cfg(test)]
@@ -160,8 +170,19 @@ mod tests {
 6 1 1:7 / /proc rw - proc x rw
 7 1 1:8 / /sys ro - sysfs sysfs ro
 8 1 1:9 / /sys/fs/cgroup ro - cgroup2 cgroup ro
-9 1 1:10 /null /proc/keys rw - tmpfs tmpfs rw\n";
+9 1 1:10 /null /proc/keys rw - tmpfs tmpfs rw
+10 1 1:11 / /dev/pts rw,nosuid,noexec - devpts devpts rw\n";
         assert!(mounts_allowed(mounts));
+        for path in ["/proc", "/sys", "/sys/fs/cgroup", "/dev/pts"] {
+            let line = mounts
+                .lines()
+                .find(|line| line.split_whitespace().nth(4) == Some(path))
+                .unwrap();
+            assert!(!mounts_allowed(&mounts.replace(&format!("{line}\n"), "")));
+        }
+        assert!(!mounts_allowed(&mounts.replace("cgroup ro", "cgroup rw")));
+        assert!(!mounts_allowed(&mounts.replace("cgroup2", "tmpfs")));
+        assert!(!mounts_allowed(&mounts.replace("devpts", "tmpfs")));
         assert!(!mounts_allowed(
             &mounts.replace("ro,relatime", "rw,relatime")
         ));

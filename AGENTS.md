@@ -12,7 +12,10 @@ Read `docs/ARCHITECTURE.md` first, then `crates/akash-proto`: it is the contract
 | Understanding | `intent.rs`, `gather.rs`, `compose.rs` and their tests in `crates/akash-agent` |
 | System | `crates/akashd`, `Dockerfile`, `akash`, `akash.ps1` |
 | Machine | `vm/` |
-| Design | `crates/akash-surface`, and the rest of `design/` |
+| Design | The look: `crates/akash-surface/style`, and the rest of `design/` |
+| Surface | `crates/akash-surface`: the frame of the world, except the folders below |
+| Work | `world/work` in `crates/akash-surface`: code, differences, terminal, the person's own page |
+| Crew | `world/agents` in `crates/akash-surface`: following, answering and reviewing agents |
 | Figures | `crates/akash-figures`: readings, scales and shapes for metric, chart and agenda cards. No styling |
 | Space | `crates/akash-space`, owned by the lead. Its own documentation says what it does |
 | Checkpoints | `crates/akash-checkpoints`: earlier versions of project files. Core owns it |
@@ -26,7 +29,8 @@ Stay inside your paths. If you need a change elsewhere, ask the lead with the ex
 change you want. Adding a dependency to the root `Cargo.toml` is fine.
 
 ## Build
-C: is nearly full, so build output lives on D:.
+Build output lives on D:, one folder per area. Set `CARGO_INCREMENTAL=0`: with this many
+checkouts, incremental builds fill the disk.
 
 ```powershell
 $env:CARGO_TARGET_DIR = 'D:\akash-build\target-<area>'   # one per area

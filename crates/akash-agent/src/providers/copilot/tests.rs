@@ -223,6 +223,22 @@ fn unsuccessful() -> Reply {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_cold_copilot_login_can_outlast_an_api_check_but_cannot_hang() {
+    let program = StandIn::new(&[("connect", Silence)]);
+    let agent = agent();
+    let login = agent.connect(ProviderId::Copilot, akash_proto::Connect::SignIn);
+    tokio::pin!(login);
+    assert!(timeout(Duration::from_secs(20), &mut login).await.is_err());
+    assert!(!program.state().ended);
+    let error = timeout(Duration::from_secs(11), login)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(error.to_string().contains(&Problem::Timeout.to_string()));
+    program.until(|s| s.ended).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_copilot_conversation_is_deleted_however_the_request_ends() {
     for (story, script, problem) in [
         ("an answer", vec![], None),

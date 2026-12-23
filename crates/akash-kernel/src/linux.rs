@@ -27,6 +27,8 @@ pub struct LinuxKernel {
     address: String,
     fixed_now: Option<i64>,
     started: Instant,
+    #[cfg(target_os = "linux")]
+    machine: crate::machine::Monitor,
 }
 
 impl LinuxKernel {
@@ -47,6 +49,8 @@ impl LinuxKernel {
             address: address.into(),
             fixed_now: None,
             started: Instant::now(),
+            #[cfg(target_os = "linux")]
+            machine: crate::machine::Monitor::default(),
         })
     }
 
@@ -157,6 +161,12 @@ impl LinuxKernel {
     }
 }
 
+pub(crate) fn wall_time_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 impl Kernel for LinuxKernel {
     fn info(&self) -> KernelInfo {
         let read = |path: &str| {
@@ -175,15 +185,22 @@ impl Kernel for LinuxKernel {
     }
 
     fn now_ms(&self) -> i64 {
-        self.fixed_now.unwrap_or_else(|| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as i64)
-        })
+        self.fixed_now.unwrap_or_else(wall_time_ms)
     }
 
     fn uptime_us(&self) -> u64 {
         self.started.elapsed().as_micros() as u64
+    }
+
+    #[cfg(target_os = "linux")]
+    fn subscribe_machine(&self) -> Result<crate::MachineSubscription> {
+        self.machine
+            .subscribe(&self.data, &self.info().vessel, self.fixed_now)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn workloads(&self) -> crate::Workloads {
+        self.machine.workloads()
     }
 
     fn fill_random(&self, out: &mut [u8]) -> Result<()> {
