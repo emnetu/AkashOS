@@ -68,18 +68,37 @@ handler, a replacement system prompt and no project working directory or
 configuration discovery. The CLI itself still needs its own configuration
 and network; this is not an OS sandbox.
 
+The CLI keeps every conversation on the disk until it is told to delete it.
+AkashOS has it deleted when a request ends, **also after an error, a timeout or
+a cancellation**, and shows no answer before the CLI confirms this. In a private
+home, it goes with the folder. A conversation can still remain if the CLI or
+AkashOS is killed during a request.
+
 ## What is sent and checked
 
-The model receives the request, card catalog, schema and up to 48 matching
-items as untrusted JSON. This includes titles, people's names, typed facts,
-short descriptions and, for the first 16 matches, up to 600 characters of
-message, note or detail text each. The request and item data together are
-capped at 32 KiB; the lowest-ranked extracts go first. Email addresses are
-removed even from prose and the request. Media paths, links to other items,
-tags and unrelated items are not included.
+The model receives the request, card catalog, schema and the items that match
+the request, at most 48, as untrusted JSON. This includes titles, people's
+names, typed facts, short descriptions and, for the first 16 matches, up to 600
+characters of message, note or detail text each. The request and item data
+together are capped at 32 KiB; the lowest-ranked extracts go first. Email
+addresses are removed even from prose and the request. Media paths, links to
+other items, tags and items that did not match are not included.
 
-Only IDs in that prompt can populate cards. The provider has no tools and a
-plan cannot take actions. Hostile text could still influence the model's
+**Nothing is sent when nothing matched**, when the closest thing is only a guess,
+when the number asked for is not written down, or when AkashOS cannot do what
+was asked. Those answers are local and say so.
+
+People are known by address, in the order they first turned up in the store. A
+letter or an invitation that uses the name of somebody known, from another
+address, is not theirs: it is left out of "mail from Theo", the answer says so,
+and the model is told that it comes from "someone using the name". The same goes
+for a sender who calls themselves AkashOS.
+
+Only IDs in that prompt can populate cards. Generated copy cannot contain an
+address: any word with a dot inside is refused, whatever its ending and however
+the dot is written, except numbers, the name of a file on the card and the
+address of whoever wrote or takes part in what is on it. The provider has no
+tools and a plan cannot take actions. Hostile text could still influence the model's
 wording or choice of items; the view identifies the provider and model.
 
 Generated copy is checked for unsupported numbers (including English number
@@ -110,6 +129,10 @@ runtime-generated inputs and a real `AkashFs` over `MemoryKernel`. No real
 Anthropic or OpenAI API key was available. ChatGPT sign-in, JWKS, token rotation,
 revocation, model discovery and streaming also use local stand-ins and fresh
 test signing keys, **not a live ChatGPT account**.
+
+Copilot requests use a stand-in for the CLI that runs inside the test. Only the
+ignored live tests can start the installed one. Deleting the conversation of a
+failed or stopped request was tried with the stand-in, **not with the real CLI**.
 
 Normal builds ignore `AKASH_TEST_PROVIDER_URL`. For Quality, build with
 `cargo build -p akashd --features test-hooks` and set

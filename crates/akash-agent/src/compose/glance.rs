@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use akash_cards::MAX_TITLE;
 use akash_proto::{Glance, Hit};
 
 use crate::{
@@ -16,6 +17,8 @@ use crate::{
         words::{Word, stem},
     },
 };
+
+use super::text::short;
 
 const HITS: usize = 5;
 
@@ -91,10 +94,14 @@ impl Answer {
     fn into_glance(self, seq: u32) -> Glance {
         let said = self.said();
         let suggestions = self.followups();
+        // Large type gives an address in a letter more weight than anywhere else.
+        let fits = |line: &String| !line.is_empty() && self.plain(line, 2 * MAX_TITLE);
+        let headline = Some(said.headline).filter(fits);
+        let headline = headline.or_else(|| said.lines.iter().find(|l| fits(l)).map(|l| short(l)));
         Glance {
             seq,
-            headline: Some(said.headline).filter(|h| !h.is_empty()),
-            detail: said.detail,
+            headline,
+            detail: said.detail.filter(|line| self.plain(line, 4 * MAX_TITLE)),
             hits: self.best_hits(),
             suggestions,
             took_us: 0,

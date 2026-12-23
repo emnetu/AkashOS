@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use akash_kernel::{KernelError, Volume};
-use akash_proto::{Item, ItemId};
+use akash_proto::{Item, ItemBody, ItemId};
 use redb::{
     BackendError, Builder, Database, ReadableDatabase, ReadableTable, StorageBackend,
     TableDefinition, WriteTransaction,
@@ -99,10 +99,10 @@ pub(crate) struct Change(WriteTransaction);
 
 impl Change {
     pub fn put_item(&self, item: &Item) -> Result<()> {
+        if !is_finite(item) {
+            return Err(FsError::NotFinite(item.id.clone()));
+        }
         let bytes = serde_json::to_vec(item)?;
-        // JSON has no infinite numbers. They are written as `null` without an error, and
-        // the item would be lost at the next start.
-        serde_json::from_slice::<Item>(&bytes)?;
         let mut items = self.0.open_table(ITEMS).map_err(broken)?;
         items
             .insert(item.id.as_str(), bytes.as_slice())
@@ -155,6 +155,16 @@ impl Change {
         let removed = records.remove((space, key)).map_err(broken)?;
         Ok(removed.is_some())
     }
+}
+
+/// JSON has no infinite numbers and writes `null` for them, without an error. At the next
+/// start a metric with such a reading could not be read, and such a goal would be gone.
+fn is_finite(item: &Item) -> bool {
+    let ItemBody::Metric(metric) = &item.body else {
+        return true;
+    };
+    let readings = metric.points.iter().map(|point| point.value);
+    readings.chain(metric.goal).all(f64::is_finite)
 }
 
 /// When `redb` sets up a new volume it writes its signature last. If the power fails

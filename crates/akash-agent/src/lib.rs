@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use akash_cards::{MAX_REQUEST, plain_text};
+use akash_cards::{MAX_REQUEST, typed_text};
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_proto::{
@@ -61,7 +61,7 @@ impl Agent {
             now: self.kernel.now_ms(),
             offset: request.utc_offset_min,
         };
-        let query = if plain_text(&request.query, MAX_REQUEST) {
+        let query = if typed_text(&request.query, MAX_REQUEST) {
             &request.query
         } else {
             ""
@@ -129,7 +129,7 @@ impl Agent {
         | Ask::Drill {
             target: DrillTarget::Ask { request },
         } = &request.ask
-            && !plain_text(request, MAX_REQUEST)
+            && !typed_text(request, MAX_REQUEST)
         {
             return Err(notice(
                 NoticeReason::InvalidView,
@@ -171,7 +171,7 @@ impl Agent {
         let id = format!("v-{:032x}", u128::from_be_bytes(entropy));
         let recent = Recent::of(&answer);
         // With nothing to choose from, a model has nothing to add to "No, you're free."
-        let local = request.compose_locally || answer.hits.is_empty();
+        let local = request.compose_locally || answer.stays_local();
         let view = if let Some(provider) = provider.filter(|_| !local) {
             self.model_view(provider, answer.for_model(), id, out, timing)
                 .await

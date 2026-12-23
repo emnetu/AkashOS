@@ -54,7 +54,7 @@ impl IntoResponse for Fault {
 
 impl From<FsError> for Fault {
     fn from(error: FsError) -> Self {
-        tracing::error!(error = describe(&error), "the filesystem failed");
+        tracing::error!(%error, "the filesystem failed");
         Self::internal()
     }
 }
@@ -65,20 +65,6 @@ impl From<AgentError> for Fault {
             AgentError::Fs(error) => error.into(),
             AgentError::Provider(message) => Self::new(StatusCode::BAD_GATEWAY, message),
         }
-    }
-}
-
-/// Parser messages can quote what they were reading, so for a damaged record the log
-/// says where the damage is and not what was there.
-pub fn describe(error: &FsError) -> String {
-    match error {
-        FsError::Damaged(error) => format!(
-            "damaged record: {:?} error at line {}, column {}",
-            error.classify(),
-            error.line(),
-            error.column()
-        ),
-        other => other.to_string(),
     }
 }
 

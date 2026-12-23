@@ -181,7 +181,7 @@ impl Kernel for LinuxKernel {
             .create(true)
             .truncate(false)
             .open(self.data.join(format!("{name}.akv")))?;
-        claim(&file, name)?;
+        claim(name, || file.try_lock())?;
         sync_dir(&self.data);
         Ok(Box::new(FileVolume(file)))
     }
@@ -321,21 +321,25 @@ impl PrivateScratch {
     }
 }
 
-/// Two writers would destroy each other's data, so a volume has one holder. The
-/// short wait is for a holder that was just killed: the system may release its claim
-/// a moment after the process is gone.
-fn claim(file: &File, name: &str) -> Result<()> {
+/// Two writers would destroy each other's data, so a volume has one holder, and none
+/// where files cannot be locked, as on some network folders. The short wait is for a
+/// holder that was just killed: the system may release its claim a moment after the
+/// process is gone.
+fn claim(name: &str, try_lock: impl Fn() -> std::result::Result<(), TryLockError>) -> Result<()> {
     let give_up = Instant::now() + Duration::from_secs(1);
     loop {
-        match file.try_lock() {
+        match try_lock() {
             Ok(()) => return Ok(()),
             Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
                 thread::sleep(Duration::from_millis(20));
             }
             Err(TryLockError::WouldBlock) => return Err(KernelError::VolumeBusy(name.into())),
-            // Some shared folders have no locks. Running unguarded beats not running.
-            Err(TryLockError::Error(e)) if e.kind() == io::ErrorKind::Unsupported => return Ok(()),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
+            Err(TryLockError::Error(source)) => {
+                return Err(KernelError::VolumeLock {
+                    name: name.into(),
+                    source,
+                });
+            }
         }
     }
 }
@@ -554,6 +558,15 @@ mod tests {
         ] {
             assert!(start(grants).is_err());
         }
+    }
+
+    #[test]
+    fn a_volume_that_cannot_be_locked_is_refused() {
+        let without_locks = || Err(TryLockError::Error(io::ErrorKind::Unsupported.into()));
+        assert!(matches!(
+            claim("store", without_locks),
+            Err(KernelError::VolumeLock { name, .. }) if name == "store"
+        ));
     }
 
     #[test]

@@ -17,7 +17,7 @@ use super::{
     world::{Tie, World},
 };
 use crate::intent::{
-    Asks, Clause, Count, Day, Intent, Need, Order, Part, State, When,
+    Asks, Clause, Count, Day, Intent, Need, Order, Part, Shape, State, When,
     words::{self, stem},
 };
 
@@ -62,6 +62,11 @@ const STANDS_IN: f32 = 0.7;
 /// Question words that insist on a kind, as "when" does on an event.
 const INSISTS: f32 = 1.5;
 
+/// "The thread about the photos" is more than one message.
+fn threaded(part: &Part) -> bool {
+    !part.not && matches!(part.said.as_str(), "thread" | "exchange")
+}
+
 fn most(fits: &[Fit]) -> f32 {
     fits.iter().map(|f| f.topic).fold(0.0, f32::max)
 }
@@ -95,6 +100,11 @@ impl Finder<'_> {
         match &part.need {
             Need::Topic => self.world.uses(i, &part.echoes),
             Need::Kind(kind) if item.kind() == *kind => 1.0,
+            // "The message about the pictures" may call them photos.
+            Need::Kind(ItemKind::Media) => {
+                let photos = ["photo", "imag", "pictur", "shot"].map(|w| (w.to_owned(), 0.95));
+                named().max(0.9 * self.world.uses(i, &photos))
+            }
             Need::Kind(_) => named(),
             Need::State(state) => match self.holds(*state, item) {
                 Some(true) => 1.0,
@@ -141,6 +151,18 @@ impl Finder<'_> {
 
     pub fn within(&self, when: &When, item: &Item) -> bool {
         let day = self.day;
+        let planned = match &item.body {
+            ItemBody::Todo(t) if !t.done => t.due_ms,
+            ItemBody::Event(e) => Some(e.start_ms),
+            _ => None,
+        };
+        if let (Some((after, edge)), Some(at), false) = (when.edge, planned, self.past) {
+            return if after {
+                at >= edge
+            } else {
+                at < edge && day.distance(at) >= 0
+            };
+        }
         let at = |ms: i64| day.distance(ms);
         let minutes = |ms: i64| Some((day.minute(ms), day.minute(ms)));
         match &item.body {
@@ -205,6 +227,13 @@ impl Finder<'_> {
             // Several people make a list.
             fit.edge += 0.15 * self.world.uses(i, &[("list".into(), 1.0)]);
         }
+        // Of all their letters, a request is one that wants something.
+        let request = |p: &Part| matches!(p.said.as_str(), "request" | "enquiry" | "inquiry");
+        if matches!(&self.item(i).body, ItemBody::Email(m) if m.needs_reply)
+            && clause.parts.iter().any(request)
+        {
+            fit.edge += 0.25;
+        }
         fit.edge -= match self.item(i).kind() {
             // A message about the contract is not the contract.
             ItemKind::Email => 0.1,
@@ -239,6 +268,25 @@ impl Finder<'_> {
     }
 
     /// The items for one clause, best first, and what is not quite right about them.
+    /// The one thing that search by meaning is fairly sure of, for a request that nothing
+    /// here explains in so many words.
+    pub fn closest_to(&self, clause: &Clause) -> Option<usize> {
+        const SURE: f32 = 0.45;
+        let holds = |i: usize| {
+            clause.parts.iter().all(|p| match p.need {
+                Need::Topic => !p.must,
+                _ => p.not || self.explains(p, i) >= FITS,
+            })
+        };
+        let near = self
+            .near(clause)
+            .into_iter()
+            .filter(|(i, sure)| *sure >= SURE && holds(*i));
+        let best = near.max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+        best.map(|(i, _)| i)
+            .filter(|&i| self.item(i).kind() != ItemKind::Metric)
+    }
+
     pub fn pick(&self, clause: &Clause, intent: &Intent) -> Picked {
         self.pick_and_read(clause, intent).0
     }
@@ -270,6 +318,27 @@ impl Finder<'_> {
                 return (second, plain);
             }
         }
+        // "What does Dad need instead of gloves": it need not be a letter from him.
+        if found.is_err()
+            && let Some(wider) = clause.unassumed()
+        {
+            let second = self.pick_as(&wider, intent);
+            if matches!(second, Ok((_, None))) {
+                return (second, wider);
+            }
+        }
+        // "The photo proof at the printer" is no photo. The word may only describe it.
+        let kinds: Vec<ItemKind> = clause.kinds().collect();
+        let real = |i: &usize| kinds.contains(&self.item(*i).kind());
+        let real = matches!(&found, Ok((items, _)) if items.first().is_some_and(real));
+        if !real && !kinds.is_empty() && clause.topics().count() > 1 {
+            let plain = clause.described();
+            let second = self.pick_as(&plain, intent);
+            let known = |i: &usize| clause.topics().all(|p| self.explains(p, *i) >= FITS);
+            if matches!(&second, Ok((items, None)) if items.first().is_some_and(known)) {
+                return (second, plain);
+            }
+        }
         // "How tall is the lamp" is not answered by a call that has to do with lamps.
         let about = |i: &usize| {
             let known = |p: &Part| {
@@ -294,21 +363,19 @@ impl Finder<'_> {
     pub fn apart(&self, clause: &Clause) -> Option<Vec<usize>> {
         let said: HashSet<String> = clause.stems().collect();
         let topics: Vec<&Part> = clause.topics().collect();
-        let numbers = || {
-            self.all()
-                .filter(|&i| self.item(i).kind() == ItemKind::Metric)
-                .filter(|&i| !self.other_unit(clause, i))
-        };
+        let numbers =
+            || (self.world.metrics.iter().copied()).filter(|&i| !self.other_unit(clause, i));
         let counts = |i: usize| topics.iter().any(|p| self.world.counts(i, &p.echoes));
-        if clause.kinds().any(|k| k != ItemKind::Metric)
-            || numbers().any(|i| self.world.named(i, &said) > 0.99 && counts(i))
-        {
+        let compared = clause.shape == Some(Shape::Compare);
+        let one = |i: usize| self.world.named(i, &said) > 0.99 && counts(i);
+        if clause.kinds().any(|k| k != ItemKind::Metric) || !compared && numbers().any(one) {
             return None;
         }
         let mut found = vec![];
         for part in topics {
+            let least = if compared { 0.5 } else { 0.75 };
             let exact: Vec<(String, f32)> = (part.echoes.iter())
-                .filter(|(_, sure)| *sure > 0.75)
+                .filter(|(_, sure)| *sure > least)
                 .cloned()
                 .collect();
             if let Some(i) = numbers().find(|&i| self.world.counts(i, &exact))
@@ -322,6 +389,15 @@ impl Finder<'_> {
 
     fn pick_as(&self, clause: &Clause, intent: &Intent) -> Picked {
         let mut clause = clause.clone();
+        // "Where Ines and Noor discuss it": whoever wrote, both are in it.
+        let any = |p: &&mut Part| matches!(p.need, Need::Who(_, Tie::Any)) && !p.not;
+        if clause.parts.iter_mut().filter(any).count() > 1 {
+            for part in clause.parts.iter_mut().filter(any) {
+                if let Need::Who(who, _) = part.need {
+                    part.need = Need::Who(who, Tie::Among);
+                }
+            }
+        }
         self.lean(&mut clause, intent);
         self.relax(&mut clause, intent);
         let topics: Vec<Part> = clause.topics().cloned().collect();
@@ -335,7 +411,7 @@ impl Finder<'_> {
         }
         let unmatched: Vec<&Part> = topics
             .iter()
-            .filter(|p| self.all().all(|i| self.explains(p, i) < FOUND))
+            .filter(|p| self.world.best(&p.echoes) < FOUND)
             .collect();
         let missing = || Gap::Unmatched(unmatched.iter().map(|p| p.said.clone()).collect());
         if unmatched.iter().any(|p| p.must) {
@@ -421,7 +497,7 @@ impl Finder<'_> {
     /// Question words say which kinds are likely, on top of what the verbs said.
     fn lean(&self, clause: &mut Clause, intent: &Intent) {
         // "What time do I need to be there" is about being there, not about a task.
-        if clause.asks(Asks::When) {
+        if clause.asks(Asks::When) || clause.asks(Asks::Where) {
             for (_, weight) in &mut clause.leans {
                 *weight = weight.min(INSISTS);
             }
@@ -459,7 +535,11 @@ impl Finder<'_> {
         // "Preorders" means the number before it means anything that mentions them, unless
         // the question is who.
         let head = |i: usize| clause.topics().any(|p| self.world.counts(i, &p.echoes));
-        let counted = self.all().any(head);
+        let counted = self.world.metrics.iter().copied().any(head);
+        if counted {
+            // "What do the last 90 days of revenue look like" is after a graph.
+            clause.leans.retain(|(kind, _)| *kind != ItemKind::Media);
+        }
         if counted && !clause.asks(Asks::Who) && !clause.asks(Asks::Where) {
             clause.leans.push((ItemKind::Metric, 0.9));
         }
@@ -490,8 +570,7 @@ impl Finder<'_> {
             Asks::Doing,
         ];
         let counting = clause.kinds().next().is_none() && amounts.iter().any(|a| clause.asks(*a));
-        let tracked: Vec<usize> = self
-            .all()
+        let tracked: Vec<usize> = (self.world.metrics.iter().copied())
             .filter(|&i| counting && clause.topics().any(|p| self.world.counts(i, &p.echoes)))
             .collect();
         let explained = |p: &Part, among: &[usize], least: f32| {
@@ -499,15 +578,20 @@ impl Finder<'_> {
             among.iter().any(uses)
         };
         // "How much money did preorders bring in" is about the money, not how many there were.
-        let given = |&i: &usize| !self.other_unit(clause, i);
+        // What Priya thinks of the numbers is not in the numbers.
+        let theirs = |i: usize| {
+            let who = |p: &Part| !matches!(p.need, Need::Who(..)) || self.explains(p, i) >= FITS;
+            clause.parts.iter().all(who)
+        };
+        let given = |&i: &usize| !self.other_unit(clause, i) && theirs(i);
         let tracked: Vec<usize> = tracked.into_iter().filter(given).collect();
         // "How much money is in the reserve" is about the reserve.
         let by = |p: &&Part| tracked.iter().any(|&i| self.world.counts(i, &p.echoes));
-        let everything: Vec<usize> = self.all().collect();
+
         let other = |p: &Part| {
             !names_a_quantity(&p.said)
                 && !explained(p, &tracked, FOUND)
-                && explained(p, &everything, 0.6)
+                && self.world.best(&p.echoes) >= 0.6
         };
         let loosely = clause
             .topics()
@@ -518,10 +602,28 @@ impl Finder<'_> {
         if !tracked.is_empty() {
             clause.parts.push(Part::kind(ItemKind::Metric));
         }
+        let stated = clause.states().next().is_some();
+        // "When do Noor and I meet": the word already said that it is an event, so only events
+        // count as having it.
+        let hinted: Vec<ItemKind> = clause.leans.iter().map(|(kind, _)| *kind).collect();
+        let likely: Vec<usize> = (framed.iter().copied())
+            .filter(|&i| hinted.contains(&self.item(i).kind()))
+            .collect();
         for part in &mut clause.parts {
+            let framed = if part.spare && part.doing && !likely.is_empty() {
+                &likely
+            } else {
+                &framed
+            };
             // "How much does Ines charge" may be answered by a bill.
             let named = measuring && names_a_quantity(&part.said);
-            let loose = (part.spare || named) && !explained(part, &framed, 0.4);
+            // "Who is still owed a response": the state says it, and the verb adds nothing.
+            let stated = part.doing && stated && part.echoes.first().is_none_or(|(_, s)| *s < 0.9);
+            // What was done to it can be put in many ways. Another word for it in passing is
+            // no reason to insist: mail that "arrived" need not say that anything lands.
+            let least = if part.doing { 0.45 } else { 0.4 };
+            let loose = (part.spare || part.doing || named) && !explained(part, framed, least);
+            let loose = loose || stated;
             let aside = !tracked.is_empty() && !part.must && !explained(part, &tracked, FOUND);
             if part.need == Need::Topic && (loose || aside) {
                 part.cost = 0.0;
@@ -531,7 +633,7 @@ impl Finder<'_> {
 
     /// Whether nothing here says this word, and it does more than name the quantity.
     fn unheard(&self, part: &Part) -> bool {
-        !names_a_quantity(&part.said) && self.all().all(|i| self.explains(part, i) < FOUND)
+        !names_a_quantity(&part.said) && self.world.best(&part.echoes) < FOUND
     }
 
     /// Whether this is a number, but not in what was asked for: a count, when the question is
@@ -553,6 +655,21 @@ impl Finder<'_> {
         let timed = clause.when().is_some() || clause.states().any(|s| s == State::Done);
         if !timed || clause.asks(Asks::Free) {
             fits.retain(|f| !self.stale(f.item));
+        }
+        // "My errands" are the tasks that are called that, if some are.
+        let called = |f: &Fit| {
+            let mut kinds = clause
+                .parts
+                .iter()
+                .filter(|p| matches!(p.need, Need::Kind(_)));
+            let exact = |(word, sure): &&(String, f32)| {
+                *sure > 0.99 && self.world.uses(f.item, &[(word.clone(), 1.0)]) >= 0.8
+            };
+            kinds.any(|p| !p.not && p.echoes.iter().any(|echo| exact(&echo)))
+        };
+        let tasks = clause.kinds().all(|k| k == ItemKind::Todo);
+        if tasks && fits.iter().any(called) {
+            fits.retain(called);
         }
         self.leaning(clause, fits, 0.0)
     }
@@ -630,7 +747,7 @@ impl Finder<'_> {
             fits.retain(given);
         }
         if !named {
-            fits = self.insisting(clause, fits);
+            fits = self.insisting(clause, fits, !intent.yes_no);
         }
         let past = self.past || intent.settled;
         let total = |f: &Fit| {
@@ -643,9 +760,10 @@ impl Finder<'_> {
             return vec![];
         };
         // Every subject the best one covers has to be covered.
+        let plain = self.plain(clause);
         fits.retain(|f| {
-            let mut each = f.each.iter().zip(&best.each);
-            each.all(|(got, best)| *best < 0.45 || *got >= 0.4 * best)
+            let mut each = f.each.iter().zip(&best.each).zip(&plain);
+            each.all(|((got, best), plain)| *plain || *best < 0.45 || *got >= 0.4 * best)
         });
         let top = most(&fits);
         // Called exactly this.
@@ -682,6 +800,15 @@ impl Finder<'_> {
             && fits.iter().any(|f| self.item(f.item).kind() == kind)
         {
             fits.retain(|f| self.item(f.item).kind() == kind);
+        }
+        // "Which books", "what goes in the bag" ask for things. A task about them is no answer.
+        let task = |f: &Fit| self.item(f.item).kind() == ItemKind::Todo;
+        let duty = clause
+            .leans
+            .iter()
+            .any(|(k, w)| *k == ItemKind::Todo && *w > 0.9);
+        if intent.thing && !duty && !fits.iter().all(task) {
+            fits.retain(|f| !task(f));
         }
         // How something is going shows in what is still to do, who is waiting and what it all
         // leads up to.
@@ -732,7 +859,7 @@ impl Finder<'_> {
             _ => false,
         };
         let subject = clause.topics().find(|p| {
-            let known = self.all().any(|other| self.explains(p, other) >= FOUND);
+            let known = self.world.best(&p.echoes) >= FOUND;
             known && !names_a_quantity(&p.said) && !counts(p)
         });
         // "How long do the lamps take" is not about a call that touches on them.
@@ -792,8 +919,20 @@ impl Finder<'_> {
         } else {
             fits = real;
         }
-        // The last one is the last that has been, if anything has.
-        if clause.order == Some(Order::Newest) {
+        // The last one is the last that has been, if anything has. The last one on the calendar
+        // is still to come.
+        let ahead = clause.parts.iter().any(|p| {
+            matches!(
+                p.said.as_str(),
+                "calendar" | "schedule" | "agenda" | "diary"
+            )
+        }) || clause.when().is_some_and(|w| w.ahead.1 >= 0);
+        if clause.order == Some(Order::Newest) && ahead && !self.past {
+            fits.retain(|f| match &self.item(f.item).body {
+                ItemBody::Event(e) => e.end_ms > self.day.now,
+                _ => true,
+            });
+        } else if clause.order == Some(Order::Newest) {
             let been = |f: &Fit| match &self.item(f.item).body {
                 ItemBody::Event(e) => e.start_ms <= self.day.now,
                 _ => true,
@@ -815,14 +954,15 @@ impl Finder<'_> {
 
     /// "When do I fly to Tokyo" wants the flight, even if a letter about flying lamps to
     /// Tokyo says it more literally.
-    fn insisting(&self, clause: &Clause, fits: Vec<Fit>) -> Vec<Fit> {
+    fn insisting(&self, clause: &Clause, fits: Vec<Fit>, lists: bool) -> Vec<Fit> {
         let subjects = fits.first().map_or(0, |f| f.each.len());
         let reach: Vec<f32> = (0..subjects)
             .map(|n| fits.iter().map(|f| f.each[n]).fold(0.0, f32::max))
             .collect();
+        let plain = self.plain(clause);
         let whole = |f: &Fit| {
-            let mut each = f.each.iter().zip(&reach);
-            each.all(|(got, reach)| *reach < 0.45 || *got >= FOUND)
+            let mut each = f.each.iter().zip(&reach).zip(&plain);
+            each.all(|((got, reach), plain)| *plain || *reach < 0.45 || *got >= FOUND)
         };
         let strongest = fits
             .iter()
@@ -832,14 +972,42 @@ impl Finder<'_> {
         if strongest < INSISTS {
             return fits;
         }
-        // What someone needs to do or bring may be on a list in their notes.
-        let ought = strongest >= 2.0;
+        // What someone needs to do or bring may be on a list in their notes. "What should I
+        // pack" is answered by the list, and not by the task to pack.
+        let ought = strongest >= 2.0 && lists;
+        let listed = |f: &Fit| match &self.item(f.item).body {
+            ItemBody::Note(n) => whole(f) && n.text.starts_with("- "),
+            _ => false,
+        };
+        let doing = |p: &Part| matches!(p.said.as_str(), "done" | "finish" | "finished");
+        if ought && !clause.parts.iter().any(doing) && fits.iter().any(listed) {
+            return fits.into_iter().filter(listed).collect();
+        }
+        // A task that says it all needs no note next to it.
+        let task = |f: &Fit| self.item(f.item).kind() == ItemKind::Todo && whole(f);
+        let ought = ought && !fits.iter().any(task);
         fits.into_iter()
             .filter(|f| {
                 let note = ought && self.item(f.item).kind() == ItemKind::Note;
                 whole(f) && (self.leaned(clause, f.item) >= strongest || note)
             })
             .collect()
+    }
+
+    /// Which subjects go without saying, next to others: "the price of the lamp", for people
+    /// who make one lamp.
+    fn plain(&self, clause: &Clause) -> Vec<bool> {
+        let common = |p: &Part| {
+            let first = p.echoes.first();
+            first.is_some_and(|(word, _)| self.world.everywhere(word))
+        };
+        // "The slides for the launch" has one subject. Slides are what kind of file.
+        let kind = |p: &Part| {
+            let mut parts = clause.parts.iter();
+            parts.any(|k| matches!(k.need, Need::Kind(_)) && k.said == p.said)
+        };
+        let others = clause.topics().any(|p| !common(p) && !kind(p));
+        clause.topics().map(|p| others && common(p)).collect()
     }
 
     /// Whether a clause gives more than one subject, not counting a name as several.
@@ -888,7 +1056,10 @@ impl Finder<'_> {
                     || asks(&factual) && subject);
         let total = |f: &Fit| f.topic + f.edge;
         // When only one can win, a better match beats a more pressing one.
-        let timely = matches!(clause.order, Some(Order::Newest | Order::Oldest)) && single;
+        let timely = matches!(
+            clause.order,
+            Some(Order::Newest | Order::Oldest | Order::First)
+        ) && single;
         fits.sort_by(|a, b| {
             if subject && single && !timely && (total(a) - total(b)).abs() > 0.12 {
                 return total(b).total_cmp(&total(a));
@@ -911,6 +1082,10 @@ impl Finder<'_> {
             items.sort_by_key(|&i| kinds.iter().position(|k| *k == self.item(i).kind()));
         }
         if let Some(n) = clause.nth {
+            // "His second email" counts from the first he sent.
+            if clause.order.is_none() && clause.kinds().all(|k| k == ItemKind::Email) {
+                items.sort_by_key(|&i| self.order(Some(Order::Oldest), i));
+            }
             return items.get(n).map(|&i| vec![i]).unwrap_or_default();
         }
         if clause.definite {
@@ -920,12 +1095,42 @@ impl Finder<'_> {
                 self.item(i).kind() != ItemKind::Event || events < 2
             });
         }
+        // "What did Dad write about his garden": two letters may both be about it.
+        if single
+            && subject
+            && !timely
+            && clause.who().is_some()
+            && clause.asks.is_empty()
+            && clause.kinds().all(|k| k == ItemKind::Email)
+        {
+            let best = fits.iter().map(total).fold(0.0, f32::max);
+            let close: HashSet<usize> = (fits.iter())
+                .filter(|f| total(f) > best - 0.12)
+                .map(|f| f.item)
+                .collect();
+            if (2..4).contains(&close.len()) {
+                items.retain(|i| close.contains(i));
+                return items;
+            }
+        }
+        // "The document on how we write": only small words, but one of these uses them.
+        if clause.count == Count::One && !subject && clause.order.is_none() {
+            let mut edges: Vec<&Fit> = fits.iter().collect();
+            edges.sort_by(|a, b| b.edge.total_cmp(&a.edge));
+            if let [first, second, ..] = edges.as_slice()
+                && first.edge >= 0.08
+                && first.edge >= 1.5 * second.edge
+            {
+                return vec![first.item];
+            }
+        }
         let narrow = subject || clause.who().is_some() || clause.order.is_some();
         match clause.count {
             Count::Exactly(n) => items.truncate(n),
             _ if single && narrow => items.truncate(1),
             Count::Many if clause.order == Some(Order::Newest) => self.lately(&mut items),
-            _ if subject => self.whole_albums(&mut items),
+            _ if clause.parts.iter().any(threaded) => self.whole_threads(&mut items),
+            _ if subject => self.whole_albums(clause, &mut items),
             _ => {}
         }
         items
@@ -947,9 +1152,29 @@ impl Finder<'_> {
         }
     }
 
+    /// Everything written under the same subject as what was found.
+    fn whole_threads(&self, items: &mut Vec<usize>) {
+        let subject = |i: usize| {
+            let title = self.item(i).title.to_lowercase();
+            title.trim_start_matches("re: ").trim().to_owned()
+        };
+        let found: HashSet<String> = items.iter().map(|&i| subject(i)).collect();
+        let mail = |i: &usize| self.item(*i).kind() == ItemKind::Email;
+        // One letter is no thread, if others are.
+        let long = |s: &str| self.all().filter(mail).filter(|&i| subject(i) == s).count() > 1;
+        let threads: HashSet<String> = found.iter().filter(|s| long(s)).cloned().collect();
+        let found = if threads.is_empty() { found } else { threads };
+        *items = self
+            .all()
+            .filter(mail)
+            .filter(|&i| found.contains(&subject(i)))
+            .collect();
+        items.sort_by_key(|&i| self.order(Some(Order::Newest), i));
+    }
+
     /// When most of an album fits, the album is what was meant, and a stray photo from
     /// another one is not.
-    fn whole_albums(&self, items: &mut Vec<usize>) {
+    fn whole_albums(&self, clause: &Clause, items: &mut Vec<usize>) {
         if items.iter().any(|&i| self.album(i).is_none()) {
             return;
         }
@@ -962,7 +1187,21 @@ impl Finder<'_> {
                 continue;
             }
             let all = &self.world.albums[album];
-            if 2 * all.iter().filter(|i| found.contains(i)).count() >= all.len() {
+            // "The weekend by the sea" is the album of that weekend, and not the one photo that
+            // is called the sea.
+            let titles = |w: &str| {
+                all.iter()
+                    .any(|&i| self.world.title_says(i, &[w.to_owned()]))
+            };
+            let photos = |w: &str| matches!(w, "photo" | "shot" | "pictur" | "imag" | "album");
+            let named = words::read(album)
+                .into_iter()
+                .filter(|w| !photos(&w.stem))
+                .any(|w| {
+                    let mut echoes = clause.parts.iter().flat_map(|p| &p.echoes);
+                    echoes.any(|(e, sure)| *sure > 0.9 && *e == w.stem) && !titles(&w.stem)
+                });
+            if named || 2 * all.iter().filter(|i| found.contains(i)).count() >= all.len() {
                 whole.extend(all);
             }
         }

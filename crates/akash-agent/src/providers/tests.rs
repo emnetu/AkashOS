@@ -66,6 +66,7 @@ pub(super) fn mail() -> Selection {
             score: 1.0,
             why: None,
         }],
+        aliases: vec![],
     }
 }
 
@@ -574,8 +575,7 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
     let agent = open(Arc::new(MemoryKernel::new(0).unwrap()), &server);
     let good = mail().hits.remove(0).item;
     let mut bad = good.clone();
-    bad.id = "undrawable".into();
-    bad.title = "Hidden\u{202e}title".into();
+    bad.id = "not drawable".into();
     agent.fs.put_all(vec![bad.clone(), good.clone()]).unwrap();
     let ask = Ask::Request {
         request: mail().request,
@@ -598,7 +598,7 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
             .unwrap()
             .contains(INSTRUCTION)
     );
-    assert!(!input.to_string().contains("undrawable"));
+    assert!(!input.to_string().contains("not drawable"));
 
     let (tx, mut rx) = mpsc::channel(8);
     agent
@@ -946,6 +946,7 @@ fn an_hourly_comparison_is_grounded_in_hours_not_days() {
             ..Intent::default()
         },
         hits: vec![crate::tests::hit("orders", "Preorders", metric)],
+        aliases: vec![],
     };
     let input = prompt::input(&mut selection).unwrap();
     let current = &input["items"][0]["facts"]["windows"][0];
