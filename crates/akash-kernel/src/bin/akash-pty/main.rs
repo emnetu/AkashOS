@@ -161,8 +161,8 @@ mod worker {
         }
     }
 
-    fn next_exit() -> io::Result<Option<(Pid, WaitStatus)>> {
-        let options = WaitOptions::NOHANG | WaitOptions::from_bits_retain(ALL_CHILDREN);
+    fn next_change(also: WaitOptions) -> io::Result<Option<(Pid, WaitStatus)>> {
+        let options = WaitOptions::NOHANG | WaitOptions::from_bits_retain(ALL_CHILDREN) | also;
         match retry_on_intr(|| wait(options)) {
             Ok(status) => Ok(status),
             Err(Errno::CHILD) => Ok(None),
@@ -205,7 +205,16 @@ mod worker {
 
     fn collect_exits(sessions: &mut HashSet<Pid>) -> io::Result<bool> {
         let mut collected = false;
-        while let Some((pid, status)) = next_exit()? {
+        while let Some((pid, status)) = next_change(WaitOptions::UNTRACED)? {
+            if status.stopped() {
+                if sessions.contains(&pid) {
+                    match kill_process(pid, Signal::CONT) {
+                        Ok(()) | Err(Errno::SRCH) => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                continue;
+            }
             if sessions.remove(&pid) && status.exit_status() != Some(0) {
                 eprintln!("The workspace terminal disconnected unexpectedly.");
             }
@@ -218,7 +227,8 @@ mod worker {
         loop {
             let children = fs::read_to_string("/proc/thread-self/children")?;
             let pending = end_unowned(&children, sessions)?;
-            if pending.is_some() || !collect_exits(sessions)? {
+            let collected = collect_exits(sessions)?;
+            if pending.is_some() || !collected {
                 return Ok(pending);
             }
         }
@@ -294,7 +304,7 @@ mod worker {
     async fn reap(shell_pid: Pid) -> io::Result<()> {
         loop {
             // Collect orphans as they exit, not just at the end of a long session.
-            while let Some((pid, _)) = next_exit()? {
+            while let Some((pid, _)) = next_change(WaitOptions::empty())? {
                 if pid == shell_pid {
                     return Ok(());
                 }
@@ -396,6 +406,13 @@ mod worker {
             let done = Pid::from_child(&closing);
             let extra = Pid::from_child(&job);
             let mut sessions = HashSet::from([live, done]);
+            kill_process(live, Signal::STOP).unwrap();
+            waitid(
+                WaitId::Pid(live),
+                WaitIdOptions::STOPPED | WaitIdOptions::NOWAIT,
+            )
+            .unwrap()
+            .unwrap();
             drop(closing.stdin.take());
             assert!(finished(done, WaitIdOptions::empty()).unwrap());
 
@@ -412,6 +429,14 @@ mod worker {
                 );
             }
             assert!(ongoing.try_wait().unwrap().is_none());
+            let resumed = waitid(
+                WaitId::Pid(live),
+                WaitIdOptions::CONTINUED | WaitIdOptions::NOHANG,
+            )
+            .unwrap();
+            if resumed.is_none() {
+                ongoing.kill().unwrap();
+            }
             drop(ongoing.stdin.take());
             assert!(ongoing.wait().unwrap().success());
         }
