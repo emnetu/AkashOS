@@ -1,0 +1,120 @@
+use akash_cards::{check_plan, check_view};
+use akash_proto::*;
+
+fn plan() -> ViewPlan {
+    ViewPlan {
+        title: "Reading".into(),
+        summary: None,
+        layout: Layout::Focus,
+        cards: vec![CardPlan {
+            kind: CardKind::Note,
+            variant: Some("page".into()),
+            emphasis: Emphasis::Hero,
+            title: None,
+            note: None,
+            items: vec!["note-one".into()],
+            window_days: None,
+            drill: Some(DrillTarget::Item {
+                id: "note-one".into(),
+            }),
+        }],
+        followups: vec!["More notes".into()],
+    }
+}
+
+#[test]
+fn checks_variants_counts_and_target_membership_before_lookup() {
+    let mut p = plan();
+    assert!(check_plan(&p).is_ok());
+    p.cards[0].variant = Some("letter".into());
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, "cards[0].variant");
+    p.cards[0].variant = Some("page".into());
+    p.cards[0].items.push("note-two".into());
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, "cards[0].items");
+    p.cards[0].variant = None;
+    assert!(check_plan(&p).is_ok());
+    p.cards[0].items[0] = "note-three".into();
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, "cards[0].drill.id");
+    p.cards[0].drill = None;
+    p.cards.push(p.cards[0].clone());
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, "cards[1].items[0]");
+}
+
+#[test]
+fn rejects_non_text_copy_and_invalid_windows() {
+    let mut p = plan();
+    for value in [
+        "  ",
+        "<b>Note</b>",
+        "A\nB",
+        "\u{202e}hello",
+        "hTtPs://site.example",
+        "[open](x)",
+        "JavaScript:open()",
+        "www.site.example",
+        "Open site.example/download",
+        &"a".repeat(121),
+    ] {
+        p.followups = vec![value.to_owned()];
+        assert_eq!(check_plan(&p).unwrap_err()[0].at, "followups[0]");
+    }
+    p.followups.clear();
+    p.cards[0].window_days = Some(7);
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, "cards[0].window_days");
+    p.cards[0].kind = CardKind::Chart;
+    p.cards[0].variant = Some("bars".into());
+    assert!(check_plan(&p).is_ok());
+    for days in [0, u16::MAX] {
+        p.cards[0].window_days = Some(days);
+        assert!(check_plan(&p).is_err());
+    }
+}
+
+#[test]
+fn checks_finished_view_independently_of_plan() {
+    let item = Item {
+        id: "note-one".into(),
+        title: "The woods".into(),
+        created_ms: 0,
+        updated_ms: 0,
+        tags: vec![],
+        links: vec![],
+        sample: false,
+        body: ItemBody::Note(Note {
+            text: "Pine\n\n- Oak".into(),
+        }),
+    };
+    let mut view = ViewSpec {
+        version: VIEW_VERSION,
+        id: "view-1".into(),
+        request: "Find my notes".into(),
+        title: "Notes".into(),
+        summary: None,
+        layout: Layout::Focus,
+        cards: vec![Card {
+            id: "c1".into(),
+            kind: CardKind::Note,
+            variant: "page".into(),
+            emphasis: Emphasis::Hero,
+            title: None,
+            note: None,
+            items: vec![item],
+            window_days: None,
+            drill: None,
+        }],
+        followups: vec![],
+        provenance: Provenance::Local,
+        created_ms: 0,
+    };
+    assert!(check_view(&view).is_ok());
+    view.cards[0].kind = CardKind::File;
+    view.cards[0].variant = "preview".into();
+    assert_eq!(check_view(&view).unwrap_err()[0].at, "cards[0].items[0]");
+    view.cards[0].kind = CardKind::Note;
+    view.cards[0].variant = "page".into();
+    view.cards.push(view.cards[0].clone());
+    assert_eq!(check_view(&view).unwrap_err()[0].at, "cards[1].id");
+    view.cards.pop();
+    view.cards[0].note = Some("file:///unrelated".into());
+    assert_eq!(check_view(&view).unwrap_err()[0].at, "cards[0].note");
+}
