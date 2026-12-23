@@ -124,7 +124,7 @@ pub fn brief(world: World, place: state::Place, room: Signal<usize>) -> AnyView 
         let contents = place.contents().into_iter();
         contents.take(room.get()).map(row).collect_view()
     };
-    view! { <section class="w-brief">{rows}</section> }.into_any()
+    view! { <section class="w-brief"><h3>"Open here"</h3>{rows}</section> }.into_any()
 }
 
 impl Body {

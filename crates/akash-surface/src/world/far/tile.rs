@@ -124,7 +124,12 @@ pub fn Card(
                         (looks.get() == Looks::Working).then(|| view! { <Activity seed=place.key /> })
                     }}
                 </button>
-                {move || need.get().map(|need| view! { <Answers place need all=all() /> })}
+                {move || {
+                    need.get()
+                        .map(|need| {
+                            view! { <div class="w-answers"><Answers place need all=all() /></div> }
+                        })
+                }}
             </div>
             {among
                 .and_then(|_| areas::brief(world, place, room))

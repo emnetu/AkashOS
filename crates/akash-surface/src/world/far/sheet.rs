@@ -96,6 +96,8 @@ fn Few(needs: Needs, count: Memo<usize>) -> impl IntoView {
         </div>
     }
 }
+
+/// Three across at the most, and below them the others in columns.
 #[component]
 fn Many(needs: Needs) -> impl IntoView {
     let world = World::expect();
@@ -120,6 +122,8 @@ fn Many(needs: Needs) -> impl IntoView {
             aria-label="Projects"
             style=("--work-rows", move || longest(rows, |rows| &rows.working).to_string())
             style=("--quiet-rows", move || longest(rows, |rows| &rows.quiet).to_string())
+            style=("--work-across", move || rows.with(|rows| rows.working.len()).to_string())
+            style=("--quiet-across", move || rows.with(Rows::quiet_across).to_string())
         >
             <Columns needs kind="working" of=|rows| &rows.working />
             <Columns needs kind="quiet" of=|rows| &rows.quiet />
@@ -146,12 +150,14 @@ fn Columns(needs: Needs, kind: &'static str, of: Of) -> impl IntoView {
     let count = Memo::new(move |_| rows.with(|rows| of(rows).len()));
     let column = move |at: usize| rows.with(|rows| of(rows).get(at).cloned().unwrap_or_default());
     view! {
-        <For each=move || 0..count.get() key=|at| *at let:at>
-            <div class="w-column" role="none" data-kind=kind>
-                <For each=move || column(at) key=|place| place.key let:place>
-                    <Card place needs />
-                </For>
-            </div>
-        </For>
+        <div class="w-part" role="none" data-kind=kind hidden=move || count.get() == 0>
+            <For each=move || 0..count.get() key=|at| *at let:at>
+                <div class="w-column" role="none">
+                    <For each=move || column(at) key=|place| place.key let:place>
+                        <Card place needs />
+                    </For>
+                </div>
+            </For>
+        </div>
     }
 }
