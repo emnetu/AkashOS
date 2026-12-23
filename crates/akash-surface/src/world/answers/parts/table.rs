@@ -70,7 +70,7 @@ pub fn Table(
     let named = StoredValue::new(
         columns
             .iter()
-            .map(|column| (column.name, column.number))
+            .map(|column| (column.name.clone(), column.number))
             .collect::<Vec<_>>(),
     );
     let heads = columns
@@ -165,7 +165,7 @@ pub fn Table(
             // Further on, what is small follows the words like more of them.
             let beside = move || column > 0 || cell.with(Cell::fits_a_line);
             let (name_of, number) =
-                named.with_value(|named| named.get(column).copied().unwrap_or_default());
+                named.with_value(|named| named.get(column).cloned().unwrap_or_default());
             view! {
                 <td
                     data-name=name_of
