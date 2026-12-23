@@ -21,6 +21,7 @@ mod service;
 mod spot;
 mod start;
 mod state;
+mod syntax;
 mod text;
 mod typing;
 
