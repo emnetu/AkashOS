@@ -173,8 +173,8 @@ impl Sheet {
             .step_by(BLOCK)
             .map(|first| {
                 let element = new("div", "w-work-block");
-                let from = format!("w-line {first}");
-                let _ = element.style().set_property("counter-reset", &from);
+                let style = element.style();
+                let _ = style.set_property("--from", &first.to_string());
                 Block {
                     element,
                     first,

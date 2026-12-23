@@ -1,6 +1,7 @@
 //! The files that are open in a project, one below the other. One of them shows its lines.
 
 use leptos::{either::Either, prelude::*};
+use web_sys::MouseEvent;
 
 use super::{
     find::{FILE, FIND},
@@ -47,6 +48,11 @@ pub fn Code(work: Work) -> impl IntoView {
     }
 }
 
+/// A button pressed with the mouse leaves the caret in the lines, so that going back finds it.
+fn stay(event: MouseEvent) {
+    event.prevent_default();
+}
+
 /// How to get to another file. It stands beside the project's name, or below the code.
 #[component]
 fn Ways(work: Work) -> impl IntoView {
@@ -55,7 +61,7 @@ fn Ways(work: Work) -> impl IntoView {
     view! {
         <nav class="w-work-ways" aria-label="Files">
             <Show when=many>
-                <button class="link" on:click=move |_| work.turn(1)>
+                <button class="link" on:mousedown=stay on:click=move |_| work.turn(1)>
                     "Next file " <kbd>"F6"</kbd>
                 </button>
             </Show>
@@ -63,11 +69,12 @@ fn Ways(work: Work) -> impl IntoView {
                 class="link"
                 data-field=FIRST
                 data-first=is_empty
+                on:mousedown=stay
                 on:click=move |_| work.ask(FILE)
             >
                 "Find a file " <kbd>"Ctrl P"</kbd>
             </button>
-            <button class="link" on:click=move |_| work.ask(FIND)>
+            <button class="link" on:mousedown=stay on:click=move |_| work.ask(FIND)>
                 "Find in files " <kbd>"Ctrl Shift F"</kbd>
             </button>
         </nav>
@@ -87,7 +94,11 @@ fn Opened(work: Work, file: File) -> impl IntoView {
         move || match is_current.get() {
             true => Either::Left(view! { <h3><code>{path.clone()}</code></h3> }),
             false => Either::Right(view! {
-                <button data-field=format!("turn-{}", file.key) on:click=move |_| work.turn_to(file)>
+                <button
+                    data-field=format!("turn-{}", file.key)
+                    on:mousedown=stay
+                    on:click=move |_| work.turn_to(file)
+                >
                     <code class="link">{path.clone()}</code>
                 </button>
             }),
@@ -104,13 +115,19 @@ fn Opened(work: Work, file: File) -> impl IntoView {
                 <small>{move || file.long()}</small>
                 <span class="line tail">
                     <Show when=move || is_current.get()>
-                        <button class="link" on:click=move |_| work.area.world.escape()>
+                        <button
+                            class="link"
+                            on:mousedown=stay
+                            on:click=move |_| work.area.world.escape()
+                        >
                             "Back " <kbd>"Esc"</kbd>
                         </button>
                     </Show>
                     <button
                         class="link"
                         aria-label=format!("Close {path}")
+                        data-field=format!("close-{}", file.key)
+                        on:mousedown=stay
                         on:click=move |_| work.close(file)
                     >
                         "Close"
@@ -141,7 +158,7 @@ fn Opened(work: Work, file: File) -> impl IntoView {
 #[component]
 fn Position(work: Work, file: File) -> impl IntoView {
     view! {
-        <button class="link" on:click=move |_| work.ask_line()>
+        <button class="link" on:mousedown=stay on:click=move |_| work.ask_line()>
             {move || place(file)} " " <kbd>"Ctrl G"</kbd>
         </button>
     }
