@@ -13,8 +13,8 @@ mod unseen;
 pub use clock::{Clock, Day};
 pub use computer::computer;
 pub use question::{Question, Subject, read};
-pub use stopped::{Project, Spot, Trace, What, pick, spot, stopped};
-pub use unseen::unseen;
+pub use stopped::{Looked, Project, Spot, Trace, What, pick, spot, stopped};
+pub use unseen::{unseen, uses};
 
 use akash_proto::{
     Evidence, Layout, MAX_NAME, MAX_VALUE, Provenance, Source, VIEW_VERSION, ViewSpec,
@@ -24,6 +24,8 @@ use akash_proto::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct Answer {
     pub says: String,
+    /// What someone has to know about the sentence, such as what couldn't be read for it.
+    pub note: Option<String>,
     pub evidence: Evidence,
     /// Questions that AkashOS can answer next.
     pub next: Vec<String>,
@@ -43,6 +45,7 @@ impl Answer {
         };
         Self {
             says: says.into(),
+            note: None,
             evidence,
             next: Vec::new(),
         }
@@ -52,6 +55,7 @@ impl Answer {
     fn unread(says: &str) -> Self {
         Self {
             says: says.into(),
+            note: None,
             evidence: Evidence::default(),
             next: Vec::new(),
         }
@@ -69,7 +73,7 @@ impl Answer {
             id,
             request,
             title: self.says,
-            summary: None,
+            summary: self.note,
             layout: Layout::Focus,
             cards: Vec::new(),
             evidence: Some(Box::new(self.evidence)),
