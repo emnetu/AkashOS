@@ -1,7 +1,9 @@
 use akash_figures::{Bars, Frame, Reading};
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::support::{DAY, HOUR, awkward, daily, day, frames, inside, last, sales, sample};
+use crate::support::{
+    DAY, HOUR, awkward, daily, day, frames, inside, last, monthly, sales, sample,
+};
 
 const NAN: f64 = f64::NAN;
 
@@ -79,6 +81,7 @@ fn bars_get_longer_until_they_are_wide_enough() {
     let mut every_three_days = sales([1.0; 100]);
     every_three_days.step_ms = 3 * DAY;
     assert_eq!(bars(&every_three_days, 366, 100.0).each_ms, 6 * DAY);
+    assert_eq!(bars(&monthly(), 180, 20.0).bars.len(), 2);
     let no_room = Bars::of(&year, last(366), Frame::new(400.0, 160.0), 900.0).unwrap();
     assert!(no_room.bars.len() > 1 && no_room.bars.iter().all(|b| b.width > 0.0));
 

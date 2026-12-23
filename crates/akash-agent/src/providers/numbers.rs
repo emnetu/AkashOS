@@ -91,8 +91,7 @@ impl Facts {
             _ => 10.0,
         };
         self.number((value * precision).round() / precision, unit);
-        let previous = window.ending(window.ended_days_ago.saturating_add(window.days));
-        if let Some(before) = Reading::of(m, previous) {
+        if let Some(before) = Reading::of(m, prompt::previous(window)) {
             self.number(before.value, unit);
             self.prose(&before.text.to_string());
             self.number((value - before.value).abs(), unit);

@@ -18,6 +18,8 @@
   --shade: #392f4b;
   --swarm-ink: #352645;
   --swarm-glint: #d38d40;
+  --own: #f7edcc;
+  --own-paper: #f7edd0;
 }
 
 [data-theme="akasha"][data-mode="dark"] {
@@ -38,6 +40,8 @@
   --shade: #020208;
   --swarm-ink: #e2d6c0;
   --swarm-glint: #f8ab57;
+  --own: #cdb48b;
+  --own-paper: #3f3020;
 }
 
 [data-theme="tidal"][data-mode="light"] {
@@ -58,6 +62,8 @@
   --shade: #063645;
   --swarm-ink: #033144;
   --swarm-glint: #d2824e;
+  --own: #fce8d1;
+  --own-paper: #fbead4;
 }
 
 [data-theme="tidal"][data-mode="dark"] {
@@ -78,6 +84,8 @@
   --shade: #000307;
   --swarm-ink: #c2e3db;
   --swarm-glint: #f9a96f;
+  --own: #d9b697;
+  --own-paper: #3f3024;
 }
 
 [data-theme="persimmon"][data-mode="light"] {
@@ -98,6 +106,8 @@
   --shade: #572124;
   --swarm-ink: #591f24;
   --swarm-glint: #2f59ab;
+  --own: #f7eecc;
+  --own-paper: #f6eecd;
 }
 
 [data-theme="persimmon"][data-mode="dark"] {
@@ -118,6 +128,8 @@
   --shade: #080001;
   --swarm-ink: #f0d6bc;
   --swarm-glint: #7bc3ee;
+  --own: #d4bc91;
+  --own-paper: #3f301d;
 }
 
 [data-theme="lichen"][data-mode="light"] {
@@ -138,6 +150,8 @@
   --shade: #1c3723;
   --swarm-ink: #163520;
   --swarm-glint: #da6e3b;
+  --own: #f9ebca;
+  --own-paper: #f8edce;
 }
 
 [data-theme="lichen"][data-mode="dark"] {
@@ -158,6 +172,8 @@
   --shade: #000301;
   --swarm-ink: #dbdfb9;
   --swarm-glint: #fba65c;
+  --own: #d0bb94;
+  --own-paper: #3b311e;
 }
 
 [data-theme="selenium"][data-mode="light"] {
@@ -178,6 +194,8 @@
   --shade: #312927;
   --swarm-ink: #231e1c;
   --swarm-glint: #e7422c;
+  --own: #eae4db;
+  --own-paper: #ebe6de;
 }
 
 [data-theme="selenium"][data-mode="dark"] {
@@ -198,4 +216,6 @@
   --shade: #010101;
   --swarm-ink: #e4e1db;
   --swarm-glint: #ff7550;
+  --own: #bbb3a9;
+  --own-paper: #3a342f;
 }

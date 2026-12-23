@@ -52,7 +52,7 @@ impl<'a> Series<'a> {
         for point in points {
             let at_ms = starts(point.at_ms);
             let cell = Cell {
-                slot: nearest(at_ms - newest_ms, step),
+                slot: steps(at_ms - newest_ms, step),
                 at_ms,
                 value: point.value,
             };
@@ -132,14 +132,13 @@ impl<'a> Series<'a> {
         let days = i64::from(window.days.max(1)) * DAY;
         let ended = self.today - i64::from(window.ended_days_ago);
         let last_day = self.now.midnight(ended);
-        let (first, end, length) = if step >= DAY {
+        let length = steps(days, step).max(1);
+        let (first, end) = if step >= DAY {
             let end = self.during(last_day);
-            let length = (days / step).max(1);
-            (end - length + 1, end, length)
+            (end - length + 1, end)
         } else {
             let until = last_day + DAY;
-            let length = nearest(days, step).max(1);
-            (self.from(until - days), self.from(until) - 1, length)
+            (self.from(until - days), self.from(until) - 1)
         };
         let last = end.min(self.running);
         let cells = self.between(first, last);
@@ -173,6 +172,11 @@ impl View<'_> {
         self.first.max(self.series.cells[0].slot)
     }
 
+    /// How many intervals the window covers so far.
+    pub fn asked(&self) -> usize {
+        (self.last - self.first + 1) as usize
+    }
+
     /// Each value, and whether it is a total that can still grow.
     pub fn values(&self) -> impl Iterator<Item = (f64, bool)> {
         let cells = self.cells.iter();
@@ -186,7 +190,8 @@ fn day(ms: i64, now: Now) -> i64 {
     now.day(ms) + i64::from(now.time(ms) >= 23 * HOUR)
 }
 
-fn nearest(ms: i64, step: i64) -> i64 {
+/// How many steps come closest to a length of time.
+pub(crate) fn steps(ms: i64, step: i64) -> i64 {
     let (ms, step) = (i128::from(ms), i128::from(step));
     narrow((2 * ms + step).div_euclid(2 * step))
 }

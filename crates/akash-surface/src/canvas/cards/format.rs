@@ -79,19 +79,17 @@ pub fn typeset(text: &str) -> String {
     out
 }
 
-/// What a sentence says once the name is already beside it:
-/// "Kenji needs a number" under "Kenji Mori" becomes "Needs a number".
-pub fn beside_name(sentence: &str, name: &str) -> String {
-    let first = name.split_whitespace().next().unwrap_or_default();
-    let rest = sentence
-        .strip_prefix(first)
-        .and_then(|rest| rest.strip_prefix(' '))
-        .map(|rest| {
-            let mut letters = rest.chars();
-            let head = letters.next().into_iter().flat_map(char::to_uppercase);
-            head.chain(letters).collect::<String>()
-        });
-    typeset(&rest.unwrap_or_else(|| sentence.to_owned()))
+/// The whole sentences at the start of `text` that take up no more than `room`.
+pub fn sentences(text: &str, room: usize) -> &str {
+    if text.chars().count() <= room {
+        return text;
+    }
+    let ends = text
+        .match_indices(['.', '?', '!'])
+        .map(|(at, end)| at + end.len())
+        .filter(|at| text[*at..].starts_with([' ', '\n']))
+        .take_while(|at| text[..*at].chars().count() <= room);
+    &text[..ends.last().unwrap_or(0)]
 }
 
 /// Month and date from days since 1 January 1970, counting in 400-year eras from March.
@@ -151,16 +149,10 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_not_said_twice() {
-        assert_eq!(
-            beside_name("Kenji needs a number.", "Kenji Mori"),
-            "Needs a number."
-        );
-        assert_eq!(
-            beside_name("Kenjiro is late.", "Kenji Mori"),
-            "Kenjiro is late."
-        );
-        assert_eq!(beside_name("Two crates.", "Oak & Ash"), "Two crates.");
+    fn a_passage_ends_with_a_sentence() {
+        assert_eq!(sentences("One. Two. Three.", 10), "One. Two.");
+        assert_eq!(sentences("One. Two. Three.", 16), "One. Two. Three.");
+        assert_eq!(sentences("At 9.30 or so.", 8), "");
     }
 
     #[test]

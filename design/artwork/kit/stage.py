@@ -82,7 +82,8 @@ def box(name, size, at=(0, 0, 0), material=None, edge=0.002, turn=(0, 0, 0)):
     x, y, z = (s / 2 for s in size)
     points = [(i * x, j * y, k * z) for k in (-1, 1) for j in (-1, 1) for i in (-1, 1)]
     faces = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)]
-    thing = mesh(name, points, faces, material)
+    # Smooth shading without a bevel would bend a flat face, and glass would show it.
+    thing = mesh(name, points, faces, material, smooth=bool(edge))
     thing.location = at
     thing.rotation_euler = turn
     return bevel(thing, edge) if edge else thing
@@ -347,7 +348,7 @@ def kelvin(temperature):
 # Light
 
 
-def area(name, at, towards, size, power, colour=(1, 1, 1), spread=180, shape="RECTANGLE", seen=False):
+def area(name, at, towards, size, power, colour=(1, 1, 1), spread=180, shape="RECTANGLE", seen=False, mirrored=True):
     data = bpy.data.lights.new(name, "AREA")
     data.shape = shape
     data.size, data.size_y = size if hasattr(size, "__len__") else (size, size)
@@ -356,6 +357,7 @@ def area(name, at, towards, size, power, colour=(1, 1, 1), spread=180, shape="RE
     thing.location = at
     thing.rotation_euler = (Vector(towards) - Vector(at)).to_track_quat("-Z", "Y").to_euler()
     thing.visible_camera = seen
+    thing.visible_glossy = mirrored
     return thing
 
 

@@ -1,0 +1,147 @@
+/* A page. The writing keeps to lines that are only printed once the page is pinned. */
+.page {
+  --line-gap: 1.85rem;
+  display: grid;
+  gap: var(--s5);
+  padding: var(--s6) var(--pad);
+}
+.page .margin {
+  display: grid;
+  gap: var(--s1);
+  align-content: start;
+}
+.page .turn-to {
+  margin-top: var(--s3);
+}
+.ruled {
+  position: relative;
+  line-height: var(--line-gap);
+  white-space: pre-line;
+  text-wrap: pretty;
+}
+.ruled::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(-1 * var(--pad)) calc(-2 * var(--line-gap)) -1.25rem;
+  background: linear-gradient(transparent calc(100% - 1px), var(--line-soft) 0) 0 -0.24rem / 100%
+    var(--line-gap);
+  opacity: 0;
+  transition: opacity var(--bloom) ease-out;
+}
+[data-pinned="true"] .ruled::before {
+  opacity: 1;
+}
+.ruled > * {
+  position: relative;
+}
+.ruled h3 {
+  margin-bottom: var(--line-gap);
+  top: -0.16rem;
+  font-size: 1.625rem;
+  font-weight: 560;
+  line-height: var(--line-gap);
+  letter-spacing: -0.012em;
+}
+.ruled > * + p,
+.ruled > * + ul,
+.ruled > * + dl {
+  margin-top: var(--line-gap);
+}
+.ruled h3 + * {
+  margin-top: 0;
+}
+.ruled .aside {
+  font-style: italic;
+  color: var(--ink-2);
+}
+.ruled li {
+  padding-left: 1.35em;
+}
+.ruled li::before {
+  content: "\2013";
+  float: left;
+  margin-left: -1.35em;
+  color: var(--ink-3);
+}
+.ruled dl {
+  max-width: 15rem;
+}
+.ruled dl div {
+  display: flex;
+  justify-content: space-between;
+}
+.ruled dd {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+@container (min-width: 40rem) {
+  .page {
+    grid-template-columns: 9rem 1fr;
+    gap: var(--s6);
+    padding: var(--s7) var(--s7) var(--s7) var(--s6);
+  }
+  .page .margin {
+    padding-top: 0.35rem;
+  }
+  .ruled::before {
+    inset: 0 calc(-1 * var(--s7)) calc(-2 * var(--line-gap)) -1.25rem;
+  }
+}
+
+/* A stack: sheets off the same pad. */
+.torn-off {
+  display: grid;
+  gap: var(--apart);
+  transition: gap var(--bloom) var(--settle);
+}
+.torn-off > div {
+  display: contents;
+}
+.torn {
+  display: grid;
+}
+.torn-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s5) var(--pad);
+}
+.torn-name {
+  text-wrap: balance;
+  font-size: 1.1875rem;
+  font-weight: 560;
+  line-height: 1.3;
+  letter-spacing: -0.008em;
+  color: var(--ink);
+}
+.torn-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 10;
+  white-space: pre-line;
+  font-size: var(--t-body);
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.torn-words[data-short="true"] {
+  font-size: var(--t-name);
+  line-height: 1.4;
+}
+.torn-more {
+  color: var(--ink-3);
+}
+.torn time {
+  margin-top: var(--s2);
+}
+@container (min-width: 32rem) {
+  .torn-off {
+    grid-template-columns: repeat(var(--columns), 1fr);
+    align-items: start;
+  }
+  .torn-off > div {
+    display: grid;
+    gap: var(--apart);
+    transition: gap var(--bloom) var(--settle);
+  }
+}
