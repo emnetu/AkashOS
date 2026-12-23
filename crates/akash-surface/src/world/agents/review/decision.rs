@@ -336,12 +336,12 @@ mod tests {
         allowed.allowed.insert(path.clone());
         assert_eq!(decision(&read, Take::All, false).unwrap().blocks, [0, 2]);
         assert_eq!(read.select(Take::Asked, &allowed).request.blocks, [0, 2]);
-        // The service refuses such a file unless it is named.
-        assert_eq!(
-            read.select(Take::Asked, &allowed).request.runs_later,
-            [path.clone()]
-        );
-        assert_eq!(read.select(Take::All, &allowed).request.blocks, [0, 1, 2]);
+        let all = read.select(Take::All, &allowed).request;
+        assert_eq!(all.blocks, [0, 1, 2]);
+        // The service refuses such a file unless it is named, and only what goes in is.
+        assert_eq!(all.runs_later, [path.clone()]);
+        let asked = read.select(Take::Asked, &allowed).request;
+        assert!(asked.runs_later.is_empty());
         read.review.blocks[2].path = path;
         assert!(decision(&read, Take::All, true).is_none());
         assert!(decision(&read, Take::Asked, true).is_none());
