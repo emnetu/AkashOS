@@ -78,6 +78,8 @@ Three revisions of `main`, release without `test-hooks`. Same cases, order
 and grader as the baseline. Two fresh worlds per newer build gave identical
 scores. The Tokyo deck still ranked first. The five remaining held-out
 failures were `card_kinds` (4) and `missing_items` (1) on both builds.
+An exact release build of the earlier `4877b29` checkpoint (`score-9TtMNd`)
+gave the same score report as `e3ce37c`, including the deck probe.
 
 | Set | Original `1e8cd55` | Rewrite `e3ce37c` | Integrated fix `8417a0f` |
 | --- | ---: | ---: | ---: |
@@ -147,8 +149,8 @@ keystrokes. The longest loopback was 40.256 ms (6.028 ms in the service).
 Chrome 159, 1920x1080, WebGL2 and D3D11 compositing on the RTX 3070.
 The results below are from the full lower-load repeat (`measure-3lUaJd`),
 not a cleared host. Median system CPU/GPU use was 16%/17% at native speed
-and 15%/12% at 4x. The first run and a later instrument check had substantial
-concurrent load. No individual trials were removed.
+and 15%/12% at 4x. The run overlapping another walk on the GPU was excluded
+in full. No individual trials were removed from the repeat.
 
 | Presented latency (ms) | Native p50 | Native p95/max | 4x p50 | 4x p95/max |
 | --- | ---: | ---: | ---: | ---: |
@@ -169,10 +171,9 @@ met the frame gate.
 | 4x | 36.2 | 507 | 508 | 516.6 ms | 108.2 ms |
 
 In those worst trials `/api/ask` finished 4.8 and 42.3 ms after Enter,
-respectively. In a separate 4x letter trace a 470 ms long animation frame
-included 236 ms in the stream callback (126 ms forced layout) and 211 ms in
-`ResizeObserver`. Investigate card layout and the first synchronous `Ground`
-draw. This does not isolate the cost of each Rust function.
+respectively. In `diagnostic-rate-QkWFgk\4x-letter.json` a separate 470 ms
+animation frame included 236 ms in the stream callback (126 ms forced
+layout) and 211 ms in `ResizeObserver`.
 
 **Restart passed** (`persistence-Dhp4B3`, median CPU/GPU 17.1%/1%).
 Listener PID 24348 changed to 24904. Theo's letter and its placement
@@ -187,6 +188,44 @@ lasting 284 and 273 ms. The repeat in a new context and store in the same
 Chrome process had a 13.4 ms response and no flush over 1 ms near the pin.
 This points to first-use raster work, not a slow save; repeat on a cleared
 machine before drawing conclusions about final performance.
+
+### The gap after Enter (`41bdfff`)
+
+**Observed:** In 8/10 native trials in `measure-3lUaJd`, the first
+presented dispersal frame was followed by a gap of 33.3 to 183.3 ms.
+That interval alone accounted for 20 of 23 missed 60 Hz slots: ten on the
+first digest, ten across seven later trials. The 45 to 65 ms point marks
+the last presentation before the gap, not the start of a service wait.
+
+Times below are ms relative to `qa-submit`. Match `PipelineReporter` by
+`frame_sequence` and `STATE_PRESENTED_ALL` in the renderer. The columns
+show `SendBeginMainFrameToCommit` and `StartDrawToSwapStart` spans, not
+CPU times. Multiple frames can share a presentation; do not sum them.
+
+| Trace / sequence | Ask ended | Presentation gap | Send to commit | Draw to swap |
+| --- | ---: | ---: | ---: | ---: |
+| `measure-3lUaJd\trace-1x-1.json` / 63 | 4.8 | 61.3 to 244.6 | 28.2 to 72.3 | 74.6 to 230.9 |
+| `measure-3lUaJd\trace-1x-8.json` / 42 | 6.2 | 44.9 to 111.6 | 28.4 to 97.6 | 99.9 to 103.9 |
+| `diagnostic-rate-QkWFgk\trace-1x-letter.json` / 38 | 7.6 | 62.1 to 112.1 | 29.1 to 100.4 | 102.9 to 107.6 |
+
+The first digest spent **156.3 ms between draw and swap**. In a separate
+recording-free run (`raster-F1VC3q\report.json`, `submit`, not `pin`),
+Chrome's GPU raster flush lasted 137.7 ms starting at +71 ms. The longest
+flush on repeat in the same browser process was 0.5 ms.
+
+In the seven later misses the **main-frame commit was late**: 46.0 to
+69.2 ms from send to commit, only 2.0 to 4.0 ms from draw to swap. The
+independent letter trace above and its `1x-letter.json` callback log share
+the same Enter timestamp (531.0 ms). The stream callback ran from +15.8
+to +48.3 ms, including 16.9 ms of forced layout. `ResizeObserver` ran
+from +51.3 to +95.8 ms, before commit at +100.4 ms. Median system CPU/GPU
+use during that trial was 22.2%/14%.
+
+**Suspects, not proved:** first-use raster work on the first digest and
+the synchronous first `Ground` draw on the letter. In `41bdfff` the
+surface's only `ResizeObserver` called `draw` on its first notification
+(`canvas\cards\ground.rs`). The traces do not identify a shader, isolate
+individual Rust costs or establish that the newer drawing path still stalls.
 
 ## Request accuracy
 

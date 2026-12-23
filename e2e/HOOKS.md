@@ -17,7 +17,7 @@ Only the active step should be actionable. Labels, layout and CSS can change.
 | `view` | One per generated or restored view. `data-view-id` = `ViewSpec.id`, `data-pinned` = `true` or `false`, `data-provenance` = `local` or `model`. |
 | `card` | Inside `view`, with `data-kind` = wire `CardKind` (e.g. `email`, `chart`). |
 | `item` | Inside a card, `data-item-id` = wire id, one per displayed item. |
-| `drill` | Actual trigger inside an item or card (can wrap its content). `data-to` = `item`, `related` or `ask`; `data-item-id` = target id for `item` and `related`. A drill produces a new `view` id. |
+| `drill` | The button that dispatches `DrillTarget`. Put `data-to` = `item`, `related` or `ask` on the button itself. Set its `data-item-id` to the target id for `item` and `related`; omit it for `ask`. A drill produces a new `view` id. |
 | `pin` | Pin control inside the view it acts on. Switch `data-pinned` on save. |
 | `notice` | Visible designed error, including stream loss and surface validation failure. `data-reason` = snake_case `NoticeReason` (use `internal` for transport loss if needed). Include real title and detail text. |
 
@@ -29,8 +29,10 @@ transitions. `settled` may return to `idle`. Test with full motion enabled.
 Mount a `view` with its real cards, not while still waiting for data.
 
 The email dry run starts on a fresh world, continues locally, asks
-"What needs a reply?", opens the `drill` inside `email-brass-delay` and
-pins Theo's letter. For the longer recording the letter's drill opens
-related items, including `note-hinge-ideas`. A card wrapper without the
-item's visible content is not a result. No credentials or model claims.
+"What needs a reply?", opens Theo's letter with `data-to="item"` and
+pins it. For the longer recording the letter's `data-to="related"` drill
+opens related items. Both buttons target `data-item-id="email-brass-delay"`;
+look for `note-hinge-ideas` in the resulting view, not on the related button.
+A card wrapper without the item's visible content is not a result.
+No credentials or model claims.
 Quality observes normal DOM and browser timings; no JS driver API is required.
