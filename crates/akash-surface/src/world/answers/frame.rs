@@ -8,9 +8,9 @@ use leptos::prelude::*;
 use super::{
     Drill, Here, Way, kept, mail, note,
     parts::{Head, Heading},
-    room::{columns, height, width},
+    room::{columns, height},
     rows::Rows,
-    said::{Top, facts, invented, is_opened, maker, only, size, title},
+    said::{Top, facts, invented, is_opened, maker, only, read, size, title},
 };
 use crate::canvas::{
     cards::{
@@ -21,9 +21,6 @@ use crate::canvas::{
     frame::WHOLE,
 };
 
-const GAP: f64 = 20.0;
-/// How much of the width the most important piece gets beside the others.
-const LEAD: f64 = 0.54;
 #[component]
 pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
     let here = Here::expect();
@@ -58,11 +55,15 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
     let made = {
         let view = view.clone();
         move || {
-            let maker = maker(&view, clock.get());
-            match invented(&view) {
-                Some(sample) => format!("{sample} \u{b7} {maker}"),
-                None => maker,
-            }
+            let from = [
+                invented(&view),
+                Some(read(&view, clock.get())),
+                Some(maker(&view)),
+            ];
+            from.into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" \u{b7} ")
         }
     };
     let next = view.followups.clone().into_iter().map(|request| {
@@ -124,26 +125,19 @@ fn pieces(view: &ViewSpec) -> impl IntoView + use<> {
     if let Some(lead) = lead {
         cards[..=lead].rotate_right(1);
     }
-    let width = width(view);
     let split = view.layout == Layout::Split && cards.len() > 1;
-    let shares: Vec<(f64, Vec<Card>)> = if split {
+    let shares = if split {
         let others = cards.split_off(1);
-        let room = width - GAP;
-        vec![(room * LEAD, cards), (room * (1.0 - LEAD), others)]
+        vec![cards, others]
     } else {
-        let columns = columns(view);
-        let room = (width - GAP * (columns as f64 - 1.0)) / columns as f64;
         let tall = cards.into_iter().map(|card| (height(&card) as usize, card));
-        share_out(tall, columns)
-            .into_iter()
-            .map(|cards| (room, cards))
-            .collect()
+        share_out(tall, columns(view))
     };
     let mut main = true;
-    let shares = shares.into_iter().map(|(room, cards)| {
+    let shares = shares.into_iter().map(|cards| {
         let pieces = cards
             .into_iter()
-            .map(|card| piece(card, &around, room, std::mem::take(&mut main)));
+            .map(|card| piece(card, &around, std::mem::take(&mut main)));
         view! { <div class="w-answer-share">{pieces.collect_view()}</div> }
     });
     let shares = shares.collect_view();
@@ -154,7 +148,7 @@ fn pieces(view: &ViewSpec) -> impl IntoView + use<> {
     }
 }
 
-fn piece(card: Card, around: &Around, room: f64, main: bool) -> AnyView {
+fn piece(card: Card, around: &Around, main: bool) -> AnyView {
     let same = |title: &str| title.to_lowercase() == around.title.to_lowercase();
     let head = Head {
         says: card
@@ -186,18 +180,14 @@ fn piece(card: Card, around: &Around, room: f64, main: bool) -> AnyView {
         Emphasis::Quiet => "quiet",
     };
     let variant = card.variant.clone();
-    let alone = around.alone;
     // Text, pictures and slips have an edge of their own, or need none.
     let bare = match card.variant.as_str() {
-        "digest" | "stack" => alone,
         "grid" | "filmstrip" | "covers" | "headline" | "brief" => true,
         variant => WHOLE.contains(&variant),
     };
     let Card { items, note, .. } = card;
     let drawn = match variant.as_str() {
-        "digest" => mail::digest(head, items, &around.heard, alone, room),
         "letter" => mail::letter(items),
-        "stack" => note::stack(head, items, alone, room),
         "page" => note::page(items),
         "headline" | "brief" => {
             let said = note.unwrap_or_default();

@@ -168,23 +168,29 @@ fn lower(day: &str) -> String {
     }
 }
 
-/// Who put it together, and when, if that isn't just now.
-pub fn maker(view: &ViewSpec, clock: Clock) -> String {
-    const JUST_NOW: i64 = 2 * 60_000;
-    let made = match &view.provenance {
+/// Who put it together.
+pub fn maker(view: &ViewSpec) -> String {
+    match &view.provenance {
         Provenance::Local => "Arranged locally".to_owned(),
         Provenance::Model { provider, model } if model.is_empty() => {
             format!("Composed by {}", name(*provider))
         }
         Provenance::Model { model, .. } => format!("Composed by {model}"),
-    };
+    }
+}
+
+/// When what is shown was read from the store.
+pub fn read(view: &ViewSpec, clock: Clock) -> String {
     let at = view.created_ms;
-    if clock.now_ms - at < JUST_NOW {
-        made
-    } else if clock.days_away(at) == 0 {
-        format!("{made}, {}", clock.time(at))
+    let did = if view.cards.iter().all(|card| card.items.is_empty()) {
+        "Answered"
     } else {
-        format!("{made}, {} {}", lower(&clock.day(at)), clock.time(at))
+        "Read"
+    };
+    if clock.days_away(at) == 0 {
+        format!("{did} at {}", clock.time(at))
+    } else {
+        format!("{did} {} at {}", lower(&clock.day(at)), clock.time(at))
     }
 }
 
