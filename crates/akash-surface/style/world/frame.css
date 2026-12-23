@@ -38,7 +38,7 @@
   white-space: normal;
 }
 
-/* The two lines around the window. On a very wide one they end where the sheet does. */
+/* The two lines around the window. They begin and end where everything between them does. */
 
 .w-rail,
 .w-foot {
@@ -46,7 +46,7 @@
   display: grid;
   align-items: center;
   gap: var(--space-6);
-  padding-inline: max(3.6vw, (100vw - 1550px) / 2 + 56px);
+  padding-inline: var(--beside);
   color: var(--body);
   font-size: var(--size-control);
   line-height: var(--leading-rail);

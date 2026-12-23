@@ -116,7 +116,7 @@ fn Window() -> impl IntoView {
             data-testid="world"
             style=("--w-size", move || size(|settings| settings.text_size))
             style=("--w-code-size", move || size(|settings| settings.code_size))
-            style=("--w-edge", move || format!("{}px", world.room.with(|room| room.margin().w)))
+            style=("--beside", move || format!("{}px", world.room.with(|room| room.margin().w)))
             data-ready=move || world.ready.get()
             data-near=move || world.near.get()
             data-moving=move || world.view.moving.get()
