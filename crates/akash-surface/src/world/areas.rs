@@ -55,6 +55,7 @@ use super::{
     system, work,
 };
 pub use super::{
+    agents::{needs, open_need},
     ask::{
         found::{Found, Row, grouped},
         words::Words,

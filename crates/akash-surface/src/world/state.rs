@@ -5,7 +5,7 @@
 //! them brings the person back to where they were, so an area never has to think about it.
 
 use akash_proto::{Pace, PlaceId, ProjectId, Standing};
-use akash_space::{Camera, Direction, Point, Rect, Size, Slot, Wanted, clear_spot, toward};
+use akash_space::{Camera, Direction, Point, Rect, Size, Slot, Table, Wanted, clear_spot, toward};
 use leptos::prelude::*;
 
 use super::{
@@ -15,7 +15,7 @@ use super::{
     deeds::Said,
     flag::Flag,
     focus::{self, Field, Trail, Why},
-    layout::{self, GAP, NEAR},
+    layout::{self, GAP, NEAR, Takes},
     slices::Slices,
     stream::Stream,
 };
@@ -25,6 +25,8 @@ pub type Key = u32;
 
 /// No project can have this id: the service makes theirs from a folder.
 const DESK: &str = "desk";
+/// A flight and a moment to look. Until then nobody has begun to work in a place.
+const COMING_MS: f64 = 900.0;
 
 /// Where someone is: nowhere in particular, in a place, or at one thing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -69,11 +71,19 @@ pub struct Place {
     pub key: Key,
     pub id: StoredValue<PlaceId>,
     pub name: RwSignal<String>,
+    /// The folder it lies in, while another place has the same name.
+    pub hint: RwSignal<Option<String>>,
     pub project: RwSignal<Option<ProjectId>>,
     pub standing: RwSignal<Standing>,
     /// Its middle.
     pub spot: RwSignal<Point>,
     pub things: RwSignal<Vec<Thing>>,
+    /// What its heading and its questions take, as they are now.
+    pub takes: RwSignal<Takes>,
+    /// What its things stand around. It follows when nobody is here whose work would move.
+    pub table: RwSignal<Table>,
+    /// When it was last drawn, came into sight, or had someone come to it.
+    came: StoredValue<f64>,
     pub desk: bool,
     pub in_sight: RwSignal<bool>,
     /// What the sample stands here once somebody comes near.
@@ -86,6 +96,7 @@ pub struct Place {
 pub struct NewPlace {
     pub id: PlaceId,
     pub name: String,
+    pub hint: Option<String>,
     pub project: Option<ProjectId>,
     pub standing: Standing,
     pub things: Vec<New>,
@@ -94,6 +105,30 @@ pub struct NewPlace {
 impl PartialEq for Place {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
+    }
+}
+
+impl Place {
+    /// Its name as nobody can mistake it, for where it is only text.
+    pub fn called(&self) -> String {
+        let name = self.name.get();
+        match self.hint.get() {
+            Some(hint) => format!("{name} in {hint}"),
+            None => name,
+        }
+    }
+
+    /// Where its questions begin, from its top: right below the work, where room was made
+    /// for them, or else below everything.
+    pub fn foot(&self) -> f64 {
+        let table = self.table.get();
+        if table.foot > 0.0 || self.takes.get().needs == 0.0 {
+            return table.front + GAP;
+        }
+        let slots: Vec<Slot> = self
+            .things
+            .with(|things| things.iter().map(|thing| thing.slot.get()).collect());
+        table.extent(&slots).h + GAP
     }
 }
 
@@ -245,10 +280,14 @@ impl World {
             desk: new.id.0 == DESK,
             id: StoredValue::new(new.id),
             name: RwSignal::new(new.name),
+            hint: RwSignal::new(new.hint),
             project: RwSignal::new(new.project),
             standing: RwSignal::new(new.standing),
             spot: RwSignal::new(spot),
             things: RwSignal::new(Vec::new()),
+            takes: RwSignal::new(Takes::GUESS),
+            table: RwSignal::new(layout::table(Takes::GUESS, 0)),
+            came: StoredValue::new(f64::NEG_INFINITY),
             in_sight: RwSignal::new(false),
             waiting: StoredValue::new_local(new.things),
             last: StoredValue::new(None),
@@ -260,6 +299,7 @@ impl World {
         let new = NewPlace {
             id: PlaceId(DESK.into()),
             name: "Desk".into(),
+            hint: None,
             project: None,
             standing: Standing {
                 line: String::new(),
@@ -307,6 +347,7 @@ impl World {
         } else {
             self.things_in(place)
         };
+        place.came.set_value(now());
         self.furnish(place, things);
         self.drawn.update(|drawn| drawn.push(place));
     }
@@ -334,18 +375,94 @@ impl World {
             .into_iter()
             .chain(more)
             .collect();
+        place.things.set(things);
+        self.arrange(place);
+    }
+
+    /// Someone is on their way to a place, and what has changed there gets its room before
+    /// they see it.
+    pub fn come(&self, place: Place) {
+        place.came.set_value(now());
+        self.arrange(place);
+    }
+
+    /// A place has come into sight or has left it.
+    pub fn see(&self, place: Place, sight: bool) {
+        if place.in_sight.get_untracked() != sight {
+            place.in_sight.set(sight);
+            if sight {
+                self.come(place);
+            }
+        }
+    }
+
+    /// The heading of a place or its questions have another height.
+    pub fn takes(&self, place: Place, change: impl FnOnce(&mut Takes)) {
+        let was = place.takes.get_untracked();
+        let mut takes = was;
+        change(&mut takes);
+        if takes != was {
+            place.takes.set(takes);
+            self.arrange(place);
+            if self.trail.is(Why::Needs) && self.is_in(place) {
+                self.show(self.needs(place));
+            }
+        }
+    }
+
+    /// Makes room for everything a place has. Nobody's work moves for that: what comes
+    /// while someone is here stands below everything until they come again.
+    fn arrange(&self, place: Place) {
+        let nobody = !self.inside.get_untracked() || !place.in_sight.get_untracked();
+        let coming = now() - place.came.get_value() < COMING_MS;
+        let things = place.things.with_untracked(Vec::len);
+        let takes = place.takes.get_untracked();
+        let mut table = place.table.get_untracked();
+        let bare = table.front < table.head;
+        if bare || (nobody || coming) && !self.trail.leads_to(place.key) {
+            table = layout::table(takes, things);
+        } else if table.foot > 0.0 {
+            table.foot = table.foot.max(takes.needs.ceil());
+        }
+        place.table.set(table);
+        self.lay(place);
+    }
+
+    /// Stands the things of a place where its table has room for them. The view goes along
+    /// with the one someone is in.
+    fn lay(&self, place: Place) {
+        let things = place.things.get_untracked();
         let sizes: Vec<Size> = things
             .iter()
             .map(|thing| thing.body.with_value(Body::size))
             .collect();
-        let needs = place
-            .standing
-            .with_untracked(|standing| standing.needs.len());
-        for (thing, slot) in things.iter().zip(layout::table(needs).arrange(&sizes)) {
+        let slots = place.table.get_untracked().arrange(&sizes);
+        let here = self.at.get_untracked().thing;
+        for (thing, slot) in things.into_iter().zip(slots) {
+            let was = thing.slot.get_untracked();
+            if was == slot {
+                continue;
+            }
             thing.slot.set(slot);
+            if here == Some(thing.key) && was.rect.w > 0.0 {
+                self.go_along(slot.rect.x - was.rect.x, slot.rect.y - was.rect.y);
+            }
         }
-        place.things.set(things);
         self.make_way(place);
+    }
+
+    fn go_along(&self, x: f64, y: f64) {
+        let goal = self.view.goal();
+        let to = Camera {
+            x: goal.x + x,
+            y: goal.y + y,
+            ..goal
+        };
+        if self.view.is_flying() {
+            self.view.fly(to);
+        } else {
+            self.view.jump(to);
+        }
     }
 
     /// What was opened in a place before its things came gives way to them. The view goes
@@ -362,12 +479,7 @@ impl World {
             let rect = self.clear(&taken, size, thing.about, thing.place);
             thing.slot.update(|slot| slot.rect = rect);
             if self.at.get_untracked().thing == Some(thing.key) {
-                let goal = self.view.goal();
-                self.view.jump(Camera {
-                    x: goal.x + rect.x - was.x,
-                    y: goal.y + rect.y - was.y,
-                    ..goal
-                });
+                self.go_along(rect.x - was.x, rect.y - was.y);
             }
         }
     }
@@ -396,6 +508,9 @@ impl World {
     pub fn visit(&self, place: Place) {
         focus::remember(*self);
         self.draw_place(place);
+        if !self.is_in(place) {
+            self.come(place);
+        }
         let at = At {
             place: Some(place.key),
             thing: None,
@@ -405,9 +520,19 @@ impl World {
         focus::to_place(*self, place);
     }
 
+    /// Whether someone is in this place already, however close.
+    pub fn is_in(&self, place: Place) -> bool {
+        self.inside.get_untracked() && self.at.get_untracked().place == Some(place.key)
+    }
+
     /// Close to one thing, with the caret where it was the last time.
     pub fn approach(&self, thing: Thing) {
         focus::remember(*self);
+        if let Some(place) = thing.place.and_then(|key| self.place(key))
+            && !self.is_in(place)
+        {
+            self.come(place);
+        }
         let at = At {
             place: thing.place,
             thing: Some(thing.key),
@@ -675,11 +800,18 @@ impl World {
         thing.slot.set(Slot { rect, scale: 1.0 });
         thing.placed.set(true);
         if self.at.get_untracked().thing == Some(thing.key) {
+            let heading = |place: Place| {
+                let w = place.table.with_untracked(Table::lead);
+                Rect {
+                    w,
+                    ..self.head(place)
+                }
+            };
             let about = thing
                 .about
                 .and_then(|key| self.thing(key))
                 .map(|about| self.rect(about))
-                .or_else(|| Some(self.head(self.place(thing.place?)?)));
+                .or_else(|| Some(heading(self.place(thing.place?)?)));
             let view = self.view;
             view.fly(self.vantage(thing.place).making_room(
                 rect,
@@ -724,25 +856,35 @@ impl World {
         )
     }
 
+    /// What a place says about itself.
     fn head(&self, place: Place) -> Rect {
-        let needs = place
-            .standing
-            .with_untracked(|standing| standing.needs.len());
-        layout::head(place.spot.get_untracked(), needs)
+        let Point { x, y } = layout::corner(place.spot.get_untracked());
+        let table = place.table.get_untracked();
+        Rect::new(x, y, table.width, table.head - GAP)
     }
 
-    /// What a place covers now: its heading and its things. One that nobody has been near
-    /// yet can still fill its whole frame.
-    fn ground(&self, place: Place) -> Rect {
+    /// What a place needs from someone.
+    pub fn needs(&self, place: Place) -> Rect {
+        let Point { x, y } = layout::corner(place.spot.get_untracked());
+        let takes = place.takes.get_untracked();
+        let top = untrack(|| place.foot());
+        Rect::new(x, y + top, layout::FRAME.w, takes.needs)
+    }
+
+    /// What a place covers now: its heading, its questions and its things. One that nobody
+    /// has been near yet can still fill its whole frame.
+    pub fn ground(&self, place: Place) -> Rect {
         if !self.drawn.with_untracked(|drawn| drawn.contains(&place)) {
             return layout::frame(place.spot.get_untracked());
         }
         let head = self.head(place);
+        let needs = Some(self.needs(place)).filter(|needs| needs.h > 0.0);
         let things = place.things.get_untracked();
         Rect::around(
             things
                 .into_iter()
                 .map(|thing| self.rect(thing))
+                .chain(needs)
                 .chain([head]),
         )
         .unwrap_or(head)
@@ -783,4 +925,10 @@ impl World {
             thing.near.set(true);
         }
     }
+}
+
+fn now() -> f64 {
+    window()
+        .performance()
+        .map_or(0.0, |performance| performance.now())
 }

@@ -47,11 +47,14 @@ impl From<Error> for Fault {
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
             Error::Terminal | Error::UnconfirmedInput => StatusCode::SERVICE_UNAVAILABLE,
             Error::Id | Error::Storage | Error::Checkpoint(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Error::Denied | Error::Private => StatusCode::FORBIDDEN,
+            Error::Denied | Error::Private | Error::FolderBlocked => StatusCode::FORBIDDEN,
             Error::Missing | Error::NoUndo => StatusCode::NOT_FOUND,
-            Error::Conflict | Error::Superseded | Error::NameTaken | Error::NotEmpty => {
-                StatusCode::CONFLICT
-            }
+            Error::Conflict
+            | Error::Superseded
+            | Error::NameTaken
+            | Error::NotEmpty
+            | Error::FolderNotKept
+            | Error::FolderInterrupted(_) => StatusCode::CONFLICT,
             Error::Limit | Error::LargeFile => StatusCode::PAYLOAD_TOO_LARGE,
         };
         Self::new(status, error.to_string())

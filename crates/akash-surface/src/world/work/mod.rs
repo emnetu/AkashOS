@@ -21,7 +21,7 @@ use leptos::prelude::*;
 
 use super::{
     areas::{self, Found, Pressed, Words},
-    layout::{FRAME, table},
+    layout::{FRAME, Takes, table},
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -38,10 +38,13 @@ pub enum Body {
 impl Body {
     pub fn size(&self) -> Size {
         match self {
-            Self::Code(_) => Size {
-                w: FRAME.w,
-                h: FRAME.h - table(0).head,
-            },
+            Self::Code(_) => {
+                let table = table(Takes::GUESS, 1);
+                Size {
+                    w: FRAME.w,
+                    h: table.front - table.head,
+                }
+            }
         }
     }
 

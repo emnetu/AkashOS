@@ -3,10 +3,13 @@
 //! One cause is counted once, however many projects it holds up. `F8` goes from one to the
 //! next, and `Esc` leads back to the line they were in before the first.
 
-use akash_proto::{Need, Pace};
+use std::cmp::Reverse;
+
+use akash_proto::{Deed, Need, NeedFrom, Pace};
 use leptos::prelude::*;
 
 use super::{
+    areas,
     deeds::Offers,
     focus::{self, Why},
     state::{Key, Place, World},
@@ -15,15 +18,22 @@ use crate::canvas::cards::format::{Clock, capital};
 
 #[derive(Clone, Copy)]
 pub struct Flag {
-    /// The need that was shown last.
-    at: RwSignal<Option<String>>,
+    /// A need can lead to an offer in a place or open its own thing.
+    at: StoredValue<Option<(String, Why)>>,
 }
 
 impl Flag {
     pub fn new() -> Self {
         Self {
-            at: RwSignal::new(None),
+            at: StoredValue::new(None),
         }
+    }
+
+    fn current(self, world: World) -> Option<(String, Why)> {
+        self.at.get_value().filter(|(_, why)| {
+            world.trail.is(*why)
+                && !matches!(why, Why::Opened(key) if world.at.get_untracked().thing != Some(*key))
+        })
     }
 }
 
@@ -35,9 +45,12 @@ pub fn pace(pace: Pace) -> &'static str {
     }
 }
 
-/// Every need once, with the place that shows it: first what has a deadline, then what has
-/// waited longest.
+/// Every need once: first deadlines, then what holds up most, then the oldest.
 pub fn needs(world: World) -> Vec<(Need, Key)> {
+    collect(world, false)
+}
+
+fn collect(world: World, history: bool) -> Vec<(Need, Key)> {
     let mut all: Vec<(Need, Key)> = Vec::new();
     world.places.with(|places| {
         for place in places {
@@ -50,27 +63,33 @@ pub fn needs(world: World) -> Vec<(Need, Key)> {
             });
         }
     });
-    all.sort_by_key(|(need, _)| (need.by_ms.unwrap_or(i64::MAX), need.since_ms));
+    areas::needs(world, &mut all, history);
+    all.sort_by_key(|(need, _)| {
+        (
+            need.by_ms.unwrap_or(i64::MAX),
+            Reverse(need.holds_up.len()),
+            need.since_ms,
+        )
+    });
     all
 }
 
 /// Goes to the next thing that needs someone, or back to the one before.
 pub fn next(world: World, backwards: bool) {
-    let all = untrack(|| needs(world));
+    let all = untrack(|| collect(world, backwards));
     if all.is_empty() {
         world.say("Nothing needs you right now.", None);
         return;
     }
     // Going through them again starts at the most urgent.
     let last = world
-        .trail
-        .is(Why::Needs)
-        .then(|| world.flag.at.get_untracked())
-        .flatten()
-        .and_then(|id| all.iter().position(|(need, _)| need.id == id));
+        .flag
+        .current(world)
+        .and_then(|(id, _)| all.iter().position(|(need, _)| need.id == id));
     let count = all.len();
     let at = match (last, backwards) {
-        (None, _) => 0,
+        (None, false) => 0,
+        (None, true) => count - 1,
         (Some(last), false) => (last + 1) % count,
         (Some(last), true) => (last + count - 1) % count,
     };
@@ -83,9 +102,28 @@ pub fn next(world: World, backwards: bool) {
 
 /// Goes to a need, with the first answer ready to be pressed.
 fn show(world: World, place: Place, need: &Need) {
+    // A trip through different kinds of need still has just one way back.
+    if let Some((id, Why::Opened(key))) = world.flag.current(world)
+        && id != need.id
+        && let Some(thing) = world.thing(key)
+    {
+        world.close(thing);
+    }
+    if let Some(key) = areas::open_need(world, need) {
+        world
+            .flag
+            .at
+            .set_value(Some((need.id.clone(), Why::Opened(key))));
+        return;
+    }
+    if matches!(need.from, NeedFrom::Run { .. }) {
+        world.trouble("That agent’s question or result isn’t here any more.");
+        return;
+    }
     world.trail.interrupt(world, Why::Needs);
-    world.flag.at.set(Some(need.id.clone()));
+    world.flag.at.set_value(Some((need.id.clone(), Why::Needs)));
     world.visit(place);
+    world.show(world.needs(place));
     focus::to_offer(world, place, need.id.clone());
 }
 
@@ -100,6 +138,7 @@ pub fn Mark() -> impl IntoView {
                 class="w-flag"
                 data-testid="flag"
                 data-count=move || all.with(Vec::len)
+                on:mousedown=|event| event.prevent_default()
                 on:click=move |_| next(world, false)
             >
                 <strong>
@@ -114,32 +153,86 @@ pub fn Mark() -> impl IntoView {
     }
 }
 
-/// How a place stands, and what it needs, with the answers beside it.
+// A project's line already counts the agents. Open the whole decision rather
+// than offering a shortcut that would only answer the first of several runs.
+fn run_action(need: &Need) -> Option<&'static str> {
+    matches!(need.from, NeedFrom::Run { .. }).then(|| {
+        if need
+            .offers
+            .iter()
+            .any(|offer| matches!(offer.deed, Deed::ReviewRun { .. }))
+        {
+            "Review it"
+        } else {
+            "See the question"
+        }
+    })
+}
+
+fn clock(world: World) -> Clock {
+    Clock {
+        now_ms: world.shell.now_ms.get(),
+        offset_min: world.shell.offset_min,
+    }
+}
+
+/// How a place stands.
 #[component]
 pub fn Standing(place: Place) -> impl IntoView {
     let world = World::expect();
-    let clock = move || Clock {
-        now_ms: world.shell.now_ms.get(),
-        offset_min: world.shell.offset_min,
-    };
     let since = move || {
-        let since = place.standing.with(|standing| standing.since_ms)?;
-        Some(capital(&format!("since {}", clock().stamp(since))))
+        place
+            .standing
+            .with(|standing| since(standing, &clock(world)))
     };
+    let first_run = Memo::new(move |_| {
+        place.standing.with(|standing| {
+            standing
+                .needs
+                .iter()
+                .find(|need| run_action(need).is_some())
+                .cloned()
+        })
+    });
     view! {
         <p class="w-line">
             {move || place.standing.with(|standing| standing.line.clone())} " "
-            <span class="w-since">{since}</span>
+            <span class="w-since">{since}</span> " "
+            {move || {
+                let need = first_run.get()?;
+                let label = run_action(&need)?;
+                Some(view! {
+                    <button class="link" title=need.asks.clone()
+                        on:mousedown=|event| event.prevent_default()
+                        on:click=move |_| show(world, place, &need)>{label}</button>
+                })
+            }}
         </p>
+    }
+}
+
+/// "Since 7:48", unless the sentence itself says when.
+fn since(standing: &akash_proto::Standing, clock: &Clock) -> Option<String> {
+    let when = clock.stamp(standing.since_ms?);
+    let told = standing.line.to_lowercase().contains(&when.to_lowercase());
+    (!told).then(|| capital(&format!("since {when}")))
+}
+
+/// What a place needs from someone, with the answers beside it.
+#[component]
+pub fn Questions(place: Place) -> impl IntoView {
+    let world = World::expect();
+    view! {
         // Only a need that itself has changed is drawn again, so nobody loses a button they
         // are about to press.
         <For
-            each=move || place.standing.with(|standing| standing.needs.clone())
+            each=move || place.standing.with(|standing| standing.needs.iter()
+                .filter(|need| run_action(need).is_none()).cloned().collect::<Vec<_>>())
             key=|need| format!("{need:?}")
             children=move |need| {
                 let told = {
                     let need = need.clone();
-                    move || when(&need, &clock())
+                    move || when(&need, &clock(world))
                 };
                 view! {
                     <div
@@ -199,6 +292,15 @@ pub fn ShortNeeds(place: Place) -> impl IntoView {
     };
     move || {
         first().and_then(|need| {
+            if let Some(label) = run_action(&need) {
+                return Some(
+                    view! {
+                        <button class="w-offer" data-testid="short-offer" title=need.asks.clone()
+                            on:click=move |_| show(world, place, &need)>{label}</button>
+                    }
+                    .into_any(),
+                );
+            }
             let offer = need.offers.first()?.clone();
             let (label, asks) = (offer.label.clone(), need.asks.clone());
             let press = move |_| {
@@ -209,11 +311,14 @@ pub fn ShortNeeds(place: Place) -> impl IntoView {
                     show(world, place, &need);
                 }
             };
-            Some(view! {
-                <button class="w-offer" data-testid="short-offer" title=asks on:click=press>
-                    {label}
-                </button>
-            })
+            Some(
+                view! {
+                    <button class="w-offer" data-testid="short-offer" title=asks on:click=press>
+                        {label}
+                    </button>
+                }
+                .into_any(),
+            )
         })
     }
 }

@@ -41,6 +41,8 @@ pub struct Before {
     pub calls: u32,
     /// Its latest question that was answered, and what it would have heard.
     pub answered: Option<(String, String)>,
+    /// What the person says to it now.
+    pub words: Option<String>,
 }
 
 /// How a model should work, for every provider alike. Goes where instructions go, never
@@ -84,9 +86,9 @@ impl Brief {
             return text;
         };
         text.push_str(
-            "\n\nYou have already worked on this and were interrupted. Your copy still has \
-             your changes, but this conversation starts anew, so read a file again before you \
-             change it. These were your latest steps:",
+            "\n\nYou have already worked on this. Your copy still has your changes, but this \
+             conversation starts anew, so read a file again before you change it. These were \
+             your latest steps:",
         );
         let skipped = before.steps.len().saturating_sub(RETOLD);
         for step in &before.steps[skipped..] {
@@ -101,6 +103,9 @@ impl Brief {
         }
         if let Some((question, answer)) = &before.answered {
             let _ = write!(text, "\n\nYou asked: {question}\n{answer}");
+        }
+        if let Some(words) = &before.words {
+            let _ = write!(text, "\n\nNow the person says to you:\n{words}");
         }
         text.push_str("\n\nGo on from here.");
         text

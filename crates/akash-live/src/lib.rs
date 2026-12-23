@@ -47,9 +47,19 @@ pub enum Error {
     Conflict,
     #[error("Something is already at that destination. Choose another name.")]
     NameTaken,
-    #[error("Only empty folders can be deleted until project checkpoints are available.")]
+    #[error("This folder isn't empty. Confirm deleting its contents too.")]
     NotEmpty,
-    #[error("Supply the current revision for a file. Folders take neither revisions nor text.")]
+    #[error("This folder contains a private, linked, protected or unsupported entry.")]
+    FolderBlocked,
+    #[error("The project checkpoint didn't cover the whole folder. Nothing was deleted.")]
+    FolderNotKept,
+    #[error(
+        "Deletion stopped. Check what remains. The earlier folder is in the project checkpoint."
+    )]
+    FolderInterrupted(#[source] std::io::Error),
+    #[error(
+        "Use a revision for a file and recursive deletion only for a folder. Folders take neither revisions nor text."
+    )]
     InvalidEdit,
     #[error("There is no earlier save for this revision.")]
     NoUndo,
@@ -147,6 +157,11 @@ impl Workspace {
             projects: self.projects.iter().map(|(p, _)| p.clone()).collect(),
             terminals: self.terminals.catalog(),
         }
+    }
+
+    /// The name of the folder a project lies in.
+    pub fn inside(&self, id: &ProjectId) -> Option<&str> {
+        self.project(id).ok()?.inside()
     }
 
     fn project(&self, id: &ProjectId) -> Result<&Arc<dyn Project>> {

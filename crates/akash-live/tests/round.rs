@@ -234,7 +234,7 @@ impl Window {
     }
 }
 
-fn linked_checkout(root: &Path) {
+fn separate_git_directories(root: &Path) {
     let git = |args: &[&str]| {
         assert!(
             Command::new("git")
@@ -272,6 +272,20 @@ fn linked_checkout(root: &Path) {
     ]);
     fs::write(root.join("linked").join("label"), "staged").unwrap();
     git(&["-C", "linked", "add", "label"]);
+
+    git(&["init", "-q", "-b", "main", "parent"]);
+    git(&[
+        "-C",
+        "parent",
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        "../primary",
+        "module",
+    ]);
+    fs::write(root.join("parent").join("module").join("label"), "local").unwrap();
 }
 
 fn fixture(root: &Path) {
@@ -299,7 +313,7 @@ fn fixture(root: &Path) {
             .unwrap()
             .success()
     );
-    linked_checkout(root);
+    separate_git_directories(root);
     let large = root.join("large");
     fs::create_dir(&large).unwrap();
     for folder in 0..200 {
@@ -354,6 +368,8 @@ async fn developer_round() {
         {"path":root.join("large")},
         {"path":root.join("hostile")},
         {"path":root.join("linked"), "git_dir":root.join("primary").join(".git")},
+        {"path":root.join("parent").join("module"),
+         "git_dir":root.join("parent").join(".git").join("modules").join("module")},
     ]);
     let (_service, window, projects) = Window::open(root, grants).await;
     let id = |name: &str| {
@@ -410,6 +426,24 @@ async fn developer_round() {
         linked["changes"],
         json!([{"path":"label", "staged":"modified", "unstaged":null}])
     );
+    let module = window
+        .post("repository", json!({"project_id":id("module")}))
+        .await;
+    assert_eq!(module["commits"], linked["commits"]);
+    assert_eq!(module["partial"], false);
+    assert_eq!(
+        module["changes"],
+        json!([{"path":"label", "staged":null, "unstaged":"modified"}])
+    );
+    let changed = window
+        .post(
+            "diff",
+            json!({"project_id":id("module"),"path":"label","comparison":{"kind":"working"}}),
+        )
+        .await;
+    let lines = &changed["files"][0]["hunks"][0]["lines"];
+    assert_eq!(lines[0]["text"], "initial");
+    assert_eq!(lines[1]["text"], "local");
     let comparison = window
         .post(
             "diff",
@@ -441,6 +475,19 @@ async fn developer_round() {
         )
         .await;
     let save_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let stale = window
+        .call(
+            "save",
+            json!({
+                "project_id":project,"path":path,"revision":before["revision"],"text":"other draft"
+            }),
+        )
+        .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let conflict = stale.json::<Value>().await.unwrap();
+    assert!(conflict["message"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(conflict["current"] == saved);
+    assert_eq!(conflict["proposed"], "other draft");
     assert!(fs::read_to_string(copy.join(path)).unwrap() == proposed);
     let start = Instant::now();
     let diff = window
