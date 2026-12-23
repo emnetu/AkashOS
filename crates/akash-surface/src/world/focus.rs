@@ -292,6 +292,10 @@ impl Moment {
             world.fill(thing);
         }
         world.trail.focus_soon(move || match &self.field {
+            // Outside of a thing nothing has a name to find it by.
+            Some(field) if at.thing.is_none() && !field.element.is_connected() => {
+                stand_at(world, at)
+            }
             Some(field) => field.restore(at.thing),
             None => stand_at(world, at),
         });
@@ -661,6 +665,15 @@ pub fn to_field(world: World, thing: Thing, name: String) {
     world
         .trail
         .focus_soon(move || named(thing.key, &name).is_some_and(|field| focus(&field)));
+}
+
+/// To a part of a thing, by its `data-field`: the first thing to press in it, or else the
+/// part itself. It may still have to be drawn.
+pub fn to_part(world: World, thing: Thing, name: &'static str) {
+    world.trail.focus_soon(move || {
+        named(thing.key, name)
+            .is_some_and(|part| focus(&first(&part, "button, a[href]").unwrap_or(part)))
+    });
 }
 
 /// Into the contents: to the last caret, or else to where writing starts.

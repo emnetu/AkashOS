@@ -84,6 +84,7 @@ impl Agent {
         let named = || {
             offers.iter().any(file) || world.labelled(&intent::words::stem(&query.to_lowercase()))
         };
+        let prepares = |offer: &Offer| matches!(offer.deed, Deed::PrepareRun { .. });
         // The wall can't do what is offered, so only what is true there as well is a headline.
         let refused = |offer: &&Offer| matches!(offer.deed, Deed::NotPossible { .. });
         let refusal = offers.first().filter(refused);
@@ -101,7 +102,15 @@ impl Agent {
             },
             _ => {
                 let read = Answer::glance(&world, query, day, recent.as_ref(), request.seq);
-                let offers = [offers, read.offers].concat();
+                let mut offers = offers;
+                if offers.is_empty() {
+                    let told = || Answer::told(&world, query, day);
+                    offers = offer::tasks(query, &here, files, &told);
+                }
+                // Whoever can have it done needn't hear that AkashOS can't do it.
+                if !offers.iter().any(prepares) {
+                    offers.extend(read.offers);
+                }
                 Glance { offers, ..read }
             }
         };

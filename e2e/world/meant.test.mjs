@@ -118,10 +118,27 @@ test("What can't be done is said, and opens no file that mentions it", async () 
 });
 
 test("What was changed is compared, and stands there once", async () => {
+  // The window has a line with these very words. The service calls the same thing otherwise.
   const { all, taken } = await say("what did I change");
-  assert.equal(taken, "Show what changed in crossing");
-  assert.ok(!all.includes("WhatdidIchange?"), "The same comparison isn't offered twice");
+  assert.equal(taken, "What did I change?");
+  assert.ok(!all.some(line => /^Showwhatchanged/.test(line)), "The same comparison isn't offered twice");
   await page.keyboard.press("Escape");
+});
+
+test("The words of every line the window offers lead to that line", async () => {
+  const own = new Set();
+  for (const typed of [" ", ..."abcdefghijklmnopqrstuvwxyz0123456789"]) {
+    await say(typed);
+    // Files, the question and a look into files stand for the words, not for themselves.
+    const lines = await page.locator(".w-entry strong:not(.w-entry-file)").allInnerTexts();
+    lines.filter(line => line !== "Ask" && !/^Find “/.test(line)).forEach(line => own.add(line));
+  }
+  assert.ok(own.size >= 10, [...own].join(" | "));
+  for (const line of [...own, "undo", "what changed", "show my history", "connect Claude"]) {
+    const { taken, about } = await say(line);
+    if (own.has(line)) assert.equal(taken, line);
+    assert.doesNotMatch(`${taken} ${about}`, /can't/, `“${line}” is possible`);
+  }
 });
 
 test("Half a name finds the file, and a name inside files only offers to look there", async () => {

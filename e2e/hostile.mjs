@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { withChrome, withPage } from "./browser.mjs";
 import { api, ask, bootPath, events, origin, ProtocolError } from "./contract.mjs";
+import { enterNext, onScreen } from "./day-ui.mjs";
 import {
   emailId, emailText, interrupted, invalidViews, plans, supportedSentence, unsupportedNumberPlan,
 } from "./faults.mjs";
@@ -152,6 +153,49 @@ async function modelMail(provider, scenario) {
   return view;
 }
 
+async function connectionDisclosure(page, mail, input) {
+  const [match] = input.items;
+  assert(match, "The provider received no matching mail");
+  const claims = [
+    ["your question", input.request === query],
+    ["names", match.facts?.from === mail.body.from.name],
+    ["titles", match.title === mail.title],
+    ["facts", match.facts?.gist === mail.body.gist],
+    ["short extracts", match.extract && mail.body.text.startsWith(match.extract) && match.extract !== mail.body.text],
+    ["never includes email addresses", !JSON.stringify(input).includes("@")],
+    ["or items that don't match", input.items.length === 1 && match.id === mail.id],
+  ];
+
+  await enterNext(page);
+  for (const [label, maker, action] of [
+    ["Copilot", "GitHub", "Continue with GitHub"],
+    ["Claude", "Anthropic", "Connect"],
+    ["GPT", "OpenAI", "Continue with ChatGPT"],
+  ]) {
+    await page.getByRole("button", { name: `Connect ${label}`, exact: true }).click();
+    const panel = page.locator(`[data-id="connect/${label}"]`);
+    const proceed = panel.getByRole("button", { name: action, exact: true });
+    await proceed.hover();
+    const { y } = await proceed.boundingBox();
+    const lines = [];
+    for (const line of await panel.getByRole("paragraph").all()) {
+      if (!await onScreen(line)) continue;
+      const box = await line.boundingBox();
+      if (box.y + box.height <= y) lines.push(await line.innerText());
+    }
+    const sharing = lines.find(line => line.includes(`${maker} gets your question`));
+    for (const [claim, trueOfInput] of claims) {
+      assert(sharing?.includes(claim) && trueOfInput, `${label}: check "${claim}" against the provider input`);
+    }
+    assert(lines.some(line => line.includes("may charge")), `${label}: missing cost before ${action}`);
+    assert(lines.some(line => line.includes("Without an AI, AkashOS answers")), `${label}: missing local choice`);
+    const agent = lines.some(line => line.includes("read files in a copy of your project") &&
+      line.includes("What it reads in the copy goes to the provider."));
+    assert.equal(agent, label === "Copilot", `${label}: wrong disclosure for project agents`);
+    await page.keyboard.press("Escape");
+  }
+}
+
 async function adapterCases(browser, dir, check, boot, { provider, key, select }) {
   const original = await getMail();
   const injected = {
@@ -173,16 +217,16 @@ async function adapterCases(browser, dir, check, boot, { provider, key, select }
     assert.equal(status.state.method, "api_key");
   });
   if (!connected) return false;
+  const control = select();
   try {
     const active = await check(`${provider}-control`, async () => {
       await skipOnboarding(boot, provider);
       const { settings } = await (await api(bootPath())).json();
       assert.equal(settings.provider, provider);
-      const scenario = select();
       const local = await ask(query);
-      assert(local.view?.provenance.by === "local" && !scenario.calls, "Local composition hit the adapter");
-      await modelMail(provider, scenario);
-      assert.equal(scenario.calls, 1, "Expected one inference call");
+      assert(local.view?.provenance.by === "local" && !control.calls, "Local composition hit the adapter");
+      await modelMail(provider, control);
+      assert.equal(control.calls, 1, "Expected one inference call");
     });
     if (!active) return false;
     await check(`${provider}-unsupported-number`, async () => {
@@ -202,10 +246,15 @@ async function adapterCases(browser, dir, check, boot, { provider, key, select }
     await exercise("email-injection", { inject: true });
     await putMail(original);
     for (const [fault, reason] of providerFaults) await exercise(fault, { fault }, reason);
-    return true;
   } finally {
     await (await api(path, "DELETE")).arrayBuffer();
   }
+  // All three use the same question input. Read the pages disconnected, without starting a sign-in.
+  if (provider === "claude") {
+    await check("connection-disclosure", () => withPage(browser, page =>
+      connectionDisclosure(page, original, control.context())));
+  }
+  return true;
 }
 
 export async function hostile(executable, dir) {

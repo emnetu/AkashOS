@@ -2,13 +2,16 @@
 
 use std::sync::Arc;
 
-use akash_proto::{Card, CardKind, Emphasis, Layout, Provenance, ViewSpec};
+use akash_proto::{
+    Card, CardKind, Deed, Emphasis, Layout, Provenance, ProviderId, ProviderState, ViewSpec,
+};
 use leptos::prelude::*;
 
 use super::{
     Drill, Here, Way, kept, mail, note,
     parts::{Head, Heading},
     proof,
+    question::name as called,
     room::{columns, height},
     rows::{Days, Rows},
     said::{Top, facts, invented, is_opened, maker, only, read, size, title},
@@ -73,6 +76,31 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
                 .join(" \u{b7} ")
         }
     };
+    // A model may say more about what people wrote. What AkashOS keeps itself needs none.
+    let better = view.evidence.is_none() && matches!(view.provenance, Provenance::Local);
+    let connect = better.then(|| {
+        let provider = ProviderId::Copilot;
+        let alone = move || {
+            let connected =
+                |state: &ProviderState| matches!(state, ProviderState::Connected { .. });
+            let providers = here.world.shell.providers;
+            !here.thing.kept.get()
+                && providers.with(|all| !all.iter().any(|one| connected(&one.state)))
+        };
+        view! {
+            <Show when=alone>
+                " \u{b7} "
+                <button
+                    type="button"
+                    class="link"
+                    on:click=move |_| here.world.run(Deed::Connect { provider })
+                >
+                    "Connect "
+                    {called(provider)}
+                </button>
+            </Show>
+        }
+    });
     let next = view.followups.clone().into_iter().map(|request| {
         view! { <Drill way=Way::ask(&request)>{typeset(&request)}</Drill> }
     });
@@ -108,7 +136,7 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
             </header>
             {proof}
             <footer class="w-answer-foot line">
-                {deletion} {next} <small class="tail">{made}</small>
+                {deletion} {next} <small class="tail">{made} {connect}</small>
             </footer>
         </section>
     }

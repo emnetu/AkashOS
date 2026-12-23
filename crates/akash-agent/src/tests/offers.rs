@@ -195,10 +195,13 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
-    let text = match std::env::var("AKASH_OFFERS") {
+    read(&match std::env::var("AKASH_OFFERS") {
         Ok(path) => std::fs::read_to_string(path).unwrap(),
         Err(_) => include_str!("offers.txt").into(),
-    };
+    })
+}
+
+fn read(text: &str) -> Vec<Case> {
     let mut group = String::new();
     let mut cases = vec![];
     for line in text.lines().map(str::trim) {
@@ -254,6 +257,48 @@ fn what_is_said_is_offered_and_what_only_sounds_like_it_is_not() {
     );
 }
 
+/// Whether something is for an agent depends on what else the words could mean. So these go the
+/// whole way of a glance, and only what is neither refused nor one of their things counts.
+#[test]
+fn a_task_for_a_project_goes_to_an_agent_and_other_instructions_do_not() {
+    let text = match std::env::var("AKASH_TASKS") {
+        Ok(path) => std::fs::read_to_string(path).unwrap(),
+        Err(_) => include_str!("tasks.txt").into(),
+    };
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let mut wrong = vec![];
+    for case in read(&text) {
+        let request = GlanceRequest {
+            query: case.asked.clone(),
+            utc_offset_min: TODAY.offset,
+            at: case.here.at.clone(),
+            ..GlanceRequest::default()
+        };
+        let glance = agent.glance(&request, case.here, &files).unwrap();
+        let theirs =
+            |offer: &&Offer| matches!(offer.deed, Deed::NotPossible { .. } | Deed::ShowItem { .. });
+        let offered = glance
+            .offers
+            .iter()
+            .filter(|offer| !theirs(offer))
+            .map(brief);
+        let offered = offered.collect::<Vec<_>>().join("; ");
+        if offered != case.wanted.replace("nothing", "") {
+            wrong.push(format!(
+                "[{}] {} => {}, not {offered}",
+                case.group, case.asked, case.wanted
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 #[test]
 fn a_label_says_which_file_and_where() {
     let labels = |asked: &str, at: &str| {
@@ -280,6 +325,11 @@ fn a_label_says_which_file_and_where() {
             "open the ask folder",
             "",
             "Show the files in src/world/ask in Harbor",
+        ),
+        (
+            "start a practice agent to Check it",
+            "",
+            "Prepare a practice agent for “Check it”",
         ),
     ] {
         assert_eq!(labels(asked, at), wanted, "{asked}");
@@ -394,6 +444,71 @@ fn questions_about_things_are_never_taken_for_something_to_do() {
         taken.len(),
         taken.join("\n")
     );
+}
+
+/// Whoever types what stands on a line gets that line.
+#[test]
+fn the_label_of_an_offer_is_understood_as_that_offer() {
+    let mut wrong = std::collections::BTreeSet::new();
+    let mut all = std::collections::BTreeSet::new();
+    for case in cases() {
+        for offer in offers(&case.asked, &case.here, &deleted, &files) {
+            // These only say how things are, or how many there are.
+            let says = [
+                "AkashOS can't",
+                "It",
+                "The",
+                "Code is",
+                "All movement",
+                "Movement",
+                "Show all ",
+            ];
+            let moves = offer.label == "Show all movement" || offer.label == "Show all settings";
+            if says.iter().any(|start| offer.label.starts_with(start)) && !moves {
+                continue;
+            }
+            all.insert(offer.label.clone());
+            let again = offers(&offer.label, &case.here, &deleted, &files);
+            if !again.iter().any(|other| other.deed == offer.deed) {
+                let again: Vec<String> = again.iter().map(brief).collect();
+                wrong.insert(format!("{} => {}", offer.label, again.join("; ")));
+            }
+        }
+    }
+    println!("{} of {} labels", wrong.len(), all.len());
+    assert!(wrong.is_empty(), "{}", Vec::from_iter(wrong).join("\n"));
+}
+
+/// Ordinary requests, said by somebody who is in a project.
+/// `cargo test -p akash-agent --release ordinary_requests_in_a_project -- --ignored --nocapture`
+#[test]
+#[ignore = "reads every request once more and prints which ones go to an agent"]
+fn ordinary_requests_in_a_project() {
+    let text = match std::env::var("AKASH_REQUESTS") {
+        Ok(path) => std::fs::read_to_string(path).unwrap(),
+        Err(_) => include_str!("requests.txt").into(),
+    };
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let mut all = 0;
+    for case in requests::cases(&text, TODAY) {
+        let harbor = here("harbor");
+        let request = GlanceRequest {
+            query: case.turns.last().unwrap().clone(),
+            utc_offset_min: TODAY.offset,
+            at: harbor.at.clone(),
+            ..GlanceRequest::default()
+        };
+        all += 1;
+        let glance = agent.glance(&request, harbor, &files).unwrap();
+        for offer in glance.offers {
+            if matches!(offer.deed, Deed::PrepareRun { .. }) {
+                let refused = if case.refused() { "refused" } else { "       " };
+                println!("{refused} {}", request.query);
+            }
+        }
+    }
+    println!("{all} requests");
 }
 
 /// `cargo test -p akash-agent --release many_files -- --ignored --nocapture`
