@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withChrome, withPage } from "./browser.mjs";
-import { origin, ProtocolError } from "./contract.mjs";
+import { ProtocolError, windowOrigin, windowTimeout } from "./contract.mjs";
 import { practice, resumeEditing, servicePractice } from "./day-practice.mjs";
 import { NotBuilt, projectName, standing, withProjectCopy } from "./day-project.mjs";
 import {
@@ -13,14 +13,14 @@ import { enterNext, show, textInSight } from "./day-ui.mjs";
 import { compare, edit, find, preview, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
 import { withService } from "./service.mjs";
 
-function itinerary() {
+function itinerary(lab) {
   return [
     ["Project and standing", "No project window opened."],
     ["Find file and word", "No project search opened."],
     ["Save and conflict", "No file was edited."],
     ["Read the diff", "No difference was opened."],
-    process.platform === "win32" ? ["Terminal availability", "No Windows terminal explanation checked."] :
-      ["Terminal and reload", "System tests the shell, full-screen program and reattachment in Docker."],
+    !lab && process.platform === "win32" ? ["Terminal availability", "No Windows terminal explanation checked."] :
+      ["Terminal and reload", "No shell, full-screen program or reattachment checked."],
     ["Local preview", "Needs the developer's server beside the editor and a visible page update."],
     ["Practice agent", "Needs a question, reply, review, apply and undo in the project."],
     ["Resume editing", "Needs an interruption and a return to the same line, caret and scroll."],
@@ -60,7 +60,7 @@ async function openPlace({ page, photo, boot: initial, confirm }) {
     await welcome.click();
     await sample.waitFor();
   }
-  assert.equal(page.url(), `${origin}/#next`, "Did not reach the #next window");
+  assert(page.url() === `${windowOrigin()}/#next`, "Did not reach the #next window");
   if (await lab.isVisible()) {
     throw new NotBuilt('Only the "Workspace test" lab appeared, not the product.');
   }
@@ -133,6 +133,7 @@ export async function checkStep(row, interact, serviceOnly) {
 
 async function visit(page, dir, steps, service, repo, started) {
   const { boot } = service;
+  page.setDefaultTimeout(windowTimeout(12_000));
   async function step(number, interact, serviceOnly) {
     const row = steps[number - 1];
     const start = number === 1 ? started : performance.now();
@@ -147,7 +148,7 @@ async function visit(page, dir, steps, service, repo, started) {
         return await interact({ page, boot, repo, photo, confirm, probe });
       } catch (error) {
         // Record the person's window before a service-only run changes it.
-        if (page.url() === `${origin}/#next`) await photo(error instanceof NotBuilt ? "window" : "error");
+        if (page.url() === `${windowOrigin()}/#next`) await photo(error instanceof NotBuilt ? "window" : "error");
         throw error;
       }
     }, serviceOnly);
@@ -157,7 +158,8 @@ async function visit(page, dir, steps, service, repo, started) {
   await step(2, find, () => serviceSearch(boot, repo));
   await step(3, edit, () => serviceConflict(boot, repo));
   await step(4, compare, () => serviceDiff(boot, repo));
-  if (process.platform === "win32") await step(5, terminal, () => terminalRefusal(boot));
+  if (service.shell) await step(5, service.shell);
+  else if (process.platform === "win32") await step(5, terminal, () => terminalRefusal(boot));
   await step(6, preview);
   await step(7, context => practice(context, () => step(8, resumeEditing)), () => servicePractice(boot));
   await step(9, undoAndRestore, serviceHistory);
@@ -169,7 +171,10 @@ function escape(text) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-export function dayHtml({ revision, binarySha256, steps }, dir) {
+export function dayHtml({ revision, binarySha256, imageSha256, steps }, dir) {
+  const build = imageSha256
+    ? `Docker image SHA-256 ${imageSha256.slice(0, 12)} · emulated Linux; not a speed measurement`
+    : `akashd SHA-256 ${binarySha256.slice(0, 12)}`;
   const rows = steps.map(row => `<tr><th scope="row">${row.step}. ${escape(row.task)}</th>
     <td>${row.status}</td><td>${row.ms === null ? "—" : `${row.ms} ms`}</td><td>${escape(row.seen)}
     ${row.service ? `<small>Service (${row.serviceMs} ms): ${escape(row.service)}</small>` : ""}</td></tr>`);
@@ -184,28 +189,29 @@ export function dayHtml({ revision, binarySha256, steps }, dir) {
     td:nth-child(2),td:nth-child(3){white-space:nowrap}small,figcaption{display:block;color:var(--muted-foreground,#666)}
     figure{margin:14px 0}img{display:block;width:100%;height:auto}section{overflow:auto}</style>
     <p><b>${steps.filter(row => row.status === "works").length}/${steps.length} via the interface</b>
-    · ${projectName} at ${revision.slice(0, 9)} · akashd SHA-256 ${binarySha256.slice(0, 12)} · — not run</p>
+    · ${projectName} at ${revision.slice(0, 9)} · ${build} · — not run</p>
     <section><table><thead><tr><th>Step</th><th>Result</th><th>Time</th><th>What was visible</th></tr></thead>
     <tbody>${rows.join("")}</tbody></table></section>${images.join("")}</html>`;
 }
 
+export async function runDay(dir, repo, build, start) {
+  const steps = itinerary(Boolean(build.imageSha256));
+  const started = performance.now();
+  try {
+    await start(service => withChrome(browser =>
+      withPage(browser, page => visit(page, dir, steps, service, repo, started)), { checkGraphics: false }));
+  } catch (error) {
+    const row = steps.findLast(step => step.ms !== null) ?? steps[0];
+    row.status = "fails";
+    row.ms ??= Math.round(performance.now() - started);
+    row.seen += ` Run interrupted: ${failure(error)}`;
+  }
+  const result = { revision: repo.revision, ...build, steps, pass: steps.every(row => row.status === "works") };
+  await writeFile(join(dir, "day.html"), dayHtml(result, dir));
+  return result;
+}
+
 export function developerDay(executable, dir) {
-  return withProjectCopy(executable, dir, async ({ binary, sandbox, repo, binarySha256 }) => {
-    const steps = itinerary();
-    const started = performance.now();
-    try {
-      await withService(binary, sandbox, service => withChrome(browser =>
-        withPage(browser, page => visit(page, dir, steps, service, repo, started)), { checkGraphics: false }),
-      { project: repo.path });
-    } catch (error) {
-      const row = steps.findLast(step => step.ms !== null) ?? steps[0];
-      row.status = "fails";
-      row.ms ??= Math.round(performance.now() - started);
-      row.seen += ` Run interrupted: ${failure(error)}`;
-    }
-    const result = { revision: repo.revision, binarySha256, steps,
-      pass: steps.every(row => row.status === "works") };
-    await writeFile(join(dir, "day.html"), dayHtml(result, dir));
-    return result;
-  });
+  return withProjectCopy(executable, dir, ({ binary, sandbox, repo, binarySha256 }) =>
+    runDay(dir, repo, { binarySha256 }, run => withService(binary, sandbox, run, { project: repo.path })));
 }

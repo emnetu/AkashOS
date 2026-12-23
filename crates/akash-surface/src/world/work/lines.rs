@@ -46,6 +46,8 @@ pub(super) struct Sheet {
     pub drawn: Cell<u32>,
     /// The row with the caret.
     here: RefCell<Option<Element>>,
+    /// The rows with what someone changed before they went away.
+    last: RefCell<Vec<Element>>,
     /// Goes up with every drawing, so that an older one stops.
     drawing: Cell<u32>,
     putting: Cell<u32>,
@@ -130,6 +132,10 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             sheet.mark();
         });
     });
+    Effect::new(move |_| {
+        file.draft.marked.track();
+        with(&|sheet| sheet.mark_last());
+    });
     measure::size(node, move |_| with(&|sheet| sheet.resized()));
 
     let selected = Closure::<dyn Fn(Event)>::new(move |_| with(&|sheet| sheet.read_selection()));
@@ -187,6 +193,7 @@ impl Sheet {
             scroller,
             blocks: RefCell::new(Vec::new()),
             here: RefCell::new(None),
+            last: RefCell::new(Vec::new()),
             drawing: Cell::new(0),
             putting: Cell::new(0),
             drawn: Cell::new(0),
@@ -228,6 +235,7 @@ impl Sheet {
         self.guess();
         let _ = self.scroller.append_child(&all);
         self.mark();
+        self.mark_last();
         self.clone().fill_rest(drawing, 0);
     }
 
@@ -362,6 +370,19 @@ impl Sheet {
             }
             *here = row;
         }
+    }
+
+    fn mark_last(&self) {
+        for row in self.last.take() {
+            let _ = row.remove_attribute("data-last");
+        }
+        let marked = self.file.draft.marked.get_untracked();
+        let lines = marked.map(|found| found.lines).unwrap_or_default();
+        let rows: Vec<_> = lines.iter().filter_map(|line| self.row(*line)).collect();
+        for row in &rows {
+            let _ = row.set_attribute("data-last", "");
+        }
+        self.last.replace(rows);
     }
 
     // Where the view stands.

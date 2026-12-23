@@ -2,6 +2,7 @@
 
 mod decision;
 mod evidence;
+mod more;
 
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -19,6 +20,7 @@ use crate::{
     world::keys::{self, Keys},
 };
 use decision::{Reading, Take};
+use more::More;
 
 /// There `Ctrl Z` takes back what was typed.
 fn in_text(event: &KeyboardEvent) -> bool {
@@ -293,7 +295,16 @@ fn receipt(desk: Desk, result: &RunResult, decision: Option<Take>) -> AnyView {
         });
     let message = match decision {
         Some(Take::Asked) if applied => {
-            "You put in what you asked for. What you didn’t ask for stayed out."
+            "You put in the changes you chose. What you didn’t ask for stayed out."
+        }
+        Some(Take::All)
+            if applied
+                && result
+                    .files
+                    .iter()
+                    .any(|f| f.result == FileOutcome::LeftOut) =>
+        {
+            "You put in the selected changes. The other files stayed out."
         }
         Some(Take::All) if applied => "You put it all in. Nothing was left out.",
         _ => &result.run.because,
@@ -349,16 +360,17 @@ fn ready(desk: Desk, run: &Run, read: Arc<Reading>) -> AnyView {
     ) && desk.crew.sample.is_none();
     let reason = read.review.why_not.clone();
     let writing = NodeRef::new();
-    let (sentences, proof) = evidence::show(desk, run, &read, writing);
+    let more = More::new(read.clone());
+    let (sentences, proof) = evidence::show(desk, run, &read, writing, more);
     let practice = run.by == RunAgent::Practice;
-    let label = format!("Put it all into {}", run.project);
+    let project = run.project.clone();
     view! {
         {sentences}
         {proof}
         <footer class="w-agents-actions">
             {reason.map(|message| view! { <p class="w-agents-reason" role="status">{message}</p> })}
             <Show when=move || choose && !changed.get() && desk.refusal.with(Option::is_none)>
-                {decisions(desk, writing, read.clone(), changed, practice, label.clone())}
+                {decisions(desk, writing, read.clone(), changed, practice, project.clone(), more)}
             </Show>
             <Show when=move || changed.get() && !desk.pending() && desk.refusal.with(Option::is_none)>
                 <p role="status">"The run changed. Look again."</p> {desk.again()}
@@ -375,18 +387,28 @@ fn decisions(
     read: Arc<Reading>,
     changed: Memo<bool>,
     practice: bool,
-    label: String,
+    project: String,
+    more: More,
 ) -> impl IntoView {
     let initial = read.initial();
     let take = RwSignal::new(initial);
     let replace = RwSignal::new(false);
     let accept = read.review.why_not.is_none() && !read.review.blocks.is_empty();
-    let read_for_decision = read.clone();
+    let permissions = more.permissions;
+    let selection = Memo::new({
+        let read = read.clone();
+        move |_| permissions.with(|p| read.select(take.get(), p))
+    });
+    let nothing = StoredValue::new(read.select(Take::Nothing, &Default::default()).request);
     let decide = move |choice| {
-        if !changed.get_untracked()
-            && !desk.pending()
-            && desk.refusal.with_untracked(Option::is_none)
-            && let Some(request) = read_for_decision.decision(choice, replace.get_untracked())
+        if changed.get_untracked() || desk.pending() || desk.refusal.with_untracked(Option::is_some)
+        {
+            return;
+        }
+        if choice == Take::Nothing {
+            desk.send(Action::Decide(choice, nothing.get_value()));
+        } else if let Some(request) =
+            selection.with_untracked(|s| s.decision(replace.get_untracked()))
         {
             desk.send(Action::Decide(choice, request));
         }
@@ -417,37 +439,68 @@ fn decisions(
                 </label>
             }
         });
-        let conflicts = Memo::new({
-            let read = read.clone();
-            move |_| !read.conflicts(take.get()).is_empty()
+        let later = (!read.later.is_empty()).then(|| {
+            let choices = read.later.iter().map(|(path, why)| {
+                let name = path.clone();
+                let allowed = name.clone();
+                view! {
+                    <label class="w-agents-reason">
+                        <input type="checkbox" autocomplete="off" disabled=move || desk.pending()
+                            prop:checked=move || permissions.with(|p| p.allowed.contains(&allowed))
+                            on:change=move |e| {
+                                replace.set(false);
+                                permissions.update(|p| {
+                                    if event_target_checked(&e) {
+                                        p.allowed.insert(name.clone());
+                                    } else {
+                                        p.allowed.remove(&name);
+                                    }
+                                });
+                            } />
+                        " Include " <bdi>{path.clone()}</bdi> ". " {why.clone()}
+                    </label>
+                }
+            }).collect_view();
+            view! { <div class="w-agents-permissions">{choices}</div> }
         });
-        let blocked = Memo::new({
-            let read = read.clone();
-            move |_| read.blocked(take.get()).map(str::to_owned)
+        let label = Memo::new(move |_| {
+            if take.get() == Take::Asked {
+                "Put in what you asked for".to_owned()
+            } else if selection.with(|s| s.withheld) {
+                format!("Put selected changes into {project}")
+            } else {
+                format!("Put it all into {project}")
+            }
         });
-        let accessible = format!("Apply: {label}");
-        let asked = "Put in what you asked for";
         view! {
             {extra}
-            <Show when=move || conflicts.get()>
+            {later}
+            <Show when=move || selection.with(|s| !s.request.replace.is_empty())>
                 <label class="w-agents-reason">
                     <input type="checkbox" autocomplete="off" disabled=move || desk.pending() prop:checked=replace
                         on:change=move |e| replace.set(event_target_checked(&e)) />
                     " Replace the project’s lines where both changed the same place."
                 </label>
             </Show>
-            {move || blocked.get().map(|why| view! {
-                <p class="w-agents-reason" role="status">{why}</p> {desk.again()}
+            {move || selection.with(|s| s.blocked.clone()).map(|why| view! {
+                <p class="w-agents-reason" role="status">{why}</p>
             })}
-            <button class=move || if take.get() == Take::Nothing { "secondary" } else { "primary" }
-                aria-label=move || if take.get() == Take::Asked { asked.to_owned() } else { accessible.clone() }
+            {move || selection.with(|s| s.first_unshown.map(|at| view! {
+                <button class="link" disabled=move || desk.pending()
+                    on:click=move |_| more.reveal(at)>{more::notice(s.unshown)}</button>
+            }))}
+            <button class=move || if selection.with(|s| s.request.blocks.is_empty()) { "secondary" } else { "primary" }
+                aria-label=move || if take.get() == Take::Asked { label.get() } else { format!("Apply: {}", label.get()) }
                 disabled=move || desk.pending() || take.get() == Take::Nothing
-                    || blocked.with(Option::is_some) || (conflicts.get() && !replace.get())
+                    || !selection.with(|s| s.ready(replace.get()))
                 on:click=move |e| if e.is_trusted() && e.detail() < 2 && take.get_untracked() != Take::Nothing {
                     decide.run(take.get_untracked());
                 }>
-                {move || if take.get() == Take::Asked { asked.to_owned() } else { label.clone() }}
+                {label}
             </button>
+            <Show when=move || selection.with(|s| s.blocked.is_some() && !s.request.blocks.is_empty())>
+                {desk.again()}
+            </Show>
         }
     });
     let words = RwSignal::new(
@@ -493,7 +546,7 @@ fn decisions(
             <span role="status">{ask}</span>
         </div>
         {apply}
-        <button class=move || if take.get() == Take::Nothing { "primary" } else { "secondary" }
+        <button class=move || if selection.with(|s| s.request.blocks.is_empty()) { "primary" } else { "secondary" }
             disabled=move || desk.pending()
             on:click=move |e| if e.is_trusted() && e.detail() < 2 { decide.run(Take::Nothing); }>
             "Put nothing in, and close it"
