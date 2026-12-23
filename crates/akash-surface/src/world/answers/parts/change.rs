@@ -25,6 +25,8 @@ pub struct Day {
     pub open: bool,
     /// It is one of those that were asked about.
     pub main: bool,
+    /// Nothing was recorded. That must never look like zero, so the ground has a gap there.
+    pub missing: bool,
 }
 
 /// How the days are drawn.
@@ -68,8 +70,8 @@ pub struct Picture {
     pub height: f64,
     /// Where the days stand.
     pub base: f64,
-    /// Whether that is zero.
-    pub grounded: bool,
+    /// The stretches with records, if the days stand on zero.
+    pub ground: Vec<(f64, f64)>,
     pub form: Form,
     pub days: Vec<Day>,
     /// How wide a day is, as a share of the width.
@@ -146,7 +148,7 @@ fn style(picture: &Picture) -> String {
     let beside = beside.map(|mark| mark.text.chars().count()).max();
     let beside = beside.map_or(0.0, |letters| letters as f64 * 0.56 + 0.9);
     let mut style = format!(
-        "height:{:.0}px;--foot:{foot:.0}px;margin-right:{beside:.1}em;",
+        "height:{:.0}px;--foot:{foot:.0}px;--beside:{beside:.1}em;",
         picture.height
     );
     if let Form::Piles { wide, narrow, each } = picture.form {
@@ -174,12 +176,16 @@ fn ground(picture: &Picture) -> impl IntoView + use<> {
             </i>
         }
     };
+    let stretches = picture.ground.iter().map(|(from, to)| {
+        let (from, wide) = (from * 100.0, (to - from) * 100.0);
+        let place = format!("left:{from:.3}%;width:{wide:.3}%;bottom:var(--foot)");
+        view! { <i class="scale" style=place></i> }
+    });
     let scale = picture.scale.iter().map(|mark| line(mark, "scale"));
     let goal = picture.goal.as_ref().map(|mark| line(mark, "scale goal"));
     view! {
         <div class="ground" aria-hidden="true">
-            {picture.grounded.then(|| view! { <i class="scale" style="bottom:var(--foot)"></i> })}
-            {scale.collect_view()} {goal}
+            {stretches.collect_view()} {scale.collect_view()} {goal}
         </div>
     }
 }
@@ -195,6 +201,7 @@ fn marks(picture: &Picture, walk: Walk) -> AnyView {
         )
     };
     let days = picture.days.iter().enumerate();
+    let days = days.filter(|(_, day)| !day.missing);
     match &picture.form {
         Form::Piles { .. } => days
             .map(|(at, day)| {
@@ -234,12 +241,13 @@ fn marks(picture: &Picture, walk: Walk) -> AnyView {
         Form::Line { path, area } => {
             let mut beads = Drawing::default();
             let few = picture.days.len() <= 45;
-            for day in picture.days.iter().filter(|day| few || day.open) {
+            for (_, day) in days.filter(|(_, day)| few || day.open) {
                 beads.dot(day.x, day.y, 3.4, "ink");
             }
-            let places: Vec<(f64, f64)> = picture.days.iter().map(|day| (day.x, day.y)).collect();
+            let place = |day: &Day| (!day.missing).then_some((day.x, day.y));
+            let places: Vec<_> = picture.days.iter().map(place).collect();
             let chosen = move || {
-                let (x, y) = *places.get(walk.at.get()?)?;
+                let (x, y) = (*places.get(walk.at.get()?)?)?;
                 let style = format!("left:{:.3}%;top:{y:.1}px", x * 100.0);
                 Some(view! { <i class="chosen" style=style></i> })
             };
@@ -262,12 +270,16 @@ fn marks(picture: &Picture, walk: Walk) -> AnyView {
 
 fn words(picture: &Picture) -> impl IntoView + use<> {
     let base = picture.base;
+    // Beside somebody's work a day can be too narrow for its value. It is still read there.
+    let longest = picture.named.iter().filter_map(|named| named.value.as_ref());
+    let longest = longest.map(|value| value.chars().count()).max();
+    let roomy = longest.is_some_and(|letters| (letters * picture.named.len()) as f64 * 7.8 > 372.0);
     let named = picture.named.iter().map(|named| {
         let place = format!("left:{:.3}%;top:{:.0}px", named.x * 100.0, base + 7.0);
         let value = named.value.clone();
         view! {
             <span class="at" style=place>
-                {value.map(|value| view! { <b>{value}</b> })}
+                {value.map(|value| view! { <b class:roomy=roomy>{value}</b> })}
                 {named.text.clone()}
             </span>
         }
