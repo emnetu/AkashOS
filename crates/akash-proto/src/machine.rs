@@ -53,8 +53,10 @@ pub enum MachineOwner {
     Agent { run_id: RunId },
 }
 
-/// Workspace reports have their own clock and processor allowance. Don't add
-/// them to the service's usage, or sum RSS (resident pages may be shared).
+/// A local reading covers the service process or one child it started. Several
+/// programs can have the same owner. Workspace reports have their own clock
+/// and processor allowance. Don't add them to the service's usage, or sum RSS
+/// (resident pages may be shared).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkloadReading {
     pub owner: MachineOwner,

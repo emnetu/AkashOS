@@ -5,8 +5,12 @@
 mod counters;
 #[cfg(target_os = "linux")]
 mod monitor;
+#[cfg(any(target_os = "linux", test))]
+mod process;
+mod work;
 #[cfg(target_os = "linux")]
 pub(crate) use monitor::Monitor;
+pub use work::{Workload, Workloads};
 
 use std::{collections::VecDeque, time::Duration};
 

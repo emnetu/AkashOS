@@ -190,6 +190,11 @@ impl Kernel for LinuxKernel {
             .subscribe(&self.data, &self.info().vessel, self.fixed_now)
     }
 
+    #[cfg(target_os = "linux")]
+    fn workloads(&self) -> crate::Workloads {
+        self.machine.workloads()
+    }
+
     fn fill_random(&self, out: &mut [u8]) -> Result<()> {
         system_random(out)
     }

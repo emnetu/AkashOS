@@ -14,7 +14,7 @@ mod pty;
 mod window;
 
 pub use linux::{LinuxKernel, PrivateScratch};
-pub use machine::MachineSubscription;
+pub use machine::{MachineSubscription, Workload, Workloads};
 pub use memory::MemoryKernel;
 pub use project::{Entry, Project, Terminal, check_project_path};
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
@@ -97,6 +97,10 @@ pub trait Kernel: Send + Sync + 'static {
     /// One sampler per kernel. Subscribers receive the latest reading, never a backlog.
     fn subscribe_machine(&self) -> Result<MachineSubscription> {
         Ok(MachineSubscription::unavailable(self.now_ms()))
+    }
+    /// For the code that starts a program. The handle does not keep the kernel alive.
+    fn workloads(&self) -> Workloads {
+        Workloads::default()
     }
     fn fill_random(&self, out: &mut [u8]) -> Result<()>;
     /// Opens a named volume, creating it when it does not exist. A volume has one

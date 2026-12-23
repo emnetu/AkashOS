@@ -12,15 +12,22 @@ use akash_proto::MachineScope;
 use nix::sys::statvfs::statvfs;
 use tokio::sync::watch;
 
-use super::{Feed, MachineSubscription, counters::Counters};
+use super::{
+    Feed, MachineSubscription, Workloads, counters::Counters, process::Process, work::Registry,
+};
 use crate::{KernelError, Result, check_volume_name, linux::wall_time_ms};
 
 #[derive(Default)]
 pub(crate) struct Monitor {
     running: Mutex<Option<Arc<watch::Sender<Feed>>>>,
+    registry: Arc<Registry>,
 }
 
 impl Monitor {
+    pub(crate) fn workloads(&self) -> Workloads {
+        self.registry.handle()
+    }
+
     pub(crate) fn subscribe(
         &self,
         data: &Path,
@@ -41,6 +48,7 @@ impl Monitor {
         let (sender, updates) = watch::channel(Feed::default());
         let sender = Arc::new(sender);
         let lifetime = Arc::downgrade(&sender);
+        let registry = self.registry.clone();
         // Neither the sampler nor an open subscription keeps the kernel alive.
         thread::Builder::new()
             .name("akash-machine".into())
@@ -48,17 +56,20 @@ impl Monitor {
                 let mut counters =
                     Counters::new(scope, Path::new("/proc"), Path::new("/sys/fs/cgroup"));
                 let ticks = rustix::param::clock_ticks_per_second();
+                let page_bytes = rustix::param::page_size() as u64;
+                let mut service = Process::open(Path::new("/proc/self/stat"), None);
                 let start = Instant::now();
                 while let Some(sender) = lifetime.upgrade() {
                     let time = start.elapsed();
                     let at_ms = fixed_now.unwrap_or_else(wall_time_ms);
-                    let (mut current, _) = counters.read(time, at_ms, ticks);
+                    let (mut current, budget) = counters.read(time, at_ms, ticks);
+                    let work = registry.read(service.as_mut(), &current, budget, page_bytes);
                     current.volumes_used_bytes = allocated(&data);
                     current.volumes_free_bytes = statvfs(&data)
                         .ok()
                         .filter(|fs| fs.fragment_size() > 0)
                         .and_then(|fs| fs.blocks_available().checked_mul(fs.fragment_size()));
-                    sender.send_modify(|feed| feed.publish(time, current, Vec::new()));
+                    sender.send_modify(|feed| feed.publish(time, current, work));
                     drop(sender);
                     thread::sleep(Duration::from_secs(1));
                 }
@@ -139,13 +150,20 @@ mod tests {
         let mut first = kernel.subscribe_machine().unwrap();
         let second = kernel.subscribe_machine().unwrap();
         assert!(first.updates.same_channel(&second.updates));
-        let sample = first.next().await.unwrap().current;
+        let reading = first.next().await.unwrap();
+        let sample = reading.current;
         assert_eq!(sample.at_ms, 1234);
         assert_eq!(
             sample.volumes_used_bytes,
             Some(file.metadata().unwrap().blocks() * 512)
         );
         assert!(sample.volumes_free_bytes.is_some());
+        let service = &reading.workloads[0];
+        assert_eq!(service.owner, akash_proto::MachineOwner::AkashOs);
+        assert_eq!(service.at_ms, sample.at_ms);
+        assert_eq!(service.scope, sample.scope);
+        assert!(service.resident_bytes.is_some());
+        assert_eq!(service.processor_percent, None);
         drop(kernel);
         assert!(first.next().await.is_none());
     }
