@@ -27,7 +27,7 @@ fn status(run: &Run) -> &'static str {
     }
 }
 
-fn settled(run: &Run) -> bool {
+pub(super) fn settled(run: &Run) -> bool {
     match run.state {
         RunState::Ready => !review::waiting(run),
         RunState::Applied => true,
@@ -60,14 +60,9 @@ pub(super) fn card(crew: Crew, run: &Run) -> New {
 pub(super) fn started(crew: Crew, place: Place, run: &Run) {
     let world = crew.world;
     let thing = world.beside(place, card(crew, run));
-    let at = place
-        .things
-        .with_untracked(|things| things.iter().position(|t| *t == thing));
-    if let Some(at) = at.filter(|&at| at > 1) {
-        place.things.update(|things| things[1..=at].rotate_right(1));
+    if world.is_in(place) {
         world.come(place);
-    }
-    if !world.is_in(place) {
+    } else {
         world.visit(place);
     }
     world.fill(thing);

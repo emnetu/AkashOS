@@ -112,7 +112,7 @@ impl Desk {
         // The receipt is a few lines, so it stands beside the work instead of hiding it.
         let width = match page {
             Page::Receipt(..) => RECEIPT,
-            _ => super::Body::Review(self.id.get_value()).size().w,
+            _ => self.thing.body.with_value(areas::Body::size).w,
         };
         if self.page.try_set(page).is_none() {
             self.crew.world.becomes(self.thing, width);

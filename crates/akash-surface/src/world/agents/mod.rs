@@ -473,11 +473,10 @@ pub fn rests(world: World, body: &Body) -> bool {
     let Body::Following(id) = body else {
         return false;
     };
-    let run = Crew::of(world).find(id);
-    run.is_some_and(|run| match run.state {
-        RunState::Applied => true,
-        RunState::Stopped => run.changed == 0,
-        _ => false,
+    Crew::of(world).runs.with_untracked(|runs| {
+        runs.iter()
+            .find(|run| run.run_id == *id)
+            .is_some_and(follow::settled)
     })
 }
 
