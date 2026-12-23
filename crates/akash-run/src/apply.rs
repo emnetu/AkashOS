@@ -191,6 +191,7 @@ impl Chosen {
         if wanted.last().is_some_and(|last| *last >= count) || !replace.is_subset(&wanted) {
             return Err(Error::Invalid("This result has no such place."));
         }
+        let mut agreed: BTreeSet<&str> = asked.runs_later.iter().map(String::as_str).collect();
         let mut chosen = Self {
             parts: Vec::new(),
             files: Vec::new(),
@@ -210,6 +211,11 @@ impl Chosen {
             let result = if blocks.is_empty() {
                 FileOutcome::LeftOut
             } else {
+                if file.runs_later().is_some() && !agreed.remove(&*file.path) {
+                    let why = "It does something without being opened, so it needs a yes of its \
+                               own.";
+                    return Err(refused(&file.path, why));
+                }
                 let before = now.clone().map_err(|why| refused(&file.path, &why))?;
                 if blocks.iter().any(unclear) {
                     let why = "Your project has something else in the same place now. Decide \
@@ -245,6 +251,12 @@ impl Chosen {
                 path: file.path.clone(),
                 result,
             });
+        }
+        if !agreed.is_empty() {
+            return Err(Error::Invalid(
+                "A yes of its own is only for a chosen file that does something without being \
+                 opened.",
+            ));
         }
         Ok(chosen)
     }

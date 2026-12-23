@@ -109,7 +109,7 @@ impl Here {
         Question {
             id,
             title,
-            ask: Ask::Drill { target: to },
+            asks: Ask::Drill { target: to }.into(),
             about: Some(key),
             place: None,
         }

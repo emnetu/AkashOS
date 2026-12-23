@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Deed, Person, ProjectId, Unit};
+use crate::{Deed, Person, ProjectId, RunId, Unit};
 
 /// The most an answer can hold. The service checks it before it sends one, and the window
 /// before it draws one. Whatever is beyond is counted, not listed.
@@ -291,4 +291,10 @@ pub enum Beside {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+}
+
+/// The name of the view with what an agent answered when it finished with this step. It's the
+/// same however often somebody asks for it.
+pub fn reply_id(run: &RunId, step: u32) -> String {
+    format!("reply-{}-{step}", run.0)
 }
