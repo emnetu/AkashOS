@@ -101,7 +101,6 @@ fn valid_item(item: &Item) -> bool {
         || item.title.trim().is_empty()
         || item.title.len() > 1024
         || item.title.chars().any(control)
-        || item.title.contains(['<', '>'])
         || item.links.iter().any(|link| !id(link.to.as_str()))
     {
         return false;
