@@ -145,6 +145,17 @@ impl Drawn {
         }
     }
 
+    /// What the goal's line stands for, which is not the goal of the whole window.
+    fn aim(&self, asked: &Asked) -> Option<Written> {
+        match self {
+            Self::Ridge(_) => {
+                let goal = asked.metric.goal?;
+                Some(Written::full(goal, &asked.metric.unit))
+            }
+            Self::Columns(bars) => bars.aim.clone(),
+        }
+    }
+
     fn baseline(&self) -> f64 {
         match self {
             Self::Ridge(line) => line.baseline,
@@ -171,8 +182,8 @@ impl Drawn {
             Self::Ridge(line) => return hill(line, 1.75, 28.0),
             Self::Columns(bars) => bars,
         };
-        let picked = |at: usize, y: f64| match form {
-            Form::Goal => bars.goal.is_some_and(|goal| y <= goal),
+        let picked = |at: usize| match form {
+            Form::Goal => bars.bars[at].met,
             _ => bars.best == Some(at),
         };
         let columns = bars.bars.iter().enumerate();
@@ -192,7 +203,7 @@ impl Drawn {
                     (Shape::thread(&level, 2.0), 1.0)
                 };
                 let sand = Shape::fall((x, y, wide, bar.height)).weigh(whole);
-                [sand, top].map(|shape| shape.pick(picked(at, y)))
+                [sand, top].map(|shape| shape.pick(picked(at)))
             })
             .collect()
     }
@@ -234,7 +245,6 @@ pub fn Chart(asked: Asked, form: Form) -> impl IntoView {
     let goal = reading.goal.as_ref().filter(|_| form == Form::Goal);
     let more = [goal.and_then(reached), fairly];
     let more = more.into_iter().flatten().reduce(|a, b| format!("{a} {b}"));
-    let aim = reading.goal.map(|goal| goal.text.to_string());
     let few = asked.few(form);
 
     let asked = StoredValue::new(asked);
@@ -309,8 +319,11 @@ pub fn Chart(asked: Asked, form: Form) -> impl IntoView {
             .collect_view()
     };
     let target = move || {
-        let high = drawn.with(|drawn| drawn.as_ref().and_then(Drawn::goal));
-        high.zip(aim.clone()).map(|(y, aim)| {
+        let line = drawn.with(|drawn| {
+            let drawn = drawn.as_ref()?;
+            drawn.goal().zip(asked.with_value(|asked| drawn.aim(asked)))
+        });
+        line.map(|(y, aim)| {
             view! {
                 <p class="aim small" style=("--y", px(y))>
                     <i></i>

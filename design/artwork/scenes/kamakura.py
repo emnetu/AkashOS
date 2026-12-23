@@ -12,7 +12,7 @@ from .props import clear_glass, leather, linen, shoe
 
 def footprint(x, y, shod=False):
     """How deep a left foot presses, 0 to 1. Heel at the origin, toes towards +y, metres."""
-    blob = lambda cx, cy, rx, ry, power=2.0: np.clip(1 - (np.abs((x - cx) / rx) ** power + np.abs((y - cy) / ry) ** power), 0, 1) ** 0.6
+    blob = lambda cx, cy, rx, ry, power=2.0: np.clip(1 - (np.abs((x - cx) / rx) ** power + np.abs((y - cy) / ry) ** power), 0, 1) ** 0.9
     if shod:
         return np.maximum(np.maximum(blob(0, 0.040, 0.034, 0.046, 3), blob(0.004, 0.185, 0.046, 0.085, 2.4)), 0.7 * blob(-0.002, 0.10, 0.030, 0.07, 3))
     sole = np.maximum(blob(0, 0.030, 0.029, 0.036), blob(0.004, 0.172, 0.043, 0.036))
@@ -56,8 +56,8 @@ def kamakura_01():
         height = (waterline(x) - y) * slope
         height = np.where(y > waterline(x), height * 1.4, height)
         loose = np.clip((height - 0.060) / 0.05, 0, 1)
-        height += 0.0050 * stage.ripples(x, y, 1.7, 3) + 0.0011 * stage.ripples(x * 0.6, y, 0.16, 4)
-        height += loose * (0.0060 * stage.ripples(x, y, 0.42, 9) + 0.0030 * stage.ripples(x, y, 0.13, 10))
+        # The last wave left the wet sand flat. Only the dry sand is dented.
+        height += 0.0045 * stage.ripples(x, y, 1.7, 3) + 0.0030 * loose * stage.ripples(x, y, 0.42, 9)
         for fx, fy, heading, side, depth, size, shod in feet:
             near = (np.abs(x - fx) < 0.26) & (np.abs(y - fy) < 0.34)
             if not near.any():
@@ -69,11 +69,12 @@ def kamakura_01():
             # Sand that is pushed out stands up around the foot.
             wide = footprint(across / 1.22, (ahead - 0.12) / 1.10 + 0.12, shod)
             fade = np.clip((waterline(np.array(fx)) + 0.45 - fy) / 0.9, 0.0, 1.0)
-            height[near] += fade * depth * (0.0060 * np.clip(wide - press, 0, 1) - 0.0165 * press)
+            soft = 0.45 + 0.55 * np.clip(((waterline(np.array(fx)) - fy) * slope - 0.060) / 0.05, 0, 1)
+            height[near] += fade * depth * soft * (0.0060 * np.clip(wide - press, 0, 1) - 0.0165 * press)
         return height
 
     ground = lambda x, y: float(sand_height(np.array([[x]]), np.array([[y]]))[0, 0])
-    hide, stacked = leather("Leather", (0.085, 0.040, 0.026), 0.34), leather("Stacked sole", (0.050, 0.030, 0.022), 0.5)
+    hide, stacked = leather("Leather", (0.062, 0.027, 0.016), 0.6, shine=0.12), leather("Stacked sole", (0.050, 0.030, 0.022), 0.5)
     canvas, rubber = linen("Canvas", (0.52, 0.485, 0.43), weave=2600, thin=0.0), leather("Rubber", (0.42, 0.39, 0.35), 0.55)
     for left, x, y, turn in ((True, -0.985, 1.80, 1.50), (False, -0.865, 1.835, 1.38)):
         shoe((x, y, ground(x, y) - 0.004), turn, left, hide, stacked, long=0.285, rise=1.08)
@@ -82,15 +83,21 @@ def kamakura_01():
 
     wet_sand, g = stage.material("Wet sand")
     spot = g.coords().outputs["Object"]
-    grains = g.noise(Vector=spot, Scale=900, Detail=3, Roughness=0.7).outputs["Factor"]
     patch = g.noise(Vector=g.mapping(Vector=spot, Scale=(0.7, 1.6, 1)), Scale=1.0, Detail=5, Roughness=0.55, Distortion=0.5).outputs["Factor"]
-    above = g.value("above")
-    dry = g.fit(g.plus(above, g.fit(patch, 0.3, 0.7, -0.020, 0.020)), 0.058, 0.100, 0, 1, smooth=True)
-    tone = g.mix(g.mix((0.115, 0.102, 0.100), (0.175, 0.155, 0.150), g.fit(patch, 0.3, 0.7)), g.mix((0.32, 0.285, 0.255), (0.42, 0.375, 0.335), grains), dry)
-    speck = g.fit(g.noise(Vector=spot, Scale=2600, Detail=1).outputs["Factor"], 0.68, 0.74)
-    tone = g.mix(tone, (0.035, 0.030, 0.034), g.times(speck, 0.5))
-    bump = g.bump(Strength=g.fit(dry, 0, 1, 0.10, 0.55), Distance=0.0016, Height=grains)
-    g.surface(g.principled(**{"Base Color": tone, "Roughness": g.fit(dry, 0, 1, 0.17, 0.80), "Specular IOR Level": g.fit(dry, 0, 1, 0.75, 0.25), "Normal": bump}))
+    dry = g.fit(g.plus(g.value("above"), g.fit(patch, 0.3, 0.7, -0.011, 0.011)), 0.058, 0.100, 0, 1, smooth=True)
+    grains = g.noise(Vector=spot, Scale=340, Detail=3, Roughness=0.8).outputs["Factor"]
+    dents = g.noise(Vector=spot, Scale=7, Detail=12, Roughness=0.66).outputs["Factor"]
+    wet = g.mix((0.115, 0.102, 0.100), (0.165, 0.147, 0.143), g.fit(patch, 0.3, 0.7))
+    loose = g.mix((0.27, 0.238, 0.212), (0.43, 0.385, 0.345), g.plus(g.fit(grains, 0.32, 0.68, 0, 0.62), g.fit(dents, 0.3, 0.7, 0, 0.38)))
+    tone = g.mix(wet, loose, dry)
+    # Here and there a crumb of shell or of something darker.
+    crumb = g.voronoi(Vector=spot, Scale=46).outputs
+    luck = g.split(Vector=crumb["Color"]).outputs
+    fleck = g.times(g.fit(luck["X"], 0.84, 0.85), g.fit(crumb["Distance"], 0.06, 0.11, 1, 0))
+    tone = g.mix(tone, g.mix((0.055, 0.048, 0.050), (0.66, 0.62, 0.58), g.fit(luck["Y"], 0.60, 0.61)), g.times(fleck, 0.85))
+    relief = g.plus(g.times(dents, 0.030), g.plus(g.times(grains, 0.0011), g.times(fleck, 0.0010)))
+    bump = g.bump(Strength=g.fit(dry, 0, 1, 0.035, 0.9), Distance=1.0, Height=relief)
+    g.surface(g.principled(**{"Base Color": tone, "Roughness": g.fit(dry, 0, 0.7, 0.13, 0.85), "Specular IOR Level": g.fit(dry, 0, 1, 0.75, 0.2), "Normal": bump}))
 
     # One sheet, finer where the lens is close, that carries on well under the water.
     y = np.concatenate([np.arange(0.7, 6.6, 0.0062), np.arange(6.6, 16, 0.035)])

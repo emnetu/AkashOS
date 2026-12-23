@@ -17,11 +17,12 @@ everything compiled so far if it is shut down during a build. Once the emulated 
 is ready, `lab.ps1` runs the same `akash.cmd` as everyone else, with only the port and
 Docker's address changed.
 
-`prove.ps1`, started the same way, checks the image that `lab.ps1` built: size, start,
-privileges, the surface, requests from other websites, pictures, pins through a restart,
-a sudden kill and a new container, and what ends up in the log. It uses a container and
-volumes of its own and removes them. One check asks Anthropic about a made-up key, so
-it needs the internet.
+`prove.ps1`, started the same way while AkashOS runs, checks the image that `lab.ps1`
+built: size, start, privileges, the surface, requests from other websites and from other
+containers, pictures, pins through a restart, a sudden kill and a new container, and what
+ends up in the log. It uses a container, networks and volumes of its own and removes them.
+It needs the internet: it fetches busybox to play the other container, asks Anthropic
+about a made-up key and GitHub for a sign-in code that nobody will use.
 
 ## What is emulated
 

@@ -453,7 +453,7 @@ def doorway():
         rim = r * (1.04 - flat + 0.025 * np.sin(around * 5 + n))
         px, py = out[:, None] * rim * np.cos(around), out[:, None] * rim * 1.18 * np.sin(around)
         top = 0.075 * (1 - np.clip((out - 0.80) / 0.20, 0, 1) ** 2.6)[:, None] + 0.006 * stage.ripples(px, py, 0.34, 70 + n) + 0.0022 * stage.ripples(px, py, 0.09, 80 + n)
-        stage.sheet("Stepping stone", np.stack([x + px, y + py, -0.565 + top], -1), split, closed=True)
+        stage.sheet("Stepping stone", np.stack([x + px, y + py, -0.592 + top], -1), split, closed=True)
 
 
 def kura_01():

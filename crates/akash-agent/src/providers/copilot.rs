@@ -73,7 +73,11 @@ fn cli_command(home: Option<&Path>) -> Command {
     let mut command = Command::new("copilot");
     command.env_clear();
     let inherit = |key| env::var_os(key).map(|value| (key, value));
-    command.envs(["PATH", "LANG"].into_iter().filter_map(inherit));
+    command.envs(
+        ["PATH", "LANG", "COPILOT_CLI_DIST_DIR"]
+            .into_iter()
+            .filter_map(inherit),
+    );
     if let Some(dir) = home {
         // No inherited desktop session bus, keychain, cache or home.
         for key in [

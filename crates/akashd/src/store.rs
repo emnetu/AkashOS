@@ -1,10 +1,7 @@
 //! The person's settings and what they pinned, kept as private records.
 
-use std::sync::PoisonError;
-
-use akash_cards::check_view;
 use akash_fs::Result;
-use akash_proto::{Placement, ProviderId, Settings};
+use akash_proto::{Placement, PlacementContent, ProviderId, Settings};
 use axum::http::StatusCode;
 use serde::de::DeserializeOwned;
 
@@ -33,7 +30,7 @@ impl Services {
 
     /// Requests stop going to a provider the person disconnected.
     pub fn forget_provider(&self, id: ProviderId) -> Result<()> {
-        let _alone = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _alone = self.alone();
         let mut settings = self.settings()?;
         if settings.provider == Some(id) {
             settings.provider = None;
@@ -52,9 +49,12 @@ impl Services {
             .filter_map(|(_, bytes)| readable(CANVAS, bytes))
             .collect();
         canvas.retain_mut(|placement: &mut Placement| {
-            match self.agent.refresh(placement.view.clone()) {
-                Ok(Some(view)) => {
-                    placement.view = view;
+            let PlacementContent::View { view } = &mut placement.content else {
+                return true;
+            };
+            match self.agent.refresh(view.clone()) {
+                Ok(Some(refreshed)) => {
+                    *view = refreshed;
                     true
                 }
                 Ok(None) => false,
@@ -69,8 +69,15 @@ impl Services {
     }
 
     pub fn pin(&self, placement: &Placement) -> Reply<()> {
-        // Said now, because an invalid view would silently be missing after a restart.
-        if check_view(&placement.view).is_err() {
+        // Said now, because a view that can't be shown would silently be missing later, and
+        // would take the place of the one pinned here before.
+        let valid = match &placement.content {
+            PlacementContent::View { view } => {
+                !matches!(self.agent.refresh(view.clone()), Ok(None))
+            }
+            PlacementContent::Live { height, .. } => *height > 0.0 && placement.width > 0.0,
+        };
+        if !valid {
             return Err(Fault::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "This view can't be pinned.",

@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use akash_proto::{Ask, Item, ItemId, Notice, NoticeReason, Placement, ViewSpec};
+use akash_proto::{Ask, Item, ItemId, Notice, NoticeReason, Placement, PlacementContent, ViewSpec};
 use leptos::{ev, html, prelude::*};
 use wasm_bindgen_futures::spawn_local;
 
@@ -120,16 +120,22 @@ impl Canvas {
         self.sheets.set(
             placements
                 .into_iter()
-                .map(|p| Sheet {
-                    id: p.id,
-                    view: Arc::new(p.view),
-                    place: Some(Place {
-                        x: p.x,
-                        y: p.y,
-                        width: p.width,
-                        z: p.z,
-                    }),
-                    from: None,
+                .filter_map(|p| {
+                    // Live things stay with the service until the canvas can draw them.
+                    let PlacementContent::View { view } = p.content else {
+                        return None;
+                    };
+                    Some(Sheet {
+                        id: p.id,
+                        view: Arc::new(view),
+                        place: Some(Place {
+                            x: p.x,
+                            y: p.y,
+                            width: p.width,
+                            z: p.z,
+                        }),
+                        from: None,
+                    })
                 })
                 .collect(),
         );
@@ -195,7 +201,9 @@ impl Canvas {
                     y: p.y,
                     width: p.width,
                     z: p.z,
-                    view: (*sheet.view).clone(),
+                    content: PlacementContent::View {
+                        view: (*sheet.view).clone(),
+                    },
                 })
                 .await
             }

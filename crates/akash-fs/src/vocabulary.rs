@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::{
     describe::Field,
-    meaning::{Direction, Meaning, NOWHERE, closeness},
+    meaning::{Direction, Meaning, closeness},
     words::stem,
 };
 
@@ -18,15 +18,17 @@ const LONGEST_WORD: usize = 40;
 pub(crate) struct Vocabulary {
     ids: HashMap<String, u32>,
     known: Vec<Known>,
-    /// What each known word means.
-    directions: Vec<Direction>,
     /// Places in `known` whose word is gone from the store.
     free: Vec<u32>,
 }
 
+#[derive(Default)]
 struct Known {
     plain: String,
     stem: String,
+    /// What it means. Nothing for noise, because a store can hold any amount of that
+    /// and a direction takes far more room than the word.
+    direction: Option<Box<Direction>>,
     letters: u32,
     stem_letters: u32,
     /// How often it is used. Nothing matches a word that is gone from the store.
@@ -35,6 +37,13 @@ struct Known {
     as_name: u32,
     /// How often it says what kind of thing an item is.
     as_kind: u32,
+}
+
+impl Known {
+    fn closeness(&self, direction: &Direction) -> f32 {
+        let own = self.direction.as_deref();
+        own.map_or(0.0, |own| closeness(direction, own))
+    }
 }
 
 /// One word as it was asked.
@@ -97,23 +106,14 @@ impl Vocabulary {
                     letters: letters(plain),
                     stem_letters: letters(&stem),
                     stem,
-                    uses: 0,
-                    as_name: 0,
-                    as_kind: 0,
+                    direction: meaning.of_word(plain).map(Box::new),
+                    ..Known::default()
                 };
-                let direction = meaning.of_word(plain).unwrap_or(NOWHERE);
-                let id = match self.free.pop() {
-                    Some(id) => {
-                        self.known[id as usize] = known;
-                        self.directions[id as usize] = direction;
-                        id
-                    }
-                    None => {
-                        self.known.push(known);
-                        self.directions.push(direction);
-                        self.known.len() as u32 - 1
-                    }
-                };
+                let id = self.free.pop().unwrap_or_else(|| {
+                    self.known.push(Known::default());
+                    self.known.len() as u32 - 1
+                });
+                self.known[id as usize] = known;
                 self.ids.insert(plain.into(), id);
                 id
             }
@@ -133,6 +133,7 @@ impl Vocabulary {
         known.as_kind -= u32::from(field == Field::Kind);
         if known.uses == 0 {
             self.ids.remove(&known.plain);
+            *known = Known::default();
             self.free.push(word);
         }
     }
@@ -220,7 +221,7 @@ impl Vocabulary {
         self.in_use()
             .filter(|(_, known)| known.stem_letters == wanted && known.stem == stem)
             .map(|(word, known)| {
-                let near = direction.map_or(1.0, |own| closeness(own, &self.directions[word]));
+                let near = direction.map_or(1.0, |own| known.closeness(own));
                 match known.plain == plain {
                     true => (word, 1.0),
                     false => (word, ((near - 0.1) / 0.4).clamp(0.3, 1.0) * 0.9),
@@ -301,7 +302,7 @@ impl Vocabulary {
             .collect();
         for (word, known) in self.in_use() {
             for (term, plain, direction) in &wanted {
-                let near = closeness(direction, &self.directions[word]);
+                let near = known.closeness(direction);
                 // "Head" is close to "headcount" only because it is a part of it.
                 let is_part = || known.plain.contains(*plain) || plain.contains(&known.plain);
                 if near >= LEAST && !is_part() {
