@@ -276,7 +276,13 @@ fn render(
             } else if requested.is_none() && (preview == 0 || files.len() >= 64) {
                 Some(DiffIssue::FileRequired)
             } else {
-                match hunks(objects, a, b, after.working.remove(path)) {
+                match hunks(
+                    objects,
+                    a,
+                    b,
+                    after.working.remove(path),
+                    requested.is_some(),
+                ) {
                     Ok(hunks) => {
                         let cost = hunks
                             .iter()
@@ -317,6 +323,7 @@ fn hunks(
     a: Option<&(ObjectId, EntryMode)>,
     b: Option<&(ObjectId, EntryMode)>,
     disk: Option<Vec<u8>>,
+    one_file: bool,
 ) -> Result<Vec<akash_proto::DiffHunk>> {
     let mut blob = |entry: Option<&(ObjectId, EntryMode)>| match entry {
         Some((id, _)) => objects.read(*id, Kind::Blob),
@@ -327,7 +334,12 @@ fn hunks(
         Some(bytes) => bytes,
         None => blob(b)?,
     };
-    diff_text(text(&old)?, text(&new)?)
+    let (old, new) = (text(&old)?, text(&new)?);
+    if one_file {
+        akash_diff::diff_file(old, new).map_err(Error::from)
+    } else {
+        diff_text(old, new)
+    }
 }
 
 pub(super) fn text(bytes: &[u8]) -> Result<&str> {
