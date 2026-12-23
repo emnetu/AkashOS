@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use akash_kernel::{Kernel, OnVolume};
+use akash_kernel::{Kernel, OnVolume, Room, Volume};
 use redb::{
     Builder, Database, Durability, ReadOnlyTable, ReadableDatabase, ReadableTable,
     ReadableTableMetadata, TableDefinition, WriteTransaction,
@@ -89,6 +89,7 @@ pub(crate) struct Going {
 }
 
 pub(crate) struct Store {
+    volume: Arc<dyn Volume>,
     db: Database,
     failed: Arc<AtomicBool>,
     pub keys: Keys,
@@ -121,11 +122,12 @@ impl Store {
         if !create && volume.is_empty()? {
             return Ok(None);
         }
-        let volume = OnVolume::new(Arc::from(volume))?;
-        let failed = volume.failed();
+        let volume: Arc<dyn Volume> = Arc::from(volume);
+        let on_volume = OnVolume::new(volume.clone())?;
+        let failed = on_volume.failed();
         let db = Builder::new()
             .set_cache_size(CACHE_BYTES)
-            .create_with_backend(volume)?;
+            .create_with_backend(on_volume)?;
         let write = db.begin_write()?;
         write.open_table(PIECES)?;
         let mut used = 0;
@@ -148,6 +150,7 @@ impl Store {
         };
         write.commit()?;
         Ok(Some(Self {
+            volume,
             db,
             failed,
             keys,
@@ -187,6 +190,11 @@ impl Store {
     pub fn use_now(&self, checkpoints: [u64; 2]) {
         let mut in_use = self.in_use.lock().unwrap_or_else(PoisonError::into_inner);
         *in_use = checkpoints.into();
+    }
+
+    /// `None` where nobody can tell.
+    pub fn room(&self) -> Option<Room> {
+        self.volume.room().ok()
     }
 
     pub fn used(&self) -> u64 {

@@ -7,6 +7,7 @@
 //!
 //! Everything here blocks, so call it from a thread that may.
 
+mod drive;
 mod marks;
 mod plan;
 mod preview;
