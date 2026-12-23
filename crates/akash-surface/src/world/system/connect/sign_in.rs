@@ -144,6 +144,12 @@ fn Code(code: String) -> impl IntoView {
             field.select();
         }
     };
+    // On a second click Chrome can clear the selection after the click handler runs.
+    let keep_selection = |event: web_sys::MouseEvent| {
+        if event.button() == 0 {
+            event.prevent_default();
+        }
+    };
     let copy = move |event: web_sys::MouseEvent| {
         if !event.is_trusted() {
             return;
@@ -169,7 +175,7 @@ fn Code(code: String) -> impl IntoView {
     view! {
         <div class="line" style="flex-wrap:wrap">
             <input class="field" aria-label="GitHub code" data-field="code" node_ref=field
-                readonly prop:value=code on:click=move |_| select()
+                readonly prop:value=code on:mouseup=keep_selection on:click=move |_| select()
                 style="font-family:var(--code);font-size:var(--size-clock);width:100%" />
             <button class="secondary" on:click=copy>"Copy code"</button>
             <small role="status">{move || note.get()}</small>
