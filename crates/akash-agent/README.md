@@ -106,10 +106,14 @@ credentials, prompts or provider response bodies in diagnostics.
 runtime-generated inputs and a real `AkashFs` over `MemoryKernel`. No real
 Anthropic or OpenAI API key was available. ChatGPT sign-in, JWKS, token rotation,
 revocation, model discovery and streaming also use local stand-ins and fresh
-test signing keys, **not a live ChatGPT account**. For Quality builds only, feature
-`test-hooks` accepts `AKASH_TEST_PROVIDER_URL=http://127.0.0.1:<port>` with
-no path; the API-key adapters add `/v1`. This does not redirect OAuth traffic.
-Use only disposable data and simulated keys.
+test signing keys, **not a live ChatGPT account**.
+
+Normal builds ignore `AKASH_TEST_PROVIDER_URL`. For Quality, build with
+`cargo build -p akashd --features akash-agent/test-hooks` and set
+`AKASH_TEST_PROVIDER_URL=http://127.0.0.1:<port>` (no path). Both API-key
+adapters check `GET /v1/models/{model}` there, then use `POST /v1/messages`
+for Claude or `POST /v1/responses` for GPT. This does not redirect ChatGPT
+sign-in or plan requests. Use only disposable data and simulated keys.
 
 One live Copilot request through the signed-in CLI returned a valid plan for
 fictional unread mail, bound to the actual supplied item (4.04 s including
