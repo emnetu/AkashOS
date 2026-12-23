@@ -121,6 +121,15 @@ pub enum Deed {
         id: ItemId,
         action: ItemAction,
     },
+    /// Into the bin, at once. Undoing that change takes it out again, and so does
+    /// `BringBack`.
+    Delete {
+        id: ItemId,
+    },
+    /// Out of the bin, as it was.
+    BringBack {
+        id: ItemId,
+    },
 
     /// Understood, but AkashOS can't do it. `what` finishes "AkashOS can't …".
     NotPossible {
