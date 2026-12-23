@@ -119,6 +119,16 @@ test("What was open beside a project is gone after a restart, and leaves no empt
   await page.context().close();
 });
 
+test("From something that was opened far below a project, a restart leads back into the project", async () => {
+  const kept = memory();
+  const before = await look(kept, large);
+  await leaveAfter(before, () => enter(before, kept));
+  kept.view.y += 900;
+  const page = await look(kept, large);
+  assert.deepEqual(await cutOff(page, project), []);
+  await page.context().close();
+});
+
 test("An answer that is kept beside a project is still there after a restart, below the same heading", async () => {
   const kept = memory();
   const before = await look(kept, large);

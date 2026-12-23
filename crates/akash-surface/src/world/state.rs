@@ -733,7 +733,11 @@ impl World {
     /// The one in the middle of the window.
     pub fn nearest_place(&self) -> Option<Place> {
         let Camera { x, y, .. } = self.view.goal();
-        let far = |place: &Place| place.spot.get_untracked().distance(Point { x, y });
+        self.nearest_to(Point { x, y })
+    }
+
+    pub fn nearest_to(&self, spot: Point) -> Option<Place> {
+        let far = |place: &Place| place.spot.get_untracked().distance(spot);
         self.places.with_untracked(|places| {
             places
                 .iter()

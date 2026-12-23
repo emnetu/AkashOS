@@ -135,15 +135,17 @@ impl World {
         self.thing(self.at.get_untracked().thing?)
     }
 
-    /// The place on whose ground the middle of a view lies.
+    /// The place a view belongs to: the one on whose ground its middle lies. What was opened
+    /// may stand further out, and then it is the nearest.
     fn place_at(&self, view: Camera) -> Option<Place> {
-        let middle = dot(Point {
+        let middle = Point {
             x: view.x,
             y: view.y,
-        });
-        let holds = |place: &&Place| layout::cell(place.spot.get_untracked()).holds(&middle);
+        };
+        let ground = |place: &&Place| layout::cell(place.spot.get_untracked()).holds(&dot(middle));
         self.places
-            .with_untracked(|places| places.iter().find(holds).copied())
+            .with_untracked(|places| places.iter().find(ground).copied())
+            .or_else(|| self.nearest_to(middle))
     }
 
     /// Everything that can be whole in sight there: a heading, a question, and whatever
