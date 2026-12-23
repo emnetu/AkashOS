@@ -32,6 +32,7 @@ use akash_proto::{
     Checkpoint, CheckpointDoing, CheckpointId, Covers, Interrupted, RestorePreview, RestoreScope,
     Restored,
 };
+use drive::rough;
 use marks::Marks;
 use plan::Plan;
 use progress::{Meter, Works};
@@ -40,7 +41,7 @@ use restore::Sides;
 pub use room::Limits;
 use store::{Going, Row, Store};
 use tokio::sync::watch;
-use tree::{DEEPEST, Node, Walk, Whole};
+use tree::{DEEPEST, Node, Walk, Walked, Whole};
 
 /// A larger file isn't kept.
 const MOST_FILE_BYTES: usize = 100 << 20;
@@ -67,6 +68,12 @@ pub enum Error {
     Unsupported,
     #[error("There isn't enough room to keep earlier versions.")]
     Full,
+    /// As [`Self::Full`], but found before anything was taken that others may need.
+    #[error(
+        "Keeping this version takes about {}. The disk has {} left, and AkashOS always leaves {} free.",
+        rough(*.needs), rough(*.free), rough(*.last)
+    )]
+    Short { needs: u64, free: u64, last: u64 },
     #[error("There isn't enough room in the folder of this project.")]
     NoRoom,
     #[error("The earlier versions of this project were kept with another key than this machine's.")]
@@ -416,7 +423,7 @@ impl Checkpoints {
             None => tree::count(folder)?,
         });
         let saved = walk.save(folder, newest.as_ref().map(|(_, whole)| whole.root))?;
-        let (whole, rest) = saved.ok_or(Error::NoFolder)?;
+        let Walked { whole, rest, needs } = saved.ok_or(Error::NoFolder)?;
         let newest = newest.map(|(number, _)| number);
         let same = |row: &Row| row.whole.as_ref().is_some_and(|it| it.root == whole.root);
         // Something follows from that look, so it gets another name and time.
@@ -450,7 +457,7 @@ impl Checkpoints {
             by_hand,
             whole: Some(whole),
         };
-        let number = store.write(|change| {
+        let written = store.write(|change| {
             change.pieces(&rest)?;
             match looked {
                 // Unless a file was saved meanwhile, or the person kept it.
@@ -460,8 +467,12 @@ impl Checkpoints {
                 }
                 _ => change.checkpoint(&*self.kernel, &row),
             }
-        })?;
-        Ok((number, row))
+        });
+        match written {
+            Ok(number) => Ok((number, row)),
+            Err(Error::Short { .. }) => Err(store.short(needs)),
+            Err(error) => Err(error),
+        }
     }
 
     /// All checkpoints of a project, the newest first.
