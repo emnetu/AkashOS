@@ -18,10 +18,21 @@ pub(crate) struct Told {
     pub refused: Option<&'static str>,
     /// It is about something of theirs, like an appointment.
     pub item: bool,
+    /// A day or a time is said.
+    pub time: bool,
+    /// How much of what weighs something their things explain, from 0 to 1. `None` when nothing
+    /// in it does.
+    pub explained: Option<f32>,
+    /// It asks for a number that is counted for them, and nothing about it is unknown.
+    pub counted: bool,
+    /// It asks what needs them, or what they missed.
+    pub day: bool,
     /// Somebody is named.
     pub person: bool,
     /// The words for things they keep in AkashOS, like "calendar" and "note".
     pub kinds: Vec<String>,
+    /// "Overdue", "important", "needs a reply".
+    pub state: bool,
 }
 
 /// Verbs that nearly always mean software.
@@ -33,8 +44,7 @@ const DOES: &str =
     generate correct adjust reorder rework introduce extend drop strip disable enable update change
     document bump";
 /// Verbs that are said of much else, too. The rest has to be about software.
-const ASKS: &str =
-    "run test check review explain describe sort analyse analyze measure profile trace
+const ASKS: &str = "run test check review sort analyse analyze measure profile trace
     investigate look_into find_out figure_out build format get make write draft rewrite reword
     shorten translate convert clean tidy design";
 /// Nouns as often as verbs: "test results", "update log". They need more than a noun after them.
@@ -42,7 +52,7 @@ const NOUNS: &str = "run test check review build format support handle document 
     split merge draft drop strip trace profile measure port sort bump wire";
 /// What only AkashOS or the world outside can do, whatever it is done to.
 const NEVER: &str = "show tell give list find search look see read open go come take bring pull compare
-    chart plot graph count summarise summarize recap rank plan call ring text phone email mail message
+    chart plot graph count summarise summarize recap explain describe rank plan call ring text phone email mail message
     send reply forward book order buy pay reserve schedule remind cancel subscribe unsubscribe print
     play wake commit deploy push publish release sign share invite post turn switch close undo let ask
     start stop use thank wait keep leave say help think want need put clear throw";
@@ -74,6 +84,12 @@ const PARTS: &str = "code test typo bug function method class module package cra
     component toggle tooltip spinner animation scroll login logout signup dashboard settings layout
     style css font theme icon state variable constant file folder syntax regex string loop leak async
     callback argument parameter interface feature app website site screen timeout token session selector";
+
+/// Whether software is made of this, or it goes wrong with it.
+pub(crate) fn is_software(word: &str) -> bool {
+    let ends = |end: &str| word.strip_suffix(end).is_some_and(|word| has(PARTS, word));
+    has(PARTS, word) || ends("s") || ends("es")
+}
 
 fn has(row: &str, word: &str) -> bool {
     row.split_whitespace().any(|w| w == word)
@@ -168,10 +184,7 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
     if verb == "get" && !rest.iter().any(|word| word == "to") {
         return None;
     }
-    let about = |word: &&String| {
-        let one = word.strip_suffix("es").unwrap_or(word);
-        has(PARTS, word) || has(PARTS, one) || has(PARTS, word.strip_suffix('s').unwrap_or(word))
-    };
+    let about = |word: &&String| is_software(word);
     let telling: Vec<&String> = rest
         .iter()
         .filter(object)
@@ -189,6 +202,7 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
         None => here.places.iter().filter(holds).collect(),
     };
     let told = told();
+    let item = told.item || told.time;
     // "The email" is theirs, so it proves nothing about software.
     let kind = |word: &str| {
         told.kinds
@@ -217,7 +231,7 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
         .any(|word| word.roles.meets(screen));
     let software = has(SOFTWARE, &verb)
         || about(&&verb)
-        || here_is.is_some() && shown && !told.item
+        || here_is.is_some() && shown && !item
         || rest.iter().any(|word| proves(&word))
         || !holding.is_empty()
         || named.is_some();
@@ -231,12 +245,12 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
             .is_none_or(|next| !object(&next) || next == "about");
         word == "my" || kind(word) && (last || has("the our this that these those all", before))
     });
-    let theirs = told.item || told.person || mine;
+    let theirs = item || told.person || mine;
     let meant = !outside
         && match here_is {
             Some(_) if has(DOES, &verb) => software || !theirs,
             Some(_) => software && !(mine && has(ASKS, &verb)),
-            None => software && !told.item,
+            None => software && !item,
         };
     if !meant {
         return None;

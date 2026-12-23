@@ -4,7 +4,10 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, KeyboardEvent};
 
 use super::{Crew, Group, Thing, lines, sample, together};
-use crate::canvas::cards::format::length;
+use crate::{
+    canvas::cards::format::length,
+    world::keys::{self, Keys},
+};
 
 #[derive(Clone, Default)]
 pub(super) struct Draft {
@@ -208,6 +211,13 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
             e.prevent_default();
             return;
         }
+        if trusted(&e) && keys::pressed("F9", &e) {
+            e.prevent_default();
+            if !e.repeat() && !pending() {
+                stop();
+            }
+            return;
+        }
         if !plain(&e) {
             return;
         }
@@ -222,7 +232,6 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
         let writing = input && picked.is_none() && draft.with_untracked(|d| !d.text.is_empty());
         match e.key().as_str() {
             "Escape" => world.close(thing),
-            "F9" if !e.repeat() => stop(),
             "Enter" if input && !e.shift_key() && !pending() => answer(),
             "ArrowDown" if (input || radio.is_some()) && !writing && count > 0 => {
                 pick(picked.map_or(0, |at| (at + 1).min(count - 1)));
@@ -346,28 +355,27 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
                 <button class="primary" disabled=pending
                     aria-disabled=move || draft.with(|d| d.reply().is_none()).to_string()
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { answer(); }>
-                    <kbd class="w-agents-enter" aria-hidden="true">"Enter"</kbd> {if n == 1 { "Answer".into() } else { format!("Answer all {n}") }}
+                    <Keys of="Enter" attr:class="w-agents-enter" attr:aria-hidden="true" /> {if n == 1 { "Answer".into() } else { format!("Answer all {n}") }}
                 </button>
-                <button class="secondary" aria-keyshortcuts="F9" disabled=pending on:click=move |e| if e.is_trusted() { stop(); }>
-                    <kbd aria-hidden="true">"F9"</kbd> "Stop " {stop_whom}
+                <button class="secondary" aria-keyshortcuts=keys::spoken("F9") disabled=pending on:click=move |e| if e.is_trusted() { stop(); }>
+                    <Keys of="F9" attr:aria-hidden="true" /> "Stop " {stop_whom}
                 </button>
                 <small>{scope}</small>
                 <span role="status">{move || if pending() { "Sending…" } else { nudge.get() }}</span>
                 <button class="secondary w-agents-back" on:click=move |_| world.close(thing)>
-                    <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
+                    "Back to your line"
                 </button>
             </footer>
         </section>
     }.into_any()
 }
 
+pub(super) fn trusted(e: &KeyboardEvent) -> bool {
+    e.is_trusted() && !e.is_composing() && e.key_code() != 229
+}
+
 pub(super) fn plain(e: &KeyboardEvent) -> bool {
-    e.is_trusted()
-        && !e.is_composing()
-        && e.key_code() != 229
-        && !e.ctrl_key()
-        && !e.meta_key()
-        && !e.alt_key()
+    trusted(e) && !e.ctrl_key() && !e.meta_key() && !e.alt_key()
 }
 
 fn outcome(
@@ -383,8 +391,8 @@ fn outcome(
     let resume = (run.state == akash_proto::RunState::Stopped).then(|| {
         let who = if group.count() > 1 { "them".into() } else { who.clone() };
         view! {
-            <button class="secondary" aria-keyshortcuts="F9" on:click=move |e| if e.is_trusted() { crew.toggle_question(); }>
-                <kbd aria-hidden="true">"F9"</kbd> "Let " {who} " go on"
+            <button class="secondary" aria-keyshortcuts=keys::spoken("F9") on:click=move |e| if e.is_trusted() { crew.toggle_question(); }>
+                <Keys of="F9" attr:aria-hidden="true" /> "Let " {who} " go on"
             </button>
         }
     });
