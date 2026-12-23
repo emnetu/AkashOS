@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use akash_proto::{Notice, NoticeReason, Stage};
+use akash_proto::{Deed, Notice, NoticeReason, ProviderId, ProviderState, Stage};
 use leptos::prelude::*;
 
-use super::{Body, Here, State, question::name};
-use crate::onboarding::plan;
+use super::{Asks, Body, Here, State, question::name};
+use crate::{onboarding::plan, world::state::World};
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.
 const LONG: Duration = Duration::from_secs(8);
@@ -87,11 +87,14 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
     } = notice;
     let shell = world.shell;
     let limited = move || reason == NoticeReason::UsageLimit && plan::using(shell);
+    // Without a model nobody reads a project, however often someone asks.
+    let reads = body.asks.with_value(|asks| matches!(asks, Asks::Reader(_)));
+    let alone = move || reads && is_alone(world);
     view! {
         <Asked />
         <div class="w-answer-nothing" role="alert" data-testid="notice" data-reason=named(reason)>
             <h1 data-size="sentence">{title}</h1>
-            <p>{detail}</p>
+            {(!detail.is_empty()).then(|| view! { <p>{detail}</p> })}
         </div>
         <p class="line">
             {can_compose_locally
@@ -106,13 +109,22 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                         </button>
                     }
                 })}
-            <button
-                type="button"
-                class="link"
-                on:click=move |_| body.begin(world, false, || {})
+            <Show
+                when=alone
+                fallback=move || {
+                    view! {
+                        <button
+                            type="button"
+                            class="link"
+                            on:click=move |_| body.begin(world, false, || {})
+                        >
+                            "Ask again"
+                        </button>
+                    }
+                }
             >
-                "Ask again"
-            </button>
+                <Connect class="primary" />
+            </Show>
             {move || {
                 limited()
                     .then(|| {
@@ -132,9 +144,29 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
     }
 }
 
+/// Whether there is no model yet that could do more.
+pub fn is_alone(world: World) -> bool {
+    let connected = |state: &ProviderState| matches!(state, ProviderState::Connected { .. });
+    let providers = world.shell.providers;
+    providers.with(|all| !all.iter().any(|one| connected(&one.state)))
+}
+
+/// The way to a first model.
+#[component]
+pub fn Connect(class: &'static str) -> impl IntoView {
+    let Here { world, .. } = Here::expect();
+    let provider = ProviderId::Copilot;
+    view! {
+        <button type="button" class=class on:click=move |_| world.run(Deed::Connect { provider })>
+            "Connect "
+            {name(provider)}
+        </button>
+    }
+}
+
 /// The question stands where it will stand above the answer.
 #[component]
-fn Asked() -> impl IntoView {
+pub fn Asked() -> impl IntoView {
     let Here { thing, .. } = Here::expect();
     view! { <p class="w-answer-about">{move || thing.title.get()}</p> }
 }

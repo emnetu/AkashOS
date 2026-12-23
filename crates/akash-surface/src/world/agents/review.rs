@@ -47,7 +47,7 @@ pub(super) fn open(crew: Crew, id: &RunId) {
     {
         return crew.show(asked);
     }
-    if !available(&run) {
+    if super::reader::only_reads(&run) || !available(&run) {
         return crew.follow(id);
     }
     let task = match run.task.char_indices().nth(40) {
