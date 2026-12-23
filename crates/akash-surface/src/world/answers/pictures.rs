@@ -1,7 +1,7 @@
 //! Pictures. One is as large as there is room for it, an album stands in a row, and of
 //! several albums each has a line.
 
-use akash_proto::{Card, Item, ItemBody, Media, ViewSpec};
+use akash_proto::{Card, Emphasis, Item, ItemBody, Media, ViewSpec};
 use leptos::prelude::*;
 
 use super::{
@@ -22,31 +22,29 @@ use crate::canvas::{
 const NAMES: f64 = 200.0;
 /// What the headline and the foot of an answer leave in a window.
 const HIGH: f64 = 510.0;
-/// How high a picture gets when it is the answer, and beside other things.
+/// How high a picture gets when it is the answer, when it was chosen from the answer, and
+/// beside other things.
+const ONLY: f64 = 540.0;
 const LARGE: f64 = 440.0;
 const BESIDE: f64 = 340.0;
-/// Below this an upright picture leaves its words more room beside it than below.
-const UPRIGHT: f64 = 0.9;
 
 /// `None` when there is something else in the card. Then a table shows all of it.
 pub fn piece(card: &Card, head: Head, around: &Around) -> Option<AnyView> {
     let clock = Here::expect().clock.get_untracked();
     let shots = card.items.iter().map(|item| shot(item, clock));
     let shots = shots.collect::<Option<Vec<_>>>()?;
-    let large = if around.alone { LARGE } else { BESIDE };
     if let [shot] = shots.as_slice() {
         let titled = around.alone && WHOLE.contains(&card.variant.as_str());
+        let tall = if around.alone { ONLY } else { BESIDE };
         let (id, shot) = (shot.id.clone(), shot.clone());
-        let wide = if around.alone { WIDE } else { WIDE / 2.0 };
-        let tall = large.min(wide / shot.ratio);
-        let beside = titled && shot.ratio < UPRIGHT;
         let one = view! {
             <section class="part pictures" data-testid="item" data-item-id=id>
-                <Large shots=vec![shot] at=Signal::stored(0) tall beside titled />
+                <Large shots=vec![shot] at=Signal::stored(0) tall beside=around.alone titled />
             </section>
         };
         return Some(one.into_any());
     }
+    let large = if around.alone { LARGE } else { BESIDE };
     let whole = format!("All {}", count(shots.len() as i64));
     let name = head.says.clone().unwrap_or_else(|| typeset(&around.title));
     let several = grouped(&card.items).filter(|_| around.alone);
@@ -66,13 +64,28 @@ pub fn piece(card: &Card, head: Head, around: &Around) -> Option<AnyView> {
             large,
             alone: true,
         },
-        (None, false) => Room {
-            wide: WIDE / 2.0,
-            high: HIGH / 2.0,
-            most: 130.0,
-            large,
-            alone: false,
-        },
+        (None, false) => {
+            // What was asked for first gets the room, and the rest stays a strip.
+            let (high, most) = match card.emphasis {
+                Emphasis::Hero => (460.0, 260.0),
+                Emphasis::Regular | Emphasis::Quiet => (150.0, 130.0),
+            };
+            Room {
+                wide: WIDE / 2.0,
+                high,
+                most,
+                large,
+                alone: false,
+            }
+        }
+    };
+    // The line that is read says when and where, until something is read.
+    let head = Head {
+        about: head.about.or_else(|| {
+            let about = about(&card.items.iter().collect::<Vec<_>>(), clock);
+            (!around.alone && !about.is_empty()).then(|| about.join(" \u{b7} "))
+        }),
+        ..head
     };
     let albums = several.unwrap_or_else(|| {
         vec![Album {
@@ -141,18 +154,22 @@ pub fn are_names(view: &ViewSpec, said: &str) -> bool {
     left.all(|word| matches!(word, "" | "and"))
 }
 
-/// Its name, "29 November" and "Small Hours, the studio". How many there are can be seen.
 fn album((name, items): (&str, Vec<&Item>), clock: Clock) -> Album {
-    let place = |item: &Item| pictured(item).and_then(|media| media.place.clone());
-    let shared = place(items[0])
-        .filter(|first| items.iter().all(|item| place(item).as_ref() == Some(first)));
-    let about = [taken(&items, clock), shared.as_deref().map(typeset)];
     Album {
         name: typeset(name),
-        about: about.into_iter().flatten().collect(),
-        way: Some(Way::ask(&format!("Show the photos from {name}"))),
+        about: about(&items, clock),
+        way: Some(Way::ask(&format!("Show all photos of {name}"))),
         shots: items.iter().filter_map(|item| shot(item, clock)).collect(),
     }
+}
+
+/// "29 November" and "Small Hours, the studio". How many there are can be seen.
+fn about(items: &[&Item], clock: Clock) -> Vec<String> {
+    let place = |item: &Item| pictured(item).and_then(|media| media.place.clone());
+    let first = items.first().and_then(|item| place(item));
+    let shared = first.filter(|first| items.iter().all(|item| place(item).as_ref() == Some(first)));
+    let about = [taken(items, clock), shared.as_deref().map(typeset)];
+    about.into_iter().flatten().collect()
 }
 
 /// "29 November", or "16 to 17 November".
