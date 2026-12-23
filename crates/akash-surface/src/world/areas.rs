@@ -137,6 +137,16 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     things
 }
 
+/// Whether this has done its part and needs nobody. As soon as nobody's work moves for that,
+/// it gives its column away and stands small at the foot of its project, with its title and its
+/// line. Whoever goes into it has it beside the work again.
+pub fn rests(world: World, body: &Body) -> bool {
+    match body {
+        Body::Agents(body) => agents::rests(world, body),
+        _ => false,
+    }
+}
+
 /// What is going on in a project, for the sheet while few projects share it: what has
 /// changed, the latest commits, what runs. `room` is how many rows a list may have there.
 /// Without it a project has its name, its sentence and its question.

@@ -131,10 +131,10 @@ impl Sheet {
             },
             // The desk has no card as long as it is empty.
             None => {
-                let (sky, frame) = (world.view.screen(), world.frame(place));
+                let margin = world.room.get_untracked().margin();
                 Point {
-                    x: (sky.w - frame.w * FAR) / 2.0,
-                    y: self.down.get_value() + (sky.h - frame.h * FAR) / 2.0,
+                    x: margin.w,
+                    y: self.down.get_value() + margin.h,
                 }
             }
         };
