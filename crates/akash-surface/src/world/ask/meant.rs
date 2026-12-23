@@ -386,13 +386,16 @@ mod tests {
 
     #[test]
     fn what_this_window_cannot_do_says_so_unless_something_else_is_left() {
-        let history = || offer("Show everything that changed", Deed::ShowHistory);
+        let terminal = || {
+            let project = ProjectId("crossing".into());
+            offer("Open a terminal", Deed::OpenTerminal { project })
+        };
         assert_eq!(
-            labels(&possible(vec![offer("Help", Deed::Help), history()])),
+            labels(&possible(vec![offer("Help", Deed::Help), terminal()])),
             ["Help"]
         );
-        let alone = possible(vec![history()]);
-        let effect = "This window can't show everything that changed yet";
+        let alone = possible(vec![terminal()]);
+        let effect = "This window can't open a terminal yet";
         assert_eq!(alone[0].effect, effect);
         assert!(matches!(alone[0].deed, Deed::NotPossible { .. }));
         assert!(possible(Vec::new()).is_empty());

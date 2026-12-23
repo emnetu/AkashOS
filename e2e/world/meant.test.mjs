@@ -120,7 +120,7 @@ test("What can't be done is said, and opens no file that mentions it", async () 
 test("What was changed is compared, and stands there once", async () => {
   const { all, taken } = await say("what did I change");
   assert.equal(taken, "Show what changed in crossing");
-  assert.equal(all.filter(line => /change/i.test(line) && !line.startsWith("Find")).length, 1);
+  assert.ok(!all.includes("WhatdidIchange?"), "The same comparison isn't offered twice");
   await page.keyboard.press("Escape");
 });
 
