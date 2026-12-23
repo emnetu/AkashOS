@@ -1,156 +1,302 @@
-//! Change over time: a few values side by side, or many as grains with what they come to.
+//! Change over time: what every day came to. What can be counted lies there in grains, a
+//! large total stands as a column or a line, and a reading is a line that says nothing
+//! about zero.
+
+use std::fmt::Write;
 
 use leptos::prelude::*;
 
 use super::{
     Head, Heading,
-    plot::{Drawing, Grain, Plot, Words},
+    plot::{Drawing, Walk},
 };
 
-/// One value of a few.
+/// One day, or a few of them together.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Point {
-    /// "14 Jan".
-    pub name: String,
-    /// How much and how that is written, or why nobody knows.
-    pub value: Result<(f64, String), String>,
-    /// It is an estimate, and may be as much as this.
-    pub high: Option<f64>,
-    /// It isn't over, so nothing leads to it: a line down to half a week would be a lie.
-    pub so_far: bool,
-}
-
-/// `fits` is how many words have room side by side. Of the others, the largest and the last
-/// have words, and all of them can be read.
-#[component]
-pub fn Few(head: Head, points: Vec<Point>, fits: usize) -> impl IntoView {
-    const HEIGHT: f64 = 158.0;
-    const TOP: f64 = 34.0;
-    const BASE: f64 = HEIGHT - 26.0;
-    let read = RwSignal::new(None::<String>);
-    let count = points.len();
-    let of = |point: &Point| point.value.as_ref().map(|(value, _)| *value).ok();
-    let most = points
-        .iter()
-        .filter_map(|point| point.high.or(of(point)))
-        .fold(0.0, f64::max);
-    let x = |at: usize| (at as f64 + 0.5) / count as f64;
-    let y = |value: f64| {
-        let share = if most > 0.0 { value / most } else { 0.0 };
-        BASE - (BASE - TOP) * share.clamp(0.0, 1.0)
-    };
-    let largest = (0..count)
-        .filter(|at| of(&points[*at]).is_some())
-        .max_by(|a, b| {
-            of(&points[*a])
-                .partial_cmp(&of(&points[*b]))
-                .expect("numbers")
-        });
-    let every = count.div_ceil(fits.max(1));
-    // Counted from the end, because the last one is the newest.
-    let named = |at: usize| (count - 1 - at).is_multiple_of(every);
-    let told = |at: usize| every == 1 || Some(at) == largest || at + 1 == count;
-
-    let mut under = Drawing::default();
-    let mut over = Drawing::default();
-    let mut words = Vec::new();
-    let mut grains = Vec::new();
-    under.rule((0.0, BASE), (1.0, BASE), "hair");
-    for (at, point) in points.iter().enumerate() {
-        if named(at) {
-            words.push(Words::new(x(at), BASE + 8.0, "", point.name.clone()));
-        }
-        let (value, text) = match &point.value {
-            Ok((value, text)) => (*value, text),
-            Err(why) => {
-                words.push(Words::new(x(at), y(most * 0.62) - 8.0, "", why.clone()));
-                continue;
-            }
-        };
-        let next = points.get(at + 1);
-        match point.high {
-            Some(high) => {
-                under.guess(at as u32 + 7, 70, |dice| {
-                    let far = value + (high - value) * dice.normal() / 1.7;
-                    (x(at) + 0.011 * dice.normal(), y(far))
-                });
-            }
-            None => {
-                let after = next.filter(|next| next.high.is_none() && !next.so_far);
-                if let Some(after) = after.and_then(of) {
-                    under.rule((x(at), y(value)), (x(at + 1), y(after)), "stroke");
-                }
-                over.dot(x(at), y(value), 4.0, "ink");
-            }
-        }
-        let text = match (point.high, point.so_far) {
-            (Some(_), _) => format!("about {text}"),
-            (None, true) => format!("{text} so far"),
-            (None, false) => text.clone(),
-        };
-        if told(at) {
-            let top = y(point.high.unwrap_or(value)) - 27.0;
-            words.push(Words::new(x(at), top, "value", text.clone()));
-        }
-        grains.push(Grain {
-            x: x(at),
-            y: y(value),
-            r: 4.0,
-            main: true,
-            says: format!("{}: {text}", point.name),
-            way: None,
-        });
-    }
-    // Where everything has its words, there is nothing left to read.
-    let all = (0..count).all(|at| named(at) && told(at));
-    if all {
-        grains.clear();
-    }
-    view! {
-        <section class="part change-few" class:reading=move || read.with(Option::is_some)>
-            <Heading head read=(!all).then(|| read.into()) />
-            <Plot height=HEIGHT under over grains read words />
-        </section>
-    }
-}
-
-/// What several values come to: a stroke as long as the time they are from.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Stroke {
-    pub from: f64,
-    pub to: f64,
+pub struct Day {
+    /// Its middle, as a share of the width.
+    pub x: f64,
+    /// Where its value is, from the top.
     pub y: f64,
+    pub value: f64,
+    /// What is said while somebody reads it.
+    pub says: String,
+    /// It isn't over. Nothing leads to it: a line down to half a day would be a lie.
+    pub open: bool,
+    /// It is one of those that were asked about.
+    pub main: bool,
 }
 
-/// Many readings, each a grain, and strokes for what they come to. Nothing is drawn across a
-/// gap. Whoever calls this has worked out the places, so that a scale is chosen only once.
+/// How the days are drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Form {
+    /// One grain for each thing: how many lie side by side with much room and with little,
+    /// and how high one of them alone would be.
+    Piles {
+        wide: u32,
+        narrow: u32,
+        each: f64,
+    },
+    Columns,
+    /// The line through all values, and the ground under it if it begins at zero.
+    Line { path: String, area: Option<String> },
+}
+
+/// Words in a picture of days, at a share of the width.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Named {
+    pub x: f64,
+    pub text: String,
+    /// How much it was, where every day has room for that.
+    pub value: Option<String>,
+}
+
+/// A value that has its words beside the picture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub value: f64,
+    pub y: f64,
+    pub text: String,
+}
+
+/// A picture of days, measured before it is drawn. Heights are in pixels and places are
+/// shares of the width.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    /// How it is called aloud: "Sleep, day by day".
+    pub label: String,
+    pub height: f64,
+    /// Where the days stand.
+    pub base: f64,
+    /// Whether that is zero.
+    pub grounded: bool,
+    pub form: Form,
+    pub days: Vec<Day>,
+    /// How wide a day is, as a share of the width.
+    pub slot: f64,
+    pub named: Vec<Named>,
+    pub scale: Vec<Mark>,
+    pub goal: Option<Mark>,
+    /// Values that stand in the picture itself: which day, what it says, and whether that
+    /// stands below the line.
+    pub told: Vec<(usize, String, bool)>,
+}
+
+/// The unit the paths are drawn in. They are as wide as the picture.
+pub const WIDE: f64 = 1000.0;
+
 #[component]
-pub fn Many(
-    head: Head,
-    height: f64,
-    /// Where the values begin.
-    base: f64,
-    readings: Vec<Grain>,
-    strokes: Vec<Stroke>,
-    /// What was aimed for, as a line across.
-    #[prop(optional_no_strip)]
-    aim: Option<f64>,
-    words: Vec<Words>,
-) -> impl IntoView {
-    let read = RwSignal::new(None::<String>);
-    let mut under = Drawing::default();
-    under.rule((0.0, base), (1.0, base), "hair");
-    if let Some(aim) = aim {
-        under.rule((0.0, aim), (1.0, aim), "hair aim-at");
-    }
-    let mut over = Drawing::default();
-    for Stroke { from, to, y } in strokes {
-        over.rule((from, y), (to.max(from + 0.004), y), "stroke");
-    }
+pub fn Change(head: Head, picture: Picture) -> impl IntoView {
+    let walk = Walk::new(picture.days.len());
+    let says = StoredValue::new(
+        picture
+            .days
+            .iter()
+            .map(|day| day.says.clone())
+            .collect::<Vec<_>>(),
+    );
+    let says = move |at: usize| says.with_value(|says| says.get(at).cloned());
+    let read = Signal::derive(move || walk.at.get().and_then(says));
+    let place = {
+        let places: Vec<f64> = picture.days.iter().map(|day| day.x).collect();
+        move |x: f64| nearest(&places, x)
+    };
     view! {
-        <section class="part change-many" class:reading=move || read.with(Option::is_some)>
-            <Heading head read=Some(read.into()) />
-            <Plot height under over grains=readings read words />
+        <section class="part change" class:reading=move || walk.at.get().is_some()>
+            <Heading head read=Some(read) />
+            <div
+                class="plot days"
+                style=style(&picture)
+                node_ref=walk.node
+                role="slider"
+                tabindex="0"
+                aria-label=picture.label.clone()
+                aria-valuemin="0"
+                aria-valuemax=walk.count.saturating_sub(1).to_string()
+                aria-valuenow=move || walk.heard().to_string()
+                aria-valuetext=move || says(walk.heard())
+                on:pointermove=move |event| {
+                    if let Some((x, _, wide)) = walk.place(&event) {
+                        walk.go(place(x / wide));
+                    }
+                }
+                on:pointerleave=move |_| walk.go(None)
+                on:blur=move |_| walk.go(None)
+                on:keydown=move |event| {
+                    walk.step(&event);
+                }
+            >
+                {ground(&picture)}
+                {marks(&picture, walk)}
+                {words(&picture)}
+            </div>
         </section>
+    }
+}
+
+/// The closest of some places, in order from left to right.
+pub fn nearest(places: &[f64], x: f64) -> Option<usize> {
+    let near = places.iter().map(|place| (place - x).abs()).enumerate();
+    near.min_by(|(_, a), (_, b)| a.total_cmp(b)).map(|(at, _)| at)
+}
+
+fn style(picture: &Picture) -> String {
+    let foot = picture.height - picture.base;
+    let beside = picture.goal.iter().chain(&picture.scale);
+    let beside = beside.map(|mark| mark.text.chars().count()).max();
+    let beside = beside.map_or(0.0, |letters| letters as f64 * 0.56 + 0.9);
+    let mut style = format!(
+        "height:{:.0}px;--foot:{foot:.0}px;margin-right:{beside:.1}em;",
+        picture.height
+    );
+    if let Form::Piles { wide, narrow, each } = picture.form {
+        let _ = write!(style, "--wide:{wide};--narrow:{narrow};--each:{each:.3}px;");
+    }
+    style
+}
+
+/// How far a value is above the ground.
+fn above(picture: &Picture, value: f64, y: f64) -> String {
+    match picture.form {
+        // Whole rows of grains, so it depends on how many lie side by side.
+        Form::Piles { .. } => format!("calc(var(--foot) + {value} / var(--row) * var(--up))"),
+        _ => format!("{:.1}px", picture.height - y),
+    }
+}
+
+/// What the days stand on, and what they are measured by.
+fn ground(picture: &Picture) -> impl IntoView + use<> {
+    let line = |mark: &Mark, class: &'static str| {
+        let up = above(picture, mark.value, mark.y);
+        view! {
+            <i class=class style=format!("bottom:{up}")>
+                <span>{mark.text.clone()}</span>
+            </i>
+        }
+    };
+    let scale = picture.scale.iter().map(|mark| line(mark, "scale"));
+    let goal = picture.goal.as_ref().map(|mark| line(mark, "scale goal"));
+    view! {
+        <div class="ground" aria-hidden="true">
+            {picture.grounded.then(|| view! { <i class="scale" style="bottom:var(--foot)"></i> })}
+            {scale.collect_view()} {goal}
+        </div>
+    }
+}
+
+fn marks(picture: &Picture, walk: Walk) -> AnyView {
+    let height = picture.height;
+    let left = |day: &Day, wide: f64| {
+        let wide = picture.slot * wide;
+        format!(
+            "left:{:.3}%;width:{:.3}%;",
+            (day.x - wide / 2.0) * 100.0,
+            wide * 100.0
+        )
+    };
+    let days = picture.days.iter().enumerate();
+    match &picture.form {
+        Form::Piles { .. } => days
+            .map(|(at, day)| {
+                let style = format!("{}--n:{}", left(day, 0.74), day.value);
+                view! {
+                    <i
+                        class="pile"
+                        class:main=day.main
+                        class:read=move || walk.at.get() == Some(at)
+                        style=style
+                    ></i>
+                }
+            })
+            .collect_view()
+            .into_any(),
+        Form::Columns => days
+            .map(|(at, day)| {
+                let (top, bottom) = (day.y.min(picture.base), day.y.max(picture.base));
+                let style = format!(
+                    "{}top:{top:.1}px;height:{:.1}px",
+                    left(day, 0.66),
+                    bottom - top
+                );
+                view! {
+                    <i
+                        class="column"
+                        class:main=day.main
+                        class:open=day.open
+                        class:below=day.y > picture.base
+                        class:read=move || walk.at.get() == Some(at)
+                        style=style
+                    ></i>
+                }
+            })
+            .collect_view()
+            .into_any(),
+        Form::Line { path, area } => {
+            let mut beads = Drawing::default();
+            let few = picture.days.len() <= 45;
+            for day in picture.days.iter().filter(|day| few || day.open) {
+                beads.dot(day.x, day.y, 3.4, "ink");
+            }
+            let places: Vec<(f64, f64)> = picture.days.iter().map(|day| (day.x, day.y)).collect();
+            let chosen = move || {
+                let (x, y) = *places.get(walk.at.get()?)?;
+                let style = format!("left:{:.3}%;top:{y:.1}px", x * 100.0);
+                Some(view! { <i class="chosen" style=style></i> })
+            };
+            view! {
+                <svg
+                    aria-hidden="true"
+                    viewBox=format!("0 0 {WIDE} {height}")
+                    preserveAspectRatio="none"
+                >
+                    {area.clone().map(|area| view! { <path class="area" d=area></path> })}
+                    <path class="stroke" d=path.clone()></path>
+                </svg>
+                <svg aria-hidden="true" inner_html=beads.finish()></svg>
+                {chosen}
+            }
+            .into_any()
+        }
+    }
+}
+
+fn words(picture: &Picture) -> impl IntoView + use<> {
+    let base = picture.base;
+    let named = picture.named.iter().map(|named| {
+        let place = format!("left:{:.3}%;top:{:.0}px", named.x * 100.0, base + 7.0);
+        let value = named.value.clone();
+        view! {
+            <span class="at" style=place>
+                {value.map(|value| view! { <b>{value}</b> })}
+                {named.text.clone()}
+            </span>
+        }
+    });
+    let told = picture.told.iter().filter_map(|(at, text, below)| {
+        let day = picture.days.get(*at)?;
+        let class = match day.x {
+            x if x > 0.93 => "at value to",
+            x if x < 0.04 => "at value from",
+            _ => "at value",
+        };
+        let x = day.x + if day.x > 0.93 { picture.slot / 2.0 } else { 0.0 };
+        let place = if *below {
+            format!("left:{:.3}%;top:{:.1}px", x * 100.0, day.y + 7.0)
+        } else {
+            let row = match picture.form {
+                Form::Piles { .. } => "var(--up)",
+                _ => "7px",
+            };
+            let up = above(picture, day.value, day.y);
+            format!("left:{:.3}%;bottom:calc({up} + {row})", x * 100.0)
+        };
+        Some(view! {
+            <span class=class style=place>
+                {text.clone()}
+            </span>
+        })
+    });
+    view! {
+        <div aria-hidden="true">{named.collect_view()} {told.collect_view()}</div>
     }
 }
