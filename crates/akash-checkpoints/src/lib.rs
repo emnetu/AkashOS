@@ -149,7 +149,7 @@ impl Checkpoints {
         let folder = recovery.root().map_err(|_| Error::NoFolder)?;
         self.on(project.identity(), true, |store| {
             let _saving = store.saving.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut rows = store.rows()?.into_iter();
+            let mut rows = store.view()?.rows()?.into_iter();
             let newest = rows.find_map(|(number, row)| Some((number, row.whole.clone()?, row)));
             let before = newest.as_ref().map(|(_, whole, _)| whole.root);
             let at_ms = self.kernel.now_ms();
@@ -177,7 +177,7 @@ impl Checkpoints {
 
     /// All checkpoints of a project, the newest first.
     pub fn list(&self, project: &dyn Project) -> Result<Vec<Checkpoint>> {
-        let rows = match self.on(project.identity(), false, Store::rows) {
+        let rows = match self.on(project.identity(), false, |store| store.view()?.rows()) {
             Err(Error::Gone) => Vec::new(),
             rows => rows?,
         };
@@ -206,12 +206,13 @@ impl Checkpoints {
     pub fn version(&self, checkpoint: &CheckpointId, path: &str) -> Result<Option<Version>> {
         let (identity, number) = parts(checkpoint)?;
         self.on(identity, false, |store| {
-            let row = store.row(number)?;
+            let view = store.view()?;
+            let row = view.row(number)?;
             if let Some(whole) = &row.whole {
-                return match tree::find(store, whole.root, path)? {
+                return match tree::find(&view, whole.root, path)? {
                     None => Ok(None),
                     Some(Node::File(file)) => Ok(Some(Version {
-                        data: store.contents(file.bytes, &file.pieces)?,
+                        data: view.contents(file.bytes, &file.pieces)?,
                         executable: file.mode & 0o100 != 0,
                     })),
                     Some(_) => Err(Error::NotKept(path.into())),
@@ -221,7 +222,7 @@ impl Checkpoints {
             let (_, file) = kept.ok_or_else(|| Error::NotKept(path.into()))?;
             let version = |file: &store::File| {
                 Ok(Version {
-                    data: store.contents(file.bytes, &file.pieces)?,
+                    data: view.contents(file.bytes, &file.pieces)?,
                     executable: file.executable,
                 })
             };
@@ -320,6 +321,7 @@ fn shown(project: &dyn Project, number: u64, row: Row) -> Checkpoint {
                 paths: row.files.into_iter().map(|(path, _)| path).collect(),
             },
         },
+        interrupted: None,
     }
 }
 

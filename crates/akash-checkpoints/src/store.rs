@@ -8,7 +8,7 @@ use std::{
 
 use akash_kernel::{Kernel, OnVolume};
 use redb::{
-    Builder, Database, Durability, ReadableDatabase, ReadableTable, TableDefinition,
+    Builder, Database, Durability, ReadOnlyTable, ReadableDatabase, ReadableTable, TableDefinition,
     WriteTransaction,
 };
 use serde::{Deserialize, Serialize};
@@ -133,27 +133,51 @@ impl Store {
         names.map(|entry| Ok(Name(*entry?.0.value()))).collect()
     }
 
+    pub fn view(&self) -> Result<View<'_>> {
+        let read = self.db.begin_read()?;
+        Ok(View {
+            keys: &self.keys,
+
+            rows: read.open_table(CHECKPOINTS)?,
+            pieces: read.open_table(PIECES)?,
+        })
+    }
+
+    /// The newest checkpoint of what `path` was before it became `now`.
+    pub fn before(&self, path: &str, now: &[u8]) -> Result<Option<u64>> {
+        let became = self.db.begin_read()?.open_table(BECAME)?;
+        let found = became.get(&self.keys.name(&became_as(path, now)).0)?;
+        Ok(found.map(|number| number.value()))
+    }
+}
+
+/// All of it as it was at one moment, whatever is written or forgotten meanwhile.
+pub(crate) struct View<'a> {
+    pub keys: &'a Keys,
+
+    rows: ReadOnlyTable<u64, &'static [u8]>,
+    pieces: ReadOnlyTable<&'static [u8; 32], &'static [u8]>,
+}
+
+impl View<'_> {
     pub fn row(&self, number: u64) -> Result<Row> {
-        let rows = self.db.begin_read()?.open_table(CHECKPOINTS)?;
-        let sealed = rows.get(number)?.ok_or(Error::Gone)?;
-        unseal_row(&self.keys, number, sealed.value())
+        let sealed = self.rows.get(number)?.ok_or(Error::Gone)?;
+        unseal_row(self.keys, number, sealed.value())
     }
 
     /// The newest first.
     pub fn rows(&self) -> Result<Vec<(u64, Row)>> {
-        let rows = self.db.begin_read()?.open_table(CHECKPOINTS)?;
-        let rows = rows.iter()?.rev();
+        let rows = self.rows.iter()?.rev();
         rows.map(|entry| {
             let (number, sealed) = entry?;
             let number = number.value();
-            Ok((number, unseal_row(&self.keys, number, sealed.value())?))
+            Ok((number, unseal_row(self.keys, number, sealed.value())?))
         })
         .collect()
     }
 
     pub fn piece(&self, name: &Name) -> Result<Vec<u8>> {
-        let pieces = self.db.begin_read()?.open_table(PIECES)?;
-        let sealed = pieces.get(&name.0)?.ok_or(Error::Damaged)?;
+        let sealed = self.pieces.get(&name.0)?.ok_or(Error::Damaged)?;
         self.keys.unseal(name, sealed.value())
     }
 
@@ -167,13 +191,6 @@ impl Store {
             contents.extend(self.piece(name)?);
         }
         Ok(contents)
-    }
-
-    /// The newest checkpoint of what `path` was before it became `now`.
-    pub fn before(&self, path: &str, now: &[u8]) -> Result<Option<u64>> {
-        let became = self.db.begin_read()?.open_table(BECAME)?;
-        let found = became.get(&self.keys.name(&became_as(path, now)).0)?;
-        Ok(found.map(|number| number.value()))
     }
 }
 

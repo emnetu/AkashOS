@@ -23,7 +23,8 @@ use crate::project::{DENIED, ProjectDir, descend, plain_file, sync_parent};
 #[derive(Clone)]
 pub struct ProjectRecovery(Arc<ProjectDir>);
 
-/// An open folder. It stays the same one, whatever happens to its name.
+/// An open folder. It stays the same one, whatever happens to its name. What is put here or
+/// removed is only certain to survive a power cut after [`Self::sync`].
 pub struct RecoveryFolder<'a> {
     project: &'a ProjectDir,
     dir: Dir,
@@ -111,6 +112,17 @@ impl RecoveryFolder<'_> {
         Ok((to.into_os_string(), Fingerprint::of(&meta)))
     }
 
+    /// Whether this name is taken. Where upper and lower case are the same, also by another
+    /// spelling, which [`Self::entries`] shows.
+    pub fn has(&self, name: &OsStr) -> io::Result<bool> {
+        leaf(name)?;
+        match self.dir.symlink_metadata(name) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn mode(&self) -> io::Result<u32> {
         Ok(mode(&self.dir.dir_metadata()?))
     }
@@ -137,37 +149,39 @@ impl RecoveryFolder<'_> {
         let Some(expected) = expected else {
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
+            // Nobody may read a private file while it is written.
+            #[cfg(unix)]
+            {
+                use cap_std::fs::OpenOptionsExt;
+                options.mode(mode & 0o700);
+            }
             let mut file = self.dir.open_with(name, &options)?;
             let written = fill(&mut file).and_then(|()| finish(&file, mode));
             drop(file);
             if written.is_err() {
                 self.dir.remove_file(name)?;
             }
-            written?;
-            return sync_parent(&self.dir);
+            return written;
         };
         let mut draft = TempFile::new(&self.dir)?;
         fill(&mut draft)?;
         finish(draft.as_file(), mode)?;
         let _guard = self.project.guard()?;
         self.release(name, expected)?;
-        draft.replace(name)?;
-        sync_parent(&self.dir)
+        draft.replace(name)
     }
 
     pub fn put_link(&self, name: &OsStr, to: &OsStr) -> io::Result<()> {
         leaf(name)?;
         #[cfg(unix)]
-        self.dir.symlink_contents(to, name)?;
+        return self.dir.symlink_contents(to, name);
         #[cfg(not(unix))]
-        self.dir.symlink(to, name)?;
-        sync_parent(&self.dir)
+        self.dir.symlink(to, name)
     }
 
     pub fn make_folder(&self, name: &OsStr) -> io::Result<Self> {
         leaf(name)?;
         self.dir.create_dir(name)?;
-        sync_parent(&self.dir)?;
         self.folder(name)
     }
 
@@ -176,8 +190,7 @@ impl RecoveryFolder<'_> {
         leaf(name)?;
         let _guard = self.project.guard()?;
         self.release(name, expected)?;
-        self.dir.remove_file_or_symlink(name)?;
-        sync_parent(&self.dir)
+        self.dir.remove_file_or_symlink(name)
     }
 
     /// Only when nothing is in it.
@@ -186,7 +199,10 @@ impl RecoveryFolder<'_> {
         let _guard = self.project.guard()?;
         // Windows would remove a junction as if it were an empty folder.
         drop(descend(&self.dir, name)?);
-        self.dir.remove_dir(name)?;
+        self.dir.remove_dir(name)
+    }
+
+    pub fn sync(&self) -> io::Result<()> {
         sync_parent(&self.dir)
     }
 
