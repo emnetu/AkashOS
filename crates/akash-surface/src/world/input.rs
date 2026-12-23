@@ -15,7 +15,7 @@ use web_sys::{
 use super::{
     areas, flag, focus,
     focus::Why,
-    help, layout,
+    help, keys, layout,
     state::{At, Thing, World},
     thing::{is_ground, scrolls},
 };
@@ -39,22 +39,20 @@ pub struct Pressed<'a> {
 }
 
 impl Pressed<'_> {
-    /// Whether it is this key with Ctrl (or Command) and nothing else: `key.ctrl("p")`.
+    /// Whether it is this key, by the name it has in the code: `key.is("Ctrl Shift F")`.
+    /// On a Mac that can be another one, see [`keys`](super::keys).
+    pub fn is(&self, name: &str) -> bool {
+        keys::pressed(name, self.event)
+    }
+
+    /// The same as `key.is("Ctrl P")`: `key.ctrl("p")`.
     pub fn ctrl(&self, key: &str) -> bool {
-        let event = self.event;
-        (event.ctrl_key() || event.meta_key())
-            && !event.alt_key()
-            && !event.shift_key()
-            && event.key().eq_ignore_ascii_case(key)
+        self.is(&format!("Ctrl {}", key.to_uppercase()))
     }
 
     /// The same with Shift as well.
     pub fn ctrl_shift(&self, key: &str) -> bool {
-        let event = self.event;
-        (event.ctrl_key() || event.meta_key())
-            && !event.alt_key()
-            && event.shift_key()
-            && event.key().eq_ignore_ascii_case(key)
+        self.is(&format!("Ctrl Shift {}", key.to_uppercase()))
     }
 }
 
@@ -396,6 +394,22 @@ fn keys(world: World, hands: StoredValue<Hands, LocalStorage>) {
     on(&window(), "blur", false, move |_: Event| {
         hands.update_value(|hands| *hands = Hands::default());
     });
+    // The names of the keys on the screen follow the caret into a terminal and out again.
+    let at_the_caret = move |element: Option<Element>| {
+        let is = is_in_terminal(element);
+        if world.in_terminal.get_untracked() != is {
+            world.in_terminal.set(is);
+        }
+    };
+    on(&window(), "focusin", true, move |event: FocusEvent| {
+        at_the_caret(target(&event));
+    });
+    on(&window(), "focusout", true, move |event: FocusEvent| {
+        // Another window took the keys if the focus is still here.
+        if event.related_target().is_none() {
+            at_the_caret(document().active_element());
+        }
+    });
 }
 
 const TEXTS: &str = "input, textarea, select, [contenteditable='true']";
@@ -407,31 +421,43 @@ fn keeps_keys(event: &KeyboardEvent) -> bool {
         .is_some()
 }
 
-/// The keys that work wherever the focus is.
+/// Whether the program in a terminal gets the keys.
+fn is_in_terminal(element: Option<Element>) -> bool {
+    element
+        .and_then(|element| element.closest("[data-terminal]").ok().flatten())
+        .is_some()
+}
+
+/// The keys that work wherever the focus is. Only a terminal handles its own ways out:
+/// plain `Ctrl K`, `F8` and `Esc` go to the program.
 fn leads_out(world: World, event: &KeyboardEvent) -> bool {
-    let command = event.ctrl_key() || event.meta_key();
-    let key = event.key();
-    match key.as_str() {
-        "F8" => flag::next(world, event.shift_key()),
-        "k" | "K" | " "
-            if command
-                && !event.alt_key()
-                && !event.shift_key()
-                && !(key == " " && keeps_keys(event)) =>
-        {
-            world.asking.begin_again(world);
+    if is_in_terminal(target(event)) {
+        return false;
+    }
+    let is = |name| keys::pressed(name, event);
+    let act: fn(World) = if is("F8") {
+        |world| flag::next(world, false)
+    } else if is("Shift F8") {
+        |world| flag::next(world, true)
+    } else if is("Ctrl K") {
+        |world| world.asking.begin_again(world)
+    } else if is("Shift Esc") {
+        |world| world.escape()
+    } else {
+        let key = event.key();
+        let holds = ["Escape", "Shift", "Control", "Alt", "Meta"].contains(&key.as_str());
+        if let Some(element) = target(event).filter(|_| !holds) {
+            let changes = key.chars().count() == 1
+                || matches!(key.as_str(), "Enter" | "Backspace" | "Delete");
+            let writing = element.closest(TEXTS).ok().flatten().is_some();
+            let commands = (event.ctrl_key() || event.meta_key()) && !event.alt_key();
+            works(world, &element, writing && changes && !commands);
         }
-        "Escape" if event.shift_key() => world.escape(),
-        "Escape" | "Shift" | "Control" | "Alt" | "Meta" => return false,
-        _ => {
-            if let Some(element) = target(event) {
-                let changes = key.chars().count() == 1
-                    || matches!(key.as_str(), "Enter" | "Backspace" | "Delete");
-                let writing = element.closest(TEXTS).ok().flatten().is_some();
-                works(world, &element, writing && changes && !command);
-            }
-            return false;
-        }
+        return false;
+    };
+    // Once per press. Held down it would run through everything.
+    if !event.repeat() {
+        act(world);
     }
     true
 }

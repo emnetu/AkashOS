@@ -15,8 +15,8 @@ use std::{
 
 use akash_kernel::{Project, ProjectReader};
 use akash_proto::{
-    BranchList, Change, ChangeKind, CompareProject, HistoryPage, ProjectDiff, ProjectEntry,
-    ProjectHistory, ProjectRef, RecentCommit, Repository,
+    BranchList, Change, ChangeKind, CompareProject, DiffIssue, HistoryPage, ProjectDiff,
+    ProjectEntry, ProjectHistory, ProjectRef, RecentCommit, Repository,
 };
 use gix_hash::{Kind::Sha1, ObjectId};
 use gix_object::{CommitRef, Kind, TreeRefIter, bstr::ByteSlice, tree::EntryMode};
@@ -62,12 +62,20 @@ impl Workspace {
 
     pub async fn diff(&self, request: CompareProject) -> Result<ProjectDiff> {
         self.inspect(request.project_id, move |project| {
-            compare::compare(
-                project,
+            let mut objects = Objects::new(project);
+            match compare::compare(
+                &mut objects,
                 request.comparison,
                 request.path.as_deref(),
                 request.allow_private,
-            )
+            ) {
+                Err(Error::Limit) if objects.exhausted() => Ok(ProjectDiff {
+                    files: Vec::new(),
+                    partial: true,
+                    reasons: vec![DiffIssue::ScanLimit],
+                }),
+                result => result,
+            }
         })
         .await
     }
@@ -116,7 +124,22 @@ pub(super) fn mark_changes(
 
 fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
     let (branch, head) = head(project)?;
-    let (commits, mut tree) = recent(project, head)?;
+    let mut commits = Vec::new();
+    let mut tree = {
+        let mut objects = Objects::new(project);
+        match recent(&mut objects, head, &mut commits) {
+            // An incomplete base would turn unseen paths into apparent additions.
+            Err(Error::Limit) if objects.exhausted() => {
+                return Ok(Repository {
+                    branch,
+                    commits,
+                    changes: Vec::new(),
+                    partial: true,
+                });
+            }
+            result => result?,
+        }
+    };
     let mut changes = BTreeMap::new();
     let mut tracked = BTreeSet::new();
     let mut budget = Budget {
@@ -258,10 +281,12 @@ fn head(project: &dyn Project) -> Result<(Option<String>, Option<ObjectId>)> {
     Ok((Some(branch.to_owned()), id))
 }
 
-fn recent(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<RecentCommit>, Tree)> {
-    let shallow = optional(project.git_file("shallow", 64 * 1024))?.unwrap_or_default();
-    let mut objects = Objects::new(project);
-    let mut commits = Vec::new();
+fn recent(
+    objects: &mut Objects<'_>,
+    mut head: Option<ObjectId>,
+    commits: &mut Vec<RecentCommit>,
+) -> Result<Tree> {
+    let shallow = optional(objects.project.git_file("shallow", 64 * 1024))?.unwrap_or_default();
     let mut root = None;
     while let Some(id) = head {
         let data = objects.read(id, Kind::Commit)?;
@@ -284,7 +309,7 @@ fn recent(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<Rece
         head = commit.parents.first().map(|id| oid(id)).transpose()?;
     }
 
-    Ok((commits, read_tree(&mut objects, root)?))
+    read_tree(objects, root)
 }
 
 fn read_tree(objects: &mut Objects<'_>, root: Option<ObjectId>) -> Result<Tree> {

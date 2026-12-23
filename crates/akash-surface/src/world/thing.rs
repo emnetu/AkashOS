@@ -8,6 +8,7 @@ use wasm_bindgen::JsCast;
 
 use super::{
     areas::Body,
+    keys::Keys,
     measure,
     state::{Thing, World},
 };
@@ -65,12 +66,12 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
                     aria-label=move || format!("Close {}", thing.title.get())
                     on:click=close
                 >
-                    <kbd>"Esc"</kbd>
+                    <Keys of="Esc" />
                 </button>
             })
         } else {
             // It keeps its room, so what is below it stays as tall as it was.
-            Either::Right(view! { <kbd class="w-hint w-out">"Esc"</kbd> })
+            Either::Right(view! { <Keys of="Esc" attr:class="w-hint w-out" /> })
         }
     };
     view! {
