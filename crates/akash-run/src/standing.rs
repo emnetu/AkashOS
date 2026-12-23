@@ -157,7 +157,7 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
     let names: Vec<String> = asking.iter().map(|(run, _)| name(run)).collect();
     let who = match &names[..] {
         [one] => format!("{one} asks"),
-        [others @ .., last] if others.len() < 3 => {
+        [others @ .., last] if others.len() < 4 => {
             format!("{} and {last} ask the same", others.join(", "))
         }
         _ => {

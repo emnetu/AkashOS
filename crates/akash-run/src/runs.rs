@@ -179,7 +179,10 @@ impl Runs {
             left_out: 0,
             asked: 0,
             calls: 0,
-            handed_out: 0,
+            handed_out: {
+                let lines = about.iter().flat_map(|about| &about.lines);
+                lines.map(|line| line.len() as u64).sum()
+            },
             applied: None,
         });
         draft.step(RunStepKind::Started, first);
