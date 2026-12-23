@@ -3,8 +3,13 @@
 use leptos::prelude::*;
 
 use crate::{
-    canvas::CanvasLayer, field::Wall, launcher::Launcher, light, live, onboarding::Onboarding,
+    canvas::CanvasLayer,
+    field::Wall,
+    launcher::Launcher,
+    light, live,
+    onboarding::{Onboarding, plan::ReturnPage},
     shell::Shell,
+    swarm::Swarm,
 };
 
 #[component]
@@ -14,10 +19,17 @@ pub fn App() -> impl IntoView {
     light::follow(shell);
     live::boot(shell);
 
+    let returned = match window().location().hash().as_deref() {
+        Ok("#connected") => Some(true),
+        Ok("#connection-failed") => Some(false),
+        _ => None,
+    };
     view! {
         <Wall />
-        <CanvasLayer />
-        <Launcher />
-        <Onboarding />
+        <Swarm />
+        {match returned {
+            Some(connected) => view! { <ReturnPage connected /> }.into_any(),
+            None => view! { <CanvasLayer /> <Launcher /> <Onboarding /> }.into_any(),
+        }}
     }
 }

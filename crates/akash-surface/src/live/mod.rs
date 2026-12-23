@@ -1,25 +1,225 @@
-//! Everything that talks to the service.
+//! The only surface boundary with the service. Fixtures are opt-in, never a fallback.
 
-use akash_proto::{Ask, Item, ItemAction, ItemId, Placement};
+mod fixture;
+mod http;
+mod stream;
 
-use crate::{motion::Rect, shell::Shell};
+use akash_proto::{
+    Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemId, Notice,
+    NoticeReason, Placement, ProviderId, ProviderStatus, Settings, Stage,
+};
+use gloo_net::http::Request;
+use leptos::prelude::*;
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{AbortController, AbortSignal};
 
-pub fn boot(_shell: Shell) {}
+use crate::{
+    motion::{Cue, Rect},
+    shell::{Phase, Shell},
+};
+use stream::Answer;
 
-/// Sends a request and presents whatever comes back. Starts its own task.
-pub fn ask(_shell: Shell, _ask: Ask, _from: Option<Rect>) {}
-
-/// Asks again without the connected provider.
-pub fn retry_local(_shell: Shell, _ask: Ask) {}
-
-pub async fn save(_placement: &Placement) -> Result<(), String> {
-    Ok(())
+#[derive(Clone, Copy)]
+pub struct Connection {
+    pub boot_error: RwSignal<Option<String>>,
+    active: StoredValue<Option<AbortController>, LocalStorage>,
 }
 
-pub async fn forget(_id: &str) -> Result<(), String> {
-    Ok(())
+impl Connection {
+    pub fn new() -> Self {
+        Self {
+            boot_error: RwSignal::new(None),
+            active: StoredValue::new_local(None),
+        }
+    }
 }
 
-pub async fn act(_id: ItemId, _action: ItemAction) -> Result<Item, String> {
-    Err("Not connected yet".into())
+pub fn preview() -> bool {
+    fixture::with(|_| ()).is_some()
+}
+
+pub fn boot(shell: Shell) {
+    shell.connection.boot_error.set(None);
+    spawn_local(async move {
+        let result: Result<Boot, String> = if preview() {
+            fixture::boot().await
+        } else {
+            http::json(
+                Request::get("/api/boot")
+                    .query([("utc_offset_min", shell.offset_min.to_string())])
+                    .build(),
+            )
+            .await
+        };
+        match result {
+            Ok(mut boot) => {
+                let initial = boot.canvas.len();
+                boot.canvas
+                    .retain(|p| akash_cards::check_view(&p.view).is_ok());
+                let rejected = initial != boot.canvas.len();
+                shell.apply_boot(boot);
+                if rejected {
+                    shell.canvas.decline(invalid_view(false), None);
+                }
+            }
+            Err(error) => shell.connection.boot_error.set(Some(error)),
+        }
+    });
+}
+
+pub async fn glance(request: GlanceRequest, signal: &AbortSignal) -> Result<Glance, String> {
+    if let Some(answer) = fixture::with(|f| f.glance(&request)) {
+        return Ok(answer);
+    }
+    http::json(
+        Request::post("/api/glance")
+            .abort_signal(Some(signal))
+            .json(&request),
+    )
+    .await
+}
+
+pub fn ask(shell: Shell, ask: Ask, from: Option<Rect>) {
+    submit(shell, ask, from, false);
+}
+
+pub fn retry_local(shell: Shell, ask: Ask) {
+    submit(shell, ask, None, true);
+}
+
+pub fn cancel(shell: Shell) {
+    shell.connection.active.update_value(|active| {
+        if let Some(previous) = active.take() {
+            previous.abort();
+            shell.motion.cue(Cue::Cancel);
+            shell.phase.set(Phase::Resting);
+        }
+    });
+}
+
+fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
+    cancel(shell);
+    shell.motion.cue(Cue::Stir { from });
+    shell.launcher.set(false);
+    shell.first_question.set(false);
+    shell.phase.set(Phase::Thinking(Stage::Listening));
+    let request = AskRequest {
+        ask,
+        utc_offset_min: shell.offset_min,
+        compose_locally,
+    };
+    let Ok(controller) = AbortController::new() else {
+        finish(
+            shell,
+            request,
+            from,
+            Err("The browser could not start the request.".into()),
+        );
+        return;
+    };
+    let signal = controller.signal();
+    shell.connection.active.set_value(Some(controller));
+    spawn_local(async move {
+        let stage = |stage| {
+            if !signal.aborted() {
+                shell.phase.set(Phase::Thinking(stage));
+            }
+        };
+        let answer = if preview() {
+            fixture::ask(&request, &signal, stage).await
+        } else {
+            http::ask(&request, &signal, stage).await
+        };
+        if !signal.aborted() {
+            shell.connection.active.set_value(None);
+            finish(shell, request, from, answer);
+        }
+    });
+}
+
+fn finish(shell: Shell, request: AskRequest, from: Option<Rect>, answer: Result<Answer, String>) {
+    let can_retry =
+        !request.compose_locally && shell.settings.with_untracked(|s| s.provider.is_some());
+    shell.phase.set(Phase::Presenting);
+    let notice = match answer {
+        Ok(Answer::View(view)) if akash_cards::check_view(&view).is_ok() => {
+            shell.canvas.present(view, from);
+            return;
+        }
+        Ok(Answer::View(_)) => invalid_view(can_retry),
+        Ok(Answer::Notice(notice)) => notice,
+        Err(detail) => Notice {
+            reason: NoticeReason::Internal,
+            title: "The answer didn't arrive".into(),
+            detail,
+            can_compose_locally: can_retry,
+        },
+    };
+    shell.canvas.decline(notice, Some(request.ask));
+}
+
+fn invalid_view(can_compose_locally: bool) -> Notice {
+    Notice {
+        reason: NoticeReason::InvalidView,
+        title: "This view couldn't be drawn".into(),
+        detail: "One of the pieces didn't match its contents. Nothing on your canvas was changed."
+            .into(),
+        can_compose_locally,
+    }
+}
+
+pub async fn save(placement: &Placement) -> Result<(), String> {
+    if let Some(result) = fixture::with(|f| f.save(placement)) {
+        return result;
+    }
+    let path = format!("/api/canvas/{}", http::segment(&placement.id));
+    http::send(Request::put(&path).json(placement))
+        .await
+        .map(|_| ())
+}
+
+pub async fn forget(id: &str) -> Result<(), String> {
+    if let Some(result) = fixture::with(|f| f.forget(id)) {
+        return result;
+    }
+    let path = format!("/api/canvas/{}", http::segment(id));
+    http::send(Request::delete(&path).build()).await.map(|_| ())
+}
+
+pub async fn act(id: ItemId, action: ItemAction) -> Result<Item, String> {
+    if let Some(result) = fixture::with(|f| f.act(&id, action)) {
+        return result;
+    }
+    let path = format!("/api/item/{}/act", http::segment(id.as_str()));
+    http::json(Request::post(&path).json(&action)).await
+}
+
+pub async fn settings(settings: &Settings) -> Result<(), String> {
+    if fixture::with(|f| f.settings = settings.clone()).is_some() {
+        return Ok(());
+    }
+    http::send(Request::put("/api/settings").json(settings))
+        .await
+        .map(|_| ())
+}
+
+pub async fn providers() -> Result<Vec<ProviderStatus>, String> {
+    if preview() {
+        return Err("Connections aren't available in a preview.".into());
+    }
+    http::json(Request::get("/api/providers").build()).await
+}
+
+pub async fn connect(id: ProviderId, how: Connect) -> Result<ProviderStatus, String> {
+    if preview() {
+        return Err("Connections aren't available in a preview.".into());
+    }
+    http::connect(id, how).await
+}
+
+pub async fn disconnect(id: ProviderId) -> Result<ProviderStatus, String> {
+    if preview() {
+        return Err("Connections aren't available in a preview.".into());
+    }
+    http::json(Request::delete(http::provider_path(id)).build()).await
 }

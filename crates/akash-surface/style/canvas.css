@@ -1,1 +1,189 @@
-/* Views on the wall and in the air. */
+/* A view is a sentence on the wall with its pieces below. Loose, the pieces float
+   apart. Pinned, they close up into one sheet of paper. */
+
+.canvas {
+  position: fixed;
+  inset: 0;
+}
+
+.view {
+  --pad: var(--s5);
+  --apart: 1.1rem;
+  position: relative;
+  isolation: isolate;
+  width: var(--w, 47rem);
+  max-width: 100%;
+  container-type: inline-size;
+}
+.view[data-pinned="true"] {
+  --apart: 0px;
+}
+
+/* The one sheet everything becomes. */
+.paper {
+  position: absolute;
+  inset: 0;
+  z-index: -3;
+  filter: var(--drop-rest);
+  opacity: 0;
+  transform: scale(1.012);
+  transition:
+    opacity var(--release) ease-out,
+    transform var(--bloom) var(--settle);
+}
+.paper i {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-cut);
+  background:
+    url("/textures/paper.webp") 0 0 / 256px,
+    var(--paper);
+  background-blend-mode: soft-light;
+}
+.view[data-pinned="true"] .paper {
+  opacity: 1;
+  transform: none;
+}
+
+.view-head {
+  min-height: 2.3rem;
+  padding: 0 var(--pad) var(--s5);
+  transition: padding var(--bloom) var(--settle);
+}
+.view-head[data-said="false"] {
+  padding-right: calc(var(--pad) + 10rem);
+}
+.view[data-pinned="true"] .view-head {
+  padding: var(--s6) var(--pad) var(--s5);
+}
+.view[data-whole="true"] .view-head {
+  padding-bottom: 0;
+}
+.view[data-whole="true"][data-pinned="true"] .view-head {
+  min-height: 0;
+  padding: 0;
+}
+.view-title {
+  min-height: 1.6rem;
+  margin-bottom: var(--s2);
+}
+
+/* The pin lies beside a sketch, then goes in at the top of the sheet, where you would
+   put it. Once it is in, it needs no words. */
+.tools button {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  padding: 0.15rem 0;
+  color: var(--ink-2);
+}
+.tools button:hover {
+  color: var(--ink);
+}
+.dismiss {
+  right: var(--pad);
+}
+.view[data-pinned="true"] .dismiss {
+  display: none;
+}
+.pin {
+  left: calc(100% - var(--pad) - 7.4rem);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  transition:
+    left var(--bloom) var(--settle),
+    top var(--bloom) var(--settle);
+}
+.pin i {
+  position: relative;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-left: 0.6rem;
+  border-radius: 50%;
+  background: currentColor;
+  transition:
+    background var(--calm),
+    transform var(--bloom) var(--land);
+}
+.pin i::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1.15rem;
+  height: 1.25px;
+  border-radius: 0 1px 1px 0;
+  background: currentColor;
+  transform-origin: 0 50%;
+  transform: rotate(128deg);
+  transition: transform var(--release) var(--leave);
+}
+.pin:hover i {
+  transform: rotate(14deg) translate(1px, -2px);
+}
+.pin[aria-pressed="true"] {
+  left: calc(50% - 0.85rem);
+  top: 0.6rem;
+}
+.pin[aria-pressed="true"] i {
+  background:
+    radial-gradient(circle at calc(50% + var(--lean) * 26%) 30%, #fff3d6 0 7%, transparent 36%),
+    radial-gradient(
+      circle at 50% 42%,
+      color-mix(in srgb, var(--brass) 84%, #fff),
+      var(--brass) 48%,
+      #6d4a17
+    );
+  box-shadow:
+    calc(var(--fall) * 1) 1px 1px color-mix(in srgb, var(--shade) 50%, transparent),
+    calc(var(--fall) * 4) 5px 5px color-mix(in srgb, var(--shade) 42%, transparent);
+  transform: scale(1.55);
+}
+.pin[aria-pressed="true"] i::before {
+  transform: rotate(128deg) scaleX(0);
+}
+.pin[aria-pressed="true"] span {
+  opacity: 0;
+  transition: opacity var(--calm);
+}
+.pin[aria-pressed="true"]:is(:hover, :focus-visible) span {
+  opacity: 1;
+}
+
+.pieces {
+  display: grid;
+  gap: var(--apart);
+  transition: gap var(--bloom) var(--settle);
+}
+
+.colophon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2) var(--s5);
+  padding: var(--s5) var(--pad) 0;
+  transition: padding var(--bloom) var(--settle);
+}
+.view[data-pinned="true"] .colophon {
+  padding: var(--s2) var(--pad) var(--s4);
+}
+.colophon ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s5);
+}
+.followup {
+  font: italic 400 var(--t-body) / 1.5 var(--written);
+  color: var(--ink-2);
+  text-decoration: underline transparent;
+  text-underline-offset: 0.28em;
+  transition:
+    text-decoration-color var(--calm),
+    color var(--calm);
+}
+.followup:hover {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}

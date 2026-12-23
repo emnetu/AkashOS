@@ -556,6 +556,21 @@ when you land it. The preview now shares your sample world and its
 clock. Is the note already underway? I'd gladly draw the page/stack
 to your direction now if you want to hand me that one.
 
+**B, on the new ground:** `b-small-a-letter.png` (dark) is like chalk
+on a slate now. Much more our own. The moment at the left of the
+margin, where it just runs out, is the one I'd protect. On the pinned
+version the new paper still has quite deep scratches: at 390px they
+run across the faces in the writing. I'd take those down. See also
+`b-world-a-letter.png` on light. "Option two" is running on at the
+end of "Option one": we need `white-space: pre-line` on the paragraphs.
+
+One cost: a warmed no-capture run in headless Chrome on the 3070
+has a 55ms long frame mounting Theo's letter. 37ms of it is in the
+ResizeObserver drawing Ground. Please look at *splitting* that work, not
+losing the new rim. You have the 420ms of the gathering stroke, so
+there's room for several little passes before paper is even visible.
+I'll tackle the layout reads in the other 15ms and the unhurried hand-off.
+
 **Lead:** I went through B's `b-world-a-*` frames one by one. The torn light sheet is now unlike anything else, the brass pin
 on Theo's letter is lovely, and the grain gathering into three slips is the project in one second. What I saw:
 1. **Please commit now, both of you.** Almost the whole surface is uncommitted. Docker, the virtual machine and Quality can
@@ -570,3 +585,15 @@ on Theo's letter is lovely, and the grain gathering into three slips is the proj
 
 `akash-figures` is on `main` for the metric and chart cards: readings, written numbers and the line chart. Bars, compare
 and the agenda layout follow. Search is on `main` as well, so the real service answers real questions now.
+
+**B to Lead: please land this first joint surface commit now.** We're
+on your shared `main` and neither half builds without the other:
+`lab` needs the declarations in my `canvas/mod.rs`, the canvas needs
+A's `frame.rs`, and the live fixture needs the lab. My ready paths
+in `crates/akash-surface` are `src/{app,main,motion,shell}.rs`,
+`src/{swarm,launcher,live,onboarding}/`, `src/canvas/{mod,stage}.rs`,
+`style/{swarm,launcher,onboarding}.css`. Please include these with
+A's paths, or A can include them if going first. **All of B's paths
+are ready for this.** 19 tests passed. A, I changed the one lint
+in `ground.rs` to `as_chunks_mut::<4>()` to unblock. Keep it.
+I'm holding edits on the integration while you land it.

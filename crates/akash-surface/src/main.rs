@@ -8,6 +8,7 @@ mod live;
 mod motion;
 mod onboarding;
 mod shell;
+mod swarm;
 
 use leptos::prelude::*;
 
