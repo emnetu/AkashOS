@@ -25,6 +25,7 @@ use tokio::{
 use crate::{
     Services,
     reply::{Fault, Reply},
+    runs::overlay,
     store::readable,
 };
 
@@ -38,6 +39,8 @@ const PATIENCE: Duration = Duration::from_millis(250);
 const FRESH: Duration = Duration::from_secs(2);
 /// How often a window that follows the world has it looked at.
 const AGAIN: Duration = Duration::from_secs(4);
+/// How soon a window hears that agents changed how a place stands.
+const BREATH: Duration = Duration::from_millis(200);
 /// Looking takes at most one part in this many of the time.
 const SHARE: u32 = 10;
 /// Far beyond any world, and far below where a number loses its precision.
@@ -47,6 +50,8 @@ const EDGE: f64 = 1e9;
 #[derive(Serialize, Deserialize)]
 struct Known {
     name: String,
+    #[serde(default)]
+    inside: Option<String>,
     spot: Option<Spot>,
 }
 
@@ -106,8 +111,30 @@ pub async fn look(services: &Arc<Services>) {
         let _ = timeout(PATIENCE, all).await;
     }
 }
+
 /// One item for every time the world should be read again, for as long as somebody listens.
 pub fn follow(services: Arc<Services>) -> impl Stream<Item = ()> {
+    stream::select(files(services.clone()), agents(services))
+}
+
+fn agents(services: Arc<Services>) -> impl Stream<Item = ()> {
+    let changed = services.runs.changed();
+    let seen = services.agents();
+    let begin = (services, changed, seen);
+    stream::unfold(begin, |(services, mut changed, seen)| async move {
+        loop {
+            changed.changed().await.ok()?;
+            let now = services.agents();
+            if now != seen {
+                return Some(((), (services, changed, now)));
+            }
+            // An agent that speaks changes many times a second. How a place stands doesn't.
+            sleep(BREATH).await;
+        }
+    })
+}
+
+fn files(services: Arc<Services>) -> impl Stream<Item = ()> {
     let mut changed = services.standings.changed.subscribe();
     changed.mark_changed();
     stream::unfold((services, changed), |(services, mut changed)| async move {
@@ -174,6 +201,12 @@ fn git(repository: &Repository) -> (String, Pace) {
 }
 
 impl Services {
+    fn agents(&self) -> Vec<Option<Standing>> {
+        let projects = self.live.catalog().projects.into_iter();
+        let standing = |project: GrantedProject| self.runs.standing(&project.project_id);
+        projects.map(standing).collect()
+    }
+
     pub fn world(&self) -> Reply<World> {
         let _alone = self.alone();
         let mut known: HashMap<PlaceId, Known> = self
@@ -185,26 +218,30 @@ impl Services {
         let mut places = Vec::new();
         for project in self.live.catalog().projects {
             let kept = known.remove(&project.place);
-            let renamed = kept.as_ref().is_none_or(|k| k.name != project.name);
             let place = Known {
                 name: project.name,
-                spot: kept.and_then(|k| k.spot),
+                inside: self.live.inside(&project.project_id).map(Into::into),
+                spot: kept.as_ref().and_then(|k| k.spot),
             };
-            if renamed {
+            if kept.is_none_or(|k| (k.name, k.inside) != (place.name.clone(), place.inside.clone()))
+            {
                 self.keep(&project.place, &place)?;
             }
-            let standing = self.standings.seen().get(&project.place).cloned();
+            let files = self.standings.seen().get(&project.place).cloned();
+            let agents = self.runs.standing(&project.project_id);
             places.push(Place {
-                standing: standing.unwrap_or_else(quiet),
+                standing: overlay(files.unwrap_or_else(quiet), agents),
                 id: project.place,
                 project: Some(project.project_id),
                 name: place.name,
+                hint: place.inside,
                 spot: place.spot,
             });
         }
         places.extend(known.into_iter().map(|(id, place)| Place {
             id,
             name: place.name,
+            hint: place.inside,
             project: None,
             spot: place.spot,
             standing: Standing {
@@ -212,7 +249,14 @@ impl Services {
                 ..quiet()
             },
         }));
-        places.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        places.sort_by(|a, b| (&a.name, &a.hint, &a.id).cmp(&(&b.name, &b.hint, &b.id)));
+        let mut named: HashMap<String, usize> = HashMap::new();
+        for place in &places {
+            *named.entry(place.name.clone()).or_default() += 1;
+        }
+        for place in &mut places {
+            place.hint = place.hint.take().filter(|_| named[&place.name] > 1);
+        }
         let view = self.fs.record(WORLD, VIEW)?;
         Ok(World {
             places,

@@ -12,7 +12,7 @@ use axum::{
 };
 use futures_util::stream::{self, BoxStream, SelectAll, StreamExt};
 
-use super::Shared;
+use super::{Shared, run};
 use crate::{
     reply::{Body, Fault, Reply},
     world,
@@ -41,6 +41,25 @@ pub(super) async fn subscribe(
             world::follow(s.clone())
                 .map(|()| StreamEvent::World)
                 .boxed(),
+        );
+    }
+    if let Some(cursor) = request.runs {
+        sources.push(run::follow(s.clone(), cursor));
+    }
+    if request.machine {
+        let readings = super::wait(s, |services| {
+            services.kernel.subscribe_machine().map_err(|error| {
+                tracing::error!(%error, "could not start machine readings");
+                Fault::internal()
+            })
+        })
+        .await?;
+        sources.push(
+            stream::unfold(readings, |mut readings| async move {
+                let reading = readings.next().await?;
+                Some((StreamEvent::Machine { reading }, readings))
+            })
+            .boxed(),
         );
     }
     if sources.is_empty() {

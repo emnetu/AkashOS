@@ -7,21 +7,31 @@
 //!
 //! Everything here blocks, so call it from a thread that may.
 
+mod plan;
+mod preview;
+mod restore;
 mod seal;
 mod store;
+mod tree;
 
 use std::{
     collections::HashMap,
     io,
-    sync::{Arc, Mutex, PoisonError, RwLock},
+    sync::{Arc, Mutex, PoisonError, RwLock, TryLockError},
 };
 
-use akash_kernel::{KernelError, Project, ProjectReader, SharedKernel};
-use akash_proto::CheckpointId;
-use store::{Row, Store};
+use akash_kernel::{KernelError, Project, ProjectReader, RecoveryFolder, SharedKernel};
+use akash_proto::{
+    Checkpoint, CheckpointId, Covers, Interrupted, RestorePreview, RestoreScope, Restored,
+};
+use plan::Plan;
+use restore::Sides;
+use store::{Going, Row, Store};
+use tree::{Node, Walk, Whole};
 
 /// A larger file isn't kept.
 const MOST_FILE_BYTES: usize = 100 << 20;
+const BEFORE_RESTORE: &str = "Before going back";
 
 /// A sentence for the person. It can hold the name of a file, so it doesn't belong in a log.
 #[derive(Debug, thiserror::Error)]
@@ -34,8 +44,16 @@ pub enum Error {
     Unreadable(String),
     #[error("{0} is too large to be kept.")]
     TooLarge(String),
+    #[error("The folder of this project can't be read.")]
+    NoFolder,
+    #[error("This project has too many files to be saved as a whole.")]
+    TooMany,
+    #[error("AkashOS can't save this project as a whole.")]
+    Unsupported,
     #[error("There isn't enough room to keep earlier versions.")]
     Full,
+    #[error("There isn't enough room in the folder of this project.")]
+    NoRoom,
     #[error("The earlier versions of this project were kept with another key than this machine's.")]
     Locked,
     #[error("This earlier version is damaged.")]
@@ -110,6 +128,7 @@ impl Checkpoints {
                     note: note.into(),
                     files: Vec::with_capacity(paths.len()),
                     became: None,
+                    whole: None,
                 };
                 for path in paths {
                     let found = read(&mut reader, path)?;
@@ -126,6 +145,168 @@ impl Checkpoints {
             })?;
             Ok(id(project, number))
         })
+    }
+
+    /// Saves the whole project as it is now: every file, also the hidden ones and those Git
+    /// ignores, and what Git itself stores. What is left out is named in the answer. When
+    /// this returns, all of it is on disk.
+    ///
+    /// When nothing changed since the newest one, that one is the answer. Files that change
+    /// meanwhile are read again, so this can run while someone works.
+    pub fn save(&self, project: &dyn Project, note: &str) -> Result<Checkpoint> {
+        self.on_whole(project, |store, folder| {
+            let (number, row) = self.save_in(store, folder, note)?;
+            Ok(shown(project, number, row))
+        })
+    }
+
+    /// What going back to a checkpoint would do. This saves what is there now, but changes
+    /// none of it.
+    pub fn preview(
+        &self,
+        project: &dyn Project,
+        to: &CheckpointId,
+        scope: &RestoreScope,
+    ) -> Result<RestorePreview> {
+        let (to, history) = (number(project, to)?, history(scope)?);
+        self.on_whole(project, |store, folder| {
+            let (seen, now) = self.save_in(store, folder, BEFORE_RESTORE)?;
+            let view = store.view()?;
+            let (now, then) = (whole(now)?, whole(view.row(to)?)?);
+            let plan = Plan {
+                view: &view,
+                history,
+            };
+            preview::preview(&plan, folder, id(project, seen), &now, &then)
+        })
+    }
+
+    /// Goes back to a checkpoint, as far as [`Self::preview`] has shown it: `seen` comes
+    /// from there, and what somebody changed since stays. What is there now is saved first,
+    /// so going back to [`Restored::undo`] undoes this.
+    ///
+    /// Close the terminals of the project before. If this is interrupted, [`Self::list`]
+    /// says so, and going to either of the two checkpoints makes the project whole again.
+    pub fn restore(
+        &self,
+        project: &dyn Project,
+        to: &CheckpointId,
+        seen: &CheckpointId,
+        scope: &RestoreScope,
+    ) -> Result<Restored> {
+        let (to, seen) = (number(project, to)?, number(project, seen)?);
+        let history = history(scope)?;
+        self.on_whole(project, |store, folder| {
+            let (undo, now) = self.save_in(store, folder, BEFORE_RESTORE)?;
+            let view = store.view()?;
+            let root = |number| Ok::<_, Error>(whole(view.row(number)?)?.root);
+            let roots = Sides {
+                seen: root(seen)?,
+                now: whole(now)?.root,
+                then: root(to)?,
+            };
+            let before = view.going()?;
+            let going = match &before {
+                // What was there before that one is still the way to undo both.
+                Some(before) if to == before.from || to == before.to => Going {
+                    history: history || before.history,
+                    ..before.clone()
+                },
+                _ => Going {
+                    from: undo,
+                    to,
+                    history: history || before.as_ref().is_some_and(|before| before.history),
+                },
+            };
+            let plan = Plan {
+                view: &view,
+                history,
+            };
+            let done = if roots.now == roots.then {
+                Restored {
+                    undo: id(project, undo),
+                    files: 0,
+                    skipped: Vec::new(),
+                    skipped_count: 0,
+                }
+            } else {
+                store.write(|change| change.going(Some(&going)))?;
+                restore::restore(&plan, folder, id(project, undo), &roots)?
+            };
+            // Without the history, what was half done to it still is.
+            let left =
+                before.filter(|before| before.history && !history && roots.now != roots.then);
+            store.write(|change| change.going(left.as_ref()))?;
+            Ok(done)
+        })
+    }
+
+    /// Runs `work` while nobody else saves this project or brings it back.
+    fn on_whole<T>(
+        &self,
+        project: &dyn Project,
+        work: impl FnOnce(&Store, &RecoveryFolder) -> Result<T>,
+    ) -> Result<T> {
+        let recovery = self.kernel.recovery(project.identity());
+        let recovery = recovery.ok_or(Error::Unsupported)?;
+        let folder = recovery.root().map_err(|_| Error::NoFolder)?;
+        self.on(project.identity(), true, |store| {
+            let _saving = store.saving.lock().unwrap_or_else(PoisonError::into_inner);
+            work(store, &folder)
+        })
+    }
+
+    /// The caller holds [`Store::saving`].
+    fn save_in(&self, store: &Store, folder: &RecoveryFolder, note: &str) -> Result<(u64, Row)> {
+        let mut rows = store.view()?.rows()?.into_iter();
+        let newest = rows.find_map(|(number, row)| Some((number, row.whole.clone()?, row)));
+        let before = newest.as_ref().map(|(_, whole, _)| whole.root);
+        let at_ms = self.kernel.now_ms();
+        let saved = Walk::new(store, before)?.save(folder)?;
+        let (whole, rest) = saved.ok_or(Error::NoFolder)?;
+        if let Some((number, newest, row)) = newest
+            && newest.root == whole.root
+        {
+            return Ok((number, row));
+        }
+        let row = Row {
+            at_ms,
+            note: note.into(),
+            files: Vec::new(),
+            became: None,
+            whole: Some(whole),
+        };
+        let number = store.write(|change| {
+            change.pieces(&rest)?;
+            change.checkpoint(&*self.kernel, &row)
+        })?;
+        Ok((number, row))
+    }
+
+    /// All checkpoints of a project, the newest first.
+    pub fn list(&self, project: &dyn Project) -> Result<Vec<Checkpoint>> {
+        let listed = self.on(project.identity(), false, |store| {
+            let view = store.view()?;
+            Ok((view.rows()?, view.going()?))
+        });
+        let (rows, going) = match listed {
+            Err(Error::Gone) => return Ok(Vec::new()),
+            listed => listed?,
+        };
+        let shown = rows.into_iter().map(|(number, row)| Checkpoint {
+            interrupted: going
+                .as_ref()
+                .filter(|going| going.from == number)
+                .map(|going| Interrupted {
+                    to: id(project, going.to),
+                    scope: match going.history {
+                        true => RestoreScope::FilesAndHistory,
+                        false => RestoreScope::Files,
+                    },
+                }),
+            ..shown(project, number, row)
+        });
+        Ok(shown.collect())
     }
 
     /// The newest checkpoint of what this file was before it became `now`. `None` when it
@@ -147,12 +328,23 @@ impl Checkpoints {
     pub fn version(&self, checkpoint: &CheckpointId, path: &str) -> Result<Option<Version>> {
         let (identity, number) = parts(checkpoint)?;
         self.on(identity, false, |store| {
-            let row = store.row(number)?;
+            let view = store.view()?;
+            let row = view.row(number)?;
+            if let Some(whole) = &row.whole {
+                return match tree::find(&view, whole.root, path)? {
+                    None => Ok(None),
+                    Some(Node::File(file)) => Ok(Some(Version {
+                        data: view.contents(file.bytes, &file.pieces)?,
+                        executable: file.mode & 0o100 != 0,
+                    })),
+                    Some(_) => Err(Error::NotKept(path.into())),
+                };
+            }
             let kept = row.files.iter().find(|(kept, _)| kept == path);
             let (_, file) = kept.ok_or_else(|| Error::NotKept(path.into()))?;
-            let version = |file| {
+            let version = |file: &store::File| {
                 Ok(Version {
-                    data: store.contents(file)?,
+                    data: view.contents(file.bytes, &file.pieces)?,
                     executable: file.executable,
                 })
             };
@@ -164,7 +356,18 @@ impl Checkpoints {
     pub fn forget(&self, checkpoint: &CheckpointId) -> Result<()> {
         let (identity, number) = parts(checkpoint)?;
         let forgotten = self.on(identity, false, |store| {
-            store.write(|change| change.remove(number))
+            // While a project is saved, its pieces have to stay for the next one to tidy up.
+            let alone = store.saving.try_lock();
+            let done = store.write(|change| {
+                change.remove(number)?;
+                match alone {
+                    Err(TryLockError::WouldBlock) => Ok(()),
+                    _ => change.tidy(),
+                }
+            });
+            // Not before all of it is written.
+            drop(alone);
+            done
         });
         match forgotten {
             Err(Error::Gone) => Ok(()),
@@ -224,6 +427,46 @@ fn id(project: &dyn Project, number: u64) -> CheckpointId {
     CheckpointId(format!("{}-{number}", project.identity()))
 }
 
+fn shown(project: &dyn Project, number: u64, row: Row) -> Checkpoint {
+    Checkpoint {
+        id: id(project, number),
+        at_ms: row.at_ms,
+        note: row.note,
+        covers: match row.whole {
+            Some(Whole { inside, .. }) => Covers::Project {
+                files: inside.files,
+                bytes: inside.bytes,
+                not_saved: inside.not_saved,
+                not_saved_count: inside.not_saved_count,
+            },
+            None => Covers::Files {
+                paths: row.files.into_iter().map(|(path, _)| path).collect(),
+            },
+        },
+        interrupted: None,
+    }
+}
+
+/// Its number, if it belongs to this project.
+fn number(project: &dyn Project, checkpoint: &CheckpointId) -> Result<u64> {
+    match parts(checkpoint)? {
+        (identity, number) if identity == project.identity() => Ok(number),
+        _ => Err(Error::Gone),
+    }
+}
+
+fn whole(row: Row) -> Result<Whole> {
+    row.whole.ok_or(Error::Gone)
+}
+
+fn history(scope: &RestoreScope) -> Result<bool> {
+    match scope {
+        RestoreScope::Files => Ok(false),
+        RestoreScope::FilesAndHistory => Ok(true),
+        RestoreScope::File { path } => Err(Error::NotKept(path.clone())),
+    }
+}
+
 fn parts(checkpoint: &CheckpointId) -> Result<(&str, u64)> {
     let (project, number) = checkpoint.0.rsplit_once('-').ok_or(Error::Gone)?;
     let plain = project.len() == 64
@@ -264,7 +507,7 @@ macro_rules! from_redb {
     };
 }
 
-from_redb!(DatabaseError TransactionError TableError StorageError CommitError);
+from_redb!(DatabaseError TransactionError TableError StorageError CommitError SetDurabilityError);
 
 fn full(error: &io::Error) -> bool {
     use io::ErrorKind::{QuotaExceeded, StorageFull};

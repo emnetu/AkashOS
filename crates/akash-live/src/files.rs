@@ -2,15 +2,12 @@ mod watch;
 
 pub use watch::FileListener;
 
-use std::{
-    collections::VecDeque,
-    io,
-    sync::{Arc, Mutex},
-};
+use std::{io, path::Path};
 
-use akash_kernel::{Project, private_project_path};
+use akash_checkpoints::Checkpoints;
+use akash_kernel::{FolderRemoval, Project, private_project_path};
 use akash_proto::{
-    CreatePath, DeletePath, FileRevision, OpenFile, ProjectEntry, ProjectFile, ProjectId,
+    Covers, CreatePath, DeletePath, FileRevision, OpenFile, ProjectEntry, ProjectFile, ProjectId,
     ProjectPath, RenamePath, SaveConflict, SaveFile,
 };
 use sha2::{Digest, Sha256};
@@ -22,48 +19,6 @@ pub(crate) const MAX_TEXT: usize = 256 * 1024;
 pub enum SaveOutcome {
     Saved(ProjectFile),
     Conflict(SaveConflict),
-}
-
-/// Called on a blocking worker. A failed checkpoint must prevent the write.
-pub trait SaveCheckpoints: Send + Sync {
-    fn remember(
-        &self,
-        project: &dyn Project,
-        path: &str,
-        previous: &str,
-        next_revision: &str,
-    ) -> Result<()>;
-    fn previous(&self, project: &dyn Project, path: &str, revision: &str) -> Result<String>;
-}
-
-// Until a persistent store is attached, keep at most 64 versions (16 MiB).
-// The revision already binds the grant, path and replacement bytes.
-#[derive(Default)]
-pub(super) struct RecentSaves(Mutex<VecDeque<(String, String)>>);
-
-impl SaveCheckpoints for RecentSaves {
-    fn remember(
-        &self,
-        _: &dyn Project,
-        _: &str,
-        previous: &str,
-        next_revision: &str,
-    ) -> Result<()> {
-        let mut saves = self.0.lock().map_err(|_| Error::Storage)?;
-        saves.push_front((next_revision.into(), previous.into()));
-        saves.truncate(64);
-        Ok(())
-    }
-
-    fn previous(&self, _: &dyn Project, _: &str, revision: &str) -> Result<String> {
-        self.0
-            .lock()
-            .map_err(|_| Error::Storage)?
-            .iter()
-            .find(|(key, _)| key == revision)
-            .map(|(_, text)| text.clone())
-            .ok_or(Error::NoUndo)
-    }
 }
 
 impl From<io::Error> for Error {
@@ -80,11 +35,6 @@ impl From<io::Error> for Error {
 }
 
 impl Workspace {
-    pub fn with_checkpoints(mut self, checkpoints: Arc<dyn SaveCheckpoints>) -> Self {
-        self.checkpoints = checkpoints;
-        self
-    }
-
     /// An abandoned request must not free the slot while its I/O is still running.
     pub(super) async fn work<T: Send + 'static>(
         &self,
@@ -167,7 +117,7 @@ impl Workspace {
     }
 
     async fn write(&self, request: FileRevision, proposed: Option<String>) -> Result<SaveOutcome> {
-        let checkpoints = self.checkpoints.clone();
+        let checkpoints = self.checkpoints();
         self.work(request.project_id, move |project, id| {
             let path = &request.path;
             let read = || read_file(project, id, path, request.allow_private);
@@ -182,13 +132,29 @@ impl Workspace {
                 if current.revision != request.revision {
                     return Err(Error::Conflict);
                 }
-                checkpoints.previous(project, path, &current.revision)?
+                let checkpoint = checkpoints
+                    .before(project, path, current.text.as_bytes())?
+                    .ok_or(Error::NoUndo)?;
+                let previous = checkpoints
+                    .version(&checkpoint, path)?
+                    .ok_or(Error::NoUndo)?;
+                String::from_utf8(previous.data).map_err(|_| Error::Encoding)?
             };
             let next = file(id, path, text)?;
             if next.revision == current.revision {
                 return Ok(SaveOutcome::Saved(current));
             }
-            checkpoints.remember(project, path, &current.text, &next.revision)?;
+            let kept =
+                checkpoints.keep_before(project, path, next.text.as_bytes(), "Before saving")?;
+            // The checkpoint reads the disk for itself. Never replace a
+            // version other than the one that was actually kept.
+            if checkpoints
+                .version(&kept, path)?
+                .is_none_or(|old| old.data != current.text.as_bytes())
+            {
+                checkpoints.forget(&kept)?;
+                return Ok(conflict(read()?, next.text));
+            }
             match project.editor(request.allow_private).replace(
                 path,
                 current.text.as_bytes(),
@@ -196,7 +162,13 @@ impl Workspace {
             ) {
                 Ok(()) => Ok(SaveOutcome::Saved(next)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    Ok(conflict(read()?, next.text))
+                    let latest = read()?;
+                    // A simultaneous identical save may have won. The newest
+                    // checkpoint for those bytes is also its way back.
+                    if latest.revision != next.revision {
+                        checkpoints.forget(&kept)?;
+                    }
+                    Ok(conflict(latest, next.text))
                 }
                 Err(e) => Err(e.into()),
             }
@@ -249,7 +221,12 @@ impl Workspace {
     }
 
     pub async fn delete(&self, request: DeletePath) -> Result<()> {
+        let checkpoints = self.checkpoints();
+        let inspecting = self.inspecting.clone();
         self.work(request.project_id, move |project, id| {
+            if request.recursive && !request.directory {
+                return Err(Error::InvalidEdit);
+            }
             let text = source(
                 project,
                 id,
@@ -260,7 +237,29 @@ impl Workspace {
             )?;
             let editor = project.editor(request.allow_private);
             if let Some(text) = text {
+                let kept = checkpoints.keep(
+                    project,
+                    std::slice::from_ref(&request.path),
+                    "Before deleting a file",
+                )?;
+                if checkpoints
+                    .version(&kept, &request.path)?
+                    .is_none_or(|old| old.data != text.as_bytes())
+                {
+                    return Err(Error::Conflict);
+                }
                 editor.remove(&request.path, text.as_bytes())?;
+            } else if request.recursive {
+                let _scan = inspecting.try_acquire().map_err(|_| Error::Busy)?;
+                let plan = editor.plan_folder_removal(&request.path).map_err(|e| {
+                    if e.kind() == io::ErrorKind::PermissionDenied {
+                        Error::FolderBlocked
+                    } else {
+                        e.into()
+                    }
+                })?;
+                checkpoint_folder(&checkpoints, project, &request.path, &plan)?;
+                plan.remove().map_err(Error::FolderInterrupted)?;
             } else {
                 editor.remove_folder(&request.path)?;
             }
@@ -268,6 +267,41 @@ impl Workspace {
         })
         .await
     }
+}
+
+fn checkpoint_folder(
+    checkpoints: &Checkpoints,
+    project: &dyn Project,
+    path: &str,
+    plan: &FolderRemoval<'_>,
+) -> Result<()> {
+    let kept = checkpoints.save(project, "Before deleting a folder")?;
+    let Covers::Project {
+        not_saved,
+        not_saved_count,
+        ..
+    } = kept.covers
+    else {
+        return Err(Error::FolderNotKept);
+    };
+    // Omitted ancestors matter too. A truncated list cannot prove coverage.
+    let folder = Path::new(path);
+    if not_saved_count != not_saved.len() as u64
+        || not_saved.iter().any(|entry| {
+            let omitted = Path::new(&entry.path);
+            omitted.starts_with(folder) || folder.starts_with(omitted)
+        })
+    {
+        return Err(Error::FolderNotKept);
+    }
+    for (name, bytes, executable) in plan.files() {
+        match checkpoints.version(&kept.id, name) {
+            Ok(Some(old)) if old.data == bytes && old.executable == executable => {}
+            Ok(_) | Err(akash_checkpoints::Error::NotKept(_)) => return Err(Error::FolderNotKept),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 fn conflict(current: ProjectFile, proposed: String) -> SaveOutcome {
@@ -347,7 +381,7 @@ fn keep_endings(previous: &str, proposed: String) -> Result<String> {
         .collect::<Vec<_>>();
     let mut endings = Vec::new();
     let mut last = 0;
-    for edit in crate::diff::line_diff(&normalized, &text)?.hunks() {
+    for edit in akash_diff::line_diff(&normalized, &text)?.hunks() {
         let start = edit.before.start as usize;
         endings.extend_from_slice(&original[last..start]);
         for offset in 0..edit.after.len() {

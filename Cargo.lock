@@ -105,6 +105,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-diff"
+version = "0.1.0"
+dependencies = [
+ "akash-proto",
+ "imara-diff",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "akash-figures"
 version = "0.1.0"
 dependencies = [
@@ -143,7 +152,9 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "cap-tempfile",
+ "flate2",
  "getrandom 0.3.4",
+ "gix-hash",
  "junction",
  "nix",
  "redb",
@@ -161,6 +172,8 @@ dependencies = [
 name = "akash-live"
 version = "0.1.0"
 dependencies = [
+ "akash-checkpoints",
+ "akash-diff",
  "akash-kernel",
  "akash-proto",
  "async-trait",
@@ -173,7 +186,6 @@ dependencies = [
  "gix-pack",
  "gix-utils",
  "gix-zlib",
- "imara-diff",
  "junction",
  "regex",
  "reqwest",
@@ -183,7 +195,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "unicode-segmentation",
  "vt100",
 ]
 
@@ -201,7 +212,9 @@ dependencies = [
 name = "akash-run"
 version = "0.1.0"
 dependencies = [
+ "akash-checkpoints",
  "akash-kernel",
+ "akash-live",
  "akash-proto",
  "async-trait",
  "base64 0.22.1",
@@ -251,10 +264,12 @@ version = "0.1.0"
 dependencies = [
  "akash-agent",
  "akash-cards",
+ "akash-checkpoints",
  "akash-fs",
  "akash-kernel",
  "akash-live",
  "akash-proto",
+ "akash-run",
  "anyhow",
  "axum",
  "base64 0.22.1",

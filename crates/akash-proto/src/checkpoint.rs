@@ -15,3 +15,153 @@ impl fmt::Display for CheckpointId {
         f.write_str(&self.0)
     }
 }
+
+/// One way back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub id: CheckpointId,
+    pub at_ms: i64,
+    /// One line that says what was about to happen.
+    pub note: String,
+    pub covers: Covers,
+    /// Going back from here was interrupted, or isn't done yet, so the project can be a
+    /// mixture of both. Offer to finish it, and to come back here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<Interrupted>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Interrupted {
+    pub to: CheckpointId,
+    pub scope: RestoreScope,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Covers {
+    /// Only what was about to change.
+    Files { paths: Vec<String> },
+    /// All of the project, with its hidden files and its Git history.
+    Project {
+        files: u64,
+        bytes: u64,
+        /// Always show this: there is no way back to what is in here. At most the first
+        /// 1,000 of them.
+        not_saved: Vec<NotSaved>,
+        not_saved_count: u64,
+    },
+}
+
+/// A file or a folder that is missing in a checkpoint of a whole project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotSaved {
+    /// With names as they can be shown, which isn't always how they are.
+    pub path: String,
+    pub why: NotSavedWhy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotSavedWhy {
+    /// Installed packages, which can be installed again.
+    Packages,
+    /// The folder says itself that it only holds what can be made again.
+    Cache,
+    /// Over 100 MB.
+    TooLarge,
+    /// AkashOS may not read it, or it is on another disk.
+    Unreadable,
+    /// Neither a file nor a folder nor a link.
+    Special,
+    /// Git was in the middle of something, and this only says so.
+    Busy,
+    /// It was saved, but it kept changing meanwhile. So it can be a mixture of two versions.
+    Changing,
+}
+
+/// How much of a project goes back to a checkpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreScope {
+    /// All files the checkpoint covers. Commits made since stay, and Git shows the
+    /// difference as changes.
+    Files,
+    /// Also undoes commits, branches and stashes made since.
+    FilesAndHistory,
+    File {
+        path: String,
+    },
+}
+
+/// What going back would do. Nothing has changed yet, so show all of it and ask.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestorePreview {
+    /// What is there now, as it was when these lists were made. Goes along with the answer,
+    /// so that nothing happens that wasn't shown here.
+    pub seen: CheckpointId,
+    pub comes_back: RestoreList,
+    pub changes_back: RestoreList,
+    pub goes_away: RestoreList,
+    /// These can't go back. At most the first 1,000 of them.
+    pub blocked: Vec<RestoreSkipped>,
+    pub blocked_count: u64,
+    /// What one of the two sides doesn't hold. All of it stays as it is, and only what is
+    /// [`NotSavedWhy::Changing`] can come back, where nothing is any more. At most the first
+    /// 1,000 of them.
+    pub not_covered: Vec<NotSaved>,
+    pub not_covered_count: u64,
+    /// There are other commits, branches or stashes than back then. Offer
+    /// [`RestoreScope::FilesAndHistory`].
+    pub history_changed: bool,
+    /// Hardly any file is in both, so this folder can hold another project by now. Ask
+    /// about that first.
+    pub other_project: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreList {
+    /// At most the first 1,000 of them.
+    pub entries: Vec<RestoreEntry>,
+    pub entries_count: u64,
+    /// All files in all of them.
+    pub files: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreEntry {
+    /// Ends with `/` when it is a whole folder. What Git stores is always one entry.
+    pub path: String,
+    /// 1 for a file, and 0 for an empty folder.
+    pub files: u64,
+}
+
+/// What going back did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restored {
+    /// What was there right before. Going back to it undoes this.
+    pub undo: CheckpointId,
+    /// How many files came back, changed back or went away.
+    pub files: u64,
+    /// These stayed as they were. At most the first 1,000 of them.
+    pub skipped: Vec<RestoreSkipped>,
+    pub skipped_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreSkipped {
+    pub path: String,
+    pub why: RestoreSkippedWhy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreSkippedWhy {
+    /// Somebody changed it after the lists were made, so theirs stays.
+    Changed,
+    /// What is in its place now couldn't be saved, and nobody could undo its loss.
+    InTheWay,
+    /// AkashOS may not change it, or a program is using it.
+    Failed,
+    /// What was saved of it can't be read any more.
+    Damaged,
+}

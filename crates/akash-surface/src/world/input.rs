@@ -385,7 +385,7 @@ fn leads_out(world: World, event: &KeyboardEvent) -> bool {
     match key.as_str() {
         "F8" => flag::next(world, event.shift_key()),
         "k" | "K" | " " if command && !event.alt_key() && !event.shift_key() => {
-            world.asking.begin(world);
+            world.asking.begin_again(world);
         }
         "Escape" if event.shift_key() => world.escape(),
         "Escape" | "Shift" | "Control" | "Alt" | "Meta" => return false,

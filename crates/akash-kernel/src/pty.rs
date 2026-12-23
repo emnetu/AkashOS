@@ -1,6 +1,6 @@
-//! The PTY stays inside the worker. The service owns both its lease socket
-//! and the read end of an anonymous pipe. Neither file description is ever
-//! given to the worker, so it cannot clear O_NONBLOCK on a service read.
+//! The PTY stays inside the worker. The service owns its lease socket and the
+//! read ends of separate output and usage pipes. The worker cannot clear
+//! O_NONBLOCK on any service read.
 
 pub(crate) mod identity;
 #[cfg(any(test, feature = "pty-worker"))]
@@ -30,7 +30,7 @@ use tokio::{
 use crate::{KernelError, Terminal};
 use identity::WorkspaceIds;
 
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 const MAX_INPUT: usize = 8192;
 const FAILED: u16 = u16::MAX;
 
@@ -65,6 +65,8 @@ pub(super) fn check_bridge(path: &Path, project: &Path) -> crate::Result<Bridge>
 
 struct Pty {
     output: pipe::Receiver,
+    reports: Option<pipe::Receiver>,
+    usage: Option<crate::Workload>,
     requests: mpsc::Sender<Request>,
     lease: JoinHandle<()>,
 }
@@ -116,10 +118,11 @@ async fn attach(
     rows: u16,
 ) -> io::Result<Pty> {
     let (sender, output) = pipe::pipe()?;
+    let (meter, reports) = pipe::pipe()?;
     socket
         .async_io(Interest::WRITABLE, || {
-            let fds = [sender.as_fd()];
-            let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+            let fds = [sender.as_fd(), meter.as_fd()];
+            let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
             let mut control = SendAncillaryBuffer::new(&mut storage);
             if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
                 return Err(ErrorKind::InvalidData.into());
@@ -136,7 +139,7 @@ async fn attach(
             Ok(())
         })
         .await?;
-    drop(sender);
+    drop((sender, meter));
     socket.write_u64(device).await?;
     socket.write_u64(inode).await?;
     socket.write_u16(cols).await?;
@@ -147,6 +150,8 @@ async fn attach(
     let (requests, incoming) = mpsc::channel(1);
     Ok(Pty {
         output,
+        reports: Some(reports),
+        usage: None,
         requests,
         lease: tokio::spawn(control(socket, incoming)),
     })
@@ -190,6 +195,14 @@ impl Pty {
 
 #[async_trait::async_trait]
 impl Terminal for Pty {
+    fn report_usage(&mut self, jobs: &crate::Workloads, owner: akash_proto::MachineOwner) -> bool {
+        let Some(reports) = self.reports.take() else {
+            return false;
+        };
+        self.usage = jobs.track_workspace(owner, reports);
+        self.usage.is_some()
+    }
+
     async fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
         loop {
             self.output.readable().await?;

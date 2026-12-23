@@ -3,6 +3,7 @@
 mod history;
 mod live;
 mod routes;
+mod run;
 mod subscribe;
 
 use std::sync::Arc;
@@ -71,7 +72,7 @@ fn routes() -> Routes {
         .route("/media/{*blob}", get(media));
     #[cfg(feature = "test-hooks")]
     let api = api.route("/api/test/item", put(plant).layer(WHOLE_ITEMS));
-    live::routes(history::routes(api))
+    run::routes(live::routes(history::routes(api)))
 }
 
 pub fn router(services: Arc<Services>, surface: Surface) -> Router {

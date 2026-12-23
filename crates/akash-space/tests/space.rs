@@ -299,9 +299,11 @@ fn things_in_a_place_share_it_without_covering_each_other() {
         width: 1296.0,
         head: 112.0,
         front: 560.0,
+        foot: 72.0,
         sheet: 144.0,
         gap: Size { w: 48.0, h: 24.0 },
     };
+    let foot = Rect::new(0.0, table.front + table.gap.h, table.width, table.foot);
     for count in 0..=14 {
         let sizes: Vec<Size> = (0..count)
             .map(|index| Size {
@@ -315,6 +317,7 @@ fn things_in_a_place_share_it_without_covering_each_other() {
         let whole = Rect::new(0.0, 0.0, all.w, all.h);
         for (index, slot) in slots.iter().enumerate() {
             assert!(whole.holds(&slot.rect), "{count}: {slot:?} in {all:?}");
+            assert!(slot.rect.y >= table.head && !slot.rect.touches(&foot));
             for other in &slots[index + 1..] {
                 assert!(!slot.rect.touches(&other.rect), "{slot:?} {other:?}");
             }

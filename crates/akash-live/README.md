@@ -20,7 +20,7 @@ Grant a dedicated local checkout, not a home directory or a parent of other
 projects. A terminal can read and change **everything in its grant**, including
 `.git`, hidden files and any sign-ins you placed there. The editor's file
 filters do not apply to commands. Keep credentials, private state, runtime
-sockets, hard links to outside files and nested mounts out of that folder.
+sockets, hard links to ordinary outside files and nested mounts out of that folder.
 
 Use the same launcher and ticket exchange as the rest of AkashOS. Every live
 request needs the `X-Akash-Window` proof and a matching `Origin`, including
@@ -64,6 +64,13 @@ Pass each terminal's last processed `seq` as `after` independently. Other
 sources add a field to `StreamRequest`, a variant to `StreamEvent` and a
 boxed reader to `Sources` in `akashd`'s `api/subscribe.rs`.
 
+Set `"machine": true` on that same request for `source:"machine"` lines.
+Each has `current`, `workloads` and `why_slow`. Only the first can include
+`history` (up to one hour of machine totals). Missing numbers are unknown,
+not zero. An unsupported system sends `scope:"unavailable"` once and ends
+only this source. Terminal readings cover the workspace container's session,
+not the service container.
+
 `type:"screen"` is a grid, **not terminal bytes**. `after:0` requests the
 whole current screen. A lost cursor, a resize or switching to or from the
 alternate screen also sends `full:true`. Clear the grid and scrollback on
@@ -105,21 +112,30 @@ and local repository all use the same files. There is no export or copy step.
 | `undo` | Current `revision` | Restored `{text, revision}` |
 | `create` | Optional `text` or `directory: true` | New file, or 204 for a folder |
 | `rename` | `to`, plus `revision` or `directory: true` | File with a new revision, or 204 |
-| `delete` | `revision` or `directory: true` | 204 |
+| `delete` | `revision` or `directory: true`, optional `recursive: true` for folders | 204 |
 
 Revisions are bound to the grant, path and bytes. No create or rename
 replaces an existing entry. File mutations require editable text and its
-current revision. Only empty folders can be deleted until there is a
-whole-project checkpoint. All edits to private names require the same
-explicit `allow_private: true` as `read`.
+current revision. All edits to private names require the same explicit
+`allow_private: true` as `read`.
+
+Deleting a file keeps its previous bytes. A folder must be empty unless the
+person explicitly confirms deleting its contents (`recursive: true`).
+That choice first keeps a sealed whole-project checkpoint. Links, blocked
+names, private entries without consent, unverified or skipped contents,
+more than 1,024 descendants or more than 16 MiB stop the operation. The
+editor rechecks the tree after the checkpoint and removes only matching
+files and empty folders. An outside writer can still interrupt deletion
+partway through; inspect what remains before retrying. The checkpoint
+stays available for project recovery. `undo` below is for saves.
 
 Saves preserve LF/CRLF, the final-newline convention and execute bits.
 On 409 `{message, current: {text, revision}, proposed}` keep the editor
 buffer and compare it to `current`; never retry automatically. Undo also
-checks the current revision. `Workspace::with_checkpoints` accepts a
-`SaveCheckpoints` implementation; a failed checkpoint blocks the save.
-By default the last 64 versions are kept in service memory only, lost
-when the service closes.
+checks the current revision. Before a save or undo the previous bytes are
+kept in a sealed project checkpoint. A failed checkpoint blocks the save.
+Undo survives a restart: read again for the new grant's revision. Use
+`Workspace::checkpoints()` to share the same store with other operations.
 
 Saves recheck the current bytes and permissions after flushing
 the draft, then atomically replace the original. An external editor is not
@@ -172,7 +188,9 @@ complete search, not that another page is available.
 ## Local repository
 
 For two texts outside a repository, use
-`akash_live::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash_diff::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+`akash-diff` builds for WebAssembly without the service or kernel.
+`akash_live::diff_text` keeps the same result with the workspace error type.
 Each hunk has three lines of context per side. `old_line` and `new_line`
 are one-based; `changed` marks half-open Unicode scalar ranges within a
 line's `text`. `ending` records `lf`, `cr_lf` or `none` separately. Limits:
@@ -219,15 +237,26 @@ and the historical `path` and `line` when requested. Each page scans at most
 `next` to continue, even after an empty page. `shallow` means earlier
 history is missing locally, not that the boundary author wrote every line.
 
-Only a local `.git` directory in the grant is used. Rust reads Git data via
-the kernel, never runs Git, never discovers parents or follows a gitdir
-pointer, and does not load config, hooks, alternates, remotes or accounts.
+Rust reads Git data via the kernel, never runs Git, never discovers parents
+or follows a host path in a gitdir pointer, and does not load config, hooks,
+alternates, remotes or accounts. A local `.git` directory needs no setup.
+For a linked worktree or separately granted submodule the launcher can add
+`"git_dir":"/git"` to its `AKASH_PROJECTS` entry. This is a separate,
+read-only grant of the common Git directory, never an editor or worker
+mount. The launcher must verify the checkout, get consent and mount that
+folder read-only. Only `worktrees/<name>` from the end of a `.git` file can
+select the linked HEAD and index inside the grant. Without it repository
+calls explain the missing grant (422); ordinary editing and search still work.
+
 This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
-local ignore files. Working bytes are compared literally: no filters or
+local ignore files. For `git clone --local` the kernel permits shared
+object files only after verifying the loose object ID or the pack and
+v2 pack-index checksums against their names. Hard-linked working files,
+refs and Git indexes are still refused. Working bytes are compared literally: no filters or
 line-ending conversion. The compact status reports both paths of a rename
 as delete/add; `diff` pairs them. Only editor-visible
-untracked files are listed. No linked worktrees, split or sparse indexes,
-submodule inspection, network requests, issues or pull requests.
+untracked files are listed. No split or sparse indexes, recursive submodule
+inspection, network requests, issues or pull requests.
 
 One scan at a time. Limits: 16,384 entries each for the tree, index and
 worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
@@ -250,9 +279,11 @@ cargo test -p akash-live --test round -- --ignored --nocapture
 ```
 
 It times the first matching name and word in the copy and a 20,000-file
-fixture, edits a source file, checks the exact words in the Git diff, undoes
-the save, observes six external changes on a single stream, and checks a
-separate grant with hostile names, links, oversized and non-text files.
+fixture, edits a source file, checks both versions of a stale save and the
+exact words in the Git diff, undoes the save, and observes six external
+changes on a single stream. It also checks a linked worktree, a separately
+granted submodule, and a folder with hostile names, links, oversized and
+non-text files.
 
 ## Linux worker
 
@@ -282,12 +313,13 @@ The service connects to `pty.sock` on its **read-only** bridge mount. The
 peers check Linux credentials and require separate PID namespaces. The
 worker matches the project device and inode before starting Bash on a
 controlling PTY. The worker keeps the master. The service passes **only
-the write end** of a new output pipe to the worker (`SCM_RIGHTS`). It
-never receives a file descriptor or shares its own read flags. The socket
+the write ends** of two new pipes to the worker (`SCM_RIGHTS`): terminal
+output and fixed-size usage reports. The service assigns the session ID.
+It never receives a file descriptor or shares its own read flags. The socket
 serves as a lease, carrying input and resize requests and their replies.
 The worker acknowledges only bytes the PTY accepted, not bytes buffered
 by the socket. Resize uses `TIOCSWINSZ`. Rebuild both images together:
-the earlier master-transfer protocol is not accepted.
+protocol v3 does not accept earlier handoffs.
 
 Use Linux with cgroup v2, devpts, `openat2` and `/proc/thread-self/children`.
 The worker must be PID 1, with a read-only root, one virtual network link,
@@ -300,7 +332,11 @@ volume goes to the worker. Where these protections aren't available, omit
 
 ### Docker check
 
-From the repository root, use **fresh, disposable** names for this network
+Build with Docker BuildKit from the repository root. The worker reuses
+its release build when only other crates' source changes. The smoke and
+lab images share a separate debug cache and don't build the release worker.
+
+Use **fresh, disposable** names for this network
 and these volumes. Never use a person's project or home for the test.
 Start the worker first: Docker initializes the volumes from the image with
 the required ownership. The smoke image contains tests, not the product.
