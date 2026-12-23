@@ -3,7 +3,7 @@
 
 use akash_proto::{ChangeRules, ProjectId, RunAgent, RunRules};
 
-use crate::{Error, Result, Runs, names::hidden, office::Draft, store::Record};
+use crate::{Error, Result, Runs, office::Draft, store::Record, unseen::readable};
 
 const RULES: usize = 50;
 const CHARS: usize = 500;
@@ -64,12 +64,10 @@ pub(crate) fn got(rules: &[String]) -> Option<String> {
 
 /// One rule on each line, with nothing in it that the person can't see.
 fn tidy(rules: &[String]) -> Result<Vec<String>> {
-    let joins = |c: char| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}');
     let mut tidy: Vec<String> = Vec::new();
     for line in rules.iter().flat_map(|rule| rule.lines()) {
         let spaced = line.chars().map(|c| if c == '\t' { ' ' } else { c });
-        let seen = spaced.filter(|c| !c.is_control() && (!hidden(*c) || joins(*c)));
-        let line: String = seen.collect();
+        let line: String = spaced.filter(|c| readable(*c)).collect();
         let line = line.trim();
         if !line.is_empty() && tidy.iter().all(|rule| rule != line) {
             tidy.push(line.into());

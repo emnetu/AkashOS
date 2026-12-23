@@ -118,7 +118,21 @@ pub fn tells(world: World, place: Place) -> bool {
     place.project.with(Option::is_some) && Area::of(world).work(place).start.tells()
 }
 
-/// The way to any file from further away. In a project its code says so itself.
+/// The ways to every file, in the line with the project's name. Below an open file they
+/// stand with the code, and the ones here stay away.
+pub fn ways(world: World, place: Place) -> Option<AnyView> {
+    place.project.with(Option::is_some).then(|| {
+        let work = Area::of(world).work(place);
+        view! {
+            <div class="w-ways" hidden=move || !work.is_empty()>
+                <code::Ways work />
+            </div>
+        }
+        .into_any()
+    })
+}
+
+/// The way to any file from further away. In a project its heading says so itself.
 pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
     let is_open = |place: &Place| place.project.with(Option::is_some);
     let any = match place {
@@ -232,21 +246,25 @@ pub fn press(world: World, key: &Pressed) -> bool {
     true
 }
 
+/// The two searches, by the names of their lines.
+const WAYS: [(&str, &str, &str); 2] = [
+    ("Find a file", "Half its name is enough", FILE),
+    ("Find in files", "Every line with the words", FIND),
+];
+
 /// What can be done here and fits the words, for the asking field.
 pub fn offers(world: World, words: &Words) -> Vec<Offer> {
-    // Whoever has said already what they look for isn't asked again.
+    // Whoever has said already what they look for isn't asked again. "Find a file" is no such
+    // search, but the name of a line.
     let asked = world.asking.text.get();
     let asked = asked.trim_start().to_lowercase();
-    if asked.starts_with(FILE) || asked.starts_with(FIND) {
+    let is_line = WAYS.iter().any(|(label, ..)| words.are(label));
+    if !is_line && (asked.starts_with(FILE) || asked.starts_with(FIND)) {
         return Vec::new();
     }
     let Some(project) = Area::of(world).searched().and_then(|work| work.project()) else {
         return Vec::new();
     };
-    let ways = [
-        ("Find a file", "Half its name is enough", FILE),
-        ("Find in files", "Every line with the words", FIND),
-    ];
     let sought = match query::read(&words.text) {
         Query::Several => Some(words.text.clone()),
         Query::Words(one) if one.names => Some(one.text),
@@ -261,9 +279,9 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
             words: format!("{FIND}{text}"),
         },
     });
-    ways.into_iter()
+    WAYS.iter()
         .filter(|(label, ..)| words.is_empty() || words.fit(label))
-        .map(|(label, effect, kind)| Offer {
+        .map(|&(label, effect, kind)| Offer {
             label: label.to_owned(),
             effect: effect.to_owned(),
             way_back: true,

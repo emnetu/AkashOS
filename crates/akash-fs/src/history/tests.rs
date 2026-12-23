@@ -266,16 +266,19 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
                 else {
                     panic!("change {} can be undone", undone + 1);
                 };
-                assert_eq!(past_one.seq, undone as u64 + 1);
+                // What came back and is undone again goes by the change that did it first.
+                let leads_back = before.in_effect.len() > after.in_effect.len();
+                let undone = match after.in_effect.last() {
+                    Some(first) if !leads_back => *first,
+                    _ => undone as u64 + 1,
+                };
+                assert_eq!(past_one.seq, undone);
                 let since = Since::Undone {
                     at_ms: number as i64,
                     by: Some(number),
                 };
                 assert_eq!(past_one.since, Some(since));
-                assert_eq!(
-                    (change.seq, change.undoes),
-                    (number, Some(undone as u64 + 1))
-                );
+                assert_eq!((change.seq, change.undoes), (number, Some(undone)));
                 assert_eq!(shows, shown(&before));
                 past.push((thing, after, before.clone()));
                 now[thing] = before;
