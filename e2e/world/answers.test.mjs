@@ -276,6 +276,42 @@ test("The desk gets its name once something is kept there, and nothing moves for
   await page.context().close();
 });
 
+test("Pictures keep their place while they come, and one of them can be seen large", async () => {
+  const page = await desk();
+  await page.route("**/media/**", async route => {
+    await new Promise(done => setTimeout(done, 400));
+    await route.continue();
+  });
+  await ask(page, "show my photos");
+  const shots = page.locator(`${answer} [data-testid=item]`);
+  const places = () => shots.evaluateAll(all => all.map(one => {
+    const { x, y, width, height } = one.getBoundingClientRect();
+    return [x, y, width, height].map(Math.round).join(" ");
+  }));
+  const before = await places();
+  assert.ok(before.length > 2);
+  const come = `${answer} img`;
+  await page.waitForFunction(come => [...document.querySelectorAll(come)].every(one => one.naturalWidth > 0), come);
+  assert.deepEqual(await places(), before);
+
+  const large = page.locator(`${answer} figure img`);
+  const names = await shots.locator("img").evaluateAll(all => all.map(one => one.alt));
+  await shots.nth(1).press("Enter");
+  for (const at of [1, 2]) {
+    assert.ok(names[at].startsWith(await large.getAttribute("alt")), names[at]);
+    if (at === 1) await page.keyboard.press("ArrowRight");
+  }
+  await page.waitForFunction(large => document.querySelector(large)?.naturalWidth > 0, `${answer} figure img`);
+  await page.keyboard.press("Escape");
+  assert.equal(await large.count(), 0);
+  assert.ok(await shots.nth(2).evaluate(one => one === document.activeElement), "Esc leads back to where one was");
+  await page.keyboard.press("Escape");
+  await still(page);
+  assert.equal(await page.locator(answer).count(), 0);
+  fine(page);
+  await page.context().close();
+});
+
 test("A question without an answer says so and suggests others", async () => {
   const page = await desk();
   await page.keyboard.press("Control+k");
