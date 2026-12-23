@@ -68,6 +68,8 @@ pub(crate) enum Tie {
     From,
     About,
     Any,
+    /// One of several who are in it together.
+    Among,
 }
 
 const HEAD: f32 = 1.0;
@@ -363,6 +365,22 @@ impl World {
         first.filter(|_| found.next().is_none())
     }
 
+    /// The one company, shop or newsletter that writes under this name or does this for a
+    /// living: "the library", "our airline". `None` when it could be several, or somebody
+    /// who works there.
+    pub fn sender(&self, word: &Word) -> Option<usize> {
+        let alike = lexicon().alike(&word.stem);
+        let same = |w: &str| w == word.stem || alike.iter().any(|other| other == w);
+        let mut found = self.people.iter().enumerate().filter(|(_, p)| {
+            let role = read(p.person.role.as_deref().unwrap_or_default());
+            let place = role.iter().position(|w| w.text == "in");
+            let role = &role[..place.unwrap_or(role.len())];
+            p.names.contains(&word.stem) || role.iter().any(|w| same(&w.stem))
+        });
+        let first = found.next().map(|(i, _)| i);
+        first.filter(|&i| found.next().is_none() && !self.people[i].human)
+    }
+
     /// How many of these pairs an item says that hardly anything else does. Together they
     /// are as good as a quotation: "window seat", "make one".
     pub fn quotes(&self, item: usize, pairs: &[(String, String)]) -> usize {
@@ -559,8 +577,8 @@ impl World {
             Tie::From => 0.0,
             Tie::About if by => mentioned.min(BODY),
             Tie::About => mentioned,
-            Tie::Any if by || with => 1.0,
-            Tie::Any => mentioned,
+            Tie::Any | Tie::Among if by || with => 1.0,
+            Tie::Any | Tie::Among => mentioned,
         }
     }
 

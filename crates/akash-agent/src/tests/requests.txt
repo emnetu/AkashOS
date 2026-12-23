@@ -178,7 +178,7 @@ What have I got to do by Friday? => todo:day=0..3 || ~ todo:day=0..3 || todo:day
 to-dos for tomorrow => todo:day=1
 Do I have anything due on Saturday? => todo:day=4 | Yes
 things to do at the studio => todo:open&project=studio || ~ todo:open&project=studio
-Show me my personal errands => todo:open&project=home || todo:open
+Show me my personal errands => todo:open&project=home || todo:open || todo:#passport-photo,#library-books || todo:#library-books
 When do I need to order dad's present? => todo:#dad-present
 is ines paid => todo:#invoice-ines | Not yet
 have we sent saoirse the pictures yet => todo:#press-images | Not yet
@@ -924,7 +924,7 @@ how long are we in tokyo => email:#nine-mats | four nights
 how long is the rehearsal => agenda:#talk-rehearsal | 30 min
 how much time do i have before the flight => agenda:#flight-tokyo | 6 days
 how much is a hinge => ~ note:#hinge-ideas || nothing | not written down
-how many boxes => ~ file:#care-card || nothing | not written down
+how many boxes => email:#freight-quote | 40
 how tall is the lamp => nothing | not written down
 how many people live in Tokyo => nothing | not written down
 

@@ -8,7 +8,7 @@ use akash_proto::{Ask, DrillTarget, Email, Hit, Importance, Item, ItemBody, Item
 
 use crate::{
     compose::capital,
-    intent::{Asks, Clause, Count, Day, Intent, Need, Part, Scope, Shape, When, words},
+    intent::{Asks, Clause, Count, Day, Intent, Need, Part, Points, Scope, Shape, When, words},
 };
 use world::World;
 
@@ -533,6 +533,7 @@ impl Finder<'_> {
         let own = |c: &Clause| c.topics().next().is_some();
         let apart = intent.clauses.len() > 1 && intent.clauses.iter().all(own);
         self.share(&mut intent.clauses);
+        lean_back(&mut intent.clauses);
         let whole = self
             .in_question(intent)
             .or_else(|| self.both(intent))
@@ -562,7 +563,8 @@ impl Finder<'_> {
                     found.add(more.groups);
                     continue;
                 }
-                if !clause.anchored() {
+                // "The task for it", when there is none, is not every task.
+                if !clause.anchored() || clause.only_a_kind() {
                     continue;
                 }
             }
@@ -968,7 +970,12 @@ impl Finder<'_> {
                     let due = t.due_ms.map(|ms| self.day.distance(ms));
                     !t.done
                         && due.is_some_and(|d| {
-                            (now || missed) && d < 0 || !missed && (from..=to).contains(&d)
+                            let hour = t.due_ms.map(|ms| self.day.minute(ms));
+                            // "Thursday morning" leaves out what is due that evening.
+                            let hours = span.hours.zip(hour);
+                            let then =
+                                hours.is_none_or(|((from, to), at)| (from..=to).contains(&at));
+                            (now || missed) && d < 0 || !missed && (from..=to).contains(&d) && then
                         })
                 }
                 ItemBody::Event(e) if !missed => {
@@ -999,7 +1006,42 @@ impl Finder<'_> {
     }
 }
 
+/// "Ines's bill and the task for it", "the quote and their request": what the second half
+/// is follows from how it is put, and the first half is something else.
+fn lean_back(clauses: &mut [Clause]) {
+    for i in 1..clauses.len() {
+        let clause = &mut clauses[i];
+        let person = clause.points == Some(Points::Person);
+        if clause.points.is_none() || person || clause.topics().next().is_some() {
+            continue;
+        }
+        if clause.kinds().next().is_none()
+            && clause.asks.is_empty()
+            && let Some((kind, _)) = clause.leans.iter().find(|(_, weight)| *weight >= 1.0)
+        {
+            let kind = *kind;
+            clause.parts.push(Part::kind(kind));
+        }
+        if !clause.only_a_kind() || clauses[i - 1].kinds().next().is_some() {
+            continue;
+        }
+        let kinds: Vec<ItemKind> = clauses[i].kinds().collect();
+        for kind in kinds {
+            clauses[i - 1].parts.push(Part {
+                not: true,
+                ..Part::kind(kind)
+            });
+        }
+    }
+}
+
 impl Clause {
+    /// "The task for it": says what kind of thing, and nothing else.
+    fn only_a_kind(&self) -> bool {
+        let mut parts = self.parts.iter().filter(|p| p.weighs() && !p.not);
+        self.kinds().next().is_some() && parts.all(|p| matches!(p.need, Need::Kind(_)))
+    }
+
     fn hints(&self, kind: ItemKind) -> bool {
         let spare = self.topics().next().is_some() && self.topics().all(|p| p.spare);
         spare && self.leans.iter().any(|(lean, _)| *lean == kind)
@@ -1012,7 +1054,7 @@ impl Clause {
 
     /// The same clause, looking for a note, when it asks for ideas about something.
     fn noted(&self) -> Option<Self> {
-        let ideas = self.parts.iter().any(|p| p.spare && p.weighs());
+        let ideas = self.parts.iter().any(|p| p.spare);
         let own = self.topics().any(|p| !p.spare) || self.who().is_some();
         let leans = self.leans.contains(&(ItemKind::Note, 1.0)) && self.kinds().next().is_none();
         (leans && ideas && own).then(|| {

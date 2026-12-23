@@ -143,6 +143,12 @@ impl Recent {
         if matches!(intent.points, Some(Points::One | Points::Many)) && !limits {
             // "Is there a task for that?"
             let kinds: Vec<ItemKind> = clause.kinds().collect();
+            // "Before I answer the magazine, bring up their request": that is what they wrote.
+            let there = |&&i: &&usize| kinds.contains(&world.items[i].kind());
+            if within && !about && shown.iter().any(|i| there(&i)) {
+                let items = shown.iter().filter(there).copied().collect();
+                return Some(show(items, &self.clause));
+            }
             if !kinds.is_empty() && !about {
                 // "What do I still have to do for it?", when it goes by a name.
                 let mut named = clause.clone();

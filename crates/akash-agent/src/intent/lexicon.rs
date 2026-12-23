@@ -116,21 +116,22 @@ pub(crate) enum Points {
 const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Kind(Email),
-        "email mail inbox message msg mailbox correspondence e_mail come_in came_in",
+        "email mail inbox message msg mailbox correspondence e_mail come_in came_in thread exchange",
     ),
     (
         Sense::Kind(Todo),
         "todo task to_do to_dos chore errand checklist reminder to_do_list todo_list task_list deadline
-         thing_to_do have_to_do",
+         thing_to_do have_to_do job assignment action_item",
     ),
     (
         Sense::Kind(Event),
         "event meeting appointment calendar schedule agenda appt mtg diary itinerary cal
-         what_is_on be_at",
+         what_is_on be_at engagement",
     ),
     (
         Sense::Kind(Media),
-        "photo picture pic image img photograph snapshot snap shot gallery album video",
+        "photo picture pic image img photograph snapshot snap shot gallery album video footage
+         portrait imagery visuals stills",
     ),
     (Sense::Kind(Note), "note memo jotting journal notebook"),
     (Sense::Kind(File), "file document doc"),
@@ -146,7 +147,7 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Leans(Email),
         "write say ask tell send hear mention offer want contact correspond forward sender
-         subject touch reply respond promise newsletter receipt",
+         subject touch reply respond promise newsletter receipt letter request enquiry inquiry",
     ),
     (
         Sense::Leans(Event),
@@ -163,13 +164,17 @@ const WORDS: &[(Sense, &str)] = &[
         "how_do_i how_to how_do_you edit version attach attachment sign contract agreement budget floor_plan floorplan kit
          manual brochure certificate instruction guideline",
     ),
-    (Sense::Leans(Note), "idea thought thoughts jot scribble speech list how_do_i how_to how_do_you"),
+    (
+        Sense::Leans(Note),
+        "idea thought thoughts jot scribble speech list how_do_i how_to how_do_you observation
+         impression reflection musing consider",
+    ),
     (Sense::Leans(Media), "landscape camera"),
     (Sense::Leans(Metric), "rate percentage percent average total"),
     (
         Sense::State(State::Reply),
         "reply respond response answer unanswered waiting write_back get_back get_back_to
-         hear_back rsvp ignore wait_for_me wait_on_me",
+         hear_back rsvp ignore wait_for_me wait_on_me hear_from_me hear_from_us awaiting",
     ),
     (
         Sense::State(State::Unread),
@@ -180,10 +185,15 @@ const WORDS: &[(Sense, &str)] = &[
         "important urgent priority critical crucial pressing essential vital serious matter
          high_priority top_priority not_wait",
     ),
-    (Sense::State(State::Minor), "low_priority unimportant minor trivial"),
+    (
+        Sense::State(State::Minor),
+        "low_priority unimportant minor trivial can_wait could_wait can_ignore can_i_ignore
+         could_i_ignore could_ignore safely_ignore safe_to_ignore can_skip can_i_skip",
+    ),
     (
         Sense::State(State::Overdue),
-        "overdue late past_due behind let_slip slip lapsed miss_deadline deadline_miss",
+        "overdue late past_due behind let_slip slip lapsed miss_deadline deadline_miss
+         behind_schedule",
     ),
     (Sense::State(State::Due), "due deadline"),
     (
@@ -197,15 +207,16 @@ const WORDS: &[(Sense, &str)] = &[
     ),
     (
         Sense::Asks(Asks::When),
-        "when what_time what_day what_date which_day time_of time_is what_hour eta",
+        "when what_time what_day what_date which_day time_of time_is what_hour eta by_when
+         which_date on_which_day on_what_day",
     ),
     (Sense::Asks(Asks::Where), "where whereabouts"),
     (Sense::Asks(Asks::Who), "who whose whom"),
     (Sense::Asks(Asks::Why), "why how_come reason"),
-    (Sense::Asks(Asks::HowMany), "how_many number_of count how_many_of"),
+    (Sense::Asks(Asks::HowMany), "how_many number_of count how_many_of count_of tally"),
     (
         Sense::Asks(Asks::HowMuch),
-        "how_much what_does_it_cost what_would_it_cost what_did_it_cost what_do_we_charge
+        "how_much amount_of sum_of what_does_it_cost what_would_it_cost what_did_it_cost what_do_we_charge
          what_do_they_cost what_does_one_cost",
     ),
     (
@@ -248,7 +259,7 @@ const WORDS: &[(Sense, &str)] = &[
         Sense::Asks(Asks::Trend),
         "trend change grow growth improve worse better rise fall drop climb increase decrease
          decline go_up go_down up_or_down down_or_up dip jump spike direction slow_down
-         vary fluctuate move better_or_worse worse_or_better",
+         vary fluctuate move better_or_worse worse_or_better develop evolve shift",
     ),
     (Sense::Asks(Asks::Free), "free busy available availability"),
     (Sense::Asks(Asks::Else), "else more other another"),
@@ -335,7 +346,7 @@ const WORDS: &[(Sense, &str)] = &[
          data bit piece something nothing someone anyone somebody anybody everyone everybody
          person place way kind sort type lot list set group number time version question name
          part amount minute hour matching corresponding relevant word date entry record guy man
-         woman lady folks",
+         woman lady folks spot copy unpaid",
     ),
     (
         Sense::Quiet,
@@ -474,6 +485,18 @@ const TOGETHER: &[(&str, &str)] = &[
     ("come back", "return"),
     ("be back", "return"),
     ("fly back", "return"),
+    ("bring in", "earn"),
+    ("we take in", "we earn"),
+    ("advance order", "preorder"),
+    ("i bring", "i packing"),
+    ("i take with me", "i packing"),
+    ("should i take", "should i packing"),
+    ("put in touch", "introduce"),
+    ("sign off", "approve"),
+    ("hand luggage", "luggage"),
+    ("deep work", "focus"),
+    ("turn down", "reject"),
+    ("set off", "depart"),
     ("wake up", "sleep"),
     ("people buy", "orders"),
     ("customer buy", "orders"),
@@ -498,6 +521,17 @@ const PLAIN: &str = "opening reading rating setting building reader answers";
 /// Everyday words that mean nearly the same.
 const ALIKE: &str = "
     invoice bill payment pay fee owe
+    quote quotation estimate
+    refund reimburse repay
+    apology sorry apologise apologize
+    announce announcement notice notify notification alert
+    complaint complain grievance
+    request ask enquiry inquiry
+    reserve buffer contingency leftover
+    cheap affordable inexpensive
+    debt loan borrow lend
+    discount coupon voucher
+    customs import
     budget cost expense spend spending
     price pricing cost charge
     charge fee invoice bill
@@ -519,28 +553,58 @@ const ALIKE: &str = "
     birthday bday
     dentist dental teeth tooth
     flight fly airplane airport airline
-    trip travel journey
-    travel pack luggage suitcase
-    hotel stay accommodation room
+    trip travel journey getaway vacation holiday
+    depart departure leave takeoff flight
+    passport visa
+    taxi cab
+    arrive arrival land landing
+    abroad overseas
+    travel pack luggage suitcase baggage bag
+    pass badge permit ticket
+    hotel stay accommodation room lodging lodge inn hostel guesthouse motel
     booking reservation book confirm
     lunch meal food
-    dinner meal food
+    dinner meal food supper
+    breakfast meal food
     swim exercise workout gym
-    garden plant flower
-    sea ocean beach coast seaside shore
+    garden plant flower vegetable yard
+    sea ocean beach coast seaside shore seashore bay wave
+    cold chilly freezing
     hillside hill mountain
-    path trail walk hike
+    path trail walk hike track footpath stroll
+    door doorway entrance threshold gate
+    shadow shade silhouette
+    window pane
     train rail railway station
-    dusk sunset twilight
-    dawn sunrise
-    lamp light lantern
+    dusk sunset twilight nightfall evening
+    dawn sunrise daybreak
+    lamp light lantern bulb
+    leg foot
+    tool equipment gear
+    chair stool seat
     glow lit bright shine
     close closeup detail macro
+    above overhead aerial top
+    off unlit dark
     drawing sketch blueprint schematic diagram
     plan layout map
     floorplan floor plan layout
-    press media journalist magazine publicity
-    guest attendee invitee headcount rsvp attendance
+    press media journalist magazine publicity reporter editor
+    article feature story coverage
+    guest attendee invitee headcount rsvp attendance visitor
+    colleague coworker teammate partner cofounder
+    friend mate pal
+    boss manager
+    kit package pack bundle
+    leaflet brochure flyer pamphlet booklet card insert
+    manual handbook guide instruction
+    office studio workshop workplace
+    repair fix mend
+    broken break fail failure outage crash down
+    defect fault bug problem
+    prototype sample trial test
+    supplier vendor manufacturer mill factory
+    approve approval authorise authorize accept
     delay late behind slow
     ship freight courier delivery send parcel
     arrive delivery ship freight land transit
@@ -550,31 +614,38 @@ const ALIKE: &str = "
     subscriber subscribe signup follower reader
     checkout payment cart
     website site web webpage online shop store
+    book novel paperback read
+    borrow loan library
+    author writer
     visit traffic visitor pageview hit
     visit tour walkthrough walkaround
     conversion convert
-    sleep rest bed asleep insomnia tired
+    sleep rest bed asleep insomnia tired slumber snooze nap
     focus concentration productive productivity concentrate
-    rating review star satisfaction score feedback
+    rating review star satisfaction score feedback satisfy happy happiness
     insurance cover policy
     client customer
     customer owner buyer
-    rule guideline principle
-    brand identity style logo
+    rule guideline principle standard guide
+    brand identity style logo voice tone
     care maintenance clean instruction
     interview question
-    worry worried anxious afraid stress nervous
+    worry worried anxious anxiety afraid fear stress nervous dread nightmare
+    reject discard drop abandon refuse decline unused
+    observation impression reflection
     return back home
     dad father papa
     mum mother mom
     call phone ring talk chat conversation speak
-    choose pick select decide
-    setup install
+    choose pick select decide opt
+    setup install assemble installation
     rehearsal rehearse practise practice
-    launch release debut premiere
-    crate box
+    rehearse talk speech
+    launch release debut premiere unveil
+    crate box carton
     retailer shop store stockist
-    introduce intro introduction
+    introduce intro introduction connect
+    electrician electronics
     tokyo japan
     kyoto japan
     kamakura japan
@@ -584,7 +655,12 @@ const ALIKE: &str = "
     photo picture image shot snap photographer
     expensive costly
     water plant
-    study studies
+    study studies experiment
+    grey gray
+    colour color
+    hallway hall corridor
+    crowd audience
+    expect await
 ";
 
 /// The first word takes in the others, but not the other way round: a trip has flights,
@@ -601,6 +677,13 @@ const WIDER: &str = "
     rehearsal talk speech
     guest yes
     party launch opening
+    celebration launch birthday party
+    parent dad mum
+    relative family dad mum
+    doctor dentist health
+    medical dentist health
+    journalist press
+    reader subscriber
     personal home
     private home
     house home

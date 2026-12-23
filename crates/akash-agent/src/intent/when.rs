@@ -145,6 +145,9 @@ pub(crate) struct When {
     pub shift: i8,
     /// "The last 30 days" rather than "this month": a stretch to look along.
     pub rolling: bool,
+    /// Whether it is after an event rather than before it, and when that ends or starts:
+    /// "after my call" is the rest of the day too.
+    pub edge: Option<(bool, i64)>,
 }
 
 impl When {
@@ -165,6 +168,7 @@ impl When {
             beside: false,
             shift: 0,
             rolling: false,
+            edge: None,
         }
     }
 
@@ -281,11 +285,20 @@ pub(crate) fn number(text: &str) -> Option<i64> {
         "couple" => Some(2),
         "few" => Some(3),
         "several" => Some(5),
+        "thirteen" => Some(13),
         "fourteen" => Some(14),
         "fifteen" => Some(15),
+        "sixteen" => Some(16),
+        "seventeen" => Some(17),
+        "eighteen" => Some(18),
+        "nineteen" => Some(19),
         "twenty" => Some(20),
         "thirty" => Some(30),
+        "forty" => Some(40),
+        "fifty" => Some(50),
         "sixty" => Some(60),
+        "seventy" => Some(70),
+        "eighty" => Some(80),
         "ninety" => Some(90),
         _ => text.parse().ok().filter(|n| (0..100_000).contains(n)),
     }
