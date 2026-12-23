@@ -462,7 +462,7 @@ async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
         Err(Error::GitGrant)
     ));
     fs::write(root.path().join("work").join("visible.rs"), "sample").unwrap();
-    let search = workspace
+    let mut search = workspace
         .search(akash_proto::ProjectSearch {
             project_id: project.project_id.clone(),
             kind: akash_proto::SearchKind::Text,
@@ -472,6 +472,12 @@ async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
         })
         .await
         .unwrap();
+    // On a busy computer a page can end before it has found anything.
+    while let (true, Some(cursor)) = (search.matches.is_empty(), search.cursor) {
+        let project_id = project.project_id.clone();
+        let more = akash_proto::SearchMore { project_id, cursor };
+        search = workspace.search_more(more).await.unwrap();
+    }
     assert_eq!(search.matches.len(), 1);
     let git = root.path().join("work").join(".git");
     fs::remove_file(&git).unwrap();
