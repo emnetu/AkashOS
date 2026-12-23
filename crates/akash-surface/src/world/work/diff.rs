@@ -86,20 +86,24 @@ pub(crate) fn lines(hunks: Vec<DiffHunk>) -> AnyView {
 
 /// A single block from a review. Its numbers are already absolute.
 pub(crate) fn excerpt(lines: Vec<DiffLine>) -> AnyView {
-    read(
-        lines
-            .into_iter()
-            .map(|line| Row::Line {
-                to: line.new_line.unwrap_or(1),
-                line,
-            })
-            .collect(),
-    )
+    read(rows(vec![DiffHunk {
+        old_start: lines.iter().find_map(|l| l.old_line).unwrap_or(1),
+        new_start: lines.iter().find_map(|l| l.new_line).unwrap_or(1),
+        lines,
+    }]))
 }
 
 enum Row {
-    Line { line: DiffLine, to: u32 },
-    Between { old: u32, new: u32, count: u32 },
+    Line {
+        line: DiffLine,
+        to: u32,
+        changed_ending: bool,
+    },
+    Between {
+        old: u32,
+        new: u32,
+        count: u32,
+    },
 }
 
 /// A removal leads to its replacement, or to the place it left in the file.
@@ -119,11 +123,18 @@ fn rows(hunks: Vec<DiffHunk>) -> Vec<Row> {
         let (mut old, mut new) = (hunk.old_start, hunk.new_start);
         let mut removed = rows.len();
         for line in hunk.lines {
+            let mut changed_ending = false;
             if line.kind == DiffLineKind::Addition
-                && let Some(Row::Line { to, line: before }) = rows.get_mut(removed)
+                && let Some(Row::Line {
+                    to,
+                    line: before,
+                    changed_ending: was,
+                }) = rows.get_mut(removed)
                 && before.kind == DiffLineKind::Removal
             {
                 *to = new;
+                changed_ending = before.ending != line.ending;
+                *was = changed_ending;
                 removed += 1;
             }
             let to = new;
@@ -132,7 +143,11 @@ fn rows(hunks: Vec<DiffHunk>) -> Vec<Row> {
             if line.kind == DiffLineKind::Context {
                 removed = rows.len() + 1;
             }
-            rows.push(Row::Line { line, to });
+            rows.push(Row::Line {
+                line,
+                to,
+                changed_ending,
+            });
         }
         next = Some((old, new));
     }
@@ -176,6 +191,7 @@ fn reveal(rows: &mut Vec<Row>, at: usize, saved: &str) -> Result<(), &'static st
     let between = lines.get(start..start + count as usize).ok_or(STALE)?;
     let context = (0..count).zip(between).map(|(i, line)| Row::Line {
         to: new + i,
+        changed_ending: false,
         line: DiffLine::new(
             &line.text,
             ending(line.ending),
@@ -202,15 +218,17 @@ fn read(rows: Vec<Row>) -> AnyView {
     let rows = StoredValue::new(rows);
     let page = RwSignal::new(0_usize);
     let last = (count - 1) / PAGE;
-    let body = move || {
-        let start = page.get() * PAGE;
-        let end = count.min(start + PAGE);
-        let (note, lines) = rows.with_value(|rows| {
-            let page = &rows[start..end];
-            let lines = page
+    let body =
+        move || {
+            let start = page.get() * PAGE;
+            let end = count.min(start + PAGE);
+            let (note, lines) =
+                rows.with_value(|rows| {
+                    let page = &rows[start..end];
+                    let lines = page
                 .iter()
                 .map(|item| match item {
-                    Row::Line { line, .. } => row(line),
+                    Row::Line { line, changed_ending, .. } => numbered(line, *changed_ending),
                     Row::Between { count, .. } => {
                         let words = super::spot::quantity(*count as usize, "unchanged line");
                         view! { <div class="evidence" style="padding-left:2ch">{words}</div> }
@@ -218,16 +236,16 @@ fn read(rows: Vec<Row>) -> AnyView {
                     }
                 })
                 .collect_view();
-            (word_note(page), lines)
-        });
-        view! {
-            {note}
-            <div class="source" tabindex="0" aria-label="Changed lines"
-                style="overflow:auto;max-width:100%;tab-size:4;user-select:text">
-                <div style="width:max-content;min-width:100%">{lines}</div>
-            </div>
-        }
-    };
+                    (word_note(page), lines)
+                });
+            view! {
+                {note}
+                <div class="source" tabindex="0" aria-label="Changed lines"
+                    style="overflow:auto;max-width:100%;tab-size:4;user-select:text">
+                    <div style="width:max-content;min-width:100%">{lines}</div>
+                </div>
+            }
+        };
     let controls = (last > 0).then(|| {
         let range = move || {
             let from = page.get() * PAGE;
@@ -249,6 +267,10 @@ fn read(rows: Vec<Row>) -> AnyView {
 }
 
 fn row(line: &DiffLine) -> AnyView {
+    numbered(line, false)
+}
+
+fn numbered(line: &DiffLine, changed_ending: bool) -> AnyView {
     let (class, sign) = match line.kind {
         DiffLineKind::Context => ("hunk", " "),
         DiffLineKind::Removal => ("hunk cut", "-"),
@@ -265,11 +287,7 @@ fn row(line: &DiffLine) -> AnyView {
             }
         })
         .collect_view();
-    let end = match line.ending {
-        LineEnding::None => Some("No newline at end of file"),
-        LineEnding::CrLf => Some("CRLF"),
-        LineEnding::Lf => None,
-    };
+    let end = label(line.ending, changed_ending);
     view! {
         <span class=class style="grid-template-columns:5ch 5ch 4ch 1fr;text-align:left">
             <span title="Before" style="user-select:none">{line.old_line}</span>
@@ -282,6 +300,15 @@ fn row(line: &DiffLine) -> AnyView {
         </span>
     }
     .into_any()
+}
+
+fn label(ending: LineEnding, changed: bool) -> Option<&'static str> {
+    match (ending, changed) {
+        (LineEnding::None, _) => Some("No newline at end of file"),
+        (LineEnding::CrLf, true) => Some("CRLF"),
+        (LineEnding::Lf, true) => Some("LF"),
+        _ => None,
+    }
 }
 
 /// Offsets count characters, not bytes or the browser's UTF-16 units. Walk forward
@@ -325,6 +352,36 @@ mod tests {
 
     fn change(old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
         DiffLine::new(text, LineEnding::Lf, old, new)
+    }
+
+    #[test]
+    fn only_a_changed_terminator_or_missing_final_newline_gets_a_label() {
+        use LineEnding::{CrLf, Lf};
+        let rows = rows(vec![DiffHunk {
+            old_start: 1,
+            new_start: 1,
+            lines: vec![
+                DiffLine::new("kept", CrLf, Some(1), Some(1)),
+                DiffLine::new("old", CrLf, Some(2), None),
+                DiffLine::new("same", CrLf, Some(3), None),
+                DiffLine::new("new", CrLf, None, Some(2)),
+                DiffLine::new("same", Lf, None, Some(3)),
+                DiffLine::new("added", CrLf, None, Some(4)),
+                DiffLine::new("last", LineEnding::None, None, Some(5)),
+            ],
+        }]);
+        let labels: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Line {
+                    line,
+                    changed_ending,
+                    ..
+                } => label(line.ending, *changed_ending),
+                Row::Between { .. } => None,
+            })
+            .collect();
+        assert_eq!(labels, ["CRLF", "LF", "No newline at end of file"]);
     }
 
     #[test]
