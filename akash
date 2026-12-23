@@ -2,6 +2,7 @@
 # Builds AkashOS from the source next to this file, starts it and opens its window.
 # The Windows twin is akash.ps1: keep their words and steps the same.
 set -u
+unset CDPATH
 
 # Whether ./akash <folder> lets AkashOS work in a folder. Off until changes there can be
 # undone. The lab tries it with AKASH_FOLDERS=1.
@@ -74,34 +75,71 @@ END
   fi
 }
 
-# The folder a running AkashOS works in, if there is one.
-folder_in_use() {
+# What a running AkashOS was given: the "folder" it works in, or that folder's "repository".
+given() {
   docker container inspect --format \
-    '{{if .State.Running}}{{index .Config.Labels "akashos.folder"}}{{end}}' akashos 2>/dev/null
+    "{{if .State.Running}}{{index .Config.Labels \"akashos.$1\"}}{{end}}" akashos 2>/dev/null
+}
+
+# The real place of the folder $2, as seen from the folder $1. Not the shell's own pwd,
+# because a Mac doesn't mind upper and lower case, and that one repeats what was typed.
+real_path() {
+  (cd -- "$1" && cd -- "${2:-.}" && env pwd -P) 2>/dev/null
 }
 
 # Decides who AkashOS and the tools run as. Docker Desktop lets any user into a folder.
 # Elsewhere only its owner can be sure to get in, so they run as that owner, and nothing
 # in the folder has to change hands.
 check_folder() {
-  case $(cd && pwd -P)/ in "${folder%/}"/*) give_up <<'END' ;;
+  case $(real_path "${HOME:-/}")/ in "${folder%/}/"*) give_up <<'END' ;;
 That folder holds more than one project. Choose the folder of a single project.
 END
   esac
+  # What belongs to a folder is kept under this, because two folders can have the same name.
+  id=$(printf %s "$folder" | { sha256sum 2>/dev/null || shasum -a 256; })
+  id=${id%% *}
+  find_repository
   [ "$(uname)" = Linux ] || return 0
-  case $(docker info --format '{{.OperatingSystem}} {{.SecurityOptions}}' 2>/dev/null) in
+  engine=$(docker info --format '{{.OperatingSystem}} {{.SecurityOptions}}' 2>/dev/null) || engine=
+  case $engine in
     "Docker Desktop"*) return ;;
     *name=rootless* | *name=userns*) give_up <<'END' ;;
 Docker is set up to give programs other user numbers than yours (rootless or
 userns-remap), so AkashOS can't work in your folders here.
 END
   esac
-  owner=$(stat -c %u:%g "$folder")
+  owner=$(stat -c %u:%g "$folder" 2>/dev/null)
   worker=$owner
-  case $owner in 0:*) give_up <<'END' ;;
+  case ${engine:+$owner} in
+    0:* | *:0) give_up <<'END' ;;
 That folder belongs to this computer's administrator. Choose one of your own.
 END
+    [1-9]*:[1-9]*) ;;
+    *) give_up <<'END' ;;
+AkashOS couldn't find out who owns that folder or how Docker runs programs here,
+so it can't work in it.
+END
   esac
+}
+
+# A second working copy of a repository, and a submodule, keep their history in another
+# folder. A note in this one says where, but tools here could change that note. So it only
+# counts if the other folder names this one too.
+find_repository() {
+  repository=
+  [ -f "$folder/.git" ] || return 0
+  note=$(head -c 4096 "$folder/.git" | sed -n 's/^gitdir: //p')
+  at=$(real_path "$folder" "$note") || return 0
+  # Tools here could have prepared anything inside the folder, so nothing there is read.
+  case $at/ in "$folder"/*) return 0 ;; esac
+  at=$(real_path "$at" "$(cat "$at/commondir" 2>/dev/null)") || return 0
+  for back in "$at"/worktrees/*/gitdir; do
+    [ -f "$back" ] || continue
+    back=$(real_path "${back%/*}" "$(dirname "$(cat "$back")")")
+    [ "$back" != "$folder" ] || repository=$at
+  done
+  back=$(real_path "$at" "$(sed -n 's/^[[:space:]]*worktree = //p' "$at/config" 2>/dev/null)")
+  [ "$back" != "$folder" ] || repository=$at
 }
 
 ask() {
@@ -109,7 +147,10 @@ ask() {
 
 You are letting AkashOS work in this folder until you stop it:
 $folder
-
+${repository:+
+It can also read the Git history of this folder, which is kept in:
+$repository
+}
 Tools here can change every file in this folder and reach the internet and other
 programs on this computer, just like programs you run yourself.
 
@@ -155,7 +196,8 @@ END
 already_running() {
   state=$(docker container inspect \
     --format '{{.State.Running}} {{.HostConfig.NetworkMode}} {{.Image}}' akashos 2>/dev/null)
-  [ "$state" = "true akashos $(image)" ] && [ "$(folder_in_use)" = "$folder" ] || return 1
+  [ "$state" = "true akashos $(image)" ] || return 1
+  [ "$(given folder)" = "$folder" ] && [ "$(given repository)" = "$repository" ] || return 1
   if [ -n "$folder" ]; then
     state=$(docker container inspect \
       --format '{{.State.Running}} {{.Image}}' akashos-tools 2>/dev/null)
@@ -171,7 +213,9 @@ remove_containers() {
   # Asks nicely first, so the last change is safely on disk.
   docker stop akashos >/dev/null 2>&1
   docker rm --force akashos akashos-tools >/dev/null 2>&1
-  docker volume rm akashos-bridge >/dev/null 2>&1
+  for bridge in $(docker volume ls --quiet --filter name=akashos-bridge-); do
+    docker volume rm "$bridge" >/dev/null 2>&1
+  done
 }
 
 could_not_start() {
@@ -189,9 +233,9 @@ make_network() {
 
 # Docker reads --mount as a line of CSV. In quotes a folder's name may have commas, and a
 # quote is written twice.
-mounted_at() {
+bind() {
   printf 'type=bind,"src=%s","dst=%s",bind-recursive=disabled' \
-    "$(printf %s "$folder" | sed 's/"/""/g')" "$(printf %s "$1" | sed 's/"/""/g')"
+    "$(printf %s "$1" | sed 's/"/""/g')" "$(printf %s "$2" | sed 's/"/""/g')"
 }
 
 # The folder's tools get a container and a network of their own, and a home that stays.
@@ -202,8 +246,8 @@ start_tools() {
   [ "$cpus" -lt 2 ] || cpus=2
   problem=$(docker run --detach --name akashos-tools --pull never \
     --network akashos-tools --user "$worker" \
-    --mount "$(mounted_at /work)" --volume "$home:/home/workspace" \
-    --volume akashos-bridge:/bridge --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=128m \
+    --mount "$(bind "$folder" /work)" --volume "akashos-home-$id:/home/workspace" \
+    --volume "akashos-bridge-$id:/bridge" --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=128m \
     --env "AKASH_SERVICE_UID=${owner%:*}" --env "AKASH_WORKER_UID=${worker%:*}" \
     --env "AKASH_WORKSPACE_GID=${worker#*:}" \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -227,8 +271,8 @@ start() {
   as_is=
   set --
   if [ -n "$folder" ]; then
-    home=$(docker volume ls --quiet --filter "label=akashos.folder=$folder")
-    home=${home:-$(docker volume create --label "akashos.folder=$folder" "akashos-home-$(date +%s)")}
+    problem=$(docker volume create --label "akashos.folder=$folder" "akashos-home-$id" \
+      2>&1 >/dev/null) || could_not_start
   fi
   if [ "$(uname)" = Linux ] && [ -n "$(docker volume ls --quiet --filter name=akashos-home-)" ]; then
     [ -n "$(image akashos-tools)" ] || build_tools
@@ -239,10 +283,16 @@ start() {
     start_tools
     name=${folder##*/}
     set -- --user "$owner" --label "akashos.folder=$folder" \
-      --mount "$(mounted_at "/projects/$name")" --volume akashos-bridge:/bridge:ro \
+      --mount "$(bind "$folder" "/projects/$name")" --volume "akashos-bridge-$id:/bridge:ro" \
       --env "AKASH_SERVICE_UID=${owner%:*}" --env "AKASH_WORKER_UID=${worker%:*}" \
-      --env "AKASH_WORKSPACE_GID=${worker#*:}" \
-      --env "AKASH_PROJECTS=[{\"path\":\"/projects/$(printf %s "$name" | sed 's/["\\]/\\&/g')\",\"bridge\":\"/bridge\"}]"
+      --env "AKASH_WORKSPACE_GID=${worker#*:}"
+    project="\"path\":\"/projects/$(printf %s "$name" | sed 's/["\\]/\\&/g')\""
+    project="$project,\"id\":\"$id\",\"bridge\":\"/bridge\""
+    if [ -n "$repository" ]; then
+      set -- "$@" --label "akashos.repository=$repository" --mount "$(bind "$repository" /git),readonly"
+      project="$project,\"git_dir\":\"/git\""
+    fi
+    set -- "$@" --env "AKASH_PROJECTS=[{$project}]"
   fi
   for port in ${AKASH_PORT:-7777 7778 7779 7780 7781 7782 7783 7784 7785 7786}; do
     problem=$(docker run --detach --name akashos --pull never \
@@ -346,17 +396,18 @@ open_window() {
 }
 
 folder=
+repository=
 owner=65532:65532
 worker=65531:65532
 wish=${1:-start}
 case $wish in
   start | stop) ;;
   *)
-    if [ -z "$folders" ]; then
+    if [ -z "$folders" ] || [ "${wish#-}" != "$wish" ]; then
       usage
       exit
     fi
-    folder=$(CDPATH='' cd -- "$wish" 2>/dev/null && pwd -P) || give_up <<END
+    folder=$(real_path . "$wish") || give_up <<END
 There is no folder called $wish.
 END
     wish=start
@@ -368,10 +419,10 @@ case $wish in
   start)
     needs_docker
     if [ -n "$folders" ]; then
-      using=$(folder_in_use)
+      using=$(given folder)
       folder=${folder:-$using}
       [ -z "$folder" ] || check_folder
-      [ "$folder" = "$using" ] || ask
+      [ "$folder" = "$using" ] && [ "$repository" = "$(given repository)" ] || ask
     fi
     build
     [ -z "$folder" ] || build_tools
