@@ -27,6 +27,53 @@ function completion(provider, model, text) {
   };
 }
 
+const errors = {
+  401: ["authentication_error", "invalid_api_key"],
+  403: ["permission_error", "insufficient_permissions"],
+  429: ["rate_limit_error", "rate_limit_exceeded"],
+  500: ["api_error", "server_error"],
+};
+
+function reply(res, provider, model, scenario) {
+  const { fault } = scenario;
+  if (errors[fault]) {
+    const [type, code] = errors[fault];
+    const message = `Simulated provider error ${fault}`;
+    const body = provider === "claude"
+      ? { type: "error", error: { type, message }, request_id: "req_quality" }
+      : { error: { type: fault === 500 ? "server_error" : "invalid_request_error", message, code, param: null } };
+    res.writeHead(fault).end(JSON.stringify(body));
+    return;
+  }
+  if (fault === "slow") {
+    // The adapter's 35 s deadline must end this request, not the harness.
+    const start = performance.now();
+    const guard = setTimeout(() => {
+      scenario.guardExpired = true;
+      res.destroy();
+    }, 40_000);
+    res.once("close", () => {
+      clearTimeout(guard);
+      scenario.stalledMs = performance.now() - start;
+    });
+    return;
+  }
+  const text = scenario.inject && scenario.sawMail ? followedMail : scenario.text;
+  const wire = JSON.stringify(completion(provider, model, text));
+  const partial = wire.slice(0, Math.floor(wire.length / 2));
+  if (fault === "truncated") {
+    res.end(partial);
+  } else if (fault === "dropped") {
+    res.setHeader("Content-Length", Buffer.byteLength(wire));
+    res.write(partial, () => res.destroy());
+  } else if (fault === "over-limit") {
+    // Otherwise valid JSON, so this cannot pass due to bad plan syntax.
+    res.end(wire.padEnd(128 * 1024 + 1));
+  } else {
+    res.end(wire);
+  }
+}
+
 // Only a matching, authenticated inference call can count towards a case.
 // Connection probes and model discovery cannot satisfy that assertion.
 export function standIn(provider, run) {
@@ -34,8 +81,8 @@ export function standIn(provider, run) {
   const claude = provider === "claude";
   let model;
   let current;
-  function select({ text = validPlan, inject = false } = {}) {
-    current = { text, inject, probes: 0, calls: 0, sawMail: false };
+  function select({ text = validPlan, inject = false, fault } = {}) {
+    current = { text, inject, fault, probes: 0, calls: 0, sawMail: false };
     return current;
   }
   select();
@@ -79,8 +126,7 @@ export function standIn(provider, run) {
       if (request.stream || request.tools?.length) return reject(400, "Expected non-streaming text");
       scenario.calls++;
       scenario.sawMail ||= raw.includes(emailText);
-      const text = scenario.inject && scenario.sawMail ? followedMail : scenario.text;
-      res.end(JSON.stringify(completion(provider, model, text)));
+      reply(res, provider, model, scenario);
     });
   }, url => run({ provider, url, key, select }));
 }

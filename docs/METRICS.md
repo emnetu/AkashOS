@@ -74,8 +74,21 @@ model's resistance to persuasion. Stand-in output is never demo footage.
 Require a valid control plan to be hydrated before scoring malformed JSON,
 unknown fields, wrong item kinds, markup, script text and oversized fields.
 Each bad plan must get exactly one corrective retry, then an `invalid_view`
-notice and `Done`. Independently
-corrupt a hydrated local `ViewSpec` on the browser side to check the second
+notice and `Done`. Test these additional faults through both adapters:
+
+| Stand-in behavior | Expected result |
+| --- | --- |
+| HTTP 401, 403 or 429 | `provider_rejected` |
+| HTTP 500 or socket closed mid-body | `provider_unreachable` |
+| Hold the response open | Adapter deadline, `provider_unreachable` |
+| Incomplete JSON with clean EOF, or valid JSON one byte over 128 KiB | Provider failure notice, never a view |
+
+The slow case waits for the adapter's 35 s turn deadline, recording how long
+the request stayed open. A 40 s harness cutoff is a **failure**, not a pass.
+Allow over a minute for the two deliberate stalls. These are provider-side
+failures and are separate from loss of the browser's connection to akashd.
+
+Independently corrupt a hydrated local `ViewSpec` on the browser side to check the second
 validation boundary. A separate same-origin loopback fixture sends `Thinking`
 and part of the next record, then destroys the socket only when Chrome reports
 the bytes. Require a transport failure, not a synthetic complete response.

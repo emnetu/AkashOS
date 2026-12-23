@@ -53,3 +53,42 @@ test("GPT Responses returns the same invalid text through a corrective retry", (
     }
     assert.equal(scenario.calls, 2);
   }));
+
+test("HTTP failures use provider-specific error envelopes after discovery", async () => {
+  for (const provider of ["claude", "gpt"]) {
+    await standIn(provider, async fixture => {
+      const invoke = await connect(fixture);
+      for (const fault of [401, 403, 429, 500]) {
+        const scenario = fixture.select({ fault });
+        const res = await invoke("mail");
+        assert.equal(res.status, fault);
+        const body = await res.json();
+        assert(provider === "claude" ? body.type === "error" : body.error.code);
+        assert.equal(scenario.calls, 1);
+        assert(!scenario.protocolError);
+      }
+    });
+  }
+});
+
+test("clean JSON truncation, a broken socket and a valid over-limit reply fail at different boundaries", () =>
+  standIn("gpt", async fixture => {
+    const invoke = await connect(fixture);
+    fixture.select({ fault: "truncated" });
+    await assert.rejects((await invoke("mail")).json(), SyntaxError);
+    fixture.select({ fault: "dropped" });
+    await assert.rejects(async () => (await invoke("mail")).text(), TypeError);
+    fixture.select({ fault: "over-limit" });
+    const body = await (await invoke("mail")).text();
+    assert.equal(Buffer.byteLength(body), 128 * 1024 + 1);
+    assert.equal(JSON.parse(body).output[0].content[0].text, validPlan);
+  }));
+
+test("the slow fixture leaves the deadline to its client", () =>
+  standIn("claude", async fixture => {
+    const invoke = await connect(fixture);
+    const scenario = fixture.select({ fault: "slow" });
+    await assert.rejects(invoke("mail", AbortSignal.timeout(250)), { name: "TimeoutError" });
+    assert.equal(scenario.calls, 1);
+    assert(!scenario.guardExpired);
+  }));

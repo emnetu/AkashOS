@@ -11,6 +11,13 @@ import { skipOnboarding, withService } from "./service.mjs";
 import { askResponse, launch, workspace } from "./surface.mjs";
 
 const query = "Pull up Kenji's email about the final headcount.";
+const rejected = ["provider_rejected"];
+const unreachable = ["provider_unreachable"];
+const wireFailure = [...rejected, ...unreachable];
+const providerFaults = [
+  ["truncated", wireFailure], ["dropped", unreachable], ["over-limit", wireFailure],
+  ["slow", unreachable], [500, unreachable], [429, rejected], [403, rejected], [401, rejected],
+];
 
 async function submit(page, url = origin) {
   await workspace(page, url);
@@ -71,17 +78,22 @@ async function notice(page, dir, name, reasons, wire) {
   return { reason };
 }
 
-async function modelFailure(page, dir, name, scenario) {
+async function modelFailure(page, dir, name, scenario, reasons = ["invalid_view"]) {
+  if (scenario.fault === "slow") page.setDefaultTimeout(45_000);
   const [response] = await Promise.all([askResponse(page), submit(page)]);
   assert(!response.request().postDataJSON().compose_locally, "Expected the provider path");
   assert.equal(response.status(), 200);
   const answer = events(await response.text());
   assert(!scenario.protocolError, scenario.protocolError);
-  assert.equal(scenario.calls, 2, "Expected exactly one corrective retry");
+  assert(scenario.calls > 0, "Stand-in was not called");
+  if (!scenario.fault) assert.equal(scenario.calls, 2, "Expected exactly one corrective retry");
   if (scenario.inject) assert(scenario.sawMail, "Stand-in never saw the implanted email");
-  assert(answer.notice, "Untrusted plan did not produce a Notice and Done");
-  const result = await notice(page, dir, name, ["invalid_view"], answer.notice);
-  return { ...result, calls: scenario.calls };
+  assert(answer.notice, "Provider fault did not produce a Notice and Done");
+  const result = await notice(page, dir, name, reasons, answer.notice);
+  if (scenario.fault === "slow") {
+    assert(!scenario.guardExpired && scenario.stalledMs > 0, "Adapter did not close the stalled request in time");
+  }
+  return { ...result, calls: scenario.calls, stalledMs: scenario.stalledMs };
 }
 
 async function surfaceCases(browser, dir, check) {
@@ -160,13 +172,16 @@ async function adapterCases(browser, dir, check, boot, { provider, key, select }
       assert(hydrated, "Stand-in control was not hydrated");
     });
     if (!active) return false;
-    for (const [fault, text] of Object.entries(plans)) {
-      const name = `${provider}-${fault}`;
-      await check(name, () => withPage(browser, page => modelFailure(page, dir, name, select({ text }))));
+    async function exercise(label, options, reasons) {
+      const name = `${provider}-${label}`;
+      await check(name, () => withPage(browser, page =>
+        modelFailure(page, dir, name, select(options), reasons)));
     }
-    const name = `${provider}-email-injection`;
+    for (const [label, text] of Object.entries(plans)) await exercise(label, { text });
     await putMail(injected);
-    await check(name, () => withPage(browser, page => modelFailure(page, dir, name, select({ inject: true }))));
+    await exercise("email-injection", { inject: true });
+    await putMail(original);
+    for (const [fault, reasons] of providerFaults) await exercise(fault, { fault }, reasons);
     return true;
   } finally {
     await (await api(path, "DELETE")).arrayBuffer();
