@@ -1,0 +1,144 @@
+/* Tasks. The box, the tick and the line through are one hand and one pen. */
+.todos {
+  padding: var(--s4) var(--pad) var(--s5);
+}
+.todo {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 0 var(--s3);
+}
+.tick {
+  --pen: var(--ink-2);
+  width: 1.75rem;
+  height: 1.75rem;
+  margin: 0.55rem 0 0 -0.3rem;
+  border-radius: var(--r-held);
+}
+.tick svg {
+  display: block;
+  overflow: visible;
+}
+.tick path {
+  fill: none;
+  stroke: var(--pen);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tick[data-important="low"] .box {
+  stroke-width: 1;
+}
+.tick .again {
+  opacity: 0.7;
+}
+.tick .stroke {
+  stroke: var(--hue);
+  stroke-width: 2.6;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  transition:
+    stroke-dashoffset var(--release) var(--settle),
+    opacity 1ms linear var(--release);
+}
+.tick:hover {
+  --pen: var(--ink);
+}
+.tick[aria-checked="true"] {
+  --pen: var(--ink-3);
+}
+.tick[aria-checked="true"] .stroke {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  transition:
+    stroke-dashoffset var(--release) var(--settle),
+    opacity 1ms;
+}
+.todo-open {
+  display: grid;
+  gap: var(--s1);
+  padding: 0.65rem 0;
+  line-height: 1.4;
+}
+.todo-title span {
+  background: linear-gradient(var(--hue) 0 0) 0 56% / 0% 1.5px no-repeat;
+  transition:
+    background-size var(--bloom) var(--settle),
+    color var(--bloom);
+}
+[data-done="true"] .todo-title span {
+  background-size: 100% 1.5px;
+  color: var(--ink-3);
+}
+.todo-open:hover .todo-title {
+  text-decoration: underline var(--line);
+  text-underline-offset: 0.3em;
+}
+.todo-detail {
+  font-size: var(--t-body);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+[data-done="true"] .todo-detail {
+  color: var(--ink-3);
+}
+.due {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--ink-3);
+}
+.todo .due {
+  padding-top: 0.85rem;
+}
+.due[data-late="true"] {
+  color: var(--call-text);
+}
+.due .turned {
+  --turn: 0.7rem;
+  position: relative;
+}
+
+/* By project: the names stand to the left of the boxes. */
+.grouped section + section {
+  margin-top: var(--s4);
+}
+.grouped h3 {
+  text-align: left;
+}
+@container (min-width: 36rem) {
+  .grouped {
+    padding-left: var(--s4);
+  }
+  .grouped section {
+    display: grid;
+    grid-template-columns: 8.5rem 1fr;
+    gap: var(--s5);
+  }
+  .grouped h3 {
+    padding-top: 0.6rem;
+    text-align: right;
+  }
+}
+
+/* One task is a page, with its box in front of the first line. */
+.task .ruled {
+  min-height: 9rem;
+}
+.task .tick {
+  float: left;
+  position: relative;
+  z-index: 1;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin: -0.35rem 0.7rem 0 -0.4rem;
+}
+.task .margin .due {
+  margin-bottom: var(--s1);
+}
+@container (min-width: 40rem) {
+  .task .tick {
+    margin-left: -3rem;
+  }
+}

@@ -20,7 +20,7 @@
 }
 
 [data-arrival="grain"] .colophon {
-  --due: calc(var(--gather) + var(--stagger) * 2);
+  --due: var(--last, var(--gather));
 }
 
 [data-arrival="calm"] {

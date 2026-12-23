@@ -189,7 +189,7 @@
 
 .pieces {
   display: grid;
-  gap: var(--apart);
+  gap: calc(var(--apart) * 1.7);
   transition: gap var(--bloom) var(--settle);
 }
 

@@ -8,10 +8,14 @@ use leptos::{html, prelude::*};
 
 use crate::motion::Rect;
 
+mod agenda;
 mod email;
 pub mod format;
+mod grain;
 mod ground;
 mod note;
+mod painter;
+mod todo;
 
 use format::Clock;
 use ground::Ground;
@@ -21,7 +25,6 @@ use ground::Ground;
 pub struct Desk {
     pub clock: Signal<Clock>,
     pub open: Callback<(DrillTarget, Rect)>,
-    #[allow(dead_code)]
     pub act: Callback<(ItemId, ItemAction)>,
     /// Items changed since their view was made, so every view agrees.
     pub latest: RwSignal<HashMap<ItemId, Item>>,
@@ -54,8 +57,10 @@ pub fn CardView(card: Card) -> impl IntoView {
             data-emphasis=emphasis
         >
             {match kind {
+                CardKind::Agenda => agenda::draw(card).into_any(),
                 CardKind::Email => email::draw(card).into_any(),
                 CardKind::Note => note::draw(card).into_any(),
+                CardKind::Todo => todo::draw(card).into_any(),
                 _ => plain(card).into_any(),
             }}
         </article>
@@ -106,13 +111,19 @@ fn beside(item: &Item) -> Option<impl IntoView + use<>> {
 pub fn Drill(to: DrillTarget, class: &'static str, children: Children) -> impl IntoView {
     let desk = Desk::expect();
     let node = NodeRef::<html::Button>::new();
+    let (way, target) = match &to {
+        DrillTarget::Item { id } => ("item", Some(id.to_string())),
+        DrillTarget::Related { id } => ("related", Some(id.to_string())),
+        DrillTarget::Ask { .. } => ("ask", None),
+    };
     let open = move |_| {
         if let Some(button) = node.get_untracked() {
             desk.open.run((to.clone(), Rect::of(&button)));
         }
     };
     view! {
-        <button type="button" class=class data-testid="drill" node_ref=node on:click=open>
+        <button type="button" class=class data-testid="drill" data-to=way data-item-id=target
+            node_ref=node on:click=open>
             {children()}
         </button>
     }

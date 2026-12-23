@@ -65,7 +65,7 @@ impl Performance {
                 let flight = self
                     .flight
                     .get_or_insert_with(|| Flight::new(now, from, home));
-                let last_due = cells.iter().map(|c| c.due_ms).fold(0.0, f32::max);
+                let last_due = cells.last().map_or(GATHER_MS, |cell| cell.due_ms);
                 flight.landing = Some(Landing {
                     at: now,
                     cells,
@@ -137,7 +137,8 @@ impl Performance {
             let elapsed = (now - landing.at) as f32;
             if elapsed < landing.last_due + BLOOM_MS {
                 gpu.paper(flight.origin, spread, &landing.cells, |cell| {
-                    let travel_ms = cell.due_ms - (begin - landing.at) as f32;
+                    // Leave one beat to see the shape before the words come through.
+                    let travel_ms = cell.due_ms - (begin - landing.at) as f32 - STAGGER_MS;
                     let travel = ((now - begin) as f32 / travel_ms.max(1.0)).min(1.0);
                     let bloom = ((elapsed - cell.due_ms) / BLOOM_MS).clamp(0.0, 1.0);
                     (0.79 * travel + 0.21 * bloom, 1.0 - bloom)
