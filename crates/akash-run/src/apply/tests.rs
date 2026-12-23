@@ -350,7 +350,11 @@ async fn choosing_nothing_closes_a_result_and_keeps_its_copy() {
     let resume = |words: Option<&str>| {
         let words = words.map(Into::into);
         let run_id = run.run_id.clone();
-        runs.resume(akash_proto::RunResume { run_id, words })
+        runs.resume(akash_proto::RunResume {
+            run_id,
+            words,
+            may_change: None,
+        })
     };
     let why = conflict(resume(None));
     assert_eq!(why, "It is finished. Say what should be different.");

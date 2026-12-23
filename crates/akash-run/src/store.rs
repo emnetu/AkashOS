@@ -4,8 +4,8 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use akash_kernel::{OnVolume, Volume};
 use akash_proto::{
-    CheckpointId, LeftOut, LeftOutWhy, PracticeStep, RunAbout, RunAgent, RunChangeKind, RunId,
-    RunQuestion, RunState, RunStep, Said,
+    CheckpointId, LeftOut, LeftOutWhy, MayChange, PracticeStep, RunAbout, RunAgent, RunChangeKind,
+    RunId, RunQuestion, RunState, RunStep, Said,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
@@ -142,6 +142,11 @@ pub(crate) struct Record {
     /// The project had other lines there when it started.
     #[serde(default)]
     pub unsaved: bool,
+    #[serde(default)]
+    pub may_change: MayChange,
+    /// Files it wanted to change and may not.
+    #[serde(default)]
+    pub wanted: Vec<String>,
     pub by: RunAgent,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub script: Vec<PracticeStep>,
@@ -160,6 +165,9 @@ pub(crate) struct Record {
     #[serde(default)]
     pub told: Option<(String, String)>,
     pub report: Option<Said>,
+    /// The person has opened what it handed over.
+    #[serde(default)]
+    pub seen: bool,
     #[serde(default)]
     pub listed: Option<Listed>,
     #[serde(default)]

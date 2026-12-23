@@ -26,7 +26,25 @@ pub struct RunStart {
     /// Where they were when they wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<RunAbout>,
+    #[serde(default)]
+    pub may_change: MayChange,
     pub with: RunWith,
+}
+
+/// What an agent may change in its copy. Every tool that writes asks AkashOS first, so the
+/// window can say this as a fact. It can read the rest either way.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MayChange {
+    #[default]
+    Everything,
+    /// These files, and all there is or will be in these folders. A folder ends with a slash.
+    /// At most 50, and each of them has to be there.
+    Only { paths: Vec<String> },
+    /// Everything but these.
+    Except { paths: Vec<String> },
+    /// The task is a question, and what comes back is an answer.
+    Nothing,
 }
 
 /// The place a task is about, as it stands on the person's screen. The agent gets it with the
@@ -113,6 +131,7 @@ pub struct Run {
     pub task: String,
     /// Leads back to where the person was. The project can have other lines there by now.
     pub about: Option<RunAbout>,
+    pub may_change: MayChange,
     pub by: RunAgent,
     pub state: RunState,
     pub since_ms: i64,
@@ -123,8 +142,10 @@ pub struct Run {
     pub question: Option<RunQuestion>,
     /// The sentence it is in the middle of.
     pub saying: Option<Said>,
-    /// What it reported at the end.
+    /// What it reported at the end. When it may change nothing, this is the answer.
     pub report: Option<Said>,
+    /// The person has opened what it handed over. An answer doesn't need them any more then.
+    pub seen: bool,
     pub last: RunStep,
     pub steps: u32,
     pub read: u32,
@@ -296,10 +317,13 @@ pub struct RunResume {
     /// What the agent hears first, in the person's words. A finished run needs them.
     #[serde(default)]
     pub words: Option<String>,
+    /// What it may change from now on. Without this, what it may change already.
+    #[serde(default)]
+    pub may_change: Option<MayChange>,
 }
 
-/// `POST /api/run/stop` answers with the [`Run`], `/api/run/get` with [`RunDetail`],
-/// `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
+/// `POST /api/run/stop` and `/api/run/seen` answer with the [`Run`], `/api/run/get` with
+/// [`RunDetail`], `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
 /// `/api/run/remove` deletes a run and its copy. It never touches the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -377,6 +401,8 @@ pub struct RunReview {
     pub files: Vec<ReviewFile>,
     /// Files the agent read that have changed since. Its work may rest on the older text.
     pub outdated: Vec<String>,
+    /// Files it wanted to change and may not. Its work can lack something without them.
+    pub wanted: Vec<String>,
 }
 
 /// The agent names the lines behind each of its sentences. AkashOS checks that they are
@@ -386,8 +412,10 @@ pub struct RunHandover {
     pub sentences: Vec<RunSentence>,
     /// Blocks that no sentence names. Nobody asked for them, as far as anyone can tell.
     pub unsaid: Vec<u32>,
-    /// What it was asked to do and didn't.
+    /// What it was asked to do and didn't, or to find out and couldn't.
     pub not_done: Vec<RunNotDone>,
+    /// What it found out, each with the line that shows it. What has no place is a guess.
+    pub found: Vec<RunFinding>,
 }
 
 /// Something that is true once its blocks are in the project.

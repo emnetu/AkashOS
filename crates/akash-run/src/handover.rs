@@ -4,9 +4,15 @@
 //! The agent names the places. Whether they are there, which of them no sentence names and
 //! which sentences hang together is worked out here, never taken from the agent.
 
-use std::{collections::BTreeSet, fmt::Write, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    ops::Range,
+};
 
-use akash_proto::{RunChangeKind, RunId, RunNotDone, RunSentence, RunStepKind, Said};
+use akash_proto::{
+    MayChange, RunChangeKind, RunFinding, RunId, RunNotDone, RunSentence, RunStepKind, Said,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,12 +20,14 @@ use crate::{
     Result,
     blocks::{BLOCKS, Compared, Data, Edits, lines},
     copy::{Copy, No, Tried, below},
+    question::{Finding, shown},
     store::{Store, Versions, digest_of},
     tools::{Effect, SAID, Then, lines_of, said},
 };
 
 const SENTENCES: usize = 30;
 const NOT_DONE: usize = 20;
+const FOUND: usize = 20;
 const SENTENCE: usize = 300;
 const NOTE: usize = 1000;
 /// Bytes of the list that shows an agent what it changed. The rest are only numbers.
@@ -38,9 +46,14 @@ pub(crate) struct Finish {
     /// because you don't have the numbers of your places yet.
     #[serde(default)]
     sentences: Vec<Sentence>,
-    /// What the task asks for and you didn't do. Empty if you did all of it.
+    /// What the task asks for and you didn't do or could not find out. Empty if you did all
+    /// of it.
     #[serde(default)]
     not_done: Vec<NotDone>,
+    /// What you found out that the person should know, each with the line that shows it. For
+    /// a question, what your answer rests on. Empty if there is nothing.
+    #[serde(default)]
+    found: Vec<Finding>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -98,6 +111,8 @@ pub(crate) struct Handed {
     pub of: String,
     pub sentences: Vec<RunSentence>,
     pub not_done: Vec<RunNotDone>,
+    #[serde(default)]
+    pub found: Vec<RunFinding>,
 }
 
 /// The agent has the numbers of its places, and hasn't changed anything since.
@@ -125,6 +140,7 @@ impl Listed {
             of: self.of,
             sentences: Vec::new(),
             not_done: Vec::new(),
+            found: Vec::new(),
         };
         Finished {
             because: because(&handed, self.files, self.places),
@@ -170,12 +186,23 @@ pub(crate) fn finish(copy: &Copy, input: Finish, listed: bool) -> Tried<Effect> 
         });
         return Ok(effect);
     }
-    let handed = places.hand_over(input.sentences, input.not_done);
-    let handed = handed.map_err(|tell| No {
+    let long = |found: &Finding| found.says.trim().is_empty() || long(&found.says, SENTENCE);
+    let handed = match input.found.len() > FOUND || input.found.iter().any(long) {
+        true => Err(format!(
+            "Give at most {FOUND} things you found, each with 1 to {SENTENCE} characters."
+        )),
+        false => places.hand_over(input.sentences, input.not_done),
+    };
+    let mut handed = handed.map_err(|tell| No {
         tell,
         step: "What it said didn't fit what it changed, so it has to say it again.".into(),
         ..No::default()
     })?;
+    handed.found = shown(copy, &input.found, &mut BTreeMap::new())?;
+    let because = match copy.may {
+        MayChange::Nothing if places.count() == 0 => answered(&handed),
+        _ => because(&handed, places.files.len(), places.count()),
+    };
     let mut effect = Effect::new(
         RunStepKind::Finished,
         "Finished and handed over its work.",
@@ -183,7 +210,7 @@ pub(crate) fn finish(copy: &Copy, input: Finish, listed: bool) -> Tried<Effect> 
     );
     effect.said = Some(report.clone());
     effect.then = Then::Finish(Box::new(Finished {
-        because: because(&handed, places.files.len(), places.count()),
+        because,
         report,
         handed,
     }));
@@ -198,6 +225,19 @@ pub(crate) fn in_its_copy(files: usize) -> String {
         n => format!("{n} files"),
     };
     format!("It changed {changed} in its copy. Your project is untouched.")
+}
+
+fn answered(handed: &Handed) -> String {
+    let left = match handed.not_done.len() {
+        0 => String::new(),
+        1 => " It says that it could not find out 1 thing.".into(),
+        n => format!(" It says that it could not find out {n} things."),
+    };
+    format!("It answered your question. Your project is untouched.{left}")
+}
+
+fn long(text: &str, limit: usize) -> bool {
+    text.trim().chars().count() > limit
 }
 
 fn because(handed: &Handed, files: usize, places: usize) -> String {
@@ -283,7 +323,6 @@ impl Places {
         sentences: Vec<Sentence>,
         not_done: Vec<NotDone>,
     ) -> std::result::Result<Handed, String> {
-        let long = |text: &str, limit| text.trim().chars().count() > limit;
         if sentences.len() > SENTENCES || not_done.len() > NOT_DONE {
             return Err(format!(
                 "Give at most {SENTENCES} sentences and {NOT_DONE} things that aren't done."
@@ -353,6 +392,7 @@ impl Places {
                 })
                 .collect(),
             not_done: not_done.collect(),
+            found: Vec::new(),
         })
     }
 
