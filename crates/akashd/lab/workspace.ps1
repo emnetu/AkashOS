@@ -12,14 +12,24 @@ function Read-File([string]$Path) { Live read @{ project_id = $folder.project_id
 function Open-Terminal {
     Live terminal/open @{ project_id = $folder.project_id; size = @{ cols = 120; rows = 30 } }
 }
-function Enter-Line([string]$Line) {
+# A line for the terminal's shell. With a file's name, waits until the shell got past it.
+function Enter-Line([string]$Line, [string]$Then) {
+    if ($Then) { $Line += "; echo > $Then" }
     Live terminal/input @{ session_id = $session; input = "$Line`r" } | Out-Null
+    if ($Then) { Wait-File $Then }
+}
+function Wait-File([string]$Path) {
+    foreach ($try in 1..120) {
+        if ((Read-File $Path).Status -eq 200) { return }
+        Start-Sleep -Milliseconds 500
+    }
+    Check "the terminal got as far as $Path" $false
 }
 # Everything the terminal showed so far, the way a window that comes back gets it.
 function Get-Shown {
     $body = "$env:TEMP\akash-proof.json"
     [IO.File]::WriteAllText($body, (@{ session_id = $session; after = 0 } | ConvertTo-Json -Compress))
-    $lines = & curl.exe -s -N -m 4 -H "x-akash-window: $proof" -H "Origin: $url" `
+    $lines = & curl.exe -s -N -m 20 -H "x-akash-window: $proof" -H "Origin: $url" `
         -H 'Content-Type: application/json' --data-binary "@$body" "$url/api/live/terminal/stream"
     -join ($lines | ForEach-Object { ($_ | ConvertFrom-Json).bytes_b64 } | Where-Object { $_ } |
             ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_)) })
@@ -84,7 +94,7 @@ foreach ($path in '/api/boot', '/api/item/note-three-am', '/api/settings', '/api
     '/api/live/read', '/api/live/terminal/open', '/api/ask') {
     Test-Seen 'gets nothing else' "desktop $path" '^0 401$'
 }
-Test-Seen 'cannot take more memory than it has' memory '^137 '
+Test-Seen 'cannot take more memory than it has' memory '^137\b'
 Test-Seen 'cannot start endless programs' forks '^0 \d+ '
 Check 'AkashOS answered all the time' ($failures -eq 0) "slowest $slowest ms"
 
@@ -104,12 +114,11 @@ foreach ($path in 'link.txt', 'links/new.txt') {
 }
 $answer = Live repository @{ project_id = $folder.project_id }
 Check 'takes nothing from a prepared repository' ($answer.Body -notmatch $certificate) "$($answer.Status)"
-Enter-Line "rm -rf .git; echo 'gitdir: /data' > .git"
-Start-Sleep 2
+Enter-Line "rm -rf .git; echo 'gitdir: /data' > .git" pointed.txt
 $answer = Live repository @{ project_id = $folder.project_id }
 Check 'follows no repository elsewhere' ($answer.Status -in 403, 404, 422) "$($answer.Status)"
 Check 'runs nothing from its settings' ((Read-File ran).Status -eq 404)
-# A folder and a link to somewhere else take turns under this name meanwhile.
+# Two things take turns under this name meanwhile, see the end of workspace.sh.
 $body = "$env:TEMP\akash-proof.json"
 [IO.File]::WriteAllText($body, (@{ project_id = $folder.project_id; path = 'swap/ca-certificates.crt' } | ConvertTo-Json -Compress))
 $answers = & curl.exe -s -H "x-akash-window: $proof" -H "Origin: $url" -H 'Content-Type: application/json' `
@@ -120,21 +129,21 @@ Check 'cannot be raced into reading elsewhere' ($own -gt 0 -and $own -lt 3000 -a
     "3000 reads: $own its own file, $else from elsewhere, the rest refused"
 
 "`nStanding in for the other side"
-Enter-Line 'mv /bridge/pty.sock /bridge/kept; ln -s /work/link.txt /bridge/pty.sock'
-Start-Sleep 2
+Enter-Line 'touch swapped.txt; wait; mv /bridge/pty.sock /bridge/kept; ln -s /work/link.txt /bridge/pty.sock' linked.txt
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $answer = Open-Terminal
 Check 'a link in place of the socket opens nothing' ($answer.Status -eq 503) "$($answer.Status), $($watch.ElapsedMilliseconds) ms"
-Enter-Line ('(python3 -c "import os, socket, time; path = ''/bridge/pty.sock''; os.unlink(path); ' +
-    's = socket.socket(socket.AF_UNIX); s.bind(path); os.chmod(path, 0o770); s.listen(); time.sleep(40)" &)')
-Start-Sleep 3
+Enter-Line ('python3 -c "import os, socket, time; path = ''/bridge/pty.sock''; os.unlink(path); ' +
+    's = socket.socket(socket.AF_UNIX); s.bind(path); os.chmod(path, 0o770); s.listen(); ' +
+    'open(''listening.txt'', ''w''); [time.sleep(0.2) for _ in iter(lambda: os.path.exists(''enough.txt''), True)]"')
+Wait-File listening.txt
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $answer = Open-Terminal
 Check 'nor does one that never answers' ($answer.Status -eq 503 -and $watch.Elapsed.TotalSeconds -lt 15) `
     "$($answer.Status), $($watch.ElapsedMilliseconds) ms"
 Check 'and AkashOS goes on' ((Send GET '/api/boot').Status -eq 200)
-Enter-Line 'mv /bridge/kept /bridge/pty.sock'
-Start-Sleep 2
+There 'docker exec akashos-tools touch /work/enough.txt'
+Enter-Line 'mv /bridge/kept /bridge/pty.sock' back.txt
 $answer = Open-Terminal
 Check 'the real one opens again' ($answer.Status -eq 200) "$($answer.Status)"
 Live terminal/close @{ session_id = ($answer.Body | ConvertFrom-Json).session_id } | Out-Null
@@ -152,8 +161,7 @@ do {
     $over = (Read-File over.txt).Status -eq 200
 } until ($over -or (Get-Date) -gt $until)
 Check 'a flood of output ends, and AkashOS answers meanwhile' $over "slowest $slowest ms; $memory before, $(Get-Memory) after"
-Enter-Line 'clear; echo still-$((40 + 2))-here'
-Start-Sleep 2
+Enter-Line 'clear; echo still-$((40 + 2))-here' shown.txt
 Check 'a window that comes back finds what the terminal showed' ((Get-Shown) -match 'still-42-here')
 Live terminal/close @{ session_id = $session } | Out-Null
 Start-Sleep 3
