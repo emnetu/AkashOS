@@ -77,6 +77,25 @@ impl List {
         })
     }
 
+    /// Someone comes to see these. What was listed for something else is gone at once.
+    pub fn begin(self, wanted: Wanted) {
+        let is_same = |found: &Found| found.of == wanted;
+        self.found
+            .update(|found| *found = found.take().filter(is_same));
+        self.trouble.set(None);
+        self.at.set(None);
+        self.wanted.set(wanted);
+    }
+
+    /// The change someone is at.
+    pub fn current(self) -> Option<PastChange> {
+        let at = self.at.get_untracked();
+        self.found.with_untracked(|found| {
+            let changes = &found.as_ref()?.changes;
+            row_of(changes, at).map(|row| changes[row].clone())
+        })
+    }
+
     /// Asks again for everything that is listed.
     pub fn ask(self) {
         self.want(Need::Anew);
