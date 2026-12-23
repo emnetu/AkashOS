@@ -33,13 +33,42 @@ const THING_MOST: f64 = 1.3;
 /// A window too small for a whole place shows part of it rather than tiny text.
 const PLACE_LEAST: f64 = 0.8;
 
-/// How the things in a place share it. What it needs from someone takes room at the top.
-pub fn table(needs: usize) -> Table {
+/// The height of what a place says about itself, at the top, and of what it needs from
+/// someone, below the work.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Takes {
+    pub head: f64,
+    pub needs: f64,
+}
+
+impl Takes {
+    /// Until it has been measured.
+    pub const GUESS: Self = Self {
+        head: 72.0,
+        needs: 0.0,
+    };
+}
+
+/// How the things in a place share it. The work gets whatever is left of what is seen at
+/// once, and never so little that nobody could work in it.
+pub fn table(takes: Takes, things: usize) -> Table {
+    const SHEET: f64 = 132.0;
+    const LEAST: f64 = 412.0;
+    let below = |height: f64| if height > 0.0 { height + GAP } else { 0.0 };
+    let head = takes.head.ceil() + GAP;
+    let foot = takes.needs.ceil();
+    let sheets = if things > 3 { SHEET } else { 0.0 };
+    let left = FRAME.h - below(foot) - below(sheets);
     Table {
         width: FRAME.w,
-        head: if needs == 0 { 112.0 } else { 216.0 },
-        front: 548.0,
-        sheet: 132.0,
+        head,
+        front: if things == 0 {
+            takes.head.ceil()
+        } else {
+            left.max(head + LEAST)
+        },
+        foot,
+        sheet: SHEET,
         gap: Size { w: 40.0, h: GAP },
     }
 }
@@ -55,13 +84,6 @@ pub fn corner(spot: Point) -> Point {
 pub fn frame(spot: Point) -> Rect {
     let Point { x, y } = corner(spot);
     Rect::new(x, y, FRAME.w, FRAME.h)
-}
-
-/// What a place says about itself.
-pub fn head(spot: Point, needs: usize) -> Rect {
-    let Point { x, y } = corner(spot);
-    let table = table(needs);
-    Rect::new(x, y, table.lead(), table.head - GAP)
 }
 
 pub fn cell(spot: Point) -> Rect {
@@ -172,6 +194,37 @@ mod tests {
                 .iter()
                 .all(|spot| !cell(*spot).touches(&cell(after[4])))
         );
+    }
+
+    #[test]
+    fn a_question_never_lies_under_a_thing_however_large_the_text_is() {
+        for (head, needs) in [(72.0, 0.0), (72.0, 66.0), (104.4, 97.2), (160.0, 240.0)] {
+            for things in 0..=9 {
+                let table = table(Takes { head, needs }, things);
+                let size = Size { w: 700.0, h: 440.0 };
+                let slots = table.arrange(&vec![size; things]);
+                let heading = Rect::new(0.0, 0.0, FRAME.w, head);
+                let question = Rect::new(0.0, table.front + GAP, FRAME.w, needs);
+                assert!(!heading.touches(&question));
+                for slot in slots {
+                    assert!(!slot.rect.touches(&heading) && !slot.rect.touches(&question));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_question_in_a_place_with_a_few_things_is_seen_together_with_them() {
+        for things in 1..=3 {
+            let table = table(
+                Takes {
+                    head: 72.0,
+                    needs: 66.0,
+                },
+                things,
+            );
+            assert_eq!(table.front + GAP + 66.0, FRAME.h);
+        }
     }
 
     #[test]
