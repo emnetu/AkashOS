@@ -235,6 +235,7 @@ async fn three_agents_work_on_one_project_and_the_window_follows_them_all() {
         run,
         question,
         choice,
+        ..
     } = &question.offers[0].deed
     else {
         panic!("{:?}", question.offers)

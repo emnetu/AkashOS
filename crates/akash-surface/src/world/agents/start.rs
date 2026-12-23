@@ -139,6 +139,8 @@ pub(super) fn Prepare(
         let request = RunStart {
             project_id,
             task,
+            about: None,
+            may_change: Default::default(),
             with: RunWith::Practice { script: Vec::new() },
         };
         pending.set(true);

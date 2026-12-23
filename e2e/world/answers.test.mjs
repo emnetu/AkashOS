@@ -200,8 +200,8 @@ test("What can be done comes before the question, and the question before what w
   const page = await desk();
   for (const words of ["make it darker", "can you make it darker?"]) {
     const { all, taken } = await lines(page, words);
-    assert.deepEqual(taken, ["AkashOS is dark"], words);
-    assert.equal(all.at(-1), "Ask", `“${words}” can be asked too`);
+    assert.deepEqual(taken, ["Make it dark"], words);
+    assert.ok(all.includes("Ask"), `“${words}” can be asked too`);
   }
   for (const words of ["zebra", "zebra?", "show my mail"]) {
     assert.deepEqual((await lines(page, words)).taken, ["Ask"], words);

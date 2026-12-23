@@ -377,6 +377,39 @@ fn the_oldest_changes_leave_when_there_is_no_more_room() {
 }
 
 #[test]
+fn what_is_in_the_bin_leaves_last() {
+    const ROOM: u64 = 11_000;
+    let (_, fs) = new();
+    let by = fs.by(Actor::Person);
+    for id in ["first", "second", "back"] {
+        by.put(note(id, &long(id))).unwrap();
+    }
+    let delete = |id: &str| by.remove(&id.into()).unwrap().unwrap().seq;
+    let (first, second) = (delete("first"), delete("second"));
+    undo(&by, delete("back"));
+
+    let save = |text: &str| {
+        let save = |recording: &mut Recording| recording.put_item(&note("a", text));
+        let saved = record(&fs.store, &Actor::Person, 0, ROOM, save);
+        saved.unwrap().unwrap()
+    };
+    let texts = ["lamp", "hinge", "paper"].map(long);
+    let mut newest = 0;
+    for n in 0..20 {
+        newest = save(&texts[n % 3]);
+    }
+    assert_eq!(numbers(&fs), [newest, newest - 1, second, first]);
+
+    // Only when nothing else is left to go does the oldest leave the bin.
+    save(&long("paper").repeat(3));
+    let newest = save("Short");
+    assert_eq!(numbers(&fs), [newest, second]);
+    in_use(&fs);
+    undo(&by, second);
+    assert!(fs.get(&"second".into()).unwrap().is_some());
+}
+
+#[test]
 fn a_change_that_goes_on_takes_the_room_of_one() {
     let (_, fs) = new();
     let by = fs.by(Actor::Person);

@@ -15,6 +15,7 @@ use crate::{
     blocks::{Compared, LINES},
     copy::now_in,
     handover::{Handed, Places},
+    may::allows,
     names::{holds_a_key, runs_later},
     store::{Record, Store, digest, digest_of},
 };
@@ -29,6 +30,7 @@ pub(crate) struct Looked {
     pub now: Vec<std::result::Result<Now, String>>,
     handed: Option<Handed>,
     outdated: Vec<String>,
+    wanted: Vec<String>,
 }
 
 impl Looked {
@@ -46,6 +48,11 @@ impl Looked {
         Ok(Self {
             now: files.map(|file| shown_now(project, &file.path)).collect(),
             outdated: outdated.map(|(path, _)| path).collect(),
+            wanted: {
+                let wanted = record.wanted.iter();
+                let still = wanted.filter(|path| !allows(&record.may_change, path));
+                still.cloned().collect()
+            },
             handed: record
                 .handed
                 .clone()
@@ -115,10 +122,12 @@ impl Looked {
                 unsaid: handed.unsaid(blocks.len()),
                 sentences: handed.sentences,
                 not_done: handed.not_done,
+                found: handed.found,
             }),
             blocks,
             files,
             outdated: self.outdated,
+            wanted: self.wanted,
         }
     }
 }
@@ -144,7 +153,7 @@ pub(crate) fn not_now(record: &Record) -> Option<&'static str> {
         }
         RunState::NeedsYou => Some("It waits for an answer from you. Give it, or stop the agent."),
         _ if record.state == RunState::Applied || record.applied.is_some() => {
-            Some("It is in the project already.")
+            Some("It is in your project already.")
         }
         _ => None,
     }

@@ -114,6 +114,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "zeroize",
 ]
@@ -262,6 +263,7 @@ dependencies = [
  "console_error_panic_hook",
  "futures-util",
  "gloo-net 0.8.0",
+ "imara-diff",
  "js-sys",
  "leptos",
  "serde",

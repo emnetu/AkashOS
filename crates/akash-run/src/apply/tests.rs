@@ -94,7 +94,7 @@ async fn what_the_person_chose_goes_in_and_comes_out_again() {
     let applied = runs.apply(&accept(&runs, &run, &[0, 1, 2], &[])).unwrap();
     let shown = &applied.run;
     assert_eq!((shown.state, shown.can_undo), (RunState::Applied, true));
-    let because = "You put a part of it into the project. 3 files changed.";
+    let because = "You put a part of it into your project. 3 files changed.";
     assert_eq!(shown.because, because);
     assert!(
         outcomes(applied)
@@ -111,12 +111,12 @@ async fn what_the_person_chose_goes_in_and_comes_out_again() {
     ]);
     assert_eq!(all(&lab), expected);
     let twice = conflict(runs.apply(&accept(&runs, &run, &[3], &[])));
-    assert_eq!(twice, "It is in the project already.");
+    assert_eq!(twice, "It is in your project already.");
 
     let undone = runs.undo(&run.run_id).unwrap();
     let shown = &undone.run;
     assert_eq!((shown.state, shown.can_undo), (RunState::Ready, false));
-    let because = "You undid it. Nothing of it is in the project any more.";
+    let because = "You undid it. Nothing of it is in your project any more.";
     assert_eq!(shown.because, because);
     assert!(
         outcomes(undone)
@@ -153,7 +153,7 @@ async fn what_the_person_changed_meanwhile_stays() {
     let why = conflict(runs.apply(&accept(&runs, &run, &[0, 1], &[])));
     assert_eq!(
         why,
-        "Nothing was applied, because of page.md. The project has something else in the same \
+        "Nothing was applied, because of page.md. Your project has something else in the same \
          place now. Decide which of the two stays."
     );
     assert_eq!((is(), checkpoints(&lab, &runs)), (mine.clone(), 0));
@@ -225,7 +225,7 @@ async fn only_what_the_person_has_read_is_applied() {
     let before = all(&lab);
     let why = conflict(runs.apply(&read));
     assert!(
-        why.starts_with("The result or the project has changed"),
+        why.starts_with("The result or your project has changed"),
         "{why}"
     );
 
@@ -337,7 +337,7 @@ async fn choosing_nothing_closes_a_result_and_keeps_its_copy() {
     fs::write(lab.project().join("page.md"), with(&page(), 2, "mine 2.")).unwrap();
     let before = all(&lab);
     let closed = runs.apply(&nothing).unwrap();
-    let because = "You put nothing of it into the project. Its copy is still here.";
+    let because = "You put nothing of it into your project. Its copy is still here.";
     assert_eq!(closed.run.because, because);
     assert_eq!(
         (closed.run.state, closed.run.can_undo),
@@ -350,7 +350,11 @@ async fn choosing_nothing_closes_a_result_and_keeps_its_copy() {
     let resume = |words: Option<&str>| {
         let words = words.map(Into::into);
         let run_id = run.run_id.clone();
-        runs.resume(akash_proto::RunResume { run_id, words })
+        runs.resume(akash_proto::RunResume {
+            run_id,
+            words,
+            may_change: None,
+        })
     };
     let why = conflict(resume(None));
     assert_eq!(why, "It is finished. Say what should be different.");

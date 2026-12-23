@@ -119,9 +119,11 @@ impl Sample {
     pub(super) fn start(self, crew: Crew, name: String, request: RunStart) -> Run {
         let mut run = Run {
             run_id: RunId(format!("practice-{}", crew.world.key())),
+            name: "Practice agent".into(),
             project: name,
             project_id: Some(request.project_id),
             task: request.task,
+            about: request.about,
             question: None,
             started_ms: LATER,
             steps: 0,
@@ -317,10 +319,12 @@ pub(super) fn review(run: &Run) -> RunReview {
             sentences,
             unsaid,
             not_done: vec![],
+            found: vec![],
         }),
         blocks,
         files: vec![],
         outdated: vec![],
+        wanted: vec![],
     }
 }
 
@@ -448,9 +452,12 @@ pub(super) fn kite() -> Run {
     };
     Run {
         run_id: RunId("sample-Kite".into()),
+        name: "Kite".into(),
         project_id: None,
         project: "Skerry".into(),
         task: "People whose boat is cancelled can swap their ticket.".into(),
+        about: None,
+        may_change: Default::default(),
         by: RunAgent::Practice,
         state: RunState::NeedsYou,
         since_ms: asked_ms,
@@ -459,6 +466,7 @@ pub(super) fn kite() -> Run {
         question: Some(question),
         saying: None,
         report: None,
+        seen: false,
         last: RunStep {
             seq: 1,
             at_ms: asked_ms,
@@ -527,6 +535,7 @@ pub(super) fn twelve() -> Vec<Run> {
         let asked_ms = minute * MINUTE;
         let mut run = kite();
         run.run_id = RunId(format!("sample-{who}"));
+        run.name = who.into();
         run.project = "Ledger".into();
         run.project_id = Some(ProjectId("ledger".into()));
         run.task = "Make invoices ready for Norway.".into();
@@ -580,6 +589,7 @@ pub(super) fn twelve() -> Vec<Run> {
     ] {
         let mut run = kite();
         run.run_id = RunId(format!("sample-{who}"));
+        run.name = who.into();
         run.project = project.into();
         run.task = task.into();
         run.state = RunState::Working;

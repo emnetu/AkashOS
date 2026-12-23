@@ -1,5 +1,6 @@
 param(
     [string]$Qemu = 'qemu-system-x86_64.exe',
+    [switch]$Project,
     [switch]$CheckOnly
 )
 
@@ -15,6 +16,18 @@ function Assert-HostReady {
 
 Assert-HostReady
 if ($CheckOnly) { return }
+
+$zone = $env:TZ
+if (-not $zone) {
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        $zone = [Windows.Globalization.Calendar,Windows.Globalization,ContentType=WindowsRuntime]::new().GetTimeZone()
+    } else {
+        [void][TimeZoneInfo]::TryConvertWindowsIdToIanaId([TimeZoneInfo]::Local.Id, [ref]$zone)
+    }
+}
+if ($zone -cnotmatch '\A[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*\z') {
+    throw 'Set TZ to an IANA time zone such as America/Los_Angeles before starting AkashOS.'
+}
 
 $Qemu = (Get-Command -CommandType Application -Name $Qemu).Source
 Push-Location -LiteralPath $PSScriptRoot
@@ -35,11 +48,18 @@ try {
     }
 
     $options = Get-Content -LiteralPath .\qemu.args
+    $options += '-fw_cfg', "name=opt/akash/zone,string=$zone"
+    if ($Project) {
+        Write-Host 'Opening Notebook on the guest disk. No host folder is shared.'
+        Write-Host 'Tools here can change every file in this folder and reach the internet and other programs on this computer, just like programs you run yourself.'
+        $options += '-fw_cfg', 'name=opt/akash/project,string=1'
+    }
     $disk = Join-Path $PSScriptRoot 'state.qcow2'
     if (-not (Test-Path -LiteralPath $disk)) {
         [IO.File]::Copy((Join-Path $PSScriptRoot 'empty.qcow2'), $disk, $false)
     }
     Assert-HostReady
+    Write-Host 'When AkashOS is ready, type next here and press Enter to open #next in the same window.'
     Write-Host 'To shut down AkashOS safely, switch back to this terminal and press Enter.'
     & $Qemu @accel @options -display $display
     if ($LASTEXITCODE) { throw "QEMU exited with status $LASTEXITCODE." }

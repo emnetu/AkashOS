@@ -125,7 +125,7 @@ fn Few(shared: Shared, count: Memo<usize>) -> impl IntoView {
             _ => {
                 let first =
                     places.with(|places| places.iter().take(3).any(|other| *other == place));
-                if first { 3 } else { 2 }
+                if first { 3 } else { 1 }
             }
         })
     };

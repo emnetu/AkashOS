@@ -122,6 +122,20 @@ impl Clock {
         }
     }
 
+    /// "08:32". Both digits of the hour, so times below each other line up.
+    pub fn exact(&self, ms: i64) -> String {
+        format!("{:0>5}", self.time(ms))
+    }
+
+    /// As `stamp`, with the hour in two digits.
+    pub fn listed(&self, ms: i64) -> String {
+        if self.days_away(ms) == 0 {
+            self.exact(ms)
+        } else {
+            self.day(ms)
+        }
+    }
+
     /// The time if it was today, otherwise the day.
     pub fn stamp(&self, ms: i64) -> String {
         if self.days_away(ms) == 0 {
