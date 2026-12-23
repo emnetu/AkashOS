@@ -48,7 +48,9 @@
   font-size: var(--size-control);
 }
 
+.w-work > footer.line > button,
 .w-work-ways button {
+  flex: none;
   min-height: var(--height-quiet);
 }
 
