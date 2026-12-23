@@ -10,6 +10,7 @@ mod database;
 mod linux;
 mod machine;
 mod memory;
+mod persons_git;
 mod project;
 #[cfg(target_os = "linux")]
 mod pty;

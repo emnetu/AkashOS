@@ -31,12 +31,26 @@ pub(crate) struct Lab {
 
 impl Lab {
     pub fn new() -> Self {
+        Self::on(|kernel, _| kernel)
+    }
+
+    /// On the computer of someone who has Git ignore this in every repository.
+    pub fn whose_owner_ignores(list: &str) -> Self {
+        Self::on(|kernel, home| {
+            fs::create_dir_all(home.join(".config/git")).unwrap();
+            fs::write(home.join(".config/git/ignore"), list).unwrap();
+            kernel.with_home(home)
+        })
+    }
+
+    fn on(computer: impl FnOnce(LinuxKernel, &Path) -> LinuxKernel) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let project = folder.path().join("shop");
         fs::create_dir(&project).unwrap();
         fs::write(project.join("hours.toml"), HOURS).unwrap();
         let (data, keys) = (folder.path().join("data"), folder.path().join("keys"));
         let kernel = LinuxKernel::new(data, keys, "127.0.0.1:0").unwrap();
+        let kernel = computer(kernel, folder.path());
         Self {
             kernel: Arc::new(kernel.with_project(project).unwrap()),
             folder,

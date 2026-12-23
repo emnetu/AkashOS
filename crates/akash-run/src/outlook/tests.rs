@@ -3,7 +3,7 @@ use tokio::time::advance;
 
 use super::*;
 use crate::{
-    hostile::with_secrets,
+    hostile::{with_rules, with_secrets},
     lab::{Lab, finish, shop, start, until_it, wait},
 };
 
@@ -44,6 +44,15 @@ async fn what_stays_out_is_known_before_anything_starts() {
     let run = until_it(&runs, &run, RunState::Ready).await;
     assert_eq!(run.left_out, 7);
     assert_eq!(runs.get(&run.run_id).unwrap().left_out, preview.left_out);
+}
+
+#[tokio::test]
+async fn it_says_when_the_persons_own_list_cant_be_seen() {
+    let cant = "AkashOS can't see your computer's own Git ignore list.";
+    for (lab, says) in [(Lab::new(), Some(cant)), (with_rules(), None)] {
+        let preview = lab.open().await.preview(plan(MayChange::Everything));
+        assert_eq!(preview.unwrap().blind_spot.as_deref(), says);
+    }
 }
 
 #[tokio::test]
