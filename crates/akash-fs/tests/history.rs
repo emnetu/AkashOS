@@ -396,6 +396,16 @@ fn the_history_comes_in_pages_and_by_who_it_was() {
     assert_eq!(page(None, next), (vec![1], None));
     let (theirs, next) = page(Some(Who::Terminal), None);
     assert_eq!((theirs, next), (vec![6, 4, 2], None));
+
+    // Whoever asks for more than fits on a page gets the rest on the next one.
+    let many = (0..201).map(|n| item(&format!("note-{n}"), "Note", lease().body));
+    me.put_all(many.collect()).unwrap();
+    let query = HistoryQuery {
+        limit: 1_000,
+        ..HistoryQuery::default()
+    };
+    let history = fs.history(&query).unwrap();
+    assert_eq!((history.entries.len(), history.next), (200, Some(10)));
 }
 
 #[test]

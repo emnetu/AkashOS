@@ -1,21 +1,21 @@
 //! Hands and keys.
 //!
 //! A hand on the ground moves the world, and a hand on what stands there uses it. Keys go
-//! to whatever has the focus, and the world takes only those nobody else wants.
+//! to whatever has the focus, and the world takes only those nobody else wants. The few
+//! that lead out of anything, even out of a terminal, are the exception.
 
-use akash_proto::Deed;
 use akash_space::{Direction, Point};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, prelude::Closure};
 use web_sys::{
-    AddEventListenerOptions, Element, Event, FocusEvent, HtmlElement, KeyboardEvent, PointerEvent,
-    WheelEvent,
+    AddEventListenerOptions, Element, Event, FocusEvent, HtmlElement, KeyboardEvent, MouseEvent,
+    PointerEvent, WheelEvent,
 };
 
 use super::{
     areas, flag, focus,
     focus::Why,
-    layout,
+    help, layout,
     state::{At, Thing, World},
     thing::{is_ground, scrolls},
 };
@@ -28,8 +28,8 @@ const PINCH: f64 = 0.008;
 /// A turn of the wheel that began in a text stays there this long after its last step.
 const SAME_TURN_MS: f64 = 300.0;
 
-/// A key for the areas: one with Ctrl or Alt, or a function key, that the frame doesn't
-/// want itself. Plain letters are never here, because they begin a question.
+/// A key for the areas: one with Ctrl or Alt, or a function key, that neither what has the
+/// focus nor the frame wanted. Plain letters are never here, because they begin a question.
 pub struct Pressed<'a> {
     pub event: &'a KeyboardEvent,
     /// The caret is in a text. What people expect there, like `Ctrl+C`, should stay.
@@ -100,14 +100,16 @@ pub fn listen(world: World, sky: HtmlElement) {
     };
     on(&sky, "focusin", false, entered);
     on(&sky, "focusout", false, move |event: FocusEvent| {
+        let Some(element) = target(&event).and_then(|element| element.dyn_into().ok()) else {
+            return;
+        };
+        focus::was_in(world, HtmlElement::clone(&element));
         let stays = event
             .related_target()
             .and_then(|next| next.dyn_into::<Element>().ok())
             .is_some_and(|next| next.closest(".w-world").ok().flatten().is_some());
         if !stays {
-            world
-                .trail
-                .left(target(&event).and_then(|element| element.dyn_into().ok()));
+            world.trail.left(Some(element));
         }
     });
 }
@@ -219,6 +221,24 @@ fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStora
         });
     });
 
+    // A hand that moves the world doesn't take the caret out of a text.
+    on(sky, "mousedown", false, move |event: MouseEvent| {
+        let anywhere = event.button() == 1 || hands.with_value(|hands| hands.space);
+        if anywhere || target(&event).is_some_and(|element| is_ground(&element)) {
+            event.prevent_default();
+        }
+    });
+    on(sky, "click", false, move |event: MouseEvent| {
+        let Some(element) = target(&event).filter(is_ground) else {
+            return;
+        };
+        let pressed = element.closest("button").ok().flatten().is_some();
+        let thing = focus::at_of(&element, world).thing;
+        if let Some(thing) = thing.filter(|_| !pressed).and_then(|key| world.thing(key)) {
+            focus::clicked(thing);
+        }
+    });
+
     let own = sky.clone();
     on(sky, "pointermove", false, move |event: PointerEvent| {
         let to = local(&own, &event);
@@ -328,15 +348,22 @@ fn wheel(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStorage
 }
 
 fn keys(world: World, hands: StoredValue<Hands, LocalStorage>) {
+    // A key that only builds a letter belongs to whoever builds it.
+    let builds = |event: &KeyboardEvent| event.is_composing() || event.key_code() == 229;
     on(&window(), "keydown", true, move |event: KeyboardEvent| {
-        // A key that only builds a letter belongs to whoever builds it.
-        if event.is_composing() || event.key_code() == 229 {
+        if builds(&event) {
             return;
         }
         world.trail.by_hand.set_value(false);
-        if press(world, hands, &event) {
+        if leads_out(world, &event) {
             event.prevent_default();
             event.stop_propagation();
+        }
+    });
+    // By now everything around the focus has had the key.
+    on(&window(), "keydown", false, move |event: KeyboardEvent| {
+        if !builds(&event) && !event.default_prevented() && press(world, hands, &event) {
+            event.prevent_default();
         }
     });
     on(&window(), "keyup", true, move |event: KeyboardEvent| {
@@ -349,7 +376,33 @@ fn keys(world: World, hands: StoredValue<Hands, LocalStorage>) {
     });
 }
 
-/// Whether the world took the key.
+const TEXTS: &str = "input, textarea, select, [contenteditable='true']";
+
+/// The keys that work wherever the focus is.
+fn leads_out(world: World, event: &KeyboardEvent) -> bool {
+    let command = event.ctrl_key() || event.meta_key();
+    let key = event.key();
+    match key.as_str() {
+        "F8" => flag::next(world, event.shift_key()),
+        "k" | "K" | " " if command && !event.alt_key() && !event.shift_key() => {
+            world.asking.begin(world);
+        }
+        "Escape" if event.shift_key() => world.escape(),
+        "Escape" | "Shift" | "Control" | "Alt" | "Meta" => return false,
+        _ => {
+            if let Some(element) = target(event) {
+                let changes = key.chars().count() == 1
+                    || matches!(key.as_str(), "Enter" | "Backspace" | "Delete");
+                let writing = element.closest(TEXTS).ok().flatten().is_some();
+                works(world, &element, writing && changes && !command);
+            }
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether the world took a key that nobody else wanted.
 fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &KeyboardEvent) -> bool {
     let key = event.key();
     let element = target(event);
@@ -359,37 +412,29 @@ fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &Keyboard
             .and_then(|element| element.closest(selector).ok().flatten())
             .is_some()
     };
+    if inside("[data-keys='own']") {
+        return false;
+    }
     let command = event.ctrl_key() || event.meta_key();
-    let writing = inside("input, textarea, select, [contenteditable='true']");
+    let writing = inside(TEXTS);
     match key.as_str() {
-        "F8" => {
-            flag::next(world, event.shift_key());
-            return true;
-        }
-        "k" | "K" | " " if command && !event.alt_key() => {
-            world.asking.open(world);
-            return true;
-        }
         "Escape" => {
-            if inside("[data-keys='own']") && !event.shift_key() {
-                return false;
-            }
             world.escape();
             return true;
         }
-        "z" | "Z" if command && !writing && !event.shift_key() => {
-            world.undo();
+        // In a text, Ctrl+Z takes back what was typed.
+        "z" | "Z" if !event.shift_key() && (event.alt_key() != command) => {
+            if event.alt_key() || !writing {
+                world.undo();
+                return true;
+            }
+            return false;
+        }
+        "F1" => {
+            help::turn(world);
             return true;
         }
         _ => {}
-    }
-    let changes =
-        key.chars().count() == 1 || matches!(key.as_str(), "Enter" | "Backspace" | "Delete");
-    if let Some(element) = &element {
-        works(world, element, writing && changes && !command);
-    }
-    if inside("[data-keys='own']") {
-        return false;
     }
     let function = key
         .strip_prefix('F')
@@ -457,13 +502,17 @@ fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &Keyboard
             }
             true
         }
-        // Whoever starts to write wants to ask. The letter itself goes into the field.
         "?" => {
-            world.run(Deed::Help);
+            help::turn(world);
             true
         }
+        "/" => {
+            world.asking.begin(world);
+            true
+        }
+        // Whoever starts to write wants to ask. The letter itself goes into the field.
         letter if letter.chars().count() == 1 && letter != " " => {
-            world.asking.open(world);
+            world.asking.begin(world);
             false
         }
         _ => false,
