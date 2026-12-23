@@ -235,6 +235,13 @@
   content-visibility: visible;
 }
 
+/* Whatever the browser may leave out counts for itself, so the numbers go on in there. */
+.w-work-block::before {
+  content: "";
+  display: block;
+  counter-reset: w-line var(--from);
+}
+
 .w-work-line {
   --numbers: calc((var(--digits) + 2) * 1ch);
   padding: 0 1ch 0 var(--numbers);
