@@ -821,11 +821,11 @@ fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
     assert_eq!(current["worst"], json!({"day": -6, "value": 7.0}));
     assert_eq!(
         current["like_for_like"],
-        json!({"change":"down 7%", "days":6, "now":166.0, "before":178.0})
+        json!({"change":"down 7%", "over":"6 days", "now":166.0, "before":178.0})
     );
     assert_eq!(facts["windows"][1]["value"], 205.0);
     assert_eq!(facts["windows"][1]["unfinished"], false);
-    assert_eq!(facts["windows"][1]["like_for_like"]["days"], 7);
+    assert!(facts["windows"][1]["like_for_like"]["over"].is_null());
     assert!(
         facts["history"]["whole_series_story"]
             .as_str()
@@ -862,6 +862,64 @@ fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
     view.cards[0].note = None;
     view.cards[0].window_ended_days_ago = Some(7);
     numbers::check(view, &selection, &input, false).unwrap();
+}
+
+#[test]
+fn an_hourly_comparison_is_grounded_in_hours_not_days() {
+    use akash_proto::{Metric, Point, Rollup, Unit};
+
+    const HOUR: i64 = 3_600_000;
+    let metric = ItemBody::Metric(Metric {
+        unit: Unit::Count,
+        rollup: Rollup::Sum,
+        step_ms: HOUR,
+        points: (-24..=15)
+            .map(|hour| Point {
+                at_ms: hour * HOUR,
+                value: 2.0,
+            })
+            .collect(),
+        higher_is_better: true,
+        goal: None,
+        story: None,
+    });
+    let mut selection = Selection {
+        request: "Preorders today".into(),
+        day: Day {
+            now: 15 * HOUR,
+            offset: 0,
+        },
+        intent: Intent {
+            days: 1,
+            ..Intent::default()
+        },
+        hits: vec![crate::tests::hit("orders", "Preorders", metric)],
+    };
+    let input = prompt::input(&mut selection).unwrap();
+    let current = &input["items"][0]["facts"]["windows"][0];
+    assert_eq!(current["like_for_like"]["over"], "15 h");
+    let plan = serde_json::from_value(json!({
+        "title": "Preorders", "layout":"focus",
+        "summary":"Level over 15 finished hours. Level over 15 finished days.",
+        "cards":[{"kind":"chart","items":["orders"]}]
+    }))
+    .unwrap();
+    let plan = prompt::bind_window(plan, &selection).unwrap();
+    let view = selection
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider: ProviderId::Gpt,
+                model: model(ProviderId::Gpt).into(),
+            },
+        )
+        .unwrap();
+    let view = numbers::check(view, &selection, &input, true).unwrap();
+    assert_eq!(
+        view.summary.as_deref(),
+        Some("Level over 15 finished hours.")
+    );
 }
 
 async fn yesterday(script: Script) -> (AgentEvent, usize) {
@@ -950,6 +1008,7 @@ async fn signed_in_copilot_weekly_preorders_pass_the_first_check() {
     .unwrap()
     .unwrap();
     eprintln!("Copilot turn: {:.0} ms", agent.elapsed(start));
+    let plan = prompt::bind_window(plan, &selection).unwrap();
     let view = selection
         .resolve(
             plan,
