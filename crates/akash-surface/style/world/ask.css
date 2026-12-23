@@ -1,14 +1,68 @@
-/* The asking field, and what was just done. */
+/* The asking field with what it finds, and what was just done. */
 
 .w-ask {
+  border: 1px solid var(--w-edge);
+  border-radius: var(--w-corner-bar);
+  background: var(--w-sheet);
+}
+
+.w-ask-line {
   display: flex;
   align-items: center;
   gap: var(--w-2);
   min-height: 2.5rem;
   padding: 0 var(--w-3);
-  border: 1px solid var(--w-edge);
-  border-radius: var(--w-corner-bar);
-  background: var(--w-sheet);
+}
+
+.w-entries {
+  max-height: 45vh;
+  overflow-y: auto;
+  padding: var(--w-2) var(--w-2) 0;
+}
+
+.w-entries:empty,
+.w-nothing:empty {
+  display: none;
+}
+
+.w-entry {
+  display: flex;
+  align-items: baseline;
+  gap: var(--w-3);
+  padding: 0.375rem var(--w-2);
+  border-radius: var(--w-corner-button);
+  cursor: pointer;
+}
+
+.w-entry strong {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-entry span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-entry[aria-selected="true"] {
+  background: var(--w-over);
+  box-shadow: inset 0 0 0 1px var(--w-line);
+}
+
+.w-entry[data-sure] span {
+  color: var(--w-needs-text);
+}
+
+.w-nothing {
+  padding: var(--w-3) var(--w-3) 0;
+  color: var(--w-ink-2);
 }
 
 .w-ask input {
