@@ -104,7 +104,8 @@ async fn an_agent_at_work_hears_what_the_person_decided_before_it_asks_or_finish
     assert!(matches!(left_to_it, Err(Error::Invalid(_))));
     let decided = decide(&runs, &run, "1", at_nine()).unwrap();
     assert_eq!(decided.state, RunState::Working);
-    assert_eq!(decided.earlier[0].place.as_ref().unwrap().line, 3);
+    let shown = &decided.earlier[0].place.as_ref().unwrap().lines;
+    assert!(shown.contains(&"saturday = 10".into()), "{shown:?}");
     let twice = conflict(decide(&runs, &run, "1", at_nine()));
     assert_eq!(twice, "This question already has an answer.");
     let step = runs.get(&run.run_id).unwrap().steps.pop().unwrap();
