@@ -29,7 +29,7 @@ pub(super) fn generated_input() -> String {
     format!("{:032x}", u128::from_be_bytes(bytes))
 }
 
-fn mail() -> Selection {
+pub(super) fn mail() -> Selection {
     let request = "Show unread email";
     let item = Item {
         id: "mail-one".into(),
@@ -519,7 +519,7 @@ fn open(kernel: Arc<MemoryKernel>, server: &StandIn) -> Agent {
     agent
 }
 
-fn drill(compose_locally: bool) -> AskRequest {
+pub(super) fn drill(compose_locally: bool) -> AskRequest {
     AskRequest {
         ask: Ask::Drill {
             target: DrillTarget::Item {
@@ -585,7 +585,7 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
 }
 
 #[derive(Default, Clone)]
-struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+pub(super) struct Logs(pub(super) Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl std::io::Write for Logs {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -617,6 +617,11 @@ async fn a_saved_key_survives_restart_without_appearing_in_storage_logs_errors_o
     let how = Connect::ApiKey { key: key.clone() };
     tracing::trace!(?how, "connecting");
     let public = agent.connect(id, how).await.unwrap();
+    let error = agent
+        .connect_at(id, Connect::SignIn, NonZeroU16::new(7802))
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), Problem::DisconnectFirst.to_string());
     assert!(!serde_json::to_string(&public).unwrap().contains(key));
     let record = agent
         .fs

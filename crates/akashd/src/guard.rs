@@ -11,6 +11,8 @@
 //!
 //! Nothing here allows another origin, so cross-origin preflights fail on their own.
 
+use std::num::NonZeroU16;
+
 use axum::{
     extract::Request,
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header, uri::Authority},
@@ -19,6 +21,8 @@ use axum::{
 };
 
 use crate::reply::{Fault, explained};
+
+pub const CALLBACK: &str = "/auth/callback";
 
 const FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
@@ -70,23 +74,24 @@ pub async fn guard(request: Request, next: Next) -> Response {
 }
 
 fn is_ours(method: &Method, path: &str, headers: &HeaderMap) -> bool {
-    let Some(host) = single(headers, &header::HOST).filter(|host| is_loopback(host)) else {
+    let Some(address) = browser_address(headers) else {
         return false;
-    };
-    // `trunk serve` stands between the browser and us, and passes on the name the browser
-    // used. A website cannot add this header without a preflight, which we never grant.
-    let address = match headers.contains_key(FORWARDED_HOST) {
-        true => match single(headers, &FORWARDED_HOST).filter(|host| is_loopback(host)) {
-            Some(forwarded) => forwarded,
-            None => return false,
-        },
-        false => host,
     };
     if headers.contains_key(header::ORIGIN)
         && single(headers, &header::ORIGIN).and_then(|origin| origin.strip_prefix("http://"))
-            != Some(address)
+            != Some(address.as_str())
     {
         return false;
+    }
+    let navigation = single(headers, &FETCH_MODE) == Some("navigate")
+        && single(headers, &FETCH_DEST) == Some("document");
+    if path == CALLBACK {
+        // Only a top-level return to the exact loopback host in the redirect URI.
+        // Browsers without Fetch Metadata still have to present the one-time state.
+        let metadata = [FETCH_SITE, FETCH_MODE, FETCH_DEST]
+            .iter()
+            .any(|name| headers.contains_key(name));
+        return method == Method::GET && address.host() == "127.0.0.1" && (!metadata || navigation);
     }
     match headers.get(FETCH_SITE).map(HeaderValue::as_bytes) {
         None | Some(b"same-origin" | b"none") => true,
@@ -95,9 +100,29 @@ fn is_ours(method: &Method, path: &str, headers: &HeaderMap) -> bool {
             method == Method::GET
                 && !path.starts_with("/api/")
                 && !path.starts_with("/media/")
-                && headers.get(FETCH_MODE).is_some_and(|v| v == "navigate")
-                && headers.get(FETCH_DEST).is_some_and(|v| v == "document")
+                && navigation
         }
+    }
+}
+
+fn browser_address(headers: &HeaderMap) -> Option<Authority> {
+    let host = loopback(single(headers, &header::HOST)?)?;
+    // `trunk serve` passes on the name used by the browser. A website cannot
+    // add this header without a preflight, which we never grant.
+    if headers.contains_key(FORWARDED_HOST) {
+        loopback(single(headers, &FORWARDED_HOST)?)
+    } else {
+        Some(host)
+    }
+}
+
+/// A container's published port can differ from the port we listen on.
+pub fn browser_port(headers: &HeaderMap) -> Option<NonZeroU16> {
+    let address = browser_address(headers)?;
+    if address.as_str() == address.host() {
+        NonZeroU16::new(80)
+    } else {
+        NonZeroU16::new(address.port_u16()?)
     }
 }
 
@@ -108,14 +133,13 @@ fn single<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
     values.next().is_none().then_some(value)
 }
 
-/// Any port will do: a container's published port differs from the one we listen on.
-fn is_loopback(address: &str) -> bool {
-    address.parse::<Authority>().is_ok_and(|address| {
-        !address.as_str().contains('@')
-            && ["127.0.0.1", "localhost", "[::1]"]
-                .iter()
-                .any(|name| address.host().eq_ignore_ascii_case(name))
-    })
+fn loopback(address: &str) -> Option<Authority> {
+    let address = address.parse::<Authority>().ok()?;
+    (!address.as_str().contains('@')
+        && ["127.0.0.1", "localhost", "[::1]"]
+            .iter()
+            .any(|name| address.host().eq_ignore_ascii_case(name)))
+    .then_some(address)
 }
 
 #[cfg(test)]
@@ -202,6 +226,35 @@ mod tests {
         assert!(!asked(Method::GET, "/api/boot", &link("document")));
         assert!(!asked(Method::POST, "/", &link("document")));
         assert!(!asked(Method::GET, "/", &link("iframe")));
+    }
+
+    #[test]
+    fn a_browser_return_cannot_be_framed_fetched_or_posted() {
+        let link = [
+            ("host", "127.0.0.1:7802"),
+            ("sec-fetch-site", "cross-site"),
+            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-dest", "document"),
+        ];
+        assert!(asked(Method::GET, CALLBACK, &link));
+        for method in [Method::HEAD, Method::POST, Method::OPTIONS] {
+            assert!(!asked(method, CALLBACK, &link));
+        }
+        for (index, value) in [
+            (0, "unrelated.example:7802"),
+            (0, "localhost:7802"),
+            (2, "cors"),
+            (3, "iframe"),
+        ] {
+            let mut headers = link;
+            headers[index].1 = value;
+            assert!(!asked(Method::GET, CALLBACK, &headers));
+        }
+        let mut headers = link.to_vec();
+        headers.push(("origin", "https://unrelated.example"));
+        assert!(!asked(Method::GET, CALLBACK, &headers));
+        let frame = [link[0], ("sec-fetch-dest", "iframe")];
+        assert!(!asked(Method::GET, CALLBACK, &frame));
     }
 
     #[test]

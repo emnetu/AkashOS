@@ -3,11 +3,13 @@ use std::time::Duration;
 use akash_proto::ProviderId;
 use reqwest::{Client, Method, StatusCode, header::HeaderValue};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use super::{Call, Problem, model};
 
+#[derive(Clone)]
 pub(super) struct Api {
-    client: Client,
+    pub(super) client: Client,
     #[cfg(any(test, feature = "test-hooks"))]
     pub endpoint: Option<String>,
 }
@@ -84,27 +86,9 @@ impl Api {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let mut response = request.send().await.map_err(transport)?;
-        match response.status() {
-            StatusCode::TOO_MANY_REQUESTS => return Err(Problem::RateLimit),
-            StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT => {
-                return Err(Problem::Timeout);
-            }
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Problem::Rejected),
-            status if status.is_server_error() => return Err(Problem::Outage),
-            status if !status.is_success() => return Err(Problem::Rejected),
-            _ => {}
-        }
-        // A response, including an error page, can echo the authorization header.
-        // Never put response text, a header or a transport error into an error.
-        let mut bytes = vec![];
-        while let Some(chunk) = response.chunk().await.map_err(transport)? {
-            if bytes.len() + chunk.len() > 128 * 1024 {
-                return Err(Problem::InvalidOutput);
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        serde_json::from_slice(&bytes).map_err(|_| Problem::InvalidOutput)
+        let response = request.send().await.map_err(transport)?;
+        check_status(response.status())?;
+        serde_json::from_slice(&body_bytes(response).await?).map_err(|_| Problem::InvalidOutput)
     }
 
     pub async fn verify(&self, id: ProviderId, key: &str) -> Call<()> {
@@ -195,7 +179,30 @@ fn append_text(parts: &Value, kind: &str, output: &mut String) -> Call<()> {
     Ok(())
 }
 
-fn transport(error: reqwest::Error) -> Problem {
+pub(super) fn check_status(status: StatusCode) -> Call<()> {
+    match status {
+        StatusCode::TOO_MANY_REQUESTS => Err(Problem::RateLimit),
+        StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT => Err(Problem::Timeout),
+        s if s.is_server_error() => Err(Problem::Outage),
+        s if !s.is_success() => Err(Problem::Rejected),
+        _ => Ok(()),
+    }
+}
+
+// A response, including an error page, can echo the authorization header.
+// Never put response text, a header or a transport error into an error.
+pub(super) async fn body_bytes(mut response: reqwest::Response) -> Call<Zeroizing<Vec<u8>>> {
+    let mut bytes = Zeroizing::new(Vec::new());
+    while let Some(chunk) = response.chunk().await.map_err(transport)? {
+        if bytes.len() + chunk.len() > 128 * 1024 {
+            return Err(Problem::InvalidOutput);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+pub(super) fn transport(error: reqwest::Error) -> Problem {
     if error.is_timeout() {
         Problem::Timeout
     } else {
