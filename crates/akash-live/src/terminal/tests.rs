@@ -7,6 +7,8 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::*;
 
+mod saving;
+
 const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 
 // A byte transport for testing the service on non-Linux hosts, not a shell.
@@ -79,7 +81,7 @@ async fn start(workspace: &Workspace, name: &str) -> Peer {
     start_as(workspace, info(name)).await
 }
 
-async fn start_as(workspace: &Workspace, info: TerminalSession) -> Peer {
+fn transport(id: SessionId) -> (Box<dyn Terminal>, Peer) {
     let (output, chunks) = mpsc::channel(1);
     let (writes, input) = mpsc::channel(1);
     let (resize, sizes) = mpsc::channel(1);
@@ -88,17 +90,23 @@ async fn start_as(workspace: &Workspace, info: TerminalSession) -> Peer {
         input: writes,
         sizes: resize,
     };
-    let session = workspace
-        .terminals
-        .start(info, async { Ok(Box::new(transport) as Box<dyn Terminal>) })
-        .await
-        .unwrap();
-    Peer {
-        id: session.session_id,
+    let peer = Peer {
+        id,
         output,
         input,
         sizes,
-    }
+    };
+    (Box::new(transport), peer)
+}
+
+async fn start_as(workspace: &Workspace, info: TerminalSession) -> Peer {
+    let (pty, peer) = transport(info.session_id.clone());
+    let place = workspace.terminals.place(&info.project_id, info.size);
+    let started = workspace
+        .terminals
+        .start(info, place.unwrap(), async { Ok(pty) });
+    started.await.unwrap();
+    peer
 }
 
 fn listen(workspace: &Workspace, id: &SessionId, after: u64) -> Listener {
@@ -413,24 +421,20 @@ async fn a_project_only_goes_back_while_it_has_no_terminal() {
     assert_eq!(restore().await.unwrap().files, 0);
 
     let _going_back = workspace.terminals.pause(&project_id).unwrap();
-    let connect = async { panic!("created a PTY") };
-    let refused = workspace.terminals.start(session("three"), connect).await;
+    let refused = workspace.terminals.place(&project_id, SIZE);
     assert!(matches!(refused, Err(Error::Busy)));
 }
 
 #[tokio::test]
 async fn an_invalid_open_never_contacts_the_worker() {
     let workspace = workspace();
-    let mut session = info("one");
-    session.size.rows = 0;
-    let result = workspace
-        .terminals
-        .start(session, async { panic!("created a PTY") })
-        .await;
+    let nowhere = TerminalSize { rows: 0, ..SIZE };
+    let result = workspace.terminals.place(&ProjectId("a".into()), nowhere);
     assert!(matches!(result, Err(Error::Size)));
     let request = TerminalOpen {
         project_id: ProjectId("unknown".into()),
         size: SIZE,
+        without_checkpoint: false,
     };
     assert!(matches!(workspace.open(request).await, Err(Error::Ended)));
     assert!(workspace.catalog().terminals.is_empty());
@@ -439,7 +443,9 @@ async fn an_invalid_open_never_contacts_the_worker() {
 #[tokio::test(start_paused = true)]
 async fn opening_distinguishes_a_files_only_project_from_an_unresponsive_worker() {
     let sessions = Sessions::new();
-    let failed = |kind: io::ErrorKind| sessions.start(info("one"), async move { Err(kind.into()) });
+    let place = || sessions.place(&ProjectId("a".into()), SIZE).unwrap();
+    let failed =
+        |kind: io::ErrorKind| sessions.start(info("one"), place(), async move { Err(kind.into()) });
     assert!(matches!(
         failed(io::ErrorKind::Unsupported).await,
         Err(Error::Terminal)
@@ -449,7 +455,9 @@ async fn opening_distinguishes_a_files_only_project_from_an_unresponsive_worker(
         Err(Error::TerminalBlocked)
     ));
     assert!(matches!(
-        sessions.start(info("one"), std::future::pending()).await,
+        sessions
+            .start(info("one"), place(), std::future::pending())
+            .await,
         Err(Error::TerminalBlocked)
     ));
     assert!(sessions.catalog().is_empty());

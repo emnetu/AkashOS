@@ -72,6 +72,8 @@ pub enum Error {
     NoUndo,
     #[error(transparent)]
     Checkpoint(#[from] akash_checkpoints::Error),
+    #[error("This project couldn't be saved first, so there would be no way back. {0}")]
+    NoWayBack(Box<Error>),
     #[error("{}", still_open(project, *open))]
     OpenTerminal { project: String, open: usize },
     #[error("Choose up to 32 different files and their current revisions.")]
@@ -129,9 +131,7 @@ pub struct Workspace {
     projects: Vec<(GrantedProject, Arc<dyn Project>)>,
     terminals: terminal::Sessions,
     workers: Arc<Semaphore>,
-    checkpoints: Arc<Checkpoints>,
-    /// Turns for what goes through a whole project.
-    saving: Arc<Semaphore>,
+    keeper: checkpoints::Keeper,
     watches: Arc<Semaphore>,
     inspecting: Arc<Semaphore>,
     searches: search::Searches,
@@ -156,12 +156,11 @@ impl Workspace {
             ));
         }
         Ok(Self {
-            checkpoints: Arc::new(Checkpoints::new(kernel.clone())),
+            keeper: checkpoints::Keeper::new(kernel.clone()),
             kernel,
             projects,
             terminals: terminal::Sessions::new(),
             workers: Arc::new(Semaphore::new(3)),
-            saving: Arc::new(Semaphore::new(2)),
             watches: Arc::new(Semaphore::new(8)),
             inspecting: Arc::new(Semaphore::new(1)),
             searches: search::Searches::new(),
@@ -171,7 +170,7 @@ impl Workspace {
 
     /// Share one holder of each project's checkpoint volume with runs and reviews.
     pub fn checkpoints(&self) -> Arc<Checkpoints> {
-        self.checkpoints.clone()
+        self.keeper.checkpoints.clone()
     }
 
     pub fn catalog(&self) -> LiveCatalog {

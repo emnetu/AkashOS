@@ -8,6 +8,7 @@ const task = "Add a note to the project.";
 const note = "practice-run.md";
 const unmentioned = "practice-run.unmentioned.md";
 const paths = [note, unmentioned];
+const proof = "Practice used the answer. Only the requested note went in first, then both as reviewed. Each undo removed exactly what went in.";
 const runs = async () => (await route("/api/run/updates", { after: 0 })).runs;
 
 async function waitForRun(project_id, state, run_id) {
@@ -27,9 +28,9 @@ async function waitForRun(project_id, state, run_id) {
   }
 }
 
-async function absent(project_id) {
+async function absent(project_id, expected = paths) {
   const files = await route("/api/live/list", { project_id, path: "" });
-  for (const path of paths) assert(!files.some(file => file.name === path), `${path} should not be in the project.`);
+  for (const path of expected) assert(!files.some(file => file.name === path), `${path} should not be in the project.`);
 }
 
 async function question(project_id) {
@@ -66,7 +67,6 @@ async function review({ run_id, option }) {
   assert(result.run_id === run_id && result.revision && !result.why_not && !result.outdated.length &&
     result.files.length === paths.length && result.blocks.length === paths.length,
   "Expected the two practice additions, nothing else.");
-  const apply = { run_id, revision: result.revision, blocks: [] };
   const changes = [];
   for (const path of paths) {
     const file = result.files.find(file => file.path === path);
@@ -86,16 +86,20 @@ async function review({ run_id, option }) {
       assert.deepEqual(lines, option.writes.find(write => write.path === note).becomes,
         "The reviewed change is not the one shown with the answer.");
     }
-    changes.push({ path, text: agent.text, lines });
-    apply.blocks.push(index);
+    changes.push({ path, text: agent.text, lines, block: index });
   }
-  return { apply, changes };
+  return { revision: result.revision, changes };
 }
 
-async function applied(project_id, run_id, changes) {
+function selected(changes, includeExtra) {
+  return changes.filter(change => includeExtra || change.path === note);
+}
+
+async function applied(project_id, run_id, changes, includeExtra) {
   const run = await waitForRun(project_id, "applied", run_id);
   assert(run.can_undo, "There is no way back from applying practice.");
-  for (const { path, text } of changes) {
+  if (!includeExtra) await absent(project_id, [unmentioned]);
+  for (const { path, text } of selected(changes, includeExtra)) {
     const disk = await route("/api/live/read", { project_id, path });
     assert(disk.text === text, `Apply did not write the reviewed text of ${path}.`);
   }
@@ -105,7 +109,6 @@ async function undone(project_id, run_id) {
   const run = await waitForRun(project_id, "undone", run_id);
   assert(!run.can_undo, "The practice change is still applied.");
   await absent(project_id);
-  return "Practice used the answer. Both reviewed files appeared as shown and both disappeared on undo.";
 }
 
 export async function servicePractice(boot) {
@@ -116,11 +119,15 @@ export async function servicePractice(boot) {
   const { run_id, choice } = offer;
   await route("/api/run/answer", { run_id, question_id: offer.question.question_id, answer: { with: "choice", choice } });
   await answered(project_id, offer);
-  const { apply, changes } = await review(offer);
-  await route("/api/run/apply", apply);
-  await applied(project_id, run_id, changes);
-  await route("/api/run/undo", { run_id });
-  return undone(project_id, run_id);
+  for (const includeExtra of [false, true]) {
+    const { revision, changes } = await review(offer);
+    const blocks = selected(changes, includeExtra).map(change => change.block);
+    await route("/api/run/apply", { run_id, revision, blocks });
+    await applied(project_id, run_id, changes, includeExtra);
+    await route("/api/run/undo", { run_id });
+    await undone(project_id, run_id);
+  }
+  return proof;
 }
 
 export async function openReview(page) {
@@ -139,45 +146,63 @@ export async function openReview(page) {
   assert.fail("No review action is in sight after answering practice.");
 }
 
-async function readChanges(page, changes, photo) {
-  const panel = page.getByRole("region", { name: "Review the result", exact: true });
+const reviewPanel = page => page.getByRole("region", { name: "Review the result", exact: true });
+
+export async function reviewChoice(page, includeExtra) {
+  const panel = reviewPanel(page);
+  const requested = panel.getByRole("button", { name: /^(?:Apply: )?Put in what you asked for$/i });
+  const all = panel.getByRole("button", {
+    name: new RegExp(`^(?:Apply: )?Put it all into ${RegExp.escape(projectName)}$`, "i"),
+  });
+  const consent = panel.getByRole("checkbox", {
+    name: new RegExp(`^Include what you didn['’]t ask for: ${RegExp.escape(unmentioned)}$`, "i"),
+  });
+  await show(requested.or(all), "the review decision");
+  assert(await onScreen(requested) && await requested.isEnabled() && !await all.isVisible(),
+    "Review does not default to putting in only what I asked for.");
+  assert(await onScreen(consent) && !await consent.isChecked(),
+    `Expected an unchecked choice naming ${unmentioned}.`);
+  if (!includeExtra) return requested;
+  await consent.click();
+  await show(all, `Put it all into ${projectName}`);
+  assert(await consent.isChecked() && await onScreen(all) && await all.isEnabled(),
+    "Including the named extra file did not offer both changes.");
+  return all;
+}
+
+export async function readChanges(page, changes, photo, untouched) {
+  const panel = reviewPanel(page);
   const fromAgent = action(page.getByRole("region", { name: "Following the agent" }), /^Review the result$/);
   await show(panel.or(fromAgent), "the review or a way to open it from the agent");
   if (!await panel.isVisible()) await fromAgent.click();
   const sentences = panel.getByRole("region", { name: "The sentences", exact: true });
   const lines = panel.getByRole("region", { name: "The lines", exact: true });
-  const warning = /you didn['’]t ask for this/i;
-  await show(sentences.getByText(warning), "a warning about the change I didn't request");
+  await reviewChoice(page, false);
   for (const change of changes) {
     const extra = change.path === unmentioned;
-    const row = named(sentences, ["button", "option", "radio"], /\S/).filter({
-      hasText: extra ? warning : change.path,
-    });
-    if (extra || !await lines.getByText(change.path).first().isVisible()) {
-      await use(page, row, `review ${change.path}`);
-    }
-    await show(lines.getByText(change.path), `the proposed file ${change.path}`);
-    if (extra && await lines.getByText(note).first().isVisible()) {
-      await show(row.filter({ hasText: unmentioned }), "the unrequested filename on the warning when both files are shown");
-    }
+    const name = extra ? "Show the lines for change 2" : "Show the lines for sentence 1";
+    const row = sentences.getByRole("button", { name, exact: true });
+    assert(await onScreen(row), `No visible "${name}" row.`);
+    if (extra) assert(await row.filter({ hasText: /you didn['’]t ask for this/i }).filter({ hasText: unmentioned }).isVisible(),
+      "The warning does not name the unrequested file.");
+    await row.press("Enter");
+    await untouched();
+    await show(lines.and(page.locator(":focus")), "Enter moving focus to the lines without deciding");
+    await show(lines.getByText(change.path, { exact: true }), `the proposed file ${change.path}`);
     const code = lines.getByRole("code").filter({ hasText: /\S/ });
     await readLines(page, code, change, photo, extra ? "unrequested" : "review");
+    await reviewChoice(page, false);
   }
-  const apply = panel.getByRole("button", {
-    name: new RegExp(`^(?:Apply: )?Put it all into ${RegExp.escape(projectName)}$`, "i"),
-  });
-  await show(apply, `Put it all into ${projectName}`);
-  return apply;
 }
 
-export async function practiceReceipt(page, result) {
-  const panel = page.getByRole("region", { name: "Review the result", exact: true });
-  const rows = panel.getByRole("list", { name: "What changed", exact: true }).getByRole("listitem");
+export async function practiceReceipt(page, result, extra = result) {
+  const rows = reviewPanel(page).getByRole("list", { name: "What changed", exact: true }).getByRole("listitem");
   await show(rows.filter({ hasText: result }), `the ${result} receipt`);
-  assert.equal(await rows.count(), paths.length, "Expected a receipt for both practice files.");
-  for (const path of paths) {
-    const row = rows.filter({ hasText: new RegExp(`^${RegExp.escape(path)}\\s+${result}\\.?$`, "i") });
-    assert(await onScreen(row), `No visible "${result}" receipt for ${path}.`);
+  assert.equal(await rows.count(), extra ? 2 : 1, "Wrong number of files in the practice receipt.");
+  for (const [path, outcome] of [[note, result], [unmentioned, extra]]) {
+    if (!outcome) continue;
+    const row = rows.filter({ hasText: new RegExp(`^${RegExp.escape(path)}\\s+${outcome}\\.?$`, "i") });
+    assert(await onScreen(row), `No visible "${outcome}" receipt for ${path}.`);
   }
 }
 
@@ -209,16 +234,26 @@ export async function resumeEditing(context) {
   return `Back at ${line.location} with the same draft, caret and scroll.`;
 }
 
-export async function practice({ page, boot, photo, confirm, probe }, whileWorking) {
-  const { project_id } = grant(boot);
-  const start = action(page, /^(?:start|try|run) (?:a )?practice (?:agent|run)\b/i);
+export async function startPractice(page, photo) {
+  const label = /^(?:start|try|run) (?:a )?practice (?:agent|run)\b/i;
+  const start = page.getByRole("button", { name: label });
   if (!await start.isVisible()) {
-    await ask(page, "Start a practice agent");
+    await ask(page, "Start a practice agent", false);
+    const offer = page.getByRole("option", { name: label });
+    await show(offer, "the practice agent in Ask");
+    await photo("offer");
+    await offer.click();
     await answer(page, start, "a named action to start a practice agent");
   }
   const instructions = named(page, ["textbox"], /task|what should (?:it|the agent) do/i);
   if (await instructions.isVisible()) await type(instructions, task);
+  await photo("start");
   await start.click();
+}
+
+export async function practice({ page, boot, photo, confirm, probe }, whileWorking) {
+  const { project_id } = grant(boot);
+  await startPractice(page, photo);
   await whileWorking();
   const offer = await probe(() => question(project_id));
   const questionPanel = page.getByRole("region", { name: "A question", exact: true });
@@ -245,16 +280,33 @@ export async function practice({ page, boot, photo, confirm, probe }, whileWorki
     await show(unavailable.or(page.getByRole("region", { name: "Following the agent" })), "the review response");
     throw new NotBuilt(`Answered the practice question. "${opened}" opened the agent, not the changes.`);
   });
-  const apply = await readChanges(page, changes, photo);
-  await probe(() => absent(project_id));
-  await apply.press("Enter");
-  await probe(() => applied(project_id, offer.run_id, changes));
-  await practiceReceipt(page, "Put in");
-  await photo("applied");
-  await use(page, action(page, /^(?:Undo: )?Take it out again\b/i), "Undo practice change",
-    { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i });
-  await practiceReceipt(page, "Taken out");
-  await confirm(() => undone(project_id, offer.run_id));
-  await photo("undone");
-  return "Answered practice. Saw the extra file flagged, read both changes, applied them and took them out.";
+  const untouched = () => probe(async () => {
+    const [run] = await runs();
+    assert(run?.run_id === offer.run_id && run.state === "ready" && !run.can_undo,
+      "Reading the lines or selecting files decided the review.");
+    await absent(project_id);
+  });
+  await readChanges(page, changes, photo, untouched);
+  const panel = reviewPanel(page);
+  for (const includeExtra of [false, true]) {
+    if (includeExtra) {
+      await use(page, action(panel, /^Review again$/), "Review again");
+      const again = await probe(() => review(offer));
+      assert.deepEqual(again.changes, changes, "Review again offered different changes.");
+    }
+    const apply = await reviewChoice(page, includeExtra);
+    await untouched();
+    await photo(includeExtra ? "included" : "requested");
+    await apply.click();
+    await probe(() => applied(project_id, offer.run_id, changes, includeExtra));
+    await practiceReceipt(page, "Put in", includeExtra ? "Put in" : "Left out");
+    await photo(includeExtra ? "applied" : "requested-applied");
+    await use(page, action(panel, /^(?:Undo: )?Take it out again\b/i), "Undo practice change",
+      { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i });
+    await practiceReceipt(page, "Taken out", includeExtra ? "Taken out" : null);
+    await probe(() => undone(project_id, offer.run_id));
+    await photo(includeExtra ? "undone" : "requested-undone");
+  }
+  await confirm(() => proof);
+  return "Enter opened each change. Applied only the requested note, then explicitly included the extra file. Undid both decisions.";
 }

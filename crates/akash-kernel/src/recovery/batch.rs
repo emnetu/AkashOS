@@ -135,14 +135,10 @@ struct Together(File);
 #[cfg(target_os = "linux")]
 impl Together {
     fn new(folder: &RecoveryFolder) -> Option<Self> {
-        const EXT: u32 = 0xef53;
-        const XFS: u32 = 0x5846_5342;
-        const BTRFS: u32 = 0x9123_683e;
         // An error while writing is only told to those who had it open before.
         let all = folder.dir.open(".").ok()?;
-        let kind = rustix::fs::fstatfs(&all).ok()?.f_type as u32;
-        let known = matches!(kind, EXT | XFS | BTRFS) && rustix::fs::syncfs(&all).is_ok();
-        known.then_some(Self(all))
+        let works = super::unchanged::is_known(&all) && rustix::fs::syncfs(&all).is_ok();
+        works.then_some(Self(all))
     }
 
     fn write_out(&self, _: &File) -> io::Result<()> {

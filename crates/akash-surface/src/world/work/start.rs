@@ -99,16 +99,16 @@ impl Start {
         }
     }
 
-    /// Whether what changed is known, or about to be.
-    pub fn tells(&self) -> bool {
-        self.now
-            .with(|now| matches!(now.known, Known::Asking | Known::Repository(_)))
-    }
-
     /// Whether there is anything to compare a file with. Nobody may have looked yet.
     pub fn has_commits(&self) -> bool {
         self.now
             .with(|now| !matches!(now.known, Known::Folder | Known::Trouble(_)))
+    }
+
+    /// Whether what changed is known, or about to be.
+    pub fn tells(&self) -> bool {
+        self.now
+            .with(|now| matches!(now.known, Known::Asking | Known::Repository(_)))
     }
 
     async fn read(self, project_id: ProjectId) {
@@ -185,14 +185,15 @@ impl Start {
     }
 }
 
-/// Changed files and the latest commits of a project, with room for so many files. A file
-/// opens where it is. In a window with this project `alone`, the way to all its files
-/// stands here too.
+/// Changed files and the latest commits of a project, with room for so many files. The first
+/// heading ends with the `children`. In a window with this project `alone`, the way to all
+/// its files stands there.
 #[component]
 pub fn Brief(
     work: Work,
     #[prop(into)] room: Signal<usize>,
     #[prop(optional, into)] alone: Signal<bool>,
+    #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
     let start = work.start;
     let news = work.area.news;
@@ -229,21 +230,16 @@ pub fn Brief(
                 };
                 let branch = repository.branch.clone();
                 let branch = branch.unwrap_or_else(|| "no branch".to_owned());
-                Some(view! {
-                    <div class="w-work-head">
-                        <h3>{what} " " <code>{branch}</code></h3>
-                        <Show when=move || alone.get()>
-                            <button class="link" on:click=move |_| work.ask(FILE)>
-                                "All files "
-                                <kbd>"Ctrl P"</kbd>
-                            </button>
-                        </Show>
-                    </div>
-                })
+                Some(view! { <h3>{what} " " <code>{branch}</code></h3> })
             }
             _ => None,
         })
     };
+    let is_repository = Memo::new(move |_| {
+        start
+            .now
+            .with(|now| matches!(now.known, Known::Repository(_)))
+    });
     let said = move || {
         let (said, is_late) = start.now.with(|now| match &now.known {
             Known::Repository(_) => None,
@@ -274,7 +270,15 @@ pub fn Brief(
     };
     view! {
         <section class="w-work-brief" aria-label="What changed">
-            {head}
+            <div class="w-work-head">
+                {head}
+                <Show when=move || alone.get() && is_repository.get()>
+                    <button class="link" on:click=move |_| work.ask(FILE)>
+                        "All files " <kbd>"Ctrl P"</kbd>
+                    </button>
+                </Show>
+                {children.map(|children| children())}
+            </div>
             {said}
             <For each=shown key=|change| format!("{change:?}") let:change>
                 <Changed work change />
@@ -318,21 +322,16 @@ fn Changed(work: Work, change: Change) -> impl IntoView {
         notes.push("Staged");
     }
     let note = (!notes.is_empty()).then(|| view! { <small>{notes.join(" · ")}</small> });
-    // What is gone can't be opened.
-    if kind == Some(ChangeKind::Deleted) {
-        return view! { <p class="w-work-change"><code>{path}</code>{note}</p> }.into_any();
-    }
     let field = format!("row-{path}");
-    let open = {
+    let compare = {
         let path = path.clone();
-        move |_| work.open(&path, None)
+        move |_| work.compare(Some(path.clone()))
     };
     view! {
-        <button class="w-work-change" data-field=field on:click=open>
+        <button class="w-work-change" data-field=field on:click=compare>
             <Sign icon=Icon::File />
             <code class="link">{path}</code>
             {note}
         </button>
     }
-    .into_any()
 }

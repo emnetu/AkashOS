@@ -127,6 +127,8 @@ fn main() -> Result<()> {
         .and_then(|entry| entry.file_name().into_string().ok())
         .ok_or("needs a file at the top of the project")?;
 
+    // Files that changed a moment ago are read every time, and these are all new.
+    thread::sleep(Duration::from_secs(61));
     let it = Measured::new(root, folder.join("one"))?;
     let project = &*it.project;
     let checkpoints = Checkpoints::new(it.kernel.clone());

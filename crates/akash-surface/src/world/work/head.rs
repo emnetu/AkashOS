@@ -5,7 +5,7 @@ use leptos::{either::Either, prelude::*};
 use web_sys::MouseEvent;
 
 use super::{
-    draft::{Standing, Undo},
+    draft::Standing,
     state::{File, State, Work},
 };
 
@@ -89,14 +89,14 @@ fn said(file: File, is_current: bool) -> &'static str {
 #[component]
 fn Acts(work: Work, file: File) -> impl IntoView {
     let draft = file.draft;
-    let undo = Memo::new(move |_| draft.note.with(|note| note.as_ref()?.undo.clone()));
+    let last_save = Memo::new(move |_| file.last_save());
     let undo = move || {
-        let undo = undo.get().filter(|undo| *undo != Undo::Choice)?;
+        let revision = last_save.get()?;
         Some(view! {
             <button
                 class="link"
                 on:mousedown=stay
-                on:click=move |_| work.take_back(file, undo.clone())
+                on:click=move |_| work.take_back(file, revision.clone())
             >
                 "Undo save"
             </button>
@@ -115,8 +115,12 @@ fn Acts(work: Work, file: File) -> impl IntoView {
             Standing::Draft => "Save ",
             Standing::Two => "Choose ",
         };
+        let press = move |_| {
+            work.save();
+            work.go_on(file);
+        };
         Some(view! {
-            <button class="link" on:mousedown=stay on:click=move |_| work.save()>
+            <button class="link" on:mousedown=stay on:click=press>
                 {label} <kbd>"Ctrl S"</kbd>
             </button>
         })

@@ -259,16 +259,40 @@ async fn saves_keep_terminators_and_undo_only_the_revision_the_person_saw() {
     let root = tmp.path().join("river");
     let app = granted(kernel, tmp.path()).await;
     let id = &boot(&app).await.live.projects[0].project_id;
-    for (path, before, proposed, after) in [
-        ("no-final", "one\r\ntwo", "one\nchange\n", "one\r\nchange"),
-        ("lf", "first\n", "two\r\nthree", "two\nthree\n"),
+    for (path, before, proposed, keep, after) in [
+        (
+            "no-final",
+            "one\r\ntwo",
+            "changed\ntwo",
+            false,
+            "changed\r\ntwo",
+        ),
+        ("enter", "one\r\ntwo", "one\ntwo\n", false, "one\r\ntwo\r\n"),
+        ("backspace", "first\n", "first", false, "first"),
+        ("lf", "first\n", "two\r\nthree", false, "two\nthree"),
+        ("keep-final", "one\r\n", "two", true, "two\r\n"),
+        (
+            "keep-none",
+            "one\r\ntwo",
+            "one\nthree\n",
+            true,
+            "one\r\nthree",
+        ),
         (
             "mixed",
             "a\r\nb\nc\r\n",
             "a\nnew\nb\nc\n",
+            false,
             "a\r\nnew\r\nb\nc\r\n",
         ),
-        (".env.example", "example", "sample", "sample"),
+        (
+            "mixed-end",
+            "a\r\nb\nc",
+            "a\nb\nc\n",
+            false,
+            "a\r\nb\nc\r\n",
+        ),
+        (".env.example", "example", "sample", false, "sample"),
     ] {
         fs::write(root.join(path), before).unwrap();
         let mut request =
@@ -279,6 +303,7 @@ async fn saves_keep_terminators_and_undo_only_the_revision_the_person_saw() {
         request["revision"] = read["revision"].clone();
         let mut save = request.clone();
         save["text"] = json!(proposed);
+        save["keep_final_newline"] = json!(keep);
         let saved = post(&app, "/api/live/save", save).await.json::<Value>();
         assert_eq!(saved["text"], after);
         assert_eq!(fs::read_to_string(root.join(path)).unwrap(), after);
@@ -789,7 +814,7 @@ async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
     let lines = timeout(Duration::from_secs(5), first).await.unwrap();
     assert!(lines.iter().any(|line| matches!(line, StreamEvent::World)));
     assert!(lines.iter().any(|line| matches!(line,
-        StreamEvent::Checkpoints { works } if works.is_empty()
+        StreamEvent::Checkpoints { works, trouble } if works.is_empty() && trouble.is_empty()
     )));
     assert!(
         lines

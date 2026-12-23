@@ -153,9 +153,8 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
 /// it already, so take out what you add to your `run`.
 pub fn missing(deed: &Deed) -> Option<&'static str> {
     Some(match deed {
-        Deed::ShowHistory => "show everything that changed",
         Deed::OpenTerminal { .. } | Deed::ShowTerminal { .. } => "open a terminal",
-        Deed::Connect { .. } | Deed::Disconnect { .. } => "change who is connected",
+        Deed::AskProject { .. } => "answer questions about a project",
         Deed::ShowMachine { about } if *about != MachineQuestion::WhySlow => {
             "show what the computer is doing"
         }

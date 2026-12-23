@@ -733,7 +733,11 @@ impl World {
     /// The one in the middle of the window.
     pub fn nearest_place(&self) -> Option<Place> {
         let Camera { x, y, .. } = self.view.goal();
-        let far = |place: &Place| place.spot.get_untracked().distance(Point { x, y });
+        self.nearest_to(Point { x, y })
+    }
+
+    pub fn nearest_to(&self, spot: Point) -> Option<Place> {
+        let far = |place: &Place| place.spot.get_untracked().distance(spot);
         self.places.with_untracked(|places| {
             places
                 .iter()
@@ -756,30 +760,10 @@ impl World {
 
     /// Moves the view just enough to have this in sight.
     pub fn show(&self, rect: Rect) {
-        let view = self.view;
-        let goal = view.goal();
-        let shown = goal.showing(rect, view.screen(), GAP, layout::READABLE.min(goal.zoom));
-        if shown != goal {
-            view.fly(shown);
-        }
-    }
-
-    /// The window onto the world has another size. A view that showed exactly one level
-    /// still does, unless only the line at the bottom has grown.
-    pub fn fit(&self, sky: Size) {
-        let (view, at) = (self.view, self.at.get_untracked());
-        let inside = self.inside.get_untracked();
-        let framed = !inside || view.is_at(self.camera_for(at));
-        let (window, flying) = (view.resized(sky), view.is_flying());
-        if !framed || !(window || flying) {
-            return;
-        }
-        // From far away one card may be chosen, and still everything is in view.
-        let to = self.camera_for(if inside { at } else { At::default() });
-        if flying {
-            view.fly(to);
-        } else {
-            view.jump(to);
+        let (goal, sky) = (self.view.goal(), self.view.screen());
+        if !goal.eye(sky).holds(&rect) {
+            self.view
+                .fly(goal.showing(rect, sky, GAP, layout::READABLE.min(goal.zoom)));
         }
     }
 
@@ -989,7 +973,7 @@ impl World {
     }
 
     /// The part of a heading that is above the work itself.
-    fn heading(&self, place: Place) -> Rect {
+    pub fn heading(&self, place: Place) -> Rect {
         Rect {
             w: place.table.with_untracked(Table::lead),
             ..self.head(place)

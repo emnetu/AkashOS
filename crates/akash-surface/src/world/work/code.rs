@@ -4,6 +4,7 @@ use leptos::{either::Either, html, prelude::*};
 
 use super::{
     clash::Choice,
+    draft::Standing,
     find::{FILE, FIND},
     head::{Head, stay},
     lines::Lines,
@@ -34,8 +35,9 @@ pub fn Code(work: Work) -> impl IntoView {
     view! {
         <div node_ref=node class="w-work" data-empty=move || is_empty.get().then_some("")>
             <Show when=move || is_empty.get()>
-                <Ways work />
-                <Brief work room=CHANGES />
+                <Brief work room=CHANGES>
+                    <Ways work />
+                </Brief>
             </Show>
             <Show when=move || has_file.get()>
                 <div class="w-work-files">
@@ -59,7 +61,7 @@ pub fn Code(work: Work) -> impl IntoView {
     }
 }
 
-/// How to get to another file. It stands beside the project's name, or below the code.
+/// How to get to another file. It stands beside what changed, or below the code.
 #[component]
 fn Ways(work: Work) -> impl IntoView {
     let is_empty = move || work.current.get().is_none().then_some("");
@@ -94,6 +96,13 @@ fn Opened(work: Work, file: File) -> impl IntoView {
         State::Refused(refusal) => Some(refusal),
         State::Loading | State::Ready => None,
     });
+    let is_blank = Memo::new(move |_| {
+        file.turn.track();
+        file.draft.edits.track();
+        file.state.get() == State::Ready
+            && file.draft.standing.get() == Standing::Saved
+            && file.text.with_value(Text::is_empty)
+    });
     view! {
         <article
             class="w-work-file"
@@ -114,6 +123,9 @@ fn Opened(work: Work, file: File) -> impl IntoView {
                         <Choice work file />
                         <Show when=move || file.state.get() == State::Loading>
                             <p class="w-work-opening w-work-late">"Opening"</p>
+                        </Show>
+                        <Show when=move || is_blank.get()>
+                            <p class="source w-work-blank">"Type to start a draft."</p>
                         </Show>
                     }),
                 }}
