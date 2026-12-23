@@ -425,6 +425,9 @@ pub struct RunPreview {
     /// `false` when the project is so large that AkashOS didn't look at all of it. What it
     /// missed stays out as well, but nobody knows of it before an agent asks for it.
     pub whole: bool,
+    /// One sentence when AkashOS can't see all rules about what to ignore. An agent can get
+    /// what only those leave out.
+    pub blind_spot: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

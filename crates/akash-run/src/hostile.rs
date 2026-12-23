@@ -153,17 +153,19 @@ fn put(lab: &Lab, files: &[(&str, &str)]) {
 }
 
 /// The shop, with rules in every place where Git looks for them.
-fn with_rules() -> Lab {
-    let lab = Lab::new();
+pub(crate) fn with_rules() -> Lab {
+    let lab = Lab::whose_owner_ignores("*.scratch\n");
     put(
         &lab,
         &[
             (".gitignore", "*.local.json\n/build/\n"),
-            (".git/info/exclude", "/mine/\n"),
+            (".git/info/exclude", "/mine/\n!our.scratch\n"),
             ("web/.gitignore", "notes.txt\n!open.local.json\n"),
             // Nothing in a folder that is left out can be taken back in.
             ("build/.gitignore", "!*\n"),
             ("build/out.js", SECRET),
+            ("jo.scratch", SECRET),
+            ("our.scratch", "Milk.\n"),
             ("mine/.gitignore", "old.txt\n"),
             ("mine/old.txt", SECRET),
             ("mine/plan.txt", SECRET),
@@ -283,6 +285,7 @@ async fn no_tool_reaches_what_git_ignores() {
     let ignored = [
         "build",
         "build/out.js",
+        "jo.scratch",
         "mine",
         "mine/plan.txt",
         "settings.local.json",
@@ -320,10 +323,15 @@ async fn no_tool_reaches_what_git_ignores() {
     for text in [&own.text, &found.text] {
         assert!(text.contains("heron();"), "{text}");
     }
-    for name in ["build/own.js", "web/open.local.json", "6 left out: "] {
+    for name in [
+        "build/own.js",
+        "our.scratch",
+        "web/open.local.json",
+        "7 left out: ",
+    ] {
         assert!(names.text.contains(name), "{}", names.text);
     }
-    for name in ["out.js", "mine", "settings", "notes"] {
+    for name in ["out.js", "jo.", "mine", "settings", "notes"] {
         assert!(!names.text.contains(name), "{}", names.text);
     }
 
@@ -380,6 +388,7 @@ async fn what_git_ignores_is_given_only_where_the_person_named_it() {
     let ignored: Vec<_> = ignored.map(|left| &left.path[..]).collect();
     let expected = [
         "build/",
+        "jo.scratch",
         "mine/old.txt",
         "web/notes.txt",
         "web/settings.local.json",

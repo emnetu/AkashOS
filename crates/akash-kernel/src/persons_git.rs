@@ -173,6 +173,7 @@ fn read(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Kernel, LinuxKernel};
 
     fn home() -> (tempfile::TempDir, PersonsGit) {
         let home = tempfile::tempdir().unwrap();
@@ -233,10 +234,18 @@ mod tests {
         }
 
         list("[core]\nexcludesfile = ~/mine\n").unwrap();
-        let own = b"[include]\npath = ../settings\n";
-        let own = git.excludes(own, &home.path().join("work/.git"), 100);
-        assert_eq!(own.unwrap(), b"work");
         assert!(git.excludes(b"", Path::new(""), 3).is_err());
+
+        let [data, keys, shop] = ["data", "keys", "work/shop"].map(|at| home.path().join(at));
+        fs::create_dir_all(shop.join(".git")).unwrap();
+        fs::write(
+            shop.join(".git/config"),
+            "[include]\npath = ../../settings\n",
+        )
+        .unwrap();
+        let kernel = LinuxKernel::new(data, keys, "127.0.0.1:0").unwrap();
+        let kernel = kernel.with_home(home.path()).with_project(shop).unwrap();
+        assert_eq!(kernel.projects()[0].git_excludes(100).unwrap(), b"work");
     }
 
     #[test]
