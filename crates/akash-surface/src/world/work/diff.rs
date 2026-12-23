@@ -170,14 +170,12 @@ fn reveal(rows: &mut Vec<Row>, at: usize, saved: &str) -> Result<(), &'static st
     let between = lines.get(start..start + count as usize).ok_or(STALE)?;
     let context = (0..count).zip(between).map(|(i, line)| Row::Line {
         to: new + i,
-        line: DiffLine {
-            kind: DiffLineKind::Context,
-            old_line: Some(old + i),
-            new_line: Some(new + i),
-            text: line.text.to_string(),
-            ending: ending(line.ending),
-            changed: Vec::new(),
-        },
+        line: DiffLine::new(
+            &line.text,
+            ending(line.ending),
+            Some(old + i),
+            Some(new + i),
+        ),
     });
     rows.splice(at..=at, context);
     Ok(())
@@ -311,18 +309,7 @@ mod tests {
     }
 
     fn change(old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
-        DiffLine {
-            kind: if old.is_some() {
-                DiffLineKind::Removal
-            } else {
-                DiffLineKind::Addition
-            },
-            old_line: old,
-            new_line: new,
-            text: text.into(),
-            ending: LineEnding::Lf,
-            changed: vec![],
-        }
+        DiffLine::new(text, LineEnding::Lf, old, new)
     }
 
     #[test]
