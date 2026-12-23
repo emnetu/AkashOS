@@ -93,7 +93,7 @@ pub fn Keep(body: Body, view: Arc<ViewSpec>) -> impl IntoView {
             z: HERE,
             content: PlacementContent::View {
                 view: ViewSpec {
-                    words: body.words(),
+                    words: body.words().map(Box::new),
                     ..ViewSpec::clone(&view)
                 },
             },

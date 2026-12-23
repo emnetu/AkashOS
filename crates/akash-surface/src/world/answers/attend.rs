@@ -31,7 +31,8 @@ impl Body {
 
     /// Somebody reads for it already.
     pub(super) fn read_by(world: World, run: &Run) -> Self {
-        let body = Self::new(world, Asks::Reader(Asked::of(run)));
+        let mut body = Self::new(world, Asks::Reader(Asked::of(run)));
+        body.asked = false;
         body.state.set(State::Reading(Some(run.run_id.clone())));
         body
     }

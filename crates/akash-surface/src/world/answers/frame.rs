@@ -117,9 +117,9 @@ pub fn Frame(
         view! { <Drill way=Way::ask(&request)>{typeset(&request)}</Drill> }
     });
     let next = next.collect_view();
-    let words = view.words.clone().map(|words| {
+    let words = view.words.as_ref().map(|words| {
         let reads = these(&view);
-        view! { <Said body words reads /> }
+        view! { <Said body provider=words.provider room=words.room reads /> }
     });
     // Whoever says something about it says there what they were given for it.
     let cited = move || {

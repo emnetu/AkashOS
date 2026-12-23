@@ -194,7 +194,7 @@ impl Body {
         let mut body = Self::new(world, ask.into());
         body.asked = false;
         body.over.set(true);
-        body.spoken.set(view.words.clone().map(Spoken::from));
+        body.spoken.set(view.words.as_deref().map(Spoken::from));
         body.state.set(State::There(Arc::new(view)));
         body
     }
@@ -286,7 +286,7 @@ impl Body {
                 Heard::Stage(_) if stands.is_some() => {}
                 Heard::Stage(stage) => self.state.set(State::Asking { stage, locally }),
                 Heard::View(view) => {
-                    self.spoken.set(view.words.clone().map(Spoken::from));
+                    self.spoken.set(view.words.as_deref().map(Spoken::from));
                     if !stands.as_ref().is_some_and(|old| words::same(old, &view)) {
                         show(State::There(view));
                     }

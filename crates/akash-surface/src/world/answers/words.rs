@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use akash_proto::{Coming, Notice, NoticeReason, Room, Sentence, ViewSpec, Words};
+use akash_proto::{Coming, Notice, NoticeReason, ProviderId, Room, Sentence, ViewSpec, Words};
 use leptos::prelude::*;
 
 use super::{Body, Drill, Here, WHOLE, Way, loses_focus, question::name};
@@ -28,10 +28,10 @@ pub struct Spoken {
     pub reason: Option<NoticeReason>,
 }
 
-impl From<Words> for Spoken {
-    fn from(words: Words) -> Self {
+impl From<&Words> for Spoken {
+    fn from(words: &Words) -> Self {
         Self {
-            words,
+            words: words.clone(),
             reason: None,
         }
     }
@@ -41,7 +41,7 @@ impl Spoken {
     /// The same place, for whoever is asked once more.
     pub fn again(words: &Words) -> Self {
         let (provider, room) = (words.provider, words.room);
-        Words::new(Coming { provider, room }).into()
+        Self::from(&Words::new(Coming { provider, room }))
     }
 
     pub fn stop(&mut self, notice: Notice) {
@@ -79,10 +79,10 @@ enum Now {
 
 /// `reads` is what they have in front of them: "these three messages".
 #[component]
-pub fn Said(body: Body, words: Words, reads: String) -> impl IntoView {
+pub fn Said(body: Body, provider: ProviderId, room: Room, reads: String) -> impl IntoView {
     let Here { world, thing, .. } = Here::expect();
     let shell = world.shell;
-    let who = name(words.provider);
+    let who = name(provider);
     let of = move |what: fn(&Spoken) -> Option<String>| {
         body.spoken
             .with(|spoken| spoken.as_ref().and_then(what))
@@ -154,12 +154,12 @@ pub fn Said(body: Body, words: Words, reads: String) -> impl IntoView {
         });
         said.into_iter().enumerate()
     };
-    let room = match words.room {
+    let size = match room {
         Room::Short => "short",
         Room::Long => "long",
     };
     view! {
-        <section class="w-answer-words" data-testid="words" data-room=room>
+        <section class="w-answer-words" data-testid="words" data-room=size>
             <p class="w-answer-by line">
                 <span>
                     <strong>{who}</strong>
@@ -168,7 +168,7 @@ pub fn Said(body: Body, words: Words, reads: String) -> impl IntoView {
                 </span>
                 {move || (now.get() == Now::BrokenOff).then(again)}
             </p>
-            <div class="prose" data-fill=fill(words.room) aria-live="polite">
+            <div class="prose" data-fill=fill(room) aria-live="polite">
                 <p>
                     <For each=sentences key=|(number, _)| *number let((_, sentence))>
                         <span>{linked(&sentence)} " "</span>

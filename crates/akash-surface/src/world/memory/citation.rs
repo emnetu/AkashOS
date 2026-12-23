@@ -152,10 +152,10 @@ mod tests {
         let mut local = view;
         local.provenance = Provenance::Local;
         assert!(citation(&answer(local.clone(), to)).is_none());
-        local.words = Some(Words::new(Coming {
+        local.words = Some(Box::new(Words::new(Coming {
             provider: ProviderId::Copilot,
             room: Room::Short,
-        }));
+        })));
         assert!(citation(&answer(local, to)).unwrap().shared);
     }
 }

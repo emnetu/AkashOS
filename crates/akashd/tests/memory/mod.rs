@@ -68,7 +68,7 @@ async fn a_matching_memory_never_substitutes_for_the_computers_readings() {
         .map(|line| serde_json::from_slice(line).unwrap())
         .collect();
     assert!(events.iter().any(|event| matches!(
-        event, AgentEvent::View { view }
+        event, AgentEvent::View { view, .. }
             if view.evidence.is_some() && view.title.contains("readings are not available")
     )));
     assert!(matches!(

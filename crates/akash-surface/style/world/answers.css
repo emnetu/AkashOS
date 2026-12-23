@@ -2,7 +2,7 @@
 
 /* An answer has no sheet around it: its pieces stand on the ground. Only the way back
    remains of the bar. */
-.w-thing:has(> .w-full > .w-body > .w-answer-body) {
+.w-thing:has(> .w-full > .w-body .w-answer-body) {
   & > .w-full {
     overflow: visible;
     border-color: transparent;
@@ -26,7 +26,7 @@
 }
 
 /* A picture that is open is what `Esc` closes first, and it says so there. */
-.w-thing:has(> .w-full > .w-body > .w-answer-body .pictures[data-open]) > .w-full > .w-bar {
+.w-thing:has(> .w-full > .w-body .w-answer-body .pictures[data-open]) > .w-full > .w-bar {
   visibility: hidden;
 }
 
@@ -72,7 +72,7 @@
   display: inline-block;
   max-width: 100%;
   color: var(--ink);
-  font: var(--weight-text) var(--size-name) / var(--leading-compact) var(--plain);
+  font: var(--weight-text) var(--size-name) / var(--leading-rail) var(--plain);
 }
 
 .w-answer-head h1 {

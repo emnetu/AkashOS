@@ -9,8 +9,10 @@ use akash_proto::{
 const BROKEN: &str = "The answer was interrupted. Please ask again.";
 const INVALID: &str = "The service sent an answer this surface could not read.";
 const CUT_OFF: &str = "The connection broke off.";
-/// More than anybody can say in one sentence.
-const MAX_ABOUT: usize = 12;
+/// The limits that `check_view` holds a kept answer to.
+const MAX_ABOUT: usize = 4;
+const MAX_SENTENCES: usize = 24;
+const MAX_WHY: usize = 280;
 
 /// What came of a question, once it is over.
 pub enum Answer {
@@ -75,8 +77,8 @@ impl Stream {
             }
             (AgentEvent::Thinking { .. }, Some(_)) => {}
             (AgentEvent::View { mut view, coming }, None) if self.answer.is_none() => {
-                view.words = coming.map(Words::new);
-                self.words.clone_from(&view.words);
+                self.words = coming.map(Words::new);
+                view.words = self.words.clone().map(Box::new);
                 let view = Arc::new(view);
                 self.answer = Some(Answer::View(view.clone(), None));
                 heard(Heard::View(view));
@@ -131,7 +133,7 @@ impl Stream {
                 words.stopped = Some(why);
                 heard(Heard::Words(words.clone(), None));
             }
-            Arc::make_mut(&mut view).words = Some(words);
+            Arc::make_mut(&mut view).words = Some(Box::new(words));
         }
         Ok(Answer::View(view, used))
     }
@@ -143,15 +145,17 @@ fn fits(words: &Words, sentence: &Sentence) -> bool {
     !sentence.text.trim().is_empty()
         && !said.clone().any(char::is_control)
         && sentence.about.len() <= MAX_ABOUT
+        && words.sentences.len() < MAX_SENTENCES
         && words.letters() + said.count() <= words.room.letters()
 }
 
 /// Why nothing more is said, in one or two sentences.
 pub fn why(notice: Notice) -> String {
-    match notice.detail.trim() {
-        "" => notice.title,
-        detail => detail.into(),
-    }
+    let why = match notice.detail.trim() {
+        "" => &notice.title,
+        detail => detail,
+    };
+    why.chars().take(MAX_WHY).collect()
 }
 
 #[cfg(test)]

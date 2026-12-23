@@ -138,17 +138,23 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
     shell.connection.active.set_value(Some(controller));
     let has_model = shell.settings.with_untracked(|s| s.provider.is_some());
     spawn_local(async move {
-        let heard = |heard| {
-            if let Heard::Stage(stage) = heard
-                && !signal.aborted()
-            {
-                shell.phase.set(Phase::Thinking(stage));
+        let mut shown = false;
+        let heard = |heard| match heard {
+            _ if signal.aborted() => {}
+            Heard::Stage(stage) => shell.phase.set(Phase::Thinking(stage)),
+            Heard::View(view) => {
+                shown = true;
+                finish(shell, request.clone(), from, Answer::View(view, None));
             }
+            // This window has no place for what is said afterwards.
+            Heard::Words(..) => {}
         };
         let answer = answer(&request, &signal, has_model, heard).await;
         if !signal.aborted() {
             shell.connection.active.set_value(None);
-            finish(shell, request, from, answer);
+            if !shown {
+                finish(shell, request, from, answer);
+            }
         }
     });
 }
