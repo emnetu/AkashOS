@@ -67,7 +67,7 @@ pub fn piece(card: &Card, head: Head, around: &Around) -> Option<AnyView> {
         (None, false) => {
             // What was asked for first gets the room, and the rest stays a strip.
             let (high, most) = match card.emphasis {
-                Emphasis::Hero => (460.0, 260.0),
+                Emphasis::Hero => (460.0, 300.0),
                 Emphasis::Regular | Emphasis::Quiet => (150.0, 130.0),
             };
             Room {
