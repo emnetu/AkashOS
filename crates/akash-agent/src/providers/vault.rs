@@ -73,11 +73,20 @@ impl Record {
     }
 }
 
+// For a new connection, a record that can no longer be opened counts as none
+// and gets replaced. Its key may have stayed behind when the data moved.
+pub(super) fn readable<T>(saved: Call<Option<T>>) -> Call<Option<T>> {
+    match saved {
+        Err(Problem::Unreadable) => Ok(None),
+        saved => saved,
+    }
+}
+
 // Host and verified client binding survive sign-out, but no tokens do.
 impl Registration {
     pub(super) fn load(fs: &AkashFs, kernel: &dyn Kernel) -> Call<Option<Self>> {
         Record::read(fs, kernel, REGISTRATION)?
-            .map(|text| serde_json::from_str(&text).map_err(|_| Problem::Storage))
+            .map(|text| serde_json::from_str(&text).map_err(|_| Problem::Unreadable))
             .transpose()
     }
 
@@ -151,10 +160,10 @@ impl Access {
         };
         Ok(Some(match id {
             ProviderId::Copilot => {
-                Self::Copilot(serde_json::from_str(&text).map_err(|_| Problem::Storage)?)
+                Self::Copilot(serde_json::from_str(&text).map_err(|_| Problem::Unreadable)?)
             }
             ProviderId::Gpt if text.as_bytes().first() == Some(&PLAN) => {
-                Self::ChatGpt(serde_json::from_str(&text[1..]).map_err(|_| Problem::Storage)?)
+                Self::ChatGpt(serde_json::from_str(&text[1..]).map_err(|_| Problem::Unreadable)?)
             }
             ProviderId::Claude | ProviderId::Gpt => Self::ApiKey(text),
         }))
@@ -193,21 +202,21 @@ fn seal(
 
 fn open(cipher: &XChaCha20Poly1305, name: &str, record: &[u8]) -> Call<Zeroizing<String>> {
     let Some((&VERSION, data)) = record.split_first() else {
-        return Err(Problem::Storage);
+        return Err(Problem::Unreadable);
     };
     let (nonce, msg) = data
         .split_first_chunk::<NONCE_LEN>()
-        .ok_or(Problem::Storage)?;
+        .ok_or(Problem::Unreadable)?;
     let payload = Payload {
         msg,
         aad: name.as_bytes(),
     };
     let bytes = cipher
         .decrypt(&XNonce::from(*nonce), payload)
-        .map_err(|_| Problem::Storage)?;
+        .map_err(|_| Problem::Unreadable)?;
     String::from_utf8(bytes)
         .map(Zeroizing::new)
-        .map_err(|_| Problem::Storage)
+        .map_err(|_| Problem::Unreadable)
 }
 
 #[cfg(test)]

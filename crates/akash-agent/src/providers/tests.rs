@@ -719,6 +719,26 @@ async fn a_saved_key_survives_restart_without_appearing_in_storage_logs_errors_o
 }
 
 #[tokio::test]
+async fn a_new_key_replaces_a_connection_that_can_no_longer_be_opened() {
+    let id = ProviderId::Gpt;
+    let server = stand_in(id, Script::Correct).await;
+    let agent = open(Arc::new(MemoryKernel::new(0).unwrap()), &server);
+    let other = MemoryKernel::new(0).unwrap();
+    Access::key(generated_input())
+        .unwrap()
+        .protect(&other, id)
+        .unwrap()
+        .save(&agent.fs)
+        .unwrap();
+    let gpt = async || agent.providers().await.remove(1);
+    assert!(matches!(gpt().await.state, ProviderState::Failed { .. }));
+    let key = server.input.clone();
+    let public = agent.connect(id, Connect::ApiKey { key }).await.unwrap();
+    assert!(matches!(public.state, ProviderState::Connected { .. }));
+    assert_eq!(gpt().await, public);
+}
+
+#[tokio::test]
 async fn private_copilot_profile_is_sealed_and_never_used_in_a_desktop_home() {
     let kernel = Arc::new(MemoryKernel::new(0).unwrap());
     let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());

@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 use super::{
     Access, Agent, Api, CONNECT_TIMEOUT, Call, Problem,
     api::{body_bytes, check_status, transport},
+    vault::readable,
 };
 
 mod identity;
@@ -103,10 +104,10 @@ impl Login {
 
     pub(super) fn start(&mut self, agent: &Agent, port: NonZeroU16) -> Call<ProviderState> {
         let kernel = agent.kernel.as_ref();
-        if Access::load(&agent.fs, kernel, GPT)?.is_some() {
+        if readable(Access::load(&agent.fs, kernel, GPT))?.is_some() {
             return Err(Problem::DisconnectFirst);
         }
-        let registration = match Registration::load(&agent.fs, kernel)? {
+        let registration = match readable(Registration::load(&agent.fs, kernel))? {
             Some(host) => host,
             None => {
                 let uuid = uuid::Builder::from_random_bytes(random(kernel)?).into_uuid();
