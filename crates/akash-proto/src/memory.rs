@@ -39,6 +39,24 @@ pub enum MemoryScope {
     Everywhere,
 }
 
+/// Only on a submitted ask. The window marks the whole line pasted if any
+/// of it came from elsewhere. Missing context never means typed or global.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskMemory {
+    pub input: MemoryInput,
+    pub scope: MemoryScope,
+    #[serde(default)]
+    pub related: Vec<ItemId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryInput {
+    Typed,
+    Pasted,
+}
+
 /// The person's words. A correction replaces the same id, not a second entry.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

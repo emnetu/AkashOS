@@ -1,5 +1,6 @@
 //! Opt-in memories from the person's words. Nothing observes activity or the screen.
 
+mod candidate;
 mod forget;
 mod recall;
 mod records;
@@ -11,6 +12,8 @@ use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_proto::MemoryConsent;
 use seal::Book;
+
+pub use candidate::Candidate;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

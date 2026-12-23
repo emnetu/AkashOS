@@ -153,6 +153,23 @@ fn receipt((memory, undo): (Memory, u64)) -> Remembered {
 
 fn validate(memory: &Memory, now: i64) -> Result<()> {
     let fact = &memory.fact;
+    validate_fact(fact)?;
+    if memory.id.0.len() != 32
+        || !memory.id.0.bytes().all(|b| b.is_ascii_hexdigit())
+        || matches!(&memory.source, MemorySource::Noticed { words } if words != &fact.sentence)
+    {
+        return Err(Error::Invalid);
+    }
+    if fact
+        .expires_ms
+        .is_some_and(|end| end <= now || end <= memory.at_ms)
+    {
+        return Err(Error::Expired);
+    }
+    Ok(())
+}
+
+pub(super) fn validate_fact(fact: &Remember) -> Result<()> {
     let id = |s: &str| {
         (1..=128).contains(&s.len())
             && s.bytes()
@@ -165,20 +182,11 @@ fn validate(memory: &Memory, now: i64) -> Result<()> {
         return Err(Error::Secret);
     }
     if !akash_cards::typed_text(&fact.sentence, 280)
-        || matches!(&memory.source, MemorySource::Noticed { words } if words != &fact.sentence)
-        || memory.id.0.len() != 32
-        || !memory.id.0.bytes().all(|b| b.is_ascii_hexdigit())
         || matches!(&fact.scope, MemoryScope::Project(place) if !id(&place.0))
         || fact.related.len() > 8
         || fact.related.iter().any(|item| !id(item.as_str()))
     {
         return Err(Error::Invalid);
-    }
-    if fact
-        .expires_ms
-        .is_some_and(|end| end <= now || end <= memory.at_ms)
-    {
-        return Err(Error::Expired);
     }
     Ok(())
 }
