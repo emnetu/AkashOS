@@ -24,19 +24,22 @@ pub struct Seen {
 impl World {
     /// What someone sees now, or will once the view has arrived.
     pub fn seen(&self) -> Seen {
-        let at = self.at.get_untracked();
-        let level = if self.inside.get_untracked() {
-            // A click into the work goes into it, and the view stays that of the place.
-            // Something that was opened isn't part of that.
-            let opened = self.in_hand().is_some_and(|thing| thing.loose);
-            let place = (!opened).then_some(At { thing: None, ..at });
-            let shown = |level: &At| self.view.is_at(self.camera_for(*level));
-            [at].into_iter().chain(place).find(shown)
-        } else {
+        self.seen_as(self.view.goal(), self.level())
+    }
+
+    /// What the view shows exactly, if somebody hasn't chosen a view of their own.
+    pub fn level(&self) -> Option<At> {
+        if !self.inside.get_untracked() {
             // One card may be chosen, and still everything is in view.
-            Some(At::default())
-        };
-        self.seen_as(self.view.goal(), level)
+            return Some(At::default());
+        }
+        // A click into the work goes into it, and the view stays that of the place.
+        // Something that was opened isn't part of that.
+        let at = self.at.get_untracked();
+        let opened = self.in_hand().is_some_and(|thing| thing.loose);
+        let place = (!opened).then_some(At { thing: None, ..at });
+        let shown = |level: &At| self.view.is_at(self.camera_for(*level));
+        [at].into_iter().chain(place).find(shown)
     }
 
     /// What someone sees who has just gone there.

@@ -23,7 +23,7 @@ enum Meant {
     Undo,
     /// Do again what was undone last.
     Redo,
-    /// Have back what went last, undone or deleted.
+    /// Have back what was just undone or deleted, or else how it was before.
     Back,
     /// See everything that happened.
     Changes,
@@ -140,7 +140,7 @@ fn offer(meant: Meant, said: Option<&Said>, ahead: Option<&Ahead>, clock: &Clock
         }
         Meant::Undo => match ahead.map(|ahead| ahead.undo.as_ref()) {
             Some(Some(change)) => undo(UNDO, change, change.seq),
-            Some(None) => nothing("Nothing left to undo here"),
+            Some(None) => nothing("Nothing left to undo"),
             None => {
                 let effect = "Takes back what was done last";
                 line(UNDO, effect.into(), Deed::Undo { change: None })
@@ -148,13 +148,16 @@ fn offer(meant: Meant, said: Option<&Said>, ahead: Option<&Ahead>, clock: &Clock
         },
         Meant::Redo | Meant::Back => {
             let ahead = ahead?;
+            // The service names what was undone only as long as nothing newer happened.
+            let undone = ahead.again.as_ref();
             let deleted = |change: &&PastChange| meant == Meant::Back && change.removed;
-            let deleted = ahead.undo.as_ref().filter(deleted);
-            let ways = [deleted, ahead.again.as_ref()].into_iter().flatten();
-            let ways = ways.filter_map(|change| Some((past::way_back(change)?, change)));
-            match ways.max_by_key(|((_, number), _)| *number) {
+            let last = undone.or_else(|| ahead.undo.as_ref().filter(deleted));
+            match last.and_then(|change| Some((past::way_back(change)?, change))) {
                 Some(((label, number), change)) => undo(label, change, number),
-                None => nothing("Nothing is undone"),
+                None if meant == Meant::Back => {
+                    return offer(Meant::Undo, said, Some(ahead), clock);
+                }
+                None => nothing("Nothing was undone just now"),
             }
         }
     })
@@ -290,37 +293,31 @@ mod tests {
         let line = offered(Meant::Undo, None, None).unwrap();
         assert_eq!(line.deed, Deed::Undo { change: None });
         let line = offered(Meant::Undo, None, Some(&Ahead::default())).unwrap();
-        assert_eq!(line.label, "Nothing left to undo here");
+        assert_eq!(line.label, "Nothing left to undo");
         assert_eq!(line.deed, Deed::ShowHistory);
     }
 
     #[test]
-    fn it_means_what_went_last_and_redo_only_what_was_undone() {
-        let ahead = |deleted: u64, undone_by: u64| Ahead {
-            undo: Some(change(deleted, "Deleted Lease draft")),
-            again: Some(undone(
-                change(1, "Text size is now 18. It was 15"),
-                undone_by,
-            )),
-        };
+    fn back_means_what_just_went_and_otherwise_how_it_was() {
         let found = |meant: Meant, ahead: &Ahead| {
             let line = offered(meant, None, Some(ahead)).unwrap();
             (number(&line), line.label)
         };
-        let deleted_last = ahead(7, 5);
-        let undone_last = ahead(5, 7);
-        let put_back = (Some(7), "Put it back".to_owned());
-        let bring_back = |number: u64| (Some(number), "Bring it back".to_owned());
-        assert_eq!(found(Meant::Back, &deleted_last), put_back);
-        assert_eq!(found(Meant::Back, &undone_last), bring_back(7));
-        assert_eq!(found(Meant::Redo, &deleted_last), bring_back(5));
-
-        // What was only changed isn't gone.
-        let changed = Ahead {
-            undo: Some(change(7, "Changed Lease draft")),
-            again: None,
+        let is = |number: Option<u64>, label: &str| (number, label.to_owned());
+        let mut ahead = Ahead {
+            undo: Some(change(5, "Deleted Lease draft")),
+            again: Some(undone(change(6, "Text size is now 18. It was 15"), 7)),
         };
-        assert_eq!(found(Meant::Back, &changed).1, "Nothing is undone");
+        for meant in [Meant::Back, Meant::Redo] {
+            assert_eq!(found(meant, &ahead), is(Some(7), "Bring it back"));
+        }
+        ahead.again = None;
+        let nothing = is(None, "Nothing was undone just now");
+        assert_eq!(found(Meant::Back, &ahead), is(Some(5), "Put it back"));
+        assert_eq!(found(Meant::Redo, &ahead), nothing);
+        ahead.undo = Some(change(7, "Changed Lease draft"));
+        assert_eq!(found(Meant::Back, &ahead), is(Some(7), UNDO));
+        assert_eq!(found(Meant::Redo, &ahead), nothing);
         // Nothing is offered before it's known what it would do.
         assert_eq!(offered(Meant::Back, None, None), None);
     }

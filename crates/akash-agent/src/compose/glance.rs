@@ -7,17 +7,17 @@
 use std::sync::Arc;
 
 use akash_cards::MAX_TITLE;
-use akash_proto::{Deed, Glance, Hit, ItemBody, Offer, WhyNot};
+use akash_proto::{Deed, Glance, Hit, ItemBody, ItemKind, Offer, WhyNot};
 
 use crate::{
     gather::{Answer, Gap, Recent, world::World},
     intent::{
-        Asks, Day, Part, Scope,
+        Asks, Day, Need, Part, Scope,
         deeds::{is_app, object_begun},
         lexicon::{Sense, lexicon},
         words::{Word, stem},
     },
-    offer::{not_possible, opens},
+    offer::{Told, not_possible, opens, verb_of},
 };
 
 use super::text::{quoted, short, spoken};
@@ -96,6 +96,48 @@ impl Answer {
                 }
                 glance
             }
+        }
+    }
+
+    /// What an instruction has to do with the things somebody has.
+    pub fn told(world: &Arc<World>, query: &str, day: Day) -> Told {
+        let read = Self::read(world, query, day, None);
+        let refused = match read.gap {
+            Some(Gap::Cannot(what)) => Some(what),
+            _ => None,
+        };
+        let clauses = || read.intent.clauses.iter();
+        let verb = verb_of(query);
+        let topics = clauses().flat_map(|clause| clause.topics());
+        let topics: Vec<&Part> = topics
+            .filter(|part| !part.said.starts_with(&verb))
+            .collect();
+        let first = read.groups.first().map(|group| group.items[0]);
+        // Either one thing explains all of it, or all of it are names of things.
+        let fits = |part: &&Part| first.is_some_and(|i| world.uses(i, &part.echoes) > 0.5);
+        let named = |part: &&Part| {
+            let mut echoes = part.echoes.iter();
+            echoes.any(|(word, sure)| *sure > 0.9 && world.labelled(word))
+        };
+        let whole = topics.iter().all(fits) || topics.iter().all(named);
+        let says = |what: fn(&Need) -> bool| {
+            let mut parts = clauses().flat_map(|clause| &clause.parts);
+            parts.any(|part| what(&part.need))
+        };
+        Told {
+            refused,
+            item: refused.is_some() && first.is_some()
+                || !topics.is_empty() && whole
+                || clauses().any(|clause| clause.when().is_some()),
+            person: says(|need| matches!(need, Need::Who(..))),
+            kinds: clauses()
+                .flat_map(|clause| &clause.parts)
+                .filter(|part| {
+                    use ItemKind::{Email, Event, Note, Todo};
+                    matches!(part.need, Need::Kind(Note | Todo | Event | Email))
+                })
+                .map(|part| part.said.clone())
+                .collect(),
         }
     }
 

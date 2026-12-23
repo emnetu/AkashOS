@@ -21,7 +21,7 @@ const CHANGES: usize = 8;
 #[component]
 pub fn Code(work: Work) -> impl IntoView {
     let has_file = Memo::new(move |_| work.current.with(Option::is_some));
-    let is_empty = Memo::new(move |_| !has_file.get() && !work.reading.open.get());
+    let is_empty = Memo::new(move |_| work.is_empty());
     let node = NodeRef::<html::Div>::new();
     // The frame around the files looks different then. `:has()` could say so too, but it
     // looks at every row that comes or goes.
@@ -35,9 +35,7 @@ pub fn Code(work: Work) -> impl IntoView {
     view! {
         <div node_ref=node class="w-work" data-empty=move || is_empty.get().then_some("")>
             <Show when=move || is_empty.get()>
-                <Brief work room=CHANGES>
-                    <Ways work />
-                </Brief>
+                <Brief work room=CHANGES part=FIRST />
             </Show>
             <Show when=move || has_file.get()>
                 <div class="w-work-files">
@@ -62,10 +60,10 @@ pub fn Code(work: Work) -> impl IntoView {
     }
 }
 
-/// How to get to another file. It stands beside what changed, or below the code.
+/// How to get to another file: below the code, or in the line with the project's name
+/// while no file is open.
 #[component]
-fn Ways(work: Work) -> impl IntoView {
-    let is_empty = move || work.current.get().is_none().then_some("");
+pub fn Ways(work: Work) -> impl IntoView {
     let many = move || work.files.with(|files| files.len() > 1);
     view! {
         <nav class="w-work-ways" aria-label="Files">
@@ -74,13 +72,7 @@ fn Ways(work: Work) -> impl IntoView {
                     "Next file " <kbd>"F6"</kbd>
                 </button>
             </Show>
-            <button
-                class="link"
-                data-field=FIRST
-                data-first=is_empty
-                on:mousedown=stay
-                on:click=move |_| work.ask(FILE)
-            >
+            <button class="link" on:mousedown=stay on:click=move |_| work.ask(FILE)>
                 "Find a file " <kbd>"Ctrl P"</kbd>
             </button>
             <super::page::Way work />
