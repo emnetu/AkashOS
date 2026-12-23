@@ -12,7 +12,7 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
-use super::{areas, state::World};
+use super::{areas, source, state::World};
 use crate::live;
 
 /// After a stream broke off, the next attempt waits this long, and longer each time that
@@ -56,10 +56,17 @@ fn listen(world: World, patience: Duration) {
     if let Some(open) = stream.open.try_update_value(Option::take).flatten() {
         open.abort();
     }
-    let mut request = StreamRequest::default();
+    let mut request = StreamRequest {
+        world: !world.sample,
+        ..Default::default()
+    };
     untrack(|| areas::wants(world, &mut request));
-    let StreamRequest { terminals } = &request;
-    if terminals.is_empty() {
+    let StreamRequest {
+        terminals,
+        files,
+        world: places,
+    } = &request;
+    if terminals.is_empty() && files.is_empty() && !places {
         return;
     }
     let Ok(controller) = AbortController::new() else {
@@ -72,6 +79,9 @@ fn listen(world: World, patience: Duration) {
         let ended = live::follow(&request, &signal, |event| {
             if !signal.aborted() {
                 heard.set(true);
+                if let StreamEvent::World = event {
+                    spawn_local(source::refresh(world));
+                }
                 areas::hears(world, &event);
             }
         })

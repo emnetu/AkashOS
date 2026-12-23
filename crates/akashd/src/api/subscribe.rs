@@ -13,7 +13,10 @@ use axum::{
 use futures_util::stream::{self, BoxStream, SelectAll, StreamExt};
 
 use super::Shared;
-use crate::reply::{Body, Fault, Reply};
+use crate::{
+    reply::{Body, Fault, Reply},
+    world,
+};
 
 type Sources = SelectAll<BoxStream<'static, StreamEvent>>;
 
@@ -31,6 +34,13 @@ pub(super) async fn subscribe(
                 Some((StreamEvent::File { event }, files))
             })
             .boxed(),
+        );
+    }
+    if request.world {
+        sources.push(
+            world::follow(s.clone())
+                .map(|()| StreamEvent::World)
+                .boxed(),
         );
     }
     if sources.is_empty() {
