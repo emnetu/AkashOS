@@ -117,17 +117,24 @@ impl Agent {
             _ => {
                 let read = Answer::glance(&world, query, day, recent.as_ref(), request.seq);
                 let mut offers = offers;
+                let one = |offer: &Offer| {
+                    matches!(offer.deed, Deed::Delete { .. } | Deed::ShowItem { .. })
+                };
                 if offers.is_empty() {
-                    let told = || Answer::told(&world, query, day);
+                    let told = || offer::Told {
+                        exact: read.offers.iter().any(one),
+                        ..Answer::told(&world, query, day)
+                    };
                     offers = offer::tasks(query, &here, files, &told);
                     if offers.is_empty() {
                         offers = offer::questions(query, &here, files, &told, reader);
                     }
                 }
-                // Whoever can have it done needn't hear that AkashOS can't do it.
-                if !offers.iter().any(prepares) {
-                    offers.extend(read.offers);
-                }
+                // Whoever can have it done needn't hear that AkashOS can't do it. But when every
+                // word fits one of their things as well, that may have been meant.
+                let prepared = offers.iter().any(prepares);
+                let others = read.offers.into_iter().filter(|it| !prepared || one(it));
+                offers.extend(others.take(offer::MOST_OFFERS.saturating_sub(offers.len())));
                 Glance { offers, ..read }
             }
         };

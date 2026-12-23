@@ -158,6 +158,7 @@ impl Answer {
                 .map(|part| part.said.clone())
                 .collect(),
             state: clauses().any(|clause| clause.states().next().is_some()),
+            exact: false,
         }
     }
 

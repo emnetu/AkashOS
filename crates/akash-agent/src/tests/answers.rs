@@ -302,3 +302,40 @@ fn many_numbers_say_what_moved_and_the_period_once() {
     let again = "Chart Sleep for 90 days";
     assert!(!said(again).followups.contains(&again.to_owned()));
 }
+
+/// A photo of a train doesn't say which platform it leaves from.
+#[test]
+fn a_fact_nobody_wrote_down_is_said_to_be_missing() {
+    let world = world(TODAY);
+    let mut wrong = vec![];
+    for line in include_str!("facts.txt").lines() {
+        let line = Some(line).filter(|line| !line.starts_with('#'));
+        let Some((asked, wanted)) = line.and_then(|line| line.split_once(" => ")) else {
+            continue;
+        };
+        let answer = ask(&world, asked);
+        let view = view(&answer);
+        let said = match &view {
+            Some(view) => view.summary.clone().unwrap_or_default(),
+            None => answer.notice().title,
+        };
+        let cards = view.iter().flat_map(|view| &view.cards);
+        let shown = cards.flat_map(|card| &card.items).map(|item| &item.id);
+        let shown: Vec<&ItemId> = shown.collect();
+        let honest =
+            said.is_empty() || said.starts_with("Nothing") || said.starts_with("That number");
+        let right = match wanted {
+            "nothing" => honest && !shown.iter().any(|id| id.0.starts_with("media")),
+            id => shown.first().is_some_and(|first| first.0 == id),
+        };
+        if !right {
+            wrong.push(format!("{asked} => {wanted}, not {shown:?}: {said}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}

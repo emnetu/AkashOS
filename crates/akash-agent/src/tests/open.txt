@@ -1,0 +1,62 @@
+# Said while a project is open whose files are called like everything somebody keeps: `note.rs`,
+# `packing.rs`, `tokyo.md`. `request => offer; offer`, as in offers.txt, and `nothing` for a plain
+# answer. A `*` at the end stands for whatever else is offered below the first.
+
+## one thing of theirs, by its kind or by all of its words
+delete my note packing for Tokyo => delete note-packing
+delete my note “Packing for Tokyo” => delete note-packing
+delete packing for tokyo => delete note-packing
+can you delete the note about packing please => delete note-packing
+delete Kenji's mail about the headcount => delete email-venue-headcount
+remove the task about the passport photo => delete todo-passport-photo
+remove the dentist appointment => delete event-dentist
+throw away the launch budget => delete file-launch-budget
+delete the photos from Kamakura => ask
+delete the tokyo task => ask
+open my note packing for Tokyo => item note-packing
+open packing for tokyo please => item note-packing
+open Kenji's email about the loading door => item email-kura-loading
+
+## what AkashOS can't do yet with a thing of theirs is no work for an agent
+rename my note packing for Tokyo => can't rename things yet
+move the dentist appointment to Friday => can't move things yet
+add a task to call Kenji => can't add things for you yet
+create an event for Friday => can't make things for you yet
+write a note about the trip => can't write for you yet
+write a note about the launch => can't write for you yet
+update my task about the passport photo => can't change things for you yet
+mark the passport task as done => can't mark things for you yet
+complete the passport task => can't tick things off for you yet
+reply to Kenji's mail about the headcount => can't reply for you yet
+delete all my emails => can't delete several things at once yet
+delete everything => can't delete several things at once yet
+
+## what the window and the computer can do
+make it dark => dark
+make the text larger => text 17*
+don't wrap the lines => run on
+less movement => calm
+settings => settings
+help => help
+go to harbor => go harbor
+open a terminal => terminal almanac
+start an agent => agent almanac
+what did I change => compare almanac; history
+which agents are running? => ask
+connect copilot => connect copilot
+how much disk space is left? => machine storage
+why is it so slow? => machine why slow
+
+## work on the project, also when it is about notes and mail
+add a photo gallery => agent almanac: add a photo gallery
+delete the notes page => agent almanac: delete the notes page*
+remove the calendar widget => agent almanac: remove the calendar widget
+fix the event handler => agent almanac: fix the event handler
+fix the typo in note.rs => agent almanac: fix the typo in note.rs
+delete packing.rs => agent almanac: delete packing.rs
+add a note to the readme => agent almanac: add a note to the readme
+refactor the mail parser => agent almanac: refactor the mail parser
+rename the task struct to Job => agent almanac: rename the task struct to Job
+rename the task queue to jobs => agent almanac: rename the task queue to jobs
+write tests for the inbox => agent almanac: write tests for the inbox
+open note.rs => open almanac src/cards/note.rs

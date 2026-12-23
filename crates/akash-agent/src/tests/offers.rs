@@ -53,6 +53,16 @@ fn files(project: &ProjectId) -> Option<Arc<[String]>> {
              src/ui/mod.rs tests/checkout.rs tests/world.rs scripts/deploy.sh assets/logo.svg"
         }
         "akash-notes" => "README.md package.json notes/index.md",
+        // It is about the same things that somebody keeps.
+        "almanac" => {
+            "README.md package.json src/main.rs src/cards/note.rs src/cards/mail.rs
+             src/cards/task.rs src/cards/event.rs src/cards/photo.rs src/cards/memory.rs
+             src/pages/calendar.rs src/pages/inbox.rs src/pages/budget.rs src/packing.rs
+             src/passport.rs src/plan.rs src/floor.rs src/launch.rs src/dentist.rs src/lamp.rs
+             src/theme/dark.css src/theme/light.css src/undo.rs src/settings.rs src/help.rs
+             seed/notes.json seed/emails.json seed/tasks.json seed/photos/tokyo.webp
+             seed/photos/kamakura.webp docs/tokyo.md docs/headcount.md tools/pack.sh"
+        }
         _ => return None,
     };
     Some(files.split_whitespace().map(str::to_owned).collect())
@@ -102,6 +112,9 @@ pub(crate) fn here(so: &str) -> Here {
         at: None,
         in_code: false,
     };
+    if so == "almanac" {
+        here.places.push(place(&("almanac", None)));
+    }
     for so in so.split(", ").filter(|so| !so.is_empty()) {
         match so.split_once(' ') {
             Some(("text", size)) => here.settings.text_size = size.parse().unwrap(),
@@ -423,6 +436,46 @@ fn only_what_every_word_fits_is_deleted() {
         let offered = offered.join("; ");
         if offered != wanted {
             wrong.push(format!("{asked} => {wanted}, not {offered}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// Nearly every word is the name of some file. That is no reason to have an agent work on
+/// something of theirs.
+#[test]
+fn an_open_project_takes_nothing_that_is_theirs() {
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let mut wrong = vec![];
+    for case in read(include_str!("open.txt")) {
+        let here = here("almanac");
+        let request = GlanceRequest {
+            query: case.asked.clone(),
+            utc_offset_min: TODAY.offset,
+            at: here.at.clone(),
+            ..GlanceRequest::default()
+        };
+        let glance = agent.glance(&request, here, &files, &reader).unwrap();
+        let offered: Vec<String> = glance.offers.iter().map(brief).collect();
+        let first = case.wanted.strip_suffix('*');
+        let right = match first {
+            Some(first) => offered.first().is_some_and(|offer| offer == first),
+            None => offered.join("; ") == case.wanted.replace("nothing", ""),
+        };
+        if !right {
+            wrong.push(format!(
+                "[{}] {} => {}, not {}",
+                case.group,
+                case.asked,
+                case.wanted,
+                offered.join("; ")
+            ));
         }
     }
     assert!(
