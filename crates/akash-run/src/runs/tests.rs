@@ -218,6 +218,7 @@ async fn after_a_restart_nobody_works_and_an_answer_sets_the_agent_to_work_again
     assert_eq!(now(&runs, &asking.run_id), asking);
     let stopped = now(&runs, &working.run_id);
     assert_eq!(stopped.state, RunState::Stopped);
+    assert!(stopped.cut_off);
     assert!(stopped.because.starts_with("AkashOS was restarted"));
     let standing = runs.standing(&shop()).unwrap();
     assert_eq!(

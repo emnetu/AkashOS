@@ -134,6 +134,8 @@ pub struct Run {
     pub may_change: MayChange,
     pub by: RunAgent,
     pub state: RunState,
+    /// A restart of AkashOS stopped it, not the person. It can go on where it was.
+    pub cut_off: bool,
     pub since_ms: i64,
     /// Why it is in this state, in one sentence.
     pub because: String,
