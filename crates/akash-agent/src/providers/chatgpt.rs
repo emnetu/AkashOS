@@ -83,7 +83,7 @@ struct Callback {
     iss: Option<String>,
 }
 
-fn random<const N: usize>(kernel: &dyn Kernel) -> Call<[u8; N]> {
+pub(super) fn random<const N: usize>(kernel: &dyn Kernel) -> Call<[u8; N]> {
     let mut bytes = [0; N];
     kernel
         .fill_random(&mut bytes)
