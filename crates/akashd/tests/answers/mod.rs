@@ -2,7 +2,10 @@
 
 use std::fs;
 
-use akash_proto::{Deed, FieldName, PlacementContent, ProjectId, Value as Known, ViewSpec};
+use akash_proto::{
+    Deed, FieldName, PlacementContent, ProjectId, Run, RunDetail, RunState, Value as Known,
+    ViewSpec,
+};
 
 use super::{
     live::{boot, granted, post, projects},
@@ -59,7 +62,7 @@ async fn the_mail_never_answers_a_question_about_the_work_or_the_computer() {
             "Where did I stop yesterday?",
             "I can't know that. No project",
         ),
-        ("What did the agents do last night?", "I can't know that."),
+        ("What did the agents do last night?", "No agent has worked"),
         ("Which test failed?", "I can't know that. Builds and tests"),
     ] {
         let view = asked(&app, question).await;
@@ -97,6 +100,48 @@ async fn where_someone_stopped_is_the_line_they_saved_last() {
     let code = Known::Code("draw_all();".into());
     let mut records = view.evidence.iter().flat_map(|all| &all.records);
     assert!(records.any(|record| record.known(FieldName::Code) == Some(&code)));
+}
+
+#[tokio::test]
+async fn what_agents_did_is_told_from_what_was_written_down_about_them() {
+    let (tmp, kernel) = projects();
+    let app = granted(kernel, tmp.path()).await;
+    let river = boot(&app).await.live.projects[0].project_id.clone();
+    let start = json!({
+        "project_id": river,
+        "task": "Open on Saturdays too.",
+        "with": { "agent": "practice", "script": [{ "do": "say", "text": "I had a look." }] },
+    });
+    let mut run: Run = post(&app, "/api/run/start", start).await.json();
+    for _ in 0..500 {
+        if run.state != RunState::Working {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        let known = post(&app, "/api/run/get", json!({ "run_id": run.run_id })).await;
+        run = known.json::<RunDetail>().run;
+    }
+
+    let view = asked(&app, "What did the agents do today?").await;
+    assert_eq!(
+        view.title,
+        "There was only a practice run. It changed nothing."
+    );
+    let evidence = view.evidence.unwrap();
+    let [row] = &evidence.records[..] else {
+        panic!("one agent, {} rows", evidence.records.len());
+    };
+    assert_eq!(row.name, format!("Practice run {}", run.name));
+    let task = Known::Said {
+        text: "Open on Saturdays too.".into(),
+        by: None,
+    };
+    assert_eq!(row.known(FieldName::Task), Some(&task));
+    let there = Deed::ReviewRun { run: run.run_id };
+    assert_eq!(row.opens.as_ref(), Some(&there));
+
+    let now = asked(&app, "What are the agents doing?").await;
+    assert_eq!(now.title, "One practice run changed nothing.");
 }
 
 #[tokio::test]

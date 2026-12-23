@@ -1,13 +1,14 @@
 //! Answers from what AkashOS keeps itself. This reads what a question needs, and
 //! `akash_answers` says it. No model takes part, and mail is never asked.
 
+mod agents;
 mod computer;
 mod kept;
 mod stopped;
 
 use std::sync::Arc;
 
-use akash_answers::{Answer, Clock, Question, Subject, read, unseen, uses};
+use akash_answers::{Answer, Clock, Question, read, unseen, uses};
 use akash_proto::{AgentEvent, Ask, AskRequest, DrillTarget, Stage, ViewSpec};
 use tokio::{sync::mpsc, task::spawn_blocking};
 
@@ -42,10 +43,10 @@ pub async fn answer(
     let _ = out.send(gathering).await;
     let answer = match question {
         Question::Stopped(day) => stopped::stopped(services, day, clock).await,
+        Question::Agents(day) => agents::agents(services, day, clock).await,
         Question::Computer => computer::computer(services, clock).await,
         Question::Uses(_) => Some(uses()),
         Question::Unseen(subject) => Some(unseen(subject)),
-        Question::Agents(_) => Some(unseen(Subject::Agents)),
     };
     // The stream ends by itself, and without a view it says that this didn't work.
     if let Some(view) = answer.and_then(|answer| finish(services, answer, asked, clock)) {

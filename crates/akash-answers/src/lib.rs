@@ -4,12 +4,15 @@
 //! All of it is worked out from what the caller has read. Nothing in here touches a file, or
 //! asks what time it is.
 
+mod agents;
 mod clock;
 mod computer;
 mod question;
 mod stopped;
 mod unseen;
+mod words;
 
+pub use agents::{Worked, agents};
 pub use clock::{Clock, Day};
 pub use computer::computer;
 pub use question::{Question, Subject, read};
