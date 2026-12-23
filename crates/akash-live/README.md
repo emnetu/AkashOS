@@ -55,7 +55,7 @@ command. The service drains each PTY even with no listeners.
 
 Use **one `POST /api/stream` per window**, with
 `{"terminals":[{"session_id":"...","after":0},...]}`. The response is
-`application/x-ndjson`. Each line has `source:"terminal"`, `session_id`,
+`application/x-ndjson`. Each terminal line has `source:"terminal"`, `session_id`,
 `seq` and `type`. A stale ID gets `ended` (seq 0) without affecting its
 neighbors. Cancel and replace the request when the visible set changes.
 Pass each terminal's last processed `seq` as `after` independently. Other
@@ -100,14 +100,36 @@ and local repository all use the same files. There is no export or copy step.
 | `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked, link, reason, size, changed}` |
 | `read` | `allow_private` (default false) | `{text, revision}` |
 | `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
-| `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
+| `undo` | Current `revision` | Restored `{text, revision}` |
+| `create` | Optional `text` or `directory: true` | New file, or 204 for a folder |
+| `rename` | `to`, plus `revision` or `directory: true` | File with a new revision, or 204 |
+| `delete` | `revision` or `directory: true` | 204 |
 
-Long-poll while a file is open. Polling reads at one-second intervals; a
-change to the bytes counts even if the timestamp and size stay the same.
-A deleted file returns 404. A stale save returns 409: do not overwrite the
-editor buffer on conflicts. Saves recheck the current bytes after flushing
+Revisions are bound to the grant, path and bytes. No create or rename
+replaces an existing entry. File mutations require editable text and its
+current revision. Only empty folders can be deleted until there is a
+whole-project checkpoint. All edits to private names require the same
+explicit `allow_private: true` as `read`.
+
+Saves preserve LF/CRLF, the final-newline convention and execute bits.
+On 409 `{message, current: {text, revision}, proposed}` keep the editor
+buffer and compare it to `current`; never retry automatically. Undo also
+checks the current revision. `Workspace::with_checkpoints` accepts a
+`SaveCheckpoints` implementation; a failed checkpoint blocks the save.
+By default the last 64 versions are kept in service memory only, lost
+when the service closes.
+
+Saves recheck the current bytes and permissions after flushing
 the draft, then atomically replace the original. An external editor is not
 locked out between the final check and the rename.
+
+Add `files: [{project_id, path, revision, allow_private?}]` to the **same**
+`POST /api/stream` as terminals. One reader handles up to 32 open files per
+window (eight windows). It compares bytes immediately and every half second,
+deferring if all file workers are busy. Each `source: "file"` event has
+`project_id`, `path` and `kind`: `changed` with a new `revision`, `missing`,
+`unavailable` or `ended`. No text. Read on demand, never replace unsaved
+edits automatically. Recreating a missing file also emits `changed`.
 
 `size` counts bytes. `changed` includes staged, unstaged and untracked changes,
 also below a folder; null means unknown, **not** clean. Decorations yield to
@@ -175,6 +197,26 @@ to ten first-parent IDs and subjects, newest first) and `partial`. Display
 everything as text. If `partial` is true, some tracked files could not be
 compared; do not label the checkout clean. No repository returns 404.
 
+`POST /api/live/branches {project_id}` lists up to 4,096 local `branches`
+as `{name, id}`, plus `current` (null if detached). A new, unborn branch
+has a name but not yet a commit. Loose heads take priority over packed refs.
+
+`POST /api/live/history {project_id, start?, path?, line?, allow_private?}`
+walks first parents, newest first. `start` is an inclusive full commit ID,
+default HEAD. Add a path for file history, and a one-based line for just
+the edits to that line. Private paths require the same consent as `read`.
+Without `start`, a line number refers to the working file; `uncommitted`
+flags a local edit. With `start`, it refers to that commit. History follows
+renames as in `diff`, maps unchanged lines across insertions and pairs
+replacements by position. It stops at an addition without an earlier line.
+
+`commits` contain `id`, first `parent`, `author` (name only, up to 256
+characters), `authored_ms` (Unix time), `message` (up to 1,024 characters)
+and the historical `path` and `line` when requested. Each page scans at most
+128 commits and returns up to 32. Pass the `start`, `path` and `line` from
+`next` to continue, even after an empty page. `shallow` means earlier
+history is missing locally, not that the boundary author wrote every line.
+
 Only a local `.git` directory in the grant is used. Rust reads Git data via
 the kernel, never runs Git, never discovers parents or follows a gitdir
 pointer, and does not load config, hooks, alternates, remotes or accounts.
@@ -190,6 +232,25 @@ worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
 32 MiB decoded objects (2 MiB each), and 64 MiB of working files (8 MiB each).
 Over-limit metadata returns 413, malformed or unsupported data 422. Only
 the test fixtures and commands explicitly run in the terminal use Git itself.
+
+### Developer round
+
+Build `akashd` with an embedded surface. The ignored loopback test uses
+`AKASHD_EXE`, port 17812 (`AKASH_ROUND_PORT` overrides it) and a new data
+and keys folder under the Cargo target. Git only prepares an independent
+copy. No actual checkout is granted or modified.
+
+```powershell
+$env:AKASH_EMBED_SURFACE = (Resolve-Path 'crates\akashd\lab\live').Path
+cargo build --release -p akashd
+$env:AKASHD_EXE = Join-Path $env:CARGO_TARGET_DIR 'release\akashd.exe'
+cargo test -p akash-live --test round -- --ignored --nocapture
+```
+
+It times the first matching name and word in the copy and a 20,000-file
+fixture, edits a source file, checks the exact words in the Git diff, undoes
+the save, observes six external changes on a single stream, and checks a
+separate grant with hostile names, links, oversized and non-text files.
 
 ## Linux worker
 

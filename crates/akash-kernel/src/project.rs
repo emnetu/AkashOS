@@ -160,6 +160,7 @@ pub trait Project: Send + Sync + 'static {
     /// Read-only repository metadata. No discovery, config, hooks or alternates.
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
     fn git_packs(&self) -> io::Result<Vec<String>>;
+    fn git_heads(&self) -> io::Result<Vec<String>>;
 }
 
 pub(crate) struct ProjectDir {
@@ -372,6 +373,35 @@ impl Project for ProjectDir {
                 .map(|e| e.name)
                 .collect(),
         )
+    }
+
+    fn git_heads(&self) -> io::Result<Vec<String>> {
+        let git = descend(&self.root, ".git")?;
+        let mut names = Vec::new();
+        let mut pending = vec!["refs/heads".to_owned()];
+        let mut remaining = 4096usize;
+        while let Some(path) = pending.pop() {
+            let dir = match descend(&git, &path) {
+                Err(e) if path == "refs/heads" && e.kind() == ErrorKind::NotFound => break,
+                dir => dir?,
+            };
+            for entry in entries(&dir, &path, false)? {
+                remaining = remaining.checked_sub(1).ok_or(ErrorKind::FileTooLarge)?;
+                if entry.name.ends_with(".lock") {
+                    continue;
+                }
+                if entry.blocked {
+                    return Err(DENIED.into());
+                }
+                let name = format!("{path}/{}", entry.name);
+                if entry.directory {
+                    pending.push(name);
+                } else {
+                    names.push(name);
+                }
+            }
+        }
+        Ok(names)
     }
 }
 
