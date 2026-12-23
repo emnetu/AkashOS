@@ -4,6 +4,7 @@
 //! page ([settings]) are changed and saved in one place ([saving]).
 
 mod asked;
+mod page;
 #[cfg_attr(not(test), expect(dead_code))]
 mod past;
 mod row;
