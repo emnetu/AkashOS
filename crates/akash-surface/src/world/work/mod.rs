@@ -77,7 +77,7 @@ impl Body {
 }
 
 /// What stands in a project, the work itself first.
-pub fn things_in(world: World, place: Place) -> Vec<New> {
+pub fn things_in(_world: World, place: Place) -> Vec<New> {
     if place.project.with_untracked(Option::is_none) {
         return Vec::new();
     }
@@ -87,7 +87,7 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
         line: "No files open".to_owned(),
         body: areas::Body::Work(Body::Code(place.key)),
     };
-    vec![code, page::thing(world, place)]
+    vec![code]
 }
 
 /// What changed in a project and its latest commits, for the sheet with all of them.
