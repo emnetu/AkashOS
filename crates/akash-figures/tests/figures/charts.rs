@@ -169,6 +169,28 @@ fn a_steady_series_looks_steady() {
 }
 
 #[test]
+fn a_goal_line_says_what_one_bar_has_to_reach() {
+    let mut week = sales([12.0, 9.8, 10.0, 0.0, 11.0, 7.0, 3.0]);
+    week.goal = Some(10.0);
+    let met = |metric: &Metric| {
+        let bars = Bars::of(metric, last(7), Frame::new(600.0, 160.0), 6.0).unwrap();
+        assert_eq!(bars.aim.unwrap().to_string(), "10");
+        bars.bars.iter().map(|bar| bar.met).collect::<Vec<_>>()
+    };
+    assert_eq!(met(&week), [true, false, true, false, true, false, false]);
+
+    // Where less is better the low ones count, but today can still go over.
+    week.higher_is_better = false;
+    assert_eq!(met(&week), [false, true, true, true, false, true, false]);
+
+    let mut year = sales(vec![1.0; 364]);
+    year.goal = Some(1.0);
+    let bars = Bars::of(&year, last(364), Frame::new(300.0, 160.0), 4.0).unwrap();
+    let days = bars.each_ms / DAY;
+    assert!(days > 1);
+    assert_eq!(bars.aim.unwrap().to_string(), days.to_string());
+}
+#[test]
 fn the_goal_is_always_in_sight() {
     let sleep = line(&sample("Sleep"), 7);
     let goal = sleep.goal.unwrap();

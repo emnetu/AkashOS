@@ -282,6 +282,11 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= a.abs().max(b.abs()) * 1e-12
 }
 
+/// Whether a value is on the right side of a target, or right on it.
+pub(crate) fn reaches(metric: &Metric, value: f64, target: f64) -> bool {
+    same(value, target) || (value > target) == metric.higher_is_better
+}
+
 /// Days that pass a test, out of those whose result is known. A day that is not over is
 /// one of them once more of it cannot change the outcome.
 fn count(view: &View, rising: bool, passes: impl Fn(f64) -> bool) -> (usize, usize) {
@@ -346,9 +351,7 @@ impl Goal {
         } else {
             goal
         };
-        let reaches = |value: f64, target: f64| {
-            same(value, target) || (value > target) == metric.higher_is_better
-        };
+        let reaches = |value: f64, target: f64| reaches(metric, value, target);
         let (days_met, days) = count(view, metric.higher_is_better, |v| reaches(v, goal));
         Self {
             target,
