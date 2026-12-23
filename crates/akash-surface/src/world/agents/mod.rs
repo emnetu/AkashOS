@@ -11,8 +11,8 @@ mod together;
 use std::collections::{HashMap, HashSet};
 
 use akash_proto::{
-    Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunId,
-    RunQuestion, RunRef, RunReply, RunResume, RunState,
+    Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunCursor,
+    RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunUpdates,
 };
 use akash_space::Size;
 use leptos::prelude::*;
@@ -59,6 +59,7 @@ impl Asked {
 struct Crew {
     world: World,
     sample: Option<sample::Sample>,
+    cursor: StoredValue<u64>,
     runs: RwSignal<Vec<Run>>,
     pending: RwSignal<HashSet<RunId>>,
     current: RwSignal<Option<Group>>,
@@ -74,6 +75,7 @@ impl Crew {
             let crew = Self {
                 world,
                 sample: sample::Sample::of(world),
+                cursor: StoredValue::new(0),
                 runs: RwSignal::new(Vec::new()),
                 pending: RwSignal::new(HashSet::new()),
                 current: RwSignal::new(None),
@@ -292,7 +294,7 @@ impl Crew {
                 Ok(run) if run.run_id == id => self.runs.update(|runs| {
                     // The shared stream may already have brought the next step.
                     if let Some(old) = runs.iter_mut().find(|old| old.run_id == id)
-                        && old.steps <= run.steps
+                        && old.steps < run.steps
                     {
                         *old = run;
                     }
@@ -369,9 +371,46 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     None
 }
 
-pub fn wants(_world: World, _request: &mut StreamRequest) {}
+pub fn wants(world: World, request: &mut StreamRequest) {
+    if !world.sample {
+        request.runs = Some(RunCursor {
+            after: Crew::of(world).cursor.get_value(),
+        });
+    }
+}
 
-pub fn hears(_world: World, _event: &StreamEvent) {}
+pub fn hears(world: World, event: &StreamEvent) {
+    if !world.sample
+        && let StreamEvent::Runs(updates) = event
+    {
+        let crew = Crew::of(world);
+        let after = crew.cursor.get_value();
+        crew.cursor.set_value(updates.cursor);
+        if updates.cursor < after || updates.present.is_some() || !updates.runs.is_empty() {
+            crew.runs.update(|runs| receive(runs, after, updates));
+        }
+    }
+}
+
+fn receive(runs: &mut Vec<Run>, after: u64, updates: &RunUpdates) {
+    if updates.cursor < after {
+        // The service has a different store. It answered as if we asked from zero.
+        runs.clear();
+    }
+    for run in &updates.runs {
+        match runs.iter_mut().find(|r| r.run_id == run.run_id) {
+            None => runs.push(run.clone()),
+            // A posted answer can arrive ahead of a step already on the stream.
+            // Words in progress and read receipts can change within one step.
+            Some(old) if old.steps <= run.steps => old.clone_from(run),
+            Some(_) => {}
+        }
+    }
+    if let Some(present) = &updates.present {
+        runs.retain(|r| present.contains(&r.run_id));
+    }
+    runs.sort_by(|a, b| (b.started_ms, &b.run_id.0).cmp(&(a.started_ms, &a.run_id.0)));
+}
 
 pub fn needs(world: World) -> Vec<(Need, Key)> {
     let crew = Crew::of(world);
@@ -528,5 +567,41 @@ pub fn Rail() -> impl IntoView {
         <Show when=move || !crew.runs.with(Vec::is_empty)>
             <button class="link" on:click=show>{label}</button>
         </Show>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_changes_one_agent_in_place_and_drops_only_removed_runs() {
+        let mut runs = sample::twelve();
+        let mut one = runs[0].clone();
+        one.steps += 1;
+        let mut update = RunUpdates {
+            cursor: 7,
+            runs: vec![one.clone()],
+            present: None,
+        };
+        receive(&mut runs, 6, &update);
+        assert_eq!(runs.len(), 12);
+        update.runs[0].saying = Some(akash_proto::Said("Still writing".into()));
+        update.present = Some(vec![one.run_id.clone()]);
+        receive(&mut runs, 7, &update);
+        assert_eq!(runs, update.runs);
+        update.runs[0].steps -= 1;
+        receive(&mut runs, 7, &update);
+        assert_eq!(runs[0].steps, one.steps);
+        receive(
+            &mut runs,
+            7,
+            &RunUpdates {
+                cursor: 0,
+                runs: vec![],
+                present: None,
+            },
+        );
+        assert!(runs.is_empty());
     }
 }
