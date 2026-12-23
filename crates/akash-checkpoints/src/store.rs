@@ -79,6 +79,7 @@ pub(crate) struct Going {
 
 pub(crate) struct Store {
     db: Database,
+    failed: Arc<AtomicBool>,
     pub keys: Keys,
     /// Held while a whole project is saved or goes back. What is saved belongs to no
     /// checkpoint until the end, so nobody may tidy up meanwhile.
@@ -103,9 +104,11 @@ impl Store {
         if !create && volume.is_empty()? {
             return Ok(None);
         }
+        let volume = OnVolume::new(Arc::from(volume))?;
+        let failed = volume.failed();
         let db = Builder::new()
             .set_cache_size(CACHE_BYTES)
-            .create_with_backend(OnVolume::new(Arc::from(volume))?)?;
+            .create_with_backend(volume)?;
         let write = db.begin_write()?;
         write.open_table(PIECES)?;
         write.open_table(SIZES)?;
@@ -126,10 +129,16 @@ impl Store {
         write.commit()?;
         Ok(Some(Self {
             db,
+            failed,
             keys,
             saving: Mutex::default(),
             going_back: AtomicBool::default(),
         }))
+    }
+
+    /// After a disk error it does nothing any more until it is opened again.
+    pub fn has_failed(&self) -> bool {
+        self.failed.load(SeqCst)
     }
 
     /// The caller holds [`Self::saving`] all the while.

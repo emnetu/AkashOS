@@ -530,10 +530,10 @@ impl Checkpoints {
             let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
             open.entry(project.into()).or_default().clone()
         };
-        let done = loop {
+        let (done, failed) = loop {
             let store = shelf.read().unwrap_or_else(PoisonError::into_inner);
             if let Some(store) = &*store {
-                break work(store);
+                break (work(store), store.has_failed());
             }
             drop(store);
             let mut store = shelf.write().unwrap_or_else(PoisonError::into_inner);
@@ -542,9 +542,10 @@ impl Checkpoints {
                 *store = Some(opened.ok_or(Error::Gone)?);
             }
         };
-        if matches!(done, Err(Error::Full | Error::Storage)) {
-            // The database refuses everything after a disk error until it is opened again.
-            *shelf.write().unwrap_or_else(PoisonError::into_inner) = None;
+        if failed {
+            let mut store = shelf.write().unwrap_or_else(PoisonError::into_inner);
+            // Someone else may have opened it anew already.
+            store.take_if(|store| store.has_failed());
         }
         done
     }
