@@ -2,6 +2,7 @@
 
 mod live;
 mod routes;
+mod subscribe;
 
 use std::sync::Arc;
 
@@ -21,7 +22,7 @@ use axum::{
 
 use crate::{
     Services, Surface,
-    guard::{CALLBACK, ENTER, HEALTH, browser_port, guard, reopen},
+    guard::{CALLBACK, ENTER, HEALTH, STREAM, browser_port, guard, reopen},
     reply::{Body, Fault, Reply, file},
     stream, surface, world as places,
 };
@@ -45,6 +46,7 @@ fn routes() -> Routes {
         .route(HEALTH, get(|| async { "ok" }))
         .route(ENTER, post(enter).layer(DefaultBodyLimit::max(256)))
         .route("/api/boot", get(boot))
+        .route(STREAM, post(subscribe::subscribe).layer(SMALL))
         .route("/api/settings", put(save_settings).layer(SMALL))
         .route("/api/canvas", get(canvas))
         .route(
