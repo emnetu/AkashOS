@@ -6,8 +6,11 @@ use akash_proto::{
 use leptos::{prelude::*, task::spawn_local};
 use web_sys::{AbortController, AbortSignal};
 
-use super::{service, state::Work};
-use crate::canvas::cards::format::Clock;
+use super::{find::FILE, service, state::Work};
+use crate::{
+    canvas::cards::format::Clock,
+    world::icon::{Icon, Sign},
+};
 
 /// As many commits as tell what was done last.
 const COMMITS: usize = 3;
@@ -147,9 +150,14 @@ impl Start {
 }
 
 /// Changed files and the latest commits of a project, with room for so many files. A file
-/// opens where it is.
+/// opens where it is. In a window with this project `alone`, the way to all its files
+/// stands here too.
 #[component]
-pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
+pub fn Brief(
+    work: Work,
+    #[prop(into)] room: Signal<usize>,
+    #[prop(optional, into)] alone: Signal<bool>,
+) -> impl IntoView {
     let start = work.start;
     let news = work.area.news;
     let project = Memo::new(move |_| work.place.project.get());
@@ -186,7 +194,15 @@ pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
                 let branch = repository.branch.clone();
                 let branch = branch.unwrap_or_else(|| "no branch".to_owned());
                 Some(view! {
-                    <h3>{what} " " <code>{branch}</code></h3>
+                    <div class="w-work-head">
+                        <h3>{what} " " <code>{branch}</code></h3>
+                        <Show when=move || alone.get()>
+                            <button class="link" on:click=move |_| work.ask(FILE)>
+                                "All files "
+                                <kbd>"Ctrl P"</kbd>
+                            </button>
+                        </Show>
+                    </div>
                 })
             }
             _ => None,
@@ -201,7 +217,16 @@ pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
         })?;
         Some(view! { <p class:w-work-late=is_late>{said}</p> })
     };
-    let commits = Memo::new(move |_| start.now.with(|now| now.commits.clone()));
+    let commits = Memo::new(move |_| {
+        let some = (room.get() / 2).max(1);
+        start
+            .now
+            .with(|now| now.commits.iter().take(some).cloned().collect::<Vec<_>>())
+    });
+    let latest = move || match commits.with(Vec::len) {
+        1 => "Latest commit",
+        _ => "Latest commits",
+    };
     let time = move |ms: i64| {
         let clock = Clock {
             now_ms: shell.now_ms.get(),
@@ -222,7 +247,7 @@ pub fn Brief(work: Work, #[prop(into)] room: Signal<usize>) -> impl IntoView {
                 </button>
             </Show>
             <Show when=move || commits.with(|commits| !commits.is_empty())>
-                <h3>"Latest commits"</h3>
+                <h3>{latest}</h3>
                 <ul>
                     <For each=move || commits.get() key=|one| one.id.clone() let:commit>
                         <li>
@@ -266,6 +291,7 @@ fn Changed(work: Work, change: Change) -> impl IntoView {
     };
     view! {
         <button class="w-work-change" data-field=field on:click=open>
+            <Sign icon=Icon::File />
             <code class="link">{path}</code>
             {note}
         </button>

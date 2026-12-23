@@ -129,8 +129,8 @@ pub fn first_start(_world: World) -> Option<AnyView> {
 }
 
 /// The way to any file, at the right end of a heading: of one project, or of all of them.
-pub fn find_file(_world: World, _place: Option<Place>) -> Option<AnyView> {
-    None
+pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
+    work::find_file(world, place)
 }
 
 /// Carries out a deed that belongs to an area. Gives it back if none of them knows it.
@@ -194,10 +194,7 @@ pub fn Rail() -> impl IntoView {
 /// The two ends of the line at the bottom: what one often reaches for.
 #[component]
 pub fn FootLeft() -> impl IntoView {
-    view! {
-        <work::Foot />
-        <system::Foot />
-    }
+    view! { <system::Foot /> }
 }
 
 #[component]

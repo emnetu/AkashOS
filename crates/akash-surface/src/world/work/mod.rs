@@ -22,6 +22,7 @@ use leptos::prelude::*;
 
 use super::{
     areas::{self, Found, Pressed, Words},
+    icon::{Icon, Sign},
     layout::{FRAME, Takes, table},
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
@@ -79,7 +80,37 @@ pub fn things_in(_world: World, place: Place) -> Vec<New> {
 pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
     place.project.with_untracked(Option::is_some).then(|| {
         let work = Area::of(world).work(place);
-        view! { <start::Brief work room /> }.into_any()
+        let alone = Signal::derive(move || {
+            let is_project = |place: &&Place| !place.desk;
+            world
+                .places
+                .with(|all| all.iter().filter(is_project).count() == 1)
+        });
+        view! { <start::Brief work room alone /> }.into_any()
+    })
+}
+
+/// The way to any file from further away. In a project its code says so itself.
+pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
+    let is_open = |place: &Place| place.project.with(Option::is_some);
+    let any = match place {
+        Some(place) => is_open(&place),
+        None => world.places.with(|all| all.iter().any(is_open)),
+    };
+    (any && !world.sample).then(|| {
+        let area = Area::of(world);
+        let ask = move |_| match place {
+            Some(place) => area.work(place).ask(FILE),
+            None => area.ask(FILE),
+        };
+        view! {
+            <button class="link" on:click=ask>
+                <Sign icon=Icon::Folder />
+                "Find a file "
+                <kbd>"Ctrl P"</kbd>
+            </button>
+        }
+        .into_any()
     })
 }
 
@@ -217,28 +248,5 @@ pub fn found(world: World) -> Option<Found> {
 pub fn open_found(world: World, row: usize) {
     if let Some((work, goal)) = Area::of(world).find.goal(row) {
         work.open(&goal.path, goal.target);
-    }
-}
-
-/// How to get to a file from further away. In a project its code says so itself.
-#[component]
-pub fn Foot() -> impl IntoView {
-    let world = World::expect();
-    let area = Area::of(world);
-    let shows = move || {
-        let is_open = |place: &Place| place.project.with(Option::is_some);
-        !world.sample && !world.inside.get() && world.places.with(|all| all.iter().any(is_open))
-    };
-    view! {
-        <Show when=shows>
-            <button class="link" on:click=move |_| area.ask(FILE)>
-                "Find a file "
-                <kbd>"Ctrl P"</kbd>
-            </button>
-            <button class="link" on:click=move |_| area.ask(FIND)>
-                "Find in files "
-                <kbd>"Ctrl Shift F"</kbd>
-            </button>
-        </Show>
     }
 }
