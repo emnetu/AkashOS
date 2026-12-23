@@ -664,6 +664,8 @@ impl Sheet {
 
     fn press(self: &Rc<Self>, event: &KeyboardEvent) {
         self.holding.set(false);
+        // The browser tells about a new selection only later, and a key can come before that.
+        self.read_selection();
         if self.takes(event) {
             event.prevent_default();
             return;
