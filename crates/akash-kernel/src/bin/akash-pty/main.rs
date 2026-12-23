@@ -24,8 +24,7 @@ fn main() -> std::io::Result<()> {
 mod worker {
     use std::{
         fs::{self, File},
-        io::{self, ErrorKind, IoSlice, Read},
-        mem::MaybeUninit,
+        io::{self, ErrorKind},
         os::{
             fd::{AsFd, OwnedFd},
             unix::{
@@ -39,7 +38,7 @@ mod worker {
         time::Duration,
     };
 
-    use akash_kernel::WorkspaceIds;
+    use akash_kernel::{WorkerPty, WorkspaceIds};
     use nix::{
         sys::{
             signal::{Signal, kill},
@@ -48,11 +47,11 @@ mod worker {
         },
         unistd::Pid,
     };
-    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
     use tokio::{
         net::UnixListener,
         signal::unix::{SignalKind, signal},
         sync::Semaphore,
+        time::{sleep, timeout},
     };
 
     use super::sandbox::{HOME, PROJECT};
@@ -85,7 +84,6 @@ mod worker {
                 continue;
             };
             let socket = socket.into_std()?;
-            socket.set_nonblocking(false)?;
             std::thread::Builder::new().spawn(move || {
                 let _slot = slot;
                 let status = Command::new("/akash-pty")
@@ -108,15 +106,19 @@ mod worker {
         } else {
             Mode::S_IWOTH
         });
-        // One subreaper per lease: even a job which starts a new session
-        // is our child when its parent exits, never another terminal's job.
-        let children = "/proc/thread-self/children";
         let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
         let result = session(socket);
+        stop_children()?;
+        result
+    }
+
+    // One subreaper per lease: even a job which starts a new session
+    // is our child when its parent exits, never another terminal's job.
+    fn stop_children() -> io::Result<()> {
         loop {
-            let pids = fs::read_to_string(children)?;
+            let pids = fs::read_to_string("/proc/thread-self/children")?;
             if pids.trim().is_empty() {
-                return result;
+                return Ok(());
             }
             for child in pids.split_whitespace() {
                 let pid = child.parse::<i32>().map_err(|_| ErrorKind::InvalidData)?;
@@ -130,45 +132,30 @@ mod worker {
         }
     }
 
-    fn session(mut socket: UnixStream) -> io::Result<()> {
-        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+    #[tokio::main(flavor = "current_thread")]
+    async fn session(socket: UnixStream) -> io::Result<()> {
+        let socket = tokio::net::UnixStream::from_std(socket)?;
         let root = fs::metadata(PROJECT)?;
-        let mut id = [0; 8];
-        socket.read_exact(&mut id)?;
-        if u64::from_be_bytes(id) != root.dev() {
-            return Err(ErrorKind::PermissionDenied.into());
-        }
-        socket.read_exact(&mut id)?;
-        if u64::from_be_bytes(id) != root.ino() {
-            return Err(ErrorKind::PermissionDenied.into());
-        }
-        let mut size = [0; 4];
-        socket.read_exact(&mut size)?;
-        let [a, b, c, d] = size;
-        let (cols, rows) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
-        if !(1..=512).contains(&cols) || !(1..=512).contains(&rows) {
-            return Err(ErrorKind::InvalidInput.into());
-        }
-        let (master, slave) = akash_kernel::open_pty(cols, rows)?;
+        let (terminal, slave) = timeout(
+            Duration::from_secs(3),
+            WorkerPty::open(socket, root.dev(), root.ino()),
+        )
+        .await??;
         let shell_pid = shell(slave)?;
-        {
-            let descriptors = [master.as_fd()];
-            let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-            let mut control = SendAncillaryBuffer::new(&mut space);
-            if !control.push(SendAncillaryMessage::ScmRights(&descriptors)) {
-                return Err(ErrorKind::InvalidData.into());
+        let relay = terminal.relay();
+        tokio::pin!(relay);
+        tokio::select! {
+            result = &mut relay => result,
+            exited = reap(shell_pid) => {
+                exited?;
+                // Close inherited slave handles, then drain the shell's final output.
+                stop_children()?;
+                timeout(Duration::from_secs(3), relay).await?
             }
-            sendmsg(
-                &socket,
-                &[IoSlice::new(&[1])],
-                &mut control,
-                SendFlags::NOSIGNAL,
-            )?;
         }
-        drop(master);
+    }
 
-        // Only the lease stays open. The worker never parses PTY traffic.
-        socket.set_read_timeout(Some(Duration::from_millis(250)))?;
+    async fn reap(shell_pid: Pid) -> io::Result<()> {
         loop {
             // Collect orphans as they exit, not just at the end of a long session.
             loop {
@@ -180,11 +167,7 @@ mod worker {
                     return Ok(());
                 }
             }
-            match socket.read(&mut [0]) {
-                Ok(_) => return Ok(()),
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(e) => return Err(e),
-            }
+            sleep(Duration::from_millis(250)).await;
         }
     }
 

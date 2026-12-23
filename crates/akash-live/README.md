@@ -48,10 +48,12 @@ back into this interface automatically.
 | `close` | `session_id` | 204 |
 
 Unknown or expired ID: 410. No worker: 503, **never** a host shell.
-Serialize input requests; do not retry ambiguous writes. If a paste stalls
-for three seconds, HTTP 408 reports `written`, `total` (UTF-8 bytes) and a
-message. Discard queued input, not the shell. `open` takes no initial
-command. The service drains each PTY even with no listeners.
+Serialize input requests; do not retry ambiguous writes. The worker stops
+a stalled paste after three seconds. HTTP 408 reports `written`, `total`
+(UTF-8 bytes) and a message. If the worker's reply is lost, HTTP 503 means
+the count is **unknown**, not zero. Discard queued input, not the shell.
+`open` takes no initial command. The service drains each PTY even with no
+listeners.
 
 Use **one `POST /api/stream` per window**, with
 `{"terminals":[{"session_id":"...","after":0},...]}`. The response is
@@ -165,8 +167,13 @@ The window proof, not network isolation, protects the data APIs.
 The service connects to `pty.sock` on its **read-only** bridge mount. The
 peers check Linux credentials and require separate PID namespaces. The
 worker matches the project device and inode before starting Bash on a
-controlling PTY. Only the master crosses the socket (`SCM_RIGHTS`); the
-connection then serves as a lease. Resize uses `TIOCSWINSZ`.
+controlling PTY. The worker keeps the master. The service passes **only
+the write end** of a new output pipe to the worker (`SCM_RIGHTS`). It
+never receives a file descriptor or shares its own read flags. The socket
+serves as a lease, carrying input and resize requests and their replies.
+The worker acknowledges only bytes the PTY accepted, not bytes buffered
+by the socket. Resize uses `TIOCSWINSZ`. Rebuild both images together:
+the earlier master-transfer protocol is not accepted.
 
 Use Linux with cgroup v2, devpts, `openat2` and `/proc/thread-self/children`.
 The worker must be PID 1, with a read-only root, one virtual network link,

@@ -15,7 +15,7 @@ FROM build AS tests
 ENV CARGO_PROFILE_TEST_DEBUG=0
 RUN set -eu; target="$(uname -m)-unknown-linux-musl"; \
     cargo test --locked --target "$target" -p akash-kernel --features pty-worker \
-        --lib --bin akash-pty -- pty::tests sandbox::tests; \
+        --lib --bin akash-pty -- pty:: sandbox::tests; \
     cargo test --locked --target "$target" -p akashd --test service --no-run; \
     find "target/$target/debug" -type f -name 'service-*' -executable -exec install '{}' /service-test ';'; \
     test -x /service-test

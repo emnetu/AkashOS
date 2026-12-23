@@ -14,9 +14,9 @@ mod window;
 
 pub use linux::{LinuxKernel, PrivateScratch};
 pub use memory::MemoryKernel;
-pub use project::{Entry, Project, Terminal, check_project_path};
+pub use project::{Entry, Project, TERMINAL_INPUT_TIMEOUT, Terminal, check_project_path};
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
-pub use pty::{identity::WorkspaceIds, open_pty};
+pub use pty::{identity::WorkspaceIds, worker::WorkerPty};
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 

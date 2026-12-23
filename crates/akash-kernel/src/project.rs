@@ -17,13 +17,17 @@ pub struct Entry {
     pub directory: bool,
 }
 
-/// The master side of a terminal. Dropping it ends the workspace lease.
+/// The worker stops writing at this deadline, then reports the accepted prefix.
+pub const TERMINAL_INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Dropping the terminal ends the workspace lease.
 #[async_trait::async_trait]
 pub trait Terminal: Send + Sync + 'static {
     async fn read(&self, buffer: &mut [u8]) -> io::Result<usize>;
-    /// One write, returning the number of input bytes accepted by the PTY.
+    /// One input request. A short count is final, including zero on a stall.
+    /// An error means the accepted count is unknown. Never replay the input.
     async fn write(&self, bytes: &[u8]) -> io::Result<usize>;
-    fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
+    async fn resize(&self, cols: u16, rows: u16) -> io::Result<()>;
 }
 
 #[async_trait::async_trait]

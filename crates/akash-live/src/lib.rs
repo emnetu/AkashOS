@@ -26,6 +26,10 @@ pub enum Error {
     Input,
     #[error("The terminal accepted {written} of {total} bytes. Check the line before typing more.")]
     PartialInput { written: usize, total: usize },
+    #[error(
+        "The terminal did not confirm how much it accepted. Check the line before typing more."
+    )]
+    UnconfirmedInput,
     #[error("Choose between 1 and 512 columns and rows.")]
     Size,
     #[error("AkashOS could not assign a workspace id.")]

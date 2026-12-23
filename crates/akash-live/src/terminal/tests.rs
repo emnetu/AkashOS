@@ -9,8 +9,19 @@ const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 // A byte transport for testing the service on non-Linux hosts, not a shell.
 struct Transport {
     output: AsyncMutex<mpsc::Receiver<Vec<u8>>>,
-    input: mpsc::Sender<Vec<u8>>,
+    input: mpsc::Sender<Attempt>,
     sizes: mpsc::Sender<TerminalSize>,
+}
+
+struct Attempt {
+    bytes: Vec<u8>,
+    accepted: oneshot::Sender<usize>,
+}
+
+async fn accept(input: &mut mpsc::Receiver<Attempt>) -> Vec<u8> {
+    let Attempt { bytes, accepted } = input.recv().await.unwrap();
+    accepted.send(bytes.len()).unwrap();
+    bytes
 }
 
 #[async_trait::async_trait]
@@ -24,15 +35,18 @@ impl Terminal for Transport {
     }
 
     async fn write(&self, bytes: &[u8]) -> io::Result<usize> {
-        let bytes = &bytes[..bytes.len().min(64)];
+        let (accepted, result) = oneshot::channel();
         self.input
-            .send(bytes.to_vec())
+            .send(Attempt {
+                bytes: bytes.to_vec(),
+                accepted,
+            })
             .await
             .map_err(io::Error::other)?;
-        Ok(bytes.len())
+        result.await.map_err(io::Error::other)
     }
 
-    fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
+    async fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
         self.sizes
             .try_send(TerminalSize { cols, rows })
             .map_err(io::Error::other)
@@ -42,7 +56,7 @@ impl Terminal for Transport {
 struct Peer {
     id: SessionId,
     output: mpsc::Sender<Vec<u8>>,
-    input: mpsc::Receiver<Vec<u8>>,
+    input: mpsc::Receiver<Attempt>,
     sizes: mpsc::Receiver<TerminalSize>,
 }
 
@@ -125,7 +139,7 @@ async fn a_reload_gets_a_complete_styled_screen_even_after_split_utf8_and_csi() 
         ] {
             peer.output.send(part.to_vec()).await.unwrap();
         }
-        assert_eq!(peer.input.recv().await.unwrap(), b"\x1b[1;8R");
+        assert_eq!(accept(&mut peer.input).await, b"\x1b[1;8R");
     })
     .await
     .unwrap();
@@ -230,8 +244,9 @@ async fn keystrokes_resizes_and_close_target_only_the_named_session() {
         session_id: a.id.clone(),
         input: "\u{3}\u{1b}[A\r".into(),
     };
-    workspace.input(input()).await.unwrap();
-    assert_eq!(a.input.try_recv().unwrap(), b"\x03\x1b[A\r");
+    let (result, bytes) = tokio::join!(workspace.input(input()), accept(&mut a.input));
+    result.unwrap();
+    assert_eq!(bytes, b"\x03\x1b[A\r");
     assert!(b.input.try_recv().is_err());
     let resize = |cols| TerminalResize {
         session_id: a.id.clone(),
@@ -277,17 +292,14 @@ async fn keystrokes_resizes_and_close_target_only_the_named_session() {
 #[tokio::test]
 async fn a_blocked_writer_does_not_stop_output_or_hold_a_lease_open() {
     let workspace = workspace();
-    let peer = start(&workspace, "one").await;
+    let mut peer = start(&workspace, "one").await;
     let mut listener = listen(&workspace, &peer.id, 1);
-    let send = || {
-        workspace.input(TerminalInput {
-            session_id: peer.id.clone(),
-            input: "x".into(),
-        })
-    };
-    send().await.unwrap();
-    let write = send();
+    let write = workspace.input(TerminalInput {
+        session_id: peer.id.clone(),
+        input: "x".into(),
+    });
     let close = async {
+        let _pending = peer.input.recv().await.unwrap();
         peer.output.send(b"ready".to_vec()).await.unwrap();
         assert_eq!(
             screen(next(&mut listener).await).rows[0].line.runs[0].text,
@@ -319,7 +331,13 @@ async fn a_stalled_paste_reports_the_prefix_and_does_not_close_or_retry() {
             input,
         })
     };
-    let result = send("é".repeat(80)).await;
+    let confirm_prefix = async {
+        let attempt = peer.input.recv().await.unwrap();
+        assert_eq!(attempt.bytes, "é".repeat(80).as_bytes());
+        tokio::time::sleep(TERMINAL_INPUT_TIMEOUT + Duration::from_millis(1)).await;
+        attempt.accepted.send(64).unwrap();
+    };
+    let (result, ()) = tokio::join!(send("é".repeat(80)), confirm_prefix);
     assert!(matches!(
         result,
         Err(Error::PartialInput {
@@ -327,9 +345,25 @@ async fn a_stalled_paste_reports_the_prefix_and_does_not_close_or_retry() {
             total: 160
         })
     ));
-    assert_eq!(peer.input.recv().await.unwrap(), "é".repeat(32).as_bytes());
-    send("q".into()).await.unwrap();
-    assert_eq!(peer.input.recv().await.unwrap(), b"q");
+    let (result, bytes) = tokio::join!(send("q".into()), accept(&mut peer.input));
+    result.unwrap();
+    assert_eq!(bytes, b"q");
+    assert_eq!(workspace.catalog().terminals.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_reply_is_not_a_claim_that_zero_bytes_were_written() {
+    let workspace = workspace();
+    let mut peer = start(&workspace, "unconfirmed").await;
+    let result = workspace
+        .input(TerminalInput {
+            session_id: peer.id.clone(),
+            input: "x".into(),
+        })
+        .await;
+    assert!(matches!(result, Err(Error::UnconfirmedInput)));
+    assert_eq!(peer.input.try_recv().unwrap().bytes, b"x");
+    assert!(peer.input.try_recv().is_err());
     assert_eq!(workspace.catalog().terminals.len(), 1);
 }
 

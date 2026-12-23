@@ -39,7 +39,7 @@ impl From<Error> for Fault {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
-            Error::Terminal => StatusCode::SERVICE_UNAVAILABLE,
+            Error::Terminal | Error::UnconfirmedInput => StatusCode::SERVICE_UNAVAILABLE,
             Error::Id | Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
             Error::Denied => StatusCode::FORBIDDEN,
             Error::Missing => StatusCode::NOT_FOUND,
