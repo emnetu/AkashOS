@@ -8,6 +8,7 @@ mod bin;
 mod changes;
 pub(super) mod connect;
 mod list;
+mod missing;
 mod page;
 mod past;
 mod recall;
@@ -136,6 +137,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
         .into_iter()
         .map(|meant| asked::offer(meant, &now, &providers))
         .chain(recall::offers(world, words))
+        .chain(missing::offers(world, words))
         .chain(connect::offers(words, &providers))
         .collect()
 }
@@ -156,6 +158,7 @@ pub fn Foot() -> impl IntoView {
 pub fn Load() -> impl IntoView {
     let world = World::expect();
     recall::watch(world);
+    missing::watch(world);
     connect::follow(world);
     view! {
         <button class="w-system-open" on:click=move |_| settings::turn(world)>

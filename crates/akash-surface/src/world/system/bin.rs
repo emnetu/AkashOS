@@ -112,14 +112,6 @@ impl Bin {
             .with_untracked(|items| items.get(id).map(|change| change.seq))
     }
 
-    /// What was deleted last, of everything that is still in it.
-    pub fn newest(self) -> Option<PastChange> {
-        self.items.with(|items| {
-            let newest = items.values().max_by_key(|change| change.seq);
-            newest.cloned()
-        })
-    }
-
     /// `change` took something back, and `now` is what is there since.
     pub fn follow(self, change: &PastChange, now: Option<&HistoryVersion>) {
         let HistoryTarget::Item { id, .. } = &change.target else {

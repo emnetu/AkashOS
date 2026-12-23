@@ -30,7 +30,7 @@ enum Meant {
 }
 
 const UNDO: &str = "Undo the last change";
-const SEE: &str = "See what changed";
+pub const SEE: &str = "See what changed";
 
 /// Finds out what undoing would do as soon as someone begins to ask for it, and again after
 /// every change.
@@ -65,7 +65,7 @@ fn meant(typed: &Words) -> Option<Meant> {
         "again", "can", "could", "did", "do", "done", "has", "have", "how", "last", "latest",
         "more", "of", "once", "one", "step", "thing", "we", "what", "where",
     ];
-    const BACK: &[&str] = &["back", "bring", "get", "restore", "take"];
+    const BACK: &[&str] = &["back", "bring", "get", "recover", "restore", "take"];
     const CHANGED: &[&str] = &["changed", "changes", "happened", "history"];
     const SEEN: &[&str] = &[
         "lately",
@@ -102,7 +102,7 @@ fn meant(typed: &Words) -> Option<Meant> {
         Meant::Redo
     } else if undoes {
         Meant::Undo
-    } else if returns || has(said, &["restore"]) {
+    } else if returns || has(said, &["recover", "restore"]) {
         Meant::Back
     } else {
         let mine = has(said, &["what"]) && has(said, &["i", "we"]) && has(said, &["did", "done"]);
