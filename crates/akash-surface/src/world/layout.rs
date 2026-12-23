@@ -46,7 +46,9 @@ const CARD_MOST: f64 = 0.06;
 const LETTERS: f64 = 124.0 * 0.6;
 /// Nothing that stands beside the work is narrower.
 const NARROWEST: f64 = 460.0;
-const COLUMN_GAP: f64 = 40.0;
+pub const COLUMN_GAP: f64 = 40.0;
+/// A clear column this wide has room for an answer.
+pub const READING: f64 = 860.0;
 
 /// The height of what a place says about itself, at the top, and of what it needs from
 /// someone, below the work.
@@ -59,7 +61,7 @@ pub struct Takes {
 impl Takes {
     /// Until it has been measured.
     pub const GUESS: Self = Self {
-        head: 72.0,
+        head: 68.0,
         needs: 0.0,
     };
 }

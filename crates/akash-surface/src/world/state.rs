@@ -17,7 +17,7 @@ use super::{
     far::Sheet,
     flag::Flag,
     focus::{self, Field, Trail, Why},
-    layout::{self, GAP, NEAR, Room, Takes},
+    layout::{self, COLUMN_GAP, GAP, NEAR, READING, Room, Takes},
     slices::Slices,
     stream::Stream,
 };
@@ -310,6 +310,31 @@ impl World {
     pub fn frame(&self, place: Place) -> Rect {
         let spot = place.spot.get_untracked();
         self.room.with_untracked(|room| room.frame(spot))
+    }
+
+    /// The part of it below the heading.
+    fn below_heading(&self, place: Place) -> Rect {
+        let Rect { x, y, w, h } = self.frame(place);
+        let head = place.table.with_untracked(|table| table.head);
+        Rect::new(x, y + head, w, h - head)
+    }
+
+    /// How wide something new may be where someone is: as the column that is still clear, if
+    /// one can read in that, and otherwise as the place.
+    pub fn widest(&self) -> f64 {
+        let all = self.room.with_untracked(|room| room.size().w);
+        let all = all.min(self.sky().w - 2.0 * GAP);
+        let Some(place) = self.here() else {
+            return all;
+        };
+        let work = self.below_heading(place);
+        let taken = self.taken(|_| true).into_iter();
+        let until = taken
+            .filter(|rect| rect.touches(&work))
+            .map(|rect| rect.right() + COLUMN_GAP)
+            .fold(work.x, f64::max);
+        let clear = work.right() - until;
+        if clear >= READING { clear } else { all }
     }
 
     /// Where a thing stands in the world.
@@ -1121,12 +1146,8 @@ impl World {
         let within = place.and_then(|key| self.place(key));
         let about = about.and_then(|key| self.thing(key));
         let about = about.map(|about| self.rect(about));
-        let inside = within.and_then(|place| {
-            let Rect { x, y, w, h } = self.frame(place);
-            let head = place.table.with_untracked(|table| table.head);
-            let work = Rect::new(x, y + head, w, h - head);
-            layout::spot_in(work, taken, size, about)
-        });
+        let inside =
+            within.and_then(|place| layout::spot_in(self.below_heading(place), taken, size, about));
         inside.unwrap_or_else(|| {
             let wanted = Wanted {
                 size,

@@ -35,10 +35,7 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
-use super::{
-    layout::GAP,
-    state::{Thing, World},
-};
+use super::state::{Thing, World};
 use crate::{
     canvas::cards::format::Clock,
     live::{self, Answer},
@@ -107,7 +104,7 @@ impl State {
 /// A question, and what came of it.
 #[derive(Clone, Copy)]
 pub struct Body {
-    /// No wider than the window it was asked in, so that its text keeps its size.
+    /// No wider than there is room where it was asked, so that its text keeps its size.
     most: f64,
     ask: StoredValue<Ask>,
     state: RwSignal<State>,
@@ -117,7 +114,7 @@ pub struct Body {
 impl Body {
     fn new(world: World, ask: Ask) -> Self {
         Self {
-            most: (world.view.screen().w - 2.0 * GAP).max(NARROW),
+            most: world.widest().max(NARROW),
             ask: StoredValue::new(ask),
             state: RwSignal::new(State::Asking {
                 stage: Stage::Listening,

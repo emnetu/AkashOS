@@ -294,8 +294,10 @@
   overflow-wrap: anywhere;
 }
 
+/* Its buttons are higher than the name, and the row stays as high as without them. */
 .w-ways {
   flex: none;
+  margin-block: calc(-1 * var(--w-1));
 }
 
 .w-head > .w-line {
