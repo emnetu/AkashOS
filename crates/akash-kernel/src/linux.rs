@@ -160,7 +160,7 @@ impl LinuxKernel {
             project.require_separate(private)?;
         }
         let project = Arc::new(project);
-        let recovery = ProjectRecovery::new(project.clone());
+        let recovery = ProjectRecovery::new(project.clone())?;
         self.recoveries.push((project.identity().into(), recovery));
         self.projects.push(project);
         Ok(self)

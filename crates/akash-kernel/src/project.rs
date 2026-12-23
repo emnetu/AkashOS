@@ -824,7 +824,6 @@ pub(crate) fn move_new(from: &Dir, name: &OsStr, into: &Dir, dest: &OsStr) -> io
     use windows_sys::Wdk::Storage::FileSystem::{
         FILE_RENAME_INFORMATION, FileRenameInformation, NtSetInformationFile,
     };
-    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
     };
@@ -862,12 +861,18 @@ pub(crate) fn move_new(from: &Dir, name: &OsStr, into: &Dir, dest: &OsStr) -> io
             FileRenameInformation,
         )
     };
-    if status < 0 {
-        return Err(io::Error::from_raw_os_error(unsafe {
+    done(status)
+}
+
+#[cfg(windows)]
+pub(crate) fn done(status: windows_sys::Win32::Foundation::NTSTATUS) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    match status {
+        0.. => Ok(()),
+        status => Err(io::Error::from_raw_os_error(unsafe {
             RtlNtStatusToDosError(status) as i32
-        }));
+        })),
     }
-    Ok(())
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
