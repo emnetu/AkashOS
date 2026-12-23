@@ -1,0 +1,366 @@
+use std::{collections::BTreeMap, fs, path::Path};
+
+use akash_kernel::Kernel;
+use akash_proto::{PracticeStep, RunReview};
+use serde_json::json;
+
+use super::*;
+use crate::lab::*;
+
+mod restart;
+
+fn read(path: &str) -> PracticeStep {
+    using("read_file", json!({ "path": path }))
+}
+
+fn write(path: &str, text: &str) -> PracticeStep {
+    using("write_file", json!({ "path": path, "text": text }))
+}
+
+fn edit(path: &str, old: &str, new: &str) -> PracticeStep {
+    let input = json!({ "path": path, "old": old, "new": new });
+    using("edit_file", input)
+}
+
+/// Twelve lines, far enough apart that changes in two of them are two places.
+fn page() -> String {
+    (1..=12).map(|line| format!("line {line}.\n")).collect()
+}
+
+fn with(text: &str, line: usize, new: &str) -> String {
+    text.replace(&format!("line {line}.\n"), &format!("{new}\n"))
+}
+
+/// Changes line 2 and line 11.
+fn two_places() -> Vec<PracticeStep> {
+    vec![
+        read("page.md"),
+        edit("page.md", "line 2.", "agent 2."),
+        edit("page.md", "line 11.", "agent 11."),
+    ]
+}
+
+async fn finished(runs: &Runs, mut script: Vec<PracticeStep>) -> Run {
+    script.push(finish());
+    let run = start(runs, script);
+    until_it(runs, &run, RunState::Ready).await
+}
+
+fn look_at(runs: &Runs, run: &Run) -> RunReview {
+    runs.review(&run.run_id).ok().unwrap()
+}
+
+/// What accepting these places sends, right after a look at the result.
+fn accept(runs: &Runs, run: &Run, blocks: &[u32], replace: &[u32]) -> RunApply {
+    RunApply {
+        run_id: run.run_id.clone(),
+        revision: look_at(runs, run).revision,
+        blocks: blocks.into(),
+        replace: replace.into(),
+    }
+}
+
+fn outcomes(result: RunResult) -> Vec<(String, FileOutcome)> {
+    let files = result.files.into_iter();
+    files.map(|file| (file.path, file.result)).collect()
+}
+
+fn all(lab: &Lab) -> BTreeMap<String, String> {
+    everything(&lab.project())
+}
+
+fn checkpoints(lab: &Lab, runs: &Runs) -> usize {
+    let project = &lab.kernel.projects()[0];
+    runs.0.checkpoints.list(&**project).unwrap().len()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_person_chose_goes_in_and_comes_out_again() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("old.md"), "Old.\n").unwrap();
+    fs::write(lab.project().join("page.md"), page()).unwrap();
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let mut script = two_places();
+    script.extend([
+        write("a/b/new.md", "New.\n"),
+        read("old.md"),
+        using("delete_file", json!({ "path": "old.md" })),
+    ]);
+    let run = finished(&runs, script).await;
+    assert_eq!(all(&lab), before);
+
+    // Everything but the second place in the page.
+    let applied = runs.apply(&accept(&runs, &run, &[0, 1, 2], &[])).unwrap();
+    let shown = &applied.run;
+    assert_eq!((shown.state, shown.can_undo), (RunState::Applied, true));
+    let because = "You put a part of it into the project. 3 files changed.";
+    assert_eq!(shown.because, because);
+    assert!(
+        outcomes(applied)
+            .iter()
+            .all(|(_, is)| *is == FileOutcome::Applied)
+    );
+    let mut expected = before.clone();
+    expected.remove("old.md");
+    expected.extend([
+        ("a/".into(), String::new()),
+        ("a/b/".into(), String::new()),
+        ("a/b/new.md".into(), "New.\n".into()),
+        ("page.md".into(), with(&page(), 2, "agent 2.")),
+    ]);
+    assert_eq!(all(&lab), expected);
+    let twice = conflict(runs.apply(&accept(&runs, &run, &[3], &[])));
+    assert_eq!(twice, "It is in the project already.");
+
+    let undone = runs.undo(&run.run_id).unwrap();
+    let shown = &undone.run;
+    assert_eq!((shown.state, shown.can_undo), (RunState::Ready, false));
+    let because = "You undid it. Nothing of it is in the project any more.";
+    assert_eq!(shown.because, because);
+    assert!(
+        outcomes(undone)
+            .iter()
+            .all(|(_, is)| *is == FileOutcome::Restored)
+    );
+    assert_eq!(all(&lab), before);
+    assert_eq!(checkpoints(&lab, &runs), 0);
+    let twice = conflict(runs.undo(&run.run_id));
+    assert_eq!(twice, "There is nothing to undo.");
+    let shown = now(&runs, &run.run_id);
+    let since = &kinds(&runs, &shown)[run.steps as usize..];
+    assert_eq!(since, [RunStepKind::Applied, RunStepKind::Undone]);
+
+    // The other place on its own, as nothing of the first time is left.
+    let applied = runs.apply(&accept(&runs, &run, &[3], &[])).unwrap();
+    let left_out = |(_, is): &&(String, FileOutcome)| *is == FileOutcome::LeftOut;
+    assert_eq!(outcomes(applied).iter().filter(left_out).count(), 2);
+    let only = with(&page(), 11, "agent 11.");
+    assert_eq!(all(&lab)["page.md"], only);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_person_changed_meanwhile_stays() {
+    let lab = Lab::new();
+    let file = lab.project().join("page.md");
+    let is = || fs::read_to_string(&file).unwrap();
+    fs::write(&file, page()).unwrap();
+    let runs = lab.open().await;
+    let run = finished(&runs, two_places()).await;
+
+    let mine = with(&with(&page(), 6, "mine 6."), 11, "mine 11.");
+    fs::write(&file, &mine).unwrap();
+    let why = conflict(runs.apply(&accept(&runs, &run, &[0, 1], &[])));
+    assert_eq!(
+        why,
+        "Nothing was applied, because of page.md. The project has something else in the same \
+         place now. Decide which of the two stays."
+    );
+    assert_eq!((is(), checkpoints(&lab, &runs)), (mine.clone(), 0));
+    assert_eq!(now(&runs, &run.run_id), run);
+
+    runs.apply(&accept(&runs, &run, &[0], &[])).unwrap();
+    assert_eq!(is(), with(&mine, 2, "agent 2."));
+    runs.undo(&run.run_id).unwrap();
+    assert_eq!(is(), mine);
+
+    // The agent's line in place of theirs, and an edit after that. Undo gives theirs back.
+    runs.apply(&accept(&runs, &run, &[0, 1], &[1])).unwrap();
+    let both = with(&with(&page(), 2, "agent 2."), 6, "mine 6.");
+    let both = with(&both, 11, "agent 11.");
+    assert_eq!(is(), both);
+    fs::write(&file, with(&both, 8, "mine 8.")).unwrap();
+    runs.undo(&run.run_id).unwrap();
+    let mine = with(&mine, 8, "mine 8.");
+    assert_eq!(is(), mine);
+
+    // They went on with what the agent wrote, so it is theirs now.
+    runs.apply(&accept(&runs, &run, &[0], &[])).unwrap();
+    let further = is().replace("agent 2.", "agent 2 and mine.");
+    fs::write(&file, &further).unwrap();
+    let undone = runs.undo(&run.run_id).unwrap();
+    let because = "You undid it. Your own version stayed in 1 file.";
+    assert_eq!(undone.run.because, because);
+    assert_eq!(undone.run.state, RunState::Ready);
+    let kept = ("page.md".to_owned(), FileOutcome::KeptYours);
+    assert_eq!(outcomes(undone), [kept]);
+    assert_eq!((is(), checkpoints(&lab, &runs)), (further, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_results_in_one_file_come_out_in_any_order() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("page.md"), page()).unwrap();
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let first = vec![read("page.md"), edit("page.md", "line 2.", "first.")];
+    let first = finished(&runs, first).await;
+    let second = vec![
+        read("page.md"),
+        edit("page.md", "line 11.", "second."),
+        write("new/second.md", "New.\n"),
+    ];
+    let second = finished(&runs, second).await;
+
+    runs.apply(&accept(&runs, &first, &[0], &[])).unwrap();
+    runs.apply(&accept(&runs, &second, &[0, 1], &[])).unwrap();
+    runs.undo(&first.run_id).unwrap();
+    let now = all(&lab);
+    assert_eq!(now["page.md"], with(&page(), 11, "second."));
+    assert_eq!(now["new/second.md"], "New.\n");
+    runs.undo(&second.run_id).unwrap();
+    assert_eq!(all(&lab), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_the_person_has_read_is_applied() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("page.md"), page()).unwrap();
+    let runs = lab.open().await;
+    let run = finished(&runs, two_places()).await;
+    let read = accept(&runs, &run, &[0, 1], &[]);
+
+    // Not in the way of the agent's lines, but they haven't seen the two together.
+    fs::write(lab.project().join("page.md"), with(&page(), 6, "mine 6.")).unwrap();
+    let before = all(&lab);
+    let why = conflict(runs.apply(&read));
+    assert!(
+        why.starts_with("The result or the project has changed"),
+        "{why}"
+    );
+
+    for (blocks, replace) in [(&[2][..], &[][..]), (&[0], &[1]), (&[0, 9], &[9])] {
+        let unknown = runs.apply(&accept(&runs, &run, blocks, replace));
+        assert!(matches!(unknown, Err(Error::Invalid(_))));
+    }
+    assert_eq!((all(&lab), checkpoints(&lab, &runs)), (before, 0));
+    assert_eq!(now(&runs, &run.run_id), run);
+}
+
+fn read_only(file: &Path, is: bool) {
+    let mut permissions = fs::metadata(file).unwrap().permissions();
+    permissions.set_readonly(is);
+    fs::set_permissions(file, permissions).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_file_that_can_not_be_changed_keeps_all_the_others_out() {
+    let lab = Lab::new();
+    let names = ["a.md", "b.md", "c.md"];
+    let [_, b, _] = names.map(|name| {
+        let file = lab.project().join(name);
+        fs::write(&file, "Before.\n").unwrap();
+        file
+    });
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let mut script = vec![write("a/new.md", "New.\n")];
+    for name in names {
+        script.extend([read(name), write(name, "After.\n")]);
+    }
+    let run = finished(&runs, script).await;
+    let every = [0, 1, 2, 3];
+
+    read_only(&b, true);
+    let why = conflict(runs.apply(&accept(&runs, &run, &every, &[])));
+    let refused = "Nothing was applied, because of b.md. It is read-only, or can't be changed \
+                   safely.";
+    assert_eq!(why, refused);
+    assert_eq!((all(&lab), checkpoints(&lab, &runs)), (before.clone(), 0));
+    let shown = now(&runs, &run.run_id);
+    assert_eq!((shown.state, &*shown.because), (RunState::Ready, refused));
+    assert!(!shown.can_undo);
+
+    read_only(&b, false);
+    runs.apply(&accept(&runs, &run, &every, &[])).unwrap();
+    let after = all(&lab);
+    assert!(names.iter().all(|name| after[*name] == "After.\n"));
+
+    // Undo does what it can, and the rest later.
+    read_only(&b, true);
+    let undone = runs.undo(&run.run_id).unwrap();
+    let because = "You undid it, but 1 file could not be changed.";
+    assert_eq!(undone.run.because, because);
+    assert_eq!(
+        (undone.run.state, undone.run.can_undo),
+        (RunState::Applied, true)
+    );
+    let blocked = outcomes(undone)
+        .into_iter()
+        .filter(|(_, is)| *is != FileOutcome::Restored);
+    let blocked: Vec<_> = blocked.map(|(path, _)| path).collect();
+    assert_eq!(blocked, ["b.md"]);
+    let shown = now(&runs, &run.run_id);
+    let why = conflict(runs.undo(&run.run_id));
+    let refused = "Nothing was undone, because of b.md. It is read-only, or can't be changed \
+                   safely.";
+    assert_eq!(why, refused);
+    assert_eq!(now(&runs, &run.run_id), shown);
+    read_only(&b, false);
+    let undone = runs.undo(&run.run_id).unwrap();
+    assert_eq!(undone.run.state, RunState::Ready);
+    assert_eq!((all(&lab), checkpoints(&lab, &runs)), (before, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_goes_in_when_it_could_not_come_out_again() {
+    let lab = Lab::new();
+    let before = all(&lab);
+    let runs = lab.open().await;
+    let run = finished(&runs, vec![write("new.md", "New.\n")]).await;
+
+    let identity = lab.kernel.projects()[0].identity().to_owned();
+    let held = lab.kernel.volume(&format!("checkpoints-{identity}"));
+    let held = held.unwrap();
+    let accept = accept(&runs, &run, &[0], &[]);
+    let why = conflict(runs.apply(&accept));
+    let no_way_back = "Nothing was applied, because there would be no way back. ";
+    assert!(why.starts_with(no_way_back), "{why}");
+    assert_eq!(all(&lab), before);
+    assert_eq!(now(&runs, &run.run_id), run);
+
+    drop(held);
+    runs.apply(&accept).unwrap();
+    assert!(lab.project().join("new.md").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn choosing_nothing_closes_a_result_and_keeps_its_copy() {
+    let lab = Lab::new();
+    fs::write(lab.project().join("page.md"), page()).unwrap();
+    let runs = lab.open().await;
+    let run = finished(&runs, two_places()).await;
+    let nothing = accept(&runs, &run, &[], &[]);
+    assert_eq!(runs.standing(&shop()).unwrap().needs.len(), 1);
+
+    // What they did themselves since doesn't matter for this.
+    fs::write(lab.project().join("page.md"), with(&page(), 2, "mine 2.")).unwrap();
+    let before = all(&lab);
+    let closed = runs.apply(&nothing).unwrap();
+    let because = "You put nothing of it into the project. Its copy is still here.";
+    assert_eq!(closed.run.because, because);
+    assert_eq!(
+        (closed.run.state, closed.run.can_undo),
+        (RunState::Stopped, false)
+    );
+    let left_out = ("page.md".to_owned(), FileOutcome::LeftOut);
+    assert_eq!(outcomes(closed), [left_out]);
+    assert_eq!(all(&lab), before);
+    assert!(runs.standing(&shop()).is_none());
+    let resume = |words: Option<&str>| {
+        let words = words.map(Into::into);
+        let run_id = run.run_id.clone();
+        runs.resume(akash_proto::RunResume { run_id, words })
+    };
+    let why = conflict(resume(None));
+    assert_eq!(why, "It is finished. Say what should be different.");
+
+    // They can still change their mind, and that comes out again too.
+    let applied = runs.apply(&accept(&runs, &run, &[1], &[])).unwrap();
+    assert_eq!(applied.run.state, RunState::Applied);
+    let undone = runs.undo(&run.run_id).unwrap();
+    assert_eq!(undone.run.state, RunState::Stopped);
+    assert_eq!(all(&lab), before);
+    resume(Some("Leave line 2 alone.")).unwrap();
+    until_it(&runs, &run, RunState::Ready).await;
+}

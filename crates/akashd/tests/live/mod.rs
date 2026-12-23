@@ -974,7 +974,7 @@ async fn words_in_the_asking_field_become_offers() {
         undo.offers[0].deed,
         Deed::Undo { change: Some(_) }
     ));
-    assert_eq!(undo.offers[0].effect, "Changed the text size");
+    assert_eq!(undo.offers[0].effect, "Text size is now 17. It was 15");
 
     let agent = json!({"seq":4,"query":"start an agent to fix the tests","at":river.id});
     let task = "fix the tests".into();

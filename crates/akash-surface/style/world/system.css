@@ -1,1 +1,84 @@
-/* System: settings, connections, the machine, history. Class names begin with `w-system`. */
+/* Settings: sentences to read, of which the one in use is open and can be changed. */
+.w-system-page {
+  padding: var(--w-1) var(--w-3) var(--w-3);
+}
+
+.w-system-group h4 {
+  margin: 0;
+  padding: var(--w-3) var(--w-2) var(--w-1);
+  color: var(--w-ink-2);
+  font: var(--weight-body) var(--w-small) / var(--w-tight) var(--w-face);
+}
+
+.w-system-row {
+  margin: var(--step) 0;
+  padding: var(--w-1) var(--w-2);
+  border: 1px solid transparent;
+  border-radius: var(--w-corner-box);
+}
+
+.w-system-row[aria-current] {
+  padding-block: var(--w-2);
+  border-color: var(--w-edge);
+}
+
+.w-system-sentence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--w-1) 0.4em;
+  line-height: var(--w-tight);
+}
+
+.w-system-key {
+  margin-left: auto;
+}
+
+/* The choice in use looks like the one that is on in any other switch. */
+.w .w-system-choices {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.w .w-system-choices [aria-checked="true"] {
+  color: var(--ink);
+  background: var(--glass);
+  box-shadow: var(--stroke-inside);
+  font-weight: var(--weight-action);
+}
+
+.w-system-number {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--w-2);
+}
+
+.w .w-system-number .secondary {
+  min-height: var(--height-quiet);
+  min-width: var(--height-quiet);
+  padding: 0;
+}
+
+.w-system-number output {
+  min-width: 1.6em;
+  border-radius: var(--w-corner-option);
+  font-weight: var(--weight-name);
+  text-align: center;
+}
+
+.w .w-system-beside {
+  margin-top: var(--w-2);
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+}
+
+.w .w-system-open {
+  display: flex;
+  align-items: baseline;
+  gap: var(--w-2);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: nowrap;
+}
