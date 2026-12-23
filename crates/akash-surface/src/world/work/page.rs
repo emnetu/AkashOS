@@ -1,14 +1,14 @@
 //! The page beside the code. Only opening an address starts looking for its server.
 
 use akash_proto::{Deed, DevServer, Live, Offer, WebAddress};
-use akash_space::Size;
+use akash_space::{Rect, Size};
 use leptos::{html, prelude::*};
 
 use super::{
     super::{
         areas::{self, Words},
         focus::{self, Why},
-        state::{New, Place, Thing, World},
+        state::{New, Thing, World},
     },
     Body,
     head::stay,
@@ -17,6 +17,7 @@ use super::{
 use crate::web::{ServerCheck, WebState};
 
 pub const SIZE: Size = Size { w: 556.0, h: 360.0 };
+const PAGE: &str = "page";
 const ADDRESS: &str = "Enter a port or an address like localhost:4173 or 127.0.0.1:4173.";
 const OWN_PORT: &str = "AkashOS can't preview its own port. Choose another port.";
 
@@ -25,25 +26,6 @@ pub struct Page {
     entering: RwSignal<bool>,
     server: RwSignal<Option<DevServer>>,
     state: RwSignal<WebState>,
-}
-
-pub fn thing(world: World, place: Place) -> New {
-    let page = Area::of(world).work(place).page;
-    New {
-        id: "page".into(),
-        title: "Page".into(),
-        line: "Your local server".into(),
-        body: areas::Body::Work(Body::Page(page)),
-    }
-}
-
-fn placed(place: Place) -> Option<Thing> {
-    place.things.with_untracked(|things| {
-        things
-            .iter()
-            .find(|thing| thing.id.with_value(|id| id == "page"))
-            .copied()
-    })
 }
 
 impl Page {
@@ -66,18 +48,17 @@ impl Page {
         }
     }
 
-    fn show(self, world: World, thing: Thing, server: Option<DevServer>) {
-        thing
-            .line
-            .set(server.map_or_else(|| "Your local server".into(), DevServer::url));
-        self.watch(server);
-        leptos::task::spawn_local(async move {
-            leptos::task::tick().await;
-            if world.at.get_untracked().thing == Some(thing.key) && !world.asking.is_open() {
-                thing.last.set_value(None);
-                focus::into(world, thing);
-            }
-        });
+    fn preview(self) -> Option<New> {
+        let server = self
+            .server
+            .get()
+            .filter(|_| self.state.get() == WebState::Answered)?;
+        Some(New {
+            id: PAGE.into(),
+            title: "Page".into(),
+            line: server.url(),
+            body: areas::Body::Work(Body::Page(self)),
+        })
     }
 }
 
@@ -135,15 +116,29 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
 
 fn open(work: Work, server: DevServer) {
     let world = work.area.world;
-    let place = work.place;
-    world.draw_place(place);
-    if placed(place).is_none() {
-        world.furnish(place, vec![thing(world, place)]);
+    if let Some(thing) = work.place.named(PAGE)
+        && work.page.server.get_untracked() != Some(server)
+    {
+        world.close(thing);
     }
-    if let Some(thing) = placed(place) {
-        world.trail.interrupt(world, Why::Opened(thing.key));
-        work.page.show(world, thing, Some(server));
-        world.approach(thing);
+    world.draw_place(work.place);
+    work.go_in();
+    work.page.watch(Some(server));
+    if let Some(thing) = work.place.named(PAGE) {
+        together(work, thing);
+    }
+}
+
+fn together(work: Work, page: Thing) {
+    let world = work.area.world;
+    if world.is_in(work.place)
+        && !world.asking.is_open()
+        && let Some(code) = work.thing()
+        && world.at.get_untracked().thing == Some(code.key)
+    {
+        world.trail.interrupt(world, Why::Opened(page.key));
+        let code = world.rect(code);
+        world.show(Rect::around([code, world.rect(page)]).unwrap_or(code));
     }
 }
 
@@ -159,10 +154,7 @@ pub(super) fn Way(work: Work) -> impl IntoView {
             focus::to_field(work.area.world, code, "address".into());
         }
     };
-    let available = move || {
-        work.place.things.track();
-        placed(work.place).is_none() && !work.page.entering.get()
-    };
+    let available = move || !work.page.entering.get() && work.page.server.get().is_none();
     view! {
         <Show when=available>
             <button class="link" on:mousedown=stay on:click=enter>"Show a page"</button>
@@ -172,10 +164,40 @@ pub(super) fn Way(work: Work) -> impl IntoView {
 
 #[component]
 pub(super) fn Address(work: Work) -> impl IntoView {
+    let page = work.page;
+    let world = work.area.world;
+    // The check stays with the code, even when the page first appears or its server stops.
+    Effect::new(move |_| {
+        let Some(new) = page.preview() else { return };
+        if work.place.named(PAGE).is_some() {
+            return;
+        }
+        let thing = world.beside(work.place, new);
+        together(work, thing);
+    });
+    let waiting = move || {
+        work.place.things.track();
+        work.place.named(PAGE).is_none()
+    };
     view! {
-        <Show when=move || work.page.entering.get()>
+        <Show when=move || page.entering.get()>
             <Entry work />
         </Show>
+        <For each=move || page.server.get() key=|server| server.url() let:server>
+            <ServerCheck server state=page.state />
+            <Show when=waiting>
+                <div class="line w-work-address" style="flex:none;flex-wrap:wrap;padding:var(--space-2) var(--space-4)">
+                    <span class="notice" role="status">
+                        {server.url()} " " {move || status(page.state.get())}
+                    </span>
+                    <Outside server />
+                    <button class="link" on:click=move |_| {
+                        page.watch(None);
+                        work.go_in();
+                    }>"Cancel"</button>
+                </div>
+            </Show>
+        </For>
     }
 }
 
@@ -232,23 +254,36 @@ fn Entry(work: Work) -> impl IntoView {
 }
 
 pub fn draw(page: Page, thing: Thing) -> AnyView {
-    let world = World::expect();
-    let work = thing
-        .place
-        .and_then(|key| world.place(key))
-        .map(|place| Area::of(world).work(place));
     view! {
         <section class="w-work-page" aria-label="Local page"
             style="display:flex;flex-direction:column;height:100%;gap:var(--space-2);padding:var(--space-2) var(--space-3) var(--space-3)">
-            <Show when=move || page.server.get().is_none()>
-                {work.map(|work| view! { <Entry work /> })}
-            </Show>
             <For each=move || page.server.get() key=|server| server.url() let:server>
-                <ServerCheck server state=page.state />
                 <Preview server page thing />
             </For>
         </section>
     }.into_any()
+}
+
+fn status(state: WebState) -> &'static str {
+    match state {
+        WebState::Retrying => "The server isn't answering. The page will appear when it starts.",
+        WebState::External => {
+            "This browser can't isolate the preview. Open the page outside instead."
+        }
+        WebState::Unavailable => "This browser couldn't check the server. Try opening it again.",
+        _ => "Checking the local server...",
+    }
+}
+
+#[component]
+fn Outside(server: DevServer) -> impl IntoView {
+    view! {
+        <a class="link" data-first data-field="outside" href=server.url() target="_blank" rel="noopener noreferrer"
+            on:click=move |event| if !event.is_trusted() { event.prevent_default(); }
+            on:keydown=move |event| if event.key() == "Enter" && event.repeat() { event.prevent_default(); }>
+            "Open outside"
+        </a>
+    }
 }
 
 #[component]
@@ -266,24 +301,18 @@ fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
             <button class="link" on:click=reload disabled=move || state.get() != WebState::Answered>
                 "Reload"
             </button>
-            <a class="link" data-first data-field="outside" href=server.url() target="_blank" rel="noopener noreferrer"
-                on:click=move |event| if !event.is_trusted() { event.prevent_default(); }
-                on:keydown=move |event| if event.key() == "Enter" && event.repeat() { event.prevent_default(); }>
-                "Open outside"
-            </a>
-            <button class="link tail" on:click=move |_| page.show(world, thing, None)>"Close preview"</button>
+            <Outside server />
+            <button class="link tail" on:click=move |_| {
+                page.watch(None);
+                world.close(thing);
+            }>"Close preview"</button>
             <button class="link" hidden=move || state.get() != WebState::Answered
                 on:click=move |_| focus::to_thing(world, thing)>
                 "Back to AkashOS"
             </button>
         </div>
         <Show when=move || state.get() == WebState::Answered fallback=move || view! {
-            <p class="notice" role="status">{move || match state.get() {
-                WebState::Retrying => "The server isn't answering. The page will return when it starts.",
-                WebState::External => "This browser can't isolate the preview. Open the page outside instead.",
-                WebState::Unavailable => "This browser couldn't check the server. Close the preview and try again.",
-                _ => "Checking the local server...",
-            }}</p>
+            <p class="notice" role="status">{move || status(state.get())}</p>
         }>
             <iframe title="Local development server" node_ref=frame sandbox="allow-scripts"
                 prop:credentialless=true referrerpolicy="no-referrer"
@@ -298,6 +327,26 @@ fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_needs_an_answer_again_after_closing() {
+        let owner = Owner::new();
+        owner.set();
+        let page = Page::new();
+        let server = address("4173", "http://127.0.0.1:7777").unwrap();
+        let preview = || untrack(|| page.preview());
+        page.watch(Some(server));
+        page.state.set(WebState::Retrying);
+        assert!(preview().is_none());
+        page.state.set(WebState::Answered);
+        assert_eq!(preview().unwrap().line, server.url());
+        page.watch(None);
+        assert!(preview().is_none());
+        page.watch(Some(server));
+        assert!(preview().is_none());
+        page.state.set(WebState::Answered);
+        assert_eq!(preview().unwrap().line, server.url());
+    }
 
     #[test]
     fn a_reply_only_counts_for_the_server_still_open() {

@@ -15,7 +15,6 @@ use crate::{
     blocks::{Compared, LINES},
     copy::now_in,
     handover::{Handed, Places},
-    later::runs_later,
     may::allows,
     names::holds_a_key,
     store::{Record, Store, digest, digest_of, digest_of_text},
@@ -116,7 +115,6 @@ impl Looked {
                     },
                 });
             }
-            let (start, agent) = (&file.versions.start, &file.versions.agent);
             let mut unseen = compared.unseen();
             let unseen_count = unseen.len() as u32;
             unseen.truncate(MARKS);
@@ -126,7 +124,7 @@ impl Looked {
                 added,
                 removed,
                 changed_meanwhile: now.is_ok() && compared.others,
-                runs_later: runs_later(&file.path, start.as_deref(), agent.as_deref()),
+                runs_later: file.runs_later(),
                 unseen,
                 unseen_count,
             });

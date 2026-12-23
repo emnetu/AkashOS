@@ -70,7 +70,8 @@ fn routes() -> Routes {
         .route("/api/providers/{id}", delete(disconnect))
         .route("/api/providers/{id}/connect", post(connect).layer(SMALL))
         .route(CALLBACK, get(callback))
-        // Images can't send the window header. Close this route before serving personal pictures.
+        // An `<img>` can't send the window header, so the window has to fetch a picture and
+        // show it from memory.
         .route("/media/{*blob}", get(media));
     #[cfg(feature = "test-hooks")]
     let api = api.route("/api/test/item", put(plant).layer(WHOLE_ITEMS));

@@ -4,7 +4,7 @@ import test from "node:test";
 import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
 import { checkLabCopy, labContainers, terminalScreen } from "../day-lab.mjs";
 import { servicePractice } from "../day-practice.mjs";
-import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
+import { currentStanding, file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
 import { serviceExplanation, serviceHistory, terminalRefusal } from "../day-system.mjs";
 import { checkStep, dayHtml } from "../day.mjs";
 import { checkDiff, edits, serviceConflict } from "../day-work.mjs";
@@ -41,6 +41,19 @@ test("a place must describe the actual project and not call a partial scan clean
     line = "Everything is committed on day.";
     await assert.rejects(standing(boot), /Standing disagrees/);
   });
+});
+
+test("a restarted project can be silent until the first scan reports the saved edits", async t => {
+  let scanned = false;
+  const changed = "2 files changed on day.";
+  await service(t, path => {
+    assert.equal(path, "/api/world");
+    const line = scanned ? changed : "";
+    scanned = true;
+    return Response.json({ places: [{
+      id: project.place, name: project.name, project: project.project_id, standing: { line, pace: "quiet" },
+    }] });
+  }, async () => assert.equal((await currentStanding(project)).line, changed));
 });
 
 test("project search follows empty pages and checks every matching line across files", async t => {

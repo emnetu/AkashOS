@@ -127,7 +127,11 @@
   .source { font:var(--size-code)/var(--leading-code) var(--code); }
   ::highlight(akash-comment) { color:var(--code-comment); }
   ::highlight(akash-string) { color:var(--code-string); }
-  ::highlight(akash-keyword) { color:var(--code-keyword); }
+  /* Highlights can't set font weight. Thicken the strokes without splitting editable text. */
+  ::highlight(akash-keyword) {
+    color:var(--code-keyword);
+    text-shadow:-.03em 0 currentColor,.03em 0 currentColor;
+  }
   .terminal { font:var(--size-shell)/var(--leading-shell) var(--code); color:var(--body); }
   .source,.terminal { font-variant-ligatures:none; }
   bdi[data-codepoint] { display:inline-block; font-size:0; }

@@ -137,7 +137,10 @@ async function saveInWindow(page) {
 async function openFile(page, path) {
   const field = editor(page, path);
   if (!await field.isVisible()) {
-    await ask(page, `open ${path}`);
+    const tab = page.getByRole("article", { name: path, exact: true })
+      .getByRole("button", { name: path, exact: true });
+    if (await onScreen(tab)) await tab.click();
+    else await ask(page, `open ${path}`);
     await answer(page, field, `an editor named ${basename(path)}`);
   }
   return field;
@@ -207,7 +210,9 @@ export async function pauseLine({ page, boot, probe }) {
   const saved = await probe(() => read(boot));
   const disk = saved.text.split(/\r?\n/);
   await field.click();
-  await field.press("Control+End");
+  // Press keys in the focused editor; resolving the field for every key can
+  // refocus it and take longer than the practice agent takes to ask.
+  await page.keyboard.press("Control+End");
   // Pick a unique line in the last loaded section, not a fixed screen coordinate.
   let caret = await position(field);
   const lines = caret.text.split("\n");
@@ -217,14 +222,14 @@ export async function pauseLine({ page, boot, probe }) {
   const line = lines[index];
   const lineAt = () => caret.text.slice(0, caret.start).split("\n").length - 1;
   for (let i = 0; i < 40 && lineAt() > index; i++) {
-    await field.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
     caret = await position(field);
   }
   assert(caret.start !== null && lineAt() === index, "Could not move to the chosen line in the editor.");
-  await field.press("End");
+  await page.keyboard.press("End");
   const middle = Math.floor(line.length / 2);
-  for (let i = line.length; i > middle; i--) await field.press("ArrowLeft");
-  await field.press("Space");
+  for (let i = line.length; i > middle; i--) await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Space");
   const draft = await position(field);
   const column = draft.start - draft.text.lastIndexOf("\n", draft.start - 1);
   const typed = line.slice(0, middle) + " " + line.slice(middle);
@@ -312,6 +317,13 @@ export async function preview({ page, boot, repo, photo, probe, confirm }) {
     const field = await openFile(page, path);
     assert((await probe(saved)).text === initial, "The preview source does not match the project.");
     const address = page.getByRole("textbox", { name: "Local address or port", exact: true });
+    const reveal = action(page, /^Show a page\b/i);
+    if (!await onScreen(address) && await onScreen(reveal)) {
+      await reveal.click();
+      await show(address, "the local address or port");
+      assert(await onScreen(address), "Show a page left the address outside the window.");
+      await photo("address");
+    }
     if (await onScreen(address)) {
       await type(address, `${url}/`);
       await use(page, action(page, /^Open page\b/i), "Open page");

@@ -5,6 +5,7 @@
 use leptos::prelude::*;
 
 use super::{
+    back::Returned,
     head::stay,
     state::{File, Work},
 };
@@ -29,6 +30,7 @@ pub fn Told(work: Work, file: File) -> impl IntoView {
     };
     view! {
         <div class="w-work-told" role="status">
+            <Returned work file />
             <Show when=move || file.gone.get()>
                 <p>{GONE}</p>
             </Show>

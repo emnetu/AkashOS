@@ -19,7 +19,7 @@ use crate::{
     Error, Place, Result, Runs,
     copy::{Copy, FILE_BYTES},
     given,
-    ignored::given_anyway,
+    ignored::{given_anyway, persons_list},
     may,
     names::holds_a_key,
     walk::{Seen, walk},
@@ -157,6 +157,10 @@ impl Runs {
             left_out_count: kept.count,
             given_anyway: kept.given_anyway.clone(),
             whole: kept.whole,
+            blind_spot: match persons_list(&*place.project) {
+                Some(_) => None,
+                None => Some("AkashOS can't see your computer's own Git ignore list.".into()),
+            },
         })
     }
 }
