@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use akash_kernel::{Kernel, KernelError, PrivateScratch, SharedKernel};
-use akash_proto::{ProviderId, ProviderState};
+use akash_kernel::{Kernel, KernelError, PrivateScratch, SharedKernel, Workload, Workloads};
+use akash_proto::{MachineOwner, ProviderId, ProviderState};
 use copilot_sdk::{
     Client, ClientMode, CreateSessionOptions, Error, ErrorKind, SessionErrorKind,
     SystemMessageConfig,
@@ -153,6 +153,7 @@ impl Program {
 struct Runtime {
     client: Client,
     program: Program,
+    _usage: Option<Workload>,
     home: Option<PrivateScratch>,
 }
 
@@ -190,13 +191,23 @@ impl Runtime {
         Ok((client, Program::Installed(child.into())))
     }
 
-    async fn start(home: Option<PrivateScratch>) -> Call<Self> {
+    async fn start(home: Option<PrivateScratch>, jobs: Workloads) -> Call<Self> {
         let dir = home.as_ref().map(PrivateScratch::path);
         #[cfg(not(test))]
         let (client, program) = Self::launch(dir)?;
         // No test reaches the installed CLI by accident.
         #[cfg(test)]
         let (client, program) = tests::launch(dir)?;
+        let usage = match &program {
+            Program::Installed(child) => child.id().and_then(|pid| {
+                let owner = MachineOwner::Provider {
+                    provider: ProviderId::Copilot,
+                };
+                jobs.track_child(owner, pid)
+            }),
+            #[cfg(test)]
+            Program::StandIn(_) => None,
+        };
         client
             .verify_protocol_version()
             .await
@@ -204,6 +215,7 @@ impl Runtime {
         Ok(Self {
             client,
             program,
+            _usage: usage,
             home,
         })
     }
@@ -320,7 +332,7 @@ impl Drop for Pending {
 
 pub(super) async fn connect(kernel: SharedKernel) -> Call<Connection> {
     let home = fresh_home(kernel.as_ref())?;
-    let runtime = Runtime::start(home).await?;
+    let runtime = Runtime::start(home, kernel.workloads()).await?;
     if runtime.home.is_none()
         && let Some(access) = runtime.signed_in().await?
     {
@@ -388,8 +400,9 @@ pub(super) async fn complete(
     // A task of its own: a request that nobody waits for any more still has a
     // conversation to delete.
     let (mut reply, answer) = oneshot::channel();
+    let jobs = kernel.workloads();
     tokio::spawn(async move {
-        let result = turn.run(home, reply.closed()).await;
+        let result = turn.run(home, jobs, reply.closed()).await;
         let _ = reply.send(result);
     });
     answer.await.map_err(|_| Problem::Cli)?
@@ -407,13 +420,14 @@ impl Turn {
     async fn run(
         self,
         home: Option<PrivateScratch>,
+        jobs: Workloads,
         dropped: impl Future<Output = ()>,
     ) -> Call<String> {
         let mut dropped = pin!(dropped);
         let runtime = tokio::select! {
             biased;
             _ = &mut dropped => return Err(Problem::Timeout),
-            runtime = Runtime::start(home) => runtime?,
+            runtime = Runtime::start(home, jobs) => runtime?,
         };
         let id = self.id.clone();
         let answer = self.ask(&runtime.client, dropped).await;
@@ -488,7 +502,7 @@ fn failure(error: Error) -> Problem {
 #[cfg(test)]
 pub(super) async fn existing_account() -> Call<Access> {
     tests::use_installed();
-    Runtime::start(None)
+    Runtime::start(None, Workloads::default())
         .await?
         .signed_in()
         .await?

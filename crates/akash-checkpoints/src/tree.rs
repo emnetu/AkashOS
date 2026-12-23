@@ -15,26 +15,26 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Error, Result,
     seal::Name,
-    store::{PIECE, Store},
+    store::{PIECE, Store, View},
 };
 
 /// Files of this size are usually made by a program. Git's own have no such limit, because
 /// all of a project's history can be in one.
 const MOST_FILE_BYTES: u64 = 100 << 20;
-const MOST_ENTRIES: usize = 500_000;
+pub(crate) const MOST_ENTRIES: usize = 500_000;
 const DEEPEST: usize = 128;
 /// How much is written at once. A single file that is saved meanwhile waits for one of these.
 const BATCH: usize = 16 << 20;
 /// How often something that changes meanwhile is read.
 const ATTEMPTS: usize = 3;
 /// More are counted, but not named.
-const MOST_NAMED: usize = 1_000;
+pub(crate) const MOST_NAMED: usize = 1_000;
 const CACHE_TAG: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
 /// A name as the file system has it. On Unix, it can be any bytes.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(from = "Written", into = "Written")]
-pub(crate) struct Raw(Vec<u8>);
+pub(crate) struct Raw(pub Vec<u8>);
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -60,7 +60,7 @@ impl From<Written> for Raw {
 
 impl Raw {
     /// `None` for a name on Windows that isn't valid Unicode.
-    fn new(name: &OsStr) -> Option<Self> {
+    pub fn new(name: &OsStr) -> Option<Self> {
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
@@ -70,8 +70,19 @@ impl Raw {
         name.to_str().map(|name| Self(name.into()))
     }
 
+    /// `None` for one that comes from another system and can't be a name on this one.
+    pub fn os(&self) -> Option<&OsStr> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            Some(OsStr::from_bytes(&self.0))
+        }
+        #[cfg(not(unix))]
+        std::str::from_utf8(&self.0).ok().map(OsStr::new)
+    }
+
     /// For people. Not every name can be shown as it is.
-    fn shown(&self) -> String {
+    pub fn shown(&self) -> String {
         let Ok(name) = std::str::from_utf8(&self.0) else {
             return self.0.escape_ascii().to_string();
         };
@@ -97,13 +108,32 @@ impl Raw {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Node {
     File(Kept),
-    Folder {
-        mode: u32,
-        listing: Name,
-    },
+    Folder(Folder),
     /// Where it points, as text.
     Link(Raw),
     NotSaved(NotSavedWhy),
+}
+
+impl Node {
+    pub fn is_folder(&self) -> bool {
+        matches!(self, Self::Folder(_))
+    }
+
+    /// Whether it can come back exactly as it was. For a folder, that says nothing about
+    /// what is in it.
+    pub fn is_certain(&self) -> bool {
+        match self {
+            Self::File(file) => !file.unsettled,
+            Self::Folder(_) | Self::Link(_) => true,
+            Self::NotSaved(_) => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Folder {
+    pub mode: u32,
+    pub listing: Name,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +154,10 @@ impl Listing {
     pub fn get(&self, name: &[u8]) -> Option<&Node> {
         let at = self.0.binary_search_by(|(other, _)| other.0[..].cmp(name));
         Some(&self.0[at.ok()?].1)
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &Raw> {
+        self.0.iter().map(|(name, _)| name)
     }
 }
 
@@ -273,6 +307,7 @@ impl<'a> Walk<'a> {
     fn entries(&self, folder: &RecoveryFolder) -> Result<Option<Vec<(OsString, RecoveryKind)>>> {
         match folder.entries(MOST_ENTRIES.saturating_sub(self.entries)) {
             Ok(mut entries) => {
+                let turn = |name: &OsStr| turn(name.as_encoded_bytes());
                 entries.sort_by(|(a, _), (b, _)| (turn(a), a).cmp(&(turn(b), b)));
                 Ok(Some(entries))
             }
@@ -296,7 +331,10 @@ impl<'a> Walk<'a> {
         };
         Ok(match kind {
             RecoveryKind::Folder => {
-                if matches!(&before, Some(before) if matches!(before.node, Node::Folder { .. })) {
+                if before
+                    .as_ref()
+                    .is_some_and(|before| before.node.is_folder())
+                {
                     return Ok(before);
                 }
                 if name == "node_modules" && !git {
@@ -338,7 +376,7 @@ impl<'a> Walk<'a> {
         };
         Ok(match self.folder(folder, git)? {
             Some((listing, inside)) => Found {
-                node: Node::Folder { mode, listing },
+                node: Node::Folder(Folder { mode, listing }),
                 print: None,
                 inside,
             },
@@ -428,9 +466,10 @@ impl<'a> Walk<'a> {
         let Some(mut listing) = self.before else {
             return Ok(false);
         };
+        let view = self.store.view()?;
         for name in &self.path {
-            match self.store.listing(&listing)?.get(&name.0) {
-                Some(Node::Folder { listing: inner, .. }) => listing = *inner,
+            match view.listing(&listing)?.get(&name.0) {
+                Some(Node::Folder(inner)) => listing = inner.listing,
                 _ => return Ok(false),
             }
         }
@@ -438,8 +477,7 @@ impl<'a> Walk<'a> {
     }
 
     fn not_saved(&self, name: &Raw, why: NotSavedWhy) -> Inside {
-        let names: Vec<_> = self.path.iter().chain([name]).map(Raw::shown).collect();
-        let path = names.join("/");
+        let path = shown(self.path.iter().chain([name]));
         Inside {
             not_saved: vec![NotSaved { path, why }],
             not_saved_count: 1,
@@ -447,19 +485,25 @@ impl<'a> Walk<'a> {
         }
     }
 }
+
+pub(crate) fn shown<'a>(path: impl IntoIterator<Item = &'a Raw>) -> String {
+    let names: Vec<_> = path.into_iter().map(Raw::shown).collect();
+    names.join("/")
+}
+
 /// What was at this path, with `/` between the names.
-pub(crate) fn find(store: &Store, root: Name, path: &str) -> Result<Option<Node>> {
-    let mut node = Node::Folder {
+pub(crate) fn find(view: &View, root: Name, path: &str) -> Result<Option<Node>> {
+    let mut node = Node::Folder(Folder {
         mode: 0,
         listing: root,
-    };
+    });
     for name in path.split('/') {
-        let Node::Folder { listing, .. } = node else {
+        let Node::Folder(folder) = node else {
             // Nobody knows what is in something that wasn't saved.
             let unknown = matches!(node, Node::NotSaved(_));
             return Ok(unknown.then_some(node));
         };
-        match store.listing(&listing)?.get(name.as_bytes()) {
+        match view.listing(&folder.listing)?.get(name.as_bytes()) {
             Some(found) => node = found.clone(),
             None => return Ok(None),
         }
@@ -470,8 +514,8 @@ pub(crate) fn find(store: &Store, root: Name, path: &str) -> Result<Option<Node>
 /// When something is read, compared with what is beside it. Git writes an object before
 /// anything points to it, and a new pack before it removes what is in it. So the pointers
 /// come first and the packs last, and nothing that is pointed to is missing.
-fn turn(name: &OsStr) -> u8 {
-    match name.as_encoded_bytes() {
+pub(crate) fn turn(name: &[u8]) -> u8 {
+    match name {
         b"tables.list" => 0,
         b"refs" => 2,
         b"packed-refs" => 3,
@@ -489,7 +533,7 @@ fn is_cache(folder: &RecoveryFolder) -> bool {
         .is_ok_and(|mut tag| tag.read_exact(&mut start).is_ok() && start == *CACHE_TAG)
 }
 
-fn fill(file: &mut RecoveryFile, buffer: &mut [u8]) -> io::Result<usize> {
+pub(crate) fn fill(file: &mut RecoveryFile, buffer: &mut [u8]) -> io::Result<usize> {
     let mut filled = 0;
     while filled < buffer.len() {
         match file.read(&mut buffer[filled..]) {

@@ -64,6 +64,13 @@ Pass each terminal's last processed `seq` as `after` independently. Other
 sources add a field to `StreamRequest`, a variant to `StreamEvent` and a
 boxed reader to `Sources` in `akashd`'s `api/subscribe.rs`.
 
+Set `"machine": true` on that same request for `source:"machine"` lines.
+Each has `current`, `workloads` and `why_slow`. Only the first can include
+`history` (up to one hour of machine totals). Missing numbers are unknown,
+not zero. An unsupported system sends `scope:"unavailable"` once and ends
+only this source. Terminal readings cover the workspace container's session,
+not the service container.
+
 `type:"screen"` is a grid, **not terminal bytes**. `after:0` requests the
 whole current screen. A lost cursor, a resize or switching to or from the
 alternate screen also sends `full:true`. Clear the grid and scrollback on
@@ -306,12 +313,13 @@ The service connects to `pty.sock` on its **read-only** bridge mount. The
 peers check Linux credentials and require separate PID namespaces. The
 worker matches the project device and inode before starting Bash on a
 controlling PTY. The worker keeps the master. The service passes **only
-the write end** of a new output pipe to the worker (`SCM_RIGHTS`). It
-never receives a file descriptor or shares its own read flags. The socket
+the write ends** of two new pipes to the worker (`SCM_RIGHTS`): terminal
+output and fixed-size usage reports. The service assigns the session ID.
+It never receives a file descriptor or shares its own read flags. The socket
 serves as a lease, carrying input and resize requests and their replies.
 The worker acknowledges only bytes the PTY accepted, not bytes buffered
 by the socket. Resize uses `TIOCSWINSZ`. Rebuild both images together:
-the earlier master-transfer protocol is not accepted.
+protocol v3 does not accept earlier handoffs.
 
 Use Linux with cgroup v2, devpts, `openat2` and `/proc/thread-self/children`.
 The worker must be PID 1, with a read-only root, one virtual network link,

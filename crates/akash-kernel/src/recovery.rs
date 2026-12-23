@@ -12,9 +12,8 @@ use cap_std::{
     fs::{Dir, File, FileType, Metadata, OpenOptions, Permissions},
     time::SystemTime,
 };
-use cap_tempfile::TempFile;
 
-use crate::project::{DENIED, ProjectDir, descend, plain_file, sync_parent};
+use crate::project::{DENIED, ProjectDir, descend, move_new, plain_file, sync_parent};
 
 /// Reaches what [`crate::Project`] never hands out: `.git`, hidden and private files, and
 /// files with several names. Only for saving a whole project and bringing it back.
@@ -23,7 +22,8 @@ use crate::project::{DENIED, ProjectDir, descend, plain_file, sync_parent};
 #[derive(Clone)]
 pub struct ProjectRecovery(Arc<ProjectDir>);
 
-/// An open folder. It stays the same one, whatever happens to its name.
+/// An open folder. It stays the same one, whatever happens to its name. What is put here or
+/// removed is only certain to survive a power cut after [`Self::sync`].
 pub struct RecoveryFolder<'a> {
     project: &'a ProjectDir,
     dir: Dir,
@@ -111,6 +111,22 @@ impl RecoveryFolder<'_> {
         Ok((to.into_os_string(), Fingerprint::of(&meta)))
     }
 
+    /// How this name is spelled here, or `None` when nothing has it. Where upper and lower
+    /// case are the same, that isn't always the way it was asked for.
+    pub fn spelled(&self, name: &OsStr) -> io::Result<Option<OsString>> {
+        leaf(name)?;
+        let Some(place) = self.place_of(name)? else {
+            return Ok(None);
+        };
+        let names = self.dir.entries()?.map(|entry| Ok(entry?.file_name()));
+        let names = names.collect::<io::Result<Vec<_>>>()?;
+        if names.iter().any(|other| other == name) {
+            return Ok(Some(name.into()));
+        }
+        let mut names = names.into_iter();
+        Ok(names.find(|other| self.place_of(other).is_ok_and(|other| other == Some(place))))
+    }
+
     pub fn mode(&self) -> io::Result<u32> {
         Ok(mode(&self.dir.dir_metadata()?))
     }
@@ -124,8 +140,8 @@ impl RecoveryFolder<'_> {
         Ok(())
     }
 
-    /// Puts a whole file here. It only replaces `expected`, and without one the name has to
-    /// be free. `fill` writes what goes into it.
+    /// Puts a file here, all of it in one step. It only replaces `expected`, and without one
+    /// the name has to be free. `fill` writes what goes into it.
     pub fn put(
         &self,
         name: &OsStr,
@@ -134,40 +150,60 @@ impl RecoveryFolder<'_> {
         fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
         leaf(name)?;
-        let Some(expected) = expected else {
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            let mut file = self.dir.open_with(name, &options)?;
-            let written = fill(&mut file).and_then(|()| finish(&file, mode));
-            drop(file);
-            if written.is_err() {
-                self.dir.remove_file(name)?;
-            }
-            written?;
-            return sync_parent(&self.dir);
-        };
-        let mut draft = TempFile::new(&self.dir)?;
-        fill(&mut draft)?;
-        finish(draft.as_file(), mode)?;
-        let _guard = self.project.guard()?;
-        self.release(name, expected)?;
-        draft.replace(name)?;
-        sync_parent(&self.dir)
+        let draft = draft()?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // Nobody else may read a private file while it is written.
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = self.dir.open_with(&draft, &options)?;
+        let written = fill(&mut file).and_then(|()| finish(&file, mode));
+        drop(file);
+        self.place(&draft, written, name, expected)
     }
 
-    pub fn put_link(&self, name: &OsStr, to: &OsStr) -> io::Result<()> {
+    /// Like [`Self::put`], with a link that points to `to`.
+    pub fn put_link(
+        &self,
+        name: &OsStr,
+        expected: Option<&Fingerprint>,
+        to: &OsStr,
+    ) -> io::Result<()> {
         leaf(name)?;
-        #[cfg(unix)]
-        self.dir.symlink_contents(to, name)?;
-        #[cfg(not(unix))]
-        self.dir.symlink(to, name)?;
-        sync_parent(&self.dir)
+        let link = |name: &OsStr| {
+            #[cfg(unix)]
+            return self.dir.symlink_contents(to, name);
+            #[cfg(not(unix))]
+            self.dir.symlink(to, name)
+        };
+        if expected.is_none() {
+            return link(name);
+        }
+        let draft = draft()?;
+        self.place(&draft, link(&draft), name, expected)
+    }
+
+    /// Changes only the spelling of a name, where the file system takes both for the same.
+    pub fn respell(&self, name: &OsStr, to: &OsStr) -> io::Result<()> {
+        leaf(name)?;
+        leaf(to)?;
+        let _guard = self.project.guard()?;
+        // Some file systems do nothing when both are the same, so this takes two steps.
+        let draft = draft()?;
+        self.dir.rename(name, &self.dir, &draft)?;
+        let moved = self.move_new(&draft, to);
+        if moved.is_err() {
+            self.dir.rename(&draft, &self.dir, name)?;
+        }
+        moved
     }
 
     pub fn make_folder(&self, name: &OsStr) -> io::Result<Self> {
         leaf(name)?;
         self.dir.create_dir(name)?;
-        sync_parent(&self.dir)?;
         self.folder(name)
     }
 
@@ -176,8 +212,7 @@ impl RecoveryFolder<'_> {
         leaf(name)?;
         let _guard = self.project.guard()?;
         self.release(name, expected)?;
-        self.dir.remove_file_or_symlink(name)?;
-        sync_parent(&self.dir)
+        self.dir.remove_file_or_symlink(name)
     }
 
     /// Only when nothing is in it.
@@ -186,8 +221,65 @@ impl RecoveryFolder<'_> {
         let _guard = self.project.guard()?;
         // Windows would remove a junction as if it were an empty folder.
         drop(descend(&self.dir, name)?);
-        self.dir.remove_dir(name)?;
-        sync_parent(&self.dir)
+        self.dir.remove_dir(name)
+    }
+
+    pub fn sync(&self) -> io::Result<()> {
+        match sync_parent(&self.dir) {
+            // Not every file system can do this with a folder.
+            Err(e) if matches!(e.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => {
+                Ok(())
+            }
+            synced => synced,
+        }
+    }
+
+    /// Gives a draft its name, or removes it.
+    fn place(
+        &self,
+        draft: &OsStr,
+        written: io::Result<()>,
+        name: &OsStr,
+        expected: Option<&Fingerprint>,
+    ) -> io::Result<()> {
+        let placed = written.and_then(|()| {
+            let _guard = self.project.guard()?;
+            let Some(expected) = expected else {
+                return self.move_new(draft, name);
+            };
+            self.release(name, expected)?;
+            self.dir.rename(draft, &self.dir, name)
+        });
+        if placed.is_err()
+            && let Ok(meta) = self.dir.symlink_metadata(draft)
+        {
+            self.unprotect(draft, &meta)?;
+            self.dir.remove_file_or_symlink(draft)?;
+        }
+        placed
+    }
+
+    fn move_new(&self, name: &OsStr, to: &OsStr) -> io::Result<()> {
+        use ErrorKind::{InvalidInput, Unsupported};
+        match move_new(&self.dir, name, &self.dir, to) {
+            // Not every file system can refuse to replace something.
+            Err(e) if matches!(e.kind(), InvalidInput | Unsupported) => {
+                if self.place_of(to)?.is_some() {
+                    return Err(ErrorKind::AlreadyExists.into());
+                }
+                self.dir.rename(name, &self.dir, to)
+            }
+            moved => moved,
+        }
+    }
+
+    /// Two names with the same place lead to the same thing.
+    fn place_of(&self, name: &OsStr) -> io::Result<Option<(u64, u64)>> {
+        match self.dir.symlink_metadata(name) {
+            Ok(meta) => Ok(Some((meta.dev(), meta.ino()))),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Makes sure this is still `expected` and may go.
@@ -196,10 +288,13 @@ impl RecoveryFolder<'_> {
         if Fingerprint::of(&meta) != *expected {
             return Err(ErrorKind::AlreadyExists.into());
         }
-        // Windows neither replaces nor removes a write-protected file, and Git protects
-        // everything it stores.
-        #[cfg(windows)]
-        if meta.is_file() && meta.permissions().readonly() {
+        self.unprotect(name, &meta)
+    }
+
+    /// Windows neither replaces nor removes a write-protected file, and Git protects
+    /// everything it stores.
+    fn unprotect(&self, name: &OsStr, meta: &Metadata) -> io::Result<()> {
+        if cfg!(windows) && meta.is_file() && meta.permissions().readonly() {
             let open = permissions(meta.permissions(), 0o644);
             self.dir.set_permissions(name, open)?;
         }
@@ -277,6 +372,13 @@ fn leaf(name: &OsStr) -> io::Result<()> {
         return Err(DENIED.into());
     }
     Ok(())
+}
+
+/// A new name for something that isn't done yet.
+fn draft() -> io::Result<OsString> {
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(format!(".akash-{:016x}", u64::from_le_bytes(random)).into())
 }
 
 fn finish(file: &File, mode: u32) -> io::Result<()> {
