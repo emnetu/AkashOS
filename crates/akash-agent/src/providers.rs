@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use akash_kernel::Kernel;
 use akash_proto::{
-    AgentEvent, Connect, ConnectMethod, Notice, NoticeReason, Provenance, ProviderId,
+    AgentEvent, CardKind, Connect, ConnectMethod, Notice, NoticeReason, Provenance, ProviderId,
     ProviderState, ProviderStatus, Stage, Timing, ViewPlan, ViewSpec,
 };
 use tokio::{
@@ -287,7 +287,7 @@ impl Model<'_> {
             let start = uptime_us();
             let result = timeout(TURN_TIMEOUT, self.request(&system, &wire)).await;
             timing.compose_ms += uptime_us().saturating_sub(start) as f64 / 1000.0;
-            let plan = match result.map_err(|_| Problem::Timeout)? {
+            let mut plan = match result.map_err(|_| Problem::Timeout)? {
                 Ok(plan) => plan,
                 Err(Problem::InvalidOutput) => {
                     system.push_str("\nCorrect the previous invalid output. Provide a single complete ViewPlan JSON object with real items and no extra fields.");
@@ -297,6 +297,16 @@ impl Model<'_> {
             };
             thinking(out, Stage::Checking).await?;
             let start = uptime_us();
+            // The surface otherwise defaults an omitted window to 30 days,
+            // even when the supplied reading was for a week.
+            for card in &mut plan.cards {
+                if matches!(card.kind, CardKind::Metric | CardKind::Chart)
+                    && card.window_days.is_none()
+                    && card.window_ended_days_ago.is_none()
+                {
+                    card.window_days = Some(selection.intent.days);
+                }
+            }
             let provenance = Provenance::Model {
                 provider: self.provider,
                 model: model(self.provider).into(),

@@ -10,6 +10,7 @@ test-hooks = []
 
 [dependencies]
 akash-cards.workspace = true
+akash-figures.workspace = true
 akash-fs.workspace = true
 akash-kernel.workspace = true
 akash-proto.workspace = true
