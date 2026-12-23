@@ -1237,8 +1237,12 @@ impl World {
         }
         let rect = self.rect(thing);
         if self.at.get_untracked().thing == Some(thing.key) {
-            // Whoever sees all of it already is reading, and nothing may move under their eyes.
-            if first || !from.eye(self.sky()).holds(&rect) {
+            // Whoever sees all of it already is reading, and so is whoever is somewhere along
+            // something taller than the window. Nothing may move under their eyes.
+            let eye = self.goal().eye(self.sky());
+            let stays = !first && (rect.x, rect.y) == (was.x, was.y);
+            let along = stays && was.h.min(rect.h) > eye.h && eye.touches(&rect);
+            if first || !(along || from.eye(self.sky()).holds(&rect)) {
                 self.travel(self.as_now(self.with_room_for(thing, from)));
             }
         }

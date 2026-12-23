@@ -12,10 +12,11 @@
 //! | `rows` | anything as a table, for what has no piece of its own |
 //! | `parts` | what the pieces are drawn with |
 //! | `waiting` | before there is an answer, and when there is none |
+//! | `recalled` | what a memory answers |
 //! | `project`, `whom` | a question that somebody reads a project for, and who that is |
 //! | `reading`, `attend` | how far they are, and whether somebody waits for it here |
 //! | `kept` | answers that stand in the world again the next time |
-//! | `along` | reading an answer that is taller than the window |
+//! | `along`, `slide` | reading an answer that is taller than the window |
 
 mod along;
 mod attend;
@@ -30,9 +31,11 @@ mod project;
 mod proof;
 mod question;
 mod reading;
+mod recalled;
 mod room;
 mod rows;
 mod said;
+mod slide;
 mod tasks;
 mod waiting;
 mod way;
@@ -40,7 +43,7 @@ mod whom;
 
 use std::{collections::HashMap, sync::Arc};
 
-use akash_proto::{Ask, AskRequest, Item, ItemId, Notice, RunId, Stage, ViewSpec};
+use akash_proto::{Ask, AskRequest, Item, ItemId, Notice, NoticeReason, RunId, Stage, ViewSpec};
 use akash_space::Size;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -125,6 +128,7 @@ impl State {
             // answer comes.
             Self::Asking { .. } | Self::Reading(_) => room::WIDE,
             Self::There(view) => room::width(view),
+            Self::Nothing(notice) if notice.reason == NoticeReason::Memory => room::SENTENCE,
             Self::Nothing(_) | Self::Gone => NARROW,
         }
     }
@@ -134,6 +138,7 @@ impl State {
         match self {
             Self::Asking { .. } => "Asking\u{2026}".into(),
             Self::Reading(_) => "Reading\u{2026}".into(),
+            Self::Nothing(notice) if notice.reason == NoticeReason::Memory => notice.detail.clone(),
             Self::Nothing(notice) => notice.title.clone(),
             Self::There(view) => said::line(view),
             Self::Gone => String::new(),
@@ -288,10 +293,13 @@ impl Body {
             match self.state.get_untracked() {
                 State::Asking { .. } => view! { <waiting::Asking body=self /> }.into_any(),
                 State::Reading(_) => view! { <reading::Reading body=self /> }.into_any(),
-                State::Nothing(notice) => view! {
-                    <waiting::Nothing body=self notice /> {memory::cited(world, self.asking)}
+                State::Nothing(notice) if notice.reason == NoticeReason::Memory => {
+                    let from = memory::cited(world, self.asking);
+                    view! { <recalled::Recalled body=self notice from /> }.into_any()
                 }
-                .into_any(),
+                State::Nothing(notice) => {
+                    view! { <waiting::Nothing body=self notice /> }.into_any()
+                }
                 State::There(view) => view! {
                     <frame::Frame view fresh=waited.get_value()>
                         {memory::cited(world, self.asking)}

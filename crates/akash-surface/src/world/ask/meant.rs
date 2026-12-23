@@ -17,9 +17,7 @@
 //! Lines that an area offers by its own names are there at once. What the service understood
 //! comes a moment later and takes their place where both mean the same.
 
-use akash_proto::{
-    Deed, Glance, GlanceRequest, ItemKind, MachineQuestion, Offer, StreamEvent, WhyNot,
-};
+use akash_proto::{Deed, Glance, GlanceRequest, ItemKind, MachineQuestion, Offer, WhyNot};
 use leptos::{prelude::*, task::spawn_local};
 use web_sys::AbortController;
 
@@ -63,8 +61,6 @@ pub struct Meant {
     understood: RwSignal<Understood>,
     asked: StoredValue<Option<AbortController>, LocalStorage>,
     turn: StoredValue<u32>,
-    /// Why the computer is slow, as the service last said it.
-    slow: RwSignal<Option<String>>,
 }
 
 impl Meant {
@@ -73,7 +69,6 @@ impl Meant {
             understood: RwSignal::new(Default::default()),
             asked: StoredValue::new_local(None),
             turn: StoredValue::new(0),
-            slow: RwSignal::new(None),
         }
     }
 
@@ -160,38 +155,8 @@ impl Meant {
             (Deed::OpenFile { path, .. }, Some(below)) => !below.looking && !has(below, path),
             _ => true,
         });
-        for offer in offers {
-            // The answer is short enough to stand right there.
-            if is_why_slow(&offer.deed)
-                && let Some(why) = self.slow.get()
-            {
-                offer.effect = why;
-            }
-        }
         understood
     }
-
-    pub fn hears(self, event: &StreamEvent) {
-        if let StreamEvent::Machine { reading } = event {
-            let why = Some(&reading.why_slow);
-            if self.slow.with_untracked(|slow| slow.as_ref() != why) {
-                self.slow.set(why.cloned());
-            }
-        }
-    }
-
-    /// Answers "Why is it slow?" with the sentence of the last reading.
-    pub fn say_why_slow(self, world: World) {
-        match self.slow.get_untracked() {
-            Some(why) => world.say(why, None),
-            None => world.trouble("AkashOS doesn't know that yet. Ask again in a moment."),
-        }
-    }
-}
-
-pub fn is_why_slow(deed: &Deed) -> bool {
-    let about = MachineQuestion::WhySlow;
-    *deed == Deed::ShowMachine { about }
 }
 
 /// The things of theirs that fit the words. When none does, the service has what matters now
@@ -206,16 +171,13 @@ fn theirs(glance: &Glance, clock: Clock) -> Vec<Theirs> {
         .collect()
 }
 
-/// Where this window can't show what the computer is doing, its line asks for it instead.
+/// How much memory is in use is an answer here, so its line asks for it.
 fn answered(mut offers: Vec<Offer>, text: &str) -> Vec<Offer> {
     for offer in &mut offers {
-        let measured = matches!(
-            offer.deed,
-            Deed::ShowMachine {
-                about: MachineQuestion::Memory | MachineQuestion::Processor
-            }
-        );
-        if measured && areas::missing(&offer.deed).is_some() {
+        if let Deed::ShowMachine {
+            about: MachineQuestion::Memory,
+        } = offer.deed
+        {
             offer.deed = Deed::Ask {
                 request: text.trim().to_owned(),
             };
@@ -261,9 +223,15 @@ pub fn ordered(
     question: Option<Offer>,
     found: Option<&Found>,
 ) -> Lines {
+    // The page about the computer is offered only when every word is about that, and there
+    // someone can do something about it. An amount of memory is an answer of its own.
+    let page = |offer: &Offer| match offer.deed {
+        Deed::ShowMachine { about } => about != MachineQuestion::Memory,
+        _ => false,
+    };
     let (exact, others): (Vec<_>, Vec<_>) = others
         .into_iter()
-        .partition(|offer| words.are(&offer.label));
+        .partition(|offer| page(offer) || words.are(&offer.label));
     // Whoever typed the beginning of a line means that line.
     let (begun, mut rest): (Vec<_>, Vec<_>) = others
         .into_iter()
@@ -380,6 +348,8 @@ fn is_same(a: &Deed, b: &Deed) -> bool {
     match (a, b) {
         (Deed::Compare { project: a, .. }, Deed::Compare { project: b, .. }) => a == b,
         (Deed::PrepareRun { .. }, Deed::PrepareRun { .. }) => true,
+        // One page shows who takes the time and the memory of the computer.
+        (Deed::ShowMachine { .. }, Deed::ShowMachine { .. }) => true,
         _ => a == b || setting(a).is_some() && setting(a) == setting(b),
     }
 }
@@ -423,13 +393,13 @@ mod tests {
         let about = Some(SettingName::Theme);
         let choices = offer("Other colours", Deed::ShowSettings { about });
         let wrap = offer("Wrap", set(Setting::WrapLines(true)));
-        let about = MachineQuestion::Memory;
-        let memory = offer("Memory", Deed::ShowMachine { about });
+        let about = MachineQuestion::Storage;
+        let space = offer("Space", Deed::ShowMachine { about });
         assert_eq!(possible(vec![colours.clone(), choices]), []);
-        let left = possible(vec![colours.clone(), wrap.clone(), memory.clone()]);
+        let left = possible(vec![colours.clone(), wrap.clone(), space.clone()]);
         assert_eq!(left, [wrap]);
-        let left = possible(vec![colours, memory]);
-        assert_eq!(labels(&left), ["Memory"]);
+        let left = possible(vec![colours, space]);
+        assert_eq!(labels(&left), ["Space"]);
         assert!(matches!(left[0].deed, Deed::NotPossible { .. }));
     }
 
@@ -483,6 +453,22 @@ mod tests {
         ];
         assert_eq!(labels(&lines.above), above);
         assert!(lines.below.is_empty(), "Nobody asked for files");
+        let busy = Deed::ShowMachine {
+            about: MachineQuestion::Processor,
+        };
+        let request = "what is using the processor".to_owned();
+        let lines = ordered(
+            &Words::new(&request),
+            heard(vec![
+                offer("What keeps it busy", Deed::Ask { request }),
+                offer("What keeps the processor busy", busy),
+            ]),
+            vec![offer("See what's running", Deed::ShowMachine { about })],
+            question.clone(),
+            None,
+        );
+        let above = ["See what's running", "What keeps it busy", "Ask"];
+        assert_eq!(labels(&lines.above), above);
         // "HourTick" could be a file, so what was found stands before the question.
         let inside = vec![offer("Find it in files", find("find HourTick"))];
         let lines = ordered(

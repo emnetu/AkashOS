@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use akash_proto::{
     AskedBy, Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer,
-    RunCursor, RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunUpdates,
+    RunCursor, RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunUpdates, in_short,
 };
 use akash_space::Size;
 use leptos::prelude::*;
@@ -544,6 +544,16 @@ fn question_id(run: &RunId, q: &RunQuestion) -> String {
     format!("run:{}:{}", run.0, q.first.0)
 }
 
+fn question_line(task: &str, names: &[String], q: &RunQuestion) -> String {
+    let (last, others) = names.split_last().expect("a question has an agent");
+    let who = if others.is_empty() {
+        format!("“{}”: {last} asks", in_short(task))
+    } else {
+        format!("{} and {last} ask the same:", others.join(", "))
+    };
+    format!("{who} “{}…{}”", q.before.0, q.after.0)
+}
+
 /// Use the stream's checked groups for the flag as well as the answer. It
 /// includes questions for runs that no longer have a project on the sheet.
 pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
@@ -574,12 +584,13 @@ pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
                 .iter()
                 .find(|p| crew.in_place(run, **p))
                 .or_else(|| places.iter().find(|p| p.desk))?;
+            let holds_up: Vec<_> = group.iter().map(|r| crew.label(r)).collect();
             let need = Need {
                 id: question_id(&run.run_id, q),
-                asks: format!("{} asks: “{}…{}”", crew.label(run), q.before.0, q.after.0),
+                asks: question_line(&run.task, &holds_up, q),
                 since_ms: q.asked_ms,
                 by_ms: None,
-                holds_up: group.iter().map(|r| crew.label(r)).collect(),
+                holds_up,
                 from: NeedFrom::Run {
                     run: run.run_id.clone(),
                 },
@@ -702,6 +713,30 @@ pub fn Rail() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_single_question_leads_with_its_task() {
+        let runs = sample::twelve();
+        let group = together::waiting(&runs).remove(0);
+        let names: Vec<_> = group.iter().map(|r| r.name.clone()).collect();
+        let q = group[0].question.as_ref().unwrap();
+        assert_eq!(
+            question_line("Check\n  the prices.", &names[..1], q),
+            "“Check the prices”: Moss asks “On an invoice, prices are shown ….”"
+        );
+        assert_eq!(
+            question_line(
+                "Check the prices printed on international invoices.",
+                &names[..1],
+                q
+            ),
+            "“Check the prices printed on …”: Moss asks “On an invoice, prices are shown ….”"
+        );
+        assert_eq!(
+            question_line(&group[0].task, &names, q),
+            "Moss, Wren and Pip ask the same: “On an invoice, prices are shown ….”"
+        );
+    }
 
     #[test]
     fn stream_changes_one_agent_in_place_and_drops_only_removed_runs() {

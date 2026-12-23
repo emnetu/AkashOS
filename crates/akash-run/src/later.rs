@@ -62,7 +62,7 @@ const RULES: &[Rule] = &[
         kind: RunsLaterKind::Ci,
         why: "It decides who has to look at a change before it goes in.",
         gone: "It decided who has to look at a change before it goes in. Maybe nobody has to now.",
-        files: "codeowners",
+        files: "codeowners renovate.json*",
     },
     Rule {
         kind: RunsLaterKind::Agents,
@@ -89,7 +89,7 @@ const RULES: &[Rule] = &[
             .vscode/ .idea/ .vs/ .zed/ .fleet/ .run/ .devcontainer/ .gitpod/ .helix/ .nova/
             .theia/ .vim/ .nvim/ .emacs.d/ .settings/ assets/editor/
             .devcontainer.json .gitpod.yml .devfile.yaml devfile.yaml .project .exrc .vimrc
-            .gvimrc _vimrc .nvimrc .nvim.lua .lvimrc .lazy.lua .dir-locals*.el
+            .gvimrc _vimrc .nvimrc .nvim.lua .lvimrc .lazy.lua .dir-locals*.el nbproject/
             .ycm_extra_conf.py hie.yaml .gdbinit .lldbinit tasks.vs.json launch.vs.json
             *.code-workspace *.sublime-project *.uproject *.uplugin project.godot
         ",
@@ -102,6 +102,7 @@ const RULES: &[Rule] = &[
             *.lock *.lockb *.lockfile *.lock.json *.lock.hcl *-lock.json *-lock.y*ml
             npm-shrinkwrap.json go.sum go.work.sum gems.locked cartfile.resolved
             package.resolved pylock*.toml cabal.project.freeze verification-metadata.xml
+            manifest.toml juliamanifest.toml
         ",
     },
     Rule {
@@ -118,7 +119,9 @@ const RULES: &[Rule] = &[
             composer.json packages.config nuget.config /global.json dotnet-tools.json *.nuspec
             libs.versions.toml pubspec.y*ml podfile *.podspec cartfile* package.swift
             package@swift*.swift mix.exs rebar.config* *.cabal stack.yaml *.opam *.rockspec
-            cpanfile vcpkg*.json conanfile.* brewfile devbox.json
+            cpanfile vcpkg*.json conanfile.* brewfile devbox.json paket.dependencies
+            pluginfile mintfile berksfile puppetfile aptfile shard.yml *.nimble gleam.toml
+            project.toml juliaproject.toml packages/manifest.json
         ",
     },
     Rule {
@@ -131,24 +134,39 @@ const RULES: &[Rule] = &[
             tauri.conf.json* tauri.*.conf.json
             makefile makefile.* gnumakefile *.mk cmakelists.txt *.cmake cmake*presets.json
             configure configure.ac configure.in *.m4 meson.build meson.options
-            meson_options.txt build.zig build.zig.zon *.gyp *.gypi *.gn .gn sconstruct
-            sconscript wscript premake*.lua xmake.lua dune dune-project setup.hs build.sbt
-            build.xml build.pl build.cake build workspace *.bazel *.bzl .bazelrc .buckconfig*
-            buck pants.toml
+            meson_options.txt *.wrap *.ninja *.mak *.pro *.pri *.spec pkgbuild
+            build.zig build.zig.zon *.gyp *.gypi *.gn .gn sconstruct
+            sconscript wscript premake*.lua xmake.lua dune dune-project dune-workspace setup.hs
+            cabal.project* *.sbt project/build.properties build.sc build.mill* build.xml build.pl
+            dist.ini *.cake build.fsx build workspace *.bazel *.bzl .bazelrc .buckconfig* buck
+            pants.toml build.y*ml dub.json dub.sdl nim.cfg *.nims configure.win configure.ucrt
+            project.clj deps.edn build.clj build.boot bb.edn shadow-cljs.edn config/*.exs
+            magefile.go magefiles/ analysis_options.y*ml dart_test.yaml
+            bacon.toml release.toml deny.toml clippy.toml meta-inf/services/
             pom.xml gradlew mvnw gradle-wrapper.properties gradle.properties *.gradle
-            *.gradle.kts *.csproj *.fsproj *.vbproj *.vcxproj *.proj *.props *.targets *.rsp
-            *.tt *.pubxml *.runsettings *.sln *.slnx launchsettings.json *.pbxproj *.xcconfig
-            *.xcscheme
-            setup.py setup.cfg tox.ini tox.toml pytest.ini conftest.py noxfile.py hatch.toml
-            hatch_build.py mypy.ini pylintrc .pylintrc .flake8 fabfile.py dodo.py doc/conf.py
-            docs/conf.py source/conf.py
-            justfile .justfile taskfile.y*ml taskfile.dist.y*ml rakefile *.rake vagrantfile
-            earthfile tiltfile guardfile capfile fastfile dangerfile snakefile
-            dockerfile dockerfile.* *.dockerfile containerfile containerfile.*
-            docker-compose*.y*ml compose.y*ml compose.*.y*ml *.nix
-            gulpfile.* gruntfile.* jakefile jakefile.* webpack.*.[jt]s ember-cli-build.js
+            *.gradle.kts *.*proj *.*proj.user *.props *.targets *.rsp *.tt *.pubxml
+            *.runsettings *.sln* launchsettings.json *.pbxproj *.xcconfig *.xcscheme
+            setup.py setup.cfg tox.ini tox.toml pytest.ini pytest.toml conftest.py noxfile.py
+            hatch.toml hatch_build.py build.py mypy.ini pylintrc .pylintrc .flake8 fabfile.py
+            dodo.py locustfile.py doc/conf.py docs/conf.py source/conf.py
+            justfile .justfile *.just taskfile.y*ml taskfile.dist.y*ml rakefile *.rake thorfile
+            vagrantfile earthfile tiltfile guardfile capfile fastfile dangerfile snakefile
+            spec_helper.rb rails_helper.rb test_helper.* pest.php
+            dockerfile dockerfile.* *.dockerfile containerfile containerfile.* *.containerfile
+            docker-bake*.hcl docker-bake*.json docker-compose*.y*ml compose.y*ml compose.*.y*ml *.nix
+            snapcraft.y*ml gulpfile.* gulpfile.js/ gruntfile.* jakefile jakefile.*
+            webpack.*.[jt]s ember-cli-build.js gatsby-*.[jt]s config-overrides.js package-scripts.js
+            package-scripts.y*ml electron-builder.y*ml electron-builder.[jt]*
             *.config.[jt]s *.config.[cm][jt]s *.conf.[jt]s *.conf.[cm][jt]s .*rc.[jt]s
-            .*rc.[cm][jt]s babel.config.json jest.config.json angular.json
+            .*rc.[cm][jt]s babel.config.json jest.config.json angular.json tsconfig*.json
+            jsconfig*.json nodemon*.json project.json app.json eas.json biome.json* tslint.json
+            jest*.[jt]s jest*.[cm][jt]s vitest*.[jt]s vitest*.[cm][jt]s
+            *.workspace.[jt]s *.workspace.[cm][jt]s *.workspace.json
+            *.setup.[jt]s *.setup.[cm][jt]s *.teardown.[jt]s *.teardown.[cm][jt]s
+            setuptests.*[jt]s* setup-tests.*[jt]s* test-setup.*[jt]s* setup-jest.*[jt]s*
+            setup-vitest.*[jt]s* global-setup.*[jt]s* globalsetup.*[jt]s*
+            global-teardown.*[jt]s* globalteardown.*[jt]s*
+            cypress.json cypress/support/ cypress/plugins/ testem.js* nightwatch.json mocha.opts
             phpunit.xml* phpstan.neon* .php-cs-fixer* .rubocop*.yml .rspec .release-it.*
             .goreleaser.y*ml goreleaser.y*ml skaffold.y*ml mise.toml mise.*.toml .mise.toml
             .mise.*.toml
@@ -174,11 +192,24 @@ const RULES: &[Rule] = &[
     },
     Rule {
         kind: RunsLaterKind::Program,
+        why: "It decides what is set up on servers, and can run commands while doing so.",
+        gone: "It decided what is set up on servers. The next time, what it set up may be taken down.",
+        files: "
+            *.tf *.tf.json *.tofu *.tofu.json *.tfbackend terragrunt*.hcl root.hcl *.pkr.hcl
+            *.nomad *.nomad.hcl pulumi.y*ml pulumi.*.y*ml cdk.json cdktf.json
+            serverless.y*ml serverless.[jt]s* firebase.json *.bicep helmfile.y*ml chart.yaml
+            kustomization.y*ml playbook*.y*ml
+        ",
+    },
+    Rule {
+        kind: RunsLaterKind::Program,
         why: "A program that starts here reads it by itself and can run commands from it.",
         gone: "A program that starts here read it by itself. It may act differently now.",
         files: "
             sitecustomize.py usercustomize.py *.pth ipython_config.py jupyter*config.py
-            node.config.json ansible.cfg web.config caddyfile crontab
+            node.config.json ansible.cfg web.config caddyfile crontab procfile.* mprocs.y*ml
+            process-compose*.y*ml gunicorn.conf.py celeryconfig.py supervisord.conf php.ini
+            dbt_project.yml user.clj startup.m
         ",
     },
     Rule {
@@ -334,12 +365,21 @@ mod tests {
                 "Dockerfile.dev docker-compose.prod.yml taskfile.yaml .bazelrc docs/conf.py",
             ),
             (Build, ".mocharc.cjs .prettierrc.js .rubocop.yml"),
+            (
+                Build,
+                "vitest.workspace.ts jest.setup.js src/setupTests.ts e2e/auth.setup.mts tsconfig.json",
+            ),
+            (
+                Build,
+                "src/Shop.csproj src/Shop.csproj.user config/runtime.exs",
+            ),
             (Script, "tools/run.ps1"),
             (
                 Program,
                 "sitecustomize.py lib/site.pth assets/desktop.ini .mocharc.yml",
             ),
             (Program, ".newtool/setup.json web/.newtool.toml"),
+            (Program, "Procfile.dev infra/main.tf serverless.ts"),
         ] {
             for path in paths.split(' ') {
                 assert_eq!(kind(path), Some(expected), "{path}");
@@ -354,6 +394,10 @@ mod tests {
             "src/conf.py",
             "locales/en/global.json",
             "requirements/booking.md",
+            "docs/serverless.md",
+            "docs/test-setup.md",
+            "src/setup.ts",
+            "src/workspace.ts",
             "assets/.gitkeep",
             ".changeset/quiet-owls.md",
         ] {

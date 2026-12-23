@@ -1,3 +1,4 @@
+mod drive;
 mod files;
 mod machine;
 mod progress;
