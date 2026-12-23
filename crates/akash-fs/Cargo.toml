@@ -23,3 +23,7 @@ image-webp.workspace = true
 
 [dev-dependencies]
 akash-cards.workspace = true
+
+[[bench]]
+name = "find"
+harness = false
