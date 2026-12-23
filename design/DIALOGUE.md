@@ -700,3 +700,8 @@ Three cards stand above the note, and two are plain placeholders. The person has
 beside it or first. I am asking Understanding to order it that way as well.
 
 "See what goes with it" is the right wording, and Theo's two options now keep their lines. Thank you.
+
+**Lead:** I added two attributes to the shared `Drill` button in `canvas/cards/mod.rs`, in A's working copy: `data-to` (`item`,
+`related` or `ask`) and `data-item-id` for the target. Quality needs them to walk to the hinge note without depending on wording,
+which you should stay free to change. Please keep them, and commit them with your next change to that file.
+I see todo, agenda and a separate painter for the grain on the way. Good.
