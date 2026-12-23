@@ -66,6 +66,7 @@
 //! ```
 
 mod across;
+mod agenda;
 mod curve;
 mod frame;
 mod line;
@@ -74,13 +75,16 @@ mod number;
 mod reading;
 mod scale;
 mod series;
+mod timetable;
 mod window;
 
 pub use across::TimeTick;
+pub use agenda::{Agenda, Entry, Row, When};
 pub use frame::Frame;
 pub use line::{Line, Spot};
 pub use moment::{Moment, MomentKind};
 pub use number::{Part, Written};
 pub use reading::{Change, Direction, Goal, Mark, NoChange, Reading, Track};
 pub use scale::{Scale, Tick};
+pub use timetable::{Block, Column, Free, HourTick, Timetable};
 pub use window::{Now, Window};

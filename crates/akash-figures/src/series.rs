@@ -3,9 +3,7 @@
 
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::window::{DAY, Now, Window, narrow};
-
-const HOUR: i64 = 3_600_000;
+use crate::window::{DAY, HOUR, Now, Window, narrow};
 
 /// A recorded value and the interval it counts for. Interval 0 is the newest.
 #[derive(Debug, Clone, Copy, PartialEq)]
