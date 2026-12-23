@@ -1,0 +1,48 @@
+/* What the frame calls things, in the values of the look. The values are in `tokens.css`
+   and the parts in `parts.css`, so a new look changes those two. */
+
+.w {
+  --w-face: var(--plain);
+  --w-mono: var(--code);
+  --w-text: var(--size-body);
+  --w-small: var(--size-meta);
+  --w-read: var(--read-size);
+  --w-name: var(--size-sentence);
+  --w-code: var(--size-code);
+  --w-tight: var(--leading-compact);
+  --w-loose: var(--leading-text);
+
+  --w-1: var(--space-1);
+  --w-2: var(--space-2);
+  --w-3: var(--space-3);
+  --w-4: var(--space-4);
+  --w-5: var(--space-6);
+
+  /* A card, a project from far away, the bar one asks in, a box in a card, a button, one
+     choice of a switch, the label of a key */
+  --w-corner-card: var(--radius);
+  --w-corner-bar: var(--radius-bar);
+  --w-corner-row: var(--radius-row);
+  --w-corner-box: var(--inner);
+  --w-corner-button: var(--control);
+  --w-corner-option: var(--radius-option);
+  --w-corner-key: var(--radius-key);
+
+  --w-ground: var(--wall);
+  --w-sheet: var(--surface);
+  --w-over: var(--rule);
+  --w-lift: 0 0.5rem 1.75rem rgba(var(--tint-dark), 0.22);
+
+  --w-ink: var(--ink);
+  --w-ink-2: var(--quiet);
+  --w-line: var(--rule);
+  --w-edge: var(--edge);
+  --w-accent: var(--focus);
+  --w-needs-ink: var(--on-needs);
+  --w-needs-text: var(--needs);
+  --w-needs: var(--needs);
+
+  --w-swift: var(--quick);
+  --w-turn: 170ms;
+  --w-ease: var(--ease-both);
+}
