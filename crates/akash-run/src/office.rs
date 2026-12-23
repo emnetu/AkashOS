@@ -21,11 +21,13 @@ use tokio::{
 };
 
 use crate::{
-    Agent, Agents, Brief, Desk, Error, Result, called,
+    Agent, Agents, Brief, Desk, Error, Result,
+    answers::Told,
+    called,
     outlook::Looks,
     practice::Practice,
     question::{Asked, cause, choice_of, same, sentence, told, written},
-    store::{Record, Store, Told, Write},
+    store::{Record, Store, Write},
     tools::{Effect, SAID, said},
 };
 
@@ -36,8 +38,6 @@ const BLOCK: u64 = 1_000_000;
 const CURSOR: &str = "cursor";
 /// Bytes of a sentence in progress. What a model says beyond that isn't shown.
 const SAYING: usize = SAID * 4;
-/// Answers that a new conversation hears again.
-const ANSWERS: usize = 10;
 
 /// A project the person granted.
 #[derive(Clone)]
@@ -169,7 +169,7 @@ impl Draft {
             return String::new();
         };
         let choice = choice_of(&answer);
-        let told = told(&question, &answer, made);
+        let mut told = told(&question, &answer, made);
         let step = match &answer {
             RunReply::Choice { .. } => "You chose this answer.".into(),
             RunReply::Agent => "You left it to the agent, so its first answer counts.".into(),
@@ -204,23 +204,8 @@ impl Draft {
         self.record.question = Some(question);
         self.record.asking = None;
         self.state(RunState::Working, "It has your answer and goes on.");
+        self.add_unheard(&mut told);
         told
-    }
-
-    fn keep(&mut self, told: Told) {
-        let answers = &mut self.record.answers;
-        answers.push(told);
-        answers.drain(..answers.len().saturating_sub(ANSWERS));
-    }
-
-    /// Everything the person decided, for an agent that starts anew.
-    pub fn retell(&mut self) -> Vec<(String, String)> {
-        let answers = self.record.answers.iter_mut();
-        let heard = answers.map(|told| {
-            told.sent = true;
-            (told.asked.clone(), told.answer.clone())
-        });
-        heard.collect()
     }
 
     /// The lines the question shows are gone while the agent waits. It hears the result.
@@ -236,12 +221,14 @@ impl Draft {
             let because = "What it asked about has changed, so it looks again.";
             self.state(RunState::Working, because);
         }
-        format!(
+        let mut tell = format!(
             "There is no answer yet. The project has changed in what you asked about: {}. Look \
              again. If the project answers your question now, say so with found_answer. Ask \
              again if you still need the answer, and otherwise go on.",
             gone.join(", ")
-        )
+        );
+        self.add_unheard(&mut tell);
+        tell
     }
 
     /// Takes back a question that is still open. `why` is about `path`, if there is one.
@@ -549,13 +536,13 @@ impl Office {
     pub fn heard(&self, run: &RunId, stop: &Arc<AtomicBool>) {
         let now = self.kernel.now_ms();
         self.touch(run, stop, |live| {
-            let question = live.record.question.as_mut();
-            let Some(QuestionState::Answered { read_ms, .. }) = question.map(|q| &mut q.state)
-            else {
-                return false;
-            };
-            let news = read_ms.is_none();
-            read_ms.get_or_insert(now);
+            let mut news = false;
+            for question in live.record.heard() {
+                if let QuestionState::Answered { read_ms, .. } = &mut question.state {
+                    news |= read_ms.is_none();
+                    read_ms.get_or_insert(now);
+                }
+            }
             news
         });
     }

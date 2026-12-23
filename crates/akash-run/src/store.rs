@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use akash_kernel::Volume;
 use akash_proto::{
-    CheckpointId, LeftOut, LeftOutWhy, MayChange, PracticeStep, QuestionId, RunAbout, RunAgent,
-    RunChangeKind, RunId, RunQuestion, RunState, RunStep, Said,
+    CheckpointId, LeftOut, LeftOutWhy, MayChange, PracticeStep, RunAbout, RunAgent, RunChangeKind,
+    RunId, RunQuestion, RunState, RunStep, Said,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use redb::{ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Error, Result,
+    answers::Told,
     blocks::{Data, ended_like},
     copy::Changed,
     handover::{Handed, Listed},
@@ -148,16 +149,6 @@ impl Mark {
     pub fn received(&self) -> bool {
         self.found || self.read
     }
-}
-
-/// An answer from the person, as the agent hears it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Told {
-    pub question: QuestionId,
-    pub asked: String,
-    pub answer: String,
-    /// The agent has heard it. Until then it comes with the next thing the agent hears.
-    pub sent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

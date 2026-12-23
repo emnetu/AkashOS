@@ -3,14 +3,20 @@
 
 use std::collections::BTreeMap;
 
-use akash_proto::{QuestionState, RunPlace, RunQuestion, RunStepKind, Said};
+use akash_proto::{
+    QuestionId, QuestionState, Run, RunAnswer, RunPlace, RunQuestion, RunReply, RunState,
+    RunStepKind, Said,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::{
+    Error, Result, Runs,
+    answers::Told,
     copy::{Copy, No, Tried, Trouble},
-    office::Draft,
-    question::{TEXT, short, show},
+    office::{Draft, active},
+    question::{TEXT, choice_of, sentence, short, show, told},
+    runs::checked,
     store::Record,
     tools::{Effect, Then, said},
 };
@@ -107,6 +113,97 @@ impl Draft {
             earlier.push(question);
             earlier.drain(..earlier.len().saturating_sub(EARLIER));
         }
+    }
+
+    /// The person decides what the agent had found out itself.
+    fn decide(&mut self, id: &QuestionId, answer: RunReply) -> Result<()> {
+        let question = self.record.found(id);
+        let Some((question, found, place)) = question.and_then(|question| {
+            let QuestionState::Found { answer, place, .. } = &question.state else {
+                return None;
+            };
+            let (found, place) = (answer.clone(), place.clone());
+            Some((question, found, place))
+        }) else {
+            return Err(Error::Conflict(
+                "This question already has an answer.".into(),
+            ));
+        };
+        if matches!(answer, RunReply::Agent) {
+            return Err(Error::Invalid(
+                "The agent goes on with what it found. Say what should be different.",
+            ));
+        }
+        let answer = checked(question, answer)?;
+        let heard = format!(
+            "{}\nThat counts now, not what you had found yourself: {}\nChange whatever doesn't \
+             fit it.",
+            told(question, &answer, None),
+            found.0,
+        );
+        let told = Told {
+            question: id.clone(),
+            asked: sentence(question),
+            answer: heard,
+            sent: false,
+        };
+        let choice = choice_of(&answer).and_then(|choice| question.choices.get(choice));
+        let chosen = choice.map(|choice| choice.answer.clone());
+        let text = match &answer {
+            RunReply::Words { text } => format!("You decided this yourself: {text}"),
+            RunReply::Choice { .. } | RunReply::Agent => "You decided this yourself.".into(),
+        };
+        let path = place.path.clone();
+        question.place = Some(place);
+        question.state = QuestionState::Answered {
+            at_ms: self.now_ms,
+            answer,
+            read_ms: None,
+            used: None,
+        };
+        self.keep(told);
+        let step = self.step(RunStepKind::Answered, text);
+        (step.path, step.said) = (Some(path), chosen);
+        Ok(())
+    }
+}
+
+impl Record {
+    pub fn found(&mut self, id: &QuestionId) -> Option<&mut RunQuestion> {
+        let mut questions = self.earlier.iter_mut().chain(&mut self.question);
+        questions.find(|question| {
+            question.question_id == *id && matches!(question.state, QuestionState::Found { .. })
+        })
+    }
+}
+
+impl Runs {
+    /// An agent at work hears it with its next step. One that has ended goes on at once.
+    pub(crate) fn decide(&self, request: RunAnswer) -> Result<Run> {
+        let office = &self.0;
+        let run = &request.run_id;
+        let project = self.place_of(&office.record(run)?)?.project.clone();
+
+        let _applying = self.applying();
+        let _alone = office.alone();
+        let mut draft = office.draft(run)?;
+        if draft.record.applied.is_some() {
+            let why = "Its result is in your project. Undo that first.";
+            return Err(Error::Conflict(why.into()));
+        }
+        draft.decide(&request.question_id, request.answer)?;
+        if active(draft.record.state) {
+            return office.save(draft, |_, _| Ok(()));
+        }
+        let agent = office.agent_of(&draft.record)?;
+        office.room()?;
+        let renewed = self.renew_rules(&mut draft)?;
+        if let Some(renewed) = renewed {
+            draft.step(RunStepKind::Resumed, renewed);
+        }
+        let brief = self.again(&mut draft, None)?;
+        draft.state(RunState::Working, "It has your answer and goes on.");
+        self.go_on(draft, project, agent, brief)
     }
 }
 

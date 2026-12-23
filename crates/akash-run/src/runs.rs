@@ -6,7 +6,7 @@ use std::{
 };
 
 use akash_checkpoints::Checkpoints;
-use akash_kernel::SharedKernel;
+use akash_kernel::{Project, SharedKernel};
 use akash_proto::{
     CheckpointId, MayChange, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunChange,
     RunDetail, RunId, RunQuestion, RunRead, RunReply, RunResume, RunStart, RunState, RunStep,
@@ -15,7 +15,7 @@ use akash_proto::{
 use tokio::{sync::watch, task::spawn_blocking, time::sleep};
 
 use crate::{
-    Agents, Before, Brief, Error, Place, Result, called,
+    Agent, Agents, Before, Brief, Error, Place, Result, called,
     copy::{Copy, Trouble},
     given,
     handover::in_its_copy,
@@ -270,7 +270,10 @@ impl Runs {
     pub fn answer(&self, request: RunAnswer) -> Result<Run> {
         let office = &self.0;
         let (run, id) = (&request.run_id, &request.question_id);
-        let before = office.record(run)?;
+        let mut before = office.record(run)?;
+        if before.found(id).is_some() {
+            return self.decide(request);
+        }
         let answer = checked(open_question(&before, id)?, request.answer)?;
         let project = self.place_of(&before)?.project.clone();
 
@@ -414,11 +417,23 @@ impl Runs {
         if let Some(renewed) = renewed {
             draft.step(RunStepKind::Resumed, renewed);
         }
+        draft.state(RunState::Working, "It goes on from where it was.");
+        self.go_on(draft, project, agent, brief)
+    }
+
+    /// What it had handed over doesn't count any more.
+    pub(crate) fn go_on(
+        &self,
+        mut draft: Draft,
+        project: Arc<dyn Project>,
+        agent: Arc<dyn Agent>,
+        brief: Brief,
+    ) -> Result<Run> {
+        let run = draft.record.run_id.clone();
         (draft.record.report, draft.record.handed) = (None, None);
         (draft.record.listed, draft.record.seen) = (None, false);
-        draft.state(RunState::Working, "It goes on from where it was.");
-        let shown = office.save(draft, |write, _| write.forget_known(run))?;
-        office.employ(run, project, agent, brief);
+        let shown = self.0.save(draft, |write, _| write.forget_known(&run))?;
+        self.0.employ(&run, project, agent, brief);
         Ok(shown)
     }
 
@@ -435,7 +450,7 @@ impl Runs {
     }
 
     /// What an agent hears that goes on with a run in a new conversation.
-    fn again(&self, draft: &mut Draft, words: Option<String>) -> Result<Brief> {
+    pub(crate) fn again(&self, draft: &mut Draft, words: Option<String>) -> Result<Brief> {
         let answered = draft.retell();
         let record = &draft.record;
         Ok(Brief {
@@ -533,6 +548,13 @@ fn open_question<'a>(record: &'a Record, id: &QuestionId) -> Result<&'a RunQuest
     };
     Err(Error::Conflict(match &question.state {
         QuestionState::Open if question.question_id == *id => return Ok(question),
+        _ if record
+            .earlier
+            .iter()
+            .any(|earlier| earlier.question_id == *id) =>
+        {
+            "This question already has an answer.".into()
+        }
         _ if question.question_id != *id => {
             "The agent has asked something else since. Look at it first.".into()
         }
@@ -549,7 +571,7 @@ fn open_question<'a>(record: &'a Record, id: &QuestionId) -> Result<&'a RunQuest
     }))
 }
 
-fn checked(question: &RunQuestion, answer: RunReply) -> Result<RunReply> {
+pub(crate) fn checked(question: &RunQuestion, answer: RunReply) -> Result<RunReply> {
     match answer {
         RunReply::Words { text } => Ok(RunReply::Words {
             text: words(&text, WORDS).ok_or(WORDLESS)?,

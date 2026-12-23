@@ -8,6 +8,7 @@
 //! and gets nothing but a [`Brief`] and a [`Desk`]. See the README for what is guaranteed.
 
 mod agent;
+mod answers;
 mod apply;
 mod blocks;
 mod called;
