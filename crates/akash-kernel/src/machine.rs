@@ -11,6 +11,7 @@ mod process;
 mod report;
 #[cfg(any(all(target_os = "linux", feature = "pty-worker"), test))]
 mod session;
+mod slow;
 mod work;
 #[cfg(target_os = "linux")]
 pub(crate) use monitor::Monitor;
@@ -20,7 +21,7 @@ pub use work::{Workload, Workloads};
 
 use std::{collections::VecDeque, time::Duration};
 
-use akash_proto::{MachineOwner, MachineReading, MachineSample, MachineScope, WorkloadReading};
+use akash_proto::{MachineReading, MachineSample, MachineScope, WorkloadReading};
 use tokio::sync::watch;
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -72,6 +73,7 @@ impl MachineSubscription {
 struct Feed {
     current: Option<(Duration, MachineReading)>,
     history: VecDeque<(Duration, MachineSample)>,
+    slowdown: slow::Slowdown,
 }
 
 impl Feed {
@@ -94,7 +96,7 @@ impl Feed {
         {
             self.history.push_back((at, prior.current));
         }
-        let why_slow = explain(&current, &workloads);
+        let why_slow = self.slowdown.explain(now, &current, &workloads);
         self.current = Some((
             now,
             MachineReading {
@@ -119,46 +121,6 @@ fn empty(scope: MachineScope, at_ms: i64) -> MachineSample {
         network_in_bytes_per_second: None,
         network_out_bytes_per_second: None,
     }
-}
-
-fn explain(sample: &MachineSample, workloads: &[WorkloadReading]) -> String {
-    let place = match sample.scope {
-        MachineScope::Container => "the AkashOS container",
-        MachineScope::WorkspaceContainer => "the workspace container",
-        MachineScope::VirtualMachine => "the virtual machine",
-        MachineScope::Computer => "this computer",
-        MachineScope::Unavailable => {
-            return "Machine readings are not available here, so I can't tell what slowed down."
-                .into();
-        }
-    };
-    if sample.volumes_free_bytes == Some(0) {
-        return format!("There is no space left for AkashOS to save more data in {place}.");
-    }
-    if let (Some(used), Some(limit)) = (sample.memory_used_bytes, sample.memory_limit_bytes)
-        && limit > 0
-        && u128::from(used) * 100 >= u128::from(limit) * 95
-    {
-        return format!("Almost all the memory available to {place} is in use.");
-    }
-    if sample.processor_percent.is_some_and(|p| p >= 90.0) {
-        if let Some(work) = workloads.iter().find(|work| {
-            work.scope == sample.scope
-                && work.at_ms == sample.at_ms
-                && work.processor_percent.is_some_and(|p| p > 50.0)
-        }) {
-            let who = match work.owner {
-                MachineOwner::AkashOs => "AkashOS itself",
-                MachineOwner::Provider { .. } => "An AI provider's program",
-                MachineOwner::Agent { .. } => "An agent",
-                MachineOwner::DevServer { .. } => "A development server",
-                MachineOwner::Terminal { .. } => "A terminal session",
-            };
-            return format!("{who} is using most of the processor time available to {place}.");
-        }
-        return format!("Almost all the processor time available to {place} is in use.");
-    }
-    "These readings don't tell me why the computer is slow.".into()
 }
 
 #[cfg(test)]
@@ -189,10 +151,10 @@ mod tests {
         .unwrap()
         .at_fixed_time(1200);
         let mut sub = kernel.subscribe_machine().unwrap();
-        assert_eq!(
-            sub.next().await.unwrap().current,
-            empty(MachineScope::Unavailable, 1200)
-        );
+        let reading = sub.next().await.unwrap();
+        assert_eq!(reading.current, empty(MachineScope::Unavailable, 1200));
+        #[cfg(windows)]
+        assert!(reading.why_slow.contains("Task Manager"));
         assert!(sub.next().await.is_none());
     }
 
@@ -221,31 +183,5 @@ mod tests {
         tick(12_000);
         let mut after_gap = MachineSubscription::new(sender.subscribe());
         assert!(after_gap.next().await.unwrap().history.is_empty());
-    }
-
-    #[test]
-    fn a_busy_workspace_or_old_reading_does_not_explain_a_busy_service() {
-        let mut service = empty(MachineScope::Container, 3200);
-        service.network_in_bytes_per_second = Some(100_000_000);
-        assert!(explain(&service, &[]).contains("don't tell"));
-        service.processor_percent = Some(96.0);
-        let mut work = WorkloadReading {
-            owner: MachineOwner::Agent {
-                run_id: akash_proto::RunId("a".into()),
-            },
-            scope: MachineScope::WorkspaceContainer,
-            processor_percent: Some(92.0),
-            at_ms: 3200,
-            resident_bytes: None,
-        };
-        let why = |work| explain(&service, &[work]);
-        assert!(!why(work.clone()).contains("agent"));
-        work.scope = MachineScope::Container;
-        assert!(why(work.clone()).contains("An agent"));
-        work.at_ms = 2200;
-        assert!(!why(work).contains("agent"));
-        service.memory_used_bytes = Some(975);
-        service.memory_limit_bytes = Some(1000);
-        assert!(explain(&service, &[]).contains("memory available to the AkashOS container"));
     }
 }
