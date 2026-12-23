@@ -4,10 +4,15 @@ use akash_agent::Agent;
 use akash_fs::AkashFs;
 use akash_kernel::{LinuxKernel, SharedKernel};
 use akash_proto::{Boot, Settings};
-use axum::{Json, Router, extract::State, routing::get};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    routing::get,
+};
 use tower_http::services::ServeDir;
 
 struct Services {
+    fs: Arc<AkashFs>,
     kernel: SharedKernel,
     agent: Agent,
 }
@@ -22,8 +27,7 @@ async fn main() -> anyhow::Result<()> {
 
     let kernel: SharedKernel = Arc::new(LinuxKernel::from_env()?);
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
-    fs.seed_if_empty()?;
-    let agent = Agent::new(fs, kernel.clone())?;
+    let agent = Agent::new(fs.clone(), kernel.clone())?;
     let listener = tokio::net::TcpListener::from_std(kernel.surface_listener()?)?;
     tracing::info!("AkashOS is ready at http://{}", listener.local_addr()?);
 
@@ -33,12 +37,21 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/boot", get(boot))
         .fallback_service(ServeDir::new(surface))
-        .with_state(Arc::new(Services { kernel, agent }));
+        .with_state(Arc::new(Services { fs, kernel, agent }));
     axum::serve(listener, app).await?;
     Ok(())
 }
 
-async fn boot(State(services): State<Arc<Services>>) -> Json<Boot> {
+#[derive(serde::Deserialize)]
+struct BootQuery {
+    #[serde(default)]
+    utc_offset_min: i32,
+}
+
+async fn boot(State(services): State<Arc<Services>>, Query(query): Query<BootQuery>) -> Json<Boot> {
+    if let Err(error) = services.fs.prepare_sample_world(query.utc_offset_min) {
+        tracing::error!(%error, "could not prepare the sample world");
+    }
     Json(Boot {
         settings: Settings::default(),
         providers: services.agent.providers().await,

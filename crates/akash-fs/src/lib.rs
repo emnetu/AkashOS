@@ -45,8 +45,10 @@ impl AkashFs {
         Ok(Self { _kernel: kernel })
     }
 
-    /// Plants the bundled sample world in an empty store. Returns whether it did.
-    pub fn seed_if_empty(&self) -> Result<bool> {
+    /// Plants the bundled sample world in an empty store, around the person's local
+    /// day. On a later day, moves untouched sample items forward by whole days so
+    /// "today" in the sample world is always today. Returns whether anything changed.
+    pub fn prepare_sample_world(&self, _utc_offset_min: i32) -> Result<bool> {
         Ok(false)
     }
 

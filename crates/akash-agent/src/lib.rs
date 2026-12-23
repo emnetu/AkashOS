@@ -5,8 +5,8 @@ use std::sync::Arc;
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_proto::{
-    AgentEvent, Ask, Connect, Glance, Notice, NoticeReason, ProviderId, ProviderStatus, Stage,
-    Timing, ViewSpec,
+    AgentEvent, AskRequest, Connect, Glance, GlanceRequest, Notice, NoticeReason, ProviderId,
+    ProviderStatus, Stage, Timing, ViewSpec,
 };
 use tokio::sync::mpsc;
 
@@ -35,9 +35,9 @@ impl Agent {
     }
 
     /// The launcher's as-you-type answer. Local only.
-    pub fn glance(&self, seq: u32, _query: &str) -> Result<Glance> {
+    pub fn glance(&self, request: &GlanceRequest) -> Result<Glance> {
         Ok(Glance {
-            seq,
+            seq: request.seq,
             headline: None,
             detail: None,
             hits: Vec::new(),
@@ -50,7 +50,7 @@ impl Agent {
     /// Dropping the receiver cancels the work. `provider: None` stays local.
     pub async fn ask(
         &self,
-        _ask: Ask,
+        _request: AskRequest,
         _provider: Option<ProviderId>,
         out: mpsc::Sender<AgentEvent>,
     ) {

@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{DrillTarget, Item, ItemId, ViewSpec};
 
-/// `GET /api/boot`
+/// `GET /api/boot?utc_offset_min=-480`
+///
+/// The offset is the person's local time zone. The first boot plants the sample
+/// world around their local day.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Boot {
     pub settings: Settings,
@@ -78,6 +81,9 @@ pub struct GlanceRequest {
     /// Echoed back so the launcher can drop answers to older keystrokes.
     pub seq: u32,
     pub query: String,
+    /// Minutes to add to UTC for local time, so "today" means their today.
+    #[serde(default)]
+    pub utc_offset_min: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,6 +108,16 @@ pub struct Hit {
 }
 
 /// `POST /api/ask`: answers with newline-delimited [`AgentEvent`]s.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskRequest {
+    pub ask: Ask,
+    #[serde(default)]
+    pub utc_offset_min: i32,
+    /// Skip the connected provider for this one request.
+    #[serde(default)]
+    pub compose_locally: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Ask {
