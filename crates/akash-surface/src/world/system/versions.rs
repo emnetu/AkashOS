@@ -40,6 +40,12 @@ fn fits(version: &Checkpoint, words: &str, clock: &Clock) -> bool {
     words.split_whitespace().all(|word| line.contains(word))
 }
 
+/// Looking saves what is there now, if files have changed. Those would push the others away
+/// under someone's eyes, and in a project that always changes, each would lead to the next.
+fn is_shown(version: &Checkpoint) -> bool {
+    matches!(version.covers, Covers::Project { .. }) && !version.by_look
+}
+
 /// What going back to a version would change, or a sentence about why nobody can say.
 pub type Compared = Result<RestorePreview, String>;
 
@@ -57,9 +63,6 @@ pub struct Versions {
     pub compared: RwSignal<HashMap<CheckpointId, Compared>>,
     works: RwSignal<Vec<CheckpointWork>>,
     unsaved: RwSignal<Vec<CheckpointTrouble>>,
-    /// Looking saved these, because files had changed. They would push the others away under
-    /// someone's eyes, and in a project that always changes, each would lead to the next.
-    looked: StoredValue<Vec<CheckpointId>>,
     asked: StoredValue<u32>,
     /// Rises when nothing that was worked out before holds any more.
     round: StoredValue<u32>,
@@ -87,7 +90,6 @@ impl Versions {
                     compared: RwSignal::default(),
                     works: RwSignal::default(),
                     unsaved: RwSignal::default(),
-                    looked: StoredValue::default(),
                     asked: StoredValue::new(0),
                     round: StoredValue::new(0),
                     news: StoredValue::new(0),
@@ -152,11 +154,7 @@ impl Versions {
             project_id: project.clone(),
         };
         let mut all = live::post::<Vec<Checkpoint>>(LIST, &body, None).await?;
-        self.looked.with_value(|looked| {
-            all.retain(|version| {
-                matches!(version.covers, Covers::Project { .. }) && !looked.contains(&version.id)
-            });
-        });
+        all.retain(is_shown);
         Ok(all)
     }
 
@@ -215,7 +213,6 @@ impl Versions {
     /// The files are others now, so all of it has to be worked out again.
     pub fn forget(self) {
         self.round.update_value(|round| *round += 1);
-        self.looked.set_value(Vec::new());
         self.is_old.set(false);
         self.compared.update(HashMap::clear);
     }
@@ -254,21 +251,9 @@ impl Versions {
     }
 
     fn take(self, to: CheckpointId, answer: Result<RestorePreview, Refused>) {
-        match &answer {
-            Ok(now) => {
-                let is_listed = self.all.with_untracked(|all| {
-                    let mut all = all.iter().flatten();
-                    all.any(|version| version.id == now.seen)
-                });
-                self.looked.update_value(|looked| {
-                    if !is_listed && !looked.contains(&now.seen) {
-                        looked.push(now.seen.clone());
-                    }
-                });
-            }
-            // It had to go, to make room.
-            Err(refused) if refused.status == Some(404) => self.is_stale.set_value(true),
-            Err(_) => {}
+        // It had to go, to make room.
+        if matches!(&answer, Err(refused) if refused.status == Some(404)) {
+            self.is_stale.set_value(true);
         }
         self.compared.update(|compared| {
             if let Ok(now) = &answer {

@@ -3,18 +3,67 @@
 
 use akash_proto::{Ask, AskMemory, AskRequest, MemoryInput, MemoryScope, Remember};
 use leptos::{ev, prelude::*, task::spawn_local};
+use wasm_bindgen::JsCast;
+use web_sys::{Event, InputEvent};
 
 use super::{Book, World};
 use crate::live;
 
+/// A script can cause a trusted `input` without a `beforeinput`. A paste or
+/// drop can have both and still be reported as `insertText`.
+pub(crate) enum Edit {
+    Unknown,
+    Transfer,
+    Before(String, Option<String>),
+}
+
+impl Edit {
+    pub(crate) fn before(&mut self, event: &InputEvent, known: &str) {
+        if !matches!(self, Self::Transfer) {
+            *self = if event.is_trusted() && event_target_value(event) == known {
+                Self::Before(event.input_type(), event.data())
+            } else {
+                Self::Unknown
+            };
+        }
+    }
+
+    pub(crate) fn after(
+        &self,
+        event: &Event,
+        was: MemoryInput,
+        old: &str,
+        new: &str,
+    ) -> MemoryInput {
+        let (Self::Before(kind, data), Some(input)) = (self, event.dyn_ref::<InputEvent>()) else {
+            return MemoryInput::Pasted;
+        };
+        let trusted = input.is_trusted()
+            && input.input_type() == *kind
+            && input.data() == *data
+            && only_edit(old, new, data.as_deref().unwrap_or(""));
+        edited(was, trusted, Some(kind), data.as_deref() == Some(new))
+    }
+}
+
+/// Nothing else may have been written between the two events. Outside the
+/// insertion (empty for a deletion), both ends must come from the old line.
+fn only_edit(old: &str, new: &str, inserted: &str) -> bool {
+    let Some(kept) = new.len().checked_sub(inserted.len()) else {
+        return false;
+    };
+    kept <= old.len()
+        && (0..=kept).any(|at| {
+            let end = at + inserted.len();
+            new.get(at..end) == Some(inserted)
+                && old.starts_with(&new[..at])
+                && old.ends_with(&new[end..])
+        })
+}
+
 /// `whole` when nothing else is in the field, because the typing took the place of all that
 /// stood there. `Ctrl K` brings the last words back marked, so that one can write over them.
-pub(crate) fn edited(
-    was: MemoryInput,
-    trusted: bool,
-    kind: Option<&str>,
-    whole: bool,
-) -> MemoryInput {
+fn edited(was: MemoryInput, trusted: bool, kind: Option<&str>, whole: bool) -> MemoryInput {
     match kind {
         Some("insertText" | "insertCompositionText") if trusted && whole => MemoryInput::Typed,
         Some("insertText" | "insertCompositionText" | "insertFromComposition") if trusted => was,
@@ -163,6 +212,7 @@ mod tests {
         for kind in [
             Some("insertFromPaste"),
             Some("insertFromDrop"),
+            Some("insertReplacementText"),
             Some("historyUndo"),
             None,
         ] {
@@ -185,9 +235,25 @@ mod tests {
 
     #[test]
     fn writing_over_all_that_stood_there_makes_it_ones_own_words() {
-        let first = edited(Pasted, true, Some("insertText"), true);
-        assert_eq!(first, Typed);
-        assert_eq!(edited(first, true, Some("insertText"), false), Typed);
+        for kind in ["insertText", "insertCompositionText"] {
+            assert_eq!(edited(Pasted, true, Some(kind), false), Pasted);
+            let first = edited(Pasted, true, Some(kind), true);
+            assert_eq!(first, Typed);
+            assert_eq!(edited(first, true, Some("insertText"), false), Typed);
+        }
+    }
+
+    #[test]
+    fn a_keystroke_cannot_cover_another_write_to_the_field() {
+        assert!(only_edit("use red ink", "use blue ink", "blue"));
+        assert!(only_edit("use blue ink", "use ink", ""));
+        assert!(only_edit(
+            "a\u{304b}z",
+            "a\u{304b}\u{306a}z",
+            "\u{304b}\u{306a}"
+        ));
+        assert!(!only_edit("use red ink", "use blue ink.", "."));
+        assert!(!only_edit("use red ink", "use pen", ""));
     }
 
     #[test]

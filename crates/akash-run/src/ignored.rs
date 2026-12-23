@@ -10,6 +10,9 @@ use gix_glob::pattern::Case;
 
 use crate::copy::{Found, join, look};
 
+#[cfg(test)]
+mod tests;
+
 const BYTES: usize = 256 << 10;
 
 /// There are rules that can't be read, so nobody can tell what they leave out.

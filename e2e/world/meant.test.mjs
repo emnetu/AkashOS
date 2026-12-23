@@ -227,3 +227,37 @@ test("A setting is changed by saying it, and undone the same way", async () => {
   page.wrong = page.wrong.filter(line => !line.includes("429"));
   window.clean(page);
 });
+
+test("Typing over a recalled search can make a memory, pasting over it cannot", async () => {
+  await say("timeta");
+  await enter();
+  const field = page.getByTestId("ask");
+  const recall = async () => {
+    await page.keyboard.press("Control+k");
+    assert.deepEqual(await field.evaluate(f => [f.value, f.selectionStart, f.selectionEnd]), ["timeta", 0, 6]);
+  };
+
+  await recall();
+  await page.keyboard.type("remember that we always use pnpm here");
+  await enter();
+  await page.getByRole("button", { name: "Only when I say so" }).click({ timeout: 5000 });
+  await page.getByTestId("said").getByText("Remembered: we always use pnpm here").waitFor({ timeout: 5000 });
+
+  await recall();
+  // Even if the browser reports the insertion after a paste as ordinary insertText.
+  await field.dispatchEvent("paste");
+  await page.keyboard.insertText("remember that we always use yarn here");
+  await enter();
+  assert.match(await said(), /I can only remember words you type/);
+});
+
+test("A silent field change cannot save the old words or the new ones", async () => {
+  for (const oneMoreKey of [false, true]) {
+    await say("remember that we use red ink");
+    await page.getByTestId("ask").evaluate(field => { field.value = "remember that we use blue ink"; });
+    if (oneMoreKey) await page.keyboard.type(".");
+    await enter();
+    assert.match(await said(), /I can only remember words you type/);
+    assert.equal(await page.locator("#remember-question").count(), 0);
+  }
+});

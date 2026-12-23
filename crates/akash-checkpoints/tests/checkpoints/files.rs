@@ -202,12 +202,12 @@ fn forgetting_one_leaves_the_others_whole() {
 
     // The room is used again.
     let before = kernel.disk().len();
-    for at in 0..20 {
-        folder.write("own", [&noise(3 << 20)[..], &[at]].concat());
+    for at in 0..8 {
+        folder.write("own", [&[at], &noise(1 << 20)[..]].concat());
         let kept = folder.keep(&checkpoints, &["own"]).unwrap();
         checkpoints.forget(&kept).unwrap();
     }
-    assert!(kernel.disk().len() <= 4 * before.max(8 << 20));
+    assert!(kernel.disk().len() <= 2 * before);
 }
 
 #[test]

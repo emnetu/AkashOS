@@ -33,6 +33,7 @@ const SAID_LEAST: usize = 3;
 pub struct Asking {
     pub text: RwSignal<String>,
     source: StoredValue<MemoryInput>,
+    edit: StoredValue<memory::Edit>,
     /// Available only while carrying out the choice, never to a retry or a follow-up.
     pub(super) submitted: StoredValue<Option<(String, MemoryInput)>>,
     pub meant: Meant,
@@ -52,6 +53,7 @@ impl Asking {
         Self {
             text: RwSignal::new(String::new()),
             source: StoredValue::new(MemoryInput::Typed),
+            edit: StoredValue::new(memory::Edit::Unknown),
             submitted: StoredValue::new(None),
             meant: Meant::new(),
             open: RwSignal::new(false),
@@ -126,6 +128,7 @@ impl Asking {
     pub fn close(&self) {
         self.text.set(String::new());
         self.source.set_value(MemoryInput::Typed);
+        self.edit.set_value(memory::Edit::Unknown);
         self.open.set(false);
     }
 
@@ -139,12 +142,18 @@ impl Asking {
 
     fn write(&self, text: String, source: MemoryInput) {
         self.choose(0);
+        self.edit.set_value(memory::Edit::Unknown);
         self.source.set_value(if text.is_empty() {
             MemoryInput::Typed
         } else {
             source
         });
         self.text.set(text);
+    }
+
+    fn transfer(&self) {
+        self.source.set_value(MemoryInput::Pasted);
+        self.edit.set_value(memory::Edit::Transfer);
     }
 
     fn choose(&self, at: usize) {
@@ -164,10 +173,16 @@ impl Asking {
         if matches!(offer.deed, Deed::Remember { .. }) && untrack(|| self.meant.is_pending(world)) {
             return world.trouble("The words changed. Choose what to remember again.");
         }
-        let sent = (self.text.get_untracked(), self.source.get_value());
+        // A script can change the field after the last input without sending an event.
+        let text = self.text.get_untracked();
+        let sent = self
+            .field
+            .get_untracked()
+            .filter(|field| field.value() == text)
+            .map(|_| (text, self.source.get_value()));
         self.close();
         world.trail.back_to(world, Why::Asked);
-        self.submitted.set_value(Some(sent));
+        self.submitted.set_value(sent);
         world.run(offer.deed);
         self.submitted.set_value(None);
     }
@@ -457,15 +472,17 @@ pub fn Field() -> impl IntoView {
                     maxlength=akash_cards::MAX_REQUEST
                     prop:value=move || asking.text.get()
                     on:focus=move |_| asking.open(world)
-                    on:paste=move |_| asking.source.set_value(MemoryInput::Pasted)
-                    on:drop=move |_| asking.source.set_value(MemoryInput::Pasted)
+                    on:paste=move |_| asking.transfer()
+                    on:drop=move |_| asking.transfer()
+                    on:beforeinput=move |event| {
+                        let known = asking.text.get_untracked();
+                        asking.edit.update_value(|edit| edit.before(&event, &known));
+                    }
                     on:input=move |event| {
                         let text = event_target_value(&event);
-                        let input = event.dyn_ref::<web_sys::InputEvent>();
-                        let kind = input.map(|e| e.input_type());
-                        let whole = input.and_then(|e| e.data()).is_some_and(|data| data == text);
                         let was = asking.source.get_value();
-                        let source = memory::edited(was, event.is_trusted(), kind.as_deref(), whole);
+                        let old = asking.text.get_untracked();
+                        let source = asking.edit.with_value(|edit| edit.after(&event, was, &old, &text));
                         asking.write(text, source);
                     }
                     on:keydown=press

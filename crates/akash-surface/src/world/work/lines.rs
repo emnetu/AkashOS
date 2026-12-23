@@ -11,7 +11,7 @@ use std::{
 
 use leptos::{html, prelude::*};
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
-use web_sys::{DomRect, Element, Event, HtmlElement, KeyboardEvent, Node};
+use web_sys::{DomRect, Element, Event, HtmlElement, Node};
 
 use super::{
     super::measure,
@@ -23,8 +23,6 @@ use super::{
 
 /// Lines in one block.
 pub(super) const BLOCK: usize = 50;
-/// How far `Alt PgDn` goes.
-const STRIDE: isize = 50;
 /// The longest that drawing may take within one frame.
 const SLICE_MS: f64 = 6.0;
 /// Heights are guessed until a block comes into sight, so a place is only exact after a
@@ -732,59 +730,6 @@ impl Sheet {
             let _ = selection.set_base_and_extent(&anchor.0, anchor.1, &head.0, head.1);
         }
     }
-
-    // Keys.
-
-    fn press(self: &Rc<Self>, event: &KeyboardEvent) {
-        self.holding.set(false);
-        // The browser tells about a new selection only later, and a key can come before that.
-        self.read_selection();
-        if self.takes(event) {
-            event.prevent_default();
-            return;
-        }
-        let ctrl = event.ctrl_key() || event.meta_key();
-        let text = self.file.text;
-        let (first, last) = (Spot::default(), text.with_value(Text::end));
-        let span = self.file.span.get_untracked();
-        let to = match (event.key().as_str(), ctrl, event.alt_key()) {
-            ("a" | "A", true, false) => {
-                event.prevent_default();
-                return self.select_all();
-            }
-            ("Home", true, false) => first,
-            ("End", true, false) => last,
-            ("PageDown", false, true) => stride(span.head, STRIDE, last),
-            ("PageUp", false, true) => stride(span.head, -STRIDE, last),
-            ("ArrowLeft" | "ArrowUp" | "Home" | "PageUp", ..) if self.is_all() => first,
-            ("ArrowRight" | "ArrowDown" | "End" | "PageDown", ..) if self.is_all() => last,
-            // The browser would stop where a long line wraps.
-            ("Home", false, false) => Spot::new(span.head.line, 0),
-            ("End", false, false) => {
-                let long = text.with_value(|text| units(text.line(span.head.line)));
-                Spot::new(span.head.line, long)
-            }
-            _ => return,
-        };
-        event.prevent_default();
-        let is_here = to.line == span.head.line && !self.is_all();
-        let anchor = if event.shift_key() { span.anchor } else { to };
-        self.file.span.set(Span { anchor, head: to });
-        self.mark();
-        if is_here {
-            self.show_selection();
-            self.reveal();
-            self.scrolled();
-        } else {
-            self.file.top.set_value(None);
-            self.put();
-            self.show_selection();
-        }
-    }
-}
-
-fn stride(from: Spot, by: isize, last: Spot) -> Spot {
-    Spot::new(from.line.saturating_add_signed(by).min(last.line), 0)
 }
 
 pub(super) fn new(tag: &str, class: &str) -> HtmlElement {

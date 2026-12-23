@@ -44,6 +44,29 @@ pub fn connected(world: World, id: ProviderId) -> Option<String> {
         .with(|all| model(all, id).map(str::to_owned))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Composer {
+    Local,
+    Missing(ProviderId),
+    Model(ProviderId),
+}
+
+/// A connection alone never chooses a model. The same choice is shown and sent.
+pub fn composer(world: World) -> Composer {
+    if world.sample || live::preview() {
+        return Composer::Local;
+    }
+    match world.shell.settings.with(|settings| settings.provider) {
+        Some(id) if connected(world, id).is_some() => Composer::Model(id),
+        Some(id) => Composer::Missing(id),
+        None => Flow::of(world)
+            .signed_out
+            .get()
+            .filter(|&id| connected(world, id).is_none())
+            .map_or(Composer::Local, Composer::Missing),
+    }
+}
+
 fn disconnect(provider: ProviderId) -> Offer {
     Offer {
         label: format!("Disconnect {}", name(provider)),
@@ -219,7 +242,7 @@ fn show(flow: Flow, status: ProviderStatus) -> AnyView {
     let id = status.id;
     let controls = match status.state {
         ProviderState::Connected { model, account, .. } => {
-            let active = move || flow.world.shell.settings.with(|s| s.provider == Some(id));
+            let active = move || composer(flow.world) == Composer::Model(id);
             view! {
                 <p role="status">"Connected to " {name(id)} " (" {model} ")."</p>
                 {account.map(|account| view! { <small>{account}</small> })}
