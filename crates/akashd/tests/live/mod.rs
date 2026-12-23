@@ -1,11 +1,12 @@
 use std::{fs, path::Path};
 
 use akash_kernel::{LinuxKernel, SharedKernel};
-use akash_proto::{Spot, World};
+use akash_proto::{Deed, Glance, Spot, World};
 use serde_json::Value;
 
 use super::*;
 
+mod checkpoints;
 #[cfg(target_os = "linux")]
 mod isolated;
 
@@ -939,4 +940,51 @@ async fn a_window_that_follows_the_world_hears_when_a_place_changes() {
     while river().await != "One file changed on main." {
         assert_eq!(next().await, json!({"source": "world"}));
     }
+}
+
+/// What is offered comes from the service's own records: its settings, places and history.
+#[tokio::test]
+async fn words_in_the_asking_field_become_offers() {
+    let (tmp, kernel) = projects();
+    let app = granted(kernel, tmp.path()).await;
+    let ask = async |body: Value| post(&app, "/api/glance", body).await.json::<Glance>();
+    let world = call(&app, Method::GET, "/api/world", "").await;
+    let world = world.json::<World>();
+    let river = world.places.iter().find(|p| p.name == "river").unwrap();
+
+    let there = ask(json!({"seq":1,"query":"take me to river"})).await;
+    let place = river.id.clone();
+    assert_eq!(there.offers[0].deed, Deed::Go { place });
+    assert!(there.hits.is_empty());
+
+    let mut settings = boot(&app).await.settings;
+    settings.text_size = 17;
+    let settings = serde_json::to_string(&settings).unwrap();
+    let saved = call(&app, Method::PUT, "/api/settings", &settings).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    let bigger = ask(json!({"seq":2,"query":"bigger text"})).await;
+    let labels: Vec<&str> = bigger.offers.iter().map(|o| o.label.as_str()).collect();
+    let larger = [
+        "Make the text larger, 17 to 19",
+        "Make code larger, 15 to 17",
+    ];
+    assert_eq!(labels, larger);
+    let undo = ask(json!({"seq":3,"query":"undo that"})).await;
+    assert!(matches!(
+        undo.offers[0].deed,
+        Deed::Undo { change: Some(_) }
+    ));
+    assert_eq!(undo.offers[0].effect, "Text size is now 17. It was 15");
+
+    let agent = json!({"seq":4,"query":"start an agent to fix the tests","at":river.id});
+    let task = "fix the tests".into();
+    let project = river.project.clone();
+    assert_eq!(
+        ask(agent).await.offers[0].deed,
+        Deed::PrepareRun { project, task }
+    );
+
+    let question = "what does dark mode do in this project?";
+    let asked = ask(json!({"seq":5,"query":question,"at":river.id})).await;
+    assert!(asked.offers.is_empty());
 }

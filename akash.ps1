@@ -249,6 +249,9 @@ function Start-Container {
         Start-Tools
         $name = Split-Path $folder -Leaf
         $project = @{ path = "/projects/$name"; id = $id; bridge = '/bridge' }
+        # Where it lies tells it apart from another folder of the same name.
+        $inside = [IO.Path]::GetFileName((Split-Path $folder))
+        if ($inside) { $project.inside = $inside }
         $more = '--label', "akashos.folder=$folder", '--volume', "${folder}:/projects/$name",
             '--volume', "akashos-bridge-${id}:/bridge:ro", '--env', 'AKASH_PROJECTS'
         if ($repository) {

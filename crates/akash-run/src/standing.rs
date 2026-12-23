@@ -1,8 +1,8 @@
 //! How a project stands because of its agents, and what they need from the person.
 
 use akash_proto::{
-    Deed, Need, NeedFrom, Offer, Pace, ProjectId, ProviderId, QuestionState, RunAgent, RunState,
-    Standing,
+    Deed, Need, NeedFrom, Offer, Pace, ProjectId, ProviderId, QuestionState, RunAgent, RunQuestion,
+    RunState, Standing,
 };
 
 use crate::{Runs, question::sentence, store::Record};
@@ -48,9 +48,8 @@ impl Runs {
             } else {
                 Pace::Quiet
             },
-            needs: runs
-                .iter()
-                .filter_map(question)
+            needs: questions(&runs)
+                .into_iter()
                 .chain(runs.iter().filter_map(review))
                 .collect(),
         })
@@ -120,13 +119,48 @@ fn at_the_start(name: &str) -> String {
     name.replacen("a practice", "A practice", 1)
 }
 
-fn question(run: &Record) -> Option<Need> {
-    let question = run.question.as_ref()?;
-    if question.state != QuestionState::Open {
-        return None;
+/// What the agents ask. One answer fits all who ask with the same cause, so that is one
+/// need. A question whose files changed since stands alone.
+fn questions(runs: &[Record]) -> Vec<Need> {
+    let mut groups: Vec<Vec<(&Record, &RunQuestion)>> = Vec::new();
+    for run in runs {
+        let open = |question: &&RunQuestion| question.state == QuestionState::Open;
+        let Some(question) = run.question.as_ref().filter(open) else {
+            continue;
+        };
+        let up_to_date = question.outdated.is_empty();
+        let group = groups.iter_mut().find(|group| {
+            let (_, other) = group[0];
+            up_to_date && other.outdated.is_empty() && other.cause == question.cause
+        });
+        match group {
+            Some(group) => group.push((run, question)),
+            None => groups.push(vec![(run, question)]),
+        }
     }
+    groups.into_iter().map(question).collect()
+}
+
+fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
+    asking.sort_by_key(|(_, question)| question.asked_ms);
+    let (run, question) = asking[0];
     let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name = name(&run.by);
+    let practice = asking
+        .iter()
+        .filter(|(run, _)| run.by == RunAgent::Practice);
+    let practice = practice.count();
+    let some = |n: usize, what: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {what}")),
+        n => Some(format!("{n} {what}s")),
+    };
+    let who = if asking.len() == 1 {
+        format!("{} asks", at_the_start(name(&run.by)))
+    } else {
+        let agents = some(asking.len() - practice, "agent");
+        let all = agents.into_iter().chain(some(practice, "practice run"));
+        format!("{} ask the same", all.collect::<Vec<_>>().join(" and "))
+    };
     let offers = question.choices.iter().zip(0..).map(|(choice, i)| Offer {
         label: format!("“{}”", one_line(&choice.answer.0)),
         effect: format!("In the agent's words: “{}”", one_line(&choice.effect.0)),
@@ -137,26 +171,23 @@ fn question(run: &Record) -> Option<Need> {
             choice: i,
         },
     });
-    Some(Need {
+    Need {
         id: format!("run:{}:{}", run.run_id.0, question.first.0),
-        asks: format!(
-            "{} asks: “{}”",
-            at_the_start(name),
-            one_line(&sentence(question))
-        ),
+        asks: format!("{who}: “{}”", one_line(&sentence(question))),
         since_ms: question.asked_ms,
         by_ms: None,
-        holds_up: vec![name.into()],
+        holds_up: asking.iter().map(|(run, _)| name(&run.by).into()).collect(),
         from: NeedFrom::Run {
             run: run.run_id.clone(),
         },
-        // What it shows is no longer true, and only the whole question says so.
-        offers: if question.outdated.is_empty() {
+        // A deed answers one agent, and what an outdated question shows is no longer true.
+        // Both are only right where the whole question is shown.
+        offers: if asking.len() == 1 && question.outdated.is_empty() {
             offers.collect()
         } else {
             Vec::new()
         },
-    })
+    }
 }
 
 fn review(run: &Record) -> Option<Need> {

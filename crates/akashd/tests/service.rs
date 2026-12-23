@@ -120,6 +120,18 @@ async fn every_refusal_has_plain_words_and_repeats_nothing() {
         (Method::POST, "/api/ask", "{", 400),
         (Method::PUT, "/api/settings", huge.as_str(), 413),
         (Method::PUT, "/api/settings", r#"{"text_size":90}"#, 422),
+        (
+            Method::POST,
+            "/api/setting",
+            r#"{"to":{"setting":"text_size","value":90}}"#,
+            422,
+        ),
+        (
+            Method::POST,
+            "/api/setting",
+            r#"{"to":{"setting":"name","value":"sk-not-a-real-key"}}"#,
+            422,
+        ),
         (Method::GET, "/api/boot?utc_offset_min=soon", "", 400),
         (Method::GET, "/api/item/nobody", "", 404),
         (Method::DELETE, "/api/item/nobody", "", 404),

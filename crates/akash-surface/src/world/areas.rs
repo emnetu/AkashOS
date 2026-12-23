@@ -56,7 +56,10 @@ use super::{
 };
 pub use super::{
     agents::{needs, open_need},
-    ask::{found::Found, words::Words},
+    ask::{
+        found::{Found, Row, grouped},
+        words::Words,
+    },
     input::Pressed,
 };
 

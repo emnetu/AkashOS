@@ -77,7 +77,8 @@ pub enum RunState {
     /// Finished, and waiting for a review.
     Ready,
     Applied,
-    /// By the person, or because the service restarted. What it changed can still be reviewed.
+    /// By the person, because the service restarted, or because the person wanted nothing of
+    /// its result. What it changed can still be reviewed.
     Stopped,
     Failed,
 }
@@ -430,7 +431,7 @@ pub struct ReviewFile {
     /// Lines, from the start to the agent's version.
     pub added: u32,
     pub removed: u32,
-    /// The project has another version now than the one the agent started from.
+    /// The project has changes in this file that aren't the agent's.
     pub changed_meanwhile: bool,
     pub runs_later: Option<RunsLater>,
 }
@@ -487,7 +488,7 @@ pub enum Version {
     Text {
         text: String,
     },
-    /// Not text, or too large to show.
+    /// It can't be shown: it isn't text, is too large, can't be read or has a key in it.
     Other {
         bytes: u64,
     },
@@ -496,6 +497,9 @@ pub enum Version {
 /// `POST /api/run/apply`: answers with [`RunResult`]. Everything named here goes into the
 /// project, or nothing. It is refused when the review would show something else by now,
 /// and when there would be no way back.
+///
+/// Without any `blocks` it closes the result: nothing goes in, the run is stopped and its
+/// copy stays. That is only refused when the agent has done something else since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunApply {

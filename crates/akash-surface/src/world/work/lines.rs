@@ -1,0 +1,662 @@
+//! The lines of a file.
+//!
+//! They stand in blocks, and the browser leaves out every block that is out of sight, so
+//! 20,000 lines are as quick as 200. The text, the selection and the line at the top belong
+//! to the file. What is drawn here follows them, and can go and come back at any time.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use leptos::{html, prelude::*};
+use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
+use web_sys::{ClipboardEvent, DomRect, Element, Event, HtmlElement, KeyboardEvent, Node};
+
+use super::{
+    super::measure,
+    state::{File, State, Top, Work},
+    text::{Span, Spot, Text, units},
+};
+
+/// Lines in one block.
+const BLOCK: usize = 50;
+/// How far `Alt PgDn` goes.
+const STRIDE: isize = 50;
+/// The longest that drawing may take within one frame.
+const SLICE_MS: f64 = 6.0;
+/// Heights are guessed until a block comes into sight, so a place is only exact after a
+/// few frames.
+const SETTLING: u8 = 3;
+
+struct Block {
+    element: HtmlElement,
+    first: usize,
+    count: usize,
+    filled: Cell<bool>,
+}
+
+struct Sheet {
+    file: File,
+    scroller: HtmlElement,
+    blocks: RefCell<Vec<Block>>,
+    /// The row with the caret.
+    here: RefCell<Option<Element>>,
+    /// Goes up with every drawing, so that an older one stops.
+    drawing: Cell<u32>,
+    putting: Cell<u32>,
+    /// The view is on its way to a line, so what passes by doesn't count.
+    holding: Cell<bool>,
+    waiting: Cell<bool>,
+    width: Cell<i32>,
+}
+
+#[component]
+pub fn Lines(work: Work, file: File) -> impl IntoView {
+    let node = NodeRef::<html::Div>::new();
+    let sheet = StoredValue::new_local(None::<Rc<Sheet>>);
+    let with = move |act: &dyn Fn(&Rc<Sheet>)| {
+        // Not inside the store, because what is done here can lead back to it.
+        if let Some(sheet) = sheet.get_value() {
+            act(&sheet);
+        }
+    };
+    let settings = work.area.world.shell.settings;
+    let wraps = Memo::new(move |_| settings.with(|settings| settings.wrap_lines));
+    let look = Memo::new(move |_| settings.with(|now| (now.wrap_lines, now.code_size)));
+
+    Effect::new(move |before: Option<Option<(u32, (bool, u8))>>| {
+        let now = (file.turn.get(), look.get());
+        file.go.track();
+        let node = node.get()?;
+        if sheet.with_value(Option::is_none) {
+            sheet.set_value(Some(Rc::new(Sheet::new(file, node.into()))));
+        }
+        with(&|sheet| {
+            match before.flatten() {
+                Some((turn, _)) if turn == now.0 => sheet.guess(),
+                _ => sheet.draw(),
+            }
+            sheet.put();
+            if sheet.has_focus() {
+                sheet.show_selection();
+            }
+        });
+        Some(now)
+    });
+    Effect::new(move |_| {
+        file.span.track();
+        with(&|sheet| sheet.mark());
+    });
+    measure::size(node, move |_| with(&|sheet| sheet.resized()));
+
+    let selected = Closure::<dyn Fn(Event)>::new(move |_| with(&|sheet| sheet.read_selection()));
+    let listen = selected.as_ref().unchecked_ref();
+    let _ = document().add_event_listener_with_callback("selectionchange", listen);
+    let selected = StoredValue::new_local(selected);
+    on_cleanup(move || {
+        selected.with_value(|selected| {
+            let listen = selected.as_ref().unchecked_ref();
+            let _ = document().remove_event_listener_with_callback("selectionchange", listen);
+        });
+        with(&|sheet| sheet.drawing.set(sheet.drawing.get().wrapping_add(1)));
+        sheet.set_value(None);
+    });
+
+    view! {
+        <div
+            node_ref=node
+            class="source w-work-lines"
+            role="textbox"
+            tabindex="0"
+            aria-multiline="true"
+            aria-readonly="true"
+            aria-label=file.path.get_value()
+            aria-busy=move || (file.state.get() == State::Loading).then_some("true")
+            data-first
+            data-field=file.field()
+            data-wrap=move || wraps.get().then_some("")
+            on:scroll=move |_| with(&|sheet| sheet.scrolled())
+            on:wheel=move |_| with(&|sheet| sheet.holding.set(false))
+            on:pointerdown=move |_| with(&|sheet| sheet.touched())
+            on:focus=move |_| with(&|sheet| sheet.show_selection())
+            on:keydown=move |event| with(&|sheet| sheet.press(&event))
+            on:copy=move |event| copy(file, &event)
+        ></div>
+    }
+}
+
+/// The text itself, without line numbers and as the file has it.
+fn copy(file: File, event: &ClipboardEvent) {
+    let span = file.span.get_untracked();
+    if span.is_caret() {
+        return;
+    }
+    let text = file
+        .text
+        .with_value(|text| text.between(span.start(), span.end()));
+    if let Some(board) = event.clipboard_data()
+        && board.set_data("text/plain", &text).is_ok()
+    {
+        event.prevent_default();
+    }
+}
+
+impl Sheet {
+    fn new(file: File, scroller: HtmlElement) -> Self {
+        Self {
+            file,
+            scroller,
+            blocks: RefCell::new(Vec::new()),
+            here: RefCell::new(None),
+            drawing: Cell::new(0),
+            putting: Cell::new(0),
+            holding: Cell::new(false),
+            waiting: Cell::new(false),
+            width: Cell::new(0),
+        }
+    }
+
+    // Drawing.
+
+    fn draw(self: &Rc<Self>) {
+        let drawing = self.drawing.get().wrapping_add(1);
+        self.drawing.set(drawing);
+        self.scroller.set_text_content(None);
+        *self.here.borrow_mut() = None;
+        if self.file.state.get_untracked() != State::Ready {
+            self.blocks.borrow_mut().clear();
+            return;
+        }
+        let count = self.file.text.with_value(|text| text.lines().len());
+        let blocks: Vec<Block> = (0..count)
+            .step_by(BLOCK)
+            .map(|first| {
+                let element = new("div", "w-work-block");
+                let from = format!("w-line {first}");
+                let _ = element.style().set_property("counter-reset", &from);
+                Block {
+                    element,
+                    first,
+                    count: BLOCK.min(count - first),
+                    filled: Cell::new(false),
+                }
+            })
+            .collect();
+        let all = document().create_document_fragment();
+        for block in &blocks {
+            let _ = all.append_child(&block.element);
+        }
+        *self.blocks.borrow_mut() = blocks;
+        self.guess();
+        let _ = self.scroller.append_child(&all);
+        self.mark();
+        self.clone().fill_rest(drawing, 0);
+    }
+
+    /// Says how high each block will be, for as long as the browser hasn't laid it out.
+    fn guess(&self) {
+        let blocks = self.blocks.borrow();
+        let Some(last) = blocks.last() else { return };
+        let digits = (last.first + last.count).to_string().len().max(2);
+        let style = self.scroller.style();
+        let _ = style.set_property("--digits", &digits.to_string());
+        let (letter, height) = self.letter();
+        let room = f64::from(self.scroller.client_width()) / letter - digits as f64 - 3.0;
+        let room = room.max(10.0) as usize;
+        let wraps = self.scroller.has_attribute("data-wrap");
+        self.file.text.with_value(|text| {
+            if !wraps {
+                let widest = text.lines().iter().map(|line| units(&line.text)).max();
+                let widest = widest.unwrap_or_default().to_string();
+                let _ = style.set_property("--widest", &widest);
+            }
+            for block in blocks.iter() {
+                let lines = &text.lines()[block.first..block.first + block.count];
+                let rows: usize = if wraps {
+                    let rows = |line: &super::text::Line| units(&line.text).div_ceil(room).max(1);
+                    lines.iter().map(rows).sum()
+                } else {
+                    lines.len()
+                };
+                let high = format!("auto {:.1}px", rows as f64 * height);
+                let style = block.element.style();
+                let _ = style.set_property("contain-intrinsic-block-size", &high);
+            }
+        });
+    }
+
+    /// How wide a letter is and how high a line, in the view's own pixels.
+    fn letter(&self) -> (f64, f64) {
+        const MANY: usize = 100;
+        let probe = new("div", "w-work-probe");
+        probe.set_text_content(Some(&"0".repeat(MANY)));
+        let _ = self.scroller.append_child(&probe);
+        let size = (
+            f64::from(probe.offset_width()) / MANY as f64,
+            f64::from(probe.offset_height()),
+        );
+        probe.remove();
+        (size.0.max(1.0), size.1.max(1.0))
+    }
+
+    fn fill(&self, block: &Block) {
+        if block.filled.replace(true) {
+            return;
+        }
+        let row = new("div", "w-work-line");
+        let rows = document().create_document_fragment();
+        self.file.text.with_value(|text| {
+            for line in &text.lines()[block.first..block.first + block.count] {
+                let Ok(row) = row.clone_node() else { continue };
+                if line.text.is_empty() {
+                    let _ = row.append_child(&new("br", ""));
+                } else {
+                    row.set_text_content(Some(&line.text));
+                }
+                let _ = rows.append_child(&row);
+            }
+        });
+        let _ = block.element.append_child(&rows);
+    }
+
+    /// Blocks out of sight are filled too, so that the browser's own search and screen
+    /// readers know every line. That can wait for a quiet moment in each frame.
+    fn fill_rest(self: Rc<Self>, drawing: u32, from: usize) {
+        request_animation_frame(move || {
+            if self.drawing.get() != drawing {
+                return;
+            }
+            let start = now();
+            let mut at = from;
+            {
+                let blocks = self.blocks.borrow();
+                while at < blocks.len() && now() - start < SLICE_MS {
+                    self.fill(&blocks[at]);
+                    at += 1;
+                }
+                if at == blocks.len() {
+                    return;
+                }
+            }
+            self.fill_rest(drawing, at);
+        });
+    }
+
+    /// The row of a line, filled by now.
+    fn row(&self, line: usize) -> Option<Element> {
+        let blocks = self.blocks.borrow();
+        let at = blocks.partition_point(|block| block.first + block.count <= line);
+        let block = blocks.get(at)?;
+        self.fill(block);
+        block
+            .element
+            .children()
+            .item(u32::try_from(line - block.first).ok()?)
+    }
+
+    fn mark(&self) {
+        let span = self.file.span.get_untracked();
+        if self.is_all() && span != self.everything() {
+            let _ = self.scroller.remove_attribute("data-all");
+        }
+        let row = self.row(span.head.line);
+        let mut here = self.here.borrow_mut();
+        if *here != row {
+            if let Some(row) = here.take() {
+                let _ = row.remove_attribute("data-here");
+            }
+            if let Some(row) = &row {
+                let _ = row.set_attribute("data-here", "");
+            }
+            *here = row;
+        }
+    }
+
+    // Where the view stands.
+
+    /// The view's rectangle, and by how much the world is zoomed.
+    fn seen(&self) -> Option<(DomRect, f64)> {
+        let rect = self.scroller.get_bounding_client_rect();
+        let width = f64::from(self.scroller.offset_width());
+        (width > 0.0 && rect.width() > 0.0).then(|| {
+            let scale = rect.width() / width;
+            (rect, scale)
+        })
+    }
+
+    /// Goes to the line that was at the top, or brings the caret to the middle.
+    fn put(self: &Rc<Self>) {
+        let putting = self.putting.get().wrapping_add(1);
+        self.putting.set(putting);
+        self.holding.set(true);
+        self.place();
+        self.clone().put_again(putting, SETTLING);
+    }
+
+    fn put_again(self: Rc<Self>, putting: u32, left: u8) {
+        request_animation_frame(move || {
+            // The person's own hand has taken over, or another line is wanted.
+            if self.putting.get() != putting || !self.holding.get() {
+                return;
+            }
+            self.place();
+            if left > 1 {
+                self.put_again(putting, left - 1);
+            } else {
+                self.holding.set(false);
+                self.keep();
+            }
+        });
+    }
+
+    fn place(&self) {
+        let top = self.file.top.get_value();
+        let head = self.file.span.get_untracked().head;
+        let line = top.map_or(head.line, |top| top.line);
+        self.lay_out_around(line);
+        let Some(row) = self.row(line) else { return };
+        let Some((view, scale)) = self.seen() else {
+            return;
+        };
+        let (mut left, down) = (self.left(), self.down());
+        let down = match top {
+            Some(top) => {
+                left = top.left;
+                down + (row.get_bounding_client_rect().top() - view.top()) / scale + top.hidden
+            }
+            None => {
+                let letter = letter_at(&row, head.at);
+                let middle = |rect: &DomRect| rect.top() + rect.height() / 2.0;
+                if !self.scroller.has_attribute("data-wrap") {
+                    let from = (letter.left() - view.left()) / scale;
+                    let width = view.width() / scale;
+                    // The first eighth holds the line numbers.
+                    if from < width / 8.0 || from > width * 0.9 {
+                        left = (left + from - width / 3.0).max(0.0);
+                    }
+                }
+                down + (middle(&letter) - middle(&view)) / scale
+            }
+        };
+        self.scroller.scroll_to_with_x_and_y(left, down);
+    }
+
+    /// Lays out the blocks around a line at once, so that their real height counts.
+    fn lay_out_around(&self, line: usize) {
+        let blocks = self.blocks.borrow();
+        let at = blocks.partition_point(|block| block.first + block.count <= line);
+        for (index, block) in blocks.iter().enumerate() {
+            let is_near = index.abs_diff(at) <= 1;
+            if is_near {
+                self.fill(block);
+            }
+            if is_near != block.element.has_attribute("data-near") {
+                let _ = block.element.toggle_attribute("data-near");
+            }
+        }
+    }
+
+    /// Remembers the line at the top.
+    fn keep(&self) {
+        let Some((view, scale)) = self.seen() else {
+            return;
+        };
+        let edge = view.top() + 0.5;
+        let blocks = self.blocks.borrow();
+        let above = |element: &Element| element.get_bounding_client_rect().top() <= edge;
+        let at = blocks.partition_point(|block| above(&block.element));
+        let Some(block) = blocks.get(at.saturating_sub(1)) else {
+            return;
+        };
+        self.fill(block);
+        let rows = block.element.children();
+        let row = |at: usize| rows.item(at as u32);
+        let (mut from, mut to) = (0, block.count);
+        while from < to {
+            let middle = (from + to) / 2;
+            if row(middle).is_some_and(|row| above(&row)) {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        let at = from.saturating_sub(1);
+        let Some(row) = row(at) else { return };
+        let hidden = (view.top() - row.get_bounding_client_rect().top()) / scale;
+        self.file.top.set_value(Some(Top {
+            line: block.first + at,
+            hidden: hidden.max(0.0),
+            left: self.left(),
+        }));
+    }
+
+    fn scrolled(self: &Rc<Self>) {
+        if self.holding.get() || self.waiting.replace(true) {
+            return;
+        }
+        let sheet = self.clone();
+        request_animation_frame(move || {
+            sheet.waiting.set(false);
+            sheet.fill_in_sight();
+            if !sheet.holding.get() {
+                sheet.keep();
+            }
+        });
+    }
+
+    /// Someone can scroll faster than the blocks are filled.
+    fn fill_in_sight(&self) {
+        let Some((view, _)) = self.seen() else { return };
+        let blocks = self.blocks.borrow();
+        let rect = |block: &Block| block.element.get_bounding_client_rect();
+        let from = blocks.partition_point(|block| rect(block).bottom() < view.top());
+        for block in &blocks[from..] {
+            if rect(block).top() > view.bottom() {
+                break;
+            }
+            self.fill(block);
+        }
+    }
+
+    fn resized(self: &Rc<Self>) {
+        let width = self.scroller.client_width();
+        if self.width.replace(width) != width {
+            self.guess();
+            self.put();
+        }
+    }
+
+    /// Fractions of a pixel count too, or a line would creep with every way back.
+    fn down(&self) -> f64 {
+        number(&self.scroller, "scrollTop")
+    }
+
+    fn left(&self) -> f64 {
+        number(&self.scroller, "scrollLeft")
+    }
+
+    // The selection.
+
+    fn has_focus(&self) -> bool {
+        document()
+            .active_element()
+            .is_some_and(|active| active == *self.scroller)
+    }
+
+    fn spot(&self, node: &Node, offset: u32) -> Option<Spot> {
+        let blocks = self.blocks.borrow();
+        let last = |block: &Block| block.first + block.count - 1;
+        let end = |line| {
+            let at = self.file.text.with_value(|text| units(text.line(line)));
+            Spot::new(line, at)
+        };
+        let offset = offset as usize;
+        if *node == **self.scroller {
+            return match blocks.get(offset) {
+                Some(block) => Some(Spot::new(block.first, 0)),
+                None => blocks.last().map(|block| end(last(block))),
+            };
+        }
+        let mut row = node.clone();
+        loop {
+            let parent = row.parent_node()?;
+            if parent == **self.scroller {
+                // A block itself.
+                let block = blocks.iter().find(|block| **block.element == row)?;
+                return Some(if offset < block.count {
+                    Spot::new(block.first + offset, 0)
+                } else {
+                    end(last(block))
+                });
+            }
+            if let Some(block) = blocks.iter().find(|block| **block.element == parent) {
+                let mut line = block.first;
+                let mut before = row.previous_sibling();
+                while let Some(sibling) = before {
+                    line += 1;
+                    before = sibling.previous_sibling();
+                }
+                let is_row = *node == row;
+                return Some(match (is_row, offset) {
+                    (true, 0) => Spot::new(line, 0),
+                    (true, _) => end(line),
+                    (false, at) => Spot::new(line, at),
+                });
+            }
+            row = parent;
+        }
+    }
+
+    fn read_selection(&self) {
+        let Ok(Some(selection)) = document().get_selection() else {
+            return;
+        };
+        let (Some(anchor), Some(head)) = (selection.anchor_node(), selection.focus_node()) else {
+            return;
+        };
+        if !(self.scroller.contains(Some(&anchor)) && self.scroller.contains(Some(&head))) {
+            return;
+        }
+        let anchor = self.spot(&anchor, selection.anchor_offset());
+        let head = self.spot(&head, selection.focus_offset());
+        if let (Some(anchor), Some(head)) = (anchor, head) {
+            let span = Span { anchor, head };
+            if self.file.span.get_untracked() != span && !self.is_all() {
+                self.file.span.set(span);
+            }
+        }
+    }
+
+    fn everything(&self) -> Span {
+        Span {
+            anchor: Spot::default(),
+            head: self.file.text.with_value(Text::end),
+        }
+    }
+
+    /// Everything is selected. That shows by itself, because a selection makes the browser
+    /// lay out every block, which takes seconds for a long file.
+    fn is_all(&self) -> bool {
+        self.scroller.has_attribute("data-all")
+    }
+
+    fn select_all(&self) {
+        let _ = self.scroller.set_attribute("data-all", "");
+        if let Ok(Some(selection)) = document().get_selection() {
+            let _ = selection.collapse(Some(&self.scroller));
+        }
+        self.file.span.set(self.everything());
+    }
+
+    fn touched(&self) {
+        self.holding.set(false);
+        if self.is_all() {
+            self.file.span.set(Span::default());
+            self.mark();
+        }
+    }
+
+    fn show_selection(&self) {
+        let Ok(Some(selection)) = document().get_selection() else {
+            return;
+        };
+        let span = self.file.span.get_untracked();
+        let point = |spot: Spot| {
+            let row = self.row(spot.line)?;
+            Some(match row.first_child() {
+                Some(text) if text.node_type() == Node::TEXT_NODE => (text, spot.at as u32),
+                _ => (row.unchecked_into::<Node>(), 0),
+            })
+        };
+        if let (Some(anchor), Some(head)) = (point(span.anchor), point(span.head)) {
+            let _ = selection.set_base_and_extent(&anchor.0, anchor.1, &head.0, head.1);
+        }
+    }
+
+    // Keys.
+
+    fn press(self: &Rc<Self>, event: &KeyboardEvent) {
+        self.holding.set(false);
+        let ctrl = event.ctrl_key() || event.meta_key();
+        let text = self.file.text;
+        let (first, last) = (Spot::default(), text.with_value(Text::end));
+        let head = self.file.span.get_untracked().head;
+        let to = match (event.key().as_str(), ctrl, event.alt_key()) {
+            ("a" | "A", true, false) => {
+                event.prevent_default();
+                return self.select_all();
+            }
+            ("Home", _, false) => first,
+            ("End", _, false) => last,
+            ("PageDown", false, true) => stride(head, STRIDE, last),
+            ("PageUp", false, true) => stride(head, -STRIDE, last),
+            _ => return,
+        };
+        event.prevent_default();
+        self.file.span.set(Span::caret(to));
+        self.file.top.set_value(None);
+        self.put();
+        self.show_selection();
+    }
+}
+
+fn stride(from: Spot, by: isize, last: Spot) -> Spot {
+    Spot::new(from.line.saturating_add_signed(by).min(last.line), 0)
+}
+
+fn new(tag: &str, class: &str) -> HtmlElement {
+    let element = document()
+        .create_element(tag)
+        .expect("The browser knows this element");
+    if !class.is_empty() {
+        element.set_class_name(class);
+    }
+    element.unchecked_into()
+}
+
+/// Where a letter stands. The row itself, if it has none.
+fn letter_at(row: &Element, at: usize) -> DomRect {
+    let letter = || {
+        let text = row.first_child()?;
+        let long = units(&text.node_value()?);
+        let range = document().create_range().ok()?;
+        range
+            .set_start(&text, at.min(long.saturating_sub(1)) as u32)
+            .ok()?;
+        range.set_end(&text, (at + 1).min(long) as u32).ok()?;
+        Some(range.get_bounding_client_rect()).filter(|rect| rect.height() > 0.0)
+    };
+    letter().unwrap_or_else(|| row.get_bounding_client_rect())
+}
+
+fn number(element: &HtmlElement, name: &str) -> f64 {
+    js_sys::Reflect::get(element, &JsValue::from_str(name))
+        .ok()
+        .and_then(|value| value.as_f64())
+        .unwrap_or_default()
+}
+
+fn now() -> f64 {
+    window().performance().map_or(0.0, |clock| clock.now())
+}

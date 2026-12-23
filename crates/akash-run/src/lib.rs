@@ -7,16 +7,21 @@
 //! The conversation with a model isn't here: whoever has the sign-in implements [`Agent`]
 //! and gets nothing but a [`Brief`] and a [`Desk`]. See the README for what is guaranteed.
 
-// Until results can be applied, in the next commits.
-#![allow(dead_code)]
-
 mod agent;
+mod apply;
+mod blocks;
 mod copy;
 mod desk;
+mod handover;
+#[cfg(test)]
+mod hostile;
+#[cfg(test)]
+mod lab;
 mod names;
 mod office;
 mod practice;
 mod question;
+mod review;
 mod runs;
 mod standing;
 mod store;

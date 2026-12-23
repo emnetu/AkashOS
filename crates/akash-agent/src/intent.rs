@@ -7,7 +7,7 @@
 
 pub(crate) mod deeds;
 pub(crate) mod lexicon;
-mod when;
+pub(crate) mod when;
 pub(crate) mod words;
 
 use std::ops::Range;
