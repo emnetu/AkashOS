@@ -30,7 +30,7 @@ pub struct Body;
 
 impl Body {
     pub fn size(&self) -> Size {
-        Size { w: 440.0, h: 560.0 }
+        Size { w: 440.0, h: 0.0 }
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
