@@ -56,6 +56,13 @@ RUN set -eu; \
       "$bindgen" "wasm-bindgen-0.2.130-$machine-unknown-linux-musl/wasm-bindgen"; \
     install_from "WebAssembly/binaryen/releases/download/version_131/binaryen-version_131-$machine-linux.tar.gz" \
       "$opt" binaryen-version_131/bin/wasm-opt
+# Together the two builds need more than 4 GB of memory, which is about what Docker gets
+# on a Mac with 8. Where memory and swap come to less than 6 GB, they take turns.
+RUN printf '%s\n' '#!/bin/sh' \
+      "awk '/^(Mem|Swap)Total/ { kb += \$2 } END { exit kb < 6e6 }' /proc/meminfo \\" \
+      '  || exec flock /cargo/turn "$@"' \
+      'exec "$@"' > /usr/local/bin/in-turn \
+ && chmod +x /usr/local/bin/in-turn
 # The next two stages run at the same time and share their downloads. Cargo keeps its
 # lock in this folder, so all of it is shared: with only the registry they collide.
 ENV CARGO_HOME=/cargo
@@ -71,7 +78,7 @@ RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     set -eu; \
     cargo fetch --locked --target wasm32-unknown-unknown --target "$(uname -m)-unknown-linux-gnu"; \
     cd crates/akash-surface; \
-    trunk build --release --locked --offline --dist /out/surface
+    in-turn trunk build --release --locked --offline --dist /out/surface
 
 FROM tools AS service
 # Optimising across crates made the program no faster and slightly larger, and every
@@ -82,7 +89,7 @@ ENV CC_aarch64_unknown_linux_musl=musl-gcc
 # All but the last step, while the surface is being built.
 RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     --mount=type=cache,id=akash-service,target=/src/target \
-    cargo build --release --locked -p akashd --lib --target "$(uname -m)-unknown-linux-musl"
+    in-turn cargo build --release --locked -p akashd --lib --target "$(uname -m)-unknown-linux-musl"
 COPY --from=surface /out/surface /surface
 RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     --mount=type=cache,id=akash-service,target=/src/target \
