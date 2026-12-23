@@ -53,6 +53,32 @@ most 1,024 events and 256 KiB of encoded output in memory. Closing a stream
 does not close its terminal. Closing the session or service drops the PTY
 and its private lease. The worker reaps that shell and its descendants.
 
+## Project files
+
+The same POST guard applies to these routes. All take `project_id` and
+`path`, a slash-separated path below the granted root. The editor operates on
+the **actual project**, not the terminal's disposable workspace.
+
+| Endpoint under `/api/live/` | Additional fields | Response |
+|---|---|---|
+| `list` | None; `path: ""` for root | Array of `{name, directory}` |
+| `read` | None | `{text, revision}` |
+| `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
+| `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
+
+Long-poll while a file is open. Polling reads at one-second intervals; a
+change to the bytes counts even if the timestamp and size stay the same.
+A deleted file returns 404. A stale save returns 409: do not overwrite the
+editor buffer on conflicts. Saves recheck the current bytes after flushing
+the draft, then atomically replace the original. An external editor is not
+locked out between the final check and the rename.
+
+Only existing regular UTF-8 text files up to 256 KiB can be edited. No NULs,
+absolute paths, traversal, links, private filenames, `.git`, alternate data
+streams, or hidden paths except `.gitignore` and `.gitattributes`. Linux
+also requires `openat2` without symlinks or mount crossings. Limit: 4,096
+directory entries, three concurrent blocking jobs and eight file watches.
+
 ## Linux worker
 
 One isolated worker **per terminal-enabled project**, up to eight sessions

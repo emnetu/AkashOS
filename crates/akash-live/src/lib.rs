@@ -1,6 +1,7 @@
 //! The person's tools, not agent tools. A grant lasts for the life of the
 //! service. Neither opening a page nor restoring a placement creates a session.
 
+mod files;
 mod terminal;
 
 pub use terminal::Listener;
@@ -10,6 +11,7 @@ use std::sync::Arc;
 use akash_kernel::{Kernel, Project, SharedKernel};
 use akash_proto::{GrantedProject, LiveCatalog, ProjectId};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use tokio::sync::Semaphore;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -25,6 +27,18 @@ pub enum Error {
     Size,
     #[error("AkashOS could not assign a workspace id.")]
     Id,
+    #[error("That path is not available in this project.")]
+    Denied,
+    #[error("That file or repository isn't here.")]
+    Missing,
+    #[error("This file changed elsewhere. Read it again before saving.")]
+    Conflict,
+    #[error("This file is not UTF-8 text.")]
+    Binary,
+    #[error("That is too large for this workspace.")]
+    Limit,
+    #[error("The project could not be read or saved.")]
+    Storage,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -33,6 +47,8 @@ pub struct Workspace {
     kernel: SharedKernel,
     projects: Vec<(GrantedProject, Arc<dyn Project>)>,
     terminals: terminal::Sessions,
+    workers: Arc<Semaphore>,
+    watches: Semaphore,
 }
 
 impl Workspace {
@@ -55,6 +71,8 @@ impl Workspace {
             kernel,
             projects,
             terminals: terminal::Sessions::new(),
+            workers: Arc::new(Semaphore::new(3)),
+            watches: Semaphore::new(8),
         })
     }
 

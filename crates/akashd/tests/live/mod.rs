@@ -115,6 +115,98 @@ async fn startup_grants_are_opaque_and_do_not_fall_back_to_a_host_shell() {
 }
 
 #[tokio::test]
+async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
+    use akash_proto::{ProjectEntry, ProjectFile};
+    use tokio::time::{Duration, sleep};
+    let (tmp, kernel) = projects();
+    let path = tmp.path().join("river").join("main.rs");
+    let other = tmp.path().join("lake").join("main.rs");
+    fs::write(&path, "first").unwrap();
+    fs::write(&other, "first").unwrap();
+    fs::write(tmp.path().join("river").join(".env"), "").unwrap();
+    let app = service_on(kernel);
+    let live = boot(&app).await.live;
+    let river = &live.projects[0].project_id;
+    let lake = &live.projects[1].project_id;
+    let listing = post(
+        &app,
+        "/api/live/list",
+        json!({"project_id":river,"path":""}),
+    )
+    .await;
+    assert_eq!(
+        listing.json::<Vec<ProjectEntry>>(),
+        [ProjectEntry {
+            name: "main.rs".into(),
+            directory: false,
+        }]
+    );
+    let file = json!({"project_id":river,"path":"main.rs"});
+    let first = post(&app, "/api/live/read", file.clone())
+        .await
+        .json::<ProjectFile>();
+    assert_eq!(first.text, "first");
+    let save = |id: &akash_proto::ProjectId, revision: &str| json!({"project_id":id,"path":"main.rs","revision":revision,"text":"saved"});
+    let wrong_grant = post(&app, "/api/live/save", save(lake, &first.revision)).await;
+    assert_eq!(wrong_grant.status, StatusCode::CONFLICT);
+    let mut watch = file.clone();
+    watch["revision"] = json!(first.revision);
+    let edit = async {
+        sleep(Duration::from_millis(50)).await;
+        fs::write(&path, "other").unwrap();
+    };
+    let (changed, ()) = tokio::join!(post(&app, "/api/live/watch", watch), edit);
+    let changed = changed.json::<ProjectFile>();
+    assert_eq!(changed.text, "other");
+    let stale = post(&app, "/api/live/save", save(river, &first.revision)).await;
+    assert_eq!(stale.status, StatusCode::CONFLICT);
+    assert_eq!(fs::read(&path).unwrap(), b"other");
+    let saved = post(&app, "/api/live/save", save(river, &changed.revision)).await;
+    let read = post(&app, "/api/live/read", file).await;
+    assert_eq!(saved.body, read.body);
+    assert_eq!(fs::read(&path).unwrap(), b"saved");
+    assert_eq!(fs::read(&other).unwrap(), b"first");
+}
+
+#[tokio::test]
+async fn the_editor_rejects_paths_outside_the_grant_binary_files_and_large_files() {
+    let (tmp, kernel) = projects();
+    let root = tmp.path().join("river");
+    fs::write(root.join("zero"), b"zero\0").unwrap();
+    fs::write(root.join("binary"), [0xff]).unwrap();
+    fs::write(root.join("large"), vec![b'a'; 256 * 1024 + 1]).unwrap();
+    let app = service_on(kernel);
+    let id = &boot(&app).await.live.projects[0].project_id;
+    for (name, status) in [
+        ("zero", 422),
+        ("binary", 422),
+        ("large", 413),
+        (".git/config", 403),
+        ("../lake/item", 403),
+        ("/keys", 403),
+        ("file:stream", 403),
+        ("gone", 404),
+    ] {
+        let answer = post(
+            &app,
+            "/api/live/read",
+            json!({"project_id":id, "path":name}),
+        )
+        .await;
+        assert_eq!(answer.status.as_u16(), status, "{name}");
+        assert_eq!(answer.header("cache-control"), "no-store");
+        answer.json::<ApiError>();
+    }
+    let missing = post(
+        &app,
+        "/api/live/list",
+        json!({"project_id":"gone", "path":""}),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::GONE);
+}
+
+#[tokio::test]
 async fn a_restored_reference_and_every_call_on_an_ended_session_are_inert() {
     let app = service();
     let pin = json!({"id":"shell","x":1.0,"y":2.0,"width":640.0,"height":360.0,"z":1,

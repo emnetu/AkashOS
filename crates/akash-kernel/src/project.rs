@@ -365,9 +365,12 @@ fn contents(file: File, limit: usize) -> io::Result<Vec<u8>> {
 }
 
 fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
-    if !dir.symlink_metadata(name)?.is_file() {
+    let link = dir.symlink_metadata(name)?;
+    if !link.is_file() {
         return Err(DENIED.into());
     }
+    #[cfg(windows)]
+    reject_reparse(&link)?;
     #[cfg(target_os = "linux")]
     let file = File::from_std(open_beneath(dir, name, rustix::fs::OFlags::NONBLOCK)?);
     #[cfg(not(target_os = "linux"))]
@@ -378,10 +381,22 @@ fn ordinary(dir: &Dir, name: &str) -> io::Result<File> {
         dir.open_with(name, &options)?
     };
     let meta = file.metadata()?;
+    #[cfg(windows)]
+    reject_reparse(&meta)?;
     if !meta.is_file() || meta.nlink() != 1 {
         return Err(DENIED.into());
     }
     Ok(file)
+}
+
+#[cfg(windows)]
+fn reject_reparse(meta: &cap_std::fs::Metadata) -> io::Result<()> {
+    use cap_std::fs::MetadataExt;
+    const REPARSE_POINT: u32 = 0x400;
+    if meta.file_attributes() & REPARSE_POINT != 0 {
+        return Err(DENIED.into());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -397,14 +412,18 @@ fn descend(dir: &Dir, path: &str) -> io::Result<Dir> {
 fn open_beneath(dir: &Dir, path: &str, flags: rustix::fs::OFlags) -> io::Result<std::fs::File> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
     // NO_XDEV also excludes bind mounts, even on the same device.
-    Ok(openat2(
+    let file = openat2(
         dir,
         path,
         OFlags::CLOEXEC | OFlags::RDONLY | flags,
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
-    )?
-    .into())
+    )
+    .map_err(|e| match e {
+        rustix::io::Errno::LOOP | rustix::io::Errno::XDEV => io::Error::from(DENIED),
+        other => other.into(),
+    })?;
+    Ok(file.into())
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -413,13 +432,7 @@ fn descend(dir: &Dir, path: &str) -> io::Result<Dir> {
     let mut current = dir.try_clone()?;
     for name in path.split('/') {
         #[cfg(windows)]
-        {
-            use cap_std::fs::MetadataExt;
-            const REPARSE_POINT: u32 = 0x400;
-            if current.symlink_metadata(name)?.file_attributes() & REPARSE_POINT != 0 {
-                return Err(DENIED.into());
-            }
-        }
+        reject_reparse(&current.symlink_metadata(name)?)?;
         current = current.open_dir_nofollow(name)?;
         if current.dir_metadata()?.dev() != dir.dir_metadata()?.dev() {
             return Err(DENIED.into());

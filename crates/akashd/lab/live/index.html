@@ -18,6 +18,15 @@
   <button id="send">Send line</button> <button id="interrupt">Ctrl+C</button>
   <button id="resize">Resize</button> <button id="close">End session</button>
 </fieldset>
+<fieldset>
+  <legend>Editor (the actual project, not the shell's scratch copy)</legend>
+  <label>Relative path <input id="path" size="50" autocomplete="off"></label>
+  <button id="list">List directory</button> <button id="read">Read file</button>
+  <pre id="entries"></pre>
+  <p id="editing">No file open</p>
+  <textarea id="text" rows="12" cols="80" spellcheck="false"></textarea>
+  <p><button id="save">Save file</button> <span id="watch"></span></p>
+</fieldset>
 <script type="module">
 const el = id => document.getElementById(id);
 const status = message => { el("status").textContent = message; };
@@ -118,5 +127,52 @@ handle("send", async () => {
 handle("interrupt", () => change("input", {input: "\u0003"}));
 handle("resize", () => change("resize", {size: size()}));
 handle("close", async () => { await change("close", {}); await refresh(); });
+
+const target = () => ({project_id: el("project").value, path: el("path").value});
+let editing;
+async function watch(file, signal) {
+  while (!signal.aborted) {
+    const reply = await send("/api/live/watch", file, signal);
+    if (reply.status !== 204 && !signal.aborted) {
+      el("watch").textContent = "Changed outside. Read again before saving.";
+      return;
+    }
+  }
+}
+function showFile(where, file) {
+  editing?.controller.abort();
+  const controller = new AbortController();
+  const ref = {...where, revision: file.revision};
+  editing = {controller, ref, crlf: file.text.includes("\r\n")};
+  el("text").value = file.text;
+  el("editing").textContent = where.project_id + ": " + where.path;
+  el("watch").textContent = "Watching for changes";
+  watch(ref, controller.signal).catch(error => {
+    if (!controller.signal.aborted) el("watch").textContent = error.message;
+  });
+}
+handle("list", async () => {
+  const entries = await (await send("/api/live/list", target())).json();
+  el("entries").textContent = entries.map(e => e.name + (e.directory ? "/" : "")).join("\n");
+});
+handle("read", async () => {
+  const where = target();
+  showFile(where, await (await send("/api/live/read", where)).json());
+});
+handle("save", async () => {
+  const where = target(), current = editing;
+  if (!current || current.ref.project_id !== where.project_id || current.ref.path !== where.path) {
+    throw Error("Read the selected file first.");
+  }
+  const input = el("text").value;
+  const text = current.crlf ? input.replaceAll("\n", "\r\n") : input;
+  const saved = await (await send("/api/live/save", {...current.ref, text})).json();
+  if (current === editing) {
+    const latest = el("text").value;
+    showFile(where, saved);
+    if (latest !== input) el("text").value = latest;
+    status("Saved.");
+  }
+});
 refresh().catch(error => status(error.message));
 </script>

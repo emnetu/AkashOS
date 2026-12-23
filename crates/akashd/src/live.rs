@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use akash_live::Error;
 use akash_proto::{
-    TerminalClose, TerminalCursor, TerminalInput, TerminalOpen, TerminalResize, TerminalSession,
+    ProjectEntry, ProjectFile, ProjectPath, SaveFile, TerminalClose, TerminalCursor, TerminalInput,
+    TerminalOpen, TerminalResize, TerminalSession, WatchFile,
 };
 use axum::{
     Json, Router,
@@ -29,16 +30,24 @@ pub fn router() -> Router<Arc<Services>> {
         .route("/terminal/resize", post(resize))
         .route("/terminal/stream", post(stream))
         .route("/terminal/close", post(close))
+        .route("/list", post(list))
+        .route("/read", post(read))
+        .route("/save", post(save))
+        .route("/watch", post(watch))
 }
 
 impl From<Error> for Fault {
     fn from(error: Error) -> Self {
         let status = match error {
             Error::Ended => StatusCode::GONE,
-            Error::Input | Error::Size => StatusCode::UNPROCESSABLE_ENTITY,
+            Error::Input | Error::Size | Error::Binary => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
             Error::Terminal => StatusCode::SERVICE_UNAVAILABLE,
-            Error::Id => StatusCode::INTERNAL_SERVER_ERROR,
+            Error::Id | Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+            Error::Denied => StatusCode::FORBIDDEN,
+            Error::Missing => StatusCode::NOT_FOUND,
+            Error::Conflict => StatusCode::CONFLICT,
+            Error::Limit => StatusCode::PAYLOAD_TOO_LARGE,
         };
         Self::new(status, error.to_string())
     }
@@ -61,6 +70,28 @@ async fn resize(State(s): Shared, Body(request): Body<TerminalResize>) -> Reply<
 async fn close(State(s): Shared, Body(request): Body<TerminalClose>) -> Reply<StatusCode> {
     s.live.close(request).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list(
+    State(s): Shared,
+    Body(request): Body<ProjectPath>,
+) -> Reply<Json<Vec<ProjectEntry>>> {
+    Ok(Json(s.live.list(request).await?))
+}
+
+async fn read(State(s): Shared, Body(request): Body<ProjectPath>) -> Reply<Json<ProjectFile>> {
+    Ok(Json(s.live.read(request).await?))
+}
+
+async fn save(State(s): Shared, Body(request): Body<SaveFile>) -> Reply<Json<ProjectFile>> {
+    Ok(Json(s.live.save(request).await?))
+}
+
+async fn watch(State(s): Shared, Body(request): Body<WatchFile>) -> Reply<Response> {
+    Ok(match s.live.watch(request).await? {
+        Some(file) => Json(file).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
 }
 
 async fn stream(State(s): Shared, Body(request): Body<TerminalCursor>) -> Reply<Response> {
