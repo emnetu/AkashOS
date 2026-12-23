@@ -155,7 +155,10 @@ pub fn offer(world: World, words: &Words) -> Option<Offer> {
         return None;
     }
     let effect = match world.shell.settings.with(|settings| settings.provider) {
-        Some(provider) => format!("{} answers", name(provider)),
+        Some(provider) => format!(
+            "{} gets the question and short extracts from what matches",
+            name(provider)
+        ),
         None => "Answered on this computer, without a model".into(),
     };
     Some(Offer {

@@ -45,7 +45,7 @@ pub use kept::{kept_in, restore};
 pub use question::{offer, run};
 use way::{Drill, Here, Way};
 
-/// How wide it is while there is no answer.
+/// How wide it is when there is no answer.
 const NARROW: f64 = 460.0;
 
 /// What all answers in the window share.
@@ -83,8 +83,11 @@ enum State {
 impl State {
     fn width(&self) -> f64 {
         match self {
+            // It takes the room of an answer from the start, so that nothing moves when the
+            // answer comes.
+            Self::Asking { .. } => room::WIDE,
             Self::There(view) => room::width(view),
-            _ => NARROW,
+            Self::Nothing(_) | Self::Gone => NARROW,
         }
     }
 

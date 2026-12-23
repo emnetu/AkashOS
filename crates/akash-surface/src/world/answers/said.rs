@@ -171,11 +171,13 @@ fn lower(day: &str) -> String {
 /// Who put it together.
 pub fn maker(view: &ViewSpec) -> String {
     match &view.provenance {
-        Provenance::Local => "Arranged locally".to_owned(),
+        Provenance::Local => "On this computer, without a model".to_owned(),
         Provenance::Model { provider, model } if model.is_empty() => {
             format!("Composed by {}", name(*provider))
         }
-        Provenance::Model { model, .. } => format!("Composed by {model}"),
+        Provenance::Model { provider, model } => {
+            format!("Composed by {} ({model})", name(*provider))
+        }
     }
 }
 

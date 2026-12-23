@@ -168,6 +168,11 @@
 
 /* While it is being made, and when there is no answer. */
 
+.w-answer:has(> .w-answer-doing) {
+  /* The room of an answer with a few rows. */
+  min-height: 480px;
+}
+
 .w-answer-doing,
 .w-answer-nothing {
   display: grid;
