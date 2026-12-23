@@ -8,6 +8,7 @@ mod code;
 pub(crate) mod diff;
 mod draft;
 mod find;
+mod head;
 mod hits;
 mod lines;
 mod merge;
@@ -153,6 +154,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl P", "Find a file"),
     ("Ctrl Shift F", "Find in files"),
     ("Ctrl G", "Go to a line"),
+    ("Ctrl S", "Save the file you are in"),
     ("F6  Shift F6", "Go through the open files"),
     ("Alt Up  Alt Down", "Go through files in a comparison"),
 ];
@@ -167,6 +169,8 @@ pub fn press(world: World, key: &Pressed) -> bool {
         area.ask(FIND);
     } else if key.ctrl("g") {
         area.ask_line();
+    } else if key.ctrl("s") {
+        area.save();
     } else if event.key() == "F6" && !(event.ctrl_key() || event.alt_key() || event.meta_key()) {
         area.turn(if event.shift_key() { -1 } else { 1 });
     } else {

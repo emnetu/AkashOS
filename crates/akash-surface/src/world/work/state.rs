@@ -4,7 +4,7 @@
 //! top. Closing takes a file off the pile but not out of the memory, so it comes back as it
 //! was. Every step goes onto the trail of the world, and `Esc` puts back what stood there.
 
-use akash_proto::{FileState, OpenFile, ProjectFile, ProjectId, WatchFile};
+use akash_proto::{Deed, FileState, OpenFile, ProjectFile, ProjectId, WatchFile};
 use akash_space::{Camera, Rect, Size, Slot};
 use leptos::{
     prelude::*,
@@ -212,6 +212,24 @@ impl Area {
         }
     }
 
+    /// Saves the file someone is in, and no other.
+    pub fn save(&self) {
+        let world = self.world;
+        let work = world.here().filter(|_| world.inside.get_untracked());
+        let work = work.map(|place| self.work(place));
+        let file = work.and_then(|work| Some((work, work.current.get_untracked()?)));
+        let Some((work, _)) = file else {
+            world.say("No open file to save.", None);
+            return;
+        };
+        let at = world.at.get_untracked().thing;
+        if work.thing().is_some_and(|thing| at == Some(thing.key)) {
+            work.save();
+        } else {
+            world.say("Focus the file to save it. No changes written.", None);
+        }
+    }
+
     pub fn turn(&self, by: isize) {
         match self.searched() {
             Some(work) if work.files.with_untracked(|files| !files.is_empty()) => work.turn(by),
@@ -407,6 +425,17 @@ impl Work {
         self.files.set(left);
         self.area.world.stream.listen_again();
         self.go_in();
+        if let Some(project) = self.project().filter(|_| file.draft.is_open()) {
+            let path = file.path.get_value();
+            let told = format!("Draft kept in {path}. Nothing was saved.");
+            let line = None;
+            let again = Deed::OpenFile {
+                project,
+                path,
+                line,
+            };
+            self.area.world.say(told, Some(again));
+        }
     }
 
     fn step(&self) {

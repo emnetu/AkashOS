@@ -679,6 +679,7 @@ impl Sheet {
         self.show_selection();
     }
 }
+
 fn stride(from: Spot, by: isize, last: Spot) -> Spot {
     Spot::new(from.line.saturating_add_signed(by).min(last.line), 0)
 }

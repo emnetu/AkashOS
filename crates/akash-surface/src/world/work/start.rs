@@ -55,6 +55,12 @@ impl Start {
         }
     }
 
+    /// Whether there is anything to compare a file with. Nobody may have looked yet.
+    pub fn has_commits(&self) -> bool {
+        self.now
+            .with(|now| !matches!(now.known, Known::Folder | Known::Trouble(_)))
+    }
+
     /// Looks at the project, or once more when the look that goes on is done. The service
     /// looks into one repository at a time, so nothing here asks twice at once.
     fn read(&self, project_id: ProjectId) {

@@ -4,7 +4,7 @@ use akash_proto::{CreatePath, FileRevision, ProjectFile, ProjectId, SaveConflict
 use leptos::{prelude::*, task::spawn_local};
 
 use super::{
-    draft::{Standing, Undo},
+    draft::{Note, Standing, Undo},
     service,
     state::{File, State, Work},
     text::{Line, Text, split},
@@ -19,7 +19,6 @@ impl Work {
     pub fn save(&self) {
         let is_there = |file: &File| file.state.get_untracked() == State::Ready;
         let Some(file) = self.current.get_untracked().filter(is_there) else {
-            self.area.world.say("No open file to save.", None);
             return;
         };
         let draft = file.draft;
@@ -30,7 +29,10 @@ impl Work {
         match draft.standing.get_untracked() {
             Standing::Two => self.to_choice(file),
             Standing::Saved if !file.gone.get_untracked() => {
-                draft.say("Already saved. No files changed.", None);
+                // The save before this one can still be taken back.
+                let undo = |note: &Option<Note>| note.as_ref()?.undo.clone();
+                let undo = draft.note.with_untracked(undo);
+                draft.say("Already saved. No files changed.", undo);
             }
             Standing::Saved | Standing::Draft => spawn_local(self.put_down(file)),
         }

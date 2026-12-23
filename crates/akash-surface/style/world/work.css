@@ -175,6 +175,18 @@
   color: var(--ink);
 }
 
+/* Two lines of it still fit, so the text below never moves for a sentence. */
+.w-work-said {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--quiet);
+  line-height: var(--leading-compact);
+}
+
+.w-work-said.needs {
+  color: var(--needs);
+}
+
 .w-work-file small {
   white-space: nowrap;
 }
