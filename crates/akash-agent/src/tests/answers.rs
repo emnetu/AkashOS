@@ -72,6 +72,27 @@ fn what_was_just_asked_is_not_offered_next() {
     assert!(!next.contains(&waiting), "{next:?}");
 }
 
+/// The surface tells an opened item by its request, "Open" and the title of the view. Those
+/// words have to find it again.
+#[test]
+fn what_was_opened_is_called_the_same_everywhere_and_found_by_that() {
+    let world = world(TODAY);
+    let mut lost = vec![];
+    for item in &world.items {
+        let target = DrillTarget::Item {
+            id: item.id.clone(),
+        };
+        let opened = Answer::open(&world, &target, TODAY, vec![]).unwrap();
+        let view = view(&opened).unwrap();
+        assert_eq!(view.request, format!("Open {}", view.title));
+        let again = ask(&world, &view.request);
+        if again.hits.first().map(|hit| &hit.item.id) != Some(&item.id) {
+            lost.push(view.request);
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
 /// Numbers are read from the items, so they follow them.
 #[test]
 fn counts_follow_the_items() {
@@ -110,7 +131,7 @@ fn what_goes_with_a_letter_starts_with_what_was_written_about_it() {
     assert!(shown.len() <= 4, "{shown:?}");
     assert_eq!(
         view.title,
-        "What goes with Hinges are late, need a yes or no"
+        "What goes with “Hinges are late, need a yes or no”"
     );
     let summary = view.summary.unwrap();
     assert!(

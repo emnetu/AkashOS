@@ -3,11 +3,12 @@
 //! An answer has one point, the thing most worth knowing, and something that frames it.
 //! The launcher sets the point large, so it gets a shorter form there.
 
-use akash_cards::plain_text;
-use akash_proto::{Event, Item, ItemBody, ItemKind};
+use akash_cards::plain_text_about;
+use akash_proto::{Email, Event, Item, ItemBody, ItemKind, Person};
 
 use super::text::{
-    away, count, join, list, number, quoted, short, stopped, uncapital, unstopped, verb,
+    away, capital, count, join, list, number, quoted, short, spoken, stopped, uncapital, unstopped,
+    verb,
 };
 use crate::{
     gather::{Answer, Finder, Gap, Group, Selection, world::Tie},
@@ -79,7 +80,7 @@ impl Answer {
     pub(super) fn summary(&self) -> Option<String> {
         let mut said = String::new();
         for line in self.said().lines.into_iter().take(2) {
-            if said.chars().count() + line.chars().count() < SUMMARY && plain_text(&line, SUMMARY) {
+            if said.chars().count() + line.chars().count() < SUMMARY && self.plain(&line, SUMMARY) {
                 if !said.is_empty() {
                     said.push(' ');
                 }
@@ -89,7 +90,80 @@ impl Answer {
         (!said.is_empty()).then_some(said)
     }
 
+    /// Whether something may be said next to what is shown. A name from a letter may not
+    /// bring an address along.
+    pub(super) fn plain(&self, text: &str, max: usize) -> bool {
+        plain_text_about(text, max, self.hits.iter().map(|hit| &hit.item))
+    }
+
     pub(super) fn said(&self) -> Said {
+        let said = self.answered();
+        let notes: Vec<String> = [self.namesake(), self.unshown()]
+            .into_iter()
+            .flatten()
+            .map(|note| stopped(&note))
+            .collect();
+        if notes.is_empty() || self.groups.is_empty() {
+            return said;
+        }
+        // These matter more than what frames an answer.
+        let notes = notes.join(" ");
+        let mut lines = said.lines.into_iter();
+        let point = lines.next().unwrap_or_default();
+        Said {
+            headline: said.headline,
+            detail: Some(notes.clone()),
+            lines: [point, notes].into_iter().chain(lines).collect(),
+        }
+    }
+
+    /// Says that somebody else goes by the name that was asked for.
+    pub(super) fn namesake(&self) -> Option<String> {
+        let who = self.intent.clauses.iter().find_map(Clause::who)?;
+        let person = self.intent.asks(Asks::Contact) || self.intent.asks(Asks::Who);
+        let shown = |item: &Item| person || self.groups.iter().any(|g| g.kind == item.kind());
+        let sent = |other: &usize| {
+            let mut items = self.world.items.iter().enumerate();
+            items.any(|(i, item)| shown(item) && self.world.involves(i, *other))
+        };
+        let others = self.world.posing_as(who).filter(sent).count();
+        let name = spoken(&self.world.people[who].person.name);
+        match others {
+            0 => None,
+            1 => Some(format!(
+                "Another address also uses the name {name}, and what it sent is left out"
+            )),
+            n => Some(format!(
+                "{} other addresses also use the name {name}, and what they sent is left out",
+                number(n)
+            )),
+        }
+    }
+
+    /// Says that something fits and cannot be drawn.
+    fn unshown(&self) -> Option<String> {
+        let first = self.item(*self.left_out.first()?).kind();
+        let same = (self.left_out.iter()).all(|&i| self.item(i).kind() == first);
+        let noun = match first {
+            _ if !same => "thing*",
+            ItemKind::Email => "email*",
+            ItemKind::Todo => "task*",
+            ItemKind::Event => "event*",
+            ItemKind::Metric => "number*",
+            ItemKind::Media => "photo*",
+            ItemKind::File => "file*",
+            ItemKind::Note => "note*",
+        };
+        let more = if self.groups.is_empty() { "" } else { "more " };
+        let n = self.left_out.len();
+        let what = count(n, &format!("{more}{noun}"));
+        Some(format!(
+            "{what} {} but can't be shown",
+            verb(n, "fits", "fit")
+        ))
+    }
+
+    fn answered(&self) -> Said {
         if self.groups.is_empty() {
             let frame = matches!(self.gap, Some(Gap::Cannot(_)))
                 .then(|| "It finds what you have and answers questions about it".to_owned());
@@ -162,7 +236,7 @@ impl Answer {
                 let item = self.item(i);
                 let title = quoted(&item.title);
                 match &item.body {
-                    ItemBody::Email(m) => format!("{title} from {}", self.called(&m.from.name)),
+                    ItemBody::Email(m) => format!("{title} from {}", self.sender(m)),
                     ItemBody::Event(e) => {
                         format!("{} {}", unstopped(&item.title), self.moment(e.start_ms))
                     }
@@ -241,10 +315,13 @@ impl Answer {
                 day: self.day,
                 intent,
                 hits: vec![],
+                aliases: vec![],
             },
             groups: vec![],
             gap: None,
             about: None,
+            left_out: vec![],
+            guess: false,
             world: self.world.clone(),
         }
     }
@@ -280,30 +357,37 @@ impl Answer {
         }
     }
 
-    /// First names for people, whole names for everyone else.
-    pub(super) fn called(&self, name: &str) -> String {
-        let human = self
-            .world
-            .people
-            .iter()
-            .any(|p| p.person.name == name && p.human);
-        match name.split_whitespace().next() {
-            Some(first) if human => first.into(),
-            _ => name.into(),
-        }
+    pub(super) fn sender(&self, m: &Email) -> String {
+        let who = self.world.who(&m.from, false);
+        who.map_or_else(|| spoken(&m.from.name), |who| self.world.called(who))
+    }
+
+    /// Somebody in the person's own plans or files.
+    pub(super) fn companion(&self, person: &Person) -> String {
+        let who = self.world.who(person, true);
+        who.map_or_else(|| spoken(&person.name), |who| self.world.called(who))
     }
 
     /// Who someone is or how to reach them, when that was the question.
     pub(super) fn introduction(&self, clause: &Clause, who: Option<usize>) -> Option<String> {
-        let person = &self.world.people[who?].person;
+        let who = who?;
+        let person = &self.world.people[who].person;
+        let name = self.world.full_name(who);
         if clause.asks(Asks::Contact) {
-            return Some(format!("{}: {}", person.name, person.address.clone()?));
+            let address = person.address.clone()?;
+            // "аkash.example" with a Russian a is not the address it looks like.
+            if !address.is_ascii() {
+                return Some(format!(
+                    "{name} writes from an address with unusual letters in it"
+                ));
+            }
+            return Some(format!("{name}: {address}"));
         }
         if !clause.asks(Asks::Who) {
             return None;
         }
         let role = uncapital(person.role.as_deref()?);
-        Some(format!("{}, {role}", person.name))
+        Some(format!("{name}, {role}"))
     }
 
     /// Each kind in a few words, for when there is more than one.
@@ -376,7 +460,7 @@ impl Answer {
     /// One item, said plainly, with whoever it is from.
     fn stated(&self, i: usize) -> Said {
         if let ItemBody::Email(m) = &self.item(i).body {
-            return Said::new(self.gist(m, false), None).headed(self.wanted(m, false), None);
+            return Said::new(self.gist(m), None).headed(self.wanted(m), None);
         }
         self.unasked(Intent::default()).group(&Group {
             kind: self.item(i).kind(),
@@ -496,6 +580,10 @@ impl Answer {
         if self.gap == Some(Gap::Unknown) {
             return UNKNOWN.into();
         }
+        // "No unread email" would not be true.
+        if let Some(unshown) = self.unshown() {
+            return capital(&unshown);
+        }
         if let Some(Gap::Unmatched(words)) = &self.gap {
             let from = clause.topics().any(|p| p.must && p.from);
             let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
@@ -514,10 +602,9 @@ impl Answer {
             };
             return format!("{free}, {more} on your calendar{when}");
         }
-        let who = clause.who().map(|w| {
-            let name = self.called(&self.world.people[w].person.name);
-            format!(" from {name}")
-        });
+        let who = clause
+            .who()
+            .map(|w| format!(" from {}", self.world.called(w)));
         let who = who.unwrap_or_default();
         match clause.kinds().next() {
             _ if clause.has(State::Reply) => format!("No email{who} is waiting for a reply"),
@@ -536,6 +623,14 @@ impl Answer {
                 format!("Nothing more on your calendar{when}")
             }
             Some(ItemKind::Event) => format!("Nothing on your calendar{when}"),
+            // There is mail from Theo, but not what was asked for.
+            Some(ItemKind::Email)
+                if clause.who().is_some_and(|w| {
+                    (0..self.world.items.len()).any(|i| self.world.by(i) == Some(w))
+                }) && when.is_empty() =>
+            {
+                format!("Nothing like that{who}")
+            }
             Some(ItemKind::Email) => format!("No email{who}{when}"),
             Some(ItemKind::Todo) => format!("No tasks{who}"),
             Some(ItemKind::Media) => format!("No photos{who}{when}"),
@@ -575,6 +670,9 @@ impl Answer {
 
     /// The word as the person wrote it, capitals and all.
     fn as_typed(&self, word: &str) -> String {
+        if word.contains('@') {
+            return "that address".into();
+        }
         let mut words = self.request.split(|c: char| !c.is_alphanumeric());
         words
             .find(|w| w.to_lowercase() == word)
