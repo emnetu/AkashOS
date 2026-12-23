@@ -61,9 +61,30 @@ test("entry failures do not repeat a navigation URL or a malformed proof respons
       async goto(url) { throw new Error(url); },
     }), safe);
   });
+
   t.mock.method(globalThis, "fetch", async () => new Response(proof));
   await withWindows(value, async () => {
     await assert.rejects(enterWindow(), safe);
     await assert.rejects(api(bootPath()), /No admitted API window/);
+  });
+});
+
+test("the lab window and its live requests use the forwarded origin only within that run", async t => {
+  let expected = origin;
+  t.mock.method(globalThis, "fetch", async (url, { headers }) => {
+    assert.equal(new URL(url).origin, expected);
+    if (url.endsWith("/api/enter")) return Response.json({ proof: value() });
+    assert.equal(headers.Origin, expected);
+    return Response.json([]);
+  });
+  await withWindows(value, async () => {
+    await enterWindow();
+    expected = "http://127.0.0.1:7803";
+    await withWindows(value, async () => {
+      await enterWindow();
+      await api("/api/live/list", "POST", {});
+    }, { lab: true });
+    expected = origin;
+    await api("/api/live/list", "POST", {});
   });
 });

@@ -3,16 +3,17 @@
 
 use std::sync::Arc;
 
-use akash_proto::{
-    BlockStanding, DiffLine, QuestionState, Run, RunBlock, RunFile, RunId, RunPath, RunReply,
-};
+use akash_proto::{BlockStanding, DiffLine, QuestionState, Run, RunBlock, RunReply};
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlElement, KeyboardEvent};
 
-use super::{Crew, Desk, Reading, decision::Part, question};
-use crate::{live, world::work::diff};
+use super::{
+    Crew, Desk, More, Reading,
+    decision::{Part, omitted},
+    question,
+};
+use crate::world::work::diff;
 
 fn answered(crew: Crew, run: &Run) -> Option<AnyView> {
     let q = run.question.as_ref()?;
@@ -77,17 +78,19 @@ pub(super) fn show(
     run: &Run,
     read: &Arc<Reading>,
     writing: NodeRef<html::Input>,
+    more: More,
 ) -> (AnyView, AnyView) {
     let crew = desk.crew;
-    let selected = RwSignal::new(0_usize);
+    let selected = more.row;
     let sentences = NodeRef::<html::Div>::new();
-    let lines = NodeRef::<html::Div>::new();
+    let lines = more.lines;
     let lines_id = format!("lines-{}", desk.thing.key);
     let count = read.parts.len();
     let pick = move |at: usize| {
-        if selected.get_untracked() == at {
+        if selected.get_untracked() == at && more.active.get_untracked().is_none() {
             return;
         }
+        more.active.set(None);
         selected.set(at);
         if let Some(lines) = lines.get_untracked() {
             lines.set_scroll_top(0);
@@ -184,10 +187,16 @@ pub(super) fn show(
     let since = (!read.review.outdated.is_empty()).then(|| view! {
         <p class="needs">"Changed since the agent read it: " <bdi>{read.review.outdated.join(", ")}</bdi></p>
     });
-    let later = read.review.files.iter().filter_map(|file| {
-        let warning = file.runs_later.as_ref()?;
-        Some(view! { <p class="needs"><bdi>{file.path.clone()}</bdi> " · " {warning.why.clone()}</p> })
-    }).collect_view();
+    let later = (read.review.why_not.is_some() || crew.sample.is_some()).then(|| {
+        read.later
+            .iter()
+            .map(|(path, why)| {
+                view! {
+                    <p class="needs"><bdi>{path.clone()}</bdi> " · " {why.clone()}</p>
+                }
+            })
+            .collect_view()
+    });
     let says = if run.report.is_some() || read.parts.iter().any(|part| part.sentence.is_some()) {
         let who = crew.name(run);
         if who == "Practice agent" {
@@ -226,12 +235,15 @@ pub(super) fn show(
         <div class="w-agents-roll w-agents-lines" node_ref=lines id=lines_id tabindex="0" data-field="lines"
             role="region" aria-label="The lines" on:keydown=back>
             {move || {
+                if let Some(at) = more.active.get() {
+                    return more.file(at);
+                }
                 let Some(part) = read.parts.get(selected.get()) else {
                     return view! { <p>"No changes to show."</p> }.into_any();
                 };
                 let blocks = part.blocks.iter().map(|&at| {
                     let block = &read.review.blocks[at as usize];
-                    place(&read.review.run_id, block)
+                    place(at, block, more)
                 }).collect_view();
                 view! {
                     <p><kbd>"←"</kbd> " To the sentences"</p>
@@ -245,24 +257,18 @@ pub(super) fn show(
     (left, right)
 }
 
-fn place(id: &RunId, block: &RunBlock) -> AnyView {
-    let mut more = block.more;
+fn place(at: u32, block: &RunBlock, more: More) -> AnyView {
+    let missing = omitted(block);
     let standing = match &block.standing {
         BlockStanding::Fits => ().into_any(),
         BlockStanding::AlreadyThere => view! { <p>"Already in the project."</p> }.into_any(),
         BlockStanding::Blocked { why } => view! { <p class="needs">{why.clone()}</p> }.into_any(),
-        BlockStanding::ChangedMeanwhile {
-            yours,
-            more: omitted,
-        } => {
-            more = more.saturating_add(*omitted);
-            view! {
-                <p class="needs">"The same place changed in the project."</p>
-                <strong>"In the project now"</strong>
-                {comparison(&block.path, yours)}
-            }
-            .into_any()
+        BlockStanding::ChangedMeanwhile { yours, .. } => view! {
+            <p class="needs">"The same place changed in the project."</p>
+            <strong>"In the project now"</strong>
+            {comparison(&block.path, yours)}
         }
+        .into_any(),
     };
     view! {
         <div class="w-agents-block">
@@ -272,8 +278,10 @@ fn place(id: &RunId, block: &RunBlock) -> AnyView {
             {standing}
             <p>"In the agent’s copy"</p>
             {comparison(&block.path, &block.lines)}
-            {(more > 0).then(|| view! {
-                <Whole id=id.clone() path=block.path.clone() more />
+            {(missing > 0).then(|| view! {
+                <button class="link" on:click=move |_| more.reveal(at)>
+                    "Show the rest of this change"
+                </button>
             })}
         </div>
     }
@@ -285,46 +293,4 @@ fn comparison(path: &str, lines: &[DiffLine]) -> AnyView {
         return view! { <p>"No text to show here."</p> }.into_any();
     }
     diff::excerpt_for(path, lines.to_vec())
-}
-
-#[component]
-fn Whole(id: RunId, path: String, more: u32) -> impl IntoView {
-    let result = RwSignal::new(None::<Result<RunFile, String>>);
-    let loading = RwSignal::new(false);
-    let fetch = move |_| {
-        if loading.get_untracked() {
-            return;
-        }
-        loading.set(true);
-        let request = RunPath {
-            run_id: id.clone(),
-            path: path.clone(),
-        };
-        spawn_local(async move {
-            let reply = live::post::<RunFile>("/api/run/file", &request, None).await;
-            result.try_set(Some(match reply {
-                Ok(file) if file.path == request.path => Ok(file),
-                Ok(_) => Err("The service sent a different file.".into()),
-                Err(e) => Err(e.message),
-            }));
-            loading.try_set(false);
-        });
-    };
-    view! {
-        <button class="link" disabled=loading on:click=fetch>
-            {move || if loading.get() { "Getting the file…".to_owned() } else { format!("Show all changes in this file · {more} more lines") }}
-        </button>
-        {move || result.with(|seen| match seen.as_ref()? {
-            Ok(file) => Some([("In the agent’s copy", &file.by_agent), ("In the project now", &file.meanwhile)]
-                .into_iter().filter(|(_, hunks)| !hunks.as_ref().is_some_and(Vec::is_empty))
-                .map(|(who, hunks)| view! {
-                    <strong>{who}</strong>
-                    {match hunks {
-                        None => "It can’t be shown as text.".into_any(),
-                        Some(hunks) => diff::lines_for(&file.path, hunks.clone()),
-                    }}
-                }).collect_view().into_any()),
-            Err(message) => Some(view! { <p role="alert">{message.clone()}</p> }.into_any()),
-        })}
-    }
 }

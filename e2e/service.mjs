@@ -26,6 +26,16 @@ async function ready(child) {
   throw new Error("Timed out waiting for akashd");
 }
 
+export async function checkFreshWindow(boot, testHooks = false) {
+  assert(boot.settings?.provider === null && boot.settings.onboarded === false &&
+    boot.canvas?.length === 0, "Expected a new, disconnected world");
+  if (!testHooks) {
+    const probe = await send("/api/test/item", "PUT", {});
+    await probe.body?.cancel();
+    assert.equal(probe.status, 404, "Shipping builds must return 404 for PUT /api/test/item");
+  }
+}
+
 // Never attach to an existing instance or issue writes against someone's store.
 export async function withService(executable, dir, run, { providerUrl, apiOnly = false, utcOffsetMin, project } = {}) {
   let surface;
@@ -91,13 +101,7 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
   }
   async function exercise() {
     const boot = await start();
-    assert(boot.settings?.provider === null && boot.settings.onboarded === false &&
-      boot.canvas?.length === 0, "Expected a new, disconnected world");
-    if (!providerUrl) {
-      const probe = await send("/api/test/item", "PUT", {});
-      await probe.body?.cancel();
-      assert.equal(probe.status, 404, "Shipping builds must return 404 for PUT /api/test/item");
-    }
+    await checkFreshWindow(boot, Boolean(providerUrl));
     const restart = async () => {
       assert(child.exitCode === null && child.signalCode === null, "Service crashed before restart");
       await stop();

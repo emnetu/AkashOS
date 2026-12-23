@@ -16,6 +16,7 @@ use super::{
         state::{At, Key, Place, Thing, World},
         stream::{StreamEvent, StreamRequest},
     },
+    away::Away,
     diff,
     draft::{Draft, Standing},
     find::{FILE, Find},
@@ -51,6 +52,7 @@ pub struct Area {
     /// Open files and drafts are about to be kept.
     pub keeping: StoredValue<bool>,
     pub turns: Turns,
+    pub away: Away,
 }
 
 /// The files of one project.
@@ -156,9 +158,11 @@ impl Area {
             works: StoredValue::new(Vec::new()),
             keeping: StoredValue::new(false),
             turns: Turns::new(),
+            away: Away::new(),
         };
         area.find.follow(area);
         area.keep_all();
+        area.away.begin(area);
         area
     }
 

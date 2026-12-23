@@ -137,7 +137,7 @@ pub fn spot(before: &str, after: &str, now: &str) -> Option<Spot> {
 }
 
 /// The end of a long path says more than its beginning.
-fn short(path: &str) -> String {
+pub(crate) fn short(path: &str) -> String {
     let path = akash_cards::in_one_line(path, usize::MAX);
     if path.is_empty() {
         return "a file".into();
