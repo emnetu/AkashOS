@@ -10,7 +10,7 @@ use crate::world::answers::{Here, Way};
 /// Days that share their hours. A place on a line is a share of it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
-    /// How many hours a line has.
+    /// How many hours a line has. Without any there are only the words.
     pub hours: usize,
     /// Those that are named above the lines.
     pub named: Vec<(f64, String)>,
@@ -50,13 +50,19 @@ pub struct Stretch {
 /// So many days are shown at first that the whole answer is seen at its reading size, in a
 /// window of this height. `rows` is what is on each of them.
 fn at_first(window: f64, rows: &[usize]) -> usize {
-    const AROUND: f64 = 450.0;
-    const ROW: f64 = 62.0;
-    let room = ((window - AROUND) / ROW).clamp(4.0, 12.0) as usize;
-    let mut on = 0;
+    /// What an answer has above and below its days, and the air around it.
+    const AROUND: f64 = 400.0;
+    // They are closer together in a low window, as in the styles.
+    let (row, day) = if window <= 865.0 {
+        (59.0, 10.0)
+    } else {
+        (63.0, 20.0)
+    };
+    let room = (window - AROUND).clamp(4.0 * row, 12.0 * row);
+    let mut high = -day;
     let fitting = rows.iter().take_while(|more| {
-        on += **more;
-        on <= room
+        high += day + **more as f64 * row;
+        high <= room
     });
     let days = fitting.count().max(1).min(rows.len());
     // One or two rows more are no reason for a button.
@@ -69,6 +75,15 @@ fn at_first(window: f64, rows: &[usize]) -> usize {
 
 fn share(of: f64) -> String {
     format!("{of:.4}")
+}
+
+/// How much room its words want, in letters. Long ones break before they leave their stroke.
+fn least(one: &Stretch) -> usize {
+    let length = |text: &str| text.chars().count();
+    let place = one.place.as_deref().map_or(0, |place| length(place) + 1);
+    let lines = one.name.iter().chain(&one.more).map(|line| length(line));
+    let widest = lines.max().unwrap_or(0).max(length(&one.when) + place);
+    widest.min(32)
 }
 
 /// Closer to the present than this an hour is not named, in a wide answer and in a narrow one.
@@ -195,6 +210,7 @@ pub fn Schedule(head: Head, #[prop(into)] plan: Signal<Plan>) -> impl IntoView {
                 style=("--from", move || share(one.with(|one| one.from)))
                 style=("--long", move || share(one.with(|one| one.to - one.from)))
                 style=("--passed", move || share(one.with(|one| one.passed)))
+                style=("--least", move || one.with(least).to_string())
                 on:focusin=move |_| last.set(Some(key.clone()))
             >
                 <span class="before">{before}</span>
@@ -278,6 +294,7 @@ pub fn Schedule(head: Head, #[prop(into)] plan: Signal<Plan>) -> impl IntoView {
             data-dated=move || {
                 plan.with(|plan| plan.dates.iter().any(|date| date.named.is_some())).then_some("")
             }
+            data-plain=move || plan.with(|plan| plan.hours == 0).then_some("")
             style=("--hours", move || plan.with(|plan| plan.hours.to_string()))
             on:keydown=move |event| stops::go(&event, 6)
         >
@@ -297,12 +314,20 @@ mod tests {
 
     #[test]
     fn as_many_whole_days_are_shown_as_fit_the_window() {
-        // Seven rows fit a window 900 px high, and five one of 768.
         assert_eq!(at_first(900.0, &[2, 3, 2, 1, 4]), 3);
         assert_eq!(at_first(768.0, &[2, 3, 2, 1, 4]), 2);
+        assert_eq!(at_first(1440.0, &[2, 3, 2, 1, 4]), 4);
         // A day is never shown in part.
         assert_eq!(at_first(900.0, &[9, 4]), 1);
         assert_eq!(at_first(900.0, &[6, 3, 1]), 1);
+    }
+
+    #[test]
+    fn many_days_need_more_room_than_one() {
+        assert_eq!(at_first(800.0, &[1; 9]), 5);
+        assert_eq!(at_first(800.0, &[2, 1, 1, 1, 1]), 5);
+        assert_eq!(at_first(900.0, &[1; 9]), 6);
+        assert_eq!(at_first(900.0, &[1; 8]), 8);
     }
 
     #[test]

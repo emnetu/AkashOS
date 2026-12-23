@@ -30,7 +30,7 @@ enum Says {
     Name,
     /// And what was written about it.
     Detail,
-    /// And who is there. It is the only one.
+    /// And who is there. It is the only one, so there is no line to compare it on.
     People,
 }
 
@@ -188,9 +188,18 @@ fn plan(items: &[Item], clock: Clock, says: Says, is_today: bool) -> Plan {
     let list: Vec<&Event> = events.iter().map(|(event, _)| *event).collect();
     let is_on = |event: &&Event| event.start_ms <= clock.now_ms && clock.now_ms < event.end_ms;
     let mut days: Vec<i64> = list.iter().map(|it| clock.days_away(it.start_ms)).collect();
-    days.extend(list.iter().any(is_on).then_some(0));
+    let is_running = list.iter().any(is_on);
+    days.extend(is_running.then_some(0));
     days.sort_unstable();
     days.dedup();
+    let is_plain = says == Says::People;
+    if is_plain {
+        days = days
+            .into_iter()
+            .filter(|day| *day == 0 || !is_running)
+            .take(1)
+            .collect();
+    }
     // Around a single day its name may be said already, and its date is known today.
     let known = says == Says::Length || (is_today && days == [0]);
     let table = Timetable::of(&list, now(clock), days, Frame::new(1.0, LINE), 0.0);
@@ -207,10 +216,16 @@ fn plan(items: &[Item], clock: Clock, says: Says, is_today: bool) -> Plan {
             let (date, month) = clock.date(column.at_ms);
             [clock.named(column.at_ms).into(), format!("{date} {month}")]
         }),
-        now: column.now.map(|now| now / LINE),
+        now: column.now.filter(|_| !is_plain).map(|now| now / LINE),
         on: day.on(column),
     });
     let hour = |ms: u8| format!("{ms:02}:00");
+    if is_plain {
+        return Plan {
+            dates: dates.collect(),
+            ..Plan::default()
+        };
+    }
     Plan {
         dates: dates.collect(),
         hours: table.hours(25).len().saturating_sub(1),
@@ -440,6 +455,16 @@ mod tests {
             "Dentist | 08:30 to 09:00 | ",
         ];
         assert_eq!(rows(&events, 12.0), seen);
+    }
+
+    #[test]
+    fn the_only_one_among_other_cards_has_no_line_of_hours() {
+        let items = [event("Flight to Tokyo", 154.9, 167.3)];
+        let plan = plan(&items, at(9.7), Says::People, false);
+        assert_eq!((plan.hours, plan.named.len()), (0, 0));
+        assert_eq!(plan.dates.len(), 1);
+        assert_eq!(plan.dates[0].on.len(), 1);
+        assert_eq!(plan.dates[0].now, None);
     }
 
     #[test]

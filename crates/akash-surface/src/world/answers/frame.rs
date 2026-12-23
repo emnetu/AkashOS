@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use akash_proto::{
-    Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId, ViewSpec,
+    Card, CardKind, Emphasis, Evidence, Item, ItemKind, Layout, Provenance, ProviderId, ViewSpec,
 };
 use leptos::prelude::*;
 
@@ -196,6 +196,25 @@ fn pieces(view: &ViewSpec, offset_min: i32) -> impl IntoView + use<> {
     }
 }
 
+/// One whole thing among other cards needs its name, and that opens it.
+fn named(items: Vec<Item>, page: fn(Vec<Item>) -> AnyView) -> AnyView {
+    let name = items.first().map(|item| {
+        let (way, title) = (Way::item(item), typeset(&item.title));
+        view! {
+            <header>
+                <h3 class="says">
+                    <Drill way>{title}</Drill>
+                </h3>
+            </header>
+        }
+    });
+    view! {
+        {name}
+        {page(items)}
+    }
+    .into_any()
+}
+
 fn piece(card: Card, around: &Around, offset_min: i32, main: bool) -> AnyView {
     let same = |title: &str| title.to_lowercase() == around.title.to_lowercase();
     let head = Head {
@@ -246,8 +265,9 @@ fn piece(card: Card, around: &Around, offset_min: i32, main: bool) -> AnyView {
     let drawn = match variant.as_str() {
         _ if formed.is_some() => formed.into_any(),
         "letter" => mail::letter(items),
-        "page" => note::page(items),
-        "task" => tasks::page(items),
+        "page" if around.alone => note::page(items),
+        "page" => named(items, note::page),
+        "task" if around.alone => tasks::page(items),
         "headline" | "brief" => {
             let said = note.unwrap_or_default();
             let said = each(&said).map(typeset).collect::<Vec<_>>().join(" ");
