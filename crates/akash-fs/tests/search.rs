@@ -1,6 +1,9 @@
 //! People ask in their own words, and the store finds what they mean.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use akash_fs::{AkashFs, Query};
 use akash_kernel::MemoryKernel;
@@ -173,7 +176,7 @@ fn a_period_goes_by_when_things_matter() {
 }
 
 #[test]
-fn review_a_meeting_ending_at_midnight_is_not_on_the_new_day() {
+fn what_ends_at_midnight_is_not_on_the_new_day() {
     let fs = empty();
     let midnight = NOW - 11 * HOUR - HOUR / 2;
     let meeting = Event {
@@ -200,6 +203,17 @@ fn review_a_meeting_ending_at_midnight_is_not_on_the_new_day() {
     assert_eq!(ids(&hits), ["memo"]);
 }
 
+#[test]
+fn a_pasted_key_is_answered_as_fast_as_anything_else() {
+    let fs = world();
+    let key = "k3yQz9".repeat(40_000);
+    for request in [key.replace(|c: char| c.is_ascii_digit(), "x"), key] {
+        let start = Instant::now();
+        assert!(ask(&fs, &request, &[]).is_empty());
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(1), "{took:?}");
+    }
+}
 #[test]
 fn links_reach_what_the_words_do_not() {
     let hits = ask(&world(), "photos for Saoirse", &[ItemKind::Media]);

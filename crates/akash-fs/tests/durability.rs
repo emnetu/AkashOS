@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use akash_fs::AkashFs;
+use akash_fs::{AkashFs, FsError, Query};
 use akash_kernel::{Kernel, LinuxKernel, MemoryKernel};
 use akash_proto::{Item, ItemBody, ItemId, Metric, Note, Point, Rollup, Unit};
 
@@ -107,13 +107,13 @@ fn records_are_kept_apart_by_space() {
 }
 
 #[test]
-fn review_a_damaged_item_cannot_shadow_another() {
+fn a_damaged_id_costs_nobody_an_item() {
     let kernel = Arc::new(MemoryKernel::new(0).unwrap());
     let fs = AkashFs::open(kernel.clone()).unwrap();
     fs.put_all(vec![note(0), note(1)]).unwrap();
     drop(fs);
 
-    // Flip one bit in the second item's JSON id, not its table key.
+    // One flipped bit: inside the item it now says "note-0", its key still says "note-1".
     let volume = kernel.volume("akash").unwrap();
     let mut bytes = vec![0; volume.len().unwrap() as usize];
     volume.read_at(0, &mut bytes).unwrap();
@@ -126,20 +126,16 @@ fn review_a_damaged_item_cannot_shadow_another() {
     drop(volume);
 
     let fs = AkashFs::open(kernel).unwrap();
-    assert_eq!(fs.get(&note(0).id).unwrap().unwrap().title, "Note 0");
+    for n in [0, 1] {
+        assert_eq!(fs.get(&note(n).id).unwrap(), Some(note(n)));
+    }
 }
 
-#[test]
-fn review_a_batch_with_a_nonfinite_reading_survives_all_or_none() {
-    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
-    let fs = AkashFs::open(kernel.clone()).unwrap();
-    let metric = Item {
+fn reading(at_ms: i64, value: f64) -> Item {
+    Item {
         body: ItemBody::Metric(Metric {
             unit: Unit::Count,
-            points: vec![Point {
-                at_ms: 0,
-                value: f64::INFINITY,
-            }],
+            points: vec![Point { at_ms, value }],
             step_ms: 86_400_000,
             goal: None,
             higher_is_better: true,
@@ -147,22 +143,42 @@ fn review_a_batch_with_a_nonfinite_reading_survives_all_or_none() {
             story: None,
         }),
         ..note(0)
-    };
-    let saved = fs.put_all(vec![metric, note(1)]).is_ok();
-    drop(fs);
-
-    let fs = AkashFs::open(kernel).unwrap();
-    let present = [0, 1].map(|n| fs.get(&note(n).id).unwrap().is_some());
-    assert_eq!(present, [saved; 2]);
+    }
 }
 
 #[test]
-fn review_replaying_a_batch_does_not_restore_an_older_version() {
+fn what_could_not_be_read_back_is_refused_with_its_whole_batch() {
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    let saved = fs.put_all(vec![note(1), reading(0, f64::INFINITY)]);
+    assert!(matches!(saved, Err(FsError::Damaged(_))));
+
+    let nothing = |fs: &AkashFs| [0, 1].map(|n| fs.get(&note(n).id).unwrap()) == [None, None];
+    assert!(nothing(&fs));
+    drop(fs);
+    assert!(nothing(&AkashFs::open(kernel).unwrap()));
+}
+
+#[test]
+fn extreme_times_lock_nobody_out() {
+    for at_ms in [i64::MIN, i64::MAX] {
+        let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+        let fs = AkashFs::open(kernel.clone()).unwrap();
+        fs.put(reading(at_ms, 1.0)).unwrap();
+        drop(fs);
+        let fs = AkashFs::open(kernel).unwrap();
+        assert_eq!(fs.get(&note(0).id).unwrap(), Some(reading(at_ms, 1.0)));
+        assert_eq!(fs.find(&Query::default()).unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn saving_a_batch_again_brings_no_older_version_back() {
     let fs = AkashFs::open(Arc::new(MemoryKernel::new(0).unwrap())).unwrap();
     let mut latest = note(1);
     latest.title = "Final".into();
-    let batch = || vec![note(1), latest.clone()];
-    fs.put_all(batch()).unwrap();
-    fs.put_all(batch()).unwrap();
-    assert_eq!(fs.get(&latest.id).unwrap().unwrap().title, latest.title);
+    for _ in 0..2 {
+        fs.put_all(vec![note(1), latest.clone()]).unwrap();
+        assert_eq!(fs.get(&latest.id).unwrap().as_ref(), Some(&latest));
+    }
 }
