@@ -1,8 +1,8 @@
 # AkashOS providers
 
-`Agent::glance` is local. `Agent::ask` uses the selected provider unless the
-request explicitly asks for local composition. A provider failure is a notice,
-not a silent switch to local output.
+`Agent::glance` is local. `Agent::ask` uses the selected provider when there are
+items to show, unless the request explicitly asks for local composition. A
+provider failure is a notice, not a silent switch to local output.
 
 ## Connections
 
@@ -83,13 +83,16 @@ wording or choice of items; the view identifies the provider and model.
 
 Generated copy is checked for unsupported numbers (including English number
 words), dates and times against the request, shown items (including the exact
-excerpts sent), counts and metric windows. The provider gets the current
-and previous window's totals or averages, best and worst readings and
-like-for-like comparisons from `akash-figures`. Whole-history stories are
-background, not evidence for a number in the selected period. After one correction, sentences
-with unsupported figures are dropped and the remaining view is validated
-again. This checks values, not what the model says about them. Other invalid
-output after one correction is a notice.
+excerpts sent), counts and metric windows. The provider gets the requested and
+previous periods' readings from `akash-figures`. Metric and chart cards inherit
+the requested period if omitted; a conflicting period fails validation.
+The provider is asked to label a total
+that includes an unfinished day "so far" and to say how many days a shorter
+comparison covers. Whole-history stories are background, not evidence for a
+number in the selected period. After one correction, sentences with unsupported
+figures are dropped and the remaining view is validated again. This checks
+values, not what the model says about them. Other invalid output after one
+correction is a notice.
 Connection and turn deadlines are 12 and 35 seconds respectively. Dropping
 the response cancels the operation.
 
@@ -121,3 +124,5 @@ are ignored by default. With the complete sample store and real search,
 "What needs a reply?" produced exactly the three matching messages in one
 Copilot turn (4.80 s for `Agent::ask`, excluding initial sign-in). The
 slowest local glance over all prefixes of that question took 18.23 ms.
+A separate live Copilot turn for weekly preorders (7.96 s) included
+"211" and "so far" and passed the number check without correction.

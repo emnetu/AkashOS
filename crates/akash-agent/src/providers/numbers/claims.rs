@@ -34,7 +34,10 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         (?:(?P<prefix>{money})\s*)?
         (?P<value>(?:\d{{1,3}}(?:,\d{{3}})+|\d+)(?:\.\d+)?|\.\d+)
         (?:(?P<scale>[kmb]|\s+(?:thousand|million|billion|trillion))\b)?
-        (?:[-\s]*(?P<suffix>%|{money}|(?:percent(?:age)?|dollars?|pounds?|euros?|yen|hours?|hrs?|h|minutes?|mins?|days?)\b))?
+        (?:[-\s]*(?:
+            (?P<days>(?:(?:finished|completed?|full|comparable|matching|matched)\s+)?days?\b)
+          | (?P<suffix>%|{money}|(?:percent(?:age)?|dollars?|pounds?|euros?|yen|hours?|hrs?|h|minutes?|mins?)\b)
+        ))?
     ")).expect("numeric claim syntax")
 });
 
@@ -122,8 +125,8 @@ fn parse(c: &Captures<'_>) -> Option<Claim> {
         Some("%" | "percent" | "percentage") => "%",
         Some("h" | "hr" | "hrs" | "hour" | "hours") => "h",
         Some("min" | "mins" | "minute" | "minutes") => "min",
-        Some("day" | "days") => "days",
         Some(code) => return Some(Claim::number(n, &code.to_ascii_uppercase())),
+        None if c.name("days").is_some() => "days",
         None => "",
     };
     n.is_finite().then(|| Claim::number(n, unit))
@@ -175,6 +178,20 @@ mod tests {
 
     fn found(text: &str) -> Vec<String> {
         claims(text).map(|(raw, _)| raw).collect()
+    }
+
+    #[test]
+    fn counts_of_finished_days_are_durations_not_order_counts() {
+        for sentence in [
+            "Over the six finished days",
+            "6 completed days",
+            "6-day total",
+        ] {
+            let (_, claim) = claims(sentence).next().unwrap();
+            assert!(claim == Some(Claim::number(6.0, "days")));
+        }
+        let (_, count) = claims("six finished lamps").next().unwrap();
+        assert!(count == Some(Claim::number(6.0, "")));
     }
 
     #[test]

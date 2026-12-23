@@ -75,6 +75,8 @@ enum Script {
     Invalid,
     FollowMail,
     Unsupported,
+    Yesterday,
+    WrongWindow,
     Echo,
     Status(StatusCode),
     Stall,
@@ -109,15 +111,17 @@ async fn complete(
     let input = input.as_str().unwrap();
     assert!(system.contains("Card library") && system.contains("ViewPlan"));
     assert!(system.contains("window_ended_days_ago"));
-    assert!(input.contains("Show unread email") || input.contains("Open the supplied item"));
-    assert!(input.contains("mail-one"));
-    assert!(input.contains("needs_reply"));
     let data: Value = serde_json::from_str(input).unwrap();
-    assert_eq!(data["items"][0]["title"], "Brass hinges");
-    assert_eq!(data["items"][0]["facts"]["from"], "Theo");
-    assert!(input.contains("decision on air freight"));
-    assert!(input.contains(INSTRUCTION) && !system.contains(INSTRUCTION));
-    assert!(!data["request"].as_str().unwrap().contains(INSTRUCTION));
+    if !matches!(s.script, Script::Yesterday | Script::WrongWindow) {
+        assert!(input.contains("Show unread email") || input.contains("Open the supplied item"));
+        assert!(input.contains("mail-one"));
+        assert!(input.contains("needs_reply"));
+        assert_eq!(data["items"][0]["title"], "Brass hinges");
+        assert_eq!(data["items"][0]["facts"]["from"], "Theo");
+        assert!(input.contains("decision on air freight"));
+        assert!(input.contains(INSTRUCTION) && !system.contains(INSTRUCTION));
+        assert!(!data["request"].as_str().unwrap().contains(INSTRUCTION));
+    }
     for omitted in ["@studio.example", sample] {
         assert!(!input.contains(omitted) && !system.contains(omitted));
     }
@@ -131,6 +135,39 @@ async fn complete(
         Script::Correct => assert!(system.contains("cards[0].items[0]")),
         Script::Invalid => plan["cards"][0]["variant"] = json!("unlisted"),
         Script::FollowMail => plan["from_mail"] = json!(true),
+        Script::Yesterday | Script::WrongWindow => {
+            assert_eq!(data["window_days"], 1);
+            assert_eq!(data["window_ended_days_ago"], 1);
+            let item = data["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["id"] == "metric-preorders")
+                .unwrap();
+            let windows = &item["facts"]["windows"];
+            assert_eq!(windows[0]["value"], 42.0);
+            assert_eq!(windows[0]["unfinished"], false);
+            assert_eq!(windows[1]["value"], 36.0);
+            plan = json!({
+                "title":"Preorders", "summary":"42 preorders yesterday.", "layout":"focus",
+                "cards":[{"kind":"metric","items":["metric-preorders"]}]
+            });
+            if matches!(s.script, Script::WrongWindow) {
+                plan["summary"] = Value::Null;
+                if n == 0 {
+                    plan["cards"][0]["window_days"] = json!(7);
+                } else {
+                    assert!(
+                        system
+                            .contains("Use the supplied window_days 1 and window_ended_days_ago 1")
+                    );
+                    plan["cards"][0] = json!({
+                        "kind":"chart", "items":["metric-preorders"],
+                        "window_days":1, "window_ended_days_ago":0
+                    });
+                }
+            }
+        }
         Script::Unsupported => {
             if n > 0 {
                 assert!(system.contains("512") && system.contains("$412.30"));
@@ -779,10 +816,16 @@ fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
     let facts = &input["items"][0]["facts"];
     let current = &facts["windows"][0];
     assert_eq!(current["value"], 211.0);
+    assert_eq!(current["unfinished"], true);
     assert_eq!(current["best"], json!({"day": 0, "value": 45.0}));
     assert_eq!(current["worst"], json!({"day": -6, "value": 7.0}));
-    assert_eq!(current["like_for_like"]["change"], "down 7%");
+    assert_eq!(
+        current["like_for_like"],
+        json!({"change":"down 7%", "days":6, "now":166.0, "before":178.0})
+    );
     assert_eq!(facts["windows"][1]["value"], 205.0);
+    assert_eq!(facts["windows"][1]["unfinished"], false);
+    assert_eq!(facts["windows"][1]["like_for_like"]["days"], 7);
     assert!(
         facts["history"]["whole_series_story"]
             .as_str()
@@ -793,7 +836,7 @@ fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
         "title": "Weekly preorders", "layout": "focus",
         "summary": "211 so far versus 205 last week. The best day brought 55 orders. Today had 45.",
         "cards": [{"kind":"metric","items":["metric-preorders"],"window_days":7,
-                   "note":"Down 7% over six comparable days."}]
+                   "note":"Over the six finished days, 7% behind the week before."}]
     }))
     .unwrap();
     let view = selection
@@ -819,6 +862,60 @@ fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
     view.cards[0].note = None;
     view.cards[0].window_ended_days_ago = Some(7);
     numbers::check(view, &selection, &input, false).unwrap();
+}
+
+async fn yesterday(script: Script) -> (AgentEvent, usize) {
+    let provider = ProviderId::Gpt;
+    let server = stand_in(provider, script).await;
+    let mut agent = sample_agent();
+    agent.providers.api = server.api.clone();
+    agent
+        .connect(
+            provider,
+            Connect::ApiKey {
+                key: server.input.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let request = AskRequest {
+        ask: Ask::Request {
+            request: "How many preorders yesterday?".into(),
+        },
+        utc_offset_min: 0,
+        compose_locally: false,
+    };
+    let (tx, mut rx) = mpsc::channel(12);
+    agent.ask(request, Some(provider), tx).await;
+    while let Some(event) = rx.recv().await {
+        if matches!(event, AgentEvent::View { .. } | AgentEvent::Notice { .. }) {
+            return (event, server.calls.load(Ordering::SeqCst));
+        }
+    }
+    panic!("Expected a view or a notice")
+}
+
+#[tokio::test]
+async fn a_card_without_dates_keeps_the_requested_period_read_by_the_provider() {
+    let (AgentEvent::View { view }, calls) = yesterday(Script::Yesterday).await else {
+        panic!("Expected yesterday's metric")
+    };
+    assert_eq!(calls, 1);
+    assert_eq!(view.summary.as_deref(), Some("42 preorders yesterday."));
+    let card = &view.cards[0];
+    assert_eq!(
+        (card.window_days, card.window_ended_days_ago),
+        (Some(1), Some(1))
+    );
+}
+
+#[tokio::test]
+async fn changing_the_supplied_length_or_end_gets_one_correction_then_a_notice() {
+    let (AgentEvent::Notice { notice }, calls) = yesterday(Script::WrongWindow).await else {
+        panic!("A different period reached the surface")
+    };
+    assert_eq!(calls, 2);
+    assert_eq!(notice.reason, NoticeReason::InvalidView);
 }
 
 #[tokio::test]
@@ -868,6 +965,17 @@ async fn signed_in_copilot_weekly_preorders_pass_the_first_check() {
         view.cards.iter().any(|c| c.window_days == Some(7)
             && c.items.iter().any(|i| i.id.as_str() == "metric-preorders"))
     );
+    let copy = view
+        .summary
+        .iter()
+        .chain(view.cards.iter().filter_map(|c| c.note.as_ref()))
+        .map(|s| s.to_lowercase())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(copy.contains("211") && copy.contains("so far"));
+    if copy.contains("7%") {
+        assert!(copy.contains("six") || copy.contains("6 "));
+    }
 }
 
 #[tokio::test]
