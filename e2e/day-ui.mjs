@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { enterWindow, origin } from "./contract.mjs";
+import { enterWindow, windowOrigin, windowTimeout } from "./contract.mjs";
 import { NotBuilt } from "./day-project.mjs";
 
 export async function enterNext(page) {
   // The ticket and #next both use the fragment. The hash change starts its own reload.
+  const origin = windowOrigin();
   const [boot] = await Promise.all([
     page.waitForResponse(r => r.url().startsWith(`${origin}/api/boot`)),
     enterWindow(page),
@@ -85,7 +86,7 @@ export async function readLines(page, code, { path, lines }, photo, name) {
 
 export async function show(locator, description, timeout = 5_000) {
   try {
-    await locator.first().waitFor({ timeout });
+    await locator.first().waitFor({ timeout: windowTimeout(timeout) });
   } catch (error) {
     if (error.name !== "TimeoutError") throw error;
     assert.fail(`Could not see ${description}.`);
