@@ -182,6 +182,7 @@ name = "akash-run"
 version = "0.1.0"
 dependencies = [
  "akash-kernel",
+ "akash-live",
  "akash-proto",
  "async-trait",
  "base64 0.22.1",

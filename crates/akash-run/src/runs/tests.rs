@@ -27,7 +27,7 @@ struct Lab {
 
 impl Lab {
     fn new() -> Self {
-        let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let folder = tempfile::tempdir().unwrap();
         let project = folder.path().join("shop");
         fs::create_dir(&project).unwrap();
         fs::write(project.join("hours.toml"), HOURS).unwrap();
