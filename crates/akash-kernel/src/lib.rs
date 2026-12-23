@@ -5,6 +5,8 @@
 //! file, read a clock or ask the system for entropy directly. Swapping Linux for
 //! something else means writing one new implementation of this trait.
 
+#[cfg(feature = "redb")]
+mod database;
 mod linux;
 mod machine;
 mod memory;
@@ -13,6 +15,8 @@ mod project;
 mod pty;
 mod window;
 
+#[cfg(feature = "redb")]
+pub use database::OnVolume;
 pub use linux::{LinuxKernel, PrivateScratch};
 pub use machine::{MachineSubscription, Workload, Workloads};
 pub use memory::MemoryKernel;
