@@ -101,7 +101,10 @@ async fn an_agent_at_work_hears_what_the_person_decided_before_it_asks_or_finish
     find(&lab, &runs, &run, &desk, "2", 11).await;
 
     let left_to_it = decide(&runs, &run, "1", RunReply::Agent);
-    assert!(matches!(left_to_it, Err(Error::Invalid(_))));
+    let Err(Error::Invalid(why)) = left_to_it else {
+        panic!("It has already decided this itself");
+    };
+    assert!(why.starts_with("The agent goes on with what it found."));
     let decided = decide(&runs, &run, "1", at_nine()).unwrap();
     assert_eq!(decided.state, RunState::Working);
     let shown = &decided.earlier[0].place.as_ref().unwrap().lines;
@@ -212,7 +215,8 @@ async fn an_agent_that_has_ended_goes_on_with_what_the_person_decided() {
     let answered = brief.before.unwrap().answered;
     assert_eq!(answered.len(), 1);
     assert!(answered[0].1.contains("chose answer 1: 9"), "{answered:?}");
-    assert!(!take(&desk, finish()).await.refused);
+    let lists = take(&desk, finish()).await.text;
+    assert!(!lists.contains("has decided"), "it knows that: {lists}");
     assert!(take(&desk, finish()).await.over);
     drop(working);
     until_it(&runs, &run, RunState::Ready).await;
