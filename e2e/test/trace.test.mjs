@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildActivity } from "../load.mjs";
 import { nextSummary, zoomIntervals } from "../next.mjs";
 import { cadence, pacingSummary } from "../stats.mjs";
 import { analyze } from "../trace.mjs";
@@ -119,6 +120,13 @@ test("#next reports the worst direction and never times a file or refusal as an 
   assert.equal(partial.askMs.n, 2);
   assert.deepEqual(partial.firstWordsMs, { n: 1, p50: 81, p95: 81, max: 81 });
   assert.throws(() => nextSummary(1, [{ ...trial, outcome: "answer" }]), /invalid samples/);
+});
+
+test("a single build overlap makes a whole series diagnostic even if the bookends were quiet", () => {
+  assert.deepEqual(buildActivity([[], ["rustc", "cargo"], ["cargo"], []]),
+    { clean: false, checks: 4, busyChecks: 2, tools: ["cargo", "rustc"] });
+  assert(buildActivity([[], []]).clean);
+  assert.throws(() => buildActivity([]), /No build checks/);
 });
 
 test("combined fps weights by elapsed time and excludes gaps between trials", () => {

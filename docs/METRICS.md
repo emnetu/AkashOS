@@ -163,8 +163,12 @@ Use the same embedded shipping executable and disposable project as `day`.
 The service stays up for ten fresh Chrome processes at native speed, then
 ten at 4x renderer CPU slowdown. No GPU or service throttling. A separate
 process samples for build tools every 250 ms, including during browser
-startup and exit. Detection rejects the **whole run**, not just a slow
-trial. Report the minimum free memory during the series from `load.json`.
+startup and exit. Any overlap makes the **whole run** diagnostic only:
+`builds.clean` and `pass` are false, and `builds` lists the tools and
+number of affected samples. Never remove individual slow trials. A lost
+monitor invalidates the measurement. Each trial in `report.json` retains
+`minFreeBytes` from its own interval in `load.json`, alongside the
+whole-series minimum.
 
 | Reading | Start and end |
 | --- | --- |
@@ -174,9 +178,38 @@ trial. Report the minimum free memory during the series from `load.json`.
 | Longest zoom frame | Only this part uses `#next/fixture`: **50 sample projects**, not 50 live grants. Count projects in both lists, excluding Desk. Press 1 to enter Harbor and 0 to return. Take the largest gap between presentations within either move, through the frame showing its settled state. Exclude the motionless pause between keys. |
 
 `trace-{rate}x-{trial}-ask.json` and `-zoom.json` use the same Chrome
-presentation feedback as the default window. `firstGapMs` records the wait
-from a zoom key to the first presentation separately. A missing motion
-marker, presentation or return to the overview invalidates the trial.
+presentation feedback as the default window. Require Ask to be presented
+before typing; the pause before typing is not part of either latency.
+`firstGapMs` records the wait from a zoom key to the first presentation
+separately. A missing motion marker, presentation or return to the overview
+invalidates the trial.
+
+### `c83d48a`, 2026-12-23 (diagnostic: builds overlapped)
+
+Neither complete series was build-free. The first (`measure-next-cr3NmE`)
+saw build tools in 591/591 checks, CPU p95 of 100% and only 3.23 GiB free at
+the low point. Below is the **entire quieter repeat** (`measure-next-ATtpyv`,
+07:17:46–07:20:04 local), not the fastest trials across both. Cargo, rustc,
+Clippy or Trunk appeared in 496/496 checks. System reported its lab paused.
+Host CPU p50/p95 was 17.0/24.5%, GPU 7/26%, minimum free memory 11.90 GiB.
+Chrome 159.0.8154.113, RTX 3070, 1920 × 1080. Not an idle-machine baseline.
+
+| Renderer | First content p50 / p95 | Open Ask p50 / p95 | Longest zoom frame, 50 sample projects | First words |
+| --- | --- | --- | --- | --- |
+| Native, 10 profiles | 388 / 428 ms | 182.3 / 208.4 ms | 166.7 ms, out, trial 3 | No answers (0/10) |
+| 4x slower, 10 profiles | 656 / 820 ms | 209.7 / 256.2 ms | 350.0 ms, out, trial 4 | No answers (0/10) |
+
+The longest key-to-first-zoom-frame waits were 259.5 and 296.6 ms
+respectively. The reply question opened `crates/akash-agent/README.md`;
+the headcount question opened `e2e/requests.mjs`. No `/api/ask` request
+was made. There is no first-word latency to report, not a zero.
+
+Minimum free GiB by trial, in order:
+
+| Renderer | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Native | 12.10 | 12.07 | 11.90 | 12.10 | 12.16 | 12.32 | 12.22 | 12.77 | 12.47 | 12.44 |
+| 4x slower | 12.76 | 12.76 | 12.69 | 13.06 | 12.96 | 12.64 | 13.17 | 13.38 | 13.22 | 12.98 |
 
 ## Pre-rewrite baseline, 2026-12-22
 

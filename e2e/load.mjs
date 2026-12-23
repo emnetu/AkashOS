@@ -26,31 +26,35 @@ function load(samples) {
   };
 }
 
+export function buildActivity(samples) {
+  assert(samples.length, "No build checks");
+  const busy = samples.filter(tools => tools.length);
+  return { clean: !busy.length, checks: samples.length, busyChecks: busy.length,
+    tools: [...new Set(busy.flat())].sort() };
+}
+
 // A low CPU average can hide a compiler or linker that overlapped one transition.
-export async function withoutBuilds(run) {
+export async function withBuildMonitor(run) {
   const watcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
     $owner = Get-Process -Id ${process.pid}
     while (-not $owner.HasExited) {
       $busy = Get-Process cargo,rustc,clippy-driver,trunk,wasm-bindgen,wasm-opt,rust-lld,link,lld-link,cl,msbuild,ninja -ErrorAction SilentlyContinue
-      if ($busy) { [Console]::WriteLine(($busy.ProcessName | Sort-Object -Unique) -join ', '); break }
-      [Console]::WriteLine('idle')
+      if ($busy) { [Console]::WriteLine(($busy.ProcessName | Sort-Object -Unique) -join ',') }
+      else { [Console]::WriteLine('idle') }
       [Threading.Thread]::Sleep(250)
     }
   `], { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
   const ready = Promise.withResolvers();
   watcher.once("error", ready.reject);
   const closed = new Promise(resolve => watcher.once("close", resolve));
-  let buildChecks = 0;
-  let busy;
+  const samples = [];
   const lines = createInterface({ input: watcher.stdout });
   lines.on("line", line => {
-    if (line === "idle") buildChecks++;
-    else busy = line;
+    samples.push(line === "idle" ? [] : line.split(","));
     ready.resolve();
   });
   function check() {
-    assert(busy === undefined, `Timing run rejected: build tools active (${busy})`);
-    assert(buildChecks && watcher.exitCode === null && watcher.signalCode === null, "Build monitor stopped");
+    assert(samples.length && watcher.exitCode === null && watcher.signalCode === null, "Build monitor stopped");
   }
   try {
     await Promise.race([ready.promise, closed]);
@@ -60,7 +64,8 @@ export async function withoutBuilds(run) {
     // Bracket the run with samples, even if the last one is still in the pipe.
     await Promise.race([once(lines, "line"), closed]);
     check();
-    return { ...result, buildChecks };
+    const builds = buildActivity(samples);
+    return { ...result, builds, pass: builds.clean && result.pass };
   } finally {
     if (watcher.exitCode === null && watcher.signalCode === null) watcher.kill();
     await closed;
@@ -94,11 +99,12 @@ export async function withLoad(dir, run) {
     await delay(1200);
     start = Date.now();
     const before = load(samples);
-    const result = await run();
+    const between = (from, until) => load(samples.filter(s => from <= s.ms && s.ms < until));
+    const result = await run(between);
     end = Date.now();
     await delay(1200);
     assert.equal(smi.exitCode, null, "GPU sampler stopped during the run");
-    const during = load(samples.filter(s => start <= s.ms && s.ms < end));
+    const during = between(start, end);
     const after = load(samples.filter(s => s.ms >= end));
     return { ...result, load: { before, during, after } };
   } finally {
