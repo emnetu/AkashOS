@@ -17,6 +17,7 @@ gix-object = "0.67"
 gix-pack = { version = "0.78", default-features = false, features = ["sha1"] }
 gix-utils = "0.5"
 gix-zlib = "0.4"
+regex = "1"
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

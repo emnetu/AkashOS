@@ -3,6 +3,7 @@
 
 mod files;
 mod repository;
+mod search;
 mod terminal;
 
 pub use terminal::Listener;
@@ -48,6 +49,10 @@ pub enum Error {
     Storage,
     #[error("The local repository is damaged or uses an unsupported format.")]
     Repository,
+    #[error("Use a nonempty search of at most 256 bytes and a valid, simple pattern.")]
+    Query,
+    #[error("This search was replaced or its page has already been read.")]
+    Superseded,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -59,6 +64,7 @@ pub struct Workspace {
     workers: Arc<Semaphore>,
     watches: Semaphore,
     inspecting: Arc<Semaphore>,
+    searches: search::Searches,
 }
 
 impl Workspace {
@@ -84,6 +90,7 @@ impl Workspace {
             workers: Arc::new(Semaphore::new(3)),
             watches: Semaphore::new(8),
             inspecting: Arc::new(Semaphore::new(1)),
+            searches: search::Searches::new(),
         })
     }
 

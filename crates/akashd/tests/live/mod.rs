@@ -145,6 +145,8 @@ async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
     assert!(entries[0].private && !entries[0].blocked);
     assert_eq!(entries[1].name, "main.rs");
     assert!(!entries[1].private && !entries[1].directory);
+    assert_eq!(entries[1].size, Some(5));
+    assert_eq!(entries[1].changed, None);
     let mut private = json!({"project_id":river,"path":".env"});
     assert_eq!(
         post(&app, "/api/live/read", private.clone()).await.status,
@@ -227,6 +229,100 @@ async fn the_editor_rejects_paths_outside_the_grant_binary_files_and_large_files
 }
 
 #[tokio::test]
+async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_private_text() {
+    let (tmp, kernel) = projects();
+    let dir = tmp.path().join("river");
+    fs::create_dir(dir.join(".git")).unwrap();
+    fs::create_dir(dir.join("sources")).unwrap();
+    fs::write(dir.join(".gitignore"), "*.log\n!public.log\n").unwrap();
+    fs::write(dir.join("sources/.gitignore"), "/hidden\n").unwrap();
+    for name in [
+        ".env",
+        ".git/config",
+        "sources/hidden",
+        "private.log",
+        "public.log",
+    ] {
+        fs::write(dir.join(name), "match.42").unwrap();
+    }
+    fs::write(
+        dir.join("sources/renderer.rs"),
+        "first\r\n\u{1f34a} match.42 and MATCH.42 here\r\n",
+    )
+    .unwrap();
+    let app = granted(kernel, tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    let search = |kind: &str, query: &str, include: bool| {
+        post(
+            &app,
+            "/api/live/search",
+            json!({"project_id":id,"kind":kind,"query":query,"include_ignored":include}),
+        )
+    };
+    let names = search("name", "srcs/rendrer.rs", false)
+        .await
+        .json::<Value>();
+    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
+    assert_eq!(
+        names["matches"][0]["positions"],
+        json!([0, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18])
+    );
+    let names = search("name", "renedrer.rs", false).await.json::<Value>();
+    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
+    let plain = search("text", "match.42", false).await.json::<Value>();
+    let hits = plain["matches"].as_array().unwrap();
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits[0]["path"], "public.log");
+    assert_eq!(hits[1]["line"], 2);
+    assert_eq!(hits[1]["column"], 3);
+    assert_eq!(hits[2]["column"], 16);
+    assert_eq!(hits[2]["snippet"], "\u{1f34a} match.42 and MATCH.42 here");
+    assert_eq!(hits[2]["highlight"], json!({"start":15,"end":23}));
+    let all = search("regex", r"match\.\d+", true).await.json::<Value>();
+    assert_eq!(all["matches"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        search("regex", "[", true).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
+#[tokio::test]
+async fn a_new_project_search_invalidates_even_a_partially_consumed_page() {
+    let (tmp, kernel) = projects();
+    fs::write(tmp.path().join("river/many"), "word ".repeat(180)).unwrap();
+    let app = granted(kernel, tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    let first = post(
+        &app,
+        "/api/live/search",
+        json!({"project_id":id,"kind":"text","query":"word"}),
+    )
+    .await
+    .json::<Value>();
+    let more = |cursor: &Value| {
+        post(
+            &app,
+            "/api/live/search/more",
+            json!({"project_id":id,"cursor":cursor}),
+        )
+    };
+    let second = more(&first["cursor"]).await.json::<Value>();
+    assert!(second["matches"][0]["column"].as_u64().unwrap() > 1);
+    assert_eq!(more(&first["cursor"]).await.status, StatusCode::CONFLICT);
+    assert_eq!(
+        post(
+            &app,
+            "/api/live/search",
+            json!({"project_id":id,"kind":"name","query":"many"})
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(more(&second["cursor"]).await.status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
 async fn repository_inspection_is_local_to_one_id_even_for_a_new_branch() {
     let (tmp, kernel) = projects();
     let git = tmp.path().join("river").join(".git");
@@ -245,6 +341,16 @@ async fn repository_inspection_is_local_to_one_id_even_for_a_new_branch() {
     let snapshot = inspect(0).await.json::<akash_proto::Repository>();
     assert_eq!(snapshot.branch.as_deref(), Some("trunk"));
     assert_eq!(snapshot.changes[0].path, "new.rs");
+    let listing = post(
+        &app,
+        "/api/live/list",
+        json!({"project_id":projects[0].project_id,"path":""}),
+    )
+    .await
+    .json::<Value>();
+    assert_eq!(listing[0]["name"], ".git");
+    assert_eq!(listing[0]["blocked"], true);
+    assert_eq!(listing[1]["changed"], true);
     assert_eq!(inspect(1).await.status, StatusCode::NOT_FOUND);
     let extra = json!({"project_id": projects[0].project_id, "path":"../lake"});
     assert_eq!(

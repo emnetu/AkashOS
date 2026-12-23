@@ -75,7 +75,7 @@ and local repository all use the same files. There is no export or copy step.
 
 | Endpoint under `/api/live/` | Additional fields | Response |
 |---|---|---|
-| `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked}` |
+| `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked, link, reason, size, changed}` |
 | `read` | `allow_private` (default false) | `{text, revision}` |
 | `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
 | `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
@@ -87,6 +87,9 @@ editor buffer on conflicts. Saves recheck the current bytes after flushing
 the draft, then atomically replace the original. An external editor is not
 locked out between the final check and the rename.
 
+`size` counts bytes. `changed` includes staged, unstaged and untracked changes,
+also below a folder; null means unknown, **not** clean. Decorations yield to
+an active repository request and skip scans over 1,024 entries.
 Names, including dotfiles, are untrusted display text. Do not turn them into
 markup or commands. `blocked` entries (including `.git` and unsupported names)
 cannot be opened. Private-looking names such as `.env.example`, private keys
@@ -96,6 +99,29 @@ sends files to a model. No absolute paths, traversal, links or alternate data
 streams. Linux also requires `openat2` without symlinks or mount crossings.
 Limit: 32,768 names or 2 MiB of names per directory. A regular file over
 256 KiB returns 413; binary (NUL) and non-UTF-8 data return distinct 422s.
+
+## Find
+
+`POST /api/live/search` with `{project_id, kind, query, case_sensitive?,
+include_ignored?}`. Both switches default to false. `name` matches basenames
+and path fragments, allowing a missing or wrong letter or transposition.
+Sort by descending `score` across pages; `positions` are zero-based Unicode
+scalar offsets in the full path. `text` is literal, `regex` is a
+Rust regex, both line by line. `line` and `column` are one-based Unicode
+scalar positions. `length` is the full match; `highlight` is a zero-based,
+half-open scalar range inside the clipped `snippet`. Only names, never
+contents, are searched for private files. No descent into private folders
+or Git metadata. Default ignores include nested `.gitignore` and the local
+repository's `info/exclude`.
+
+Responses have `{matches, partial, cursor}`. Append pages with
+`POST /api/live/search/more {project_id, cursor}` until the cursor is null,
+even if a page is empty. No connection stays open. A newer search cancels
+the old scan for that grant (409); each cursor is good once. Work yields at
+file boundaries after 35 ms or 64 hits. Limits: two search workers, 256
+query bytes, 512 hits, 100,000 entries, 128 MiB of editable files, 1 MiB
+of ignore rules. `partial` means a limit or inaccessible entry prevented a
+complete search, not that another page is available.
 
 ## Local repository
 

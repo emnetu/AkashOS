@@ -6,7 +6,7 @@ use std::{
     sync::Mutex,
 };
 
-use cap_fs_ext::MetadataExt;
+use cap_fs_ext::{DirEntryExt, MetadataExt};
 use cap_std::fs::{Dir, File};
 
 use crate::{KernelError, Result};
@@ -16,6 +16,47 @@ pub struct Entry {
     pub directory: bool,
     pub private: bool,
     pub blocked: bool,
+    pub link: bool,
+    pub size: Option<u64>,
+}
+
+/// A short-lived read batch. Keep the validated parent handle while reading
+/// adjacent entries, never file contents or handles across requests.
+pub struct ProjectReader<'a> {
+    project: &'a ProjectDir,
+    parent: Option<(String, Dir)>,
+}
+
+impl ProjectReader<'_> {
+    pub fn read_tracked(
+        &mut self,
+        path: &str,
+        limit: usize,
+    ) -> io::Result<(Vec<u8>, Option<bool>)> {
+        check_project_path(path)?;
+        if private_project_path(path) {
+            return Err(DENIED.into());
+        }
+        let (parent, name) = split(path);
+        let dir = match &mut self.parent {
+            Some((path, dir)) if path == parent => dir,
+            _ => {
+                &mut self
+                    .parent
+                    .insert((parent.into(), self.project.directory(parent)?))
+                    .1
+            }
+        };
+        let file = ordinary(dir, name)?;
+        #[cfg(unix)]
+        let executable = {
+            use cap_std::fs::PermissionsExt;
+            Some(file.metadata()?.permissions().mode() & 0o100 != 0)
+        };
+        #[cfg(not(unix))]
+        let executable = None;
+        Ok((contents(file, limit)?, executable))
+    }
 }
 
 /// The master side of a terminal. Dropping it ends the workspace lease.
@@ -35,6 +76,9 @@ pub trait Project: Send + Sync + 'static {
     fn require_separate(&self, private: &Path) -> Result<()>;
     /// Names for the person, including entries that cannot safely be opened.
     fn browse(&self, directory: &str) -> io::Result<Vec<Entry>>;
+    /// As `browse`, without the per-file size and hard link inspection.
+    /// Opening a matched file still performs all checks.
+    fn scan(&self, directory: &str) -> io::Result<Vec<Entry>>;
     /// Automatic walks never descend into a private directory or a link.
     fn list(&self, directory: &str) -> io::Result<Vec<Entry>> {
         let mut entries = self.browse(directory)?;
@@ -47,8 +91,11 @@ pub trait Project: Send + Sync + 'static {
     /// Only after an explicit request from the person. Does not relax link,
     /// size, path or Git metadata restrictions.
     fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
+    fn reader(&self) -> ProjectReader<'_>;
     /// Bytes and, on filesystems that have one, the owner's execute bit.
-    fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)>;
+    fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)> {
+        self.reader().read_tracked(path, limit)
+    }
     /// Replace an existing ordinary file only if its contents still match.
     fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()>;
     /// Read-only repository metadata. No discovery, config, hooks or alternates.
@@ -186,7 +233,11 @@ impl Project for ProjectDir {
     }
 
     fn browse(&self, directory: &str) -> io::Result<Vec<Entry>> {
-        entries(&self.directory(directory)?, directory)
+        entries(&self.directory(directory)?, directory, true)
+    }
+
+    fn scan(&self, directory: &str) -> io::Result<Vec<Entry>> {
+        entries(&self.directory(directory)?, directory, false)
     }
 
     fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
@@ -194,17 +245,11 @@ impl Project for ProjectDir {
         contents(ordinary(&dir, name)?, limit)
     }
 
-    fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)> {
-        let (dir, name) = self.parent(path, false)?;
-        let file = ordinary(&dir, name)?;
-        #[cfg(unix)]
-        let executable = {
-            use cap_std::fs::PermissionsExt;
-            Some(file.metadata()?.permissions().mode() & 0o100 != 0)
-        };
-        #[cfg(not(unix))]
-        let executable = None;
-        Ok((contents(file, limit)?, executable))
+    fn reader(&self) -> ProjectReader<'_> {
+        ProjectReader {
+            project: self,
+            parent: None,
+        }
     }
 
     fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
@@ -268,13 +313,15 @@ impl Project for ProjectDir {
     }
 
     fn git_packs(&self) -> io::Result<Vec<String>> {
-        Ok(entries(&descend(&self.root, ".git/objects/pack")?, "")?
-            .into_iter()
-            .filter(|e| {
-                !e.blocked && !e.directory && pack_name(&e.name) && e.name.ends_with(".idx")
-            })
-            .map(|e| e.name)
-            .collect())
+        Ok(
+            entries(&descend(&self.root, ".git/objects/pack")?, "", false)?
+                .into_iter()
+                .filter(|e| {
+                    !e.blocked && !e.directory && pack_name(&e.name) && e.name.ends_with(".idx")
+                })
+                .map(|e| e.name)
+                .collect(),
+        )
     }
 }
 
@@ -378,7 +425,7 @@ fn private_name(name: &str) -> bool {
     .any(|suffix| lower.ends_with(suffix))
 }
 
-fn entries(dir: &Dir, parent: &str) -> io::Result<Vec<Entry>> {
+fn entries(dir: &Dir, parent: &str, details: bool) -> io::Result<Vec<Entry>> {
     let mut result = Vec::new();
     let private = private_project_path(parent);
     let depth = parent.split('/').count();
@@ -397,15 +444,33 @@ fn entries(dir: &Dir, parent: &str) -> io::Result<Vec<Entry>> {
             return Err(ErrorKind::FileTooLarge.into());
         }
         let kind = entry.file_type()?;
-        let blocked = !valid
+        let mut blocked = !valid
             || !project_name(&name)
             || (!kind.is_dir() && !kind.is_file())
             || depth >= 32
             || parent.len() + 1 + name.len() > 1024;
+        let mut link = kind.is_symlink();
+        let mut size = None;
+        if details && !blocked {
+            match entry.full_metadata() {
+                Ok(meta) => {
+                    #[cfg(windows)]
+                    if reject_reparse(&meta).is_err() {
+                        link = true;
+                    }
+                    link |= meta.is_symlink() || (meta.is_file() && meta.nlink() != 1);
+                    blocked |= link;
+                    size = (meta.is_file() && !link).then(|| meta.len());
+                }
+                Err(_) => blocked = true,
+            }
+        }
         result.push(Entry {
             directory: kind.is_dir(),
             private: private || private_name(&name),
             blocked,
+            link,
+            size,
             name,
         });
     }

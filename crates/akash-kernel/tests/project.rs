@@ -154,6 +154,8 @@ fn directory_and_file_links_are_not_grants() {
         fs::hard_link(private.join("other"), dir.join("file")).unwrap();
     }
     assert!(grant.list("alias").is_err());
+    let entries = grant.browse("").unwrap();
+    assert!(entries.iter().all(|e| e.blocked && e.link));
     for path in ["alias/other", "file"] {
         assert!(grant.read(path, 100).is_err());
         assert!(grant.read_private(path, 100).is_err());

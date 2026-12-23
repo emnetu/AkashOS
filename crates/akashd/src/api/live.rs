@@ -1,5 +1,7 @@
 //! The only entry points for live actions. None are agent tools or GETs.
 
+mod code;
+
 use akash_live::Error;
 use akash_proto::{
     OpenFile, ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository, SaveFile,
@@ -21,6 +23,7 @@ use crate::reply::{Body, Fault, Reply};
 pub(super) fn routes(api: Routes) -> Routes {
     // Up to 256 KiB of text, including worst-case JSON escapes and the revision.
     const FILE: DefaultBodyLimit = DefaultBodyLimit::max(2 << 20);
+    let api = code::routes(api);
     api.route("/api/live/terminal/open", post(open).layer(SMALL))
         .route("/api/live/terminal/input", post(input).layer(SMALL))
         .route("/api/live/terminal/resize", post(resize).layer(SMALL))
@@ -37,15 +40,18 @@ impl From<Error> for Fault {
     fn from(error: Error) -> Self {
         let status = match error {
             Error::Ended => StatusCode::GONE,
-            Error::Input | Error::Size | Error::Binary | Error::Encoding | Error::Repository => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
+            Error::Input
+            | Error::Size
+            | Error::Binary
+            | Error::Encoding
+            | Error::Repository
+            | Error::Query => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
             Error::Terminal => StatusCode::SERVICE_UNAVAILABLE,
             Error::Id | Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
             Error::Denied | Error::Private => StatusCode::FORBIDDEN,
             Error::Missing => StatusCode::NOT_FOUND,
-            Error::Conflict => StatusCode::CONFLICT,
+            Error::Conflict | Error::Superseded => StatusCode::CONFLICT,
             Error::Limit | Error::LargeFile => StatusCode::PAYLOAD_TOO_LARGE,
         };
         Self::new(status, error.to_string())

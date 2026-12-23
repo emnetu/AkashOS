@@ -7,15 +7,17 @@ mod objects;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, ErrorKind},
-    path::Path,
 };
 
-use akash_kernel::Project;
-use akash_proto::{Change, ChangeKind, ProjectRef, RecentCommit, Repository};
+use akash_kernel::{Project, ProjectReader};
+use akash_proto::{Change, ChangeKind, ProjectEntry, ProjectRef, RecentCommit, Repository};
 use gix_hash::{Kind::Sha1, ObjectId};
 use gix_object::{CommitRef, Kind, TreeRefIter, bstr::ByteSlice, tree::EntryMode};
 
-use crate::{Error, Result, Workspace};
+use crate::{
+    Error, Result, Workspace,
+    search::walk::{Step, Walk},
+};
 use objects::Objects;
 
 const FILES: usize = 16_384;
@@ -28,25 +30,58 @@ impl Workspace {
         let inspecting = self.inspecting.clone();
         self.work(request.project_id, move |project, _| {
             let _slot = inspecting.try_acquire().map_err(|_| Error::Busy)?;
-            inspect(project)
+            inspect(project, FILES)
         })
         .await
     }
 }
 
-fn inspect(project: &dyn Project) -> Result<Repository> {
+pub(super) fn mark_changes(
+    project: &dyn Project,
+    dir: &str,
+    entries: &mut [ProjectEntry],
+) -> Result<()> {
+    // Do not make opening a directory depend on an unbounded status scan.
+    let status = inspect(project, 1024)?;
+    let prefix = if dir.is_empty() {
+        String::new()
+    } else {
+        format!("{dir}/")
+    };
+    let changed = status
+        .changes
+        .iter()
+        .filter_map(|change| change.path.strip_prefix(&prefix)?.split('/').next())
+        .collect::<BTreeSet<_>>();
+    for entry in entries {
+        if entry.blocked || entry.private {
+            continue;
+        }
+        if changed.contains(entry.name.as_str()) {
+            entry.changed = Some(true);
+        } else if !status.partial {
+            entry.changed = Some(false);
+        }
+    }
+    Ok(())
+}
+
+fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
     let (branch, head) = head(project)?;
     let (commits, mut tree) = history(project, head)?;
     let mut changes = BTreeMap::new();
     let mut tracked = BTreeSet::new();
     let mut budget = Budget {
-        files: FILES,
-        rules: 1024 * 1024,
         bytes: WORKTREE,
         partial: false,
     };
     if let Some(bytes) = optional(project.git_file("index", INDEX))? {
-        for entry in index::read(&bytes)? {
+        let mut reader = project.reader();
+        let index = index::read(&bytes)?;
+        if index.len() > limit {
+            return Err(Error::Limit);
+        }
+        for entry in index {
             let staged = match tree.remove(&entry.path) {
                 _ if entry.stage != 0 => Some(ChangeKind::Conflict),
                 _ if entry.intent => None,
@@ -54,7 +89,7 @@ fn inspect(project: &dyn Project) -> Result<Repository> {
                 Some(old) if old != (entry.id, entry.mode) => Some(ChangeKind::Modified),
                 _ => None,
             };
-            let unstaged = budget.compare(project, &entry)?;
+            let unstaged = budget.compare(&mut reader, &entry)?;
             let path = entry.path;
             tracked.insert(path.clone());
             if staged.is_some() || unstaged.is_some() {
@@ -79,23 +114,28 @@ fn inspect(project: &dyn Project) -> Result<Repository> {
             },
         );
     }
-    let mut ignore = gix_ignore::Search::default();
-    if let Some(bytes) = optional(project.git_file("info/exclude", 64 * 1024))? {
-        ignore.add_patterns_buffer(&bytes, "info/exclude", None, Default::default())?;
+    let mut walk = Walk::start(project, false, limit)?;
+    loop {
+        match walk.step(project, |path| tracked.contains(path))? {
+            Step::File { path, .. } => {
+                changes
+                    .entry(path.clone())
+                    .or_insert(Change {
+                        path,
+                        staged: None,
+                        unstaged: None,
+                    })
+                    .unstaged = Some(ChangeKind::Untracked);
+            }
+            Step::Continue => {}
+            Step::Done => break,
+        }
     }
-    untracked(
-        project,
-        "",
-        &tracked,
-        &mut changes,
-        &mut ignore,
-        &mut budget,
-    )?;
     Ok(Repository {
         branch,
         changes: changes.into_values().collect(),
         commits,
-        partial: budget.partial,
+        partial: budget.partial || walk.partial,
     })
 }
 
@@ -187,8 +227,6 @@ fn history(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<Rec
 }
 
 struct Budget {
-    files: usize,
-    rules: usize,
     bytes: usize,
     partial: bool,
 }
@@ -196,7 +234,7 @@ struct Budget {
 impl Budget {
     fn compare(
         &mut self,
-        project: &dyn Project,
+        reader: &mut ProjectReader<'_>,
         entry: &index::Entry,
     ) -> Result<Option<ChangeKind>> {
         if entry.stage != 0 || entry.skip {
@@ -206,7 +244,7 @@ impl Budget {
             self.partial = true;
             return Ok(None);
         }
-        match project.read_tracked(&entry.path, self.bytes.min(8 * 1024 * 1024)) {
+        match reader.read_tracked(&entry.path, self.bytes.min(8 * 1024 * 1024)) {
             Ok((bytes, executable)) => {
                 self.bytes -= bytes.len();
                 if entry.intent {
@@ -230,63 +268,4 @@ impl Budget {
             Err(e) => Err(e.into()),
         }
     }
-}
-
-fn untracked(
-    project: &dyn Project,
-    dir: &str,
-    tracked: &BTreeSet<String>,
-    changes: &mut BTreeMap<String, Change>,
-    ignore: &mut gix_ignore::Search,
-    budget: &mut Budget,
-) -> Result<()> {
-    let files = project.list(dir)?;
-    budget.files = budget.files.checked_sub(files.len()).ok_or(Error::Limit)?;
-    let before = ignore.patterns.len();
-    let path = |name: &str| {
-        if dir.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{dir}/{name}")
-        }
-    };
-    if files.iter().any(|e| e.name == ".gitignore" && !e.directory) {
-        let rules = path(".gitignore");
-        let bytes = project.read(&rules, budget.rules.min(64 * 1024))?;
-        budget.rules -= bytes.len();
-        let base = Path::new("project");
-        ignore.add_patterns_buffer(&bytes, base.join(rules), Some(base), Default::default())?;
-    }
-    for file in files {
-        let path = path(&file.name);
-        if akash_kernel::check_project_path(&path).is_err() {
-            budget.partial = true;
-            continue;
-        }
-        if tracked.contains(&path)
-            || ignore
-                .pattern_matching_relative_path(
-                    path.as_bytes().as_bstr(),
-                    Some(file.directory),
-                    gix_glob::pattern::Case::Sensitive,
-                )
-                .is_some_and(|m| !m.pattern.is_negative())
-        {
-            continue;
-        }
-        if file.directory {
-            untracked(project, &path, tracked, changes, ignore, budget)?;
-        } else {
-            changes
-                .entry(path.clone())
-                .or_insert(Change {
-                    path,
-                    staged: None,
-                    unstaged: None,
-                })
-                .unstaged = Some(ChangeKind::Untracked);
-        }
-    }
-    ignore.patterns.truncate(before);
-    Ok(())
 }
