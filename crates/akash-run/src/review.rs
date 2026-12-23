@@ -144,7 +144,7 @@ impl Looked {
 fn shown_now(project: &dyn Project, path: &str) -> std::result::Result<Now, String> {
     let now = now_in(project, path)?;
     if now.as_ref().is_some_and(|(data, _)| has_key(data)) {
-        return Err("It has a private key in it now, so AkashOS leaves it alone.".into());
+        return Err("It has a secret key in it now, so AkashOS leaves it alone.".into());
     }
     Ok(now)
 }
