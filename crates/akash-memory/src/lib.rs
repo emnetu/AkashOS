@@ -1,5 +1,6 @@
 //! Only what the person deliberately saves. Nothing observes activity or the screen.
 
+mod forget;
 mod records;
 mod seal;
 
@@ -34,6 +35,8 @@ pub enum Error {
     Exists,
     #[error("That memory is no longer here.")]
     Missing,
+    #[error("Your memories have changed. Check what you want to forget again.")]
+    Changed,
     #[error("There's room for 4,096 memories, including those you can still bring back.")]
     Full,
 }
@@ -55,9 +58,11 @@ impl Memories {
             kernel,
             book: Mutex::new(book),
         };
-        if rotating {
+        {
             let book = store.lock()?;
-            store.write(&book, None)?;
+            if rotating {
+                store.write(&book, None)?;
+            }
         }
         Ok(store)
     }
@@ -87,10 +92,11 @@ impl Memories {
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Book>> {
-        let book = self.book.lock().map_err(|_| Error::Interrupted)?;
+        let mut book = self.book.lock().map_err(|_| Error::Interrupted)?;
         if book.interrupted {
             return Err(Error::Interrupted);
         }
+        self.finish_forgetting(&mut book)?;
         Ok(book)
     }
 
@@ -119,7 +125,7 @@ mod tests {
 
     use super::*;
 
-    fn on() -> (Arc<MemoryKernel>, Memories) {
+    pub(super) fn on() -> (Arc<MemoryKernel>, Memories) {
         let kernel = Arc::new(MemoryKernel::new(6000).unwrap());
         let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
         let store = Memories::open(fs, kernel.clone()).unwrap();
@@ -127,7 +133,7 @@ mod tests {
         (kernel, store)
     }
 
-    fn fact(sentence: &str) -> Remember {
+    pub(super) fn fact(sentence: &str) -> Remember {
         Remember {
             sentence: sentence.into(),
             scope: MemoryScope::Everywhere,

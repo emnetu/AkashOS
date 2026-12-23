@@ -16,13 +16,15 @@ use zeroize::Zeroizing;
 
 use crate::{Error, Memories, Result};
 
-const SLOT: &str = "akash-memory-keys-v1";
+pub(super) const SLOT: &str = "akash-memory-keys-v1";
 const NONCE: usize = 24;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Book {
     pub consent: MemoryConsent,
     pub keys: BTreeMap<MemoryId, Zeroizing<[u8; 32]>>,
+    #[serde(default)]
+    pub erasing: Vec<MemoryId>,
     #[serde(skip)]
     pub interrupted: bool,
 }
@@ -50,7 +52,7 @@ impl Book {
 
 impl Memories {
     pub(super) fn write(&self, book: &Book, next: Option<&[u8; 32]>) -> Result<()> {
-        if !book.consent.enabled && book.keys.is_empty() {
+        if !book.consent.enabled && book.keys.is_empty() && book.erasing.is_empty() {
             self.fs.remove_record(LOGINS, SLOT)?;
             return Ok(());
         }

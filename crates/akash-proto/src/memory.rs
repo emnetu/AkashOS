@@ -67,3 +67,11 @@ pub struct Remembered {
     pub message: String,
     pub undo: u64,
 }
+
+/// Neither an absent id nor an empty request can mean "everything".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Forget {
+    One(MemoryId),
+    All,
+}
