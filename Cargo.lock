@@ -62,6 +62,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-figures"
+version = "0.1.0"
+dependencies = [
+ "akash-proto",
+ "serde_json",
+]
+
+[[package]]
 name = "akash-fs"
 version = "0.1.0"
 dependencies = [
