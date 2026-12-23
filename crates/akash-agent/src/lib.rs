@@ -39,6 +39,8 @@ pub struct Agent {
     providers: providers::Providers,
     /// What was last put on the wall, so "what's attached?" means something.
     recent: Mutex<Option<Recent>>,
+    /// The items as last indexed, so that a keystroke only has to look for changes.
+    world: Mutex<Option<Arc<World>>>,
 }
 
 impl Agent {
@@ -48,6 +50,7 @@ impl Agent {
             kernel,
             providers: providers::Providers::new()?,
             recent: Mutex::default(),
+            world: Mutex::default(),
         })
     }
 
@@ -63,7 +66,7 @@ impl Agent {
         } else {
             ""
         };
-        let world = Arc::new(World::load(&self.fs)?);
+        let world = self.world()?;
         let recent = self.recent();
         let mut glance = Answer::glance(&world, query, day, recent.as_ref(), request.seq);
         glance.took_us = self.kernel.uptime_us().saturating_sub(start);
@@ -103,6 +106,14 @@ impl Agent {
         recent.clone()
     }
 
+    fn world(&self) -> akash_fs::Result<Arc<World>> {
+        let last = || self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = last().clone();
+        let world = World::load(&self.fs, known)?;
+        *last() = Some(world.clone());
+        Ok(world)
+    }
+
     fn elapsed(&self, start: u64) -> f64 {
         self.kernel.uptime_us().saturating_sub(start) as f64 / 1000.0
     }
@@ -133,7 +144,9 @@ impl Agent {
             offset: request.utc_offset_min,
         };
         let recent = self.recent();
-        let answer = Answer::gather(&self.fs, &request.ask, day, recent.as_ref());
+        let answer = self
+            .world()
+            .and_then(|world| Answer::gather(&self.fs, &world, &request.ask, day, recent.as_ref()));
         let answer = answer.map_err(|_| {
             notice(
                 NoticeReason::Internal,

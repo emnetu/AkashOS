@@ -71,9 +71,21 @@ impl Answer {
         recent: Option<&Recent>,
         seq: u32,
     ) -> Glance {
-        let found = guess(world, query, day, recent)
-            .unwrap_or_else(|| Self::read(world, "What needs me today?", day, None));
-        found.into_glance(seq)
+        let found = guess(world, query, day, recent);
+        match found {
+            Some(found) if !found.hits.is_empty() || found.ruled_out() => found.into_glance(seq),
+            // An unfinished question must not claim that there is nothing. What matters now
+            // is worth showing until there is something better.
+            other => {
+                let missing = other.and_then(|found| found.missing());
+                let mut glance =
+                    Self::read(world, "What needs me today?", day, None).into_glance(seq);
+                if let Some(words) = missing {
+                    glance.detail = Some(format!("Nothing here mentions {words} so far."));
+                }
+                glance
+            }
+        }
     }
 
     fn into_glance(self, seq: u32) -> Glance {
@@ -173,7 +185,8 @@ fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> 
         let growing = growing || !known && (lexicon().slipping(word) || world.slipping(word));
         if letters > 3 && !growing {
             let whole = whole.unwrap_or_else(|| read(query));
-            if says_something(&whole) {
+            let better = before.is_none() || !whole.hits.is_empty() || whole.ruled_out();
+            if better && says_something(&whole) {
                 return Some(whole);
             }
         }

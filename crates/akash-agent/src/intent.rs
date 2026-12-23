@@ -47,6 +47,8 @@ pub(crate) struct Part {
     pub spare: bool,
     /// Said after "from" or "by".
     pub from: bool,
+    /// What was to be done: "book me a flight".
+    pub verb: bool,
 }
 
 impl Part {
@@ -67,6 +69,7 @@ impl Part {
             must: false,
             spare: false,
             from: false,
+            verb: false,
         }
     }
 }
@@ -91,6 +94,8 @@ pub(crate) struct Clause {
     pub nth: Option<usize>,
     /// What is asked about these things, and not about the others in the same request.
     pub asks: Vec<Asks>,
+    /// "The flight": one event, the next of its kind.
+    pub definite: bool,
 }
 
 /// What sort of answer a request gets.
@@ -147,12 +152,14 @@ pub(crate) struct Intent {
     pub past: bool,
     /// "Did I", "have we": about something the person was going to do.
     pub own: bool,
-    /// Asks for something to be done rather than shown.
-    pub command: bool,
+    /// Asks for something to be done rather than shown, and what that would be.
+    pub command: Option<&'static str>,
     /// "After that", "before that".
     pub then: Option<bool>,
     /// "How are we doing?"
     pub faring: bool,
+    /// Words said side by side, by stem.
+    pub pairs: Vec<(String, String)>,
 }
 
 /// Below this, missing a part costs so little that it says nothing by itself.
@@ -193,6 +200,14 @@ impl Clause {
             Need::Who(who, _) if !p.not => Some(who),
             _ => None,
         })
+    }
+
+    /// Every word it was said in, by the ways that would be written.
+    pub fn stems(&self) -> impl Iterator<Item = String> {
+        let echoes = self.parts.iter().flat_map(|p| &p.echoes);
+        echoes
+            .filter(|(_, sure)| *sure > 0.75)
+            .map(|(w, _)| w.clone())
     }
 
     /// Subjects that carry weight, not the small words around them.
@@ -412,6 +427,8 @@ struct Reading<'a> {
     pressed: bool,
     /// Something is held against an earlier time.
     compared: bool,
+    /// Whoever "did Marcus call" is about, when that is nobody here.
+    stranger: Option<usize>,
 }
 
 /// Words that open a question answered with yes or no.
@@ -481,6 +498,7 @@ impl<'a> Reading<'a> {
             negating: false,
             pressed: false,
             compared: false,
+            stranger: None,
         }
     }
 
@@ -561,7 +579,18 @@ impl<'a> Reading<'a> {
                     | "except"
                     | "not"
             ) || matches!(word, "what" | "how") && next == "about";
-            intent.command = Self::does(Some(token), |s| *s == Sense::Command);
+            let person = self.tokens.get(first + 1);
+            let person = person.is_some_and(|t| matches!(t.mark, Mark::Person(_)));
+            intent.command = lexicon::cannot(word, next, person);
+            let after = self.words.get(i + 2).map_or("", |w| w.stem.as_str());
+            let does = SAYING.contains(&after) || matches!(after, "call" | "com" | "come" | "pay");
+            let unknown = matches!(
+                self.tokens.get(first + 1).map(|t| &t.mark),
+                Some(Mark::Plain)
+            ) && !self.world.knows(&stem(next));
+            if matches!(word, "did" | "has" | "does" | "is" | "was") && does && unknown {
+                self.stranger = Some(i + 1);
+            }
             let doing = |w: &[Word]| {
                 matches!(w[0].text.as_str(), "i" | "we" | "business")
                     && matches!(w[1].text.as_str(), "do" | "doing" | "going")
@@ -582,6 +611,7 @@ impl<'a> Reading<'a> {
             self.token(t, t == first);
         }
         self.close(false);
+        let single = self.single(first);
         let mut intent = self.intent;
         if self.compared && !intent.asks.contains(&Asks::Trend) {
             intent.shape.get_or_insert(Shape::Compare);
@@ -589,7 +619,29 @@ impl<'a> Reading<'a> {
         if intent.clauses.is_empty() {
             intent.clauses.push(self.clause);
         }
+        // "Everyone who" says nothing. "Window seat" does.
+        let small = |w: &Word| {
+            let senses = lexicon().exact(&w.text).unwrap_or_default();
+            let light =
+                |s: &Sense| matches!(s, Sense::Quiet | Sense::Vague | Sense::Asks(_) | Sense::All);
+            little(&w.text) || senses.iter().any(light)
+        };
+        intent.pairs = (self.words.windows(2))
+            .filter(|w| w[1].gap == Gap::Space && !small(&w[0]) && !small(&w[1]))
+            .map(|w| (w[0].stem.clone(), w[1].stem.clone()))
+            .collect();
         for clause in &mut intent.clauses {
+            if single && clause.count == Count::Unsaid {
+                clause.count = Count::One;
+            }
+            // "Noor's latest" is what she wrote last.
+            let bare = clause.kinds().next().is_none() && clause.topics().next().is_none();
+            if clause.order == Some(Order::Newest) && clause.who().is_some() && bare {
+                clause.parts.push(Part::kind(ItemKind::Email));
+            }
+            if clause.asks(Asks::Who) && clause.who().is_none() {
+                self.world.name_the_role(clause);
+            }
             let vague = |p: &Part| matches!(&p.need, Need::When(w) if w.vague);
             let times = clause
                 .parts
@@ -601,6 +653,27 @@ impl<'a> Reading<'a> {
         }
         intent.imply();
         intent
+    }
+
+    /// "What pin does the hinge use", "what's the reserve": one thing is wanted, whether it
+    /// is a word or a number.
+    fn single(&self, first: usize) -> bool {
+        let Some(i) = self.tokens.get(first).map(|t| t.at.start) else {
+            return false;
+        };
+        const AIDS: &[&str] = &[
+            "does", "do", "did", "is", "are", "has", "have", "was", "will",
+        ];
+        let subject = match (self.text(i), self.text(i + 1), self.text(i + 2)) {
+            ("what", "is", "the" | "my" | "our") => i + 3,
+            ("what" | "which", _, aid) if AIDS.contains(&aid) => i + 1,
+            _ => return false,
+        };
+        let Some(token) = self.tokens.iter().find(|t| t.at.start == subject) else {
+            return false;
+        };
+        let word = &self.words[token.at.end - 1];
+        matches!(token.mark, Mark::Plain) && !word.text.ends_with('s')
     }
 
     /// Ends a clause. `joined` when a word like "and" follows it.
@@ -629,6 +702,7 @@ impl<'a> Reading<'a> {
         target.parts.extend(clause.parts);
         target.leans.extend(clause.leans);
         target.asks.extend(clause.asks);
+        target.definite |= clause.definite;
     }
 
     fn part(&mut self, need: Need, at: Range<usize>, gain: f32, cost: f32) -> &mut Part {
@@ -651,6 +725,7 @@ impl<'a> Reading<'a> {
             must: false,
             spare: false,
             from: false,
+            verb: false,
         });
         self.clause.parts.last_mut().unwrap()
     }
@@ -665,8 +740,9 @@ impl<'a> Reading<'a> {
             let rarity = self.world.rarity(&word.stem);
             let proper = word.proper;
             let from = matches!(self.before(i), "from" | "by" | "called" | "named");
+            let stranger = self.stranger == Some(i);
             let part = self.part(Need::Topic, i..i + 1, gain * rarity, cost * rarity);
-            part.must = cost > WEAK && part.echoes.is_empty() && (proper || from);
+            part.must = cost > WEAK && part.echoes.is_empty() && (proper || from || stranger);
             part.from = from;
         }
     }
@@ -745,6 +821,9 @@ impl<'a> Reading<'a> {
                     self.number(t, n);
                 } else if let Some(n) = ordinal(self.text(i)).filter(|_| Self::does(next, counts)) {
                     self.clause.nth = Some(n as usize - 1);
+                } else if self.text(i).ends_with("ly") && !self.world.knows(&self.words[i].stem) {
+                    // "Absolutely", "honestly"
+                    self.topic(at, 0.15, 0.0);
                 } else {
                     self.topic(at, 1.0, 1.0);
                 }
@@ -788,6 +867,20 @@ impl<'a> Reading<'a> {
         let rest = &rest[..until];
         let ones = |t: &Token| matches!(self.text(t.at.start), "one" | "ones");
         let kind = |t: &Token| Self::does(Some(t), Self::is_kind);
+        // "Better or worse", "up or down lately": the right side says nothing of its own.
+        let stands = |t: &Token| match &t.mark {
+            Mark::Plain => number(self.text(t.at.start)).is_none(),
+            Mark::Person(_) | Mark::Time(_) => true,
+            Mark::Known(senses) => senses.iter().any(|s| {
+                !matches!(
+                    s,
+                    Sense::Quiet | Sense::Vague | Sense::Order(_) | Sense::Asks(Asks::Trend)
+                )
+            }),
+        };
+        if and.is_some() && !rest.iter().any(stands) {
+            return;
+        }
         let named = rest.iter().any(kind);
         let same = rest.iter().any(ones) && !named;
         // "Where is the paper? Has it shipped?" is all about the paper.
@@ -876,10 +969,14 @@ impl<'a> Reading<'a> {
         // "The email with the matching task" is two things. "Lunch with Priya" is one.
         if word == "with" && matches!(self.text(i + 1), "the" | "my" | "its" | "a") {
             let ahead = self.tokens.iter().skip(t + 2).take(3);
-            let kind = ahead
-                .into_iter()
-                .any(|t| Self::does(Some(t), Self::is_kind));
-            if kind && self.clause.kinds().next().is_some() {
+            let file = |s: &Sense| Self::is_kind(s) || *s == Sense::Leans(ItemKind::File);
+            let kind = ahead.into_iter().any(|t| Self::does(Some(t), file));
+            // "The press email with the press kit"
+            let pair = self.words.get(i + 2..i + 4).map_or(&[][..], |pair| pair);
+            let named = pair.len() == 2
+                && pair[1].gap == Gap::Space
+                && self.world.phrase(&[&pair[0].stem, &pair[1].stem]);
+            if (kind || named) && self.clause.kinds().next().is_some() {
                 return self.close(true);
             }
         }
@@ -933,6 +1030,10 @@ impl<'a> Reading<'a> {
                     if word == "list" && self.text(i + 1) == "of" {
                         self.clause.count = Count::One;
                     }
+                    let pointed = matches!(self.before(i), "the" | "my" | "our" | "that");
+                    let one = !self.words[at.end - 1].text.ends_with('s');
+                    let stay = !matches!(word, "trip" | "visit" | "party" | "talk" | "session");
+                    self.clause.definite |= kind == ItemKind::Event && pointed && one && stay;
                     // What I said is in my notes. What others said is in my mail.
                     let own = kind == ItemKind::Email && self.mine(i);
                     let lean = if own && matches!(self.words[i].stem.as_str(), "writ" | "say") {
@@ -951,6 +1052,19 @@ impl<'a> Reading<'a> {
                 Sense::Around => {
                     self.intent.around = true;
                     spent = true;
+                }
+                // Only if something here goes by that name.
+                Sense::Elsewhere => {
+                    let known = self.world.labelled(&self.words[i].stem);
+                    let from = self.clause.parts.len();
+                    self.topic(at, 1.0, 1.0);
+                    for part in &mut self.clause.parts[from..] {
+                        part.must = !known;
+                        if !known {
+                            part.echoes.clear();
+                        }
+                    }
+                    return;
                 }
                 Sense::Points(points) => return self.point(t, points),
                 Sense::Missed => {
@@ -1027,8 +1141,10 @@ impl<'a> Reading<'a> {
         } else {
             let from = self.clause.parts.len();
             self.maybe_topic(at, 1.0, 0.8);
+            let verb = first && self.intent.command.is_some();
             for part in &mut self.clause.parts[from..] {
                 part.spare = leans;
+                part.verb = verb;
             }
         }
     }
@@ -1075,7 +1191,8 @@ impl<'a> Reading<'a> {
             // "Theo's reply" and "a reply from Theo" are messages.
             State::Reply => {
                 let theirs = i > 0 && self.words[i - 1].owner;
-                !(theirs || after == "from" || elsewhere(ItemKind::Email))
+                let noun = matches!(word, "reply" | "response" | "answer" | "rsvp");
+                !(theirs || noun && after == "from" || elsewhere(ItemKind::Email))
             }
             State::Unread => word != "new" || !(subject || elsewhere(ItemKind::Email)),
             State::Overdue => {
@@ -1191,7 +1308,10 @@ impl<'a> Reading<'a> {
         let next = self.tokens.get(t + 1);
         // Something this request has already named.
         let clauses = || self.intent.clauses.iter().chain([&self.clause]);
+        // "How many pages is it" has only named the pages.
+        let counting = self.clause.asks(Asks::HowMany) && self.clause.topics().count() < 2;
         let within = match word {
+            "it" | "they" | "them" if counting && self.intent.clauses.is_empty() => false,
             "it" | "they" | "them" => clauses().any(Clause::anchored),
             "he" | "she" | "him" => clauses().any(|c| c.who().is_some()),
             _ => false,
@@ -1211,7 +1331,13 @@ impl<'a> Reading<'a> {
         let plain = matches!(next.map(|t| &t.mark), Some(Mark::Plain | Mark::Person(_)));
         let named = Self::does(next, |s| Self::is_kind(s) || *s == Sense::Vague);
         let here = !owns && (plain || named);
-        if !here && (points == Points::Person || !self.names_kind()) {
+        // "Is there a task for that?"
+        let object = matches!(
+            self.before(i),
+            "for" | "about" | "with" | "of" | "to" | "from"
+        );
+        let object = object && next.is_none();
+        if !here && (points == Points::Person || object || !self.names_kind()) {
             self.intent.points.get_or_insert(points);
             match self.before(self.tokens[t].at.start) {
                 "after" => self.intent.then = Some(true),
@@ -1301,7 +1427,19 @@ fn beside_events(
         if !relates || taken || phrase || text(i.wrapping_sub(1)) == "look" {
             continue;
         }
-        if matches!(text(i.wrapping_sub(1)), "long" | "days" | "weeks" | "soon") {
+        if matches!(
+            text(i.wrapping_sub(1)),
+            "long"
+                | "day"
+                | "days"
+                | "week"
+                | "weeks"
+                | "soon"
+                | "sleep"
+                | "sleeps"
+                | "night"
+                | "nights"
+        ) {
             continue;
         }
         let named = (1..=4).rev().find_map(|n| {
