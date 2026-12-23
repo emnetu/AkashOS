@@ -183,6 +183,9 @@ pub(crate) struct Record {
     pub cut_off: bool,
     pub started_ms: i64,
     pub question: Option<RunQuestion>,
+    /// Those before it that found their own answer, the oldest first.
+    #[serde(default)]
+    pub earlier: Vec<RunQuestion>,
     /// Only while the question is open.
     #[serde(default)]
     pub asking: Option<Asking>,

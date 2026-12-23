@@ -228,7 +228,9 @@ impl Draft {
             // This call never got its answer, so an agent that goes on makes it again.
             QuestionState::Open => self.record.calls = self.record.calls.saturating_sub(1),
             QuestionState::LookingAgain { .. } => {}
-            QuestionState::Answered { .. } | QuestionState::Withdrawn { .. } => return,
+            QuestionState::Answered { .. }
+            | QuestionState::Found { .. }
+            | QuestionState::Withdrawn { .. } => return,
         }
         question.state = QuestionState::Withdrawn {
             at_ms: self.now_ms,
@@ -388,6 +390,7 @@ impl Office {
             because: record.because.clone(),
             started_ms: record.started_ms,
             question: record.question.clone(),
+            earlier: record.earlier.clone(),
             saying: (!saying.0.is_empty()).then_some(saying),
             report: record.report.clone(),
             last: record.last.clone(),

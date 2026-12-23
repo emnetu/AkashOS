@@ -163,6 +163,7 @@ impl Runs {
             cut_off: false,
             started_ms: now_ms,
             question: None,
+            earlier: Vec::new(),
             asking: None,
             told: None,
             report: None,
@@ -536,6 +537,9 @@ fn open_question<'a>(record: &'a Record, id: &QuestionId) -> Result<&'a RunQuest
         }
         QuestionState::Open | QuestionState::LookingAgain { .. } => {
             "What it asked about has changed, so the agent looks again first.".into()
+        }
+        QuestionState::Found { .. } => {
+            "The agent has found the answer itself since. Look at it first.".into()
         }
         QuestionState::Answered { .. } => "This question already has an answer.".into(),
         QuestionState::Withdrawn { why, .. } => {
