@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { withChrome, withPage } from "./browser.mjs";
+import { enterWindow, origin, ProtocolError } from "./contract.mjs";
+import { copyProject, NotBuilt, projectName, standing } from "./day-project.mjs";
+import { compare, edit, find, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
+import { withService } from "./service.mjs";
+
+function itinerary() {
+  return [
+    ["Project and standing", "No project window opened."],
+    ["Find file and word", "No project search opened."],
+    ["Save and conflict", "No file was edited."],
+    ["Read the diff", "No difference was opened."],
+    ["Terminal and reload", process.platform === "win32" ? "Windows: the terminal needs Linux." :
+      "Needs a shell, a full-screen program and reattachment on reload."],
+    ["Local preview", "Needs the developer's server beside the editor and a visible page update."],
+    ["Practice agent", "Needs a question, reply, review, apply and undo in the project."],
+    ["Resume editing", "Needs an interruption and a return to the same line, caret and scroll."],
+    ["Undo and restore", "Needs a setting changed by asking, undo, delete and restore."],
+    ["Why is it slow?", "Needs a machine explanation from the asking field."],
+    ["Restart AkashOS", "Needs previous work in the interface to check after restarting."],
+  ].map(([task, seen], index) => ({ step: index + 1, task, status: "not built yet", ms: null, seen, pictures: [] }));
+}
+
+function failure(error) {
+  if (error instanceof NotBuilt || error instanceof assert.AssertionError || error instanceof ProtocolError) {
+    return error.message;
+  }
+  if (error.code === "EADDRINUSE") return "The Quality port was already in use.";
+  if (error.name === "TimeoutError") return "Timed out waiting for a response or visible result.";
+  // Navigation errors can contain the ticket URL. Never include driver logs in the report.
+  return `Could not complete this step (${error.name}).`;
+}
+
+async function openPlace({ page, photo, boot: initial, confirm }) {
+  const line = await confirm(() => standing(initial));
+  // The ticket and #next both use the fragment. Enter first, then boot #next in the same tab.
+  const [boot] = await Promise.all([
+    page.waitForResponse(r => r.url().startsWith(`${origin}/api/boot`)),
+    enterWindow(page),
+  ]);
+  assert(boot.ok(), `Window boot returned HTTP ${boot.status()}`);
+  await page.goto(`${origin}/#next`);
+  const welcome = page.getByRole("button", { name: "Try the sample studio", exact: true });
+  const sample = page.getByRole("button", { name: "Appearance and connections" });
+  const lab = page.getByRole("heading", { name: "Workspace test", exact: true });
+  const projects = page.getByRole("list", { name: "Projects" });
+  const place = projects.getByRole("button", { name: new RegExp(projectName, "i") });
+  const desk = projects.getByRole("button", { name: /^Desk\b/ });
+  const alert = page.getByRole("alert");
+  // The hash change starts its own reload. The old welcome screen can still be
+  // visible until then, so only consider it if the new window never appears.
+  try {
+    await place.or(desk).or(lab).or(alert).first().waitFor();
+  } catch (error) {
+    if (error.name !== "TimeoutError" || !await welcome.isVisible()) throw error;
+    await photo("welcome");
+    await welcome.click();
+    await sample.waitFor();
+  }
+  assert.equal(page.url(), `${origin}/#next`, "Did not reach the #next window");
+  if (await lab.isVisible()) {
+    throw new NotBuilt('Only the "Workspace test" lab appeared, not the product.');
+  }
+  assert(!await alert.isVisible(), "The window showed an alert instead of the project.");
+  if (!await place.isVisible()) {
+    const label = await sample.isVisible() ? (await sample.innerText()).trim() : "Projects";
+    throw new NotBuilt(`${label}. No ${projectName} button in Projects.`);
+  }
+  assert(line, "No service standing to compare with the place");
+  await place.getByText(line, { exact: true }).waitFor();
+  await photo("place");
+  await place.click();
+  await page.getByRole("navigation", { name: "Where you are" }).getByText(projectName, { exact: true }).waitFor();
+  const opened = page.getByRole("region", { name: projectName, exact: true });
+  // Wait for the heading to settle in the viewport, not just to exist mid-zoom.
+  await opened.getByRole("heading", { name: projectName, exact: true }).click({ trial: true });
+  await photo("open");
+  return `Opened ${projectName}: ${line}`;
+}
+
+export async function checkStep(row, interact, serviceOnly) {
+  let confirmed = false;
+  async function confirm(probe = serviceOnly) {
+    const start = performance.now();
+    try {
+      const detail = await probe();
+      assert(typeof detail === "string" && detail.length, "The service gave no evidence.");
+      row.service = detail;
+      confirmed = true;
+      return detail;
+    } catch (error) {
+      row.service = failure(error);
+      throw error;
+    } finally {
+      row.serviceMs = Math.round(performance.now() - start);
+    }
+  }
+  try {
+    const seen = await interact(confirm);
+    assert(typeof seen === "string" && seen.length, "No visible result.");
+    assert(confirmed, "The visible result was not confirmed by the service.");
+    row.seen = seen;
+    row.status = "works";
+  } catch (error) {
+    row.seen = failure(error);
+    row.status = "fails";
+    if (!(error instanceof NotBuilt)) return;
+    if (!row.service && serviceOnly) {
+      try {
+        await confirm();
+      } catch (probeError) {
+        if (!(probeError instanceof NotBuilt)) return;
+      }
+    }
+    row.status = confirmed ? "service only" : "not built yet";
+  }
+}
+
+async function visit(page, dir, steps, boot, repo, started) {
+  async function step(number, interact, serviceOnly) {
+    const row = steps[number - 1];
+    const start = number === 1 ? started : performance.now();
+    const photo = async name => {
+      const image = `${String(number).padStart(2, "0")}-${name}.png`;
+      await page.screenshot({ path: join(dir, image) });
+      row.pictures.push(image);
+    };
+    await checkStep(row, async confirm => {
+      if (number !== 1 && steps[0].status !== "works") throw new NotBuilt("No open project in #next.");
+      return interact({ page, boot, repo, photo, confirm });
+    }, serviceOnly);
+    if ((row.status !== "works" || !row.pictures.length) && page.url() === `${origin}/#next`) {
+      await photo(row.status === "fails" ? "error" : "window");
+    }
+    row.ms = Math.round(performance.now() - start);
+  }
+  await step(1, openPlace);
+  await step(2, find, () => serviceSearch(boot, repo));
+  await step(3, edit, () => serviceConflict(boot, repo));
+  await step(4, compare, () => serviceDiff(boot, repo));
+}
+
+function escape(text) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+export function dayHtml({ revision, binarySha256, steps }, dir) {
+  const rows = steps.map(row => `<tr><th scope="row">${row.step}. ${escape(row.task)}</th>
+    <td>${row.status}</td><td>${row.ms === null ? "—" : `${row.ms} ms`}</td><td>${escape(row.seen)}
+    ${row.service ? `<small>Service (${row.serviceMs} ms): ${escape(row.service)}</small>` : ""}</td></tr>`);
+  const images = steps.flatMap(row => row.pictures.map(image => {
+    const src = pathToFileURL(join(dir, image)).href;
+    return `<figure><a href="${image}"><img src="${src}" alt="${escape(row.task)}"></a><figcaption>${image}</figcaption></figure>`;
+  }));
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+    <title>AkashOS developer day</title><style>
+    body{font:14px/1.4 var(--font-sans,system-ui);color:var(--foreground,inherit);margin:0}
+    table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:6px;border-bottom:1px solid var(--border,#8886);vertical-align:top}
+    td:nth-child(2),td:nth-child(3){white-space:nowrap}small,figcaption{display:block;color:var(--muted-foreground,#666)}
+    figure{margin:14px 0}img{display:block;width:100%;height:auto}section{overflow:auto}</style>
+    <p><b>${steps.filter(row => row.status === "works").length}/${steps.length} via the interface</b>
+    · ${projectName} at ${revision.slice(0, 9)} · akashd SHA-256 ${binarySha256.slice(0, 12)} · — not run</p>
+    <section><table><thead><tr><th>Step</th><th>Result</th><th>Time</th><th>What was visible</th></tr></thead>
+    <tbody>${rows.join("")}</tbody></table></section>${images.join("")}</html>`;
+}
+
+export async function developerDay(executable, dir) {
+  const sandbox = await mkdtemp(join(dir, "work-"));
+  const steps = itinerary();
+  try {
+    const repo = await copyProject(sandbox);
+    // Don't lock another developer's build output on Windows.
+    const binary = join(sandbox, "akashd.exe");
+    await copyFile(executable, binary);
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(binary)) hash.update(chunk);
+    const started = performance.now();
+    try {
+      await withService(binary, sandbox, ({ boot }) => withChrome(browser =>
+        withPage(browser, page => visit(page, dir, steps, boot, repo, started)), { checkGraphics: false }),
+      { project: repo.path });
+    } catch (error) {
+      const row = steps.findLast(step => step.ms !== null) ?? steps[0];
+      row.status = "fails";
+      row.ms ??= Math.round(performance.now() - started);
+      row.seen += ` Run interrupted: ${failure(error)}`;
+    }
+    const result = { revision: repo.revision, binarySha256: hash.digest("hex"), steps,
+      pass: steps.every(row => row.status === "works") };
+    await writeFile(join(dir, "day.html"), dayHtml(result, dir));
+    return result;
+  } finally {
+    await rm(sandbox, { recursive: true, maxRetries: 3 });
+  }
+}
