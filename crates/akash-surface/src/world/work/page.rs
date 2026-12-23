@@ -11,7 +11,8 @@ use super::{
         state::{New, Place, Thing, World},
     },
     Body,
-    state::Area,
+    head::stay,
+    state::{Area, Work},
 };
 use crate::web::{ServerCheck, WebState};
 
@@ -21,28 +22,41 @@ const OWN_PORT: &str = "AkashOS can't preview its own port. Choose another port.
 
 #[derive(Clone, Copy)]
 pub struct Page {
+    entering: RwSignal<bool>,
     server: RwSignal<Option<DevServer>>,
     state: RwSignal<WebState>,
 }
 
-pub fn thing(_world: World, _place: Place) -> New {
+pub fn thing(world: World, place: Place) -> New {
+    let page = Area::of(world).work(place).page;
     New {
         id: "page".into(),
         title: "Page".into(),
         line: "Your local server".into(),
-        body: areas::Body::Work(Body::Page(Page::new())),
+        body: areas::Body::Work(Body::Page(page)),
     }
+}
+
+fn placed(place: Place) -> Option<Thing> {
+    place.things.with_untracked(|things| {
+        things
+            .iter()
+            .find(|thing| thing.id.with_value(|id| id == "page"))
+            .copied()
+    })
 }
 
 impl Page {
     pub(super) fn new() -> Self {
         Self {
+            entering: RwSignal::new(false),
             server: RwSignal::new(None),
             state: RwSignal::new(WebState::Waiting),
         }
     }
 
     fn watch(self, server: Option<DevServer>) {
+        self.entering.set(false);
         if self.server.get_untracked() != server {
             self.state.set(match server {
                 Some(_) => WebState::Loading,
@@ -111,72 +125,124 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             return None;
         }
     };
-    let page = Area::of(world).searched().and_then(|work| {
-        let place = work.place;
-        world.draw_place(place);
-        place.things.with_untracked(|things| {
-            things
-                .iter()
-                .find_map(|thing| match thing.body.get_value() {
-                    areas::Body::Work(Body::Page(page)) => Some((*thing, page)),
-                    _ => None,
-                })
-        })
-    });
-    if let Some((thing, page)) = page {
-        world.trail.interrupt(world, Why::Opened(thing.key));
-        page.show(world, thing, Some(server));
-        world.approach(thing);
+    if let Some(work) = Area::of(world).searched() {
+        open(work, server);
     } else {
         world.trouble("Open a project to see its page.");
     }
     None
 }
 
-pub fn draw(page: Page, thing: Thing) -> AnyView {
-    let world = World::expect();
+fn open(work: Work, server: DevServer) {
+    let world = work.area.world;
+    let place = work.place;
+    world.draw_place(place);
+    if placed(place).is_none() {
+        world.furnish(place, vec![thing(world, place)]);
+    }
+    if let Some(thing) = placed(place) {
+        world.trail.interrupt(world, Why::Opened(thing.key));
+        work.page.show(world, thing, Some(server));
+        world.approach(thing);
+    }
+}
+
+#[component]
+pub(super) fn Way(work: Work) -> impl IntoView {
+    let enter = move |event: web_sys::MouseEvent| {
+        if event.is_trusted()
+            && event.detail() < 2
+            && let Some(code) = work.thing()
+        {
+            work.page.entering.set(true);
+            work.go_in();
+            focus::to_field(work.area.world, code, "address".into());
+        }
+    };
+    let available = move || {
+        work.place.things.track();
+        placed(work.place).is_none() && !work.page.entering.get()
+    };
+    view! {
+        <Show when=available>
+            <button class="link" on:mousedown=stay on:click=enter>"Show a page"</button>
+        </Show>
+    }
+}
+
+#[component]
+pub(super) fn Address(work: Work) -> impl IntoView {
+    view! {
+        <Show when=move || work.page.entering.get()>
+            <Entry work />
+        </Show>
+    }
+}
+
+#[component]
+fn Entry(work: Work) -> impl IntoView {
     let field = NodeRef::<html::Input>::new();
     let problem = RwSignal::new(None);
-    let open = move || {
+    let submit = move || {
         let Some(field) = field.get_untracked() else {
             return;
         };
         match address(&field.value(), &window().origin()) {
-            Ok(server) => {
-                problem.set(None);
-                page.show(world, thing, Some(server));
-            }
+            Ok(server) => open(work, server),
             Err(message) => problem.set(Some(message)),
         }
     };
+    let cancel = move || {
+        work.page.entering.set(false);
+        work.go_in();
+    };
+    view! {
+        <div class="w-work-address" style="flex:none;padding:var(--space-2) var(--space-4)"
+            on:keydown=move |event| {
+                if event.key() == "Escape" && !event.is_composing() {
+                    event.prevent_default();
+                    cancel();
+                }
+            }>
+            <div class="line">
+                <input class="field" node_ref=field data-field="address"
+                    aria-label="Local address or port" autocomplete="off" spellcheck="false"
+                    autocapitalize="none" placeholder="localhost:4173"
+                    on:input=move |_| problem.set(None)
+                    on:keydown=move |event| {
+                        if event.key() == "Enter" && !event.is_composing() {
+                            event.prevent_default();
+                            if event.is_trusted() && !event.repeat() {
+                                submit();
+                            }
+                        }
+                    } />
+                <button class="secondary" on:click=move |event| {
+                    if event.is_trusted() {
+                        submit();
+                    }
+                }>"Open page"</button>
+                <button class="link" on:click=move |_| cancel()>"Cancel"</button>
+            </div>
+            <p class="notice" role="status" style="margin-top:var(--space-1)">
+                {move || problem.get().unwrap_or("Enter a port or local address. The page will appear when the server starts.")}
+            </p>
+        </div>
+    }
+}
+
+pub fn draw(page: Page, thing: Thing) -> AnyView {
+    let world = World::expect();
+    let work = thing
+        .place
+        .and_then(|key| world.place(key))
+        .map(|place| Area::of(world).work(place));
     view! {
         <section class="w-work-page" aria-label="Local page"
             style="display:flex;flex-direction:column;height:100%;gap:var(--space-2);padding:var(--space-2) var(--space-3) var(--space-3)">
-            <div hidden=move || page.server.get().is_some()>
-                <div class="line">
-                    <input class="field" node_ref=field data-field="address"
-                        data-first=move || page.server.get().is_none().then_some("")
-                        aria-label="Local address or port" autocomplete="off" spellcheck="false"
-                        autocapitalize="none" placeholder="localhost:4173"
-                        on:input=move |_| problem.set(None)
-                        on:keydown=move |event| {
-                            if event.key() == "Enter" && !event.is_composing() {
-                                event.prevent_default();
-                                if event.is_trusted() && !event.repeat() {
-                                    open();
-                                }
-                            }
-                        } />
-                    <button class="secondary" on:click=move |event| {
-                        if event.is_trusted() {
-                            open();
-                        }
-                    }>"Open page"</button>
-                </div>
-                <p class="notice" role="status" style="margin-top:var(--space-2)">
-                    {move || problem.get().unwrap_or("Enter a port or local address. The page will appear when the server starts.")}
-                </p>
-            </div>
+            <Show when=move || page.server.get().is_none()>
+                {work.map(|work| view! { <Entry work /> })}
+            </Show>
             <For each=move || page.server.get() key=|server| server.url() let:server>
                 <ServerCheck server state=page.state />
                 <Preview server page thing />
