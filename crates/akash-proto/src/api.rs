@@ -89,8 +89,11 @@ pub struct GlanceRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Glance {
     pub seq: u32,
-    /// The answer itself, when the items support one: "3 emails need a reply".
+    /// The one thing most worth knowing, drawn largest: "Kenji needs a headcount by
+    /// tomorrow evening". Not a restatement of the question, and not a bare count when
+    /// one item clearly matters more than the rest.
     pub headline: Option<String>,
+    /// What frames it: "The most urgent of three emails waiting for a reply".
     pub detail: Option<String>,
     pub hits: Vec<Hit>,
     /// Requests worth asking next.

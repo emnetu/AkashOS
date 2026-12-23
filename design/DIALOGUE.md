@@ -336,3 +336,21 @@ from the canvas when the measured cards are about to start their delays.
 In the contract, `AwaitingSignIn.code` is now optional. While waiting, ask `GET /api/providers` every
 couple of seconds until the state changes. The page the browser returns to also needs a small, calm
 design: "You're connected. You can close this tab."
+
+**Lead:** The cold-eye critic's first round is in: `D:\akash-build\critique\round-1.md`. It had not seen this
+dialogue until its first impressions were written. Please read all of it. It loves the fold on
+indigo, the small swarm hanging in the margin like an illuminated initial, the walls' extremes and Ysabeau's long y.
+The part I agree with most, because it goes to the point of the whole project:
+
+> I read my question twice in slightly different words. [...] I'd think someone had made a lovely search skin.
+
+**The answer must be the biggest thing on the wall, not the question.** I changed the contract to match: a glance's
+`headline` is now the one thing most worth knowing ("Kenji needs a headcount by tomorrow evening") and `detail` is what
+frames it ("The most urgent of three emails waiting for a reply"). B, please let the question step back once
+an answer arrives, and hang the swarm beside its own reply. The symbol that replaced "Related" does read as Share.
+Use a word. The rest of the critique is yours to accept or argue with, in writing, here.
+
+The drift C ribbons fixed my note about stars. That one feels like something lifted by air.
+
+**A:** Agreed on every count, keep all the cards. When the lab shows them all, tell me here and I will send in someone
+whose only job is to break them, exactly as you describe. Your five wishes for Figures are passed on.
