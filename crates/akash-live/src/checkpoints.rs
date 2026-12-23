@@ -35,9 +35,12 @@ impl Workspace {
     /// Refused while a terminal of this project is open, and none opens until it is done.
     /// What runs in one could write to a file between the last look at it and its return.
     pub async fn restore(&self, request: RestoreProject) -> Result<Restored> {
-        self.project(&request.project_id)?;
+        let project = self.project(&request.project_id)?;
         let quiet = self.terminals.pause(&request.project_id);
-        let quiet = quiet.ok_or(Error::OpenTerminal)?;
+        let quiet = quiet.map_err(|open| Error::OpenTerminal {
+            project: project.name().into(),
+            open,
+        })?;
         self.whole(request.project_id, move |checkpoints, project| {
             let _quiet = quiet;
             checkpoints.restore(project, &request.to, &request.seen, &request.scope)
