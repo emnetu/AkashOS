@@ -58,6 +58,8 @@ enum Act {
     Speak(&'static [&'static str]),
     /// The model uses a tool it was given. The CLI first asks whether it may.
     Use(&'static str, Value),
+    /// The same without asking first, and without waiting for an answer.
+    Rush(&'static str, Value),
     /// The CLI asks whether it may do something else.
     Want(Value),
     Tell(&'static str, Value),
@@ -220,6 +222,14 @@ impl StandIn {
             event("permission.requested", data).await;
             answered(DECIDING, id).await;
         };
+        let call = |tool: &str, input: Value| {
+            let id = format!("call-{}", next());
+            let call = json!({
+                "requestId": id, "sessionId": session, "toolCallId": id,
+                "toolName": tool, "arguments": input
+            });
+            (id, call)
+        };
         for act in acts {
             match act {
                 Act::Speak(pieces) => {
@@ -231,16 +241,15 @@ impl StandIn {
                     event("assistant.message", whole).await;
                 }
                 Act::Use(tool, input) => {
-                    let id = format!("call-{}", next());
                     let asked = json!({"kind": "custom-tool", "toolName": tool, "args": input});
-                    let call = json!({
-                        "requestId": id, "sessionId": session, "toolCallId": id,
-                        "toolName": tool, "arguments": input
-                    });
+                    let (id, call) = call(tool, input);
                     event("tool.execution_start", call.clone()).await;
                     may(asked).await;
                     event("external_tool.requested", call).await;
                     answered(ANSWERING, id).await;
+                }
+                Act::Rush(tool, input) => {
+                    event("external_tool.requested", call(tool, input).1).await;
                 }
                 Act::Want(request) => may(request).await,
                 Act::Tell(kind, data) => event(kind, data).await,

@@ -62,15 +62,27 @@ impl Shop {
     }
 
     async fn until(&self, run: &RunId, state: RunState) -> RunDetail {
+        let done = |detail: &RunDetail| {
+            let now = &detail.run;
+            let at_work = matches!(now.state, RunState::Working | RunState::NeedsYou);
+            assert!(
+                at_work || now.state == state,
+                "{:?}: {:?}",
+                now.state,
+                now.because
+            );
+            now.state == state
+        };
+        self.until_it(run, done).await
+    }
+
+    async fn until_it(&self, run: &RunId, done: impl Fn(&RunDetail) -> bool) -> RunDetail {
         let mut changed = self.runs.changed();
         loop {
             let detail = self.runs.get(run).unwrap();
-            let now = &detail.run;
-            if now.state == state {
+            if done(&detail) {
                 return detail;
             }
-            let at_work = matches!(now.state, RunState::Working | RunState::NeedsYou);
-            assert!(at_work, "{:?}: {:?}", now.state, now.because);
             let next = timeout(Duration::from_secs(600), changed.changed()).await;
             next.expect("Nothing happens any more").unwrap();
         }
@@ -225,7 +237,7 @@ async fn a_run_ends_when_copilot_goes_for_anything_else() {
     ] {
         let asks = matches!(act, Act::Want(_));
         let late = json!({"path": "late.md", "text": "Too late.\n"});
-        let acts = vec![act, Act::Use("write_file", late), Act::Hang];
+        let acts = vec![act, Act::Rush("write_file", late), Act::Hang];
         let (failed, state) = run(&playing(acts), RunState::Failed).await;
         assert!(why(&failed).contains(reason), "{}", why(&failed));
         assert!(why(&failed).ends_with("was stopped."), "{}", why(&failed));
@@ -233,7 +245,8 @@ async fn a_run_ends_when_copilot_goes_for_anything_else() {
             let decision = state.all(DECIDING).next().unwrap();
             assert_eq!(decision["result"]["kind"], "reject");
         }
-        // A call that comes after that changes nothing.
+        let told = &state.all(ANSWERING).next().unwrap()["result"];
+        assert_eq!(told["textResultForLlm"], "This run is over.");
         assert!(failed.changed.is_empty(), "{reason}");
         assert!(state.calls.iter().any(|call| call == "session.abort"));
     }
@@ -256,17 +269,14 @@ async fn a_run_says_so_when_its_conversation_stays_on_the_computer() {
             shop.runs.stop(&run).unwrap();
         }
         stand_in.until(|s| s.ended).await;
-        let kept = |detail: &RunDetail| detail.run.last.text.contains("could not be deleted");
-        let mut changed = shop.runs.changed();
-        while !kept(&shop.runs.get(&run).unwrap()) {
-            changed.changed().await.unwrap();
-        }
+        let told = |detail: &RunDetail| detail.run.last.text.contains("could not be deleted");
+        let detail = shop.until_it(&run, told).await;
         let expected = if stop {
             RunState::Stopped
         } else {
             RunState::Ready
         };
-        assert_eq!(shop.runs.get(&run).unwrap().run.state, expected);
+        assert_eq!(detail.run.state, expected);
     }
 }
 
@@ -278,10 +288,8 @@ async fn stopping_and_signing_out_end_a_copilot_agent_in_mid_sentence() {
         let stand_in = StandIn::new(&playing(acts));
         let shop = Shop::new();
         let run = shop.start();
-        let mut changed = shop.runs.changed();
-        while shop.runs.get(&run).unwrap().run.saying.is_none() {
-            changed.changed().await.unwrap();
-        }
+        let speaks = |detail: &RunDetail| detail.run.saying.is_some();
+        shop.until_it(&run, speaks).await;
         let ended = if sign_out {
             shop.agent.disconnect(ProviderId::Copilot).await.unwrap();
             let failed = shop.until(&run, RunState::Failed).await;
