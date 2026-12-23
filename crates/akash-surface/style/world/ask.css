@@ -139,6 +139,11 @@
   padding-top: var(--w-2);
 }
 
+.w-before {
+  margin-left: var(--w-2);
+  color: var(--w-ink-2);
+}
+
 .w-said [data-wrong] {
   color: var(--w-needs-text);
 }

@@ -116,6 +116,42 @@ async fn an_answer_brings_its_lines_and_is_seen_to_be_read() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn agents_that_ask_the_same_are_one_need() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let other = json!({
+        "doing": "Correcting the opening hours.", "sentence": "On Sundays it opens at ___.",
+        "path": "hours.toml", "line": 4, "waiting": "The sign for the door.",
+    });
+    let mut asking = Vec::new();
+    for ask in [
+        ask_for_saturday(),
+        using("ask_person", other),
+        ask_for_saturday(),
+    ] {
+        let run = start(&runs, vec![ask, finish()]);
+        asking.push(until_it(&runs, &run, RunState::NeedsYou).await);
+    }
+    let needs = || runs.standing(&shop()).unwrap().needs;
+    let [both, sunday] = &needs()[..] else {
+        panic!("{:#?}", needs());
+    };
+    assert_eq!(
+        both.asks,
+        "2 practice runs ask the same: “On Saturdays the shop opens at ….”"
+    );
+    assert_eq!((both.holds_up.len(), both.offers.len()), (2, 0));
+    let first = asking[0].question.as_ref().unwrap();
+    assert_eq!(both.since_ms, first.asked_ms);
+    assert!(sunday.asks.starts_with("A practice run asks: “On Sundays"));
+
+    answer(&runs, &asking[0], RunReply::Choice { choice: 1 }).unwrap();
+    let mut left = needs();
+    left.retain(|need| need.asks.contains("Saturdays"));
+    assert_eq!((left.len(), left[0].offers.len()), (1, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn words_count_as_used_where_the_agent_changes_what_it_asked_about() {
     let lab = Lab::new();
     let runs = lab.open().await;

@@ -184,7 +184,9 @@ pub fn Ground(place: Place) -> impl IntoView {
                     }
                 }}
                 <Show when=empty>
-                    <p class="w-empty">"Nothing is open here yet."</p>
+                    <p class="w-empty">
+                        "Its folder isn't open in this window, so there are no files to show."
+                    </p>
                 </Show>
             </div>
             <div class="w-needs" node_ref=needs>
