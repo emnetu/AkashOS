@@ -15,7 +15,7 @@
 }
 
 .w-answer-body {
-  .part { container-type:inline-size; min-width:0; color:var(--ink); }
+  .part { container-type:inline-size; min-width:0; padding:0; color:var(--ink); }
   .part :is(ul,ol,dl) { list-style:none; margin:0; padding:0; }
   .part .link { display:inline; white-space:normal; text-align:left; border-radius:var(--radius-mark); }
 
@@ -34,6 +34,9 @@
   /* What the marks are made of. Ink is worked out, grains are records, loose grains are a guess. */
   .plot { position:relative; margin-top:var(--space-4); border-radius:var(--radius-mark); }
   .plot > svg, .compare li > svg, .field-of { position:absolute; inset:0; width:100%; height:100%; overflow:visible; stroke:none; fill:currentColor; }
+  /* What a day says stands over the picture, so the ring goes around both. */
+  .part :is(.plot, .axis-of):focus-visible { outline:none; }
+  .part:has(:is(.plot, .axis-of):focus-visible) { outline:var(--outline); outline-offset:var(--space-3); border-radius:var(--radius-mark); }
   .part .hair { stroke:var(--edge); stroke-width:1; }
   .part .stroke { stroke:var(--ink); stroke-width:2.5; stroke-linecap:round; }
   .part .ink { fill:var(--ink); }
@@ -65,6 +68,50 @@
   .lines dd { margin:0; flex:none; text-align:right; color:var(--ink); font-variant-numeric:lining-nums tabular-nums; }
   .lines .missing :is(dt,dd) { color:var(--quiet); }
 
+  /* Days. A pile has a grain for each thing: whole rows below, and the started row on top. */
+  .daily { --row:var(--wide); --up:calc(var(--each) * var(--row)); margin-right:var(--beside); touch-action:pan-y; }
+  .daily i { position:absolute; display:block; }
+  .daily .value { --over:var(--wide); }
+  .daily b { display:block; }
+  .rung { left:0; right:0; height:1px; background:var(--edge); }
+  .rung:has(span) { background:var(--rule); }
+  .rung span { position:absolute; left:100%; padding-left:.6em; transform:translateY(-50%); color:var(--quiet); font-size:var(--size-meta); font-style:normal; line-height:var(--leading-name); white-space:nowrap; font-variant-numeric:lining-nums tabular-nums; }
+  .rung.goal { background:var(--faint); }
+  .rung.goal span { color:var(--ink); }
+  .pile { bottom:var(--foot); height:calc(var(--n) / var(--row) * var(--up)); color:var(--thread); opacity:.6; }
+  .pile::before, .pile::after { --side:min(100%, var(--row) * var(--up) * 1.12); --dot:min(76%, 3.4px); content:""; position:absolute; left:calc(50% - var(--side) / 2); bottom:0; width:var(--side); height:calc(round(down, var(--n) / var(--row), 1) * var(--up)); background:radial-gradient(circle closest-side, currentColor var(--dot), transparent calc(var(--dot) + .6px)) left bottom / calc(100% / var(--row)) var(--up); }
+  .pile::after { --left:mod(var(--n), var(--row)); bottom:calc(round(down, var(--n) / var(--row), 1) * var(--up)); width:calc(var(--side) * var(--left) / var(--row)); height:var(--up); background-size:calc(100% / var(--left)) var(--up); }
+  .pile.main { color:var(--ink); }
+  .column { box-sizing:border-box; min-height:2.5px; margin-top:-1.25px; border-top:2.5px solid var(--ink); border-radius:2px 2px 0 0; background:color-mix(in srgb, var(--dust) 20%, transparent); }
+  .column.below { border-top:0; border-bottom:2.5px solid var(--ink); border-radius:0 0 2px 2px; }
+  .column.open { border-top-style:dotted; }
+  .column:not(.main) { opacity:.5; }
+  .plot path { fill:none; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
+  .plot path.area { fill:var(--dust); fill-opacity:.13; stroke:none; }
+  .part .upright { position:absolute; width:1px; background:var(--faint); }
+  .part .chosen { position:absolute; width:11px; height:11px; margin:-5.5px 0 0 -5.5px; border-radius:50%; background:var(--ink); }
+  /* A day opens nothing, so it keeps its ink while the others step back. */
+  .by-day .about output, .several .about output { color:var(--ink); }
+  .reading :is(.pile,.column) { opacity:.32; }
+  .reading :is(.pile,.column).read { opacity:1; }
+  .reading .plot > svg:has(circle) { opacity:.45; }
+
+  /* Several numbers over the same days */
+  .several .numbers { display:grid; grid-template-columns:auto auto minmax(0,1fr) auto; column-gap:var(--space-5); margin-top:var(--space-3); }
+  .several ul { display:grid; grid-column:1/-1; grid-template-columns:subgrid; }
+  .several li { display:grid; grid-column:1/-1; grid-template-columns:subgrid; align-items:center; padding-block:var(--space-2); }
+  .several li + li { border-top:var(--hairline) solid var(--rule); }
+  .several .plot { margin-top:0; }
+  .several .name { font:var(--weight-name) var(--size-project)/var(--leading-name) var(--voice); }
+  .several .much { display:grid; justify-items:end; font-weight:var(--weight-action); font-variant-numeric:lining-nums tabular-nums; white-space:nowrap; }
+  .several .much > * { grid-area:1/1; }
+  .several .much > [aria-hidden] { visibility:hidden; }
+  .several .much.missing { font-weight:var(--weight-body); }
+  .several .moved { color:var(--quiet); font-size:var(--size-control); white-space:nowrap; font-variant-numeric:lining-nums tabular-nums; }
+  .several .upright { inset-block:calc(-1 * var(--space-2)); }
+  .several.reading .moved { opacity:.45; }
+  .axis-of { position:relative; grid-column:3; height:calc(var(--size-body) * 1.6); border-radius:var(--radius-mark); touch-action:pan-y; }
+  .several.reading .named { visibility:hidden; }
   /* Comparison */
   .compare ul { display:grid; grid-template-columns:minmax(0,40%) minmax(0,1fr) auto; margin-top:var(--space-4); }
   .compare li { display:grid; grid-column:1/-1; grid-template-columns:subgrid; column-gap:var(--space-4); align-items:start; padding-block:var(--space-2); }
@@ -249,6 +296,7 @@
 
   /* Beside your work: 420 px and less. Measured in text, so larger text gets this form earlier. */
   @container (max-width:22em) { .at.near { display:none; } }
+  @container (max-width:44em) { .daily .long { font-size:var(--size-meta); } }
   @container (max-width:29em) {
     .compare li { grid-template-columns:minmax(0,1fr) auto; row-gap:var(--space-1); }
     .compare ul { display:block; }
@@ -265,10 +313,14 @@
     .table td:first-child { order:0; flex:1; font-size:inherit; white-space:normal; }
     .table td.number:not(.sorted)::before { content:attr(data-name) "\00a0"; color:var(--quiet); }
     .web { grid-template-columns:minmax(0,27%) minmax(0,17%) minmax(0,1fr); column-gap:var(--space-2); }
-    .change-many .at.first { left:0 !important; transform:none; }
-    .change-many .at.last { left:100% !important; transform:translateX(-100%); }
-    .change-many .roomy { visibility:hidden; }
-    .change-many .event { margin-top:calc(-1*var(--space-2)); }
+    .daily { --row:var(--narrow); margin-right:0; }
+    .daily .value { --over:var(--narrow); }
+    .rung span { left:auto; right:0; padding:0 0 2px; transform:translateY(-100%); }
+    .daily .roomy, .by-day .near, .rung br { display:none; }
+    .several .numbers { grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--space-4); }
+    .several li { row-gap:var(--space-2); }
+    .several li > .plot { grid-column:1/-1; order:1; }
+    .axis-of { grid-column:1/-1; }
     .stands ul { display:block; }
     .stands li { grid-template-columns:minmax(0,1fr) auto; row-gap:var(--space-2); }
     .stands ul svg { grid-column:1/-1; }

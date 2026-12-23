@@ -6,7 +6,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { ProtocolError, send } from "./contract.mjs";
+import { ProtocolError, send, windowTimeout } from "./contract.mjs";
 
 const execute = promisify(execFile);
 export const projectName = "AkashOS-day";
@@ -47,11 +47,15 @@ export async function copyProject(dir) {
   await git("branch", "-m", "day");
   assert.equal(await git("status", "--porcelain"), "", "The project copy is not clean");
   const revision = await git("rev-parse", "HEAD");
-  const lines = (await git("grep", "-IinFo", "-e", word, "--")).split(/\r?\n/)
-    .map(hit => hit.slice(0, hit.lastIndexOf(":"))).sort();
+  const lines = matchingLines(await git("grep", "-IinFo", "-e", word, "--"));
+  return { path, revision, lines, original: await readFile(join(path, file), "utf8") };
+}
+
+export function matchingLines(grep) {
+  const lines = grep.trim().split(/\r?\n/).map(hit => hit.slice(0, hit.lastIndexOf(":"))).sort();
   assert(lines.some(hit => hit.startsWith(`${file}:`)) && lines.some(hit => !hit.startsWith(`${file}:`)),
     "Expected a word in the selected file and at least one other file");
-  return { path, revision, lines, original: await readFile(join(path, file), "utf8") };
+  return lines;
 }
 
 export class NotBuilt extends Error {}
@@ -80,7 +84,7 @@ export function grant(boot) {
 export async function standing(boot) {
   const project = grant(boot);
   // The first world response may arrive before Git has finished reading the copy.
-  const deadline = performance.now() + 5_000;
+  const deadline = performance.now() + windowTimeout(5_000);
   for (;;) {
     const { places } = await route("/api/world");
     const place = places.find(p => p.id === project.place);

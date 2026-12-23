@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 akash-cards.workspace = true
+akash-diff.workspace = true
 akash-figures.workspace = true
 akash-proto.workspace = true
 akash-space.workspace = true
