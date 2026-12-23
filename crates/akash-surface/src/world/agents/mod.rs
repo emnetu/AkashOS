@@ -27,6 +27,7 @@ use super::{
 };
 use crate::{canvas::cards::format::Clock, live};
 use follow::Following;
+pub use follow::ProjectLine;
 use question::{Draft, Question};
 use together::Group;
 
@@ -522,16 +523,21 @@ pub fn press(world: World, key: &Pressed) -> bool {
         return false;
     }
     let crew = Crew::of(world);
-    let Some(thing) = key.thing else {
-        return false;
-    };
-    match thing.body.get_value() {
-        areas::Body::Agents(Body::Following(id)) => event.repeat() || crew.toggle(id),
-        areas::Body::Agents(Body::Question) => {
+    match key.thing.map(|thing| thing.body.get_value()) {
+        Some(areas::Body::Agents(Body::Following(id))) => event.repeat() || crew.toggle(id),
+        Some(areas::Body::Agents(Body::Question)) => {
             if !event.repeat() {
                 crew.toggle_question();
             }
             true
+        }
+        None | Some(areas::Body::Work(_))
+            if world.inside.get_untracked() && !world.asking.is_open() =>
+        {
+            world
+                .here()
+                .and_then(|place| untrack(|| follow::project_agent(crew, place)))
+                .is_some_and(|id| event.repeat() || crew.toggle(id))
         }
         _ => false,
     }

@@ -2,7 +2,7 @@ use akash_proto::{Deed, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, 
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::{Asked, Crew, New, Thing, areas, question, things_in, together};
+use super::{Asked, Crew, New, Place, Thing, World, areas, question, things_in, together};
 use crate::live;
 
 pub(super) fn card(crew: Crew, run: &Run) -> New {
@@ -46,6 +46,82 @@ pub(super) fn reach(project: &str, practice: bool) -> String {
         format!("{copy} Practice only. No model takes part.")
     } else {
         format!("{copy} What it reads goes to the model’s provider.")
+    }
+}
+
+fn scope(agent: &RunAgent) -> &'static str {
+    match agent {
+        RunAgent::Practice => "Only its copy. No model.",
+        RunAgent::Model { .. } => "Only its copy. Its provider gets what it reads.",
+    }
+}
+
+/// F9 in a project must never pick one of several agents for the person.
+pub(super) fn project_agent(crew: Crew, place: Place) -> Option<RunId> {
+    crew.runs.with(|runs| {
+        let mut here = runs.iter().filter(|run| {
+            crew.in_place(run, place) && !matches!(run.state, RunState::Ready | RunState::Applied)
+        });
+        let one = here.next()?;
+        here.next().is_none().then(|| one.run_id.clone())
+    })
+}
+
+#[component]
+pub fn ProjectLine(place: Place) -> impl IntoView {
+    let crew = Crew::of(World::expect());
+    let one = Memo::new(move |_| {
+        place.project.track();
+        place.name.track();
+        project_agent(crew, place)
+    });
+    move || {
+        let run = crew.find(&one.get()?)?;
+        let name = if crew.sample.is_none() && run.by == RunAgent::Practice {
+            "the practice agent".to_owned()
+        } else {
+            crew.label(&run)
+        };
+        let id = StoredValue::new(run.run_id);
+        let status = Memo::new(move |_| {
+            crew.runs.with(|runs| {
+                let run = runs.iter().find(|r| id.with_value(|id| *id == r.run_id))?;
+                let stopped = matches!(run.state, RunState::Stopped | RunState::Failed);
+                let words = match run.state {
+                    RunState::NeedsYou => run.question.as_ref().map(|q| &q.doing),
+                    RunState::Working => run.saying.as_ref().or(run.last.said.as_ref()),
+                    _ => None,
+                };
+                let text = match words {
+                    Some(said) => said.0.clone(),
+                    None if stopped => run.because.clone(),
+                    None => run.last.text.clone(),
+                };
+                Some((stopped, words.is_some(), text))
+            })
+        });
+        let now = move || {
+            let (_, quoted, text) = status.get()?;
+            Some(if quoted {
+                view! { <q dir="auto">{text}</q> }.into_any()
+            } else {
+                text.into_any()
+            })
+        };
+        Some(view! {
+            <p class="line w-agents-project-line">
+                <button class="link" on:mousedown=|e| e.prevent_default()
+                    on:click=move |_| crew.follow(&id.get_value())>"Follow " {name}</button>
+                <span>{now}</span>
+                <small>{scope(&run.by)}</small>
+                <button class="link" aria-keyshortcuts="F9" on:mousedown=|e| e.prevent_default()
+                    disabled=move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)))
+                    on:click=move |e| if e.is_trusted() && e.detail() < 2 { crew.toggle(id.get_value()); }>
+                    <kbd aria-hidden="true">"F9"</kbd>
+                    {move || if matches!(status.get(), Some((true, _, _))) { "Let it go on" } else { "Stop" }}
+                </button>
+            </p>
+        })
     }
 }
 
@@ -112,11 +188,6 @@ fn Person(crew: Crew, id: RunId) -> impl IntoView {
         }
     };
     let label = format!("{} · {}", run.project, crew.label(&run));
-    let scope = if run.by == RunAgent::Practice {
-        "Only its copy. No model."
-    } else {
-        "Only its copy. Its provider gets what it reads."
-    };
     view! {
         <li on:keydown=key>
             <div>
@@ -125,7 +196,7 @@ fn Person(crew: Crew, id: RunId) -> impl IntoView {
                 <p class:needs=move || matches!(status.get(), Some((_, RunState::NeedsYou)))>
                     {move || status.get().map(|(line, _)| line)}
                 </p>
-                <small>{scope}</small>
+                <small>{scope(&run.by)}</small>
             </div>
             {move || {
                 let label = match status.get()?.1 {
