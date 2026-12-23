@@ -87,6 +87,7 @@ dependencies = [
 name = "akash-fs"
 version = "0.1.0"
 dependencies = [
+ "akash-cards",
  "akash-kernel",
  "akash-proto",
  "image-webp",

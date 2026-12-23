@@ -77,6 +77,7 @@ pub(crate) fn closeness(a: &Direction, b: &Direction) -> f32 {
     }
     sums.iter().sum()
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

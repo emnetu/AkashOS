@@ -181,8 +181,9 @@ impl AkashFs {
     /// best first. Finding nothing is an answer too.
     ///
     /// A score near 1 says every word of the request. Around 0.5, about half of it is
-    /// there, or all of it in other words. Nothing under 0.3 is returned. Each hit says
-    /// why it was found, except when the request has no telling word.
+    /// there, or all of it in other words. When nothing in the store reaches that, the
+    /// hits are guesses, and there are at most three. Nothing under 0.3 is returned.
+    /// Each hit says why it was found, except when the request has no telling word.
     pub fn find(&self, query: &Query) -> Result<Vec<Hit>> {
         Ok(self.read().find(query, self.kernel.now_ms()))
     }

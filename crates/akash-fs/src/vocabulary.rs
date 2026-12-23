@@ -150,8 +150,10 @@ impl Vocabulary {
             let best = alike
                 .iter()
                 .max_by(|a, b| {
-                    let uses = |word: usize| self.known[word].uses;
-                    a.1.total_cmp(&b.1).then(uses(a.0).cmp(&uses(b.0)))
+                    let (a_known, b_known) = (&self.known[a.0], &self.known[b.0]);
+                    a.1.total_cmp(&b.1)
+                        .then(a_known.uses.cmp(&b_known.uses))
+                        .then_with(|| b_known.plain.cmp(&a_known.plain))
                 })
                 .map(|(word, sure)| (&self.known[*word], *sure));
             let direction = match best {
@@ -242,7 +244,11 @@ impl Vocabulary {
                 return None;
             }
             let whole = strsim::osa_distance(plain, &known.plain);
-            let root = strsim::osa_distance(&asked_stem, &known.stem);
+            // Short roots are too alike: "lodging" is not a slip for "long".
+            let root = match asked_stem.len() {
+                0..=4 => whole,
+                _ => strsim::osa_distance(&asked_stem, &known.stem),
+            };
             let edits = whole.min(root) as u32;
             // In short words a wrong first letter usually means another word.
             let starts_alike = plain.as_bytes()[..1] == known.plain.as_bytes()[..1]
@@ -260,7 +266,7 @@ impl Vocabulary {
 
     /// Other words for the same thing, such as "dad" for "father".
     fn like(&self, plain: &str, direction: &Direction) -> Vec<(usize, f32)> {
-        const LEAST: f32 = 0.38;
+        const LEAST: f32 = 0.27;
         if !plain.chars().all(char::is_alphabetic) {
             return Vec::new();
         }
@@ -273,7 +279,7 @@ impl Vocabulary {
                 let near = closeness(direction, other);
                 // "Head" is close to "headcount" only because it is a part of it.
                 let is_part = known.plain.contains(plain) || plain.contains(&known.plain);
-                (near >= LEAST && !is_part).then(|| (word, (1.6 * near - 0.3).min(0.8)))
+                (near >= LEAST && !is_part).then(|| (word, (1.3 * (near - 0.1)).min(0.8)))
             })
             .collect()
     }
