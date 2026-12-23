@@ -5,6 +5,7 @@
 //! [`find`] searches from the asking field, and [`lines`] draws the text.
 
 mod code;
+pub(crate) mod diff;
 mod find;
 mod hits;
 mod lines;
@@ -33,6 +34,7 @@ use text::Target;
 pub enum Body {
     /// The files of the project with this key.
     Code(Key),
+    Diff(diff::Reading),
 }
 
 impl Body {
@@ -45,15 +47,17 @@ impl Body {
                     h: table.front - table.head,
                 }
             }
+            Self::Diff(_) => Size { w: 960.0, h: 600.0 },
         }
     }
 
-    pub fn draw(self, world: World, _thing: Thing) -> AnyView {
+    pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
             Self::Code(place) => {
                 let work = world.place(place).map(|place| Area::of(world).work(place));
                 work.map(|work| view! { <code::Code work /> }).into_any()
             }
+            Self::Diff(reading) => reading.draw(world, thing),
         }
     }
 }
@@ -97,6 +101,21 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             }
             None
         }
+        Deed::Compare { project, path } => {
+            if let Some(work) = work(&project) {
+                let comparison = New {
+                    id: format!("changes/{}", work.place.key),
+                    title: "Changes since the last commit".into(),
+                    line: work.place.name.get_untracked(),
+                    body: areas::Body::Work(Body::Diff(diff::Reading::new())),
+                };
+                let thing = world.open_in(work.place, comparison, work.thing().map(|t| t.key));
+                if let areas::Body::Work(Body::Diff(reading)) = thing.body.get_value() {
+                    reading.start(path);
+                }
+            }
+            None
+        }
         Deed::Find { project, words } => {
             let words = match words.starts_with(FILE) || words.starts_with(FIND) {
                 true => words,
@@ -130,6 +149,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl Shift F", "Find in files"),
     ("Ctrl G", "Go to a line"),
     ("F6  Shift F6", "Go through the open files"),
+    ("Alt Up  Alt Down", "Go through files in a comparison"),
 ];
 
 /// Whether this area took the key.
@@ -176,6 +196,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
                 words: kind.to_owned(),
             },
         })
+        .chain(diff::offer(words, &project))
         .collect()
 }
 
