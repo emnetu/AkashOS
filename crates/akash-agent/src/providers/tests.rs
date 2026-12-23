@@ -218,6 +218,7 @@ async fn run(
         provider,
         api,
         access,
+        kernel: &MemoryKernel::new(0).unwrap(),
     }
     .compose(mail(), "v".into(), || 0, &out, &mut Timing::default())
     .await
@@ -623,6 +624,51 @@ async fn a_saved_key_survives_restart_without_appearing_in_storage_logs_errors_o
 }
 
 #[tokio::test]
+async fn private_copilot_profile_is_sealed_and_never_used_in_a_desktop_home() {
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+    let sample = generated_input();
+    let id = ProviderId::Copilot;
+    let access = Access::Copilot(vault::Identity {
+        id: "selected".into(),
+        login: "studio".into(),
+        profile: Some(vault::Profile {
+            config: zeroize::Zeroizing::new(json!({"opaque": sample}).to_string()),
+            settings: None,
+        }),
+    });
+    access
+        .protect(kernel.as_ref(), id)
+        .unwrap()
+        .save(&fs)
+        .unwrap();
+    let record = fs
+        .record("provider-credentials", "copilot")
+        .unwrap()
+        .unwrap();
+    assert!(!record.windows(sample.len()).any(|p| p == sample.as_bytes()));
+    drop(fs);
+    let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+    let agent = Agent::new(fs.clone(), kernel.clone()).unwrap();
+    let public = serde_json::to_string(&agent.providers().await).unwrap();
+    assert!(public.contains("studio") && !public.contains(&sample));
+    let Some(Access::Copilot(account)) = Access::load(&fs, kernel.as_ref(), id).unwrap() else {
+        panic!("Missing saved profile")
+    };
+    assert!(account.profile.as_ref().unwrap().config.contains(&sample));
+    // No scratch in MemoryKernel: fail before spawning a CLI, never fall
+    // back to putting the saved profile into the user's own home.
+    let result = copilot::complete(kernel.as_ref(), &account, "", "").await;
+    assert!(matches!(result, Err(Problem::Scratch)));
+    agent.disconnect(id).await.unwrap();
+    assert!(
+        fs.record("provider-credentials", "copilot")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn dropping_the_response_stream_cancels_a_stalled_provider() {
     let id = ProviderId::Claude;
     let server = stand_in(id, Script::Stall).await;
@@ -666,6 +712,7 @@ async fn signed_in_copilot_receives_a_hostile_email_as_data_in_one_turn() {
         provider,
         api: &api,
         access,
+        kernel: &MemoryKernel::new(0).unwrap(),
     };
     let mut selected = mail();
     let input = prompt::input(&mut selected).unwrap().to_string();

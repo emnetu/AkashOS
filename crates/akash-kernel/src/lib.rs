@@ -8,10 +8,10 @@
 mod linux;
 mod memory;
 
-pub use linux::LinuxKernel;
+pub use linux::{LinuxKernel, PrivateScratch};
 pub use memory::MemoryKernel;
 
-use std::{fmt::Debug, net::TcpListener, sync::Arc};
+use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 
 #[derive(Debug, thiserror::Error)]
 pub enum KernelError {
@@ -19,6 +19,10 @@ pub enum KernelError {
     Storage(#[from] std::io::Error),
     #[error("entropy unavailable: {0}")]
     Entropy(String),
+    #[error("no private memory filesystem configured")]
+    ScratchUnavailable,
+    #[error("AKASH_SCRATCH must be a private, user-owned directory on tmpfs")]
+    UnsafeScratch,
     #[error("invalid volume name: {0}")]
     VolumeName(String),
     #[error("volume {0} is in use, probably by another running AkashOS")]
@@ -75,6 +79,11 @@ pub trait Kernel: Send + Sync + 'static {
     fn volume(&self, name: &str) -> Result<Box<dyn Volume>>;
     /// A key that never leaves this machine, used to seal provider credentials.
     fn sealing_key(&self) -> Result<[u8; 32]>;
+    /// In memory, gone at shutdown, readable only by this process's user.
+    /// Allocate a separate [`PrivateScratch`] here for each child process.
+    fn private_scratch(&self) -> Result<PathBuf> {
+        Err(KernelError::ScratchUnavailable)
+    }
     /// The socket the surface connects to.
     fn surface_listener(&self) -> Result<TcpListener>;
 }
