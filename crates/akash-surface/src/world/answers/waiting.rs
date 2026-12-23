@@ -5,7 +5,7 @@ use std::time::Duration;
 use akash_proto::{Notice, NoticeReason, Stage};
 use leptos::prelude::*;
 
-use super::{Body, Here, State, name};
+use super::{Body, Here, State, question::name};
 use crate::onboarding::plan;
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.

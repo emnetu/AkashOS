@@ -3,7 +3,9 @@
 //!
 //! | File | What it is |
 //! | --- | --- |
+//! | `question` | asking, and where the answer stands |
 //! | `frame` | one answer: its sentence, its pieces, and where it came from |
+//! | `way` | what leads on from it |
 //! | `mail`, `note` | the pieces, one file for each kind of thing |
 //! | `rows` | anything as a table, for what has no piece of its own |
 //! | `parts` | what the pieces are drawn with |
@@ -15,34 +17,28 @@ mod kept;
 mod mail;
 mod note;
 mod parts;
+mod question;
 mod rows;
 mod waiting;
+mod way;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc};
 
-use akash_proto::{
-    Ask, AskRequest, Deed, DrillTarget, Item, ItemAction, ItemId, Notice, Offer, ProviderId, Stage,
-    ViewSpec,
-};
+use akash_proto::{Ask, AskRequest, Item, ItemId, Notice, Stage, ViewSpec};
 use akash_space::Size;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
-use super::{
-    areas,
-    ask::words::Words,
-    state::{Key, New, Place, Thing, World},
-};
+use super::state::{Thing, World};
 use crate::{
-    canvas::cards::format::{Clock, capital, typeset},
+    canvas::cards::format::Clock,
     live::{self, Answer},
 };
 pub use kept::{kept_in, restore};
+pub use question::{offer, run};
+use way::{Drill, Here, Way};
 
-/// What is put together on this computer is nearly always faster than this. So an answer
-/// appears where it stays, and only a slow one is waited for in the world.
-const SOON: Duration = Duration::from_millis(150);
 /// How wide it is while there is no answer.
 const NARROW: f64 = 460.0;
 
@@ -253,315 +249,5 @@ impl Body {
                 slot.rect.h = 0.0;
             });
         }
-    }
-}
-
-/// Where something in an answer leads. It opens beside the answer.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Way {
-    to: DrillTarget,
-    title: String,
-}
-
-impl Way {
-    pub fn item(item: &Item) -> Self {
-        Self {
-            to: DrillTarget::from(&item.id),
-            title: typeset(&item.title),
-        }
-    }
-
-    pub fn related(item: &Item) -> Self {
-        Self {
-            to: DrillTarget::Related {
-                id: item.id.clone(),
-            },
-            title: format!("What goes with {}", typeset(&item.title)),
-        }
-    }
-
-    pub fn ask(request: &str) -> Self {
-        Self {
-            to: DrillTarget::Ask {
-                request: request.to_owned(),
-            },
-            title: capital(&typeset(request)),
-        }
-    }
-
-    /// What kind of way it is, and to which item, for whoever tests the window.
-    pub fn named(&self) -> (&'static str, Option<String>) {
-        match &self.to {
-            DrillTarget::Item { id } => ("item", Some(id.to_string())),
-            DrillTarget::Related { id } => ("related", Some(id.to_string())),
-            DrillTarget::Ask { .. } => ("ask", None),
-        }
-    }
-}
-
-/// What the pieces of an answer share.
-#[derive(Clone, Copy)]
-pub struct Here {
-    world: World,
-    thing: Thing,
-    clock: Signal<Clock>,
-}
-
-impl Here {
-    pub fn expect() -> Self {
-        expect_context()
-    }
-
-    /// An item as it is now. It may have changed since the answer was made.
-    pub fn now(&self, item: &Item) -> Item {
-        let changed = self.world.answers.latest.with(|latest| {
-            let latest = latest.get(&item.id)?;
-            (latest.updated_ms >= item.updated_ms).then(|| latest.clone())
-        });
-        changed.unwrap_or_else(|| item.clone())
-    }
-
-    pub fn follow(&self, way: Way) {
-        let Way { to, title } = way;
-        let key = self.thing.key;
-        let id = match &to {
-            DrillTarget::Item { id } => format!("item-{id}"),
-            DrillTarget::Related { id } => format!("with-{id}"),
-            DrillTarget::Ask { request } => format!("ask-{key}-{request}"),
-        };
-        Question {
-            id,
-            title,
-            ask: Ask::Drill { target: to },
-            about: Some(key),
-            place: None,
-        }
-        .put(self.world);
-    }
-
-    pub fn act(&self, item: &Item, action: ItemAction) {
-        act(self.world, item.id.clone(), action);
-    }
-}
-
-/// What leads on in an answer.
-#[component]
-pub fn Drill(
-    way: Way,
-    #[prop(default = "link")] class: &'static str,
-    /// What it says without the words around it.
-    #[prop(optional, into)]
-    label: Option<String>,
-    children: Children,
-) -> impl IntoView {
-    let here = Here::expect();
-    let (kind, target) = way.named();
-    view! {
-        <button
-            type="button"
-            class=class
-            data-testid="drill"
-            data-to=kind
-            data-item-id=target
-            aria-label=label
-            on:click=move |_| here.follow(way.clone())
-        >
-            {children()}
-        </button>
-    }
-}
-
-/// Something asked, and where its answer is to stand.
-struct Question {
-    id: String,
-    title: String,
-    ask: Ask,
-    about: Option<Key>,
-    place: Option<Place>,
-}
-
-impl Question {
-    /// Asks, and opens the answer. What is open already is gone to instead.
-    fn put(self, world: World) {
-        let Self {
-            id,
-            title,
-            ask,
-            about,
-            place,
-        } = self;
-        let open = world.loose.with_untracked(|loose| {
-            let mut loose = loose.iter();
-            loose.find(|it| it.id.with_value(|own| *own == id)).copied()
-        });
-        if let Some(thing) = open {
-            let new = New {
-                id,
-                title,
-                line: String::new(),
-                body: thing.body.get_value(),
-            };
-            world.open(new, None);
-            return;
-        }
-        let coming = world.answers.coming;
-        if coming.with_value(|coming| coming.contains(&id)) {
-            return;
-        }
-        coming.update_value(|coming| coming.push(id.clone()));
-        let body = world.lasting(|| Body::new(ask));
-        // Whichever is first: the answer, or the time one waits without a word.
-        let stand = move || {
-            let first = coming.try_update_value(|coming| {
-                let count = coming.len();
-                coming.retain(|other| *other != id);
-                coming.len() < count
-            });
-            if first != Some(true) {
-                return;
-            }
-            let new = New {
-                id: id.clone(),
-                title: title.clone(),
-                line: String::new(),
-                body: areas::Body::Answer(body),
-            };
-            match place {
-                Some(place) => world.open_in(place, new, about),
-                None => world.open(new, about),
-            };
-        };
-        let later = stand.clone();
-        body.begin(world, false, stand);
-        set_timeout(later, SOON);
-    }
-}
-
-/// Carries out a deed that asks for something or changes an item.
-pub fn run(world: World, deed: Deed) -> Option<Deed> {
-    match deed {
-        Deed::Ask { request } => ask(world, request),
-        Deed::ShowItem { id } => Question {
-            id: format!("item-{id}"),
-            title: "Opening\u{2026}".into(),
-            ask: Ask::Drill {
-                target: DrillTarget::Item { id },
-            },
-            about: None,
-            place: None,
-        }
-        .put(world),
-        Deed::ActOnItem { id, action } => act(world, id, action),
-        deed => return Some(deed),
-    }
-    None
-}
-
-/// The answer stands in the project that the question names, or else beside what someone is
-/// at.
-fn ask(world: World, request: String) {
-    let number = world.answers.asked.try_update_value(|asked| {
-        *asked += 1;
-        *asked
-    });
-    let here = world.here();
-    let named = world.places.with_untracked(|places| {
-        let named = places
-            .iter()
-            .filter(|place| !place.desk && place.name.with_untracked(|name| names(&request, name)));
-        // "akash-kernel" is meant by its own name, and not as "akash".
-        named
-            .max_by_key(|place| place.name.with_untracked(String::len))
-            .copied()
-    });
-    let named = named.filter(|named| Some(*named) != here);
-    Question {
-        id: format!("ask-{}", number.unwrap_or_default()),
-        title: capital(&typeset(&request)),
-        ask: Ask::Request { request },
-        about: match named {
-            Some(_) => None,
-            None => world.at.get_untracked().thing,
-        },
-        place: named.or(here).or_else(|| world.desk()),
-    }
-    .put(world);
-}
-
-/// Whether a question names a project: all the words of its name, one after the other.
-fn names(request: &str, name: &str) -> bool {
-    let words = |text: &str| -> Vec<String> {
-        text.split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
-            .collect()
-    };
-    let (request, name) = (words(request), words(name));
-    !name.is_empty() && request.windows(name.len()).any(|words| words == name)
-}
-
-/// Whatever is typed can also be asked.
-pub fn offer(world: World, words: &Words) -> Option<Offer> {
-    if words.is_empty() {
-        return None;
-    }
-    let effect = match world.shell.settings.with(|settings| settings.provider) {
-        Some(provider) => format!("{} answers", name(provider)),
-        None => "Answered on this computer, without a model".into(),
-    };
-    Some(Offer {
-        label: "Ask".into(),
-        effect,
-        way_back: true,
-        deed: Deed::Ask {
-            request: words.text.clone(),
-        },
-    })
-}
-
-/// Ticks something off or marks it as read. Every answer that shows it knows at once.
-fn act(world: World, id: ItemId, action: ItemAction) {
-    spawn_local(async move {
-        let item = match live::act(id.clone(), action).await {
-            Ok(item) => item,
-            Err(error) => return world.trouble(error),
-        };
-        let (what, back) = match action {
-            ItemAction::SetDone { done } => (
-                if done { "Done" } else { "Not done" },
-                ItemAction::SetDone { done: !done },
-            ),
-            ItemAction::SetRead { read } => (
-                if read { "Read" } else { "Unread" },
-                ItemAction::SetRead { read: !read },
-            ),
-        };
-        let said = format!("{what}: {}", typeset(&item.title));
-        world.answers.latest.update(|latest| {
-            latest.insert(id.clone(), item);
-        });
-        world.say(said, Some(Deed::ActOnItem { id, action: back }));
-    });
-}
-
-fn name(provider: ProviderId) -> &'static str {
-    match provider {
-        ProviderId::Claude => "Claude",
-        ProviderId::Gpt => "GPT",
-        ProviderId::Copilot => "Copilot",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::names;
-
-    #[test]
-    fn a_project_is_named_by_all_its_words() {
-        assert!(names("What changed in akash-kernel?", "akash-kernel"));
-        assert!(names("is Paper Lanterns broken", "paper-lanterns"));
-        assert!(!names("What changed in the kernel?", "akash-kernel"));
-        assert!(!names("Which apps are open?", "app"));
-        assert!(!names("What needs me?", ""));
     }
 }

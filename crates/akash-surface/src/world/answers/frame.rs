@@ -8,8 +8,9 @@ use akash_proto::{
 use leptos::prelude::*;
 
 use super::{
-    Drill, Here, Way, kept, mail, name, note,
+    Drill, Here, Way, kept, mail, note,
     parts::Head,
+    question::name,
     rows::{self, Rows},
 };
 use crate::canvas::{
