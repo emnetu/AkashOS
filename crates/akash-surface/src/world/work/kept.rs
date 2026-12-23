@@ -1,0 +1,240 @@
+//! What stays when the window is loaded again: the open files, where someone was in them, and
+//! every letter that isn't saved yet.
+//!
+//! It is kept in this browser, because the service may be what was lost. A file whose name
+//! looks private never is. If something typed can't be kept, the browser asks before the
+//! window closes.
+
+use leptos::{ev, prelude::*, task::spawn_local};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use web_sys::Storage;
+
+use super::{
+    draft::Standing,
+    service,
+    state::{Area, File, State, Top, Work},
+    text::{Span, Spot, Text},
+};
+
+/// The most that is lost if the browser itself ends while someone types.
+const WITHIN_MS: i32 = 400;
+
+/// The open files of a project.
+#[derive(Default, Serialize, Deserialize)]
+struct Pile {
+    files: Vec<Page>,
+    current: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Page {
+    path: String,
+    /// Line and place in it, for the start and the end of the selection.
+    anchor: (usize, usize),
+    head: (usize, usize),
+    /// The line at the top, how much of it is hidden, and how far the view is to the right.
+    top: Option<(usize, f64, f64)>,
+}
+
+/// A text that isn't saved, and the one that the typing began from.
+#[derive(Serialize, Deserialize)]
+pub struct Kept {
+    pub mine: String,
+    pub base: String,
+}
+
+/// What was last written of a file: its edits, its text and how it stood.
+pub type Mark = (u32, u32, Standing);
+
+impl Area {
+    /// Keeps everything whenever the window may go away.
+    pub fn keep_all(self) {
+        if self.world.sample {
+            return;
+        }
+        let hides = window_event_listener(ev::pagehide, move |_| self.keep());
+        let leaves = window_event_listener(ev::beforeunload, move |event| {
+            self.keep();
+            if self.loses() {
+                event.prevent_default();
+            }
+        });
+        on_cleanup(move || {
+            hides.remove();
+            leaves.remove();
+        });
+    }
+
+    fn keep(&self) {
+        for work in self.works() {
+            work.keep();
+        }
+    }
+
+    /// Whether something typed would be gone with this window.
+    fn loses(&self) -> bool {
+        let is_lost = |file: &File| file.draft.is_open() && file.kept.get_value().is_none();
+        self.works()
+            .iter()
+            .any(|work| work.all().iter().any(is_lost))
+    }
+
+    fn keep_soon(self) {
+        if self.keeping.try_update_value(|on| std::mem::replace(on, true)) != Some(false) {
+            return;
+        }
+        spawn_local(async move {
+            service::wait(WITHIN_MS).await;
+            self.keeping.try_set_value(false);
+            if self.works_are_there() {
+                self.keep();
+            }
+        });
+    }
+}
+
+impl Work {
+    /// Puts the files of the last time back, and keeps them from now on.
+    pub fn take_up(self) {
+        if self.area.world.sample {
+            return;
+        }
+        let pile: Pile = read(&self.pile()).unwrap_or_default();
+        let files: Vec<File> = pile.files.iter().map(|page| self.put_page(page)).collect();
+        let is_current = |file: &&File| Some(file.path.get_value()) == pile.current;
+        self.current.set(files.iter().find(is_current).copied());
+        self.files.set(files);
+
+        // Only what shows is read, and what has something to say about itself.
+        Effect::new(move |_| {
+            let current = self.current.get();
+            let files = self.files.get();
+            if self.place.project.with(Option::is_none) {
+                return;
+            }
+            for file in files {
+                let is_new = file.state.get_untracked() == State::Loading && !file.was_asked();
+                if is_new && (Some(file) == current || self.kept(file).is_some()) {
+                    self.read(file);
+                }
+            }
+        });
+        Effect::new(move |before: Option<()>| {
+            self.current.track();
+            for file in self.files.get() {
+                file.turn.track();
+                file.draft.edits.track();
+                file.draft.standing.track();
+            }
+            if before.is_some() {
+                self.area.keep_soon();
+            }
+        });
+    }
+
+    fn put_page(&self, page: &Page) -> File {
+        let spot = |(line, at)| Spot::new(line, at);
+        let file = self.add(&page.path);
+        file.span.set(Span {
+            anchor: spot(page.anchor),
+            head: spot(page.head),
+        });
+        let top = page.top.map(|(line, hidden, left)| Top { line, hidden, left });
+        file.top.set_value(top);
+        file
+    }
+
+    /// What was typed into a file and never saved.
+    pub fn kept(&self, file: File) -> Option<Kept> {
+        read(&self.slot(file))
+    }
+
+    fn keep(&self) {
+        let is_kept = |file: &File| !file.private.get_value();
+        let files = self.files.get_untracked().into_iter().filter(is_kept);
+        let current = self.current.get_untracked().filter(is_kept);
+        let pile = Pile {
+            files: files.map(page).collect(),
+            current: current.map(|file| file.path.get_value()),
+        };
+        match pile.files.is_empty() {
+            true => forget(&self.pile()),
+            false => drop(write(&self.pile(), &pile)),
+        }
+        for file in self.all().into_iter().filter(is_kept) {
+            self.keep_draft(file);
+        }
+    }
+
+    fn keep_draft(&self, file: File) {
+        // Its text may still be on the way, and then the store knows more than this window.
+        if file.state.get_untracked() != State::Ready {
+            return;
+        }
+        let draft = file.draft;
+        let mark = (
+            draft.edits.get_untracked(),
+            file.turn.get_untracked(),
+            draft.standing.get_untracked(),
+        );
+        let kept = file.kept.get_value();
+        if kept == Some(mark) {
+            return;
+        }
+        if draft.is_open() {
+            let text = Kept {
+                mine: file.text.with_value(Text::whole),
+                base: draft.base(),
+            };
+            let is_there = write(&self.slot(file), &text);
+            file.kept.set_value(is_there.then_some(mark));
+        } else if kept.is_some() {
+            // Another window may have a draft of its own, which isn't this one's to remove.
+            forget(&self.slot(file));
+            file.kept.set_value(None);
+        }
+    }
+
+    fn pile(&self) -> String {
+        self.place.id.with_value(|id| format!("akash.files.{}", id.0))
+    }
+
+    fn slot(&self, file: File) -> String {
+        let path = file.path.get_value();
+        self.place
+            .id
+            .with_value(|id| format!("akash.draft.{}/{path}", id.0))
+    }
+}
+
+fn page(file: File) -> Page {
+    let span = file.span.get_untracked();
+    let top = file.top.get_value();
+    Page {
+        path: file.path.get_value(),
+        anchor: (span.anchor.line, span.anchor.at),
+        head: (span.head.line, span.head.at),
+        top: top.map(|top| (top.line, top.hidden, top.left)),
+    }
+}
+
+fn store() -> Option<Storage> {
+    window().local_storage().ok().flatten()
+}
+
+fn read<T: DeserializeOwned>(slot: &str) -> Option<T> {
+    let text = store()?.get_item(slot).ok().flatten()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Whether it is there now. The browser only gives so much room.
+fn write<T: Serialize>(slot: &str, what: &T) -> bool {
+    let put = || store()?.set_item(slot, &serde_json::to_string(what).ok()?).ok();
+    put().is_some()
+}
+
+fn forget(slot: &str) {
+    if let Some(store) = store() {
+        let _ = store.remove_item(slot);
+    }
+}
