@@ -170,7 +170,9 @@ export async function trial(page, cdp, query, path) {
     await page.waitForTimeout(200);
   });
   const end = Date.now();
-  await writeFile(path, JSON.stringify(data));
+  const json = JSON.stringify(data);
+  assert(!/#enter=|x-akash-window/i.test(json), "Refusing to save a trace containing window access data");
+  await writeFile(path, json);
   const renderer = await page.getByTestId("swarm").getAttribute("data-renderer");
   assert.equal(renderer, "webgl2", "The actual swarm did not use the WebGL renderer");
   assert.equal(answer.ask.request, query);

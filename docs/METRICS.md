@@ -38,8 +38,17 @@ node e2e\run.mjs hostile $testExe
 Each invocation creates a new directory under `D:\akash-build\quality` for
 its report, data and keys. Service runs start only the named executable, bound to
 `127.0.0.1:7805`, and stop that child by PID. Leave that port free. The runner
-starts the compiled binary directly and verifies the listening PID with
-`Get-NetTCPConnection`, including after a restart.
+waits for the public `/api/health` and verifies the listening PID with
+`Get-NetTCPConnection` before requesting a ticket, including after a restart.
+
+Use a ticket-aware service and matching surface (`b5b3042` or later).
+`enterWindow` gets a fresh single-use ticket from the named executable's
+`window-ticket` command with that run's `AKASH_KEYS`. The runner exchanges
+its ticket at `POST /api/enter` and sends `X-Akash-Window` on protected API
+calls. Each new page gets its own ticket in `/#enter=...`; the surface
+exchanges it and clears the fragment. Keep tickets, proofs and protocol
+debug logs out of reports. The standalone `proof` animation needs no service.
+
 `score`, `lookup`, `measure`, `persistence` and `demo` require a shipping build: the
 test item route must return 404. Only `hostile` uses `test-hooks`. Runs
 fail on protocol/infrastructure errors and return nonzero on missed gates.

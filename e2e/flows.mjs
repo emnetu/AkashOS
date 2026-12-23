@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { withPage } from "./browser.mjs";
 import { record } from "./capture.mjs";
-import { api, bootPath, origin } from "./contract.mjs";
+import { api, bootPath, enterWindow } from "./contract.mjs";
 import { demoQuery, headcountQuery, replies } from "./requests.mjs";
 import { judge } from "./score.mjs";
 import { skipOnboarding } from "./service.mjs";
@@ -89,7 +89,7 @@ export async function demoFlow(page) {
     await dwell(name);
   }
 
-  await page.goto(origin);
+  await enterWindow(page);
   await page.getByTestId("onboarding").waitFor();
   await page.waitForFunction(() => performance.getEntriesByName("first-contentful-paint").length);
   const start = await page.evaluate(query => {

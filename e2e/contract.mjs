@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export const address = "127.0.0.1:7805";
 export const origin = `http://${address}`;
 export const offset = () => -new Date().getTimezoneOffset();
@@ -5,12 +7,60 @@ export const bootPath = (utcOffsetMin = offset()) => `/api/boot?utc_offset_min=$
 
 export class ProtocolError extends Error {}
 
+const windows = new AsyncLocalStorage();
+const isWindowValue = value => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+
+export function withWindows(readTicket, run) {
+  return windows.run({ readTicket }, run);
+}
+
+// Each page exchanges its own ticket. The runner is a separate window, renewed on restart.
+export async function enterWindow(page, base = origin) {
+  const session = windows.getStore();
+  if (!session) throw new ProtocolError("No active Quality service");
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) throw new ProtocolError("Expected a loopback window");
+  if (!page) session.proof = undefined;
+  const ticket = await session.readTicket();
+  if (!isWindowValue(ticket)) throw new ProtocolError("Invalid window ticket");
+
+  if (page) {
+    let response;
+    try {
+      [response] = await Promise.all([
+        page.waitForResponse(r => r.url() === `${base}/api/enter` && r.request().method() === "POST"),
+        page.goto(`${base}/#enter=${ticket}`),
+      ]);
+    } catch {
+      // Playwright navigation errors include the full URL.
+      throw new ProtocolError("Could not open the AkashOS window");
+    }
+    if (!response.ok()) throw new ProtocolError(`Window entry returned HTTP ${response.status()}`);
+    if (page.url().includes("#enter=")) throw new ProtocolError("Window did not clear its ticket");
+    return;
+  }
+
+  const response = await api("/api/enter", "POST", { ticket });
+  const entry = await response.json().catch(() => {
+    throw new ProtocolError("Unreadable window entry response");
+  });
+  if (!isWindowValue(entry?.proof)) throw new ProtocolError("Invalid window proof");
+  session.proof = entry.proof;
+}
+
 export function send(path, method = "GET", body) {
+  if (!path.startsWith("/api/")) throw new ProtocolError("Expected an AkashOS API path");
+  const headers = body ? { "Content-Type": "application/json" } : {};
+  const health = path === "/api/health" && (method === "GET" || method === "HEAD");
+  if (!health && !(path === "/api/enter" && method === "POST")) {
+    const proof = windows.getStore()?.proof;
+    if (!proof) throw new ProtocolError("No admitted API window");
+    headers["X-Akash-Window"] = proof;
+  }
   return fetch(origin + path, {
     method,
     redirect: "error",
     signal: AbortSignal.timeout(20_000),
-    headers: body && { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
   });
 }

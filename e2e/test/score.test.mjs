@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { bootPath, events, ProtocolError } from "../contract.mjs";
+import { bootPath, enterWindow, events, ProtocolError, withWindows } from "../contract.mjs";
 import { judge, score, scoreOffset, scoreSet } from "../score.mjs";
 import { scripted } from "../requests.mjs";
 import { practiceCases } from "../practice.mjs";
@@ -61,7 +62,14 @@ test("an optional exam shares the scoring clock, gates success and reports only 
   const cases = [["synthetic hit", { file: ["file-one"] }], ["synthetic miss", { file: ["file-two"] }]];
   const answers = new Map([...scripted, ...practiceCases, cases[0]]);
   const offsets = [];
-  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+  const value = () => randomBytes(32).toString("base64url");
+  let proof;
+  t.mock.method(globalThis, "fetch", async (url, { body, headers }) => {
+    if (url.endsWith("/api/enter")) {
+      proof = value();
+      return Response.json({ proof });
+    }
+    assert(proof && headers["X-Akash-Window"] === proof, "Missing proof on a scoring request");
     const request = JSON.parse(body);
     offsets.push(request.utc_offset_min);
     if (url.endsWith("/api/glance")) {
@@ -73,22 +81,26 @@ test("an optional exam shares the scoring clock, gates success and reports only 
     return new Response(JSON.stringify({ type: "view", ...view(...cards) }) + "\n" + done);
   });
 
+  const runScore = () => withWindows(value, async () => {
+    await enterWindow();
+    return score({ utcOffsetMin: 219 });
+  });
   delete process.env.AKASH_EXAM;
-  const ordinary = await score({ utcOffsetMin: 219 });
+  const ordinary = await runScore();
   assert(ordinary.pass && ordinary.practice && !("holdout" in ordinary) && !("exam2" in ordinary));
   process.env.AKASH_EXAM = join(dir, "mock #2.mjs");
   await writeFile(process.env.AKASH_EXAM, `export const exam2 = ${JSON.stringify(cases)};`);
-  const result = await score({ utcOffsetMin: 219 });
+  const result = await runScore();
   assert.equal(result.pass, false);
   assert.deepEqual(result.exam2, { passed: 1, total: 2, failures: { missing_items: 1 } });
   assert.deepEqual([...new Set(offsets)], [219]);
 
   process.env.AKASH_EXAM = join(dir, "invalid.mjs");
   await writeFile(process.env.AKASH_EXAM, "export const exam2 = [[]];");
-  await assert.rejects(score(), /AKASH_EXAM must export/);
+  await assert.rejects(runScore(), /AKASH_EXAM must export/);
   process.env.AKASH_EXAM = join(dir, "broken.mjs");
   await writeFile(process.env.AKASH_EXAM, 'throw new Error("synthetic private text");');
-  await assert.rejects(score(), error => /AKASH_EXAM/.test(error.message) && !error.stack.includes("private text"));
+  await assert.rejects(runScore(), error => /AKASH_EXAM/.test(error.message) && !error.stack.includes("private text"));
 });
 
 test("public and practice sets cover the domains with unique requests and matching id types", () => {

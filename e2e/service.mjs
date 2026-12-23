@@ -6,14 +6,18 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { address, api, bootPath, origin, send } from "./contract.mjs";
+import { address, api, bootPath, enterWindow, origin, send, withWindows } from "./contract.mjs";
 
-async function ready(child, utcOffsetMin) {
+const execute = promisify(execFile);
+
+async function ready(child) {
   const deadline = performance.now() + 30_000;
   while (performance.now() < deadline) {
     assert(child.exitCode === null && child.signalCode === null, "akashd exited during startup");
     try {
-      return await (await api(bootPath(utcOffsetMin))).json();
+      const health = await api("/api/health");
+      assert(await health.text() === "ok", "Unexpected akashd health response");
+      return;
     } catch (error) {
       if (error.cause?.code !== "ECONNREFUSED") throw error;
       await delay(100);
@@ -38,6 +42,21 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
   const keys = join(dir, "keys");
   await mkdir(data);
   await mkdir(keys);
+  const env = {
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+    TEMP: process.env.TEMP, TMP: process.env.TMP,
+    AKASH_ADDR: address, AKASH_DATA: data, AKASH_KEYS: keys, AKASH_SURFACE: surface,
+    ...(providerUrl && { AKASH_TEST_PROVIDER_URL: providerUrl }),
+  };
+  async function readTicket() {
+    const { stdout } = await execute(executable, ["window-ticket"], {
+      env, windowsHide: true, encoding: "utf8", timeout: 15_000,
+    }).catch(() => {
+      // execFile attaches stdout and stderr to its error.
+      throw new Error("Could not get a window ticket from the running akashd");
+    });
+    return stdout.trim();
+  }
   const servicePids = [];
   let child;
   async function stop() {
@@ -53,28 +72,20 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
     await once(probe, "listening");
     probe.close();
     await once(probe, "close");
-    child = spawn(executable, [], {
-      windowsHide: true,
-      stdio: "ignore",
-      env: {
-        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-        TEMP: process.env.TEMP, TMP: process.env.TMP,
-        AKASH_ADDR: address, AKASH_DATA: data, AKASH_KEYS: keys, AKASH_SURFACE: surface,
-        ...(providerUrl && { AKASH_TEST_PROVIDER_URL: providerUrl }),
-      },
-    });
+    child = spawn(executable, [], { windowsHide: true, stdio: "ignore", env });
     await once(child, "spawn");
-    const boot = await ready(child, utcOffsetMin);
-    const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    await ready(child);
+    const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       `(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ${port} -State Listen).OwningProcess`],
     { windowsHide: true, encoding: "utf8", timeout: 15_000 });
     assert.equal(Number(stdout.trim()), child.pid, "Unexpected process listening on the Quality port");
     assert(!servicePids.includes(child.pid), "Expected a new PID after restart");
     servicePids.push(child.pid);
     console.log(`Verified akashd PID ${child.pid} on ${address}`);
-    return boot;
+    await enterWindow();
+    return (await api(bootPath(utcOffsetMin))).json();
   }
-  try {
+  async function exercise() {
     const boot = await start();
     assert(boot.settings?.provider === null && boot.settings.onboarded === false &&
       boot.canvas?.length === 0, "Expected a new, disconnected world");
@@ -91,6 +102,9 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
     const result = await run({ boot, restart, servicePids, utcOffsetMin });
     assert(child.exitCode === null && child.signalCode === null, "Service crashed");
     return result;
+  }
+  try {
+    return await withWindows(readTicket, exercise);
   } finally {
     await stop();
   }
