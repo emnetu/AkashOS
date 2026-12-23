@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withPage } from "./browser.mjs";
-import { glance } from "./contract.mjs";
+import { withChrome, withPage } from "./browser.mjs";
+import { api, glance } from "./contract.mjs";
 import { demoQuery, headcountQuery, replies, scripted } from "./requests.mjs";
 import { judge } from "./score.mjs";
 import { skipOnboarding } from "./service.mjs";
 import { pacingSummary, summary } from "./stats.mjs";
-import { generated, launch, swarmTimes, watchSwarm, workspace } from "./surface.mjs";
+import { canvas, generated, launch, pin, swarmTimes, watchSwarm, workspace } from "./surface.mjs";
 import { analyze, trace } from "./trace.mjs";
 
 function lookupTimes(samples) {
@@ -86,14 +86,17 @@ function observe({ query, ids }) {
       r.right > 0 && r.bottom > 0;
   };
   const find = id => document.querySelector(`[data-testid="${id}"]`);
+  const finished = view => !view.getAnimations({ subtree: true }).some(
+    animation => animation.playState === "running" && animation.effect.getTiming().iterations !== Infinity
+  );
+  function when(name, ready) {
+    if (ready()) performance.mark(`qa-${name}`);
+    else requestAnimationFrame(() => when(name, ready));
+  }
   function time(event, start, end, ready) {
     performance.mark(`qa-${start}`, { startTime: event.timeStamp });
     performance.mark(`qa-${start}-received`);
-    function sample() {
-      if (ready()) performance.mark(`qa-${end}`);
-      else requestAnimationFrame(sample);
-    }
-    requestAnimationFrame(sample);
+    requestAnimationFrame(() => when(end, ready));
   }
   window.addEventListener("keydown", event => {
     if (event.ctrlKey && event.code === "Space") {
@@ -107,15 +110,10 @@ function observe({ query, ids }) {
         const items = () => [...view.querySelectorAll('[data-testid="card"] [data-testid="item"]')];
         const shown = item => visible(item) && item.textContent.trim();
         if (!items().some(shown)) return false;
-        function complete() {
+        when("complete", () => {
           const current = items();
-          const allShown = ids.every(id => current.some(item => item.dataset.itemId === id && shown(item)));
-          if (allShown && !view.getAnimations({ subtree: true }).some(
-            animation => animation.playState === "running" && animation.effect.getTiming().iterations !== Infinity
-          )) performance.mark("qa-complete");
-          else requestAnimationFrame(complete);
-        }
-        complete();
+          return ids.every(id => current.some(item => item.dataset.itemId === id && shown(item))) && finished(view);
+        });
         return true;
       });
     }
@@ -125,6 +123,15 @@ function observe({ query, ids }) {
     time(event, "query", "glance", () => {
       const result = find("glance");
       return result?.dataset.query === query && result.textContent.trim() && visible(result);
+    });
+  }, true);
+  window.addEventListener("click", event => {
+    if (!find("pin")?.contains(event.target)) return;
+    time(event, "pin", "pinned", () => {
+      const view = find("view");
+      if (view?.dataset.pinned !== "true" || !visible(view) || !visible(find("pin"))) return false;
+      when("pin-complete", () => finished(view));
+      return true;
     });
   }, true);
 }
@@ -139,6 +146,7 @@ export async function trial(page, cdp, query, path) {
     return mark && performance.now() - mark.startTime >= hold;
   }, { name, hold });
   let answer;
+  let placement;
   const start = Date.now();
   const data = await trace(cdp, async () => {
     // Trace a few real canvas frames before keydown so the interval crossing
@@ -157,6 +165,9 @@ export async function trial(page, cdp, query, path) {
     await swarmTimes(page, "qa");
     // Presentation feedback trails the JS callbacks by several vsyncs.
     await page.waitForTimeout(200);
+    placement = await pin(page, answer);
+    await wait("pin-complete");
+    await page.waitForTimeout(200);
   });
   const end = Date.now();
   await writeFile(path, JSON.stringify(data));
@@ -164,24 +175,36 @@ export async function trial(page, cdp, query, path) {
   assert.equal(renderer, "webgl2", "The actual swarm did not use the WebGL renderer");
   assert.equal(answer.ask.request, query);
   assert.equal(judge({ email: ids }, answer), null);
-  const network = await page.evaluate(() => {
+  const network = await page.evaluate(id => {
     const end = (path, mark) => performance.getEntriesByName(location.origin + path, "resource").at(-1).responseEnd -
       performance.getEntriesByName(`qa-${mark}`)[0].startTime;
-    return { glance: end("/api/glance", "query"), ask: end("/api/ask", "submit") };
-  });
-  return { start, end, renderer, variant: answer.view.cards[0].variant, networkEndMs: network,
+    return { glance: end("/api/glance", "query"), ask: end("/api/ask", "submit"),
+      pin: end(`/api/canvas/${encodeURIComponent(id)}`, "pin") };
+  }, placement.id);
+  return { start, end, renderer, placementId: placement.id, variant: answer.view.cards[0].variant, networkEndMs: network,
     serviceMs: answer.timing.total_ms, ...analyze(data) };
 }
 
-export async function measure(browser, state, dir) {
+export async function measure(state, dir) {
   const lookup = await lookups(state);
   const runs = [];
+  const profiles = new Set();
+  let gpu;
   for (const rate of [1, 4]) {
     const trials = [];
     for (let i = 0; i < 10; i++) {
       const query = i % 2 === 0 ? demoQuery : headcountQuery;
       const path = join(dir, `trace-${rate}x-${i + 1}.json`);
-      trials.push(await withPage(browser, (page, cdp) => trial(page, cdp, query, path), rate));
+      const { gpu: current, ...result } = await withChrome(browser =>
+        withPage(browser, (page, cdp) => trial(page, cdp, query, path), rate));
+      gpu ??= current;
+      assert.deepEqual(current, gpu, "Chrome or renderer changed between trials");
+      assert(!profiles.has(result.profile), "Chrome reused a profile");
+      profiles.add(result.profile);
+      trials.push(result);
+      // Keep the same service as the original benchmark, but never boot with a pin.
+      await (await api(`/api/canvas/${encodeURIComponent(result.placementId)}`, "DELETE")).arrayBuffer();
+      assert.deepEqual(await canvas(), [], "Trial left a pinned view on the canvas");
     }
     const timingsMs = {};
     for (const key of Object.keys(trials[0].timingsMs)) {
@@ -189,9 +212,13 @@ export async function measure(browser, state, dir) {
     }
     const transitions = pacingSummary(trials.map(t => t.transitions));
     const swarm = pacingSummary(trials.map(t => t.swarm));
+    const pin = pacingSummary(trials.map(t => t.pin));
+    const cleanAnswers = trials.filter(t => t.answerPass).length;
+    const cleanPins = trials.filter(t => t.pinPass).length;
     const cleanTrials = trials.filter(t => t.pass).length;
-    runs.push({ cpuSlowdown: rate, timingsMs, transitions, swarm, worstFrameMs: transitions.worstFrameMs,
-      cleanTrials, pass: cleanTrials === trials.length, trials });
+    runs.push({ cpuSlowdown: rate, timingsMs, transitions, swarm, pin,
+      worstFrameMs: Math.max(transitions.worstFrameMs, pin.worstFrameMs),
+      cleanAnswers, cleanPins, cleanTrials, pass: cleanTrials === trials.length, trials });
   }
-  return { lookup, runs, pass: runs.every(r => r.pass) };
+  return { gpu, lookup, runs, pass: runs.every(r => r.pass) };
 }

@@ -3,7 +3,7 @@ import test from "node:test";
 import { cadence, pacingSummary } from "../stats.mjs";
 import { analyze } from "../trace.mjs";
 
-function sample(firstPresentation) {
+function sample(firstPresentation, withPin = false) {
   const data = [];
   const add = (ts, name, args = {}, extra = {}) =>
     data.push({ ts, name, pid: 1, tid: 1, args, ...extra });
@@ -11,6 +11,10 @@ function sample(firstPresentation) {
   add(firstPresentation, "qa-query");
   add(firstPresentation + 16_667, "qa-submit");
   const marks = [...Array(5).fill(null), "launcher", "glance", "dispersing", "forming", "view", "settled", "complete"];
+  if (withPin) {
+    add(firstPresentation + 8 * 16_667, "qa-pin");
+    marks.push(null, null, "pinned", null, "pin-complete");
+  }
   marks.forEach((name, i) => {
     const end = firstPresentation + (i - 5) * 16_667;
     const track = { tid: 2, id2: { local: "reused" } };
@@ -51,6 +55,30 @@ test("a dropped dispersal frame cannot pass just because both draw markers fired
   assert.equal(result.phasesPresented, false);
   assert.equal(result.swarm.missedSlots, 1);
   assert.equal(result.pass, false);
+});
+
+test("pin pacing starts at click and cannot hide a missed frame behind a smooth answer", () => {
+  const trace = sample(50_000, true);
+  const clean = analyze(trace);
+  assert.equal(clean.timingsMs.pinned, 16.667);
+  assert.equal(clean.timingsMs.pinFinished, 50.001);
+  assert.equal(clean.pass, true);
+  const click = trace.find(e => e.name === "qa-pin").ts;
+  const lost = trace.find(e => e.name === "DrawFrame" && e.ts > click);
+  const result = analyze(trace.filter(e => e !== lost));
+  assert.equal(result.timingsMs.pinned, 33.334);
+  assert.equal(result.answerPass, true);
+  assert.equal(result.transitions.missedSlots, 0);
+  assert.equal(result.pin.missedSlots, 1);
+  assert.equal(result.pin.worstStartMs, 0);
+  assert.equal(result.pinPass, false);
+  assert.equal(result.pass, false);
+});
+
+test("a saved pin without final presentation feedback cannot count as finished", () => {
+  const trace = sample(50_000, true);
+  trace.pop();
+  assert.throws(() => analyze(trace), /No presented frame for pin-complete/);
 });
 
 test("combined fps weights by elapsed time and excludes gaps between trials", () => {

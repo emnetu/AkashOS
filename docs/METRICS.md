@@ -395,11 +395,18 @@ unfinished keystroke. Report the exact `Nothing.` subset, negatives above
 hits and number of affected requests separately. Empty hit lists alone do
 not count as claims. Recheck the wording if the service's language changes.
 
-Each of the 1x and 4x renderer CPU runs uses ten fresh browser contexts,
-alternating the reply digest and Kenji's headcount letter. CPU throttling
-doesn't slow the server or the RTX 3070. `report.json` includes each trial,
-with a corresponding `trace-{rate}x-{trial}.json` (one-based). Input times
-use browser event timestamps, not the host's command completion time:
+Each of the 1x and 4x renderer CPU runs uses ten **new Chrome processes and
+profiles**, alternating the reply digest and Kenji's headcount letter.
+A new context in a reused process can hide first-use stalls. Record the
+browser PID and temporary profile name, reject reused profiles and run the
+separate WebGL probe only after the product page. The release service stays
+up. After each Chrome exits, delete that trial's verified placement and
+require an empty canvas before starting the next trial. CPU throttling
+doesn't slow the server or the RTX 3070.
+
+`report.json` includes each trial, with a corresponding
+`trace-{rate}x-{trial}.json` (one-based). Input times use browser event
+timestamps, not the host's command completion time:
 
 | Interval | End of measurement | Gate per trial |
 | --- | --- | --- |
@@ -409,6 +416,8 @@ use browser event timestamps, not the host's command completion time:
 | Enter keydown | First visible nonempty email item (`generated`) | Report ms |
 | Enter keydown | Settled swarm | Report ms |
 | Enter keydown | All expected items visible with text, finite view animations over and swarm settled (`finished`) | Report ms |
+| First pin click | First visible saved state, `data-pinned="true"` (`pinned`) | Report ms |
+| First pin click | Finite animations on that pinned view over (`pinFinished`) | Report ms |
 
 The in-page observer samples visible content on animation frames and listens
 for actual draw-phase mutations. Chrome trace links each marker to a main
@@ -420,12 +429,16 @@ human perception. A change after the observer in the same frame can cost
 another frame; swarm onset relies on the draw-time hook contract.
 
 Report presented-frame interval p50/p95/max, worst frame index, effective
-fps, missed 60 Hz slots and Chrome drops, both from keydown and from submit
-until `finished`. Include the interval spanning the input where possible.
+fps, missed 60 Hz slots and Chrome drops. Keep the original keydown and
+submit windows through `finished` (`transitions` and `swarm`). Measure the
+first pin separately, from click through `pinFinished`, excluding the dwell
+before the click. `worstStartMs` is relative to each window's input.
+Include the interval spanning the input where possible.
 Combined fps is total intervals divided by total observed time, excluding
 gaps between trials. Require at least 60 fps rounded to the nearest integer,
-zero drops and no interval of 1.5 slots or longer. `cleanTrials` counts
-trials meeting **all** gates. A motionless pause can produce a long
+zero drops and no interval of 1.5 slots or longer. `cleanAnswers` counts
+trials meeting the original latency and pacing gates; `cleanPins` counts
+smooth first pins. `cleanTrials` requires both. A motionless pause can produce a long
 presentation gap without a reported drop. Do not add the two counts.
 
 ## Persistence
@@ -468,13 +481,15 @@ browser animation times across a fixed four-second interval after warmup.
 The product gets no test pattern. This proves the recording path can sustain
 60 fps on that scene, not that any other scene or machine will.
 
-`demo` is the email-only dry run. It uses the [surface hooks](../e2e/HOOKS.md)
+`demo` is the email-only dry run in its own new Chrome process and profile.
+It uses the [surface hooks](../e2e/HOOKS.md)
 from first contentful paint through the combined onboarding/provider screen,
 **continue locally**, launcher, "What needs a reply?", current glance, reply
 list, Theo's letter and pin. It verifies the item drill target, both swarm
-phases on submit and drill, local provenance and a saved placement. The longer
-related-items and `note-hinge-ideas` sequence needs a drawn note card.
-Dwell time is real elapsed time.
+phases on submit and drill, local provenance and a saved placement.
+`demo\source.json` records input and swarm phase timestamps under `steps`
+on the same clock as the frame stamps. Use them to locate gaps, not the
+midpoints chosen for stills. Dwell time is real elapsed time.
 `demo\akash.mp4` and timestamp-selected stills are from one uninterrupted take.
 Review the stills and the actual movie before publication: hook timing alone
 cannot guarantee legibility or the exact pixels displayed at each transition.

@@ -92,8 +92,23 @@ export async function demoFlow(page) {
   await page.goto(origin);
   await page.getByTestId("onboarding").waitFor();
   await page.waitForFunction(() => performance.getEntriesByName("first-contentful-paint").length);
-  const start = await page.evaluate(() => performance.timeOrigin +
-    performance.getEntriesByName("first-contentful-paint")[0].startTime);
+  const start = await page.evaluate(query => {
+    const mark = (name, event) => performance.mark(`demo-${name}`, { startTime: event.timeStamp });
+    window.addEventListener("click", event => {
+      const button = event.target.closest('[data-testid="provider-local"], [data-testid="drill"], [data-testid="pin"]');
+      if (button) mark(button.dataset.testid, event);
+    }, true);
+    window.addEventListener("keydown", event => {
+      if (event.ctrlKey && event.code === "Space") mark("launcher", event);
+      if (event.key === "Enter") mark("submit", event);
+    }, true);
+    window.addEventListener("input", event => {
+      if (event.target.dataset.testid !== "launcher-input") return;
+      if (event.target.value.length === 1) mark("typing", event);
+      if (event.target.value === query) mark("typed", event);
+    }, true);
+    return performance.timeOrigin + performance.getEntriesByName("first-contentful-paint")[0].startTime;
+  }, demoQuery);
   await dwell("onboarding");
   await page.getByTestId("provider-step").waitFor();
   await dwell("provider");
@@ -115,9 +130,14 @@ export async function demoFlow(page) {
   await show("theo", detail);
   await pin(page, detail);
   await dwell("pinned");
-  const end = await page.evaluate(() => performance.timeOrigin + performance.now());
+  const { end, steps } = await page.evaluate(() => ({
+    end: performance.timeOrigin + performance.now(),
+    steps: Object.fromEntries(performance.getEntriesByType("mark")
+      .filter(m => /^(demo|mail|theo)-/.test(m.name))
+      .map(m => [m.name, performance.timeOrigin + m.startTime])),
+  }));
   await page.waitForTimeout(150);
-  return { start, end, stills };
+  return { start, end, stills, steps };
 }
 
 export function demo(browser, state, dir) {

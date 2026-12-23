@@ -10,9 +10,9 @@ import { score } from "./score.mjs";
 import { withService } from "./service.mjs";
 
 const [command, binary] = process.argv.slice(2);
-const flows = { demo, persistence, measure };
+const flows = { demo, persistence };
 const apiFlows = { score, lookup: lookups };
-if (command !== "proof" && (!binary || ![...Object.keys(flows), ...Object.keys(apiFlows), "hostile"].includes(command))) {
+if (command !== "proof" && (!binary || ![...Object.keys(flows), ...Object.keys(apiFlows), "hostile", "measure"].includes(command))) {
   throw new Error("Usage: node e2e\\run.mjs proof | <score|lookup|hostile|persistence|measure|demo> <path-to-akashd.exe>");
 }
 
@@ -28,8 +28,8 @@ async function run() {
   if (Object.hasOwn(apiFlows, command)) {
     return withService(executable, dir, apiFlows[command], { apiOnly: true });
   }
-  return withService(executable, dir, state =>
-    withLoad(dir, () => withChrome(browser => flows[command](browser, state, dir))));
+  return withService(executable, dir, state => withLoad(dir, () =>
+    command === "measure" ? measure(state, dir) : withChrome(browser => flows[command](browser, state, dir))));
 }
 const result = await run();
 await writeFile(join(dir, "report.json"), JSON.stringify(result, null, 2));

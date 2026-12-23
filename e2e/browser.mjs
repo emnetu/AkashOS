@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
+import { basename } from "node:path";
 import { chromium } from "playwright-core";
 
 const viewport = { width: 1920, height: 1080 };
 
 async function graphics(browser) {
   const session = await browser.newBrowserCDPSession();
+  const { arguments: args } = await session.send("Browser.getBrowserCommandLine");
+  const profile = args.find(arg => arg.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length);
+  const { processInfo } = await session.send("SystemInfo.getProcessInfo");
+  const browserPid = processInfo.find(p => p.type === "browser")?.id;
+  assert(profile && browserPid, "Missing Chrome profile or browser PID");
   const { gpu } = await session.send("SystemInfo.getInfo");
   const probe = await browser.newPage({ viewport });
   const renderer = await probe.evaluate(() => {
@@ -21,7 +27,8 @@ async function graphics(browser) {
   }
   assert.equal(gpu_compositing, "enabled");
   assert.equal(webgl, "enabled");
-  return { chrome: browser.version(), renderer, compositor, gpu_compositing, webgl, rasterization };
+  return { browserPid, profile: basename(profile),
+    gpu: { chrome: browser.version(), renderer, compositor, gpu_compositing, webgl, rasterization } };
 }
 
 export async function withChrome(run) {
@@ -31,8 +38,9 @@ export async function withChrome(run) {
     args: ["--enable-gpu", "--use-angle=d3d11", "--force-high-performance-gpu"],
   });
   try {
-    const gpu = await graphics(browser);
-    return { gpu, ...await run(browser) };
+    // The WebGL probe must not warm the profile before its first product frame.
+    const result = await run(browser);
+    return { ...await graphics(browser), ...result };
   } finally {
     await browser.close();
   }

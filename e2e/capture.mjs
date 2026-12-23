@@ -110,11 +110,11 @@ export async function screencast(cdp, drive) {
 // 60 Hz time base after proving one real frame per slot for the entire take.
 export async function record(page, cdp, dir, drive) {
   await mkdir(dir);
-  const { incoming, start, end, stills, ticks } = await screencast(cdp, () => drive(page));
+  const { incoming, start, end, stills, steps, ticks } = await screencast(cdp, () => drive(page));
   const frames = incoming.filter(f => f.ms >= start && f.ms < end);
   const stamps = frames.map(f => f.ms);
   const source = auditSource(frames, start, end);
-  await writeFile(join(dir, "source.json"), JSON.stringify({ start, end, stamps, stills, source }));
+  await writeFile(join(dir, "source.json"), JSON.stringify({ start, end, stamps, stills, steps, source }));
   if (!source.pass) return { source, pass: false };
 
   const raw = join(dir, "source.mjpeg");

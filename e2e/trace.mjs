@@ -86,21 +86,36 @@ export function analyze(data) {
     ([name, ts]) => [name.slice(3), (ts - submit) / 1000]));
   assert(Object.values(timingsMs).every(ms => ms >= 0), "Invalid presentation timeline");
   const stamps = [...new Set(draws.map(f => f.end))].sort((a, b) => a - b);
-  function pacing(from) {
-    const frames = stamps.filter(ts => ts >= from && ts <= end).map(ts => ts / 1000);
+  function pacing(from, until) {
+    const frames = stamps.filter(ts => ts >= from && ts <= until).map(ts => ts / 1000);
     const firstGapMs = frames[0] - from / 1000;
     const previous = stamps.findLast(ts => ts < from);
     if (previous !== undefined) frames.unshift(previous / 1000);
     const dropped = events.filter(e => e.name === "DroppedFrame" &&
-      e.ts >= from && e.ts <= end && e.args.layerTreeId === layer).length;
+      e.ts >= from && e.ts <= until && e.args.layerTreeId === layer).length;
     const pace = cadence(frames);
-    return { ...pace, dropped, firstGapMs, worstStartFromSubmitMs: frames[pace.worstAfterFrame] - submit / 1000 };
+    const worstStart = frames[pace.worstAfterFrame];
+    return { ...pace, dropped, firstGapMs, worstStartMs: worstStart - from / 1000,
+      worstStartFromSubmitMs: worstStart - submit / 1000 };
   }
-  const transitions = pacing(start.ts);
-  const swarm = pacing(submit);
-  const pass = phasesPresented && inputsSeparated &&
+  const smooth = p => !p.missedSlots && !p.dropped &&
+    p.firstGapMs < 1.5 * frameMs && Math.round(p.fps) >= 60;
+  const transitions = pacing(start.ts, end);
+  const swarm = pacing(submit, end);
+  const answerPass = phasesPresented && inputsSeparated &&
     timingsMs.launcher < 100 && timingsMs.concise < 300 && timingsMs.swarm < 100 &&
-    [transitions, swarm].every(p => !p.missedSlots && !p.dropped &&
-      p.firstGapMs < 1.5 * frameMs && Math.round(p.fps) >= 60);
-  return { timingsMs, marksFromSubmitMs, phasesPresented, inputsSeparated, transitions, swarm, pass };
+    smooth(transitions) && smooth(swarm);
+  const answer = { timingsMs, marksFromSubmitMs, phasesPresented, inputsSeparated, transitions, swarm };
+  // The original answer-only traces end here. Never include the dwell before a pin.
+  if (!marks.has("qa-pin") && !marks.has("qa-pinned")) return { ...answer, pass: answerPass };
+
+  const click = mark("pin");
+  const pinned = painted("pinned");
+  const pinEnd = painted("pin-complete");
+  assert(end <= click && click <= pinned && pinned <= pinEnd, "Invalid pin presentation timeline");
+  timingsMs.pinned = (pinned - click) / 1000;
+  timingsMs.pinFinished = (pinEnd - click) / 1000;
+  const pin = pacing(click, pinEnd);
+  const pinPass = smooth(pin);
+  return { ...answer, pin, answerPass, pinPass, pass: answerPass && pinPass };
 }
