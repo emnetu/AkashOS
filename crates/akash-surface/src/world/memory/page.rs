@@ -32,7 +32,9 @@ pub fn SettingLine() -> impl IntoView {
     let world = World::expect();
     (!world.sample).then(|| {
         let book = Book::of(world);
-        let status: Reading<MemoryStatus> = read(book, "/api/memory/status", || serde_json::json!({}));
+        let status: Reading<MemoryStatus> =
+            read(book, "/api/memory/status", || serde_json::json!({}));
+        let focused = RwSignal::new(false);
         let sentence = move || match status.get() {
             None => "Checking memory...".to_owned(),
             Some(Ok(state)) => match (state.enabled, state.automatic) {
@@ -48,9 +50,18 @@ pub fn SettingLine() -> impl IntoView {
                 <h4>"Memory"</h4>
                 <div class="w-system-row">
                     <p class="w-system-sentence">
-                        <button class="link word" title=TITLE on:click=move |_| book.open(Filter::default(), None)>
+                        <button
+                            class="link word"
+                            title=TITLE
+                            on:focus=move |_| focused.set(true)
+                            on:blur=move |_| focused.set(false)
+                            on:click=move |_| book.open(Filter::default(), None)
+                        >
                             {sentence}
                         </button>
+                        <Show when=move || focused.get()>
+                            <keys::Keys of="Enter" attr:class="w-system-key" />
+                        </Show>
                     </p>
                 </div>
             </section>
@@ -99,8 +110,10 @@ pub(super) fn draw(book: Book, thing: Thing) -> AnyView {
         });
     });
     on_cleanup(move || {
-        book.pending.set(None);
-        book.filter.set(Filter::default());
+        if book.page().is_none_or(|page| page.key == thing.key) {
+            book.pending.set(None);
+            book.filter.set(Filter::default());
+        }
     });
     view! {
         <div class="w-system-changes">
@@ -341,20 +354,21 @@ fn row(book: Book, memory: &Memory, enabled: bool) -> AnyView {
     };
     let controls = move || {
         match action.get() {
-        Action::Read => view! {
-            <div class="change">
-                {(enabled && guessed).then(|| view! {
-                    <button class="link" on:click=confirm>"Confirm"</button>
-                })}
-                {enabled.then(|| view! {
-                    <button class="link" on:click=move |_| action.set(Action::Correct)>"Correct"</button>
-                })}
-                <button class="link" on:click=forget>"Forget"</button>
-            </div>
-        }.into_any(),
-        Action::Correct => correct(book, entry, action),
-        Action::Forget(offer) => confirm_forget(book, action, offer),
-    }
+            Action::Read => view! {
+                <div class="change">
+                    {(enabled && guessed).then(|| view! {
+                        <button class="link" on:click=confirm>"Confirm"</button>
+                    })}
+                    {enabled.then(|| view! {
+                        <button class="link" on:click=move |_| action.set(Action::Correct)>"Correct"</button>
+                    })}
+                    <button class="link" on:click=forget>"Forget"</button>
+                </div>
+            }
+            .into_any(),
+            Action::Correct => correct(book, entry, action),
+            Action::Forget(offer) => confirm_forget(book, action, offer),
+        }
     };
     view! {
         <section

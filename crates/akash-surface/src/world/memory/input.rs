@@ -1,10 +1,11 @@
 //! Only the field can say that a line was typed. An edit after a paste does not
 //! turn the rest of the line into the person's own words.
 
-use akash_proto::{MemoryInput, MemoryScope, Remember};
-use leptos::prelude::*;
+use akash_proto::{Ask, AskMemory, MemoryInput, MemoryScope, Remember};
+use leptos::{ev, prelude::*, task::spawn_local};
 
 use super::{Book, World};
+use crate::live;
 
 pub(crate) fn edited(was: MemoryInput, trusted: bool, kind: Option<&str>) -> MemoryInput {
     match kind {
@@ -21,6 +22,49 @@ pub(super) fn scope(world: World) -> MemoryScope {
         }
         _ => MemoryScope::Everywhere,
     }
+}
+
+fn submitted(ask: &Ask, sent: Option<&(String, MemoryInput)>) -> Option<MemoryInput> {
+    let Ask::Request { request } = ask else {
+        return None;
+    };
+    let (line, input) = sent?;
+    (line.trim() == request.trim()).then_some(*input)
+}
+
+pub(crate) fn context(world: World, ask: &Ask) -> Option<AskMemory> {
+    if world.sample || live::preview() {
+        return None;
+    }
+    let input = world
+        .asking
+        .submitted
+        .with_value(|sent| submitted(ask, sent.as_ref()))?;
+    if input == MemoryInput::Typed {
+        Book::of(world).asked.set_value(true);
+    }
+    Some(AskMemory {
+        input,
+        scope: scope(world),
+        related: Vec::new(),
+    })
+}
+
+pub(crate) fn listen(world: World) {
+    if world.sample || live::preview() {
+        return;
+    }
+    let asked = Book::of(world).asked;
+    let leaving = window_event_listener(ev::pagehide, move |_| {
+        if asked.try_update_value(std::mem::take) == Some(true) {
+            spawn_local(async move {
+                if let Err(error) = live::leave().await {
+                    world.trouble(error.message);
+                }
+            });
+        }
+    });
+    on_cleanup(move || leaving.remove());
 }
 
 /// The two literal names of the action. Other phrasings come from the service.
@@ -71,6 +115,29 @@ pub(super) fn remember(world: World, sentence: String) {
 mod tests {
     use super::*;
     use MemoryInput::{Pasted, Typed};
+
+    #[test]
+    fn only_the_field_submission_supplies_context_not_a_retry_drill_or_rewording() {
+        let request = "I prefer blue labels.".to_owned();
+        let ask = Ask::Request {
+            request: request.clone(),
+        };
+        let line = (format!(" {request} "), Typed);
+        assert_eq!(submitted(&ask, Some(&line)), Some(Typed));
+        assert_eq!(
+            submitted(&ask, Some(&(request.clone(), Pasted))),
+            Some(Pasted)
+        );
+        assert_eq!(submitted(&ask, None), None);
+        assert_eq!(
+            submitted(&ask, Some(&("I prefer red labels.".into(), Typed))),
+            None
+        );
+        let drill = Ask::Drill {
+            target: akash_proto::DrillTarget::Ask { request },
+        };
+        assert_eq!(submitted(&drill, Some(&line)), None);
+    }
 
     #[test]
     fn a_paste_or_unknown_input_stays_ineligible_after_typing_or_deleting() {

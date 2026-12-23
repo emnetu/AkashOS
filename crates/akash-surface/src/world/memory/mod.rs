@@ -1,9 +1,11 @@
 //! The person's own list. Only the service keeps memories and decides which can be used.
 
+mod citation;
 mod input;
 mod page;
 
-pub(super) use input::edited;
+pub(super) use citation::{came, cited};
+pub(super) use input::{context, edited, listen};
 pub use page::SettingLine;
 
 use akash_proto::{
@@ -21,6 +23,7 @@ use super::{
 use crate::live;
 
 const TITLE: &str = "What do you remember?";
+const PAGE: &str = "memories";
 
 #[derive(Clone, Copy)]
 pub struct Body;
@@ -63,6 +66,8 @@ struct Book {
     filter: RwSignal<Filter>,
     /// Only until the person answers the one question or closes the page.
     pending: RwSignal<Option<Pending>>,
+    citations: StoredValue<citation::Waiting>,
+    asked: StoredValue<bool>,
     saving: RwSignal<bool>,
     changes: RwSignal<u32>,
 }
@@ -75,6 +80,8 @@ impl Book {
                     world,
                     filter: RwSignal::default(),
                     pending: RwSignal::new(None),
+                    citations: StoredValue::new(Default::default()),
+                    asked: StoredValue::new(false),
                     saving: RwSignal::new(false),
                     changes: RwSignal::new(0),
                 };
@@ -84,16 +91,30 @@ impl Book {
         })
     }
 
+    fn page(self) -> Option<Thing> {
+        self.world.loose.with_untracked(|all| {
+            all.iter()
+                .find(|thing| thing.id.with_value(|id| id == PAGE))
+                .copied()
+        })
+    }
+
     fn open(self, filter: Filter, pending: Option<Pending>) {
+        // Going back to a page in another project would scope the next ask there.
+        let world = self.world;
+        let here = world.here().or_else(|| world.desk()).map(|place| place.key);
+        if let Some(elsewhere) = self.page().filter(|thing| thing.place != here) {
+            world.close(elsewhere);
+        }
         self.filter.set(filter);
         self.pending.set(pending);
         let new = New {
-            id: "memories".into(),
+            id: PAGE.into(),
             title: TITLE.into(),
             line: String::new(),
             body: areas::Body::Memory(Body),
         };
-        self.world.open(new, None);
+        world.open(new, None);
     }
 
     fn changed(self) {

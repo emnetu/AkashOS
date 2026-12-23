@@ -38,6 +38,7 @@ use web_sys::AbortController;
 
 use super::{
     layout::GAP,
+    memory,
     state::{Thing, World},
 };
 use crate::{
@@ -156,7 +157,7 @@ impl Body {
             utc_offset_min: world.shell.offset_min,
             compose_locally: locally,
             beside: None,
-            memory: None,
+            memory: self.ask.with_value(|ask| memory::context(world, ask)),
         };
         let Ok(controller) = AbortController::new() else {
             self.state.set(State::Nothing(live::not_started()));
@@ -183,9 +184,10 @@ impl Body {
                 return;
             }
             self.asking.set_value(None);
+            memory::came(world, self.asking, &answer);
             self.state.set(match answer {
-                Answer::View(view) => State::There(Arc::new(view)),
-                Answer::Notice(notice) => State::Nothing(notice),
+                Answer::View(view, _) => State::There(Arc::new(view)),
+                Answer::Notice(notice, _) => State::Nothing(notice),
             });
             arrived();
         });
@@ -227,10 +229,14 @@ impl Body {
             let _ = phase.get();
             match self.state.get_untracked() {
                 State::Asking { .. } => view! { <waiting::Asking body=self /> }.into_any(),
-                State::Nothing(notice) => {
-                    view! { <waiting::Nothing body=self notice /> }.into_any()
+                State::Nothing(notice) => view! {
+                    <waiting::Nothing body=self notice /> {memory::cited(world, self.asking)}
                 }
-                State::There(view) => view! { <frame::Frame view /> }.into_any(),
+                .into_any(),
+                State::There(view) => view! {
+                    <frame::Frame view>{memory::cited(world, self.asking)}</frame::Frame>
+                }
+                .into_any(),
                 State::Gone => ().into_any(),
             }
         };

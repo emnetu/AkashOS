@@ -62,6 +62,7 @@ pub fn Next(sample: bool) -> impl IntoView {
     source::follow(world);
     look::follow(world);
     stream::follow(world);
+    memory::listen(world);
     live::boot(shell);
     view! {
         <Show when=live::window_open fallback=live::Reopen>
