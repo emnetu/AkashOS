@@ -3,7 +3,9 @@
 use std::{cmp::Reverse, collections::BTreeSet};
 
 use akash_fs::search_terms;
-use akash_proto::{ItemId, Memory, MemoryQuery, MemoryScope, PlaceId};
+use akash_proto::{
+    Confidence, ItemId, Memory, MemoryCue, MemoryQuery, MemoryScope, PlaceId, Recall,
+};
 
 use crate::{Memories, Result};
 
@@ -37,15 +39,27 @@ impl Memories {
         question: &str,
         project: Option<&PlaceId>,
         connected: &[ItemId],
-    ) -> Result<Vec<Memory>> {
+    ) -> Result<Recall> {
         let mut book = self.lock()?;
         if !book.consent.enabled {
-            return Ok(vec![]);
+            return Ok(Recall::default());
         }
-        let asked = terms(question);
-        if asked.is_empty() && connected.is_empty() {
-            return Ok(vec![]);
-        }
+        let mut asked = terms(question);
+        // These say what kind of answer is wanted, not what it is about.
+        asked.retain(|word| {
+            !matches!(
+                word.as_str(),
+                "prefer"
+                    | "decid"
+                    | "decis"
+                    | "choos"
+                    | "chose"
+                    | "agre"
+                    | "remind"
+                    | "memori"
+                    | "discuss"
+            )
+        });
         let mut found = Vec::new();
         for memory in self.read(&mut book)? {
             let local = match &memory.fact.scope {
@@ -54,33 +68,81 @@ impl Memories {
                 MemoryScope::Everywhere => false,
             };
             let linked = memory.fact.related.iter().any(|id| connected.contains(id));
-            let common = asked.intersection(&terms(&memory.fact.sentence)).count();
-            if linked || common > 0 {
-                let rank = (
-                    linked,
-                    common,
-                    local,
-                    !memory.source.guessed(),
-                    memory.at_ms,
-                );
-                found.push((Reverse(rank), memory));
+            let cues = &asked & &terms(&memory.fact.sentence);
+            if linked || !cues.is_empty() {
+                found.push((Reverse((linked, cues.len(), local)), cues, memory));
             }
         }
-        found.sort_by_key(|(rank, _)| *rank);
+        found.sort_by_key(|(rank, ..)| *rank);
+        let Some((Reverse((linked, common, _)), _, best)) = found.first() else {
+            return Ok(Recall {
+                question: Some("Which person, project or detail should I look for?".into()),
+                ..Recall::default()
+            });
+        };
+        if let Some((Reverse((also_linked, next, _)), _, second)) = found.get(1)
+            && linked == also_linked
+            && next * 4 >= common * 3
+        {
+            return Ok(clarify(
+                Confidence::Ambiguous,
+                format!("Did you mean \"{}\" or \"{}\"?", hint(best), hint(second)),
+            ));
+        }
+        if !linked && common * 2 < asked.len() {
+            return Ok(clarify(
+                Confidence::Possible,
+                format!("Did you mean \"{}\"?", hint(best)),
+            ));
+        }
         let mut left = 560;
-        let mut chosen = Vec::new();
-        for (_, memory) in found {
+        let mut memories = Vec::new();
+        let mut covered = BTreeSet::new();
+        for (_, cues, memory) in found {
+            if !memories.is_empty() && (cues.len() < 2 || cues.is_subset(&covered)) {
+                continue;
+            }
             let size = memory.fact.sentence.chars().count();
             if size <= left {
                 left -= size;
-                chosen.push(memory);
-                if chosen.len() == 3 {
+                covered.extend(cues);
+                memories.push(MemoryCue {
+                    id: memory.id,
+                    sentence: memory.fact.sentence,
+                    guessed: memory.source.guessed(),
+                });
+                if memories.len() == 3 {
                     break;
                 }
             }
         }
-        Ok(chosen)
+        Ok(Recall {
+            confidence: Confidence::Clear,
+            memories,
+            question: None,
+        })
     }
+}
+
+fn clarify(confidence: Confidence, question: String) -> Recall {
+    Recall {
+        confidence,
+        question: Some(question),
+        memories: vec![],
+    }
+}
+
+fn hint(memory: &Memory) -> String {
+    let mut line = memory
+        .fact
+        .sentence
+        .trim_end_matches(['.', '?', '!'])
+        .chars();
+    let mut hint: String = line.by_ref().take(80).collect();
+    if line.next().is_some() {
+        hint.push_str("...");
+    }
+    hint
 }
 
 #[cfg(test)]
@@ -100,39 +162,61 @@ mod tests {
         local.scope = MemoryScope::Project(here.clone());
         local.related = link.to_vec();
         let saved = store.remember(local).unwrap();
-        let recall = |place| store.recall("Which bridge?", place, &link).unwrap();
+        let recall = |place| {
+            store
+                .recall("Which bridge?", place, &link)
+                .unwrap()
+                .memories
+        };
         assert!(recall(Some(&elsewhere)).is_empty());
         assert!(recall(None).is_empty());
-        assert!(recall(Some(&here)) == std::slice::from_ref(&saved.memory));
+        assert_eq!(recall(Some(&here))[0].id, saved.memory.id);
         let vague = "What about that one thing?";
-        assert!(store.recall(vague, Some(&here), &[]).unwrap().is_empty());
-        assert!(store.recall(vague, Some(&here), &link).unwrap() == [saved.memory.clone()]);
+        assert!(
+            store
+                .recall(vague, Some(&here), &[])
+                .unwrap()
+                .question
+                .is_some()
+        );
+        assert_eq!(
+            store.recall(vague, Some(&here), &link).unwrap().memories[0].id,
+            saved.memory.id
+        );
         let mut shared = saved.memory.fact;
         shared.scope = MemoryScope::Everywhere;
         let corrected = store.correct(saved.memory.id, shared).unwrap();
-        assert!(recall(Some(&elsewhere)) == [corrected.memory]);
+        assert_eq!(recall(Some(&elsewhere))[0].id, corrected.memory.id);
     }
 
     #[test]
     fn recall_is_short_relevant_and_off_means_none_without_deleting() {
-        let (_, store) = on();
+        let (clock, store) = on();
         for color in ["Blue", "Ochre", "Green", "White"] {
             store
                 .remember(fact(&format!("{color} ink for labels.")))
                 .unwrap();
         }
         store.remember(fact("Bicycles stay outside.")).unwrap();
+        clock.set_now_ms(21 * 86_400_000);
         let query = || store.recall("Which label?", None, &[]).unwrap();
         let selected = query();
-        assert_eq!(selected.len(), 3);
-        assert!(selected.iter().all(|m| m.fact.sentence.contains("ink")));
+        assert_eq!(selected.confidence, Confidence::Ambiguous);
+        assert!(selected.memories.is_empty());
+        assert!(selected.question.as_ref().unwrap().contains(" or "));
+        let specific = store
+            .recall("What about that thing with the ochre label?", None, &[])
+            .unwrap();
+        assert_eq!(specific.confidence, Confidence::Clear);
+        assert_eq!(specific.memories.len(), 1);
+        assert_eq!(specific.memories[0].sentence, "Ochre ink for labels.");
         let find = MemoryQuery {
             words: "label ochre".into(),
             ..Default::default()
         };
         assert_eq!(store.search(&find).unwrap().len(), 1);
         store.set_consent(MemoryConsent { enabled: false }).unwrap();
-        assert!(query().is_empty());
+        assert!(query() == Recall::default());
         assert_eq!(store.export().unwrap().len(), 5);
         store.set_consent(MemoryConsent { enabled: true }).unwrap();
         assert!(query() == selected);
@@ -141,13 +225,23 @@ mod tests {
     #[test]
     fn whole_sentences_within_the_character_budget() {
         let (_, store) = on();
-        for color in ["Blue", "Ochre", "Green"] {
+        for subject in ["Blue labels and paper", "Blue pens", "Green paper"] {
             store
-                .remember(fact(&format!("{color} labels: {}.", "x".repeat(220))))
+                .remember(fact(&format!("{subject}: {}.", "x".repeat(220))))
                 .unwrap();
         }
-        let selected = store.recall("Labels", None, &[]).unwrap();
+        let selected = store
+            .recall("Blue labels, green paper and pens", None, &[])
+            .unwrap()
+            .memories;
         assert_eq!(selected.len(), 2);
-        assert!(selected.iter().all(|m| m.fact.sentence.ends_with('.')));
+        assert!(selected.iter().all(|m| m.sentence.ends_with('.')));
+        assert!(
+            selected
+                .iter()
+                .map(|m| m.sentence.chars().count())
+                .sum::<usize>()
+                <= 560
+        );
     }
 }
