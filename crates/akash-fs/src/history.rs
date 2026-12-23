@@ -144,7 +144,7 @@ impl By<'_> {
     }
 
     /// Takes one change back, unless something newer happened to the same thing. `None` if
-    /// the change isn't in the history, or no longer.
+    /// the change isn't in the history, or if nobody can tell any more what was there before.
     pub fn undo(&self, seq: u64) -> Result<Option<UndoOutcome>> {
         let fs = self.fs;
         let _changing = fs.change();
@@ -369,11 +369,10 @@ impl Recording<'_> {
                         Some(bytes) => items.insert(id.as_str(), bytes).map_err(broken)?,
                         None => items.remove(id.as_str()).map_err(broken)?,
                     };
-                    let mut samples = change.0.open_table(SAMPLES).map_err(broken)?;
-                    match undone.sample {
-                        Some(theirs) => samples.insert(id.as_str(), theirs).map_err(broken)?,
-                        None => samples.remove(id.as_str()).map_err(broken)?,
-                    };
+                    if let Some(theirs) = undone.sample {
+                        let mut samples = change.0.open_table(SAMPLES).map_err(broken)?;
+                        samples.insert(id.as_str(), theirs).map_err(broken)?;
+                    }
                     Ok(())
                 }
                 HistoryTarget::Pin { id } => match value {
@@ -606,7 +605,8 @@ trait Reads {
     ) -> Result<Option<Option<Vec<u8>>>> {
         let address = address(&row.target);
         // The part that is kept only fits what the change left behind. If that is no longer
-        // there, the way to it leads back through every change since.
+        // there, the way to it leads back through every change since. If one of those is
+        // missing or something changed without an entry, the bytes don't match on the way.
         let is_there = hash(now.as_deref()) == row.after;
         let last = if is_there { row.seq } else { u64::MAX };
         let states = self.table(STATES)?;
@@ -615,7 +615,6 @@ trait Reads {
         for change in states.range(since).map_err(broken)?.rev() {
             let (_, seq) = change.map_err(broken)?.0.value();
             let Some(row) = self.row(seq, now_ms)? else {
-                value = None;
                 continue;
             };
             let kept = self.table(REPLACED)?;
