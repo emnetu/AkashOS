@@ -7,7 +7,7 @@ use akash_proto::{Hit, ItemId, Relation};
 use super::{Entry, Index, USUAL, why};
 use crate::{
     Query,
-    describe::Field,
+    describe::{Field, MOST_READ, start},
     meaning::{Direction, NOWHERE, toward},
     vocabulary::{Asked, MOST_TERMS, Reading},
     words::{Age, is_filler, is_particle, is_time, repeats_period, words},
@@ -41,7 +41,7 @@ struct Ranked<'a> {
 impl Index {
     pub fn find(&self, query: &Query, now_ms: i64) -> Vec<Hit> {
         let limit = if query.limit == 0 { USUAL } else { query.limit };
-        let said = words(&query.text);
+        let said = words(start(&query.text, MOST_READ));
         if said.is_empty() && !query.text.trim().is_empty() {
             return Vec::new();
         }

@@ -214,6 +214,7 @@ fn a_pasted_key_is_answered_as_fast_as_anything_else() {
         assert!(took < Duration::from_secs(1), "{took:?}");
     }
 }
+
 #[test]
 fn links_reach_what_the_words_do_not() {
     let hits = ask(&world(), "photos for Saoirse", &[ItemKind::Media]);
