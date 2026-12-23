@@ -4,12 +4,14 @@
 use std::collections::{HashMap, HashSet};
 
 use akash_cards::{Fault, check_view, library};
+use akash_figures::{Reading, Window};
 use akash_proto::{CardKind, DrillTarget, Importance, ItemBody, ItemKind, Metric, Unit, ViewSpec};
 use chrono::{DateTime, Datelike, Timelike};
 use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{compose::reading, gather::Selection, intent::Day};
+use super::prompt;
+use crate::{gather::Selection, intent::Day};
 
 mod claims;
 use claims::{Claim, claims};
@@ -46,7 +48,10 @@ impl Facts {
         };
     }
 
-    fn metric(&mut self, m: &Metric, days: u16, ago: u16) {
+    fn metric(&mut self, m: &Metric, day: Day, window: Window) {
+        let Some(reading) = Reading::of(m, window) else {
+            return;
+        };
         let unit = match &m.unit {
             Unit::Currency { code } => code.as_str(),
             Unit::Percent => "%",
@@ -58,25 +63,42 @@ impl Facts {
             }
             Unit::Count => "",
         };
-        for value in m.points.iter().map(|p| p.value).chain(m.goal) {
-            self.number(value, unit);
+        // Neither a whole-history story nor a peak in a different window
+        // supports a claim about the days on this card.
+        self.0.insert(Claim::number(f64::from(window.days), "days"));
+        self.timestamp(day, reading.from_ms);
+        self.timestamp(day, reading.to_ms);
+        for mark in [reading.best, reading.worst].into_iter().flatten() {
+            self.timestamp(day, mark.at_ms);
+            self.number(mark.value, unit);
+            self.prose(&mark.text.to_string());
         }
-        if let Some(value) = window(m, days, ago) {
-            self.0.insert(Claim::number(f64::from(days), "days"));
-            self.number(value, unit);
-            let precision = match m.unit {
-                Unit::Currency { .. } => 100.0,
-                Unit::Count => 1.0,
-                _ => 10.0,
-            };
-            self.number((value * precision).round() / precision, unit);
-            if let Some(before) = window(m, days, ago.saturating_add(days)) {
-                self.number((value - before).abs(), unit);
-                if before != 0.0 {
-                    let change = (100.0 * (value - before) / before).abs();
-                    self.number(change.round(), "%");
-                    self.number((change * 10.0).round() / 10.0, "%");
-                }
+        if let Some(goal) = m.goal {
+            self.number(goal, unit);
+        }
+        if let Ok(change) = reading.change {
+            self.prose(&change.to_string());
+            self.number(change.now, unit);
+            self.number(change.before, unit);
+            self.0.insert(Claim::number(change.days as f64, "days"));
+        }
+        let value = reading.value;
+        self.number(value, unit);
+        self.prose(&reading.text.to_string());
+        let precision = match m.unit {
+            Unit::Currency { .. } => 100.0,
+            Unit::Count => 1.0,
+            _ => 10.0,
+        };
+        self.number((value * precision).round() / precision, unit);
+        if let Some(before) = Reading::of(m, prompt::previous(window)) {
+            self.number(before.value, unit);
+            self.prose(&before.text.to_string());
+            self.number((value - before.value).abs(), unit);
+            if before.value != 0.0 {
+                let change = (100.0 * (value - before.value) / before.value).abs();
+                self.number(change.round(), "%");
+                self.number((change * 10.0).round() / 10.0, "%");
             }
         }
     }
@@ -141,14 +163,7 @@ impl Facts {
                         }
                     }
                     ItemBody::Metric(m) => {
-                        for point in &m.points {
-                            facts.timestamp(day, point.at_ms);
-                        }
-                        facts.metric(
-                            m,
-                            card.window_days.unwrap_or(selection.intent.days),
-                            card.window_ended_days_ago.unwrap_or(0),
-                        );
+                        facts.metric(m, day, Window::of(card, prompt::now(day)));
                     }
                     ItemBody::Media(m) => {
                         facts.number(m.width.into(), "");
@@ -180,17 +195,6 @@ impl Facts {
         }
         facts
     }
-}
-
-fn window(m: &Metric, days: u16, ago: u16) -> Option<f64> {
-    if ago.is_multiple_of(days) {
-        return reading(m, days, usize::from(ago / days));
-    }
-    let skip = i64::from(ago) * 86_400_000 / m.step_ms;
-    let end = m.points.len().checked_sub(usize::try_from(skip).ok()?)?;
-    let mut truncated = m.clone();
-    truncated.points.truncate(end);
-    reading(&truncated, days, 0)
 }
 
 pub(super) fn check(

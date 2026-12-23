@@ -1,0 +1,637 @@
+//! What everyday words do in a request. This knows English, not the person: names,
+//! titles and subjects come from their own things.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
+
+use akash_proto::ItemKind::{self, *};
+
+use super::words::{Gap, Word, stem};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Sense {
+    /// Names a kind of thing outright: "emails".
+    Kind(ItemKind),
+    /// Names a kind of file, so the format has to match too: "deck".
+    Format,
+    /// Hints at a kind without insisting: "wrote", "meet".
+    Leans(ItemKind),
+    /// Something the person has to do: "need to", "should".
+    Ought,
+    State(State),
+    Asks(Asks),
+    /// An order for something to be done, which is more than showing.
+    Command,
+    Shape(Shape),
+    Order(Order),
+    /// Wants what matters, whatever it is: "what needs my attention".
+    Pressing,
+    /// Wants what arrived or lapsed: "what did I miss".
+    Missed,
+    /// Wants what is connected as well: "prep me for".
+    Around,
+    Not,
+    Only,
+    All,
+    And,
+    /// Points back at something already on the wall: "that one", "his".
+    Points(Points),
+    /// A noun that says little: "thing", "stuff".
+    Vague,
+    /// Grammar and politeness.
+    Quiet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum State {
+    Reply,
+    Unread,
+    Important,
+    Minor,
+    Overdue,
+    Due,
+    Done,
+    Open,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Asks {
+    When,
+    Where,
+    Who,
+    Why,
+    HowMany,
+    HowMuch,
+    HowLong,
+    /// How long before it starts.
+    Until,
+    HowBig,
+    Doing,
+    Contact,
+    Attached,
+    Goal,
+    Average,
+    Total,
+    Trend,
+    Free,
+    Else,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Shape {
+    Chart,
+    Bars,
+    Compare,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Order {
+    Newest,
+    Oldest,
+    Soonest,
+    First,
+    Biggest,
+    Smallest,
+    Highest,
+    Lowest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Points {
+    /// "it", "this", "that"
+    One,
+    /// "those", "them"
+    Many,
+    /// "he", "her"
+    Person,
+}
+
+/// Words that belong together are joined with `_`. A word may appear in several rows.
+const WORDS: &[(Sense, &str)] = &[
+    (
+        Sense::Kind(Email),
+        "email mail inbox message msg mailbox correspondence e_mail come_in came_in",
+    ),
+    (
+        Sense::Kind(Todo),
+        "todo task to_do to_dos chore errand checklist reminder to_do_list todo_list task_list deadline
+         thing_to_do have_to_do",
+    ),
+    (
+        Sense::Kind(Event),
+        "event meeting appointment calendar schedule agenda appt mtg diary itinerary cal
+         what_is_on",
+    ),
+    (
+        Sense::Kind(Media),
+        "photo picture pic image img photograph snapshot snap shot gallery album video",
+    ),
+    (Sense::Kind(Note), "note memo jotting journal notebook"),
+    (Sense::Kind(File), "file document doc"),
+    (
+        Sense::Format,
+        "deck slide slideshow presentation keynote powerpoint ppt pdf spreadsheet sheet excel
+         workbook drawing",
+    ),
+    (
+        Sense::Kind(Metric),
+        "metric stat statistic kpi analytics dashboard numbers figures",
+    ),
+    (
+        Sense::Leans(Email),
+        "write say ask tell send hear mention offer want contact correspond forward sender
+         subject touch reply respond promise newsletter receipt",
+    ),
+    (
+        Sense::Leans(Event),
+        "meet call chat visit fly flight attend lunch dinner breakfast coffee session conference
+         talk trip join plan happen going_on set_up party",
+    ),
+    (
+        Sense::Leans(Todo),
+        "buy pay renew book promise finish",
+    ),
+    (Sense::Ought, "need_to have_to got_to should must ought supposed_to remember_to"),
+    (
+        Sense::Leans(File),
+        "how_do_i how_to how_do_you edit version attach attachment sign contract agreement budget floor_plan floorplan kit
+         manual brochure certificate instruction guideline",
+    ),
+    (Sense::Leans(Note), "idea thought jot scribble speech list how_do_i how_to how_do_you"),
+    (Sense::Leans(Media), "landscape camera"),
+    (Sense::Leans(Metric), "rate percentage percent average total"),
+    (
+        Sense::State(State::Reply),
+        "reply respond response answer unanswered owe waiting write_back get_back get_back_to
+         hear_back rsvp ignore wait_for_me wait_on_me",
+    ),
+    (
+        Sense::State(State::Unread),
+        "unread unopened unseen new get_mail",
+    ),
+    (
+        Sense::State(State::Important),
+        "important urgent priority critical crucial pressing essential vital serious matter
+         high_priority top_priority not_wait",
+    ),
+    (Sense::State(State::Minor), "low_priority unimportant minor trivial"),
+    (
+        Sense::State(State::Overdue),
+        "overdue late past_due behind let_slip slip lapsed miss_deadline deadline_miss",
+    ),
+    (Sense::State(State::Due), "due deadline"),
+    (
+        Sense::State(State::Done),
+        "done finished completed complete accomplished ticked_off tick_off crossed_off get_done
+         wrapped_up",
+    ),
+    (
+        Sense::State(State::Open),
+        "open left remaining pending outstanding unfinished incomplete undone still_to_do",
+    ),
+    (
+        Sense::Asks(Asks::When),
+        "when what_time what_day what_date which_day time_of time_is what_hour eta",
+    ),
+    (Sense::Asks(Asks::Where), "where whereabouts"),
+    (Sense::Asks(Asks::Who), "who whose whom"),
+    (Sense::Asks(Asks::Why), "why how_come reason"),
+    (Sense::Asks(Asks::HowMany), "how_many number_of count how_many_of"),
+    (Sense::Asks(Asks::HowMuch), "how_much"),
+    (
+        Sense::Asks(Asks::HowLong),
+        "how_long duration",
+    ),
+    (
+        Sense::Asks(Asks::Until),
+        "how_soon how_far_off how_far_away countdown day_to day_until day_till how_long_until
+         how_long_till how_long_before how_many_day_until how_many_day_to how_many_day_till
+         how_many_day_before how_many_day_left week_until week_to how_many_week_until
+         how_many_sleep_until",
+    ),
+    (Sense::Asks(Asks::HowBig), "how_big how_large how_heavy size"),
+    (
+        Sense::Asks(Asks::Doing),
+        "how_is how_are how_do how_have how_am how_did how_does how_has how_was",
+    ),
+    (
+        Sense::Asks(Asks::Contact),
+        "email_address address phone_number contact_detail reach get_hold_of",
+    ),
+    (Sense::Asks(Asks::Attached), "attached attachment enclosed"),
+    (
+        Sense::Asks(Asks::Goal),
+        "goal target on_track enough quota on_course how_far_from how_close how_ready how_far_along",
+    ),
+    (
+        Sense::Asks(Asks::Average),
+        "average mean typical typically usually avg a_day a_night per_day per_night",
+    ),
+    (Sense::Asks(Asks::Total), "total altogether overall sum in_all so_far"),
+    (
+        Sense::Asks(Asks::Trend),
+        "trend change grow growth improve worse better rise fall drop climb increase decrease
+         decline go_up go_down up_or_down down_or_up dip jump spike direction slow_down",
+    ),
+    (Sense::Asks(Asks::Free), "free busy available availability"),
+    (Sense::Asks(Asks::Else), "else more other another"),
+    (
+        Sense::Shape(Shape::Chart),
+        "chart graph plot history curve over_time visualise visualize progression trajectory
+         timeline line",
+    ),
+    (
+        Sense::Shape(Shape::Bars),
+        "bar histogram day_by_day each_day every_day daily nightly every_night",
+    ),
+    (
+        Sense::Shape(Shape::Compare),
+        "compare comparison versus vs against side_by_side affect influence impact correlate
+         correlation relationship",
+    ),
+    (
+        Sense::Order(Order::Newest),
+        "latest newest recent last most_recent recently lately",
+    ),
+    (Sense::Order(Order::Oldest), "oldest older old earliest original"),
+    (Sense::Order(Order::Soonest), "next upcoming soonest coming_up soon ahead"),
+    (Sense::Order(Order::First), "first"),
+    (Sense::Order(Order::Biggest), "biggest largest heaviest longest"),
+    (Sense::Order(Order::Smallest), "smallest lightest shortest"),
+    (
+        Sense::Order(Order::Highest),
+        "best highest most peak record strongest busiest maximum max top biggest",
+    ),
+    (
+        Sense::Order(Order::Lowest),
+        "worst lowest least weakest quietest slowest minimum min poorest",
+    ),
+    (
+        Sense::Pressing,
+        "need_me need_my attention on_my_plate worry concern priorities what_matter matter_most
+         brief briefing overview digest rundown recap roundup going_on happen start tackle
+         look_at_first heads_up good_morning good_afternoon good_evening hello hi hey_there
+         on_my_mind status_report know_about do_first first_thing focus_on on_fire highlight
+         headline what_is_up what_is_on_my_plate what_is_on_my_mind should_i_know",
+    ),
+    (
+        Sense::Missed,
+        "miss catch_up catch_me_up up_to_speed forget while_i_was_away what_is_new",
+    ),
+    (Sense::Around, "prep prepare ready background context connected related"),
+    (
+        Sense::Not,
+        "not no without except excluding exclude other_than apart_from aside_from besides minus
+         never everything_but all_but leave_out not_include skip",
+    ),
+    (
+        Sense::Command,
+        "order buy send book call play translate delete remove create add cancel move rename set
+         turn draft print share text pay",
+    ),
+    (Sense::Only, "just only solely purely nothing_else"),
+    (
+        Sense::All,
+        "all every everything whole entire any anything each both full",
+    ),
+    (
+        Sense::And,
+        "and or plus also alongside along_with together_with next_to as_well_as then beside",
+    ),
+    (Sense::Points(Points::One), "it its this that"),
+    (Sense::Points(Points::Many), "those these them they their one ones"),
+    (Sense::Points(Points::Person), "he she him her his hers"),
+    (
+        Sense::Vague,
+        "thing stuff item info information detail situation status update issue topic matter
+         data bit piece something nothing someone anyone somebody anybody everyone everybody
+         person place way kind sort type lot list set group number time version question name
+         part amount minute hour matching corresponding relevant word",
+    ),
+    (
+        Sense::Quiet,
+        "a an the of to in on at for from by with about as into onto off up down out over under
+         is are am be been being was were do does did have has had can could will would shall
+         may might i me my mine we our ours you your yours but if so than there here
+         please pls plz thanks thank hey ok okay sorry yes yeah hmm oh well right again
+         show find get open pull bring give fetch grab see look view display read check dig
+         let go come take put keep try help know think remember remind use make like
+         find_me show_me look_for looking_for search figure bother
+         really very quite super pretty actually currently still yet already now ever even maybe
+         perhaps exactly basically quickly quick real kind_of sort_of asap back around between
+         through during until while because which what how whether some much many such own
+         same else's instead too rather mainly mostly especially particularly recently
+         want_to like_to love_to going able trying need must should ought doing us cause
+         say write ask tell send hear mention want contact forward touch promise happen edit
+         matter thought work start stop finish away look_like coming_in
+         good nice great big small little long short whole
+         who's let's gonna wanna gotta cannot",
+    ),
+];
+
+/// Shorthand, and what it is short for.
+const SHORT: &[(&str, &str)] = &[
+    ("tmrw", "tomorrow"),
+    ("tmr", "tomorrow"),
+    ("tmw", "tomorrow"),
+    ("2moro", "tomorrow"),
+    ("yday", "yesterday"),
+    ("abt", "about"),
+    ("u", "you"),
+    ("ur", "your"),
+    ("b4", "before"),
+    ("ppl", "people"),
+    ("thx", "thanks"),
+    ("eod", "end of day"),
+    ("eow", "end of week"),
+    ("vid", "video"),
+];
+
+/// Verbs that mean something else together, and a plain word for it.
+const TOGETHER: &[(&str, &str)] = &[
+    ("look after", "care"),
+    ("set aside", "reserve"),
+    ("put aside", "reserve"),
+    ("put by", "reserve"),
+    ("keep me up", "worry"),
+    ("keep me awake", "worry"),
+    ("take off", "flight"),
+    ("hold up", "delay"),
+    ("put off", "delay"),
+    ("go live", "launch"),
+    ("go on sale", "launch"),
+    ("hand back", "return"),
+    ("give back", "return"),
+    ("bring back", "return"),
+    ("get back from", "return"),
+    ("back from", "return"),
+    ("come back", "return"),
+    ("be back", "return"),
+    ("fly back", "return"),
+    ("wake up", "sleep"),
+];
+
+/// Days are read elsewhere, but have to be known here so slips in them can be undone.
+const DAYS: &str = "today tonight tomorrow yesterday weekend week month year fortnight quarter
+    monday tuesday wednesday thursday friday saturday sunday january february march april june
+    july august september october november december since until before after ago past day";
+
+/// Words that look like a form of something above but stand on their own.
+const PLAIN: &str = "opening reading rating setting building reader answers";
+
+/// Everyday words that mean nearly the same.
+const ALIKE: &str = "
+    invoice bill payment pay fee owe
+    budget cost expense spend spending
+    price pricing cost charge
+    money revenue sale sell income earning earn cash turnover finance make
+    preorder order sale sell
+    contract agreement lease paperwork
+    rent landlord lease tenancy
+    venue hall location
+    deck slide presentation keynote slideshow powerpoint ppt
+    spreadsheet sheet excel workbook xlsx csv
+    talk speech word toast remark say
+    opening intro introduction beginning
+    idea thought brainstorm concept
+    gift present
+    birthday bday
+    dentist dental teeth tooth
+    flight fly plane airport airline
+    trip travel journey
+    travel pack luggage suitcase
+    hotel stay accommodation room
+    booking reservation book confirm
+    lunch meal food
+    dinner meal food
+    swim exercise workout gym
+    garden plant flower
+    sea ocean beach coast seaside shore
+    hillside hill mountain
+    path trail walk hike
+    train rail railway station
+    dusk sunset twilight
+    dawn sunrise
+    lamp light lantern
+    glow lit bright shine
+    close closeup detail macro
+    drawing sketch blueprint schematic diagram
+    plan layout map
+    floorplan floor plan layout
+    press media journalist magazine publicity
+    guest attendee invitee headcount rsvp attendance
+    delay late behind slow
+    ship freight courier delivery send parcel
+    parcel package delivery shipment
+    receipt purchase
+    newsletter subscriber reader audience mailing subscription
+    subscriber subscribe signup follower reader
+    checkout payment cart
+    website site web webpage online shop store
+    visit traffic visitor pageview hit
+    conversion convert
+    sleep rest bed asleep insomnia tired
+    focus concentration productive productivity concentrate
+    rating review star satisfaction score feedback
+    insurance cover policy
+    client customer
+    customer owner buyer
+    rule guideline principle
+    brand identity style logo
+    care maintenance clean instruction
+    interview question
+    worry worried anxious afraid stress nervous
+    return back home
+    dad father papa
+    mum mother mom
+    call phone ring talk chat conversation
+    choose pick select decide
+    setup install
+    rehearsal rehearse practise practice
+    launch release debut premiere
+    crate box
+    retailer shop store stockist
+    introduce intro introduction
+    tokyo japan
+    kyoto japan
+    kamakura japan
+    investor advisor
+    engineer electronics
+    photographer photography
+    photo picture image shot snap
+    expensive costly
+    water plant
+    study studies
+";
+
+/// The first word takes in the others, but not the other way round: a trip has flights,
+/// and a flight is not always a trip.
+const WIDER: &str = "
+    business revenue preorder visit
+    shop preorder revenue
+    health sleep
+    wellbeing sleep focus
+    trip flight pack hotel
+    travel flight pack hotel
+    family dad mum
+    people headcount guest
+    party launch opening
+    personal home
+    private home
+    house home
+    paperwork contract invoice receipt
+    legal contract
+    finances revenue budget invoice
+    design drawing
+    rate rating
+    lighting lamp light
+";
+
+pub(crate) struct Lexicon {
+    /// Keyed by the word as written, or words joined by a space.
+    exact: HashMap<String, Vec<Sense>>,
+    stems: HashMap<String, Vec<Sense>>,
+    /// Every word used in a row that joins several.
+    joined: HashSet<String>,
+    alike: HashMap<String, Vec<String>>,
+    /// Ordinary English, so a word that is spelled right is left alone.
+    english: HashSet<&'static str>,
+}
+
+/// The longest run of words that means something together.
+const LONGEST: usize = 5;
+
+pub(crate) fn lexicon() -> &'static Lexicon {
+    static LEXICON: OnceLock<Lexicon> = OnceLock::new();
+    LEXICON.get_or_init(|| {
+        let mut exact: HashMap<String, Vec<Sense>> = HashMap::new();
+        let mut stems: HashMap<String, Vec<Sense>> = HashMap::new();
+        let mut joined = HashSet::new();
+        for (sense, words) in WORDS {
+            for word in words.split_whitespace() {
+                let parts: Vec<_> = word.split('_').collect();
+                if parts.len() > 1 {
+                    joined.extend(parts.iter().map(|p| (*p).to_owned()));
+                }
+                let add = |map: &mut HashMap<String, Vec<Sense>>, key: String| {
+                    let senses = map.entry(key).or_default();
+                    if !senses.contains(sense) {
+                        senses.push(*sense);
+                    }
+                };
+                add(&mut exact, parts.join(" "));
+                // "Pressing" is urgent, but "press" is not. Other forms are understood only
+                // of words listed in their plain form.
+                let plain = |p: &&str| !p.ends_with("ing") && !p.ends_with("ed");
+                if parts.iter().all(plain) {
+                    let stemmed: Vec<_> = parts.iter().map(|p| stem(p)).collect();
+                    add(&mut stems, stemmed.join(" "));
+                }
+            }
+        }
+        for word in PLAIN.split_whitespace() {
+            exact.insert(word.into(), vec![]);
+        }
+        for day in DAYS.split_whitespace() {
+            exact
+                .entry(day.into())
+                .or_insert_with(|| vec![Sense::Vague]);
+        }
+        let mut alike: HashMap<String, Vec<String>> = HashMap::new();
+        for line in ALIKE.lines() {
+            let group: Vec<_> = line.split_whitespace().map(stem).collect();
+            for word in &group {
+                let others = group.iter().filter(|w| *w != word).cloned();
+                alike.entry(word.clone()).or_default().extend(others);
+            }
+        }
+        for line in WIDER.lines() {
+            let mut words = line.split_whitespace().map(stem);
+            if let Some(wide) = words.next() {
+                alike.entry(wide).or_default().extend(words);
+            }
+        }
+        Lexicon {
+            exact,
+            stems,
+            joined,
+            alike,
+            english: include_str!("english.txt").split_whitespace().collect(),
+        }
+    })
+}
+
+impl Lexicon {
+    /// What the words at the start of `words` do, taking as many together as possible.
+    pub fn senses(&self, words: &[Word]) -> Option<(usize, &[Sense])> {
+        for n in (1..=LONGEST.min(words.len())).rev() {
+            let join = |form: fn(&Word) -> &str| {
+                let parts: Vec<_> = words[..n].iter().map(form).collect();
+                parts.join(" ")
+            };
+            let found = self.exact.get(&join(|w| &w.text)).or_else(|| {
+                let plural = words[0].text.strip_suffix('s').filter(|_| n == 1);
+                plural
+                    .and_then(|one| self.exact.get(one))
+                    .or_else(|| self.stems.get(&join(|w| &w.stem)))
+            });
+            if let Some(senses) = found {
+                return (!senses.is_empty()).then_some((n, senses));
+            }
+        }
+        None
+    }
+
+    pub fn short(&self, word: &str) -> Option<&'static str> {
+        SHORT
+            .iter()
+            .find(|(s, _)| *s == word)
+            .map(|(_, long)| *long)
+    }
+
+    /// One plain word for the words at the start of `words`, and how many it stands for.
+    pub fn plain(&self, words: &[Word]) -> Option<(usize, &'static str)> {
+        TOGETHER.iter().find_map(|(said, plain)| {
+            let n = said.split(' ').count();
+            let run = words.get(..n)?;
+            let same = said.split(' ').zip(run).enumerate().all(|(i, (s, word))| {
+                (i == 0 || word.gap == Gap::Space) && (word.text == s || word.stem == s)
+            });
+            same.then_some((n, *plain))
+        })
+    }
+
+    pub fn alike(&self, stem: &str) -> &[String] {
+        self.alike.get(stem).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn knows(&self, word: &str) -> bool {
+        self.exact.contains_key(word)
+            || self.stems.contains_key(&stem(word))
+            || self.joined.contains(word)
+    }
+
+    pub fn english(&self, word: &str) -> bool {
+        let one = word.strip_suffix('s').unwrap_or(word);
+        self.english.contains(word) || self.english.contains(one)
+    }
+
+    pub fn exact(&self, word: &str) -> Option<&[Sense]> {
+        self.exact.get(word).map(Vec::as_slice)
+    }
+
+    /// Whether any known word begins like this.
+    pub fn starts(&self, typed: &str) -> bool {
+        self.words().any(|(word, _)| word.starts_with(typed))
+    }
+
+    /// Single words, for finishing or correcting what someone is typing.
+    pub fn words(&self) -> impl Iterator<Item = (&str, &[Sense])> {
+        self.exact
+            .iter()
+            .filter(|(word, _)| !word.contains(' '))
+            .map(|(word, senses)| (word.as_str(), senses.as_slice()))
+    }
+}

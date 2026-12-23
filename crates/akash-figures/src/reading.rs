@@ -51,7 +51,7 @@ impl Reading {
             value: view.cells[i].value,
             text: Written::full(view.cells[i].value, unit),
         };
-        let (best, worst) = extremes(&view).unzip();
+        let (best, worst) = extremes(&series, view.values()).unzip();
         Some(Self {
             value,
             text: Written::full(value, unit),
@@ -68,7 +68,7 @@ impl Reading {
             from_ms: view.cells[0].at_ms,
             to_ms: view.cells[view.cells.len() - 1].at_ms,
             recorded: view.cells.len(),
-            asked: (view.last - view.first + 1) as usize,
+            asked: view.asked(),
         })
     }
 }
@@ -81,17 +81,27 @@ pub struct Mark {
     pub text: Written,
 }
 
-/// Where the best and the worst recording are, if they can be told apart in writing. A
-/// day that is not over may already be the highest, but it cannot be the lowest yet.
-pub(crate) fn extremes(view: &View) -> Option<(usize, usize)> {
-    let cells = || view.cells.iter().enumerate();
-    let (high, _) = cells().max_by(|a, b| a.1.value.total_cmp(&b.1.value))?;
-    let (low, _) = cells()
-        .rev()
-        .filter(|(_, c)| !view.series.unfinished(c.slot))
-        .min_by(|a, b| a.1.value.total_cmp(&b.1.value))?;
-    let text = |i: usize| Written::full(view.cells[i].value, &view.series.metric.unit);
-    (text(low) != text(high)).then_some(if view.series.metric.higher_is_better {
+/// Where the best and the worst of some values are, if they can be told apart in writing.
+/// Each comes with whether it is a total that is short of days. It may already be the
+/// highest if it can only grow, but it cannot be called the lowest.
+pub(crate) fn extremes(
+    series: &Series,
+    values: impl Iterator<Item = (f64, bool)>,
+) -> Option<(usize, usize)> {
+    let falls = series.falls();
+    let mut high: Option<(usize, f64)> = None;
+    let mut low: Option<(usize, f64)> = None;
+    for (i, (value, short)) in values.enumerate() {
+        if !(short && falls) && high.is_none_or(|(_, most)| value >= most) {
+            high = Some((i, value));
+        }
+        if !short && low.is_none_or(|(_, least)| value <= least) {
+            low = Some((i, value));
+        }
+    }
+    let ((high, most), (low, least)) = (high?, low?);
+    let text = |value: f64| Written::full(value, &series.metric.unit);
+    (text(least) != text(most)).then_some(if series.metric.higher_is_better {
         (high, low)
     } else {
         (low, high)
@@ -115,6 +125,10 @@ pub struct Change {
     pub before: f64,
     /// How many days were compared.
     pub days: usize,
+    /// How long that is, such as "6 days", when it is not all of the window: today is
+    /// not over, or days are missing. The value beside it can cover more, so say this
+    /// with the change.
+    pub over: Option<Written>,
     pub direction: Direction,
     /// Whether it is good news. `None` when level.
     pub better: Option<bool>,
@@ -162,6 +176,7 @@ impl Change {
         if last < view.first {
             return Err(NoChange::TooEarly);
         }
+        let asked = view.asked();
         let (now, before, days) = if metric.rollup == Rollup::Last {
             let newest = view.cells[view.cells.len() - 1];
             let then = newest.slot - view.length;
@@ -169,7 +184,7 @@ impl Change {
                 return Err(NoChange::TooShort);
             }
             let before = series.between(view.first - view.length, then).last();
-            (newest.value, before.ok_or(NoChange::Gaps)?.value, 1)
+            (newest.value, before.ok_or(NoChange::Gaps)?.value, asked)
         } else {
             if oldest > view.first - view.length {
                 return Err(NoChange::TooShort);
@@ -188,6 +203,7 @@ impl Change {
                 pairs.len(),
             )
         };
+        let compared_ms = (days as i64).saturating_mul(metric.step_ms);
         let text = size(now, before, &metric.unit);
         let direction = match &text {
             None => Direction::Level,
@@ -198,6 +214,7 @@ impl Change {
             now,
             before,
             days,
+            over: (days < asked).then(|| Written::length(compared_ms)),
             direction,
             better: (direction != Direction::Level)
                 .then_some((direction == Direction::Up) == metric.higher_is_better),
@@ -264,11 +281,12 @@ impl Goal {
             there || Written::between(value, target, &metric.unit).is_none()
         };
         // A day that is not over counts once more of it cannot change the outcome.
+        let settled = |met: bool| met == metric.higher_is_better && !view.series.falls();
         let known: Vec<bool> = view
             .cells
             .iter()
             .map(|c| (reaches(c.value, goal), view.series.unfinished(c.slot)))
-            .filter(|(met, unfinished)| !unfinished || *met == metric.higher_is_better)
+            .filter(|(met, unfinished)| !unfinished || settled(*met))
             .map(|(met, _)| met)
             .collect();
         Self {

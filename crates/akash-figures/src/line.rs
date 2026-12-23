@@ -3,7 +3,7 @@ use akash_proto::Metric;
 use crate::{
     across::{Across, TimeTick},
     curve::{curve, thin},
-    frame::{Frame, Path},
+    frame::{Frame, Path, UNIT_BOX},
     moment,
     number::Written,
     reading::extremes,
@@ -85,7 +85,7 @@ impl Line {
                 unfinished: series.unfinished(c.slot),
             })
             .collect();
-        let (best, worst) = extremes(view).unzip();
+        let (best, worst) = extremes(series, view.values()).unzip();
         let moment = moment::find(view).map(|found| found.at);
         let marked = [best, worst, moment];
 
@@ -125,13 +125,12 @@ impl Line {
 
     /// Up to `most` days to name under the chart, earliest first.
     pub fn days(&self, most: usize) -> Vec<TimeTick> {
-        let ticks = self.across.ticks(most).into_iter();
-        ticks
-            .map(|at_ms| TimeTick {
-                x: self.across.x(at_ms),
-                at_ms,
-            })
-            .collect()
+        let time = |spot: &Spot| TimeTick {
+            x: spot.x,
+            at_ms: spot.at_ms,
+        };
+        let spots: Vec<_> = self.spots.iter().map(time).collect();
+        self.across.named(most, &spots)
     }
 }
 
@@ -161,8 +160,11 @@ fn keep(
     width: f64,
     marked: &[Option<usize>],
 ) -> Vec<Kept> {
-    // Anything this narrow is a unit box to be stretched, not a size in pixels.
-    let room = if width < 16.0 { f64::MAX } else { width / 2.0 };
+    let room = if width < UNIT_BOX {
+        f64::MAX
+    } else {
+        width / 2.0
+    };
     let mut kept = Vec::with_capacity(spots.len());
     for (run, range) in runs.iter().enumerate() {
         let points: Vec<_> = spots[range.clone()].iter().map(|s| (s.x, s.y)).collect();

@@ -52,7 +52,7 @@ impl<'a> Series<'a> {
         for point in points {
             let at_ms = starts(point.at_ms);
             let cell = Cell {
-                slot: nearest(at_ms - newest_ms, step),
+                slot: steps(at_ms - newest_ms, step),
                 at_ms,
                 value: point.value,
             };
@@ -82,6 +82,16 @@ impl<'a> Series<'a> {
         narrow(i128::from(self.newest_ms) + i128::from(slot) * i128::from(self.metric.step_ms))
     }
 
+    /// The interval a time is in.
+    pub fn during(&self, ms: i64) -> i64 {
+        (ms - self.newest_ms).div_euclid(self.metric.step_ms)
+    }
+
+    /// The first interval that starts at a time or after it.
+    pub fn from(&self, ms: i64) -> i64 {
+        -(self.newest_ms - ms).div_euclid(self.metric.step_ms)
+    }
+
     pub fn at(&self, slot: i64) -> Option<&Cell> {
         let i = self.cells.partition_point(|c| c.slot < slot);
         self.cells.get(i).filter(|c| c.slot == slot)
@@ -96,6 +106,12 @@ impl<'a> Series<'a> {
     /// A total that is still being added to.
     pub fn unfinished(&self, slot: i64) -> bool {
         slot == self.running && self.metric.rollup == Rollup::Sum
+    }
+
+    /// Whether a total can go down again, as money that comes and goes can. If not, an
+    /// unfinished one can only end higher than it is.
+    pub fn falls(&self) -> bool {
+        self.cells.iter().any(|c| c.value < 0.0)
     }
 
     /// The newest interval that is fair to hold against an earlier one. Sales, minutes
@@ -115,22 +131,22 @@ impl<'a> Series<'a> {
         let step = self.metric.step_ms;
         let days = i64::from(window.days.max(1)) * DAY;
         let ended = self.today - i64::from(window.ended_days_ago);
-        let last_day = self.now.midnight(ended) - self.newest_ms;
-        let (first, last, length) = if step >= DAY {
-            let last = last_day.div_euclid(step);
-            let length = (days / step).max(1);
-            (last - length + 1, last, length)
+        let last_day = self.now.midnight(ended);
+        let length = steps(days, step).max(1);
+        let (first, end) = if step >= DAY {
+            let end = self.during(last_day);
+            (end - length + 1, end)
         } else {
-            let from = |ms: i64| -(-ms).div_euclid(step);
             let until = last_day + DAY;
-            let last = (from(until) - 1).min(self.running);
-            (from(until - days), last, nearest(days, step).max(1))
+            (self.from(until - days), self.from(until) - 1)
         };
+        let last = end.min(self.running);
         let cells = self.between(first, last);
         (!cells.is_empty()).then_some(View {
             series: self,
             first,
             last,
+            end,
             length,
             cells,
         })
@@ -142,6 +158,8 @@ pub(crate) struct View<'a> {
     pub series: &'a Series<'a>,
     pub first: i64,
     pub last: i64,
+    /// The last interval of the last day. Later than `last` when it is still to come.
+    pub end: i64,
     /// Intervals from this window to the same place in the one before it.
     pub length: i64,
     /// Never empty.
@@ -153,6 +171,17 @@ impl View<'_> {
     pub fn begins(&self) -> i64 {
         self.first.max(self.series.cells[0].slot)
     }
+
+    /// How many intervals the window covers so far.
+    pub fn asked(&self) -> usize {
+        (self.last - self.first + 1) as usize
+    }
+
+    /// Each value, and whether it is a total that can still grow.
+    pub fn values(&self) -> impl Iterator<Item = (f64, bool)> {
+        let cells = self.cells.iter();
+        cells.map(|c| (c.value, self.series.unfinished(c.slot)))
+    }
 }
 
 /// The local day a recording counts for. Days are stamped at local midnight, and when
@@ -161,7 +190,8 @@ fn day(ms: i64, now: Now) -> i64 {
     now.day(ms) + i64::from(now.time(ms) >= 23 * HOUR)
 }
 
-fn nearest(ms: i64, step: i64) -> i64 {
+/// How many steps come closest to a length of time.
+pub(crate) fn steps(ms: i64, step: i64) -> i64 {
     let (ms, step) = (i128::from(ms), i128::from(step));
     narrow((2 * ms + step).div_euclid(2 * step))
 }

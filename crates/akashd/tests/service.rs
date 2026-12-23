@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use akash_fs::AkashFs;
 use akash_kernel::{MemoryKernel, SharedKernel};
-use akash_proto::{AgentEvent, ApiError, Boot, ItemBody, ItemDetail, Settings};
+use akash_proto::{
+    AgentEvent, ApiError, Boot, ItemBody, ItemDetail, ProviderId, ProviderState, ProviderStatus,
+    Settings,
+};
 use akashd::{Surface, app};
 use axum::{
     Router,
@@ -137,6 +140,59 @@ async fn other_websites_get_nothing_and_no_permission_to_ask() {
                 .keys()
                 .all(|name| !name.as_str().starts_with("access-control"))
         );
+    }
+}
+
+#[tokio::test]
+async fn chatgpt_returns_on_the_browser_port_and_never_echoes_the_callback() {
+    let app = service();
+    let connect = Request::post("/api/providers/gpt/connect")
+        .header("host", "127.0.0.1:7777")
+        .header("x-forwarded-host", "127.0.0.1:7802")
+        .header("origin", "http://127.0.0.1:7802")
+        .header("content-type", "application/json")
+        .body(r#"{"method":"sign_in"}"#.into())
+        .unwrap();
+    let started = send(&app, connect).await.json::<ProviderStatus>();
+    let ProviderState::AwaitingSignIn {
+        url, code: None, ..
+    } = started.state
+    else {
+        panic!("Expected a browser sign-in")
+    };
+    assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A7802%2Fauth%2Fcallback"));
+    let state = url
+        .split('&')
+        .find_map(|p| p.strip_prefix("state="))
+        .unwrap();
+    let path =
+        format!("/auth/callback?state={state}&error=access_denied&error_description={state}");
+    for (host, pending) in [("127.0.0.1:7777", true), ("127.0.0.1:7802", false)] {
+        let request = Request::get(&path)
+            .header("host", host)
+            .header("sec-fetch-site", "cross-site")
+            .header("sec-fetch-mode", "navigate")
+            .header("sec-fetch-dest", "document")
+            .body(Body::empty())
+            .unwrap();
+        let answer = send(&app, request).await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER);
+        assert_eq!(answer.header(header::LOCATION), "/#connection-failed");
+        assert_eq!(answer.header(header::CACHE_CONTROL), "no-store");
+        assert_eq!(answer.header(header::REFERRER_POLICY), "no-referrer");
+        assert!(answer.body.is_empty());
+        let gpt = call(&app, Method::GET, "/api/providers", "")
+            .await
+            .json::<Vec<ProviderStatus>>()
+            .into_iter()
+            .find(|p| p.id == ProviderId::Gpt)
+            .unwrap();
+        if pending {
+            assert!(matches!(gpt.state, ProviderState::AwaitingSignIn { .. }));
+        } else {
+            assert!(matches!(gpt.state, ProviderState::Failed { .. }));
+            assert!(!serde_json::to_string(&gpt).unwrap().contains(state));
+        }
     }
 }
 

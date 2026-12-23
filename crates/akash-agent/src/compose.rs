@@ -1,451 +1,452 @@
-use akash_cards::{MAX_CARDS, MAX_TITLE, plain_text, variant};
+//! Chooses the fewest cards that answer, one of them in the lead.
+
+use akash_cards::{MAX_TITLE, plain_text, variant};
 use akash_proto::{
-    CardKind, CardPlan, DrillTarget, Emphasis, Glance, Importance, Item, ItemBody, ItemKind,
-    Layout, Metric, Rollup, Unit, ViewPlan,
+    CardKind, CardPlan, DrillTarget, Emphasis, Importance, Item, ItemBody, ItemKind, Layout,
+    Notice, NoticeReason, ViewPlan,
 };
 
 use crate::{
-    gather::Selection,
-    intent::{Day, Intent, Scope},
+    gather::{Answer, Gap, Group},
+    intent::{Asks, Clause, Scope, Shape, State},
 };
 
-struct Group<'a> {
-    kind: ItemKind,
-    items: Vec<&'a Item>,
-}
+mod glance;
+mod numbers;
+mod say;
+mod text;
 
-impl Selection {
-    fn groups(&self) -> Vec<Group<'_>> {
-        let mut groups: Vec<Group<'_>> = vec![];
-        for hit in &self.hits {
-            let item = &hit.item;
-            let kind = item.kind();
-            if let Some(group) = groups.iter_mut().find(|g| g.kind == kind) {
-                group.items.push(item);
-            } else {
-                groups.push(Group {
-                    kind,
-                    items: vec![item],
-                });
-            }
-        }
-        groups
-    }
+pub(crate) use text::capital;
 
+/// More than this is a pile, not an answer.
+const CARDS: usize = 4;
+
+impl Answer {
+    /// `None` when there is nothing to draw. [`Answer::notice`] then says why.
     pub fn plan(&self) -> Option<ViewPlan> {
-        let groups = self.groups();
-        let first = groups.first()?;
-        let q = &self.intent;
-        let mut cards = vec![];
-        for group in &groups {
-            let mut remaining = group.items.as_slice();
-            while !remaining.is_empty() && cards.len() < MAX_CARDS {
-                let emphasis = match cards.len() {
-                    0 => Emphasis::Hero,
-                    1 | 2 => Emphasis::Regular,
-                    _ => Emphasis::Quiet,
-                };
-                let card = card(q, group.kind, remaining, emphasis);
-                remaining = &remaining[card.items.len()..];
-                cards.push(card);
-                if groups.len() > 1 {
-                    break;
-                }
-            }
+        if self.groups.is_empty() {
+            return self.answer();
         }
-        let layout = match cards.len() {
-            1 if first.kind == ItemKind::Media => Layout::Gallery,
-            1 => Layout::Focus,
-            _ if groups.len() == 1 => Layout::Column,
-            2 => Layout::Split,
+        let cards: Vec<CardPlan> = self
+            .groups
+            .iter()
+            .take(if self.intent.everything {
+                2 * CARDS
+            } else {
+                CARDS
+            })
+            .enumerate()
+            .map(|(at, group)| self.card(group, at))
+            .collect();
+        let rows = cards[0].items.len();
+        let layout = match (cards.len(), cards[0].kind) {
+            (1, CardKind::Media) => Layout::Gallery,
+            (1, CardKind::Metric | CardKind::Chart) => Layout::Focus,
+            (1, _) if rows > 1 => Layout::Column,
+            (1, _) => Layout::Focus,
+            (2, _) => Layout::Split,
             _ => Layout::Board,
         };
-        let title = match q.scope {
-            Scope::Briefing if q.has("tomorrow") => "Tomorrow".into(),
-            Scope::Briefing if q.has("week") => "The week ahead".into(),
-            Scope::Briefing => "Today".into(),
-            Scope::Launch => "Launch overview".into(),
-            Scope::Related => self.request.clone(),
-            _ if self.hits.len() == 1 && plain_text(&first.items[0].title, MAX_TITLE) => {
-                first.items[0].title.clone()
-            }
-            _ if groups.len() == 1 => title(q, first.kind).into(),
-            _ if groups.len() == 2 => format!(
-                "{} and {}",
-                title(q, first.kind),
-                title(q, groups[1].kind).to_lowercase()
-            ),
-            _ => "At a glance".into(),
-        };
         Some(ViewPlan {
-            title,
-            summary: Some(self.summary(&groups, false)),
+            title: self.title(),
+            summary: self.summary(),
             layout,
             cards,
-            followups: self.followups(first.kind),
+            followups: self.followups(),
         })
     }
 
-    pub fn glance(mut self, seq: u32) -> Glance {
-        let groups = self.groups();
-        let headline = groups.first().map(|_| self.summary(&groups, true));
-        let suggestions = groups.first().map_or_else(
-            || {
-                vec![
-                    "What needs me today?".into(),
-                    "Show my files".into(),
-                    "Recent photos".into(),
-                ]
-            },
-            |g| self.followups(g.kind),
-        );
-        let detail = self.hits.first().and_then(|h| {
-            let title = &h.item.title;
-            (plain_text(title, MAX_TITLE) && !headline.as_ref().is_some_and(|s| s.contains(title)))
-                .then(|| title.clone())
-        });
-        self.hits.truncate(5);
-        Glance {
-            seq,
-            headline,
-            detail,
-            hits: self.hits,
-            suggestions,
-            took_us: 0,
+    /// A question can have a true answer without a single item: "Am I free on Thursday?"
+    fn answer(&self) -> Option<ViewPlan> {
+        let clause = self.intent.clauses.first()?;
+        let understood = clause.kinds().next().is_some()
+            || clause.states().next().is_some()
+            || clause.when().is_some()
+            || self.intent.pressing
+            || self.intent.missed;
+        if !understood || matches!(self.gap, Some(Gap::Unmatched(_))) {
+            return None;
         }
-    }
-
-    fn summary(&self, groups: &[Group<'_>], compact: bool) -> String {
-        let mut lines = vec![];
-        for group in groups.iter().take(if compact { 1 } else { 3 }) {
-            lines.push(group.summary(&self.intent, self.day, compact || groups.len() > 1));
-        }
-        let line = lines.join(". ");
-        if !plain_text(&line, 278) || (compact && line.chars().count() > 100) {
-            return format!("{} matching items", self.hits.len());
-        }
-        if compact { line } else { format!("{line}.") }
-    }
-
-    fn followups(&self, kind: ItemKind) -> Vec<String> {
-        let q = &self.intent;
-        let mut prompts = vec![];
-        if kind == ItemKind::Metric {
-            let label = &self.hits[0].item.title;
-            if plain_text(label, MAX_TITLE) {
-                let days = if q.days < 30 { 30 } else { 7 };
-                prompts.push(format!("Chart {label} for the last {days} days"));
-                if q.days != 90 {
-                    prompts.push(format!("Show {label} over 90 days"));
-                }
-            }
-        }
-        let choices: &[&str] = match kind {
-            ItemKind::Email => &[
-                "Which emails need a reply?",
-                "Show unread mail",
-                "Important emails",
-                "Show my tasks",
-            ],
-            ItemKind::Todo => &[
-                "Show overdue tasks",
-                "What's due today?",
-                "Show my agenda",
-                "All tasks",
-            ],
-            ItemKind::Event => &[
-                "My agenda this week",
-                "What's next on my calendar?",
-                "Tasks due today",
-            ],
-            ItemKind::Metric => &[
-                "Show all metrics",
-                "Compare preorders and revenue",
-                "Chart my sleep",
-            ],
-            ItemKind::Media => &["Show all photos", "Show recent files", "My notes"],
-            ItemKind::File => &[
-                "Show my presentations",
-                "All documents",
-                "Recent notes",
-                "Show photos",
-            ],
-            ItemKind::Note => &["Show all notes", "Recent files", "My tasks", "My calendar"],
+        let title = match clause.when() {
+            Some(when) => capital(when.said.trim_start_matches("on ")),
+            None => "Nothing there".into(),
         };
-        prompts.extend(choices.iter().map(|s| (*s).to_owned()));
-        prompts.retain(|s| !s.eq_ignore_ascii_case(&self.request));
-        prompts.truncate(3);
-        prompts
+        Some(ViewPlan {
+            title,
+            summary: None,
+            layout: Layout::Focus,
+            cards: vec![CardPlan {
+                kind: CardKind::Answer,
+                variant: Some("headline".into()),
+                emphasis: Emphasis::Hero,
+                title: None,
+                note: Some(self.nothing()),
+                items: vec![],
+                window_days: None,
+                window_ended_days_ago: None,
+                drill: None,
+            }],
+            followups: self.followups(),
+        })
     }
-}
 
-fn title(q: &Intent, kind: ItemKind) -> &'static str {
-    match kind {
-        ItemKind::Email if q.has("reply") => "Waiting for a reply",
-        ItemKind::Email if q.has("unread") => "Unread mail",
-        ItemKind::Email if q.has("important") || q.scope == Scope::Briefing => "Important mail",
-        ItemKind::Email => "Inbox",
-        ItemKind::Metric if q.chart() => "Trends",
-        ItemKind::Metric => "Metrics",
-        ItemKind::Todo if q.has("overdue") => "Overdue tasks",
-        ItemKind::Todo => "Tasks",
-        ItemKind::Note => "Notes",
-        ItemKind::File => "Files",
-        ItemKind::Media => "Photos",
-        ItemKind::Event => "Agenda",
-    }
-}
-
-fn card(q: &Intent, kind: ItemKind, items: &[&Item], emphasis: Emphasis) -> CardPlan {
-    use CardKind::*;
-    let n = items.len();
-    let (card_kind, style) = match kind {
-        ItemKind::Email if n == 1 => (Email, "letter"),
-        ItemKind::Email if n <= 8 && !q.has("all") => (Email, "digest"),
-        ItemKind::Email => (Email, "inbox"),
-        ItemKind::Metric if q.chart() && n > 1 => (Chart, "compare"),
-        ItemKind::Metric if q.chart() && q.any(&["bar", "bars"]) => (Chart, "bars"),
-        ItemKind::Metric if q.chart() => (Chart, "line"),
-        ItemKind::Metric if n > 1 => (Metric, "strip"),
-        ItemKind::Metric if matches!(&items[0].body, ItemBody::Metric(m) if m.goal.is_some()) => {
-            (Metric, "goal")
+    /// Why there is no view, in words about this request.
+    pub fn notice(&self) -> Notice {
+        let (title, detail) = match &self.gap {
+            Some(Gap::Unmatched(_)) => (
+                self.nothing().trim_end_matches('.').to_owned(),
+                "None of your mail, files, notes, tasks, photos or plans mention it.",
+            ),
+            _ => (
+                "I'm not sure what you're after".into(),
+                "Try a name, a subject or a day. I know your mail, files, notes, tasks, photos, numbers and calendar.",
+            ),
+        };
+        Notice {
+            reason: NoticeReason::NothingFound,
+            title,
+            detail: detail.into(),
+            can_compose_locally: false,
         }
-        ItemKind::Metric => (Metric, "stat"),
-        ItemKind::Media if n == 1 => (Media, "lightbox"),
-        ItemKind::Media if n <= 12 && !q.terms.is_empty() => (Media, "filmstrip"),
-        ItemKind::Media => (Media, "grid"),
-        ItemKind::Todo if n == 1 => (Todo, "task"),
-        ItemKind::Todo if n >= 5 || q.scope == Scope::Briefing => (Todo, "grouped"),
-        ItemKind::Todo => (Todo, "checklist"),
-        ItemKind::Note if n == 1 => (Note, "page"),
-        ItemKind::Note => (Note, "stack"),
-        ItemKind::File if n == 1 => (File, "preview"),
-        ItemKind::File
-            if n <= 8
-                && items
+    }
+
+    fn card(&self, group: &Group, at: usize) -> CardPlan {
+        let items: Vec<&Item> = group.items.iter().map(|&i| self.item(i)).collect();
+        let (kind, style) = self.style(group, &items, at == 0);
+        let most = akash_cards::library()
+            .iter()
+            .find(|card| card.kind == kind)
+            .and_then(|card| card.variants.iter().find(|v| v.id == style))
+            .map_or(1, |v| v.accepts.max);
+        let shown = items.len().min(most);
+        debug_assert!(variant(kind, Some(style), shown).is_some());
+        let window = items.first().and_then(|item| match &item.body {
+            ItemBody::Metric(metric) => Some(self.window(group, metric)),
+            _ => None,
+        });
+        let first = &items[0].id;
+        let drill = match kind {
+            CardKind::Metric if items.len() == 1 && plain_text(&items[0].title, MAX_TITLE) => {
+                DrillTarget::Ask {
+                    request: format!("Chart {}", items[0].title),
+                }
+            }
+            _ if self.intent.scope == Scope::Item => DrillTarget::Related { id: first.clone() },
+            _ => DrillTarget::from(first),
+        };
+        CardPlan {
+            kind,
+            variant: Some(style.into()),
+            emphasis: match at {
+                0 => Emphasis::Hero,
+                1 => Emphasis::Regular,
+                _ => Emphasis::Quiet,
+            },
+            title: (items.len() > 1).then(|| self.heading(group)),
+            note: (shown < items.len()).then(|| format!("The first {shown} of {}.", items.len())),
+            items: items.iter().take(shown).map(|i| i.id.clone()).collect(),
+            window_days: window.map(|(days, _)| days),
+            window_ended_days_ago: window.map(|(_, ago)| ago).filter(|ago| *ago > 0),
+            drill: Some(drill),
+        }
+    }
+
+    fn style(&self, group: &Group, items: &[&Item], lead: bool) -> (CardKind, &'static str) {
+        let n = items.len();
+        let one_day = |day: &dyn Fn(&ItemBody) -> Option<i64>| {
+            let days: Vec<_> = items.iter().map(|i| day(&i.body)).collect();
+            days.iter().all(|d| *d == days[0])
+        };
+        match group.kind {
+            ItemKind::Email if n == 1 && lead => (CardKind::Email, "letter"),
+            ItemKind::Email if n <= 5 => (CardKind::Email, "digest"),
+            ItemKind::Email => (CardKind::Email, "inbox"),
+            ItemKind::Todo if n == 1 => (CardKind::Todo, "task"),
+            ItemKind::Todo => {
+                let same = one_day(&|b| match b {
+                    // Everything late belongs together, however late it is.
+                    ItemBody::Todo(t) => Some(self.day.distance(t.due_ms?).max(-1)),
+                    _ => None,
+                });
+                (CardKind::Todo, if same { "checklist" } else { "grouped" })
+            }
+            ItemKind::Event if n == 1 => (CardKind::Agenda, "event"),
+            ItemKind::Event => {
+                let same = one_day(&|b| match b {
+                    ItemBody::Event(e) => Some(self.day.distance(e.start_ms)),
+                    _ => None,
+                });
+                (
+                    CardKind::Agenda,
+                    if same || n < 3 { "timeline" } else { "week" },
+                )
+            }
+            ItemKind::Media if n == 1 => (CardKind::Media, "lightbox"),
+            ItemKind::Media if n <= 12 => (CardKind::Media, "filmstrip"),
+            ItemKind::Media => (CardKind::Media, "grid"),
+            ItemKind::File if n == 1 => (CardKind::File, "preview"),
+            ItemKind::File => {
+                let covers = items
                     .iter()
-                    .any(|i| matches!(&i.body, ItemBody::File(f) if f.cover.is_some())) =>
-        {
-            (File, "covers")
+                    .all(|i| matches!(&i.body, ItemBody::File(f) if f.cover.is_some()));
+                let style = if covers && n <= 8 { "covers" } else { "list" };
+                (CardKind::File, style)
+            }
+            ItemKind::Note if n == 1 => (CardKind::Note, "page"),
+            ItemKind::Note => (CardKind::Note, "stack"),
+            ItemKind::Metric => self.metric_style(group, items),
         }
-        ItemKind::File => (File, "list"),
-        ItemKind::Event if n == 1 => (Agenda, "event"),
-        ItemKind::Event if q.has("week") || n > 4 => (Agenda, "week"),
-        ItemKind::Event => (Agenda, "timeline"),
-    };
-    let def = akash_cards::library()
-        .iter()
-        .find(|c| c.kind == card_kind)
-        .expect("built-in card");
-    let count = n.min(def.accepts.max);
-    debug_assert!(variant(card_kind, Some(style), count).is_some());
-    let drill = match card_kind {
-        Metric if n == 1 && plain_text(&items[0].title, MAX_TITLE) => DrillTarget::Ask {
-            request: format!("Chart {} for {} days", items[0].title, q.days),
-        },
-        _ if q.scope == Scope::Item => DrillTarget::Related {
-            id: items[0].id.clone(),
-        },
-        _ => DrillTarget::from(&items[0].id),
-    };
-    CardPlan {
-        kind: card_kind,
-        variant: Some(style.into()),
-        emphasis,
-        title: (n > 1).then(|| title(q, kind).into()),
-        note: None,
-        items: items.iter().take(count).map(|i| i.id.clone()).collect(),
-        window_days: (kind == ItemKind::Metric).then_some(q.days),
-        window_ended_days_ago: None,
-        drill: Some(drill),
     }
-}
 
-fn count(n: usize, noun: &str) -> String {
-    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
-}
+    fn metric_style(&self, group: &Group, items: &[&Item]) -> (CardKind, &'static str) {
+        let ItemBody::Metric(metric) = &items[0].body else {
+            return (CardKind::Metric, "strip");
+        };
+        let (days, _) = self.window(group, metric);
+        // One day is a figure, not a line.
+        let moving = days > 1
+            && (self.intent.shape.is_some()
+                || self.asks(Asks::Trend)
+                || self.asks(Asks::Why)
+                || self.extreme(group).is_some()
+                || self.intent.scope == Scope::Item);
+        match (moving, items.len()) {
+            (true, 1) => {
+                let bars = self.intent.shape == Some(Shape::Bars) || days <= 14;
+                (CardKind::Chart, if bars { "bars" } else { "line" })
+            }
+            (true, 2..=4) => (CardKind::Chart, "compare"),
+            (_, 1) if metric.goal.is_some() => (CardKind::Metric, "goal"),
+            (_, 1) => (CardKind::Metric, "stat"),
+            _ => (CardKind::Metric, "strip"),
+        }
+    }
 
-impl Group<'_> {
-    fn summary(&self, q: &Intent, day: Day, compact: bool) -> String {
-        let n = self.items.len();
-        let first = self.items[0];
-        match &first.body {
-            ItemBody::Email(_) => {
-                let replies = self
+    // ---- Naming
+
+    /// The subject as the person's own things spell it: "Kura Hall".
+    fn subject(&self, clause: &Clause) -> Option<String> {
+        if let Some(who) = clause.who() {
+            let person = &self.world.people[who].person;
+            return plain_text(&person.name, 40).then(|| person.name.clone());
+        }
+        let words: Vec<String> = clause
+            .topics()
+            .take(4)
+            .map(|p| {
+                if self.world.proper(&p.said) {
+                    capital(&p.said)
+                } else {
+                    p.said.clone()
+                }
+            })
+            .collect();
+        let said = capital(&words.join(" "));
+        (!words.is_empty() && plain_text(&said, 40)).then_some(said)
+    }
+
+    /// What a list is: "Due today", "From Kenji", "Kura Hall visit".
+    fn heading(&self, group: &Group) -> String {
+        let clause = &group.clause;
+        let has = |state: State| clause.states().any(|s| s == state);
+        let when = clause.when().map(|w| w.said.clone());
+        let briefing = matches!(self.intent.scope, Scope::Briefing | Scope::Missed);
+        let named = |noun: &str| match self.subject(clause) {
+            Some(subject) if clause.who().is_none() => format!("{subject}, {noun}"),
+            _ => capital(noun),
+        };
+        match group.kind {
+            ItemKind::Email => {
+                let all = |test: fn(&akash_proto::Email) -> bool| {
+                    group
+                        .items
+                        .iter()
+                        .all(|&i| matches!(&self.item(i).body, ItemBody::Email(m) if test(m)))
+                };
+                if has(State::Reply) || briefing && all(|m| m.needs_reply) {
+                    "Waiting for a reply".into()
+                } else if has(State::Unread) || briefing && all(|m| m.unread) {
+                    "Unread".into()
+                } else if let Some(who) = clause.who() {
+                    let person = &self.world.people[who].person.name;
+                    format!("From {}", self.called(person))
+                } else if has(State::Important) || all(|m| m.importance == Importance::High) {
+                    "Important mail".into()
+                } else if let Some(when) = when {
+                    format!("Mail {when}")
+                } else {
+                    "Inbox".into()
+                }
+            }
+            ItemKind::Todo => {
+                let days: Vec<i64> = group
                     .items
                     .iter()
-                    .filter(|i| matches!(&i.body, ItemBody::Email(m) if m.needs_reply))
-                    .count();
-                let unread = self
+                    .filter_map(|&i| match &self.item(i).body {
+                        ItemBody::Todo(t) if !t.done => Some(self.day.distance(t.due_ms?)),
+                        _ => None,
+                    })
+                    .collect();
+                let every = |test: fn(i64) -> bool| {
+                    days.len() == group.items.len() && days.iter().all(|d| test(*d))
+                };
+                if every(|d| d < 0) {
+                    "Overdue".into()
+                } else if every(|d| d == 0) {
+                    "Due today".into()
+                } else if has(State::Done) {
+                    "Done".into()
+                } else if let Some(when) = when.filter(|_| !briefing) {
+                    format!("Due {when}")
+                } else {
+                    named("tasks")
+                }
+            }
+            ItemKind::Event => match when {
+                Some(when) => capital(when.trim_start_matches("on ")),
+                None if briefing => "Today".into(),
+                None => "Coming up".into(),
+            },
+            ItemKind::Media => {
+                let albums: Vec<_> = group
                     .items
                     .iter()
-                    .filter(|i| matches!(&i.body, ItemBody::Email(m) if m.unread))
-                    .count();
-                let important = self.items.iter().all(
-                    |i| matches!(&i.body, ItemBody::Email(m) if m.importance == Importance::High),
-                );
-                let label = if important {
-                    "important email"
-                } else {
-                    "email"
-                };
-                if q.has("unread") && !q.has("reply") {
-                    count(unread, "unread email")
-                } else if replies == n || compact && replies > 0 && !q.has("important") {
-                    format!(
-                        "{} need{} a reply",
-                        count(replies, "email"),
-                        if replies == 1 { "s" } else { "" }
-                    )
-                } else if replies == 0 {
-                    format!("{}, {unread} unread", count(n, label))
-                } else {
-                    format!(
-                        "{}, {replies} need{} a reply",
-                        count(n, label),
-                        if replies == 1 { "s" } else { "" }
-                    )
-                }
-            }
-            ItemBody::Todo(_) => {
-                let mut due = 0;
-                let mut late = 0;
-                let mut open = 0;
-                for item in &self.items {
-                    if let ItemBody::Todo(t) = &item.body
-                        && !t.done
+                    .filter_map(|&i| match &self.item(i).body {
+                        ItemBody::Media(m) => Some(m.album.as_deref()),
+                        _ => None,
+                    })
+                    .collect();
+                match albums[0] {
+                    Some(album)
+                        if albums.iter().all(|a| *a == Some(album))
+                            && plain_text(album, MAX_TITLE) =>
                     {
-                        open += 1;
-                        if let Some(ms) = t.due_ms {
-                            let distance = day.distance(ms);
-                            due += usize::from(distance == 0);
-                            late += usize::from(distance < 0);
-                        }
+                        album.into()
                     }
-                }
-                if open == 0 {
-                    count(n, "completed task")
-                } else if late == n {
-                    count(late, "overdue task")
-                } else if due == n {
-                    format!("{} due today", count(due, "task"))
-                } else if q.has("tomorrow") {
-                    format!("{} due tomorrow", count(open, "task"))
-                } else {
-                    format!(
-                        "{} open, {late} overdue and {due} due today",
-                        count(open, "task")
-                    )
+                    _ => "Photos".into(),
                 }
             }
-            ItemBody::Event(event) => {
-                let when = match day.distance(event.start_ms) {
-                    0 => "today".into(),
-                    1 => "tomorrow".into(),
-                    -1 => "yesterday".into(),
-                    d if d > 1 => format!("in {d} days"),
-                    d => format!("{} days ago", -d),
-                };
-                let time = day.time(event.start_ms);
-                if n == 1 {
-                    format!("Starts {when} at {time}")
+            ItemKind::File => named("files"),
+            ItemKind::Note => named("notes"),
+            ItemKind::Metric => {
+                let titles: Vec<String> = group
+                    .items
+                    .iter()
+                    .map(|&i| self.item(i).title.clone())
+                    .collect();
+                let all = text::list(&titles);
+                if titles.len() <= 3 && plain_text(&all, MAX_TITLE) {
+                    all
                 } else {
-                    format!("{}, first {when} at {time}", count(n, "event"))
+                    "Your numbers".into()
                 }
             }
-            ItemBody::Metric(_) => {
-                let mut values = vec![];
-                for item in self.items.iter().take(if compact { 1 } else { 3 }) {
-                    if let ItemBody::Metric(metric) = &item.body
-                        && let Some(value) = reading(metric, q.days, 0)
-                    {
-                        let name = if plain_text(&item.title, 40) {
-                            &item.title
-                        } else {
-                            "Value"
-                        };
-                        let mut line = format!("{name}: {}", display(value, &metric.unit));
-                        if n == 1
-                            && !compact
-                            && let Some(previous) = reading(metric, q.days, 1)
-                            && previous > 0.0
-                        {
-                            let diff = 100.0 * (value - previous) / previous;
-                            if diff.is_finite() && diff.abs() >= 0.5 {
-                                let direction = if diff > 0.0 { "up" } else { "down" };
-                                line.push_str(&format!(
-                                    ", {direction} {:.0}% on the prior period",
-                                    diff.abs()
-                                ));
-                            }
-                        }
-                        values.push(line);
-                    }
-                }
-                let window = if q.days == 1 {
-                    "Today".into()
-                } else {
-                    format!("{} days", q.days)
-                };
-                format!("{window} - {}", values.join("; "))
-            }
-            ItemBody::Media(m)
-                if m.album.is_some()
-                    && self.items.iter().all(
-                        |it| matches!(&it.body, ItemBody::Media(other) if other.album == m.album),
-                    ) =>
-            {
-                let album = m.album.as_deref().unwrap_or_default();
-                if plain_text(album, 64) {
-                    format!("{} in {album}", count(n, "photo"))
-                } else {
-                    count(n, "photo")
-                }
-            }
-            ItemBody::Media(_) => count(n, "photo"),
-            ItemBody::File(f) if n == 1 && f.pages.is_some() => {
-                let label = if f.format.to_lowercase().contains("deck") {
-                    "slide"
-                } else {
-                    "page"
-                };
-                count(f.pages.unwrap_or_default() as usize, label)
-            }
-            ItemBody::File(_) => count(n, "file"),
-            ItemBody::Note(_) => count(n, "note"),
         }
     }
-}
 
-pub(crate) fn reading(metric: &Metric, days: u16, period: usize) -> Option<f64> {
-    let width = (i64::from(days) * 86_400_000)
-        .checked_div(metric.step_ms)?
-        .max(1) as usize;
-    let end = metric
-        .points
-        .len()
-        .checked_sub(period.checked_mul(width)?)?;
-    if period > 0 && end < width {
-        return None;
+    fn title(&self) -> String {
+        let when = self.intent.clauses.iter().find_map(Clause::when);
+        let title = match self.intent.scope {
+            Scope::Missed => "What you missed".into(),
+            Scope::Briefing => when.map_or("Today".into(), |w| {
+                capital(w.said.trim_start_matches("on "))
+            }),
+            Scope::Related => self.request.clone(),
+            Scope::Overview => self
+                .groups
+                .first()
+                .and_then(|g| self.subject(&g.clause))
+                .unwrap_or_else(|| "At a glance".into()),
+            _ if self.hits.len() == 1 => self.hits[0].item.title.clone(),
+            _ => {
+                let names: Vec<String> = self
+                    .groups
+                    .iter()
+                    .map(|g| match g.items.as_slice() {
+                        [one] => self.item(*one).title.clone(),
+                        _ => self.heading(g),
+                    })
+                    .collect();
+                if names.len() > 2 {
+                    "At a glance".into()
+                } else {
+                    text::list(&names)
+                }
+            }
+        };
+        if plain_text(&title, MAX_TITLE) {
+            title
+        } else {
+            "Here it is".into()
+        }
     }
-    let points = &metric.points[end.saturating_sub(width)..end];
-    let last = points.last()?;
-    let sum = || points.iter().map(|p| p.value).sum::<f64>();
-    Some(match metric.rollup {
-        Rollup::Mean => sum() / points.len() as f64,
-        Rollup::Last => last.value,
-        Rollup::Sum => sum(),
-    })
-}
 
-fn display(value: f64, unit: &Unit) -> String {
-    match unit {
-        Unit::Count => format!("{value:.0}"),
-        Unit::Percent => format!("{value:.1}%"),
-        Unit::Currency { code } if code == "USD" => format!("${value:.0}"),
-        Unit::Currency { code } => format!("{value:.2} {code}"),
-        Unit::Hours => format!("{value:.1} h"),
-        Unit::Minutes => format!("{value:.0} min"),
-        Unit::Rating { out_of } => format!("{value:.1}/{out_of}"),
+    // ---- What next
+
+    /// Up to three requests that lead somewhere from here. Each one makes sense by
+    /// itself, because a view can be opened again long after it was made.
+    pub(crate) fn followups(&self) -> Vec<String> {
+        let mut next: Vec<String> = vec![];
+        let lead = self.groups.first();
+        let first = lead.map(|g| g.items[0]);
+        let single = self.hits.len() == 1 || self.intent.scope == Scope::Item;
+        if let Some(i) = first.filter(|_| single) {
+            // What it is connected to, by name.
+            for (other, _) in self.world.linked(i) {
+                let title = &self.item(other).title;
+                if title.chars().count() <= 48 && next.len() < 2 {
+                    next.push(format!("Open {title}"));
+                }
+            }
+        }
+        if let Some(who) = self.person().filter(|_| lead.is_some()) {
+            let name = self.called(&self.world.people[who].person.name);
+            if self.hits.len() > 1 && self.intent.scope != Scope::Overview {
+                next.push(format!("What does {name} want?"));
+            }
+            if self.intent.scope != Scope::Overview {
+                next.push(format!("Everything from {name}"));
+            }
+        }
+        if let Some(group) = lead {
+            let title = &self.item(group.items[0]).title;
+            match group.kind {
+                ItemKind::Metric => {
+                    let shown = self.intent.shape.is_some();
+                    next.push(format!("Chart {title} for 90 days"));
+                    if !shown {
+                        next.push(format!("{title} by day for 2 weeks"));
+                    }
+                    next.push(format!("What was the best day for {title}?"));
+                }
+                ItemKind::Event => {
+                    next.insert(0, format!("How long until {title}?"));
+                    next.push("What's on this week?".into());
+                }
+                ItemKind::Media => next.push("All my photos".into()),
+                ItemKind::Todo => next.push("What's overdue?".into()),
+                ItemKind::Email => next.push("Which emails need a reply?".into()),
+                ItemKind::File => next.push("Latest files".into()),
+                ItemKind::Note => next.push("All my notes".into()),
+            }
+        }
+        next.extend(
+            [
+                "What needs me today?",
+                "Which emails need a reply?",
+                "What's due this week?",
+                "What's on my calendar?",
+            ]
+            .map(String::from),
+        );
+        let mut seen: Vec<String> = vec![self.request.to_lowercase()];
+        next.retain(|ask| {
+            let key = ask.to_lowercase();
+            let new = !seen.contains(&key) && plain_text(ask, 120);
+            seen.push(key);
+            new
+        });
+        next.truncate(3);
+        next
     }
 }

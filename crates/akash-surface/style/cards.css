@@ -1,6 +1,16 @@
 /* A sheet. Loose, it is drawn in grain by `ground.rs`: washi by day, a haze behind the
    words after dark. Pinned, the drawing goes and only a seam is left on the paper. */
 
+.view,
+.card {
+  /* Paper with fibre in it. A lamp rakes across the fibre, so after dark it is held back. */
+  --laid:
+    linear-gradient(color-mix(in srgb, var(--paper) var(--held-back), transparent) 0 0),
+    url("/textures/paper.webp") 0 0 / 256px, var(--paper);
+}
+.card {
+  container-type: inline-size;
+}
 .sheet {
   --turn: 0px;
   position: relative;
@@ -15,6 +25,9 @@
   height: calc(100% + 72px);
   pointer-events: none;
   transition: opacity var(--bloom) ease-out;
+}
+.ground:not([data-drawn]) {
+  opacity: 0;
 }
 [data-pinned="true"] .ground {
   opacity: 0;
@@ -50,6 +63,19 @@
 }
 .view[data-whole="true"]:has(.sheet[data-call="true"]) .paper i {
   clip-path: polygon(0 0, calc(100% - 2.25rem) 0, 100% 2.25rem, 100% 100%, 0 100%);
+}
+
+.plain {
+  display: grid;
+  gap: var(--s4);
+  padding: var(--s5) var(--pad);
+}
+.plain-open {
+  padding: var(--s2) 0;
+}
+.plain-open:hover {
+  text-decoration: underline var(--line);
+  text-underline-offset: 0.3em;
 }
 
 /* Mail: slips */
@@ -95,7 +121,8 @@
   overflow: hidden;
   margin-top: var(--s3);
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
+  -webkit-line-clamp: 9;
+  white-space: pre-line;
   color: var(--ink-2);
 }
 .slip[data-lead="true"] .pulled {
@@ -125,6 +152,7 @@
   display: grid;
   gap: 1em;
   margin-top: var(--s4);
+  white-space: pre-line;
 }
 .margin .gist {
   margin: var(--s4) 0 var(--s3);

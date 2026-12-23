@@ -8,9 +8,16 @@ use chacha20poly1305::{
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use super::{Call, Problem};
+use super::{
+    Call, Problem,
+    chatgpt::{Registration, Session},
+};
 
 const SPACE: &str = "provider-credentials";
+const REGISTRATION: &str = "chatgpt-registration";
+// Inside the authenticated payload. An existing, printable API key can
+// never start with this marker.
+const PLAN: u8 = 0;
 const NONCE_LEN: usize = 24;
 const VERSION: u8 = 1;
 
@@ -39,20 +46,51 @@ pub(super) struct Identity {
 }
 
 pub(super) struct Record {
-    id: ProviderId,
+    name: &'static str,
     sealed: Vec<u8>,
 }
 
 impl Record {
+    fn protect(kernel: &dyn Kernel, name: &'static str, bytes: &[u8]) -> Call<Self> {
+        let mut nonce = [0u8; NONCE_LEN];
+        kernel
+            .fill_random(&mut nonce)
+            .map_err(|_| Problem::Storage)?;
+        let sealed = seal(&cipher(kernel)?, name, nonce, bytes)?;
+        Ok(Self { name, sealed })
+    }
+
+    fn read(fs: &AkashFs, kernel: &dyn Kernel, name: &str) -> Call<Option<Zeroizing<String>>> {
+        fs.record(SPACE, name)
+            .map_err(|_| Problem::Storage)?
+            .map(|bytes| open(&cipher(kernel)?, name, &bytes))
+            .transpose()
+    }
+
     pub fn save(self, fs: &AkashFs) -> Call<()> {
-        fs.set_record(SPACE, slot(self.id), &self.sealed)
+        fs.set_record(SPACE, self.name, &self.sealed)
             .map_err(|_| Problem::Storage)
+    }
+}
+
+// Host and verified client binding survive sign-out, but no tokens do.
+impl Registration {
+    pub(super) fn load(fs: &AkashFs, kernel: &dyn Kernel) -> Call<Option<Self>> {
+        Record::read(fs, kernel, REGISTRATION)?
+            .map(|text| serde_json::from_str(&text).map_err(|_| Problem::Storage))
+            .transpose()
+    }
+
+    pub(super) fn save(&self, fs: &AkashFs, kernel: &dyn Kernel) -> Call<()> {
+        let bytes = Zeroizing::new(serde_json::to_vec(self).map_err(|_| Problem::Storage)?);
+        Record::protect(kernel, REGISTRATION, &bytes)?.save(fs)
     }
 }
 
 // Intentionally neither Debug nor Serialize.
 pub(super) enum Access {
     ApiKey(Zeroizing<String>),
+    ChatGpt(Box<Session>),
     Copilot(Identity),
 }
 
@@ -68,37 +106,55 @@ impl Access {
     pub fn account(&self) -> Option<String> {
         match self {
             Self::ApiKey(_) => None,
+            Self::ChatGpt(session) => session.account.clone(),
             Self::Copilot(account) => Some(account.login.clone()),
         }
     }
 
+    pub fn model(&self, id: ProviderId) -> &str {
+        match self {
+            Self::ChatGpt(session) => &session.model,
+            _ => super::model(id),
+        }
+    }
+
+    pub fn echoed_by(&self, text: &str) -> bool {
+        match self {
+            Self::ApiKey(key) => text.contains(key.as_str()),
+            Self::ChatGpt(session) => session.echoed_by(text),
+            Self::Copilot(_) => false,
+        }
+    }
+
     pub fn protect(&self, kernel: &dyn Kernel, id: ProviderId) -> Call<Record> {
-        let identity;
+        let mut identity;
         let bytes = match (self, id) {
             (Self::Copilot(account), ProviderId::Copilot) => {
                 identity =
                     Zeroizing::new(serde_json::to_vec(account).map_err(|_| Problem::Storage)?);
                 identity.as_slice()
             }
+            (Self::ChatGpt(session), ProviderId::Gpt) => {
+                identity = Zeroizing::new(vec![PLAN]);
+                serde_json::to_writer(&mut *identity, session).map_err(|_| Problem::Storage)?;
+                identity.as_slice()
+            }
             (Self::ApiKey(key), ProviderId::Claude | ProviderId::Gpt) => key.as_bytes(),
             _ => return Err(Problem::Method),
         };
-        let mut nonce = [0u8; NONCE_LEN];
-        kernel
-            .fill_random(&mut nonce)
-            .map_err(|_| Problem::Storage)?;
-        let sealed = seal(&cipher(kernel)?, id, nonce, bytes)?;
-        Ok(Record { id, sealed })
+        Record::protect(kernel, slot(id), bytes)
     }
 
     pub fn load(fs: &AkashFs, kernel: &dyn Kernel, id: ProviderId) -> Call<Option<Self>> {
-        let Some(bytes) = fs.record(SPACE, slot(id)).map_err(|_| Problem::Storage)? else {
+        let Some(text) = Record::read(fs, kernel, slot(id))? else {
             return Ok(None);
         };
-        let text = open(&cipher(kernel)?, id, &bytes)?;
         Ok(Some(match id {
             ProviderId::Copilot => {
                 Self::Copilot(serde_json::from_str(&text).map_err(|_| Problem::Storage)?)
+            }
+            ProviderId::Gpt if text.as_bytes().first() == Some(&PLAN) => {
+                Self::ChatGpt(serde_json::from_str(&text[1..]).map_err(|_| Problem::Storage)?)
             }
             ProviderId::Claude | ProviderId::Gpt => Self::ApiKey(text),
         }))
@@ -118,7 +174,7 @@ fn cipher(kernel: &dyn Kernel) -> Call<XChaCha20Poly1305> {
 
 fn seal(
     cipher: &XChaCha20Poly1305,
-    id: ProviderId,
+    name: &str,
     nonce: [u8; NONCE_LEN],
     bytes: &[u8],
 ) -> Call<Vec<u8>> {
@@ -126,7 +182,7 @@ fn seal(
     record.extend_from_slice(&nonce);
     let payload = Payload {
         msg: bytes,
-        aad: slot(id).as_bytes(),
+        aad: name.as_bytes(),
     };
     let encrypted = cipher
         .encrypt(&nonce.into(), payload)
@@ -135,7 +191,7 @@ fn seal(
     Ok(record)
 }
 
-fn open(cipher: &XChaCha20Poly1305, id: ProviderId, record: &[u8]) -> Call<Zeroizing<String>> {
+fn open(cipher: &XChaCha20Poly1305, name: &str, record: &[u8]) -> Call<Zeroizing<String>> {
     let Some((&VERSION, data)) = record.split_first() else {
         return Err(Problem::Storage);
     };
@@ -144,7 +200,7 @@ fn open(cipher: &XChaCha20Poly1305, id: ProviderId, record: &[u8]) -> Call<Zeroi
         .ok_or(Problem::Storage)?;
     let payload = Payload {
         msg,
-        aad: slot(id).as_bytes(),
+        aad: name.as_bytes(),
     };
     let bytes = cipher
         .decrypt(&XNonce::from(*nonce), payload)
@@ -163,20 +219,15 @@ mod tests {
         let cipher = XChaCha20Poly1305::new(&Default::default());
         let input = super::super::tests::generated_input();
         let bytes = input.as_bytes();
-        let mut record = seal(&cipher, ProviderId::Claude, [1; NONCE_LEN], bytes).unwrap();
+        let mut record = seal(&cipher, "claude", [1; NONCE_LEN], bytes).unwrap();
         assert!(!record.windows(bytes.len()).any(|part| part == bytes));
-        assert!(
-            open(&cipher, ProviderId::Claude, &record)
-                .unwrap()
-                .as_bytes()
-                == bytes
-        );
-        assert!(open(&cipher, ProviderId::Gpt, &record).is_err());
+        assert!(open(&cipher, "claude", &record).unwrap().as_bytes() == bytes);
+        assert!(open(&cipher, "gpt", &record).is_err());
         record[NONCE_LEN + 1] ^= 1;
-        let Err(problem) = open(&cipher, ProviderId::Claude, &record) else {
+        let Err(problem) = open(&cipher, "claude", &record) else {
             panic!("Modified record must not open");
         };
         assert!(!format!("{problem:?} {problem}").contains(input.as_str()));
-        assert!(open(&cipher, ProviderId::Claude, &record[..5]).is_err());
+        assert!(open(&cipher, "claude", &record[..5]).is_err());
     }
 }

@@ -1,7 +1,9 @@
-use akash_figures::{Frame, Line, Reading};
+use akash_figures::{Bars, Compare, Frame, Line, Reading, TimeTick};
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::support::{DAY, awkward, chance, daily, day, last, sales, sample};
+use crate::support::{
+    DAY, FIRSTS, HOUR, awkward, chance, daily, day, frames, inside, last, monthly, sales, sample,
+};
 
 const NAN: f64 = f64::NAN;
 
@@ -220,6 +222,41 @@ fn days_are_named_at_midnight_with_today_among_them() {
 }
 
 #[test]
+fn a_month_is_named_by_the_day_it_was_recorded_on() {
+    let (metric, frame) = (monthly(), Frame::new(400.0, 160.0));
+    let line = line(&metric, 180);
+    let bars = Bars::of(&metric, last(180), frame, 2.0).unwrap();
+    let both = Compare::of(&[&metric, &metric], last(180), frame).unwrap();
+    let days = |ticks: Vec<TimeTick>| -> Vec<i64> {
+        ticks.iter().map(|t| (t.at_ms - day(0)) / DAY).collect()
+    };
+    for ticks in [line.days(6), bars.days(6), both.days(6)] {
+        assert_eq!(days(ticks), FIRSTS);
+    }
+    assert_eq!(days(line.days(3)), [FIRSTS[1], FIRSTS[3], FIRSTS[5]]);
+    let stops = both.stops.iter().map(|stop| (stop.x, stop.at_ms));
+    assert!(stops.eq(line.spots.iter().map(|spot| (spot.x, spot.at_ms))));
+}
+
+#[test]
+fn a_recording_that_starts_at_noon_is_named_too() {
+    let mut metric = sales([1.0, 2.0]);
+    metric.step_ms = 36 * HOUR;
+    metric.points[0].at_ms = day(-2) + 12 * HOUR;
+    let line = Line::of(&metric, last(1).ending(1), Frame::new(400.0, 160.0)).unwrap();
+    assert_eq!(line.days(5).len(), 1);
+}
+
+#[test]
+fn a_stray_date_does_not_make_work_of_billions_of_days() {
+    let mut stray = sales([1.0, 2.0]);
+    stray.points[1].at_ms = i64::MAX / 10;
+    let metrics = [&sales([1.0, 2.0]), &stray];
+    let both = Compare::of(&metrics, last(30), Frame::new(400.0, 160.0)).unwrap();
+    assert_eq!(both.days(5).len(), 2);
+}
+
+#[test]
 fn a_pointer_finds_the_closest_day() {
     let line = line(&sales([1.0; 5]), 5);
     let found = [-50.0, 0.0, 49.0, 51.0, 399.0, 900.0, NAN].map(|x| line.nearest(x));
@@ -269,26 +306,13 @@ fn the_picture_points_at_the_days_the_words_name() {
 
 #[test]
 fn nothing_awkward_reaches_the_drawing() {
-    let frames = [
-        Frame::new(400.0, 160.0),
-        Frame::new(320.0, 90.0).inset(8.0, 40.0, 20.0, 8.0),
-        Frame::new(1.0, 1.0),
-        Frame::new(24.0, 200.0),
-        Frame::new(0.0, 0.0),
-        Frame::new(NAN, -5.0),
-        Frame::new(20.0, 20.0).inset(30.0, 30.0, 30.0, 30.0),
-    ];
     for (name, metric) in awkward() {
-        for frame in frames {
+        for frame in frames() {
             for days in [1, 7, 366] {
                 let Some(line) = Line::of(&metric, last(days), frame) else {
                     continue;
                 };
-                let inside = |(x, y): (f64, f64)| {
-                    let slack = 0.01;
-                    (frame.left - slack..=frame.right() + slack).contains(&x)
-                        && (frame.top - slack..=frame.bottom() + slack).contains(&y)
-                };
+                let inside = |point| inside(frame, point);
                 assert!(
                     line.spots.iter().all(|s| inside((s.x, s.y))),
                     "{name} {frame:?}"

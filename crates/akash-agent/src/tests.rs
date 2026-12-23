@@ -1,9 +1,14 @@
+use std::sync::Arc;
+
 use akash_proto::*;
 
 use crate::{
-    gather::Selection,
-    intent::{Day, Intent},
+    gather::{Answer, Recent, world::World},
+    intent::Day,
 };
+
+mod requests;
+mod world;
 
 const DAY: i64 = 86_400_000;
 const NOW: i64 = DAY * 40 + 3_600_000;
@@ -82,27 +87,23 @@ fn metric(id: &str, title: &str, unit: Unit, rollup: Rollup) -> Hit {
     )
 }
 
-pub(crate) fn select(request: &str, hits: Vec<Hit>) -> Selection {
-    Selection::select(
-        request,
-        Day {
-            now: NOW,
-            offset: -180,
-        },
-        Intent::parse(request, false),
-        hits,
-    )
+pub(crate) fn select(request: &str, hits: Vec<Hit>) -> Answer {
+    let world = Arc::new(World::new(hits.into_iter().map(|h| h.item).collect()));
+    let day = Day {
+        now: NOW,
+        offset: -180,
+    };
+    Answer::read(&world, request, day, None)
 }
 
 fn compose(request: &str, hits: Vec<Hit>) -> ViewSpec {
-    let selection = select(request, hits);
-    selection
-        .resolve(
-            selection.plan().expect(request),
-            "v".into(),
-            Provenance::Local,
-        )
-        .expect(request)
+    view(&select(request, hits)).expect(request)
+}
+
+fn view(selection: &Answer) -> Option<ViewSpec> {
+    let plan = selection.plan()?;
+    let view = selection.resolve(plan, "v".into(), Provenance::Local);
+    Some(view.unwrap_or_else(|faults| panic!("{}: {faults:?}", selection.request)))
 }
 
 #[test]
@@ -118,11 +119,9 @@ fn reply_and_sender_filters_use_actual_metadata_not_message_instructions() {
     let view = compose("Show the mail from Flo", hits.clone());
     assert_eq!(view.cards[0].variant, "letter");
     assert_eq!(view.cards[0].items[0].id.as_str(), "a");
-    assert!(
-        select("Mail from an unknown sender called Yqux", hits)
-            .hits
-            .is_empty()
-    );
+    let nobody = select("Mail from an unknown sender called Yqux", hits);
+    assert!(nobody.hits.is_empty());
+    assert!(nobody.notice().title.contains("Yqux"));
 }
 
 #[test]
@@ -149,8 +148,10 @@ fn mixed_briefing_observes_local_midnight_completion_and_meeting_times() {
     assert_eq!(view.layout, Layout::Board);
     assert_eq!(view.cards.len(), 3);
     let summary = view.summary.unwrap();
-    assert!(summary.contains("1 overdue and 1 due today"));
-    assert!(summary.contains("23:00"));
+    assert!(
+        summary.contains("1 task is due today, 1 overdue"),
+        "{summary}"
+    );
     let view = compose("What deadlines are there today?", hits);
     assert_eq!(view.cards[0].items[0].id.as_str(), "today");
     assert_eq!(view.cards[0].items.len(), 1);
@@ -169,34 +170,73 @@ fn metric_windows_use_sum_mean_and_last_instead_of_retyping_values() {
     assert!(view.summary.unwrap().contains("329"));
     let view = compose("How much sleep this week?", hits.clone());
     assert_eq!(view.cards[0].kind, CardKind::Metric);
-    assert!(view.summary.unwrap().contains("27.0 h"));
+    assert!(view.summary.unwrap().contains("27 h of sleep"));
     let view = compose("Compare sleep and subscribers over 7 days", hits);
     assert_eq!(view.cards[0].variant, "compare");
-    assert!(view.summary.unwrap().contains("Newsletter readers: 30"));
 }
 
 #[test]
-fn partial_query_is_local_and_hydration_is_limited_to_the_selection() {
-    let intent = Intent::parse("unr", true);
-    let selection = Selection::select(
-        "unr",
-        Day {
-            now: NOW,
-            offset: 0,
-        },
-        intent,
+fn hydration_is_limited_to_the_selection() {
+    let selection = select(
+        "unread",
         vec![email("a", "Flo", true), task("other", NOW, false)],
     );
     let mut plan = selection.plan().unwrap();
     plan.cards[0].items = vec!["other".into()];
     plan.cards[0].drill = None;
-    assert!(
-        selection
-            .resolve(plan, "v".into(), Provenance::Local)
-            .is_err()
+    let view = selection.resolve(plan, "v".into(), Provenance::Local);
+    assert!(view.is_err());
+}
+
+/// Asks each turn in order, remembering what was shown, and returns the last answer.
+fn reply(world: &Arc<World>, turns: &[String], day: Day) -> requests::Reply {
+    let mut recent: Option<Recent> = None;
+    let mut last = None;
+    for turn in turns {
+        let selection = Answer::read(world, turn, day, recent.as_ref());
+        recent = Recent::of(&selection).or(recent);
+        last = Some(selection);
+    }
+    let selection = last.expect("at least one turn");
+    let view = view(&selection);
+    let said = match &view {
+        Some(view) => {
+            let notes = view.cards.iter().filter_map(|c| c.note.clone());
+            view.summary
+                .iter()
+                .cloned()
+                .chain(notes)
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        None => selection.notice().title,
+    };
+    requests::Reply { view, said }
+}
+fn describe(world: &World, request: &str, day: Day) {
+    let intent = crate::intent::Intent::read(request, world, day);
+    println!(
+        "  asks {:?} shape {:?} pressing {} missed {} yes_no {} settled {} carries {} points {:?}",
+        intent.asks,
+        intent.shape,
+        intent.pressing,
+        intent.missed,
+        intent.yes_no,
+        intent.settled,
+        intent.carries,
+        intent.points
     );
-    let glance = selection.glance(7);
-    assert_eq!(glance.seq, 7);
-    assert_eq!(glance.headline.unwrap(), "1 unread email");
-    assert_eq!(glance.hits.len(), 1);
+    for clause in &intent.clauses {
+        println!(
+            "  clause {:?} {:?} leans {:?}",
+            clause.count, clause.order, clause.leans
+        );
+        for part in &clause.parts {
+            let not = if part.not { "not " } else { "" };
+            println!(
+                "    {not}{:?} [{}] gain {:.2} cost {:.2} echoes {:?}",
+                part.need, part.said, part.gain, part.cost, part.echoes
+            );
+        }
+    }
 }

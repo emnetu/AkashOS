@@ -3,6 +3,8 @@
 //! that has caught the light around the words, and the wall shows through. Either way it
 //! is drawn from what is written on it, so no two sheets are alike.
 
+use std::{cell::RefCell, collections::VecDeque, ops::Range};
+
 use leptos::{html, prelude::*};
 use wasm_bindgen::{Clamped, JsCast, closure::Closure};
 use web_sys::{
@@ -21,6 +23,9 @@ const TILE: usize = 128;
 static ORDER: &[u8; TILE * TILE] = include_bytes!("scatter.bin");
 /// A very large sheet on a dense screen gets coarser grain rather than a late first frame.
 const MOST_GRAINS: f32 = 2.0e6;
+/// How long drawing may hold up one frame, and how many rows it does at a time.
+const SLICE_MS: f64 = 5.0;
+const BAND: usize = 48;
 
 /// The numbers were chosen by eye, on the wall, with real mail on the sheet.
 struct Stuff {
@@ -237,11 +242,12 @@ fn blend<const N: usize>(from: [f32; N], to: [f32; N], share: f32) -> [f32; N] {
     std::array::from_fn(|i| from[i] + (to[i] - from[i]) * share)
 }
 
-/// Lets the grain fall, one to each pixel of the drawing. `size` is a pixel's width in CSS
-/// pixels. A grain is never simply there or not: that would read as spray paint.
+/// Lets the grain fall on some rows of a drawing, one to each pixel. `size` is a pixel's
+/// width in CSS pixels. A grain is never simply there or not: that would read as spray paint.
 fn scatter(
     density: &Density,
-    (columns, rows): (usize, usize),
+    columns: usize,
+    rows: Range<usize>,
     size: f32,
     seed: usize,
     stuff: &Stuff,
@@ -252,8 +258,8 @@ fn scatter(
         |amount: f32, order: f32, grain: f32| ((amount - order) * grain + amount).clamp(0.0, 1.0);
     let mesh = density.columns;
     let mut line = vec![[0.0; 3]; mesh];
-    let mut out = vec![0; columns * rows * 4];
-    for (row, pixels) in out.chunks_exact_mut(columns * 4).enumerate() {
+    let mut out = vec![0; columns * rows.len() * 4];
+    for (row, pixels) in rows.zip(out.chunks_exact_mut(columns * 4)) {
         let y = (row as f32 + 0.5) * size / MESH;
         let above = &density.points[y as usize * mesh..][..2 * mesh];
         for (column, value) in line.iter_mut().enumerate() {
@@ -304,7 +310,124 @@ fn scatter(
     out
 }
 
-fn draw(canvas: &HtmlCanvasElement) -> Option<()> {
+/// A sheet on its way to the wall. It is drawn out of sight, so that nobody sees it half
+/// done, and a little in each frame, so that the swarm never stumbles over it.
+struct Painting {
+    canvas: HtmlCanvasElement,
+    draft: HtmlCanvasElement,
+    pen: CanvasRenderingContext2d,
+    sheet: Sheet,
+    inks: Inks,
+    density: Option<Density>,
+    size: f32,
+    done: usize,
+}
+
+thread_local! {
+    static WAITING: RefCell<VecDeque<Painting>> = const { RefCell::new(VecDeque::new()) };
+}
+
+fn paint(canvas: &HtmlCanvasElement) {
+    let Some(painting) = Painting::of(canvas) else {
+        return;
+    };
+    let idle = WAITING.with_borrow_mut(|waiting| {
+        let idle = waiting.is_empty();
+        match waiting.iter_mut().find(|other| other.canvas == *canvas) {
+            Some(older) => *older = painting,
+            None => waiting.push_back(painting),
+        }
+        idle
+    });
+    if idle {
+        request_animation_frame(work);
+    }
+}
+
+fn work() {
+    let now = || window().performance().map_or(0.0, |clock| clock.now());
+    let started = now();
+    let more = WAITING.with_borrow_mut(|waiting| {
+        while let Some(painting) = waiting.front_mut() {
+            if !painting.canvas.is_connected() || painting.advance().is_none() {
+                waiting.pop_front();
+            }
+            if now() - started > SLICE_MS {
+                break;
+            }
+        }
+        !waiting.is_empty()
+    });
+    if more {
+        request_animation_frame(work);
+    }
+}
+
+impl Painting {
+    fn of(canvas: &HtmlCanvasElement) -> Option<Self> {
+        let (sheet, inks) = read(canvas)?;
+        let (full_w, full_h) = (sheet.width + 2.0 * REACH, sheet.height + 2.0 * REACH);
+        let dense = window().device_pixel_ratio().clamp(1.0, 3.0) as f32;
+        let dense = dense.min((MOST_GRAINS / (full_w * full_h)).sqrt());
+        let draft = document()
+            .create_element("canvas")
+            .ok()?
+            .unchecked_into::<HtmlCanvasElement>();
+        draft.set_width((full_w * dense) as u32);
+        draft.set_height((full_h * dense) as u32);
+        Some(Self {
+            canvas: canvas.clone(),
+            pen: pen(&draft)?,
+            draft,
+            sheet,
+            inks,
+            density: None,
+            size: 1.0 / dense,
+            done: 0,
+        })
+    }
+
+    /// Does one step, or returns `None` once it is hung up.
+    fn advance(&mut self) -> Option<()> {
+        let Some(density) = &self.density else {
+            self.density = Some(self.sheet.density());
+            return Some(());
+        };
+        let (columns, rows) = (self.draft.width(), self.draft.height());
+        let band = self.done..(self.done + BAND).min(rows as usize);
+        if !band.is_empty() {
+            let pixels = scatter(
+                density,
+                columns as usize,
+                band.clone(),
+                self.size,
+                self.sheet.seed as usize % 9_973,
+                self.sheet.stuff,
+                &self.inks,
+            );
+            let image = ImageData::new_with_u8_clamped_array(Clamped(&pixels), columns).ok()?;
+            self.pen
+                .put_image_data(&image, 0.0, self.done as f64)
+                .ok()?;
+            self.done = band.end;
+            return Some(());
+        }
+        self.canvas.set_width(columns);
+        self.canvas.set_height(rows);
+        pen(&self.canvas)?
+            .draw_image_with_html_canvas_element(&self.draft, 0.0, 0.0)
+            .ok()?;
+        let _ = self.canvas.set_attribute("data-drawn", "");
+        None
+    }
+}
+
+fn pen(canvas: &HtmlCanvasElement) -> Option<CanvasRenderingContext2d> {
+    Some(canvas.get_context("2d").ok()??.unchecked_into())
+}
+
+/// Everything the page knows about a sheet, read in one go.
+fn read(canvas: &HtmlCanvasElement) -> Option<(Sheet, Inks)> {
     let sheet = canvas.parent_element()?;
     let bounds = Rect::of(&sheet);
     // Layout sizes, so a view caught mid-transform is still drawn at its real size.
@@ -354,27 +477,7 @@ fn draw(canvas: &HtmlCanvasElement) -> Option<()> {
             (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
         }),
     };
-
-    let dense = window().device_pixel_ratio().clamp(1.0, 3.0) as f32;
-    let dense = dense.min((MOST_GRAINS / (full_w * full_h)).sqrt());
-    let (columns, rows) = ((full_w * dense) as usize, (full_h * dense) as usize);
-    let pixels = scatter(
-        &sheet.density(),
-        (columns, rows),
-        1.0 / dense,
-        sheet.seed as usize % 9_973,
-        sheet.stuff,
-        &inks,
-    );
-    let (across, down) = (columns as u32, rows as u32);
-    canvas.set_width(across);
-    canvas.set_height(down);
-    let pen = canvas
-        .get_context("2d")
-        .ok()??
-        .unchecked_into::<CanvasRenderingContext2d>();
-    let image = ImageData::new_with_u8_clamped_array_and_sh(Clamped(&pixels), across, down).ok()?;
-    pen.put_image_data(&image, 0.0, 0.0).ok()
+    Some((sheet, inks))
 }
 
 /// Where the lines of writing are, and anything marked `data-ink`.
@@ -441,7 +544,7 @@ pub fn Ground() -> impl IntoView {
             }
         });
         if let Some(canvas) = node.get_untracked() {
-            draw(&canvas);
+            paint(&canvas);
         }
     };
     Effect::new(move |_| {
@@ -547,7 +650,7 @@ mod tests {
             glint: [250.0; 3],
         };
         let density = sheet(lines(), &HAZE).density();
-        let pixels = scatter(&density, (472, 372), 1.0, 3, &HAZE, &inks);
+        let pixels = scatter(&density, 472, 0..372, 1.0, 3, &HAZE, &inks);
         let behind = &pixels[(136 * 472 + 236) * 4..][..4];
         assert!(behind[0] > 190 && (30..=51).contains(&behind[3]));
         assert_eq!(pixels[3], 0);

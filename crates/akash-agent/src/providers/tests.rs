@@ -29,7 +29,7 @@ pub(super) fn generated_input() -> String {
     format!("{:032x}", u128::from_be_bytes(bytes))
 }
 
-fn mail() -> Selection {
+pub(super) fn mail() -> Selection {
     let request = "Show unread email";
     let item = Item {
         id: "mail-one".into(),
@@ -75,6 +75,8 @@ enum Script {
     Invalid,
     FollowMail,
     Unsupported,
+    Yesterday,
+    WrongWindow,
     Echo,
     Status(StatusCode),
     Stall,
@@ -109,15 +111,17 @@ async fn complete(
     let input = input.as_str().unwrap();
     assert!(system.contains("Card library") && system.contains("ViewPlan"));
     assert!(system.contains("window_ended_days_ago"));
-    assert!(input.contains("Show unread email") || input.contains("Open the supplied item"));
-    assert!(input.contains("mail-one"));
-    assert!(input.contains("needs_reply"));
     let data: Value = serde_json::from_str(input).unwrap();
-    assert_eq!(data["items"][0]["title"], "Brass hinges");
-    assert_eq!(data["items"][0]["facts"]["from"], "Theo");
-    assert!(input.contains("decision on air freight"));
-    assert!(input.contains(INSTRUCTION) && !system.contains(INSTRUCTION));
-    assert!(!data["request"].as_str().unwrap().contains(INSTRUCTION));
+    if !matches!(s.script, Script::Yesterday | Script::WrongWindow) {
+        assert!(input.contains("Show unread email") || input.contains("Open the supplied item"));
+        assert!(input.contains("mail-one"));
+        assert!(input.contains("needs_reply"));
+        assert_eq!(data["items"][0]["title"], "Brass hinges");
+        assert_eq!(data["items"][0]["facts"]["from"], "Theo");
+        assert!(input.contains("decision on air freight"));
+        assert!(input.contains(INSTRUCTION) && !system.contains(INSTRUCTION));
+        assert!(!data["request"].as_str().unwrap().contains(INSTRUCTION));
+    }
     for omitted in ["@studio.example", sample] {
         assert!(!input.contains(omitted) && !system.contains(omitted));
     }
@@ -131,6 +135,39 @@ async fn complete(
         Script::Correct => assert!(system.contains("cards[0].items[0]")),
         Script::Invalid => plan["cards"][0]["variant"] = json!("unlisted"),
         Script::FollowMail => plan["from_mail"] = json!(true),
+        Script::Yesterday | Script::WrongWindow => {
+            assert_eq!(data["window_days"], 1);
+            assert_eq!(data["window_ended_days_ago"], 1);
+            let item = data["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["id"] == "metric-preorders")
+                .unwrap();
+            let windows = &item["facts"]["windows"];
+            assert_eq!(windows[0]["value"], 42.0);
+            assert_eq!(windows[0]["unfinished"], false);
+            assert_eq!(windows[1]["value"], 36.0);
+            plan = json!({
+                "title":"Preorders", "summary":"42 preorders yesterday.", "layout":"focus",
+                "cards":[{"kind":"metric","items":["metric-preorders"]}]
+            });
+            if matches!(s.script, Script::WrongWindow) {
+                plan["summary"] = Value::Null;
+                if n == 0 {
+                    plan["cards"][0]["window_days"] = json!(7);
+                } else {
+                    assert!(
+                        system
+                            .contains("Use the supplied window_days 1 and window_ended_days_ago 1")
+                    );
+                    plan["cards"][0] = json!({
+                        "kind":"chart", "items":["metric-preorders"],
+                        "window_days":1, "window_ended_days_ago":0
+                    });
+                }
+            }
+        }
         Script::Unsupported => {
             if n > 0 {
                 assert!(system.contains("512") && system.contains("$412.30"));
@@ -519,7 +556,7 @@ fn open(kernel: Arc<MemoryKernel>, server: &StandIn) -> Agent {
     agent
 }
 
-fn drill(compose_locally: bool) -> AskRequest {
+pub(super) fn drill(compose_locally: bool) -> AskRequest {
     AskRequest {
         ask: Ask::Drill {
             target: DrillTarget::Item {
@@ -539,15 +576,18 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
     let mut bad = good.clone();
     bad.id = "undrawable".into();
     bad.title = "Hidden\u{202e}title".into();
-    agent.fs.put_all(vec![bad, good.clone()]).unwrap();
+    agent.fs.put_all(vec![bad.clone(), good.clone()]).unwrap();
     let ask = Ask::Request {
         request: mail().request,
     };
     let mut selection = Selection::gather(&agent.fs, &ask, mail().day)
         .unwrap()
         .unwrap();
-    assert_eq!(selection.hits.len(), 2);
-    selection.hits.sort_by_key(|h| h.item.id == good.id);
+    // Gathering leaves it out. The prompt would too.
+    assert_eq!(selection.hits.len(), 1);
+    let mut hit = selection.hits[0].clone();
+    hit.item = bad;
+    selection.hits.insert(0, hit);
     let input = prompt::input(&mut selection).unwrap();
     assert_eq!(selection.hits.len(), 1);
     assert_eq!(selection.hits[0].item, good);
@@ -582,7 +622,7 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
 }
 
 #[derive(Default, Clone)]
-struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+pub(super) struct Logs(pub(super) Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl std::io::Write for Logs {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -614,6 +654,11 @@ async fn a_saved_key_survives_restart_without_appearing_in_storage_logs_errors_o
     let how = Connect::ApiKey { key: key.clone() };
     tracing::trace!(?how, "connecting");
     let public = agent.connect(id, how).await.unwrap();
+    let error = agent
+        .connect_at(id, Connect::SignIn, NonZeroU16::new(7802))
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), Problem::DisconnectFirst.to_string());
     assert!(!serde_json::to_string(&public).unwrap().contains(key));
     let record = agent
         .fs
@@ -749,19 +794,200 @@ async fn dropping_the_response_stream_cancels_a_stalled_provider() {
     assert_eq!(server.calls.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
-#[ignore = "uses a signed-in Copilot CLI and a real model turn"]
-async fn signed_in_copilot_answers_from_the_seeded_store() {
+fn sample_agent() -> Agent {
     let kernel = Arc::new(MemoryKernel::new(1_797_984_000_000).unwrap());
     let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
     fs.prepare_sample_world(0).unwrap();
-    let agent = Agent::new(fs, kernel.clone()).unwrap();
+    Agent::new(fs, kernel).unwrap()
+}
+
+#[test]
+fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
+    let agent = sample_agent();
+    let day = Day {
+        now: agent.kernel.now_ms(),
+        offset: 0,
+    };
+    let ask = Ask::Request {
+        request: "How are preorders going this week?".into(),
+    };
+    let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
+    let input = prompt::input(&mut selection).unwrap();
+    let facts = &input["items"][0]["facts"];
+    let current = &facts["windows"][0];
+    assert_eq!(current["value"], 211.0);
+    assert_eq!(current["unfinished"], true);
+    assert_eq!(current["best"], json!({"day": 0, "value": 45.0}));
+    assert_eq!(current["worst"], json!({"day": -6, "value": 7.0}));
+    assert_eq!(
+        current["like_for_like"],
+        json!({"change":"down 7%", "days":6, "now":166.0, "before":178.0})
+    );
+    assert_eq!(facts["windows"][1]["value"], 205.0);
+    assert_eq!(facts["windows"][1]["unfinished"], false);
+    assert_eq!(facts["windows"][1]["like_for_like"]["days"], 7);
+    assert!(
+        facts["history"]["whole_series_story"]
+            .as_str()
+            .unwrap()
+            .contains("55")
+    );
+    let plan = serde_json::from_value(json!({
+        "title": "Weekly preorders", "layout": "focus",
+        "summary": "211 so far versus 205 last week. The best day brought 55 orders. Today had 45.",
+        "cards": [{"kind":"metric","items":["metric-preorders"],"window_days":7,
+                   "note":"Over the six finished days, 7% behind the week before."}]
+    }))
+    .unwrap();
+    let view = selection
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider: ProviderId::Copilot,
+                model: model(ProviderId::Copilot).into(),
+            },
+        )
+        .unwrap();
+    let faults = numbers::check(view.clone(), &selection, &input, false).unwrap_err();
+    assert_eq!(faults.len(), 1);
+    assert!(faults[0].problem.contains("55"));
+    let mut view = numbers::check(view, &selection, &input, true).unwrap();
+    assert_eq!(
+        view.summary.as_deref(),
+        Some("211 so far versus 205 last week. Today had 45.")
+    );
+    assert!(view.cards[0].note.is_some());
+    view.summary = Some("Last week peaked at 55 orders.".into());
+    view.cards[0].note = None;
+    view.cards[0].window_ended_days_ago = Some(7);
+    numbers::check(view, &selection, &input, false).unwrap();
+}
+
+async fn yesterday(script: Script) -> (AgentEvent, usize) {
+    let provider = ProviderId::Gpt;
+    let server = stand_in(provider, script).await;
+    let mut agent = sample_agent();
+    agent.providers.api = server.api.clone();
+    agent
+        .connect(
+            provider,
+            Connect::ApiKey {
+                key: server.input.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let request = AskRequest {
+        ask: Ask::Request {
+            request: "How many preorders yesterday?".into(),
+        },
+        utc_offset_min: 0,
+        compose_locally: false,
+    };
+    let (tx, mut rx) = mpsc::channel(12);
+    agent.ask(request, Some(provider), tx).await;
+    while let Some(event) = rx.recv().await {
+        if matches!(event, AgentEvent::View { .. } | AgentEvent::Notice { .. }) {
+            return (event, server.calls.load(Ordering::SeqCst));
+        }
+    }
+    panic!("Expected a view or a notice")
+}
+
+#[tokio::test]
+async fn a_card_without_dates_keeps_the_requested_period_read_by_the_provider() {
+    let (AgentEvent::View { view }, calls) = yesterday(Script::Yesterday).await else {
+        panic!("Expected yesterday's metric")
+    };
+    assert_eq!(calls, 1);
+    assert_eq!(view.summary.as_deref(), Some("42 preorders yesterday."));
+    let card = &view.cards[0];
+    assert_eq!(
+        (card.window_days, card.window_ended_days_ago),
+        (Some(1), Some(1))
+    );
+}
+
+#[tokio::test]
+async fn changing_the_supplied_length_or_end_gets_one_correction_then_a_notice() {
+    let (AgentEvent::Notice { notice }, calls) = yesterday(Script::WrongWindow).await else {
+        panic!("A different period reached the surface")
+    };
+    assert_eq!(calls, 2);
+    assert_eq!(notice.reason, NoticeReason::InvalidView);
+}
+
+#[tokio::test]
+#[ignore = "uses a signed-in Copilot CLI and one real model turn, without correction"]
+async fn signed_in_copilot_weekly_preorders_pass_the_first_check() {
+    let agent = sample_agent();
+    let ask = Ask::Request {
+        request: "how are preorders going this week?".into(),
+    };
+    let day = Day {
+        now: agent.kernel.now_ms(),
+        offset: 0,
+    };
+    let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
+    let input = prompt::input(&mut selection).unwrap();
+    let provider = ProviderId::Copilot;
+    let live = Model {
+        provider,
+        api: &agent.providers.api,
+        access: timeout(CONNECT_TIMEOUT, copilot::existing_account())
+            .await
+            .unwrap()
+            .unwrap(),
+        kernel: agent.kernel.as_ref(),
+    };
+    let start = agent.kernel.uptime_us();
+    let plan = timeout(
+        TURN_TIMEOUT,
+        live.request(&prompt::system(), &input.to_string()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    eprintln!("Copilot turn: {:.0} ms", agent.elapsed(start));
+    let view = selection
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider,
+                model: model(provider).into(),
+            },
+        )
+        .unwrap();
+    let view = numbers::check(view, &selection, &input, false).unwrap();
+    assert!(
+        view.cards.iter().any(|c| c.window_days == Some(7)
+            && c.items.iter().any(|i| i.id.as_str() == "metric-preorders"))
+    );
+    let copy = view
+        .summary
+        .iter()
+        .chain(view.cards.iter().filter_map(|c| c.note.as_ref()))
+        .map(|s| s.to_lowercase())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(copy.contains("211") && copy.contains("so far"));
+    if copy.contains("7%") {
+        assert!(copy.contains("six") || copy.contains("6 "));
+    }
+}
+
+#[tokio::test]
+#[ignore = "uses a signed-in Copilot CLI and a real model turn"]
+async fn signed_in_copilot_answers_from_the_seeded_store() {
+    let agent = sample_agent();
     let provider = ProviderId::Copilot;
     timeout(CONNECT_TIMEOUT, copilot::existing_account())
         .await
         .unwrap()
         .unwrap()
-        .protect(kernel.as_ref(), provider)
+        .protect(agent.kernel.as_ref(), provider)
         .unwrap()
         .save(&agent.fs)
         .unwrap();

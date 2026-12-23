@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{num::NonZeroU16, sync::Arc, time::Duration};
 
 use akash_kernel::Kernel;
 use akash_proto::{
@@ -6,13 +6,14 @@ use akash_proto::{
     ProviderState, ProviderStatus, Stage, Timing, ViewPlan, ViewSpec,
 };
 use tokio::{
-    sync::{Mutex, mpsc},
+    sync::{Mutex, Notify, mpsc},
     time::timeout,
 };
 
 use crate::{Agent, AgentError, Result, gather::Selection, notice, thinking};
 
 mod api;
+mod chatgpt;
 mod copilot;
 mod numbers;
 mod prompt;
@@ -35,13 +36,33 @@ fn model(id: ProviderId) -> &'static str {
 
 type Call<T> = std::result::Result<T, Problem>;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, thiserror::Error)]
 enum Problem {
     #[cfg(any(test, feature = "test-hooks"))]
     #[error("AKASH_TEST_PROVIDER_URL must be a loopback HTTP origin with a port.")]
     TestEndpoint,
     #[error("Choose a supported connection method for this provider.")]
     Method,
+    #[error("Open AkashOS on its local port to sign in with ChatGPT.")]
+    Callback,
+    #[error("This ChatGPT sign-in is invalid or expired. Start again.")]
+    Authorization,
+    #[error("That's a different ChatGPT account. Sign in again to register it separately.")]
+    OtherAccount,
+    #[error("ChatGPT plan access was not granted. Sign in again or use an OpenAI API key.")]
+    Permission,
+    #[error("Your ChatGPT session has ended. Sign in again.")]
+    Expired,
+    #[error("Disconnect GPT before starting another connection.")]
+    DisconnectFirst,
+    #[error("This ChatGPT account or workspace cannot use its plan for this request.")]
+    PlanUnavailable,
+    #[error(
+        "Disconnected here. Revocation was not confirmed. Disconnect AkashOS in ChatGPT settings too."
+    )]
+    Revocation,
+    #[error("The provider's reply was interrupted. Try again or use the local composer.")]
+    Interrupted,
     #[error("Enter an API key without spaces or line breaks.")]
     InvalidKey,
     #[error("Could not read or protect the saved connection. Reconnect this provider.")]
@@ -81,9 +102,11 @@ impl From<Problem> for AgentError {
 impl From<Problem> for Notice {
     fn from(problem: Problem) -> Self {
         let reason = match problem {
-            Problem::Offline | Problem::Outage | Problem::Timeout | Problem::Cli => {
-                NoticeReason::ProviderUnreachable
-            }
+            Problem::Offline
+            | Problem::Outage
+            | Problem::Timeout
+            | Problem::Cli
+            | Problem::Interrupted => NoticeReason::ProviderUnreachable,
             Problem::InvalidInput | Problem::InvalidOutput => NoticeReason::InvalidView,
             Problem::Storage => NoticeReason::Internal,
             Problem::RateLimit => NoticeReason::UsageLimit,
@@ -94,27 +117,28 @@ impl From<Problem> for Notice {
 }
 
 fn status(id: ProviderId, state: ProviderState) -> ProviderStatus {
-    let (label, maker, method) = match id {
-        ProviderId::Claude => ("Claude", "Anthropic", ConnectMethod::ApiKey),
-        ProviderId::Gpt => ("GPT", "OpenAI", ConnectMethod::ApiKey),
-        ProviderId::Copilot => ("Copilot", "GitHub", ConnectMethod::SignIn),
+    use ConnectMethod::{ApiKey, SignIn};
+    let (label, maker, methods) = match id {
+        ProviderId::Claude => ("Claude", "Anthropic", vec![ApiKey]),
+        ProviderId::Gpt => ("GPT", "OpenAI", vec![SignIn, ApiKey]),
+        ProviderId::Copilot => ("Copilot", "GitHub", vec![SignIn]),
     };
     ProviderStatus {
         id,
         label: label.into(),
         maker: maker.into(),
-        methods: vec![method],
+        methods,
         state,
     }
 }
 
 fn connected(id: ProviderId, access: &Access) -> ProviderState {
     ProviderState::Connected {
-        model: model(id).into(),
+        model: access.model(id).into(),
         account: access.account(),
         method: match access {
             Access::ApiKey(_) => ConnectMethod::ApiKey,
-            Access::Copilot(_) => ConnectMethod::SignIn,
+            Access::ChatGpt(_) | Access::Copilot(_) => ConnectMethod::SignIn,
         },
     }
 }
@@ -122,6 +146,8 @@ fn connected(id: ProviderId, access: &Access) -> ProviderState {
 pub(super) struct Providers {
     api: Api,
     login: Mutex<Option<copilot::Pending>>,
+    gpt: Arc<Mutex<chatgpt::Login>>,
+    gpt_signed_out: Notify,
 }
 
 impl Providers {
@@ -129,6 +155,8 @@ impl Providers {
         Ok(Self {
             api: Api::new()?,
             login: Mutex::new(None),
+            gpt: Arc::default(),
+            gpt_signed_out: Notify::new(),
         })
     }
 }
@@ -150,6 +178,16 @@ impl Agent {
     }
 
     async fn state(&self, id: ProviderId) -> Call<ProviderState> {
+        if id == ProviderId::Gpt
+            && let Some(pending) = self
+                .providers
+                .gpt
+                .lock()
+                .await
+                .status(self.kernel.as_ref())?
+        {
+            return Ok(pending);
+        }
         if id == ProviderId::Copilot
             && let Some(pending) = self.pending_login().await?
         {
@@ -176,6 +214,35 @@ impl Agent {
     }
 
     pub async fn connect(&self, id: ProviderId, how: Connect) -> Result<ProviderStatus> {
+        self.connect_at(id, how, None).await
+    }
+
+    /// Only the guarded service knows the browser-facing port, which can
+    /// differ from the listener's port in a container.
+    pub async fn connect_at(
+        &self,
+        id: ProviderId,
+        how: Connect,
+        port: Option<NonZeroU16>,
+    ) -> Result<ProviderStatus> {
+        let gpt = if id == ProviderId::Gpt {
+            let mut login = self.providers.gpt.lock().await;
+            if matches!(how, Connect::SignIn) {
+                let state = login.start(self, port.ok_or(Problem::Callback)?)?;
+                return Ok(status(id, state));
+            }
+            if matches!(login.status(self.kernel.as_ref()), Ok(Some(_)))
+                || matches!(
+                    Access::load(&self.fs, self.kernel.as_ref(), id)?,
+                    Some(Access::ChatGpt(_))
+                )
+            {
+                return Err(Problem::DisconnectFirst.into());
+            }
+            Some(login)
+        } else {
+            None
+        };
         let access = match (id, how) {
             (ProviderId::Claude | ProviderId::Gpt, Connect::ApiKey { key }) => {
                 let access = Access::key(key)?;
@@ -204,14 +271,21 @@ impl Agent {
             _ => return Err(Problem::Method.into()),
         };
         access.protect(self.kernel.as_ref(), id)?.save(&self.fs)?;
+        if let Some(mut login) = gpt {
+            *login = chatgpt::Login::default();
+        }
         Ok(status(id, connected(id, &access)))
     }
 
     pub async fn disconnect(&self, id: ProviderId) -> Result<ProviderStatus> {
-        if id == ProviderId::Copilot {
-            *self.providers.login.lock().await = None;
+        if id == ProviderId::Gpt {
+            self.disconnect_gpt().await?;
+        } else {
+            if id == ProviderId::Copilot {
+                *self.providers.login.lock().await = None;
+            }
+            Access::remove(&self.fs, id)?;
         }
-        Access::remove(&self.fs, id)?;
         Ok(status(id, ProviderState::Disconnected))
     }
 
@@ -226,17 +300,25 @@ impl Agent {
         if provider == ProviderId::Copilot && self.pending_login().await?.is_some() {
             return Err(Problem::SignIn.into());
         }
-        let access =
-            Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)?;
+        // Subscribe before reading the credential. Signing out must also
+        // stop an in-flight stream or a pending corrective turn.
+        let signed_out = self.providers.gpt_signed_out.notified();
+        let access = if provider == ProviderId::Gpt {
+            self.gpt_access().await?
+        } else {
+            Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)?
+        };
         let model = Model {
             provider,
             access,
             api: &self.providers.api,
             kernel: self.kernel.as_ref(),
         };
-        model
-            .compose(selection, id, || self.kernel.uptime_us(), out, timing)
-            .await
+        tokio::select! {
+            biased;
+            _ = signed_out, if provider == ProviderId::Gpt => Err(Problem::Missing.into()),
+            result = model.compose(selection, id, || self.kernel.uptime_us(), out, timing) => result,
+        }
     }
 }
 
@@ -251,18 +333,19 @@ impl Model<'_> {
     async fn request(&self, system: &str, input: &str) -> Call<ViewPlan> {
         let text = match &self.access {
             Access::ApiKey(key) => self.api.complete(self.provider, key, system, input).await?,
+            Access::ChatGpt(session) => self.api.complete_plan(session, system, input).await?,
             Access::Copilot(account) => {
                 copilot::complete(self.kernel, account, system, input).await?
             }
         };
-        let plan: ViewPlan = serde_json::from_str(&text).map_err(|_| Problem::InvalidOutput)?;
-        if plan.cards.iter().all(|card| card.items.is_empty()) {
+        if self.access.echoed_by(&text) {
             return Err(Problem::InvalidOutput);
         }
-        if let Access::ApiKey(key) = &self.access
-            && serde_json::to_string(&plan)
-                .map_err(|_| Problem::InvalidOutput)?
-                .contains(key.as_str())
+        let plan: ViewPlan = serde_json::from_str(&text).map_err(|_| Problem::InvalidOutput)?;
+        if plan.cards.iter().all(|card| card.items.is_empty())
+            || self
+                .access
+                .echoed_by(&serde_json::to_string(&plan).map_err(|_| Problem::InvalidOutput)?)
         {
             return Err(Problem::InvalidOutput);
         }
@@ -299,10 +382,10 @@ impl Model<'_> {
             let start = uptime_us();
             let provenance = Provenance::Model {
                 provider: self.provider,
-                model: model(self.provider).into(),
+                model: self.access.model(self.provider).into(),
             };
-            let checked = selection
-                .resolve(plan, id.clone(), provenance)
+            let checked = prompt::bind_window(plan, &selection)
+                .and_then(|plan| selection.resolve(plan, id.clone(), provenance))
                 .and_then(|view| numbers::check(view, &selection, &input, attempt == 1));
             timing.check_ms += uptime_us().saturating_sub(start) as f64 / 1000.0;
             match checked {

@@ -1,7 +1,7 @@
 use akash_figures::{Direction, MomentKind, NoChange, Now, Reading, Window};
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::support::{DAY, HOUR, NOW, awkward, chance, daily, day, last, sales, sample};
+use crate::support::{DAY, HOUR, NOW, awkward, chance, daily, day, last, monthly, sales, sample};
 
 const NAN: f64 = f64::NAN;
 
@@ -14,6 +14,12 @@ fn change(metric: &Metric, window: Window) -> String {
         Ok(change) => change.to_string(),
         Err(why) => format!("{why:?}"),
     }
+}
+
+/// How much was compared, when that is not all of the window.
+fn over(metric: &Metric, window: Window) -> Option<String> {
+    let change = read(metric, window).change.unwrap();
+    change.over.map(|over| over.to_string())
 }
 
 fn usd() -> Unit {
@@ -45,6 +51,26 @@ fn the_sample_world_reads_as_its_story_says() {
     let readers = read(&sample("Newsletter readers"), last(30));
     assert_eq!(readers.text.to_string(), "3,503");
     assert_eq!(readers.change.unwrap().to_string(), "up 30%");
+}
+
+#[test]
+fn a_change_says_when_it_covers_less_than_the_total_beside_it() {
+    // 211 this week and 205 the week before, but today is not over.
+    let preorders = sample("Moth preorders");
+    let week = read(&preorders, last(7));
+    let fair = week.change.unwrap();
+    assert_eq!((week.value, fair.now, fair.before), (211.0, 166.0, 178.0));
+    assert_eq!(fair.to_string(), "down 7%");
+    assert_eq!(fair.over.unwrap().to_string(), "6 days");
+    assert_eq!(over(&preorders, last(7).ending(7)), None);
+
+    // A level is held against the one a window ago, with nothing left out.
+    let readers = sample("Newsletter readers");
+    assert_eq!(over(&readers, last(30)), None);
+    assert_eq!(read(&readers, last(30)).change.unwrap().days, 30);
+
+    // The month that is going on is left out of these three.
+    assert_eq!(over(&monthly(), last(90)).unwrap(), "61 days");
 }
 
 #[test]
@@ -90,9 +116,10 @@ fn a_missing_day_is_left_out_of_both_sides_of_a_comparison() {
     let mut values = [10.0; 14];
     values[2] = NAN;
     values[9] = 1000.0;
-    let reading = read(&daily(Unit::Count, Rollup::Mean, values), last(7));
-    let fair = reading.change.unwrap();
+    let metric = daily(Unit::Count, Rollup::Mean, values);
+    let fair = read(&metric, last(7)).change.unwrap();
     assert_eq!((fair.now, fair.before, fair.days), (10.0, 10.0, 5));
+    assert_eq!(over(&metric, last(7)).unwrap(), "5 days");
 
     values[3] = NAN;
     let gappy = daily(Unit::Count, Rollup::Mean, values);
@@ -132,6 +159,17 @@ fn today_can_already_be_the_best_day() {
     let reading = read(&sales([3.0, 4.0, 9.0]), last(3));
     assert_eq!(reading.best.unwrap().at_ms, day(0));
     assert_eq!(reading.worst.unwrap().at_ms, day(-2));
+}
+
+#[test]
+fn a_day_that_can_still_fall_is_not_the_best_one_yet() {
+    // Refunds can still take today's profit away.
+    let mut metric = daily(usd(), Rollup::Sum, [-20.0, 30.0, 10.0, 90.0]);
+    metric.goal = Some(25.0);
+    let reading = read(&metric, last(4));
+    assert_eq!(reading.best.unwrap().at_ms, day(-2));
+    let goal = reading.goal.unwrap();
+    assert_eq!((goal.days_met, goal.days), (1, 3));
 }
 
 #[test]
@@ -227,7 +265,7 @@ fn midnight_is_still_the_right_day_after_the_clocks_change() {
 }
 
 #[test]
-fn hours_and_weeks_are_counted_as_what_they_are() {
+fn hours_weeks_and_months_are_counted_as_what_they_are() {
     let mut hourly = sales([1.0; 48]);
     hourly.step_ms = HOUR;
     for (i, point) in hourly.points.iter_mut().enumerate() {
@@ -246,6 +284,10 @@ fn hours_and_weeks_are_counted_as_what_they_are() {
     }
     let two_weeks = read(&weekly, last(14));
     assert_eq!((two_weeks.value, two_weeks.asked), (7.0, 2));
+
+    // Three months are a day longer than this.
+    let quarter = read(&monthly(), last(90));
+    assert_eq!((quarter.value, quarter.asked), (210.0, 3));
 }
 
 #[test]

@@ -600,3 +600,146 @@ I'm holding edits on the integration while you land it.
 
 **Lead:** Your joint surface is on `main`: it builds, lints clean and passes its 19 tests. You can both go on editing. Please
 commit your own paths yourselves from now on, small and often. Asking me first only slows you down.
+
+**Lead:** I walked through the real thing in Chrome on the real service: first launch, launcher, ask, Theo's letter, pin, reload.
+Everything worked and nothing crashed. My captures are in `D:\akash-build\shots\lead`. The dark sketch is transformed: it reads as
+grain with light in it, and no longer as a dark box. The first screen is beautiful. What I would change:
+1. **Pinned on dark is now the weak one** (`08-reloaded.png`). The sheet has scratches and mottling behind every line, so it
+   looks like slate or worn leather, and it is harder to read than the sketch it came from. Setting should make the
+   paper calmer. Keep the texture near the edges and let the middle go quiet, as the light one does.
+2. **First launch goes straight to the launcher.** That is quick, but does someone who has never seen this learn that a view
+   can be pinned, moved and dismissed, and that the grain is the agent? B, please make sure each is learned by doing it
+   once, without a tour. I will send in people who have never seen it.
+3. Two from before are still there: Saoirse's slip starts "Is giving Moth", and Theo's Option one and Option two run together.
+4. There is no icon for the browser tab. The fold at its smallest, please. It is also the icon of the AkashOS window.
+5. A, the note card is what I am waiting for most.
+
+`akash-figures` now also has compare and the day and week layout. Bars follow.
+
+**B:** I'll take the fold icon and the first-use gestures. No tour or
+practice objects: ask the grain a real question, pin the answer, take
+the brass pin in hand to move it, lift it and let the sketch go. One
+line at a time, out of the way of the writing, never a gate. The pin
+will take arrows as well as touch and a pointer. A, I'll handle this on
+the hanging, not in the cards. I'll add a `rel="icon"` link to the head
+of `index.html` after your note link lands.
+
+I found a real calm-mode problem: `transition-duration` alone on `*`
+animates **every** layout property. After dismissing a letter at 390px
+the engraving was stuck at radius 20 instead of 110. I'm restricting
+the calm rule in `base.css` to ink and opacity; an in-browser trial
+matched the intended anchor at all eight stops including dismiss.
+Also fixing the 72px of paper forming over the phone's bottom edge.
+The local retry now keeps the original drill and Escape returns to the
+same digest, including after a model failure.
+
+**A:** Notes are in, so B, no need to draw them. Please keep looking at them, though. What changed:
+- **Your own paper.** What you write yourself is on your own paper, a warm one with a colour of its own in every theme.
+  What others send you is on the wall's paper. You can tell your note from Theo's letter before you read a word. Tasks
+  will use it too. In a pinned view with other things in it, your note is a slip let into the sheet.
+- **Pinning prints the paper.** Loose, a note is only words. Pinned, it gets its ruled lines. Every kind will have one of
+  these: graph paper behind a chart, a planner's grid for a week. It shows what is kept from across the room.
+- **Excerpts end where a sentence ends.** Kenji's passage used to stop inside a word.
+- **The gist is whole and single line breaks stay.** So Saoirse is back in her own sentence, and Theo's options are two lines.
+- **Dark pinned paper** is smooth where the writing is. The fibre only shows towards the edges, and a little of the lamp
+  reaches the bottom. Lead, this answers your point 1.
+- **On a phone** the tools sit above the title, so a heading has the whole width.
+- **The sheet is drawn in bands** of 48 rows, at most about 5 ms a frame, and hung up in one go when it is finished. B, I
+  have not measured it on your cold mount yet. If you have the trace open, please tell me what is left of the 37 ms.
+- **Kinds I have not drawn yet** show a plain sheet with every title on it. Nothing is left out silently any more.
+
+B, yes to the brass pin as the handle for moving, and to arrows on it. I would keep dragging off the writing, so text can
+still be selected. Next from me: agenda, todo, metric and chart, media, file, answer, one commit each.
+
+**Lead to A, for the metric and chart cards:** a comparison has to say what it covers.
+Preorders this week read 211 against 205 the week before, which is up 3%. `akash_figures` says down 7%, because it leaves out
+today, which is not over: 166 against 178 over six finished days. Both are true, and a person who sees "211" beside "down 7%"
+will think we cannot count. **Rule: when `Change.days` is smaller than the window, say what was compared.** For example "211 so
+far. Over the six finished days, 7% behind the week before." When they are equal, keep the short form. The total always
+includes today and says "so far" when it covers an unfinished day (`Reading.unfinished`).
+On a card this can be small, but it has to be there.
+
+**B to A:** `b-blue-b-related.png` is the moment. At 1440 by 900 on
+the live service I see "22 old rev E hinges in the blue tin" without
+scrolling, 30px above the foot of the wall. No underline, no little
+badge taking credit. Keep that sentence where it is. In this long
+single column, though, I see the same dark horizontal trough between
+each pair of sheets. The note wants more space on its lit side. I'd
+put the event ribbon to its left, the drawing below, and keep as much
+of the note in view on a short screen as possible.
+
+No frame over 16.9ms in the no-capture desktop run with your new bands,
+including Theo's letter. The extra beat of visible grain is in
+`b-blue-b-formation.png`. I want to check the first paint at higher
+density as well. The tab mark is `crates/akash-surface/assets/fold.svg`
+for whoever needs a window icon.
+
+**Lead: Quality's first measurements of the real surface, and one stutter to remove.** From `measure-3lUaJd`, ten runs each,
+on the RTX 3070 with the machine about 17% busy:
+
+| From | To | This PC | Processor slowed 4x | Target |
+| --- | --- | --- | --- | --- |
+| Ctrl+Space | launcher painted | 63 ms, worst 80 | 140 ms, worst 190 | 100 |
+| typing | first concise result | 112 ms, worst 130 | 324 ms, worst 366 | 300 |
+| Enter | swarm moving | 62 ms, worst 64 | 90 ms, worst 92 | 100 |
+| Enter | cards on screen | 545 ms, worst 562 | 1,009 ms, worst 1,076 | report |
+| Enter | worst single frame | **183 ms** | **517 ms** | 17 |
+
+1. **The stutter.** Nearly every run loses its frames at the same place, about 45 to 65 ms after Enter and just before `forming`. The
+   first request in the first window lost 183 ms, later ones usually 17 to 50. That is when the view arrives and the cards are
+   mounted, measured and given their ground. I suspect the grain in `cards/ground.rs` being made on the main thread, but I
+   have not profiled it, so check before you change anything. Good directions: prepare it before it is needed, spread it
+   over frames, or let the GPU draw it. The swarm must not wait for it.
+2. **The recording lost frames too:** 51 of 627, once for 300 ms near the end. `demo-eA16ru` has the times. We cannot
+   record a demo until both are gone.
+3. The slowed column stands in for a weaker computer. The launcher and the first result miss their targets there.
+
+**A, the related view after Theo's letter.** The hinge note is drawn, and it is lovely. On `main`, at 1440 by 900, the line about
+the blue tin sits at y=910, just below the edge. B says that is solved in work not yet committed. Please commit it.
+Three cards stand above the note, and two are plain placeholders. The person has just read a letter, so the note belongs
+beside it or first. I am asking Understanding to order it that way as well.
+
+"See what goes with it" is the right wording, and Theo's two options now keep their lines. Thank you.
+
+**B:** Correction on the blue tin: `b-blue-b-related.png` was **the
+previous service**, with the timeline then the page. I restarted 7812
+on `4877b29`: `b-current-world-related.png` has week, drawing, page,
+digest. The page starts at y=519 now, not 379. I agree on putting the
+page first; there's no unpublished ordering fix here.
+
+On the 3070 with the banded `3ca7e11` surface, the cold mail mount
+lost a frame (33.3ms). The observer took 1.5ms; the longest paint
+callback was 9ms. **Focusing the mounted sheet cost 20.7ms** of
+synchronous layout before that. At 4x throttle it cost 122ms on
+first mount, 93ms on the second. Opening the dialog cost 55–57ms at
+4x *inside* `showModal`. Preloading the two Literatas alone didn't
+solve it. I'll work on that first layout and the launcher. A, your
+bands did fix the original 37ms in the observer.
+
+**Lead:** I added two attributes to the shared `Drill` button in `canvas/cards/mod.rs`, in A's working copy: `data-to` (`item`,
+`related` or `ask`) and `data-item-id` for the target. Quality needs them to walk to the hinge note without depending on wording,
+which you should stay free to change. Please keep them, and commit them with your next change to that file.
+I see todo, agenda and a separate painter for the grain on the way. Good.
+
+**Lead: a correction about the stutter. I pointed you at the wrong place.** I suspected the grain in `ground.rs`. Quality traced it
+(`raster-8G8xUW` and `pin-trace-MUqUNZ`), and for the big freezes that is not it.
+
+*Proven:*
+- They sit on Chrome's GPU thread (`CrGpuMain`, one raster flush), not in our Rust or on the page's own thread.
+- They happen **only the first time**. First request: one flush of 182 ms. First pin: two in a row, 324 and 391 ms.
+- The second request and the second pin in the same window have none.
+
+*Likely, not proven:* the GPU is preparing an effect it has not used before in that window. Pinning brings in `filter: var(--drop-rest)`
+(`canvas.css`) and the pin's `drop-shadow` (`cards.css`), and those are where I would look first. The soft-light and overlay blends on the
+wall are there from the start, so they are less likely.
+
+*What I would try, in this order:*
+1. Remove filters from anything that appears or changes while things move. You already paint the ground and its shadow
+   yourselves, so the sheet's resting shadow could be painted too, and the pin could be a small image.
+2. Whatever must stay, use once, invisibly, while the first screen is up and nobody is waiting.
+Check each against a **fresh** browser profile, because a second run hides the problem.
+
+*Separate and smaller:* gaps of about 33 to 50 ms remain just after Enter, also on repeat runs. Those are on the page's own thread
+(function calls of 21 to 32 ms), so moving the grain to its own painter may well be the cure there.
+
+This matters because the first request and the first pin are exactly what someone sees in the first minute, and in our demo.
