@@ -4,7 +4,7 @@ use akash_proto::{Need, Offer, Pace};
 use leptos::{either::Either, prelude::*};
 
 use super::super::{
-    flag, focus,
+    areas, flag, focus,
     icon::{Icon, Sign},
     place::Name,
     state::{Key, Place, World},
@@ -37,11 +37,22 @@ impl Looks {
     }
 }
 
-/// `all` answers are there where only one or two projects share the window. Elsewhere it is
-/// the suggested one, and the others stand in the project itself.
+/// When only so many share the window, `among` says so, and there is room for what goes on
+/// in this one. With one or two of them, all answers are there. Elsewhere it is the suggested
+/// one, and the others stand in the project itself.
 #[component]
-pub fn Tile(place: Place, needs: Needs, #[prop(optional)] all: Signal<bool>) -> impl IntoView {
+pub fn Card(
+    place: Place,
+    needs: Needs,
+    #[prop(optional)] among: Option<Memo<usize>>,
+) -> impl IntoView {
     let world = World::expect();
+    let all = move || among.is_some_and(|count| count.get() < 3);
+    let room = Signal::derive(move || match among.map(|count| count.get()) {
+        Some(0 | 1) => 8,
+        Some(2) => 5,
+        _ => 3,
+    });
     let need = Memo::new(move |_| {
         needs.with(|needs| {
             let own = needs.iter().find(|(_, at)| *at == place.key);
@@ -84,7 +95,7 @@ pub fn Tile(place: Place, needs: Needs, #[prop(optional)] all: Signal<bool>) -> 
         move || place.desk && place.things.with(Vec::is_empty) && looks.get() == Looks::Quiet;
     view! {
         <article
-            class="w-tile"
+            class="w-card"
             role="listitem"
             id=format!("card-{}", place.key)
             data-testid="place-card"
@@ -93,6 +104,7 @@ pub fn Tile(place: Place, needs: Needs, #[prop(optional)] all: Signal<bool>) -> 
             data-chosen=move || world.at.get().place == Some(place.key)
             hidden=bare
         >
+            <div class="w-tile">
             <button
                 class="project-row w-way-in"
                 class:quiet=move || looks.get() == Looks::Quiet
@@ -112,7 +124,11 @@ pub fn Tile(place: Place, needs: Needs, #[prop(optional)] all: Signal<bool>) -> 
                     (looks.get() == Looks::Working).then(|| view! { <Activity seed=place.key /> })
                 }}
             </button>
-            {move || need.get().map(|need| view! { <Answers place need all=all.get() /> })}
+            {move || need.get().map(|need| view! { <Answers place need all=all() /> })}
+            </div>
+            {among
+                .and_then(|_| areas::brief(world, place, room))
+                .map(|facts| view! { <div class="w-nearby">{facts}</div> })}
         </article>
     }
 }
@@ -142,8 +158,9 @@ fn Answers(place: Place, need: Need, all: bool) -> impl IntoView {
         let label = offer.label.clone();
         let press = move |_| {
             if offer.way_back {
-                world.run(offer.deed.clone());
+                // The answer goes away with its question, and the focus stays in the card.
                 focus::to_card(world, Some(place.key));
+                world.run(offer.deed.clone());
             } else {
                 // What can't be undone is decided where all of it can be read.
                 flag::show(world, place, &need);

@@ -35,12 +35,21 @@
   font-size: var(--read-size);
 }
 
-/* A project */
+/* A project: its name leads there. An answer stands beside it, and below it what goes on
+   there, where few enough share the window. */
+
+.w-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 
 .w-tile {
+  flex: 1;
   display: flex;
   align-items: center;
   min-width: 0;
+  min-height: 0;
   border-radius: var(--radius-row);
 }
 
@@ -82,7 +91,7 @@
   opacity: 1;
 }
 
-.w-words small {
+.w-words > small {
   display: -webkit-box;
   overflow: hidden;
   margin-top: var(--step);
@@ -108,11 +117,11 @@
   margin-left: auto;
 }
 
-.w-tile:is([data-looks="working"], [data-looks="broken"]) .project-name {
+.w-card:is([data-looks="working"], [data-looks="broken"]) .project-name {
   font-size: var(--size-summary);
 }
 
-.w-tile:not([data-looks="quiet"]) small {
+.w-card:not([data-looks="quiet"]) .w-words > small {
   margin-top: var(--space-1);
   color: var(--body);
   font-size: var(--size-control);
@@ -121,26 +130,23 @@
 
 /* One that waits for an answer, or has just got it */
 
-.w-tile:is([data-looks="asks"], [data-looks="answered"]),
-.w-briefing[data-first] .w-tile {
+.w-card:is([data-looks="asks"], [data-looks="answered"]) .w-tile {
   min-height: var(--height-decision);
   background: var(--surface);
   box-shadow: var(--rim);
 }
 
-.w-tile:is([data-looks="asks"], [data-looks="answered"]) .w-way-in,
-.w-briefing[data-first] .w-way-in {
+.w-card:is([data-looks="asks"], [data-looks="answered"]) .w-way-in {
   gap: var(--space-3);
   padding-block: var(--space-2);
   padding-left: var(--space-4);
 }
 
-.w-tile:is([data-looks="asks"], [data-looks="answered"]) .project-name,
-.w-briefing[data-first] .project-name {
+.w-card:is([data-looks="asks"], [data-looks="answered"]) .project-name {
   font-size: var(--size-sentence);
 }
 
-.w-tile[data-looks="asks"] .w-marker {
+.w-card[data-looks="asks"] .w-marker {
   color: var(--needs);
 }
 
@@ -181,7 +187,7 @@
   container: column / inline-size;
 }
 
-.w-column .w-tile {
+.w-column .w-card {
   --least: var(--row-least);
   --row: clamp(var(--least), 100cqh / var(--quiet-rows), 56px);
   flex: 0 1 var(--row);
@@ -192,44 +198,17 @@
   grid-column: span 2;
 }
 
-.w-column[data-kind="working"] .w-tile {
+.w-column[data-kind="working"] .w-card {
   --least: var(--work-least);
   --row: clamp(var(--least), 100cqh / var(--work-rows), 84px);
 }
 
 /* It grows where it is, and what stands below it gives way first. */
-.w-column .w-tile[data-looks="asks"] {
+.w-column .w-card[data-looks="asks"] {
   flex: 0 0 auto;
   margin-block: var(--space-1);
 }
 
-.w-column .w-tile[data-looks="asks"] ~ .w-tile {
+.w-column .w-card[data-looks="asks"] ~ .w-card {
   flex-shrink: 1000;
-}
-
-@container column (width < 19em) {
-  .w-tile[data-looks="asks"] {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .w-column .w-tile .w-way-in {
-    align-items: start;
-    gap: var(--space-2);
-    padding-inline: var(--space-3);
-  }
-
-  .w-column .w-tile[data-looks="asks"] :is(.project-name, small) {
-    font-size: var(--size-control);
-  }
-
-  .w-column .w-tile[data-looks="asks"] .project-name {
-    font-size: var(--size-ask);
-  }
-
-  .w-column .w-answer {
-    justify-content: start;
-    min-height: var(--height-quiet);
-    margin: 0 var(--space-3) var(--space-1) calc(var(--space-3) + var(--icon) + var(--space-2));
-  }
 }
