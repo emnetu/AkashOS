@@ -461,7 +461,7 @@ impl Work {
     }
 
     /// Goes to the choice between two versions of a file.
-    pub fn to_choice(&self, file: File) {
+    pub fn to_choice(self, file: File) {
         if let Some(thing) = self.thing() {
             focus::to_field(self.area.world, thing, file.choice());
         }

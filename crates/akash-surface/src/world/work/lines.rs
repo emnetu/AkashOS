@@ -149,7 +149,6 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             tabindex="0"
             contenteditable="true"
             spellcheck="false"
-            autocorrect="off"
             autocapitalize="off"
             translate="no"
             aria-multiline="true"
