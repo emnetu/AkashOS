@@ -263,9 +263,11 @@ cargo test -p akash-live --test round -- --ignored --nocapture
 ```
 
 It times the first matching name and word in the copy and a 20,000-file
-fixture, edits a source file, checks the exact words in the Git diff, undoes
-the save, observes six external changes on a single stream, and checks a
-separate grant with hostile names, links, oversized and non-text files.
+fixture, edits a source file, checks both versions of a stale save and the
+exact words in the Git diff, undoes the save, and observes six external
+changes on a single stream. It also checks a linked worktree, a separately
+granted submodule, and a folder with hostile names, links, oversized and
+non-text files.
 
 ## Linux worker
 
