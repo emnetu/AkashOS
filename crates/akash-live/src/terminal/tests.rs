@@ -1,5 +1,8 @@
-use akash_kernel::MemoryKernel;
-use akash_proto::{MouseEncoding, ProjectId, TerminalColor, TerminalMouse, TerminalScreen};
+use akash_kernel::{LinuxKernel, MemoryKernel};
+use akash_proto::{
+    MouseEncoding, ProjectRef, RestoreProject, RestoreScope, TerminalColor, TerminalMouse,
+    TerminalScreen,
+};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::*;
@@ -73,6 +76,10 @@ fn info(name: &str) -> TerminalSession {
 }
 
 async fn start(workspace: &Workspace, name: &str) -> Peer {
+    start_as(workspace, info(name)).await
+}
+
+async fn start_as(workspace: &Workspace, info: TerminalSession) -> Peer {
     let (output, chunks) = mpsc::channel(1);
     let (writes, input) = mpsc::channel(1);
     let (resize, sizes) = mpsc::channel(1);
@@ -83,9 +90,7 @@ async fn start(workspace: &Workspace, name: &str) -> Peer {
     };
     let session = workspace
         .terminals
-        .start(info(name), async {
-            Ok(Box::new(transport) as Box<dyn Terminal>)
-        })
+        .start(info, async { Ok(Box::new(transport) as Box<dyn Terminal>) })
         .await
         .unwrap();
     Peer {
@@ -365,6 +370,44 @@ async fn no_reply_is_not_a_claim_that_zero_bytes_were_written() {
     assert_eq!(peer.input.try_recv().unwrap().bytes, b"x");
     assert!(peer.input.try_recv().is_err());
     assert_eq!(workspace.catalog().terminals.len(), 1);
+}
+
+#[tokio::test]
+async fn a_project_only_goes_back_while_it_has_no_terminal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name);
+    std::fs::create_dir(at("river")).unwrap();
+    let kernel = LinuxKernel::new(at("data"), at("keys"), "127.0.0.1:0").unwrap();
+    let kernel = kernel.with_project(at("river")).unwrap();
+    let workspace = Workspace::new(Arc::new(kernel)).unwrap();
+    let project_id = workspace.catalog().projects[0].project_id.clone();
+    let session = |name: &str| TerminalSession {
+        project_id: project_id.clone(),
+        ..info(name)
+    };
+    let project = ProjectRef {
+        project_id: project_id.clone(),
+    };
+    let saved = workspace.save_checkpoint(project).await.unwrap().id;
+    let restore = || {
+        workspace.restore(RestoreProject {
+            project_id: project_id.clone(),
+            to: saved.clone(),
+            seen: saved.clone(),
+            scope: RestoreScope::Files,
+        })
+    };
+
+    let peer = start_as(&workspace, session("one")).await;
+    assert!(matches!(restore().await, Err(Error::OpenTerminal)));
+    let session_id = peer.id;
+    workspace.close(TerminalClose { session_id }).await.unwrap();
+    assert_eq!(restore().await.unwrap().files, 0);
+
+    let _going_back = workspace.terminals.pause(&project_id).unwrap();
+    let connect = async { panic!("created a PTY") };
+    let refused = workspace.terminals.start(session("two"), connect).await;
+    assert!(matches!(refused, Err(Error::Busy)));
 }
 
 #[tokio::test]
