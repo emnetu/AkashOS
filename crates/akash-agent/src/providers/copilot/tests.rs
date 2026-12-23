@@ -10,7 +10,7 @@ use akash_proto::{AgentEvent, NoticeReason};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, WriteHalf},
-    sync::mpsc,
+    sync::{Notify, mpsc},
     task::JoinSet,
     time::sleep,
 };
@@ -70,6 +70,7 @@ enum Act {
 struct StandIn {
     script: HashMap<&'static str, Reply>,
     state: Arc<Mutex<State>>,
+    called: Arc<Notify>,
 }
 
 #[derive(Clone, Default)]
@@ -128,6 +129,7 @@ impl StandIn {
         let stand_in = Self {
             script: script.iter().cloned().collect(),
             state: Arc::default(),
+            called: Arc::default(),
         };
         let program = stand_in.clone();
         PROGRAM.set(Some(Box::new(move |_| {
@@ -204,8 +206,12 @@ impl StandIn {
     async fn play(self, acts: Vec<Act>, session: Value, mut reply: Value, line: Line) {
         let event = async |kind: &str, data| line.event(&session, kind, data).await;
         let answered = async |method: &'static str, request: String| {
-            while !self.state().all(method).any(|s| s["requestId"] == *request) {
-                sleep(Duration::from_millis(1)).await;
+            loop {
+                let called = self.called.notified();
+                if self.state().all(method).any(|s| s["requestId"] == *request) {
+                    break;
+                }
+                called.await;
             }
         };
         let may = async |request: Value| {
@@ -253,6 +259,7 @@ impl StandIn {
         let before = state.all(method).count();
         state.calls.push(method.into());
         state.sent.push(params.clone());
+        self.called.notify_waiters();
         match method {
             "session.create" => drop(state.kept.insert(id.clone())),
             ASKING => state.writing = matches!(scripted, Some(Silence | Play(_))),

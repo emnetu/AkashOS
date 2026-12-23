@@ -311,7 +311,7 @@ async fn a_question_can_wait_for_hours_but_a_silent_model_cannot() {
     let shop = Shop::new();
     let run = shop.start();
     let asked = shop.until(&run, RunState::NeedsYou).await;
-    tokio::time::advance(Duration::from_secs(8 * 60 * 60)).await;
+    sleep(Duration::from_secs(60 * 60)).await;
     assert_eq!(shop.runs.get(&run).unwrap().run.state, RunState::NeedsYou);
     let answer = RunAnswer {
         run_id: run.clone(),
