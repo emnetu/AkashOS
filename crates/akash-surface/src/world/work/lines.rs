@@ -199,10 +199,10 @@ impl Sheet {
         let blocks = self.blocks.borrow();
         let Some(last) = blocks.last() else { return };
         let digits = (last.first + last.count).to_string().len().max(2);
+        let (letter, height, width) = self.measure();
         let style = self.scroller.style();
         let _ = style.set_property("--digits", &digits.to_string());
-        let (letter, height) = self.letter();
-        let room = f64::from(self.scroller.client_width()) / letter - digits as f64 - 3.0;
+        let room = width / letter - digits as f64 - 3.0;
         let room = room.max(10.0) as usize;
         let wraps = self.scroller.has_attribute("data-wrap");
         self.file.text.with_value(|text| {
@@ -226,8 +226,9 @@ impl Sheet {
         });
     }
 
-    /// How wide a letter is and how high a line, in the view's own pixels.
-    fn letter(&self) -> (f64, f64) {
+    /// How wide a letter is, how high a line and how wide the view, in the view's own
+    /// pixels. All at once, because each look after a change costs a layout.
+    fn measure(&self) -> (f64, f64, f64) {
         const MANY: usize = 100;
         let probe = new("div", "w-work-probe");
         probe.set_text_content(Some(&"0".repeat(MANY)));
@@ -236,8 +237,10 @@ impl Sheet {
             f64::from(probe.offset_width()) / MANY as f64,
             f64::from(probe.offset_height()),
         );
+        let width = self.scroller.client_width();
+        self.width.set(width);
         probe.remove();
-        (size.0.max(1.0), size.1.max(1.0))
+        (size.0.max(1.0), size.1.max(1.0), f64::from(width))
     }
 
     fn fill(&self, block: &Block) {
@@ -461,7 +464,7 @@ impl Sheet {
 
     fn resized(self: &Rc<Self>) {
         let width = self.scroller.client_width();
-        if self.width.replace(width) != width {
+        if self.width.get() != width {
             self.guess();
             self.put();
         }
@@ -563,9 +566,7 @@ impl Sheet {
 
     fn select_all(&self) {
         let _ = self.scroller.set_attribute("data-all", "");
-        if let Ok(Some(selection)) = document().get_selection() {
-            let _ = selection.collapse(Some(&self.scroller));
-        }
+        self.show_selection();
         self.file.span.set(self.everything());
     }
 
@@ -581,6 +582,10 @@ impl Sheet {
         let Ok(Some(selection)) = document().get_selection() else {
             return;
         };
+        if self.is_all() {
+            let _ = selection.collapse(Some(&self.scroller));
+            return;
+        }
         let span = self.file.span.get_untracked();
         let point = |spot: Spot| {
             let row = self.row(spot.line)?;

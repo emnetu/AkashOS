@@ -3,16 +3,16 @@
 
 /* A file says itself what it is called, so the frame's own bar has nothing to add. */
 
-.w-full:has(> .w-body > .w-work) {
+.w-full[data-work] {
   grid-template-rows: minmax(0, 1fr);
 }
 
-.w-full:has(> .w-body > .w-work) > .w-bar {
+.w-full[data-work] > .w-bar {
   display: none;
 }
 
 /* Without an open file the project itself shows, with nothing around it. */
-.w-full:has(> .w-body > .w-work[data-empty]) {
+.w-thing .w-full[data-work="project"] {
   overflow: visible;
   border-color: transparent;
   background: none;
@@ -217,6 +217,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   color: var(--body);
   cursor: text;
   user-select: text;
