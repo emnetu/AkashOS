@@ -393,6 +393,107 @@ fn going_back_can_be_finished_and_undone_after_a_crash() {
         }
     }
 }
+
+/// Someone who only wants the files after that still has a Git folder that is half done.
+#[test]
+fn a_half_done_history_is_not_forgotten() {
+    let folder = Folder::new();
+    let (checkpoints, machine) = folder.whole();
+    let paths = ["a", ".git/HEAD", ".git/refs/x"];
+    let write = |paths: &[&str], text| paths.iter().for_each(|path| folder.write(path, text));
+    write(&paths, "back then");
+    let then = folder.everything();
+    let first = folder.save_all(&checkpoints);
+    write(&paths, "now");
+    let now = folder.everything();
+    let seen = folder.look(&checkpoints, &first.id, &Files).seen;
+    let cut_when_changed = |machine: &Arc<Machine>| {
+        let (path, before) = (folder.at(""), folder.everything());
+        machine.cut_the_power_when(move || everything_in(&path) != before);
+    };
+    cut_when_changed(&machine);
+    folder.go_back(&checkpoints, &first.id, &FilesAndHistory);
+    let machine = machine.survivors().remove(0);
+    let marker = begun(machine.clone(), &folder);
+    assert_eq!(marker.as_ref().unwrap().0, seen);
+
+    folder.put_all(&now);
+    write(&[".git/HEAD"], "back then");
+    cut_when_changed(&machine);
+    let checkpoints = Checkpoints::new(machine.clone());
+    let shown = folder.look(&checkpoints, &first.id, &Files).seen;
+    let done = checkpoints.restore(&*folder.project, &first.id, &shown, &Files);
+    assert_eq!(done.unwrap().files, 1);
+    drop(checkpoints);
+    assert_eq!(begun(machine.survivors().remove(0), &folder), marker);
+    assert_eq!(begun(machine.clone(), &folder), marker);
+
+    for machine in machine.without_power() {
+        let checkpoints = Checkpoints::new(machine.clone());
+        checkpoints.dismiss(&*folder.project).unwrap();
+        drop(checkpoints);
+        assert_eq!(begun(machine, &folder), None);
+    }
+
+    let checkpoints = Checkpoints::new(machine);
+    folder.go_back(&checkpoints, &seen, &FilesAndHistory);
+    assert_same(&folder.everything(), &now);
+    folder.go_back(&checkpoints, &first.id, &FilesAndHistory);
+    assert_same(&folder.everything(), &then);
+}
+
+#[test]
+fn it_is_not_interrupted_while_it_goes_on() {
+    let folder = Folder::new();
+    let (checkpoints, _) = folder.whole();
+    checkpoints.dismiss(&*folder.project).unwrap();
+    let write = |text| (0..40).for_each(|i| folder.write(&i.to_string(), text));
+    write("back then");
+    let first = folder.save_all(&checkpoints);
+    write("now");
+    let seen = folder.look(&checkpoints, &first.id, &Files).seen;
+    let restore = || checkpoints.restore(&*folder.project, &first.id, &seen, &Files);
+    std::thread::scope(|threads| {
+        let restore = threads.spawn(restore);
+        while !restore.is_finished() {
+            let list = checkpoints.list(&*folder.project).unwrap();
+            assert!(list.iter().all(|it| it.interrupted.is_none()));
+        }
+        assert_eq!(restore.join().unwrap().unwrap().files, 40);
+    });
+}
+
+#[test]
+fn what_somebody_changes_meanwhile_stays() {
+    let folder = Folder::new();
+    let (checkpoints, machine) = folder.whole();
+    folder.write("changes back", "back then");
+    folder.write("comes back", "back then");
+    let first = folder.save_all(&checkpoints);
+    folder.write("changes back", "it is now");
+    folder.write("goes away", "it is now");
+    fs::remove_file(folder.at("comes back")).unwrap();
+    let shown = folder.look(&checkpoints, &first.id, &Files);
+
+    let paths = ["changes back", "comes back", "goes away"];
+    let places = paths.map(|path| folder.at(path));
+    // It writes nothing before all is saved, and changes nothing before it has written.
+    machine.cut_the_power_when(move || {
+        for place in &places {
+            fs::write(place, "meanwhile").unwrap();
+        }
+        true
+    });
+    let done = checkpoints
+        .restore(&*folder.project, &first.id, &shown.seen, &Files)
+        .unwrap();
+    assert_eq!(skipped(&done.skipped), paths.map(|path| (path, Changed)));
+    assert_eq!(done.files, 0);
+    for path in paths {
+        assert_eq!(fs::read(folder.at(path)).unwrap(), b"meanwhile");
+    }
+}
+
 const UNTIL_KILLED: &str = "AKASH_TEST_GO_BACK_UNTIL_KILLED";
 
 /// The same with a real process, real files and a real disk.
@@ -442,6 +543,8 @@ fn going_back_can_be_finished_and_undone_after_an_abrupt_kill() {
         child.wait().unwrap();
 
         let half = folder.everything();
+        let lacks = |all: &Everything| all.keys().any(|it| !half.contains_key(it));
+        assert!(!lacks(&then) || !lacks(&now), "gone before all was back");
         let begun = begun(folder.kernel.clone(), &folder);
         let half_done = half != now && half != then;
         halves += usize::from(half_done);
