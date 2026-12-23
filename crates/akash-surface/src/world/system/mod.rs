@@ -15,6 +15,7 @@ use leptos::prelude::*;
 
 use super::{
     areas::{Pressed, Words},
+    icon::{Icon, Sign},
     state::{Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -91,6 +92,7 @@ pub fn Load() -> impl IntoView {
     let world = World::expect();
     view! {
         <button class="w-system-open" on:click=move |_| settings::turn(world)>
+            <Sign icon=Icon::Tune />
             "Settings "
             <kbd>"Ctrl ,"</kbd>
         </button>

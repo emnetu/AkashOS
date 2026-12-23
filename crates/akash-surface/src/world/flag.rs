@@ -224,7 +224,7 @@ pub fn Standing(place: Place) -> impl IntoView {
 
 /// "Since 7:48", unless the sentence itself says when.
 fn since(standing: &akash_proto::Standing, clock: &Clock) -> Option<String> {
-    let when = clock.stamp(standing.since_ms?);
+    let when = clock.listed(standing.since_ms?);
     let told = standing.line.to_lowercase().contains(&when.to_lowercase());
     (!told).then(|| capital(&format!("since {when}")))
 }
@@ -275,14 +275,14 @@ fn when(need: &Need, clock: &Clock) -> String {
     }
     told.push(format!("Asked {}.", at(clock, need.since_ms)));
     if let Some(by) = need.by_ms {
-        told.push(format!("Until {}.", clock.stamp(by)));
+        told.push(format!("Until {}.", clock.listed(by)));
     }
     told.join(" ")
 }
 
 fn at(clock: &Clock, ms: i64) -> String {
     if clock.days_away(ms) == 0 {
-        format!("at {}", clock.time(ms))
+        format!("at {}", clock.exact(ms))
     } else {
         let day = clock.named(ms);
         match day {

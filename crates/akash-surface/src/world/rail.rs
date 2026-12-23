@@ -109,7 +109,7 @@ fn Now() -> impl IntoView {
             offset_min: shell.offset_min,
         };
         let day = &clock.weekday(now_ms)[..3];
-        (now_ms > 0).then(|| format!("{day} {:0>5}", clock.time(now_ms)))
+        (now_ms > 0).then(|| format!("{day} \u{a0}{}", clock.exact(now_ms)))
     });
     view! { <time class="w-now">{move || now.get()}</time> }
 }
