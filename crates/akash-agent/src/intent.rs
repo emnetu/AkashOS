@@ -292,7 +292,7 @@ impl Intent {
     }
 
     pub fn read(request: &str, world: &World, day: Day) -> Self {
-        let words = repair(words::read(request), world);
+        let words = repair(words::request(request), world);
         let mut intent = Reading::new(&words, world, day).finish();
         // "Care cards printed?" asks whether they are.
         const OPEN: &[&str] = &["what", "which", "who", "when", "where", "how", "why"];
@@ -319,7 +319,7 @@ fn repair(typed: Vec<Word>, world: &World) -> Vec<Word> {
     let known = |text: &str| {
         lexicon.knows(text)
             || world.knows(&stem(text))
-            || text.bytes().any(|b| b.is_ascii_digit())
+            || text.bytes().any(|b| b.is_ascii_digit() || b == b'@')
             || number(text).is_some()
             || ordinal(text).is_some()
     };
@@ -620,7 +620,11 @@ impl<'a> Reading<'a> {
             let next_time = times.iter().map(|(at, _)| at.start).find(|at| *at > i);
             let until = next_time.unwrap_or(words.len());
             let word = &words[i];
-            let (end, mark) = if let Some(who) = world.person(word)
+            let (end, mark) = if let Some((end, who)) =
+                exactly(words, world, i).filter(|(end, _)| *end <= until)
+            {
+                (end, Mark::Person(who))
+            } else if let Some(who) = world.person(word)
                 && (word.proper || !lexicon().knows(&word.text))
             {
                 let mut end = i + 1;
@@ -2480,6 +2484,19 @@ fn by_way_of(word: &str) -> bool {
         "hand", "heart", "accident", "mistake", "far", "chance",
     ];
     WAYS.contains(&word)
+}
+
+/// Somebody named at word `i` beyond doubt, and where that ends: by their address, or as "the
+/// other Theo" when somebody else uses the name.
+fn exactly(words: &[Word], world: &World, i: usize) -> Option<(usize, usize)> {
+    if !matches!(words[i].text.as_str(), "other" | "second" | "fake") {
+        return Some((i + 1, world.addressed(&words[i].text)?));
+    }
+    let known = world.person(words.get(i + 1)?)?;
+    let other = world.posing_as(known).last()?;
+    let more = words[i + 2..].iter();
+    let more = more.take_while(|w| w.gap == Gap::Space && world.person(w) == Some(known));
+    Some((i + 2 + more.count(), other))
 }
 
 /// The company or service named at word `i` as the one who wrote, and where its name ends:

@@ -24,7 +24,8 @@ mod say;
 mod text;
 mod things;
 
-pub(crate) use text::capital;
+use text::quoted;
+pub(crate) use text::{capital, spoken};
 
 /// More than this is a pile, not an answer.
 const CARDS: usize = 4;
@@ -76,10 +77,12 @@ impl Answer {
         if !understood || matches!(self.gap, Some(Gap::Unmatched(_) | Gap::Cannot(_))) {
             return None;
         }
-        let title = match clause.when() {
-            Some(when) => capital(when.said.trim_start_matches("on ")),
-            None => "Nothing there".into(),
-        };
+        let named = clause
+            .when()
+            .map(|w| capital(w.said.trim_start_matches("on ")));
+        let named = named.filter(|title| self.plain(title, MAX_TITLE));
+        let title = named.unwrap_or_else(|| "Nothing there".into());
+        let nothing = Some(self.nothing()).filter(|said| self.plain(said, 280));
         Some(ViewPlan {
             title,
             summary: None,
@@ -89,7 +92,7 @@ impl Answer {
                 variant: Some("headline".into()),
                 emphasis: Emphasis::Hero,
                 title: None,
-                note: Some(self.nothing()),
+                note: nothing.or_else(|| Some("Nothing here fits that".into())),
                 items: vec![],
                 window_days: None,
                 window_ended_days_ago: None,
@@ -109,6 +112,10 @@ impl Answer {
             Some(Gap::Cannot(what)) => (
                 format!("AkashOS can't {what} yet"),
                 "It finds what you have and answers questions about it.",
+            ),
+            _ if !self.left_out.is_empty() => (
+                self.nothing(),
+                "Its data is damaged or incomplete, so there is nothing to draw.",
             ),
             _ => (
                 "Not sure what you're after".into(),
@@ -155,7 +162,9 @@ impl Answer {
                 1 => Emphasis::Regular,
                 _ => Emphasis::Quiet,
             },
-            title: (items.len() > 1).then(|| self.heading(group)),
+            title: (items.len() > 1)
+                .then(|| self.heading(group))
+                .filter(|title| self.plain(title, MAX_TITLE)),
             note: (shown < items.len()).then(|| format!("The first {shown} of {}.", items.len())),
             items: items.iter().take(shown).map(|i| i.id.clone()).collect(),
             window_days: window.map(|(days, _)| days),
@@ -272,8 +281,8 @@ impl Answer {
     /// The subject as the person's own things spell it: "Kura Hall".
     fn subject(&self, clause: &Clause) -> Option<String> {
         if let Some(who) = clause.who() {
-            let person = &self.world.people[who].person;
-            return plain_text(&person.name, 40).then(|| person.name.clone());
+            let name = self.world.full_name(who);
+            return (name.chars().count() <= 60).then_some(name);
         }
         let words: Vec<String> = clause
             .topics()
@@ -411,8 +420,8 @@ impl Answer {
                 capital(w.said.trim_start_matches("on "))
             }),
             Scope::Related => match self.about.map(|i| &self.item(i).title) {
-                Some(title) if plain_text(title, MAX_TITLE - 16) => {
-                    format!("What goes with {title}")
+                Some(title) if plain_text(title, MAX_TITLE - 18) => {
+                    format!("What goes with {}", quoted(title))
                 }
                 _ => "What goes with it".into(),
             },
@@ -421,13 +430,19 @@ impl Answer {
                 .first()
                 .and_then(|g| self.subject(&g.clause))
                 .unwrap_or_else(|| "At a glance".into()),
-            _ if self.hits.len() == 1 => self.hits[0].item.title.clone(),
+            _ if self.hits.len() == 1 => {
+                let title = self.world.title(self.groups[0].items[0]);
+                title.unwrap_or_default()
+            }
             _ => {
                 let names: Vec<String> = self
                     .groups
                     .iter()
                     .map(|g| match g.items.as_slice() {
-                        [one] => self.item(*one).title.clone(),
+                        [one] => match &self.item(*one).body {
+                            ItemBody::Email(m) => format!("Mail from {}", self.sender(m)),
+                            _ => self.item(*one).title.clone(),
+                        },
                         _ => self.heading(g),
                     })
                     .collect();
@@ -438,7 +453,7 @@ impl Answer {
                 }
             }
         };
-        if plain_text(&title, MAX_TITLE) {
+        if self.plain(&title, MAX_TITLE) {
             title
         } else {
             "Here it is".into()
@@ -494,8 +509,12 @@ impl Answer {
         if lead.is_none() && self.lapsed() > 0 {
             next.push("What's overdue?".into());
         }
-        if let Some(who) = self.person().filter(|_| lead.is_some()) {
-            let name = self.called(&self.world.people[who].person.name);
+        let known = self.person().filter(|who| self.world.goes_by(*who));
+        if let Some(who) = known.filter(|_| lead.is_some()) {
+            let name = self.world.called(who);
+            if self.namesake().is_some() {
+                next.push(format!("Mail from the other {name}"));
+            }
             if self.hits.len() > 1 && self.intent.scope != Scope::Overview {
                 next.push(format!("What does {name} want?"));
             }

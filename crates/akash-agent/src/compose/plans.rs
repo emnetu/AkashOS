@@ -272,7 +272,7 @@ impl Answer {
             return Said::new(fact, when);
         }
         if clause.asks(Asks::Who) {
-            let names: Vec<String> = e.people.iter().map(|p| self.called(&p.name)).collect();
+            let names: Vec<String> = e.people.iter().map(|p| self.companion(p)).collect();
             return if names.is_empty() {
                 Said::new(format!("Nobody else is listed for {title}"), then)
             } else {

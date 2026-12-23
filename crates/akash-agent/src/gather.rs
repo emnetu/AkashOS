@@ -1,17 +1,11 @@
 //! Finds what a request is about and sorts it into what belongs on each card.
 
-use std::{
-    collections::HashSet,
-    ops::Deref,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::{collections::HashSet, ops::Deref, sync::Arc};
 
-use akash_cards::{MAX_TITLE, plain_text, valid_item};
 use akash_fs::{AkashFs, Query};
-use akash_proto::{Ask, DrillTarget, Email, Hit, Importance, Item, ItemBody, ItemKind, Relation};
+use akash_proto::{
+    Ask, DrillTarget, Email, Hit, Importance, Item, ItemBody, ItemId, ItemKind, Relation,
+};
 
 use crate::{
     compose::capital,
@@ -58,6 +52,8 @@ pub(crate) struct Selection {
     pub day: Day,
     pub intent: Intent,
     pub hits: Vec<Hit>,
+    /// What to call whoever wrote a letter, where their own name would mislead.
+    pub aliases: Vec<(ItemId, String)>,
 }
 
 /// What the local composer found.
@@ -67,6 +63,10 @@ pub(crate) struct Answer {
     pub gap: Option<Gap>,
     /// The item that this is all about, when it is not among them.
     pub about: Option<usize>,
+    /// What would have been among them, but cannot be drawn.
+    pub left_out: Vec<usize>,
+    /// Nothing says what was asked for. What is shown is the closest thing there is.
+    pub guess: bool,
     pub world: Arc<World>,
 }
 
@@ -89,8 +89,6 @@ impl Selection {
 
 /// More than anyone has.
 const EVERYTHING: usize = 1 << 24;
-/// How many more items a model gets to choose from than the local composer shows.
-const FOR_MODELS: usize = 24;
 
 impl Answer {
     pub fn gather(
@@ -127,12 +125,8 @@ impl Answer {
             DrillTarget::Ask { .. } => return None,
         };
         let at = world.find(id)?;
-        let title = &world.items[at].title;
-        let title = if plain_text(title, MAX_TITLE - 16) {
-            title
-        } else {
-            "this"
-        };
+        // A view of one thing is titled the same, which is how it is known to be opened.
+        let title = world.title(at).unwrap_or_else(|| "this".into());
         let about = (scope == Scope::Related).then_some(at);
         let (request, items) = if scope == Scope::Item {
             (format!("Open {title}"), vec![at])
@@ -149,6 +143,7 @@ impl Answer {
             scope,
             gap: None,
             about,
+            guess: false,
         };
         Some(Self::new(world, &request, day, Intent::default(), found))
     }
@@ -156,9 +151,20 @@ impl Answer {
     pub fn read(world: &Arc<World>, request: &str, day: Day, recent: Option<&Recent>) -> Self {
         let mut intent = Intent::read(request, world, day);
         let finder = Finder::new(world, day, intent.past);
-        let found = recent
-            .and_then(|recent| recent.carry_on(&finder, &mut intent, false))
-            .unwrap_or_else(|| finder.answer(&mut intent));
+        let named = world.called_exactly(request);
+        let found = if named.is_empty() {
+            recent
+                .and_then(|recent| recent.carry_on(&finder, &mut intent, false))
+                .unwrap_or_else(|| finder.answer(&mut intent))
+        } else {
+            Found {
+                groups: by_kind(world, named.to_vec(), &Clause::default()),
+                scope: Scope::Item,
+                gap: None,
+                about: None,
+                guess: false,
+            }
+        };
         Self::new(world, request, day, intent, found)
     }
 
@@ -169,6 +175,16 @@ impl Answer {
         mut intent: Intent,
         mut found: Found,
     ) -> Self {
+        let mut left_out = vec![];
+        for group in &mut found.groups {
+            group.items.retain(|i| {
+                let broken = world.broken.contains(i);
+                if broken && !left_out.contains(i) {
+                    left_out.push(*i);
+                }
+                !broken
+            });
+        }
         found.groups.retain(|g| !g.items.is_empty());
         if found.groups.is_empty() && found.gap.is_none() {
             found.gap = Some(Gap::Nothing);
@@ -193,46 +209,37 @@ impl Answer {
                 day,
                 intent,
                 hits,
+                aliases: vec![],
             },
             groups: found.groups,
             gap: found.gap,
             about: found.about,
+            left_out,
+            guess: found.guess,
             world: world.clone(),
         }
     }
 
-    /// What a model may choose from: what was found here first, then what else could
-    /// matter, in case it understands more.
+    /// What a model gets to see: the things that match, as shown here, and nothing else.
     pub fn for_model(self) -> Selection {
-        let Self {
-            mut selection,
-            groups,
-            world,
-            ..
-        } = self;
-        if selection.intent.scope == Scope::Item {
-            return selection;
+        let alias = |hit: &Hit| {
+            let who = self.world.by(self.world.find(&hit.item.id)?)?;
+            let mail = matches!(hit.item.body, ItemBody::Email(_));
+            (mail && !self.world.goes_by(who))
+                .then(|| (hit.item.id.clone(), self.world.called(who)))
+        };
+        let aliases = self.hits.iter().filter_map(alias).collect();
+        Selection {
+            aliases,
+            ..self.selection
         }
-        let mut more: Vec<usize> = vec![];
-        for &i in groups.iter().flat_map(|g| &g.items).take(8) {
-            more.extend(world.linked(i).into_iter().map(|(other, _)| other));
-        }
-        let mut near: Vec<(usize, f32)> = world.near(&selection.request, &[]).into_iter().collect();
-        near.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        more.extend(near.into_iter().map(|(i, _)| i));
-        let mut added = 0;
-        for i in more {
-            let item = &world.items[i];
-            if added < FOR_MODELS && !selection.hits.iter().any(|h| h.item.id == item.id) {
-                added += 1;
-                selection.hits.push(Hit {
-                    item: item.clone(),
-                    score: 0.1,
-                    why: None,
-                });
-            }
-        }
-        selection
+    }
+
+    /// Whether there is anything a model could add. It cannot do what AkashOS cannot, and
+    /// what is only a guess did not match, so it stays here.
+    pub fn stays_local(&self) -> bool {
+        let settled = matches!(self.gap, Some(Gap::Cannot(_) | Gap::Unknown));
+        self.hits.is_empty() || self.guess || settled
     }
 }
 
@@ -282,8 +289,8 @@ fn why(world: &World, day: Day, clause: &Clause, i: usize) -> Option<String> {
     if let Some(who) = clause.who()
         && world.by(i) == Some(who)
     {
-        let name = &world.people[who].person.name;
-        return plain_text(name, 60).then(|| format!("From {name}"));
+        let name = world.full_name(who);
+        return Some(format!("From {name}"));
     }
     let on = |ms: i64| day.name(day.distance(ms));
     Some(match &item.body {
@@ -301,13 +308,11 @@ fn why(world: &World, day: Day, clause: &Clause, i: usize) -> Option<String> {
 }
 
 impl World {
-    /// Everything there is, indexed. Reading the items is quick and indexing them is not,
-    /// so while nothing has changed the `last` index still serves.
+    /// Everything there is, indexed. While nothing has changed the `last` index still serves.
     pub fn load(fs: &Arc<AkashFs>, last: Option<Arc<Self>>) -> akash_fs::Result<Arc<Self>> {
         let revision = fs.revision();
-        let read = |last: &&Arc<Self>| last.revision.load(Ordering::Relaxed) == revision;
-        if let Some(last) = last.as_ref().filter(read) {
-            return Ok(last.clone());
+        if let Some(last) = last.filter(|last| last.revision == revision) {
+            return Ok(last);
         }
         let hits = fs.find(&Query {
             limit: EVERYTHING,
@@ -316,29 +321,10 @@ impl World {
         // "Closest to now" changes by the minute. An order that stays put is easier to trust.
         let mut items: Vec<Item> = hits.into_iter().map(|hit| hit.item).collect();
         items.sort_by(|a, b| a.id.cmp(&b.id));
-        if let Some(last) = last.filter(|last| last.holds(&items)) {
-            last.revision.store(revision, Ordering::Relaxed);
-            return Ok(last);
-        }
-        // One item that cannot be drawn must not keep the person from the others.
-        items.retain(valid_item);
         let mut world = Self::new(items);
         world.fs = Some(fs.clone());
-        world.revision = AtomicU64::new(revision);
+        world.revision = revision;
         Ok(Arc::new(world))
-    }
-
-    /// Whether these are the items this was made from, but for any that cannot be drawn.
-    fn holds(&self, items: &[Item]) -> bool {
-        let mut mine = self.items.iter().peekable();
-        let same = items.iter().all(|item| {
-            let same = mine.peek().is_some_and(|known| *known == item);
-            if same {
-                mine.next();
-            }
-            same || !valid_item(item)
-        });
-        same && mine.peek().is_none()
     }
 }
 
@@ -366,6 +352,7 @@ pub(crate) struct Found {
     pub scope: Scope,
     pub gap: Option<Gap>,
     pub about: Option<usize>,
+    pub guess: bool,
 }
 
 /// Whether two numbers belong on one card: drawn alike, over the same days.
@@ -639,6 +626,7 @@ impl Finder<'_> {
             && let Some(i) = self.closest_to(clause)
         {
             found.groups = by_kind(self.world, vec![i], clause);
+            found.guess = true;
         }
         if intent.company
             && let Some(near) = self.company(&found)
@@ -844,6 +832,7 @@ impl Finder<'_> {
             scope: Scope::Related,
             gap: None,
             about: Some(about),
+            guess: false,
         })
     }
 
@@ -1164,6 +1153,7 @@ impl Finder<'_> {
             },
             gap: None,
             about: None,
+            guess: false,
         }
     }
 }

@@ -357,6 +357,7 @@ impl Recent {
             scope,
             gap,
             about: None,
+            guess: false,
         })
     }
 }
