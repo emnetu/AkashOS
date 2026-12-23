@@ -72,6 +72,76 @@ the all-correct gate; the run completed without protocol or transport failures.
 | Service `took_us` converted to ms | 0.558 | 1.111 | 1.223 |
 | Loopback including JSON parsing | 1.177 | 1.865 | 2.758 |
 
+## Understanding rewrite, 2026-12-22
+
+`main` at `e3ce37c`, release without `test-hooks`. Same cases, order and
+grader as the baseline. Two fresh worlds gave the same scores and failure
+categories; the Tokyo deck still ranked first.
+
+| Set | Before | Rewrite | Remaining failures |
+| --- | ---: | ---: | --- |
+| Public | 29/40 (72.50%) | 40/40 (100%) | None |
+| Held-out | 10/26 (38.46%) | 21/26 (80.77%) | `card_kinds` (4), `missing_items` (1) |
+
+The original run above did not measure prefixes. Below is the last of four
+pairs comparing the archived binary (`lookup-53vcg9`) and the rewrite
+(`lookup-7mnxCw`). No browser. Median system CPU/GPU use was 46%/94%
+and 38%/94% respectively. Each cell is **p50 / p95 / max in ms**.
+
+| `/api/glance` | `1e8cd55` rerun | `e3ce37c` |
+| --- | ---: | ---: |
+| Complete, service (120) | 0.759 / 1.623 / 2.015 | 5.537 / 8.498 / 9.960 |
+| Complete, loopback | 1.826 / 2.922 / 5.089 | 6.767 / 10.059 / 11.448 |
+| Every keystroke, service (1,734) | 0.528 / 2.374 / 5.750 | 5.958 / 9.547 / 15.839 |
+| Every keystroke, loopback | 1.317 / 3.405 / 6.867 | 7.397 / 11.118 / 17.359 |
+| Unfinished only, service (1,694) | 0.521 / 2.400 / 5.750 | 5.951 / 9.618 / 15.839 |
+| Unfinished only, loopback | 1.313 / 3.448 / 6.867 | 7.387 / 11.124 / 17.359 |
+
+In these four pairs on a shared host, the rewrite's median service time
+ranged from 5.537 to 7.094 ms for complete requests and 5.958 to 6.282 ms
+across all keystrokes. The slowest keystroke took 17.766 ms in the service;
+the longest loopback was 40.256 ms (6.028 ms in the service).
+
+**Premature negatives, before a fix:** 0/1,694 on the old binary versus
+42/1,694 (2.48%) across 31/40 requests on the rewrite. The same positions
+produced negatives in all four pairs. Those 42 keystrokes covered 27 distinct
+prefix strings: 38 headlines said just "Nothing.", three said "Nothing
+about ..." and one said "Nothing here mentions ..." above a hit. All 31
+requests had hits when complete. Counting zero hits alone would give 377
+before (all silent) and 41 after.
+
+In a separate probe, `what` and `what needs` each returned "Nothing." ten
+times out of ten; `what needs a reply?` returned three replies every time.
+Two other public prefixes, `How many peop` and `How many people re`, each
+gave two different headlines and hit counts within one process.
+
+### Preview fix candidate, 2026-12-22
+
+Tested `5057b8f` separately, not as a build of `main`. The same release
+settings, oracle and fresh worlds gave **40/40 public and 21/26 held-out**
+twice, with the same failure categories. The Tokyo deck remained first.
+
+**42/1,694 to 0/1,694 premature negatives** in both pairs, reversing
+the run order for the second pair. Every unfinished candidate lookup had
+a headline and hits. `what` and `what needs` both led with Kenji's headcount
+ten times out of ten, with five hits each; the complete question had three.
+This is not proof of relevance or stability: `How many people re` gave
+different headlines and hit counts in the two candidate processes.
+
+The second pair below had less CPU contention than the original baseline
+comparison. Median system CPU/GPU use was 11%/96% on the rewrite
+(`lookup-NMnGA5`) and 17%/96% on the candidate (`lookup-er7xaY`). Compare
+within the pair, not across host loads. **p50 / p95 / max in ms**:
+
+| `/api/glance` | `e3ce37c` rerun | `5057b8f` |
+| --- | ---: | ---: |
+| Complete, service (120) | 4.711 / 6.039 / 6.662 | 4.594 / 6.087 / 7.899 |
+| Complete, loopback | 5.507 / 6.858 / 7.532 | 5.272 / 6.871 / 8.959 |
+| Every keystroke, service (1,734) | 4.446 / 7.248 / 9.856 | 4.107 / 6.540 / 13.030 |
+| Every keystroke, loopback | 5.230 / 7.997 / 10.969 | 4.846 / 7.363 / 13.786 |
+| Unfinished only, service (1,694) | 4.430 / 7.249 / 9.856 | 4.096 / 6.543 / 13.030 |
+| Unfinished only, loopback | 5.220 / 8.020 / 10.969 | 4.820 / 7.380 / 13.786 |
+
 ## First surface run, 2026-12-22 (diagnostic)
 
 `main` at `41bdfff`, release service and surface without `test-hooks`.
@@ -192,10 +262,24 @@ of layout or contrast. A missing stand-in control fails the run and leaves
 ## Latency and frame pacing
 
 `lookup` runs just the lookup part of `measure`, without launching Chrome.
-Both issue three serial passes over the public requests to `/api/glance`.
+Both first issue three serial passes over the 40 complete public requests
+to `/api/glance`. Then type each request once, sending every nonempty prefix
+in order, one Unicode code point at a time. Keep spaces, punctuation and
+prefixes shared by multiple requests. `prefixes` includes the last keystroke;
+`prefixes.unfinished` excludes it. The three `example` probes are separate
+from both datasets. No held-out text is used for lookups.
+
 Report nearest-rank p50/p95/max for service `took_us` and, separately, the
-loopback round trip including JSON parsing (ms). These are end-to-end lookups,
-not isolated embedding times. No provider, external network or recording.
+loopback round trip including JSON parsing (ms). The report retains individual
+timings under `trials` and `prefixes.trials`. These are serial service calls,
+not browser debounce, cancellation, rendering or isolated embedding times.
+No provider, external network or recording.
+
+Count an explicit absence in the **headline** (`Nothing ...`, including
+yes/no answers, or `No ...` followed by a result or item type) once per
+unfinished keystroke. Report the exact `Nothing.` subset, negatives above
+hits and number of affected requests separately. Empty hit lists alone do
+not count as claims. Recheck the wording if the service's language changes.
 
 Each of the 1x and 4x renderer CPU runs uses ten fresh browser contexts,
 alternating the reply digest and Kenji's headcount letter. CPU throttling
