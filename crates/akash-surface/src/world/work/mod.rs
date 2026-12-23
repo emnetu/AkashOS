@@ -17,6 +17,7 @@ mod kept;
 mod last;
 mod lines;
 mod merge;
+mod moving;
 mod page;
 mod patch;
 mod query;
@@ -26,6 +27,7 @@ mod service;
 mod spot;
 mod start;
 mod state;
+mod stops;
 mod syntax;
 mod text;
 mod told;
@@ -228,26 +230,33 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl Shift F", "Find in files"),
     ("Ctrl G", "Go to a line"),
     ("Ctrl S", "Save the file you are in"),
-    ("F6  Shift F6", "Go through the open files"),
+    ("F6  Shift F6", "Go through the open files and their page"),
     ("Alt Up  Alt Down", "Go through files in a comparison"),
 ];
 
 /// Whether this area took the key.
 pub fn press(world: World, key: &Pressed) -> bool {
     let area = Area::of(world);
-    let event = key.event;
-    if key.ctrl("p") {
-        area.ask(FILE);
-    } else if key.ctrl_shift("f") {
-        area.ask(FIND);
-    } else if key.ctrl("g") {
-        area.ask_line();
-    } else if key.ctrl("s") {
-        area.save();
-    } else if event.key() == "F6" && !(event.ctrl_key() || event.alt_key() || event.meta_key()) {
-        area.turn(if event.shift_key() { -1 } else { 1 });
+    let act: fn(Area) = if key.is("Ctrl P") {
+        |area| area.ask(FILE)
+    } else if key.is("Ctrl Shift F") {
+        |area| area.ask(FIND)
+    } else if key.is("Ctrl G") {
+        |area| area.ask_line()
+    } else if key.is("Ctrl S") {
+        |area| area.save()
     } else {
-        return false;
+        let by = match (key.is("F6"), key.is("Shift F6")) {
+            (true, _) => 1,
+            (_, true) => -1,
+            _ => return false,
+        };
+        area.turn(by);
+        return true;
+    };
+    // Once per press. Held down, a key would ask or save again and again.
+    if !key.event.repeat() {
+        act(area);
     }
     true
 }

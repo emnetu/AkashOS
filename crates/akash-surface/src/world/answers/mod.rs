@@ -52,6 +52,7 @@ use web_sys::AbortController;
 use super::{
     focus, memory,
     state::{Key, Thing, World},
+    system::connect::{self, Composer},
 };
 use crate::{
     canvas::cards::format::Clock,
@@ -152,6 +153,8 @@ pub struct Body {
     /// No wider than there is room where it was asked, so that its text keeps its size.
     most: f64,
     asks: StoredValue<Asks>,
+    /// Who was available when this request went out, not when the answer arrived.
+    composer: StoredValue<Composer>,
     state: RwSignal<State>,
     asking: StoredValue<Option<AbortController>, LocalStorage>,
 }
@@ -161,6 +164,7 @@ impl Body {
         Self {
             most: world.widest().max(NARROW),
             asks: StoredValue::new(asks),
+            composer: StoredValue::new(Composer::Local),
             state: RwSignal::new(State::Asking {
                 stage: Stage::Listening,
                 locally: false,
@@ -203,6 +207,14 @@ impl Body {
             Asks::Service(ask) => ask,
             Asks::Reader(asked) => return project::begin(self, world, asked, arrived),
         };
+        let composer = if locally {
+            Composer::Local
+        } else {
+            untrack(|| connect::composer(world))
+        };
+        self.composer.set_value(composer);
+        let has_model = matches!(composer, Composer::Model(_));
+        let locally = !has_model;
         let request = AskRequest {
             memory: memory::context(world, &ask),
             ask,
@@ -220,10 +232,6 @@ impl Body {
             stage: Stage::Listening,
             locally,
         });
-        let has_model = world
-            .shell
-            .settings
-            .with_untracked(|settings| settings.provider.is_some());
         spawn_local(async move {
             let stage = |stage| {
                 if !signal.aborted() {
@@ -300,12 +308,18 @@ impl Body {
                 State::Nothing(notice) => {
                     view! { <waiting::Nothing body=self notice /> }.into_any()
                 }
-                State::There(view) => view! {
-                    <frame::Frame view fresh=waited.get_value()>
-                        {memory::cited(world, self.asking)}
-                    </frame::Frame>
+                State::There(view) => {
+                    let missing = match self.composer.get_value() {
+                        Composer::Missing(id) => Some(id),
+                        _ => None,
+                    };
+                    view! {
+                        <frame::Frame view fresh=waited.get_value() missing>
+                            {memory::cited(world, self.asking)}
+                        </frame::Frame>
+                    }
+                    .into_any()
                 }
-                .into_any(),
                 State::Gone => ().into_any(),
             }
         };

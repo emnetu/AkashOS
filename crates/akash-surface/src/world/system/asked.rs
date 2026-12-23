@@ -122,8 +122,8 @@ pub fn offer(meant: Meant, now: &Settings, providers: &[ProviderStatus]) -> Offe
         Meant::To(to) => {
             let was = now.get(to.name());
             let effect = match &to {
-                Setting::Provider(id) if let Some(why) = silent(*id, providers) => {
-                    why.trim_end_matches('.').to_owned()
+                Setting::Provider(id) if silent(*id, providers).is_some() => {
+                    format!("Connect {} first", to.value())
                 }
                 _ if to != was => match to {
                     Setting::Provider(_) => format!("{} answers now", was.value()),
@@ -601,7 +601,7 @@ mod tests {
             (
                 "use claude",
                 "Claude answers what you ask",
-                "Claude isn't signed in yet, so it can't answer",
+                "Connect Claude first",
             ),
             (
                 "no model",
