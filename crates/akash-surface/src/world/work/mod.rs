@@ -1,34 +1,66 @@
 //! The work: files, terminals, changes and pages of a project.
 //!
-//! A clear place for the area "work". What a project contains comes from [`things_in`].
-//! What a person asks for besides that is opened with [`World::open`].
+//! Every project has one thing that holds its code. Without an open file it shows what
+//! changed and how to reach a file. [`state`] knows what is open and how to go back,
+//! [`find`] searches from the asking field, and [`lines`] draws the text.
 
+mod code;
+pub(crate) mod diff;
+mod find;
+mod hits;
+mod lines;
 mod page;
+mod query;
+mod service;
+mod spot;
+mod start;
+mod state;
+mod text;
 
-use akash_proto::{Deed, Offer};
+use akash_proto::{Deed, Offer, ProjectId};
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
-    areas::{Found, Pressed, Words},
-    state::{New, Place, Thing, World},
+    areas::{self, Found, Pressed, Words},
+    layout::{FRAME, Takes, table},
+    state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
+use find::{FILE, FIND};
+use state::{Area, THING, TITLE};
+use text::Target;
 
 #[derive(Clone)]
 pub enum Body {
+    /// The files of the project with this key.
+    Code(Key),
+    Diff(diff::Reading),
     Page(page::Page),
 }
 
 impl Body {
     pub fn size(&self) -> Size {
         match self {
+            Self::Code(_) => {
+                let table = table(Takes::GUESS, 1);
+                Size {
+                    w: FRAME.w,
+                    h: table.front - table.head,
+                }
+            }
+            Self::Diff(_) => Size { w: 960.0, h: 600.0 },
             Self::Page(_) => page::SIZE,
         }
     }
 
-    pub fn draw(self, _world: World, thing: Thing) -> AnyView {
+    pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
+            Self::Code(place) => {
+                let work = world.place(place).map(|place| Area::of(world).work(place));
+                work.map(|work| view! { <code::Code work /> }).into_any()
+            }
+            Self::Diff(reading) => reading.draw(world, thing),
             Self::Page(page) => page::draw(page, thing),
         }
     }
@@ -39,43 +71,173 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     if place.project.with_untracked(Option::is_none) {
         return Vec::new();
     }
-    vec![page::thing(world, place)]
+    let code = New {
+        id: THING.to_owned(),
+        title: TITLE.to_owned(),
+        line: "No files open".to_owned(),
+        body: areas::Body::Work(Body::Code(place.key)),
+    };
+    vec![code, page::thing(world, place)]
 }
 
 /// Carries out what belongs here, and gives back what doesn't.
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
-    page::run(world, deed)
+    let deed = page::run(world, deed)?;
+    let area = Area::of(world);
+    let work = |project: &ProjectId| {
+        let place = world.place_of(project);
+        if place.is_none() {
+            world.trouble("That project isn't open in this window.");
+        }
+        place.map(|place| area.work(place))
+    };
+    match deed {
+        Deed::OpenFile {
+            project,
+            path,
+            line,
+        } => {
+            let target = line.map(|line| Target {
+                line,
+                column: None,
+                length: 0,
+            });
+            if let Some(work) = work(&project) {
+                work.open(&path, target);
+            }
+            None
+        }
+        Deed::Compare { project, path } => {
+            if let Some(work) = work(&project) {
+                let comparison = New {
+                    id: format!("changes/{}", work.place.key),
+                    title: "Changes since the last commit".into(),
+                    line: work.place.name.get_untracked(),
+                    body: areas::Body::Work(Body::Diff(diff::Reading::new())),
+                };
+                let thing = world.open_in(work.place, comparison, work.thing().map(|t| t.key));
+                if let areas::Body::Work(Body::Diff(reading)) = thing.body.get_value() {
+                    reading.start(path);
+                }
+            }
+            None
+        }
+        Deed::Find { project, words } => {
+            let words = match words.starts_with(FILE) || words.starts_with(FIND) {
+                true => words,
+                false => format!("{FIND}{words}"),
+            };
+            match project {
+                Some(project) => {
+                    if let Some(work) = work(&project) {
+                        work.ask(&words);
+                    }
+                }
+                None => area.ask(&words),
+            }
+            None
+        }
+        deed => Some(deed),
+    }
 }
 
-pub fn wants(_world: World, _request: &mut StreamRequest) {}
+pub fn wants(world: World, request: &mut StreamRequest) {
+    Area::of(world).wants(request);
+}
 
-pub fn hears(_world: World, _event: &StreamEvent) {}
+pub fn hears(world: World, event: &StreamEvent) {
+    Area::of(world).hears(event);
+}
 
-/// The keys that work anywhere, for the page about keys: `("Ctrl P", "Find a file")`.
-pub const KEYS: &[(&str, &str)] = &[];
+/// The keys that work anywhere, for the page about keys.
+pub const KEYS: &[(&str, &str)] = &[
+    ("Ctrl P", "Find a file"),
+    ("Ctrl Shift F", "Find in files"),
+    ("Ctrl G", "Go to a line"),
+    ("F6  Shift F6", "Go through the open files"),
+    ("Alt Up  Alt Down", "Go through files in a comparison"),
+];
 
 /// Whether this area took the key.
-pub fn press(_world: World, _key: &Pressed) -> bool {
-    false
+pub fn press(world: World, key: &Pressed) -> bool {
+    let area = Area::of(world);
+    let event = key.event;
+    if key.ctrl("p") {
+        area.ask(FILE);
+    } else if key.ctrl_shift("f") {
+        area.ask(FIND);
+    } else if key.ctrl("g") {
+        area.ask_line();
+    } else if event.key() == "F6" && !(event.ctrl_key() || event.alt_key() || event.meta_key()) {
+        area.turn(if event.shift_key() { -1 } else { 1 });
+    } else {
+        return false;
+    }
+    true
 }
 
 /// What can be done here and fits the words, for the asking field.
 pub fn offers(world: World, words: &Words) -> Vec<Offer> {
-    if world
-        .here()
-        .is_some_and(|place| place.project.with(Option::is_some))
-    {
-        return page::offer(words).into_iter().collect();
+    // Whoever has said already what they look for isn't asked again.
+    let asked = world.asking.text.get();
+    let asked = asked.trim_start().to_lowercase();
+    if asked.starts_with(FILE) || asked.starts_with(FIND) {
+        return Vec::new();
     }
-    Vec::new()
+    let Some(project) = Area::of(world).searched().and_then(|work| work.project()) else {
+        return Vec::new();
+    };
+    let ways = [
+        ("Find a file", "Half its name is enough", FILE),
+        ("Find in files", "Every line with the words", FIND),
+    ];
+    ways.into_iter()
+        .filter(|(label, ..)| words.is_empty() || words.fit(label))
+        .map(|(label, effect, kind)| Offer {
+            label: label.to_owned(),
+            effect: effect.to_owned(),
+            way_back: true,
+            deed: Deed::Find {
+                project: Some(project.clone()),
+                words: kind.to_owned(),
+            },
+        })
+        .chain(diff::offer(words, &project))
+        .chain(page::offer(words))
+        .collect()
 }
 
 /// Files and lines that match the words.
-pub fn found(_world: World) -> Option<Found> {
-    None
+pub fn found(world: World) -> Option<Found> {
+    let area = Area::of(world);
+    area.find.found(area)
 }
 
-pub fn open_found(_world: World, _row: usize) {}
+pub fn open_found(world: World, row: usize) {
+    if let Some((work, goal)) = Area::of(world).find.goal(row) {
+        work.open(&goal.path, goal.target);
+    }
+}
 
+/// How to get to a file from further away. In a project its code says so itself.
 #[component]
-pub fn Foot() -> impl IntoView {}
+pub fn Foot() -> impl IntoView {
+    let world = World::expect();
+    let area = Area::of(world);
+    let shows = move || {
+        let is_open = |place: &Place| place.project.with(Option::is_some);
+        !world.sample && !world.inside.get() && world.places.with(|all| all.iter().any(is_open))
+    };
+    view! {
+        <Show when=shows>
+            <button class="link" on:click=move |_| area.ask(FILE)>
+                "Find a file "
+                <kbd>"Ctrl P"</kbd>
+            </button>
+            <button class="link" on:click=move |_| area.ask(FIND)>
+                "Find in files "
+                <kbd>"Ctrl Shift F"</kbd>
+            </button>
+        </Show>
+    }
+}

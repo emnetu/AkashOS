@@ -1,6 +1,7 @@
 //! The person's tools, not agent tools. A grant lasts for the life of the
 //! service. Neither opening a page nor restoring a placement creates a session.
 
+mod checkpoints;
 mod files;
 mod repository;
 mod search;
@@ -65,6 +66,10 @@ pub enum Error {
     NoUndo,
     #[error(transparent)]
     Checkpoint(#[from] akash_checkpoints::Error),
+    #[error(
+        "Close this project's terminals first. What runs in them could write to the same files."
+    )]
+    OpenTerminal,
     #[error("Choose up to 32 different files and their current revisions.")]
     InvalidWatch,
     #[error("This is a binary file, not editable text.")]
@@ -113,6 +118,8 @@ pub struct Workspace {
     terminals: terminal::Sessions,
     workers: Arc<Semaphore>,
     checkpoints: Arc<Checkpoints>,
+    /// Turns for what goes through a whole project.
+    saving: Arc<Semaphore>,
     watches: Arc<Semaphore>,
     inspecting: Arc<Semaphore>,
     searches: search::Searches,
@@ -141,6 +148,7 @@ impl Workspace {
             projects,
             terminals: terminal::Sessions::new(),
             workers: Arc::new(Semaphore::new(3)),
+            saving: Arc::new(Semaphore::new(2)),
             watches: Arc::new(Semaphore::new(8)),
             inspecting: Arc::new(Semaphore::new(1)),
             searches: search::Searches::new(),

@@ -92,11 +92,19 @@ and replacement lines. Without an editor, a separate service check requires
 a stale save to return both versions and HTTP 409.
 
 Step 7 starts **practice only**, not a provider. The reply must be read and
-used. Review must flag the extra, unrequested note. Both files must be absent
-before apply, match the reviewed text on disk afterwards, and disappear on
-undo. Merely reaching review is not a pass, even for the service. A picture
+used. The warning must lead to the unrequested note's lines. Press Enter on
+**Put it all into AkashOS-day**. Both files must be absent before apply,
+match the reviewed text on disk afterwards, and disappear on undo. A summary
+listing the files is not a review or a pass, even for the service. A picture
 of a missing interaction is taken before a service-only check can change
 the screen.
+
+Step 8 takes place **during** step 7, while the practice agent works. Leave
+an unsaved edit midway through a scrolled line, open the real question flag,
+then press **Back to your line**. Check focus, the whole draft, selection and
+both scroll offsets without touching the editor again. The saved file must
+not change, the same question must remain open and neither addition may have
+reached the project. Step 7's elapsed time includes this interruption.
 
 Step 9 asks for dark appearance, takes it back, then deletes and recovers
 a sample note. History must link each undo to the right change. The note
@@ -110,7 +118,7 @@ service count as **works**. A successful probe without a working window is
 **service only**. A missing feature is **not built yet**; a broken response,
 interaction or unadvertised shortcut as the only way forward **fails**.
 Neither the sample studio nor the workspace lab counts as a project.
-Steps 5, 6, 8 and 11 are not exercised yet; the terminal needs Linux. A dash means
+Steps 5, 6 and 11 are not exercised yet; the terminal needs Linux. A dash means
 not run, not a zero-time success.
 
 Times include the check and pictures; step 1 includes service and browser

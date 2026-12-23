@@ -259,6 +259,7 @@ impl World {
         };
         Glance {
             seq: request.seq,
+            offers: vec![],
             headline,
             detail,
             hits: items
@@ -397,7 +398,7 @@ mod tests {
         let answer = world.glance(&GlanceRequest {
             query: REPLIES.into(),
             seq: 1,
-            utc_offset_min: 0,
+            ..GlanceRequest::default()
         });
         let ItemBody::Email(first) = &answer.hits[0].item.body else {
             panic!("expected a letter")

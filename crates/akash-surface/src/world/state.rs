@@ -13,6 +13,7 @@ use super::{
     ask::Asking,
     camera::View,
     deeds::Said,
+    far::Sheet,
     flag::Flag,
     focus::{self, Field, Trail, Why},
     layout::{self, GAP, NEAR, Takes},
@@ -39,6 +40,8 @@ pub struct At {
 pub struct World {
     pub shell: Shell,
     pub view: View,
+    /// What one sees from far away.
+    pub far: Sheet,
     pub trail: Trail,
     pub asking: Asking,
     pub flag: Flag,
@@ -178,6 +181,7 @@ impl World {
         Self {
             shell,
             view,
+            far: Sheet::new(),
             inside: Memo::new(move |_| view.ahead.get().zoom > NEAR),
             trail: Trail::new(),
             asking: Asking::new(),

@@ -90,6 +90,20 @@ test("a step needs both proofs and never retries a broken interaction as service
   }
 });
 
+test("a missing review after a real answer does not start another agent as a fallback", async () => {
+  const row = {};
+  let replayed = false;
+  await checkStep(row, async (_confirm, probe) => {
+    await probe(() => { throw new NotBuilt("No review route."); });
+  }, () => {
+    replayed = true;
+    return "Another run.";
+  });
+  assert.equal(row.status, "not built yet");
+  assert.equal(row.service, "No review route.");
+  assert(!replayed);
+});
+
 test("no hidden save shortcut substitutes for a missing control", async () => {
   let pressed;
   const page = { getByText: () => ({ filter: () => ({ count: () => 0 }) }),
@@ -162,8 +176,11 @@ test("practice requires disclosure, exact review, and undo of both additions", a
           files: [path, extra].map(path => ({ path, kind: "added" })),
           blocks: [extra, path].map(path => ({ path, standing: { is: "fits" } })),
           handed: { unsaid: fault === "hidden" ? [] : [0], sentences: [] } });
+      case "/api/run/get":
+        return Response.json({ run, changed: [path, extra].map(path => ({ path, kind: "added" })) });
       case "/api/run/file":
-        return Response.json({ start: { is: "missing" }, now: { is: "missing" },
+        return Response.json({ path: fault === "same file" ? path : body.path,
+          start: { is: "missing" }, now: { is: "missing" },
           agent: { is: "text", text: body.path === extra ? other : fault === "different" ? "Another change." : text } });
       case "/api/run/apply":
         assert.deepEqual(body, { run_id, revision: "read", blocks: [1, 0] });
@@ -182,7 +199,8 @@ test("practice requires disclosure, exact review, and undo of both additions", a
     }
   }, async () => {
     await servicePractice(boot);
-    for (const [scenario, reason] of [["unbuilt", NotBuilt], ["different", /reviewed change/],
+    const summaryOnly = error => error instanceof NotBuilt && error.message.includes(`${path}, ${extra}`);
+    for (const [scenario, reason] of [["unbuilt", summaryOnly], ["same file", /new text file/], ["different", /reviewed change/],
       ["hidden", /unrequested/], ["partial", /did not write/], ["left behind", /should not be in the project/]]) {
       run = undefined;
       onDisk = false;
