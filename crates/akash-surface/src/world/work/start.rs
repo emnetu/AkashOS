@@ -92,6 +92,15 @@ impl Turns {
     }
 }
 
+impl Work {
+    /// Something in this project is different, and it may be another file.
+    pub fn look_again(&self) {
+        if let Some(project) = self.project() {
+            self.area.turns.add(project, self.start);
+        }
+    }
+}
+
 impl Start {
     pub fn new() -> Self {
         Self {

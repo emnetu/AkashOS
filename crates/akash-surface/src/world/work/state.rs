@@ -4,7 +4,7 @@
 //! top. Closing takes a file off the pile but not out of the memory, so it comes back as it
 //! was. Every step goes onto the trail of the world, and `Esc` puts back what stood there.
 
-use akash_proto::{Deed, FileState, OpenFile, ProjectFile, ProjectId, WatchFile};
+use akash_proto::{Deed, FileState, OpenFile, ProjectFile, ProjectId, Run, RunStepKind, WatchFile};
 use akash_space::{Camera, Rect, Size, Slot};
 use leptos::{
     prelude::*,
@@ -290,8 +290,8 @@ impl Area {
         let event = match event {
             StreamEvent::File { event } => event,
             StreamEvent::World => return self.news.update(|news| *news += 1),
+            StreamEvent::Runs(updates) => return self.hears_of(&updates.runs),
             StreamEvent::Terminal { .. }
-            | StreamEvent::Runs(_)
             | StreamEvent::Machine { .. }
             | StreamEvent::Memory { .. }
             | StreamEvent::Checkpoints { .. } => return,
@@ -315,6 +315,19 @@ impl Area {
             FileState::Unavailable | FileState::Ended => {}
         }
         self.news.update(|news| *news += 1);
+    }
+
+    /// An agent's work that goes into a project and out again changes its files, but not
+    /// what is said about it, so nothing else tells of that.
+    fn hears_of(&self, runs: &[Run]) {
+        let moved =
+            |run: &&Run| matches!(run.last.kind, RunStepKind::Applied | RunStepKind::Undone);
+        for run in runs.iter().filter(moved) {
+            let project = run.project_id.as_ref();
+            if let Some(place) = project.and_then(|project| self.world.place_of(project)) {
+                self.work(place).look_again();
+            }
+        }
     }
 }
 
