@@ -4,12 +4,13 @@
 //! page ([settings]) are changed and saved in one place ([saving]).
 
 mod asked;
+pub(super) mod connect;
 mod row;
 mod saving;
 mod sentences;
 mod settings;
 
-use akash_proto::{Deed, Offer};
+use akash_proto::{Deed, Offer, ProviderId};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -23,18 +24,21 @@ use saving::Saving;
 #[derive(Clone)]
 pub enum Body {
     Settings,
+    Connect(ProviderId),
 }
 
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
             Self::Settings => Size { w: 440.0, h: 0.0 },
+            Self::Connect(_) => Size { w: 410.0, h: 0.0 },
         }
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
             Self::Settings => settings::draw(world, thing),
+            Self::Connect(id) => connect::draw(world, id),
         }
     }
 }
@@ -44,6 +48,8 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     match deed {
         Deed::Set { to, .. } => Saving::of(world).wish(to),
         Deed::ShowSettings { about } => settings::open(world, about),
+        Deed::Connect { provider } => connect::open(world, provider),
+        Deed::Disconnect { provider } => connect::remove(world, provider),
         Deed::Undo {
             change: Some(change),
         } => Saving::of(world).undo(change),
@@ -77,6 +83,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     asked::asked(&words.text, &now, at_code, last)
         .into_iter()
         .map(|meant| asked::offer(meant, &now, &providers))
+        .chain(connect::offers(words, &providers))
         .collect()
 }
 
@@ -84,11 +91,18 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
 pub fn Rail() -> impl IntoView {}
 
 #[component]
-pub fn Foot() -> impl IntoView {}
+pub fn Foot() -> impl IntoView {
+    World::expect().sample.then(|| {
+        view! {
+            <a class="link" href="#next">"Leave samples"</a>
+        }
+    })
+}
 
 #[component]
 pub fn Load() -> impl IntoView {
     let world = World::expect();
+    connect::follow(world);
     view! {
         <button class="w-system-open" on:click=move |_| settings::turn(world)>
             "Settings "
