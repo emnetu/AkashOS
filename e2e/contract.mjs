@@ -50,7 +50,9 @@ export async function enterWindow(page, base = origin) {
 export function send(path, method = "GET", body) {
   if (!path.startsWith("/api/")) throw new ProtocolError("Expected an AkashOS API path");
   const headers = body ? { "Content-Type": "application/json" } : {};
-  if (path.startsWith("/api/live/")) headers.Origin = origin;
+  if (path.startsWith("/api/live/") || path.startsWith("/api/run/") || path === "/api/stream") {
+    headers.Origin = origin;
+  }
   const health = path === "/api/health" && (method === "GET" || method === "HEAD");
   if (!health && !(path === "/api/enter" && method === "POST")) {
     const proof = windows.getStore()?.proof;
