@@ -4,10 +4,12 @@
 //! page ([settings]) are changed and saved in one place ([saving]).
 
 mod asked;
+mod back;
 mod bin;
 mod changes;
 pub(super) mod connect;
 mod deletion;
+mod effect;
 mod list;
 mod missing;
 mod page;
@@ -18,24 +20,28 @@ mod saving;
 mod sentences;
 mod settings;
 mod undo;
+mod versions;
 
 use std::collections::HashMap;
 
-use akash_proto::{Deed, Item, ItemId, Offer, PastChange, ProviderId};
+use akash_proto::{Deed, Item, ItemId, Offer, PastChange, ProviderId, RestoreProject};
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
     areas::{Pressed, Words},
     icon::{Icon, Sign},
+    keys::{self, Keys},
     state::{Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
+use back::Back;
 use bin::Bin;
 pub use deletion::Deletion;
 use saving::Saving;
 pub use settings::is_at_code;
 use undo::Which;
+use versions::Versions;
 
 #[derive(Clone)]
 pub enum Body {
@@ -71,11 +77,28 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         Deed::ShowBin => changes::open(world, true),
         Deed::Connect { provider } => connect::open(world, provider),
         Deed::Disconnect { provider } => connect::remove(world, provider),
+        // Which one is the newest is only certain once a project is back.
+        Deed::Undo { change: None } if Back::of(world).is_going() => {}
         Deed::Undo { change } => {
             Saving::of(world).undo(change.map_or(Which::Newest, Which::Change));
         }
         Deed::Delete { id } => Saving::of(world).delete(id),
         Deed::BringBack { id } => Saving::of(world).undo(Which::Deletion(id)),
+        Deed::GoBack {
+            project: project_id,
+            to,
+            scope,
+            seen,
+        } => {
+            let wish = RestoreProject {
+                project_id,
+                to,
+                scope,
+                seen,
+            };
+            Back::of(world).go(world, wish);
+        }
+        Deed::KeepVersion { project } => Back::of(world).keep(world, project),
         deed => return Some(deed),
     }
     None
@@ -108,9 +131,15 @@ pub fn put_back(world: World) -> ReadSignal<Option<Item>> {
     Bin::of(world).put_back.read_only()
 }
 
-pub fn wants(_world: World, _request: &mut StreamRequest) {}
+pub fn wants(world: World, request: &mut StreamRequest) {
+    request.checkpoints = !world.sample;
+}
 
-pub fn hears(_world: World, _event: &StreamEvent) {}
+pub fn hears(world: World, event: &StreamEvent) {
+    if let StreamEvent::Checkpoints { works, trouble } = event {
+        Versions::of(world).hears(works, trouble);
+    }
+}
 
 /// The keys that work anywhere, for the page about keys: `("Ctrl P", "Find a file")`.
 pub const KEYS: &[(&str, &str)] = &[
@@ -121,14 +150,11 @@ pub const KEYS: &[(&str, &str)] = &[
 
 /// Whether this area took the key.
 pub fn press(world: World, key: &Pressed) -> bool {
-    // `Ctrl H` is the browser's own key for its history. On a Mac that's `Cmd Y`, because
-    // `Cmd H` hides the window.
-    let is_mac = key.event.meta_key();
-    let act: fn(World) = if key.ctrl(",") {
+    let act: fn(World) = if key.is("Ctrl ,") {
         settings::turn
-    } else if key.ctrl("h") || is_mac && key.ctrl("y") {
+    } else if key.is("Ctrl H") {
         changes::turn
-    } else if !key.writing && (key.ctrl_shift("z") || key.ctrl("y")) {
+    } else if !key.writing && key.is("Ctrl Shift Z") {
         |world| Saving::of(world).undo(Which::Undone)
     } else {
         return false;
@@ -174,15 +200,23 @@ pub fn Load() -> impl IntoView {
     missing::watch(world);
     connect::follow(world);
     view! {
-        <button class="w-system-open" on:click=move |_| settings::turn(world)>
+        <button
+            class="w-system-open"
+            aria-keyshortcuts=keys::spoken("Ctrl ,")
+            on:click=move |_| settings::turn(world)
+        >
             <Sign icon=Icon::Tune />
             "Settings "
-            <kbd>"Ctrl ,"</kbd>
+            <Keys of="Ctrl ," />
         </button>
-        <button class="w-system-open" on:click=move |_| changes::turn(world)>
+        <button
+            class="w-system-open"
+            aria-keyshortcuts=keys::spoken("Ctrl H")
+            on:click=move |_| changes::turn(world)
+        >
             <Sign icon=Icon::Clock />
             "What changed "
-            <kbd>"Ctrl H"</kbd>
+            <Keys of="Ctrl H" />
         </button>
     }
 }
