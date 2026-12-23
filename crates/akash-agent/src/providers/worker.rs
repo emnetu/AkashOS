@@ -28,7 +28,7 @@ impl akash_run::Agents for Workers {
             ));
         }
         #[cfg(feature = "test-hooks")]
-        if ProjectTest::enabled()? {
+        if agent.providers.project_test {
             return Ok(Arc::new(ProjectTest));
         }
         let access = Access::load(&agent.fs, agent.kernel.as_ref(), provider);
@@ -84,12 +84,14 @@ impl akash_run::Agent for ProjectTest {
         if read.refused {
             return Err("The local test stand-in couldn't read the timetable.".into());
         }
-        let line = read.text.lines().find_map(|row| {
-            let (number, text) = row.split_once('\t')?;
-            (text == "const WORKDAY: (i64, i64) = (9, 17);").then_some(number)
-        });
-        let line = line
-            .and_then(|number| number.parse::<u32>().ok())
+        let line = read
+            .text
+            .lines()
+            .find_map(|row| {
+                row.strip_suffix("\tconst WORKDAY: (i64, i64) = (9, 17);")?
+                    .parse::<u32>()
+                    .ok()
+            })
             .ok_or("The timetable doesn't have the expected workday.")?;
         let answer = json!({
             "report": "The timetable always includes 09:00 to 17:00.",
