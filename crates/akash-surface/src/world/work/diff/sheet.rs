@@ -5,7 +5,7 @@ use leptos::{html, prelude::*, task::spawn_local};
 
 use super::{
     super::{service, spot::quantity, state::Work, text::Target},
-    Row, reveal, row, rows,
+    Row, reveal, row, rows, word_note,
 };
 
 const BLOCK: usize = 48;
@@ -23,11 +23,13 @@ struct Sheet {
 }
 
 pub(super) fn file(work: Work, file: &FileDiff) -> AnyView {
+    let rows = rows(file.hunks.clone());
+    let note = word_note(&rows);
     let sheet = Sheet {
         work,
         path: StoredValue::new(file.path.clone()),
         deleted: file.kind == DiffKind::Deleted,
-        rows: StoredValue::new(rows(file.hunks.clone())),
+        rows: StoredValue::new(rows),
         version: RwSignal::new(0),
         busy: RwSignal::new(false),
         trouble: RwSignal::new(None),
@@ -58,6 +60,7 @@ pub(super) fn file(work: Work, file: &FileDiff) -> AnyView {
     };
     view! {
         <small>"- before · + after · line numbers on each version"</small>
+        {note}
         {move || sheet.trouble.get().map(|why| view! { <p class="notice" role="alert">{why}</p> })}
         <div class="source w-work-lines" node_ref=node tabindex="0" data-field="changes"
             aria-label="Changed lines" aria-busy=move || sheet.busy.get().to_string()
