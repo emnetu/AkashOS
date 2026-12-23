@@ -204,12 +204,14 @@
     transition:background-color var(--quick),box-shadow var(--quick),stroke-dashoffset var(--quick) var(--quick);
   }
   .table[data-ticks] :is(th,td):first-child { position:relative; padding-left:30px; }
+  /* "12 days late" becomes "Done", and no column moves for it. */
+  .table[data-ticks] :is(th,td):last-child { min-width:6em; }
   .table td > .check { position:absolute; left:0; top:calc(var(--space-2-half) + (1lh - 18px) / 2); }
   .table tr[data-done] td:first-child .link { color:var(--quiet); font-weight:var(--weight-body); }
   .table tr[data-done] td:first-child .link:hover { color:var(--action-hover); }
 
   /* What can be done with one whole thing, below its text. */
-  .w-answer-letter > * + .line { margin-top:var(--space-4); }
+  .w-answer-letter > * + .line { gap:var(--space-5); margin-top:var(--space-4); }
 
   /* The keys are at a row, not at its box alone. */
   .table[data-ticks] tbody tr:has(:focus-visible) { background:var(--wash); }
@@ -393,7 +395,8 @@
     .table tbody tr::before { content:""; order:2; flex-basis:100%; }
     .table td:not(.sorted) { order:3; font-size:var(--size-control); }
     .table td:first-child { order:0; flex:1; font-size:inherit; white-space:normal; }
-    .table td > .check { top:calc((1lh - 18px) / 2); }
+    .table[data-ticks] tr { position:relative; padding-left:30px; }
+    .table[data-ticks] :is(th,td):first-child { position:static; padding-left:0; }
     .table td.number:not(.sorted)::before { content:attr(data-name) "\00a0"; color:var(--quiet); }
     .web { grid-template-columns:minmax(0,27%) minmax(0,17%) minmax(0,1fr); column-gap:var(--space-2); }
     .daily { --row:var(--narrow); }
