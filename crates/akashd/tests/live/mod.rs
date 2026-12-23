@@ -12,7 +12,7 @@ mod isolated;
 const ORIGIN: &str = "http://127.0.0.1:7777";
 const OPEN: &str = "/api/live/terminal/open";
 
-fn request(path: &str, body: Value) -> Request<Body> {
+pub(super) fn request(path: &str, body: Value) -> Request<Body> {
     Request::post(path)
         .header("host", "127.0.0.1:7777")
         .header("origin", ORIGIN)
@@ -23,7 +23,7 @@ fn request(path: &str, body: Value) -> Request<Body> {
         .unwrap()
 }
 
-async fn post(app: &Router, path: &str, body: Value) -> Answer {
+pub(super) async fn post(app: &Router, path: &str, body: Value) -> Answer {
     send(app, request(path, body)).await
 }
 
@@ -47,16 +47,16 @@ async fn next_file_change(app: &Router, watch: Value) -> Value {
     event
 }
 
-async fn boot(app: &Router) -> Boot {
+pub(super) async fn boot(app: &Router) -> Boot {
     call(app, Method::GET, "/api/boot", "").await.json()
 }
 
-async fn granted(kernel: SharedKernel, root: &Path) -> Router {
+pub(super) async fn granted(kernel: SharedKernel, root: &Path) -> Router {
     let router = app(kernel, Surface::Bundled(SURFACE)).unwrap();
     window::opened(router, &window::launcher(&root.join("keys"))).await
 }
 
-fn projects() -> (tempfile::TempDir, SharedKernel) {
+pub(super) fn projects() -> (tempfile::TempDir, SharedKernel) {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = tmp.path();
     let mut kernel = LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0").unwrap();
@@ -478,18 +478,28 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
             json!({"project_id":id,"kind":kind,"query":query,"include_ignored":include}),
         )
     };
-    let names = search("name", "srcs/rendrer.rs", false)
-        .await
-        .json::<Value>();
-    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
+    // A page ends early once something was found, so a busy computer needs several.
+    let found = async |kind: &str, query: &str, include: bool| {
+        let mut page = search(kind, query, include).await.json::<Value>();
+        let mut hits = Vec::new();
+        loop {
+            hits.append(page["matches"].as_array_mut().unwrap());
+            if page["cursor"].is_null() {
+                return hits;
+            }
+            let more = json!({"project_id":id,"cursor":page["cursor"]});
+            page = post(&app, "/api/live/search/more", more).await.json();
+        }
+    };
+    let names = found("name", "srcs/rendrer.rs", false).await;
+    assert_eq!(names[0]["path"], "sources/renderer.rs");
     assert_eq!(
-        names["matches"][0]["positions"],
+        names[0]["positions"],
         json!([0, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18])
     );
-    let names = search("name", "renedrer.rs", false).await.json::<Value>();
-    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
-    let plain = search("text", "match.42", false).await.json::<Value>();
-    let hits = plain["matches"].as_array().unwrap();
+    let names = found("name", "renedrer.rs", false).await;
+    assert_eq!(names[0]["path"], "sources/renderer.rs");
+    let hits = found("text", "match.42", false).await;
     assert_eq!(hits.len(), 3);
     assert_eq!(hits[0]["path"], "public.log");
     assert_eq!(hits[1]["line"], 2);
@@ -497,8 +507,7 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
     assert_eq!(hits[2]["column"], 16);
     assert_eq!(hits[2]["snippet"], "\u{1f34a} match.42 and MATCH.42 here");
     assert_eq!(hits[2]["highlight"], json!({"start":15,"end":23}));
-    let all = search("regex", r"match\.\d+", true).await.json::<Value>();
-    assert_eq!(all["matches"].as_array().unwrap().len(), 5);
+    assert_eq!(found("regex", r"match\.\d+", true).await.len(), 5);
     assert_eq!(
         search("regex", "[", true).await.status,
         StatusCode::UNPROCESSABLE_ENTITY
@@ -666,6 +675,8 @@ async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_indepen
 #[tokio::test]
 async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
     use akash_proto::{FileState, StreamEvent, TerminalOutput};
+    use futures_util::StreamExt;
+    use tokio::time::{Duration, timeout};
 
     let app = service().await;
     let path = "/api/stream";
@@ -684,22 +695,31 @@ async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
             .contains("not available")
     );
 
-    let mixed = post(
-        &app,
+    let mixed = request(
         path,
         json!({
             "machine": true,
+            "world": true,
+            "runs": {"after": 0},
             "terminals": [{"session_id": "gone"}],
             "files": [{"project_id":"missing", "path":"book", "revision":"0".repeat(64)}]
         }),
-    )
-    .await;
-    let lines = std::str::from_utf8(&mixed.body)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<StreamEvent>(line).unwrap())
+    );
+    let response = app.oneshot(mixed).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let first = response
+        .into_body()
+        .into_data_stream()
+        .take(5)
+        .map(|line| serde_json::from_slice::<StreamEvent>(&line.unwrap()).unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(lines.len(), 3);
+    let lines = timeout(Duration::from_secs(5), first).await.unwrap();
+    assert!(lines.iter().any(|line| matches!(line, StreamEvent::World)));
+    assert!(
+        lines
+            .iter()
+            .any(|line| matches!(line, StreamEvent::Runs(_)))
+    );
     assert!(
         lines
             .iter()

@@ -12,7 +12,7 @@ use axum::{
 };
 use futures_util::stream::{self, BoxStream, SelectAll, StreamExt};
 
-use super::Shared;
+use super::{Shared, run};
 use crate::{
     reply::{Body, Fault, Reply},
     world,
@@ -42,6 +42,9 @@ pub(super) async fn subscribe(
                 .map(|()| StreamEvent::World)
                 .boxed(),
         );
+    }
+    if let Some(cursor) = request.runs {
+        sources.push(run::follow(s.clone(), cursor));
     }
     if request.machine {
         let readings = super::wait(s, |services| {

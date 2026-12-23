@@ -66,9 +66,10 @@ fn listen(world: World, patience: Duration) {
         terminals,
         files,
         world: places,
+        runs,
         machine,
     } = &request;
-    if terminals.is_empty() && files.is_empty() && !places && !machine {
+    if terminals.is_empty() && files.is_empty() && !places && runs.is_none() && !machine {
         return;
     }
     let Ok(controller) = AbortController::new() else {
