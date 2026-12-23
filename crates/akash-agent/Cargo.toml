@@ -40,5 +40,6 @@ zeroize = { version = "1", features = ["serde"] }
 axum.workspace = true
 rand_chacha = "0.3"
 rsa = { version = "0.9", default-features = false, features = ["u64_digit"] }
+tokio = { workspace = true, features = ["test-util"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true

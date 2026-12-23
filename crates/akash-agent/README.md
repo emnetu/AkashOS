@@ -39,8 +39,9 @@ for plan access and selects a listed model from this account's catalog.
 [Plan requests](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 use the public Responses API and require a completed stream, not just text.
 An interrupted stream, refusal or usage limit is a notice, not a request
-charged to another account. Refreshes are serialized and rotate the protected
-credentials together.
+charged to another account. Refreshes are serialized. New tokens are saved
+before they are checked, so an outage in between cannot lose them. **Tokens that
+are not kept are revoked**, for example after a refused sign-in.
 
 AkashOS supports one ChatGPT registration at a time.
 [Disconnect](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
