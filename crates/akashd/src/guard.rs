@@ -321,4 +321,16 @@ mod tests {
         ];
         assert!(!asked(Method::POST, "/api/ask", &rebound));
     }
+
+    #[test]
+    fn the_development_proxy_names_exactly_one_address() {
+        let ours = ("x-forwarded-host", "127.0.0.1:7780");
+        let other = ("x-forwarded-host", "evil.example:7780");
+        let host = ("host", "127.0.0.1");
+        assert!(asked(Method::GET, "/api/boot", &[host, ours]));
+        assert!(!asked(Method::GET, "/api/boot", &[host, ours, other]));
+        assert!(!asked(Method::GET, "/api/boot", &[host, other, ours]));
+        let joined = ("x-forwarded-host", "127.0.0.1:7780, evil.example:7780");
+        assert!(!asked(Method::GET, "/api/boot", &[host, joined]));
+    }
 }

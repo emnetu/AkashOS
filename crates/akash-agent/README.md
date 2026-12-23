@@ -95,7 +95,7 @@ and the remaining view is validated again. This checks values, not what the
 model says about them. Other invalid output after one correction is a notice.
 
 Connection and turn deadlines are 12 and 35 seconds respectively. Dropping
-the response cancels the operation.
+the response cancels the operation, and so does disconnecting its provider.
 
 Provider records are sealed with XChaCha20-Poly1305, a fresh kernel nonce,
 `Kernel::sealing_key` and the provider as authenticated context. A record

@@ -290,6 +290,26 @@ fn related_starts_with_links() {
 }
 
 #[test]
+fn a_link_leads_both_ways() {
+    let fs = world();
+    let [email, idea] = ["email-brass-delay", "note-hinge-ideas"].map(ItemId::from);
+    let why = |from: &ItemId, to: &ItemId| {
+        let hits = fs.related(from, 0).unwrap();
+        hits.into_iter().find(|hit| hit.item.id == *to)?.why
+    };
+    // Like most links, this one is stored at one end only.
+    let links = fs.get(&idea).unwrap().unwrap().links;
+    assert!(links.iter().all(|link| link.to != email));
+    assert_eq!(why(&email, &idea).as_deref(), Some("What this is about"));
+    assert_eq!(why(&idea, &email).as_deref(), Some("About this"));
+
+    let mut unlinked = fs.get(&email).unwrap().unwrap();
+    unlinked.links.clear();
+    fs.put(unlinked).unwrap();
+    assert_ne!(why(&idea, &email).as_deref(), Some("About this"));
+}
+
+#[test]
 fn search_follows_every_change() {
     let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
     let mut fs = AkashFs::open(kernel.clone()).unwrap();

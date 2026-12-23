@@ -53,6 +53,6 @@ export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/kiosk/bus
 /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
 /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
-    cage -d -- cog --platform=wl --webprocess-failure=exit "$url/" &
+    cage -d -- cog --platform=wl --webprocess-failure=exit "$url/#enter=$(/usr/bin/akashd window-ticket)" &
 echo "$!" >/run/kiosk.pid
 wait -n

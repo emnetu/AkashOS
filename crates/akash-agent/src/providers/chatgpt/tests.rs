@@ -919,6 +919,10 @@ impl Kernel for ReadOnly {
         self.0.sealing_key()
     }
 
+    fn set_window_ticket(&self, ticket: Option<&str>) -> akash_kernel::Result<()> {
+        self.0.set_window_ticket(ticket)
+    }
+
     fn surface_listener(&self) -> akash_kernel::Result<std::net::TcpListener> {
         self.0.surface_listener()
     }
