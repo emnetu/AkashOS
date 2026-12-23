@@ -25,10 +25,11 @@ impl Memories {
     pub fn confirm_guess(&self, id: &MemoryId) -> Result<Remembered> {
         let mut book = self.enabled()?;
         let mut memory = self.existing(&mut book, id)?;
-        if !memory.source.guessed() {
-            return Err(Error::NotAGuess);
-        }
-        memory.source = MemorySource::ConfirmedGuess;
+        memory.source = match memory.source {
+            MemorySource::Noticed { .. } => MemorySource::ConfirmedGuess,
+            MemorySource::Import { guessed: true } => MemorySource::Import { guessed: false },
+            _ => return Err(Error::NotAGuess),
+        };
         self.replace(&mut book, memory)
     }
 
@@ -89,9 +90,12 @@ impl Memories {
         let now = self.kernel.now_ms();
         let mut ids = BTreeSet::new();
         for entry in file {
-            validate(entry, now)?;
+            validate(entry, now).map_err(|error| match error {
+                Error::Invalid => Error::InvalidFile,
+                other => other,
+            })?;
             if !ids.insert(&entry.id) {
-                return Err(Error::Invalid);
+                return Err(Error::InvalidFile);
             }
         }
 

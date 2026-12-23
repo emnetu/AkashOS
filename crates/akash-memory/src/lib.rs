@@ -34,6 +34,8 @@ pub enum Error {
         "Use one plain line of at most 280 characters, with a valid scope and up to eight connections."
     )]
     Invalid,
+    #[error("That isn't a valid AkashOS memory file.")]
+    InvalidFile,
     #[error("Use a short, plain question with a valid project and up to eight connections.")]
     InvalidQuestion,
     #[error("That memory has already expired.")]
@@ -255,7 +257,10 @@ mod tests {
         ));
         let id = &guess.memory.id;
         let yes = to.confirm_guess(id).unwrap();
-        assert!(!yes.memory.source.guessed());
+        assert!(matches!(
+            yes.memory.source,
+            MemorySource::Import { guessed: false }
+        ));
         assert!(yes.memory.id == *id && yes.memory.fact == guess.memory.fact);
         assert!(matches!(to.confirm_guess(id), Err(Error::NotAGuess)));
         to.fs.by(Actor::Person).undo(yes.undo).unwrap().unwrap();

@@ -52,6 +52,7 @@ impl From<Error> for Fault {
             Error::Exists | Error::Changed | Error::Off | Error::NotAGuess => StatusCode::CONFLICT,
             Error::Secret
             | Error::Invalid
+            | Error::InvalidFile
             | Error::InvalidQuestion
             | Error::Expired
             | Error::Full => StatusCode::UNPROCESSABLE_ENTITY,

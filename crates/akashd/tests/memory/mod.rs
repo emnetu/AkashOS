@@ -481,7 +481,10 @@ async fn the_download_is_a_plain_importable_file_and_a_guess_is_still_a_guess() 
         json!([])
     );
     let yes = post(&other, guess, json!({"id":id})).await.json::<Value>();
-    assert_eq!(yes["memory"]["source"]["from"], "confirmed_guess");
+    assert_eq!(
+        yes["memory"]["source"],
+        json!({"from":"import","guessed":false})
+    );
     assert_eq!(yes["memory"]["id"], id);
     assert_eq!(yes["memory"]["fact"]["sentence"], line);
 }
