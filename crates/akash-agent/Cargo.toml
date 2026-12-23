@@ -10,6 +10,7 @@ repository.workspace = true
 test-hooks = []
 
 [dependencies]
+akash-answers.workspace = true
 akash-cards.workspace = true
 akash-figures.workspace = true
 akash-fs.workspace = true
