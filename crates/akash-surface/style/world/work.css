@@ -165,7 +165,7 @@
   gap: var(--space-6);
 }
 
-.w-work-file > header :is(h3, button:first-child) {
+.w-work-file > header > :is(h3, button:first-child) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
