@@ -73,9 +73,6 @@ COPY . .
 RUN find . -type f -exec touch {} +
 
 FROM tools AS surface
-# In one piece this program keeps a single processor busy for several minutes. In sixteen
-# parts, and without optimising across crates, it is also smaller.
-ENV CARGO_PROFILE_SURFACE_LTO=off CARGO_PROFILE_SURFACE_CODEGEN_UNITS=16
 RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     --mount=type=cache,id=akash-surface,target=/src/target \
     set -eu; \
