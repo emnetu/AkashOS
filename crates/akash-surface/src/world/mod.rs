@@ -10,6 +10,7 @@
 //! | `ask/`, `answers.rs` | the asking field, and what comes of it |
 //! | `deeds.rs`, `flag.rs` | doing something with a way back, and what needs the person |
 //! | `help.rs` | the page about keys |
+//! | `icon.rs` | the signs |
 //! | `source.rs`, `stream.rs` | the service: how everything stands, and what changes by itself |
 //! | `areas.rs` | the only file that knows the areas |
 //! | `system/`, `agents/`, `work/` | the areas |
@@ -23,6 +24,7 @@ mod deeds;
 mod flag;
 mod focus;
 mod help;
+mod icon;
 mod input;
 mod layout;
 mod look;
