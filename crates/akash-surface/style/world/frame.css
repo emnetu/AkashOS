@@ -319,7 +319,7 @@
   left: 0;
   display: grid;
   gap: var(--w-2);
-  width: 100%;
+  width: var(--asks);
 }
 
 .w-need {

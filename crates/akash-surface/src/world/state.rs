@@ -164,6 +164,11 @@ impl Place {
             .with(|things| things.iter().map(|thing| thing.slot.get()).collect());
         table.extent(&slots).h + GAP
     }
+
+    /// How wide a question is. Its answers stand beside it, so it is no wider than work.
+    pub fn asks_across(&self) -> f64 {
+        self.table.with(|table| table.most.min(table.width))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -569,10 +574,11 @@ impl World {
     /// What was opened in a place before its things came gives way to them. The view goes
     /// along with the one someone is in, so for them it stays where it is.
     fn make_way(&self, place: Place) {
-        let ground = self.ground(place);
+        let covers = self.covers(place);
         for thing in self.loose.get_untracked() {
             let was = self.rect(thing);
-            if !thing.placed.get_untracked() || !was.touches(&ground) {
+            let is_clear = !covers.iter().any(|rect| rect.touches(&was));
+            if is_clear || !thing.placed.get_untracked() {
                 continue;
             }
             let taken = self.taken(|other| *other != thing);
@@ -1098,7 +1104,8 @@ impl World {
         }
     }
 
-    /// Where something new can stand, nearest to what it is about and seen best from here.
+    /// Where something new can stand: next to what it is about while its place has room, or
+    /// else outside, as near as it gets and seen best from here.
     fn clear(
         &self,
         taken: &[Rect],
@@ -1108,29 +1115,23 @@ impl World {
         from: Camera,
     ) -> Rect {
         let within = place.and_then(|key| self.place(key));
-        let ground = within.map(|place| self.ground(place));
-        // A heading that isn't there has no edge to line up with, so what opens below its
-        // room stands in the middle.
-        let bare = within.is_some_and(|place| !untrack(|| self.has_heading(place)));
-        let room = |rect: Rect| match bare && Some(rect) == ground {
-            true => Rect::new(rect.center().x - size.w / 2.0, rect.y, size.w, rect.h),
-            false => rect,
-        };
-        let taken: Vec<Rect> = taken.iter().copied().map(room).collect();
-        let beside = about
-            .and_then(|key| self.thing(key))
-            .map(|about| self.rect(about))
-            .or(ground.map(room));
-        let eye = from.eye(self.sky());
-        clear_spot(
-            Wanted {
+        let about = about.and_then(|key| self.thing(key));
+        let about = about.map(|about| self.rect(about));
+        let inside = within.and_then(|place| {
+            let Rect { x, y, w, h } = self.frame(place);
+            let head = place.table.with_untracked(|table| table.head);
+            let work = Rect::new(x, y + head, w, h - head);
+            layout::spot_in(work, taken, size, about)
+        });
+        inside.unwrap_or_else(|| {
+            let wanted = Wanted {
                 size,
-                beside,
-                eye,
+                beside: about.or(within.map(|place| self.ground(place))),
+                eye: from.eye(self.sky()),
                 gap: GAP,
-            },
-            &taken,
-        )
+            };
+            clear_spot(wanted, taken)
+        })
     }
 
     /// The desk is only called that once something stands there to stay. Its heading keeps
@@ -1167,42 +1168,38 @@ impl World {
     pub fn needs(&self, place: Place) -> Rect {
         let Point { x, y } = layout::corner(place.spot.get_untracked());
         let takes = place.takes.get_untracked();
-        let top = untrack(|| place.foot());
-        let width = place.table.with_untracked(|table| table.width);
-        Rect::new(x, y + top, width, takes.needs)
+        let (top, across) = untrack(|| (place.foot(), place.asks_across()));
+        Rect::new(x, y + top, across, takes.needs)
     }
 
     /// What a place covers now: its heading, its questions and its things. One that nobody
     /// has been near yet can still fill its whole frame.
-    pub fn ground(&self, place: Place) -> Rect {
+    fn covers(&self, place: Place) -> Vec<Rect> {
         if !self.drawn.with_untracked(|drawn| drawn.contains(&place)) {
-            return self.frame(place);
+            return vec![self.frame(place)];
         }
-        let head = self.head(place);
         let needs = Some(self.needs(place)).filter(|needs| needs.h > 0.0);
-        let things = place.things.get_untracked();
-        Rect::around(
-            things
-                .into_iter()
-                .map(|thing| self.rect(thing))
-                .chain(needs)
-                .chain([head]),
-        )
-        .unwrap_or(head)
+        let things = place.things.get_untracked().into_iter();
+        [self.head(place)]
+            .into_iter()
+            .chain(needs)
+            .chain(things.map(|thing| self.rect(thing)))
+            .collect()
+    }
+
+    /// As much of the world as a place takes now.
+    pub fn ground(&self, place: Place) -> Rect {
+        Rect::around(self.covers(place)).unwrap_or_else(|| self.frame(place))
     }
 
     /// Everything that a new thing may not cover, with these of the open things.
     fn taken(&self, among: impl Fn(&Thing) -> bool) -> Vec<Rect> {
-        let places = self.places.get_untracked();
-        let open = self.loose.get_untracked();
+        let places = self.places.get_untracked().into_iter();
+        let open = self.loose.get_untracked().into_iter();
+        let open = open.filter(|thing| thing.placed.get_untracked() && among(thing));
         places
-            .into_iter()
-            .map(|place| self.ground(place))
-            .chain(
-                open.into_iter()
-                    .filter(|thing| thing.placed.get_untracked() && among(thing))
-                    .map(|thing| self.rect(thing)),
-            )
+            .flat_map(|place| self.covers(place))
+            .chain(open.map(|thing| self.rect(thing)))
             .collect()
     }
 

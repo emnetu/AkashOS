@@ -198,6 +198,29 @@ pub fn kept(Point { x, y }: Point) -> Point {
     }
 }
 
+/// A clear spot inside a place, in the highest row with room for it: first to the right of
+/// what it is about, then from the left.
+pub fn spot_in(ground: Rect, taken: &[Rect], size: Size, about: Option<Rect>) -> Option<Rect> {
+    let after = about.map_or(ground.x, |about| about.right());
+    let across = taken.iter().map(|rect| rect.right() + COLUMN_GAP);
+    let across: Vec<f64> = across.chain([ground.x]).collect();
+    let down = taken.iter().map(|rect| rect.y + rect.h + GAP);
+    down.chain([ground.y])
+        .flat_map(|y| across.iter().map(move |x| Rect::new(*x, y, size.w, size.h)))
+        .filter(|spot| ground.holds(spot))
+        .filter(|spot| {
+            let near = spot.grown(GAP - 0.1);
+            !taken.iter().any(|other| other.touches(&near))
+        })
+        .min_by(|a, b| {
+            let before = |spot: &Rect| spot.x < after;
+            let higher = a.y.total_cmp(&b.y);
+            higher
+                .then(before(a).cmp(&before(b)))
+                .then(a.x.total_cmp(&b.x))
+        })
+}
+
 /// Where an answer stands now that was kept when a place was the same size in every window,
 /// and in the middle of ground half as wide and high.
 pub fn from_before(Point { x, y }: Point) -> Point {
@@ -312,6 +335,26 @@ mod tests {
             part.eye(room.sky)
                 .holds(&Rect::new(frame.x, frame.y, 100.0, 100.0))
         );
+    }
+
+    #[test]
+    fn what_is_opened_stands_beside_the_work_where_a_place_has_room_for_it() {
+        let heading = Rect::new(0.0, 0.0, 1782.0, 104.0);
+        let ground = Rect::new(0.0, 128.0, 1782.0, 756.0);
+        let work = Rect::new(0.0, 128.0, 1116.0, 756.0);
+        let size = Size { w: 440.0, h: 360.0 };
+        let first = spot_in(ground, &[heading, work], size, Some(work)).unwrap();
+        assert_eq!((first.x, first.y), (1156.0, 128.0));
+        let taken = [heading, work, first];
+        let second = spot_in(ground, &taken, size, Some(work)).unwrap();
+        assert_eq!((second.x, second.y), (1156.0, 512.0));
+        assert_eq!(
+            spot_in(ground, &[heading, work, first, second], size, None),
+            None
+        );
+        // Without any work, at the edge where that would begin.
+        let alone = spot_in(ground, &[heading], size, None).unwrap();
+        assert_eq!((alone.x, alone.y), (0.0, 128.0));
     }
 
     #[test]
