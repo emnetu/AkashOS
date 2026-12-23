@@ -23,6 +23,31 @@ check_host() {
 }
 
 check_host
+case "$#:${1:-}" in
+    0:) project=no ;;
+    1:--project) project=yes ;;
+    *) echo 'Usage: ./start [--project]' >&2; exit 1 ;;
+esac
+zone=${TZ:-}
+if [ -z "$zone" ]; then
+    case "$host" in
+        MSYS*|MINGW*|CYGWIN*)
+            zone=$(powershell.exe -NoProfile -NonInteractive -Command \
+                '[Windows.Globalization.Calendar,Windows.Globalization,ContentType=WindowsRuntime]::new().GetTimeZone()' | tr -d '\r') ;;
+        *)
+            localtime=$(readlink /etc/localtime || :)
+            case "$localtime" in
+                *zoneinfo/*) zone=${localtime#*zoneinfo/} ;;
+                *) if [ -r /etc/timezone ]; then zone=$(cat /etc/timezone); fi ;;
+            esac ;;
+    esac
+fi
+zone=${zone#:}
+case "$zone" in
+    ''|/*|*[!A-Za-z0-9_+/-]*)
+        echo 'Set TZ to an IANA time zone such as America/Los_Angeles before starting AkashOS.' >&2
+        exit 1 ;;
+esac
 qemu=${QEMU:-qemu-system-x86_64}
 available=$("$qemu" -accel help)
 set -- -accel tcg,thread=multi,tb-size=512
@@ -38,6 +63,12 @@ case "$host:$(uname -m)" in
 esac
 
 while IFS= read -r arg; do set -- "$@" "$arg"; done <qemu.args
+set -- "$@" -fw_cfg "name=opt/akash/zone,string=$zone"
+if [ "$project" = yes ]; then
+    echo 'Opening Notebook on the guest disk. No host folder is shared.'
+    echo 'Tools here can change every file in this folder and reach the internet and other programs on this computer, just like programs you run yourself.'
+    set -- "$@" -fw_cfg name=opt/akash/project,string=1
+fi
 case "$("$qemu" -display help)" in
     *sdl*) display=sdl,gl=off,window-close=off ;;
     *gtk*) display=gtk,gl=off,show-menubar=off,window-close=off ;;
@@ -46,6 +77,7 @@ case "$("$qemu" -display help)" in
 esac
 if [ ! -e state.qcow2 ]; then (set -C; cat empty.qcow2 >state.qcow2); fi
 check_host
+echo 'When AkashOS is ready, type next here and press Enter to open #next in the same window.'
 echo 'To shut down AkashOS safely, switch back to this terminal and press Enter.'
 "$qemu" "$@" -display "$display"
 if ! grep -q 'AkashOS: service ready' boot.log || grep -q 'AkashOS: session ended' boot.log; then

@@ -99,16 +99,16 @@ impl Start {
         }
     }
 
-    /// Whether there is anything to compare a file with. Nobody may have looked yet.
-    pub fn has_commits(&self) -> bool {
-        self.now
-            .with(|now| !matches!(now.known, Known::Folder | Known::Trouble(_)))
-    }
-
     /// Whether what changed is known, or about to be.
     pub fn tells(&self) -> bool {
         self.now
             .with(|now| matches!(now.known, Known::Asking | Known::Repository(_)))
+    }
+
+    /// Whether there is anything to compare a file with. Nobody may have looked yet.
+    pub fn has_commits(&self) -> bool {
+        self.now
+            .with(|now| !matches!(now.known, Known::Folder | Known::Trouble(_)))
     }
 
     async fn read(self, project_id: ProjectId) {

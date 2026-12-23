@@ -12,7 +12,7 @@ use std::{
 
 use cap_fs_ext::{DirExt, MetadataExt};
 use cap_std::{
-    fs::{Dir, File, FileType, Metadata, OpenOptions, Permissions},
+    fs::{Dir, DirEntry, File, FileType, Metadata, OpenOptions, Permissions},
     time::SystemTime,
 };
 
@@ -111,14 +111,31 @@ impl ProjectRecovery {
 impl RecoveryFolder<'_> {
     /// In no order. More than `most` are an error.
     pub fn entries(&self, most: usize) -> io::Result<Vec<(OsString, RecoveryKind)>> {
+        self.list(most, |entry| {
+            Ok((entry.file_name(), entry.file_type()?.into()))
+        })
+    }
+
+    /// The same with sizes, for an estimate: a listing can lag behind what is in a file.
+    pub fn sizes(&self, most: usize) -> io::Result<Vec<(OsString, RecoveryKind, u64)>> {
+        self.list(most, |entry| {
+            let meta = entry.metadata()?;
+            Ok((entry.file_name(), meta.file_type().into(), meta.len()))
+        })
+    }
+
+    fn list<T>(
+        &self,
+        most: usize,
+        read: impl Fn(&DirEntry) -> io::Result<T>,
+    ) -> io::Result<Vec<T>> {
         let mut found = Vec::new();
         for entry in self.dir.entries()? {
             if found.len() == most {
                 return Err(ErrorKind::FileTooLarge.into());
             }
-            let entry = entry?;
-            match entry.file_type() {
-                Ok(kind) => found.push((entry.file_name(), kind.into())),
+            match read(&entry?) {
+                Ok(entry) => found.push(entry),
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             }

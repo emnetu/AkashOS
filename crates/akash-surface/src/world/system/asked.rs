@@ -62,7 +62,7 @@ const SMALL: &[&str] = &[
     "would",
 ];
 /// Who begins like this wants to know something.
-const ASKING: &[&str] = &[
+pub const ASKING: &[&str] = &[
     "am", "are", "can", "could", "did", "do", "does", "has", "how", "is", "should", "was", "what",
     "whats", "when", "where", "which", "who", "why", "will",
 ];
@@ -188,7 +188,7 @@ impl Meant {
 }
 
 /// In small letters, and "don't" as one word.
-fn words(text: &str) -> Vec<String> {
+pub fn words(text: &str) -> Vec<String> {
     let text = text.to_lowercase().replace(['\'', '’'], "");
     text.split(|letter: char| !letter.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -196,12 +196,12 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn has(said: &[&str], words: &[&str]) -> bool {
+pub fn has(said: &[&str], words: &[&str]) -> bool {
     said.iter().any(|word| words.contains(word))
 }
 
 /// Whether nothing was said that isn't in one of these lists.
-fn only(said: &[&str], known: &[&[&str]]) -> bool {
+pub fn only(said: &[&str], known: &[&[&str]]) -> bool {
     said.iter()
         .all(|word| SMALL.contains(word) || known.iter().any(|words| words.contains(word)))
 }

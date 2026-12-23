@@ -772,6 +772,7 @@ async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
         json!({
             "machine": true,
             "world": true,
+            "checkpoints": true,
             "runs": {"after": 0},
             "terminals": [{"session_id": "gone"}],
             "files": [{"project_id":"missing", "path":"book", "revision":"0".repeat(64)}]
@@ -782,11 +783,14 @@ async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
     let first = response
         .into_body()
         .into_data_stream()
-        .take(5)
+        .take(6)
         .map(|line| serde_json::from_slice::<StreamEvent>(&line.unwrap()).unwrap())
         .collect::<Vec<_>>();
     let lines = timeout(Duration::from_secs(5), first).await.unwrap();
     assert!(lines.iter().any(|line| matches!(line, StreamEvent::World)));
+    assert!(lines.iter().any(|line| matches!(line,
+        StreamEvent::Checkpoints { works } if works.is_empty()
+    )));
     assert!(
         lines
             .iter()

@@ -1,4 +1,4 @@
 ::once:/bin/sh /etc/boot
-ttyS1::once:/bin/sh -c 'read -r line && /bin/busybox poweroff'
+ttyS1::once:/bin/sh /etc/button
 ::ctrlaltdel:/bin/busybox poweroff
 ::shutdown:/bin/sh /etc/stop

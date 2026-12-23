@@ -1033,6 +1033,7 @@ rank my tasks by urgency => todo:open
 walk me through tomorrow => ~ agenda:day=1
 open the launch => agenda:#moth-launch
 open Packing for Tokyo => note:#packing
+open packing for tokyo please => note:#packing
 who do I have to call => todo:#call-dad
 what do I need to buy for Dad => todo:#dad-present
 answers I still owe => email:reply
