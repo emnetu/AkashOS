@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import { cpus } from "node:os";
+import { cpus, freemem } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -22,7 +22,49 @@ function load(samples) {
   return {
     cpuPct: summary(samples.map(s => s.cpuPct)),
     gpuPct: summary(samples.map(s => s.gpuPct)),
+    minFreeBytes: Math.min(...samples.map(s => s.freeBytes)),
   };
+}
+
+// A low CPU average can hide a compiler or linker that overlapped one transition.
+export async function withoutBuilds(run) {
+  const watcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+    $owner = Get-Process -Id ${process.pid}
+    while (-not $owner.HasExited) {
+      $busy = Get-Process cargo,rustc,clippy-driver,trunk,wasm-bindgen,wasm-opt,rust-lld,link,lld-link,cl,msbuild,ninja -ErrorAction SilentlyContinue
+      if ($busy) { [Console]::WriteLine(($busy.ProcessName | Sort-Object -Unique) -join ', '); break }
+      [Console]::WriteLine('idle')
+      [Threading.Thread]::Sleep(250)
+    }
+  `], { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
+  const ready = Promise.withResolvers();
+  watcher.once("error", ready.reject);
+  const closed = new Promise(resolve => watcher.once("close", resolve));
+  let buildChecks = 0;
+  let busy;
+  const lines = createInterface({ input: watcher.stdout });
+  lines.on("line", line => {
+    if (line === "idle") buildChecks++;
+    else busy = line;
+    ready.resolve();
+  });
+  function check() {
+    assert(busy === undefined, `Timing run rejected: build tools active (${busy})`);
+    assert(buildChecks && watcher.exitCode === null && watcher.signalCode === null, "Build monitor stopped");
+  }
+  try {
+    await Promise.race([ready.promise, closed]);
+    check();
+    const result = await run(check);
+    check();
+    // Bracket the run with samples, even if the last one is still in the pipe.
+    await Promise.race([once(lines, "line"), closed]);
+    check();
+    return { ...result, buildChecks };
+  } finally {
+    if (watcher.exitCode === null && watcher.signalCode === null) watcher.kill();
+    await closed;
+  }
 }
 
 // One low-frequency sampler, not a process launch on every frame. Include
@@ -42,7 +84,8 @@ export async function withLoad(dir, run) {
     const current = cpuTimes();
     if (previous && current.total > previous.total) {
       const busy = 1 - (current.idle - previous.idle) / (current.total - previous.total);
-      samples.push({ ms: Date.parse(timestamp), cpuPct: Math.round(busy * 1000) / 10, gpuPct: Number(gpu) });
+      samples.push({ ms: Date.parse(timestamp), cpuPct: Math.round(busy * 1000) / 10, gpuPct: Number(gpu),
+        freeBytes: freemem() });
     }
     previous = current;
   });

@@ -1,22 +1,31 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
 import { cadence, frameMs } from "./stats.mjs";
 
 export async function trace(cdp, run) {
   const data = [];
-  cdp.on("Tracing.dataCollected", ({ value }) => data.push(...value));
+  const collect = ({ value }) => data.push(...value);
   await cdp.send("Tracing.start", {
     categories: "blink.user_timing,disabled-by-default-devtools.timeline.frame",
     transferMode: "ReportEvents",
   });
+  cdp.on("Tracing.dataCollected", collect);
   try {
     await run();
   } finally {
     const done = new Promise(resolve => cdp.once("Tracing.tracingComplete", resolve));
     await cdp.send("Tracing.end");
     const { dataLossOccurred } = await done;
+    cdp.off("Tracing.dataCollected", collect);
     assert(!dataLossOccurred, "Chrome trace overflow");
   }
   return data;
+}
+
+export async function saveTrace(path, data) {
+  const json = JSON.stringify(data);
+  assert(!/#enter=|x-akash-window/i.test(json), "Refusing to save a trace containing window access data");
+  await writeFile(path, json);
 }
 
 // PipelineReporter tracks are reused. Pair spans on their track first, then
@@ -39,9 +48,9 @@ function presentations(events, layer) {
     .filter(frame => frame.end >= frame.draw);
 }
 
-export function analyze(data) {
-  const start = data.find(e => e.name === "qa-key");
-  assert(start, "Missing launcher input timestamp");
+export function presentationTimeline(data, first) {
+  const start = data.find(e => e.name === `qa-${first}`);
+  assert(start, `Missing ${first} input timestamp`);
   const events = data.filter(e => e.pid === start.pid).sort((a, b) => a.ts - b.ts);
   const marks = new Map(events.filter(e => e.name.startsWith("qa-")).map(e => [e.name, e.ts]));
   const mark = name => {
@@ -63,7 +72,23 @@ export function analyze(data) {
     assert(displayed, `No presented frame for ${name}`);
     return displayed.end;
   }
+  const stamps = [...new Set(draws.map(f => f.end))].sort((a, b) => a - b);
+  function pacing(from, until, includePrevious = false) {
+    const frames = stamps.filter(ts => ts >= from && ts <= until).map(ts => ts / 1000);
+    const firstGapMs = frames[0] - from / 1000;
+    const previous = stamps.findLast(ts => ts < from);
+    if (includePrevious && previous !== undefined) frames.unshift(previous / 1000);
+    const dropped = events.filter(e => e.name === "DroppedFrame" &&
+      e.ts >= from && e.ts <= until && e.args.layerTreeId === layer).length;
+    const pace = cadence(frames);
+    return { ...pace, dropped, firstGapMs, worstStartMs: frames[pace.worstAfterFrame] - from / 1000 };
+  }
+  return { marks, mark, painted, pacing };
+}
 
+export function analyze(data) {
+  const { marks, mark, painted, pacing: intervals } = presentationTimeline(data, "key");
+  const start = mark("key");
   const launcher = painted("launcher");
   const glance = painted("glance");
   const submit = mark("submit");
@@ -75,7 +100,7 @@ export function analyze(data) {
   const phasesPresented = submit <= moving && moving < forming && forming < settled;
   const inputsSeparated = launcher <= mark("query") && glance <= submit;
   const timingsMs = {
-    launcher: (launcher - start.ts) / 1000,
+    launcher: (launcher - start) / 1000,
     concise: (glance - mark("query")) / 1000,
     swarm: (moving - submit) / 1000,
     generated: (generated - submit) / 1000,
@@ -85,22 +110,13 @@ export function analyze(data) {
   const marksFromSubmitMs = Object.fromEntries([...marks].map(
     ([name, ts]) => [name.slice(3), (ts - submit) / 1000]));
   assert(Object.values(timingsMs).every(ms => ms >= 0), "Invalid presentation timeline");
-  const stamps = [...new Set(draws.map(f => f.end))].sort((a, b) => a - b);
   function pacing(from, until) {
-    const frames = stamps.filter(ts => ts >= from && ts <= until).map(ts => ts / 1000);
-    const firstGapMs = frames[0] - from / 1000;
-    const previous = stamps.findLast(ts => ts < from);
-    if (previous !== undefined) frames.unshift(previous / 1000);
-    const dropped = events.filter(e => e.name === "DroppedFrame" &&
-      e.ts >= from && e.ts <= until && e.args.layerTreeId === layer).length;
-    const pace = cadence(frames);
-    const worstStart = frames[pace.worstAfterFrame];
-    return { ...pace, dropped, firstGapMs, worstStartMs: worstStart - from / 1000,
-      worstStartFromSubmitMs: worstStart - submit / 1000 };
+    const pace = intervals(from, until, true);
+    return { ...pace, worstStartFromSubmitMs: pace.worstStartMs + (from - submit) / 1000 };
   }
   const smooth = p => !p.missedSlots && !p.dropped &&
     p.firstGapMs < 1.5 * frameMs && Math.round(p.fps) >= 60;
-  const transitions = pacing(start.ts, end);
+  const transitions = pacing(start, end);
   const swarm = pacing(submit, end);
   const answerPass = phasesPresented && inputsSeparated &&
     timingsMs.launcher < 100 && timingsMs.concise < 300 && timingsMs.swarm < 100 &&

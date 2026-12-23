@@ -53,15 +53,16 @@ calls. Each new page gets its own ticket in `/#enter=...`; the surface
 exchanges it and clears the fragment. Keep tickets, proofs and protocol
 debug logs out of reports. The standalone `proof` animation needs no service.
 
-`score`, `learn`, `daily`, `lookup`, `measure`, `persistence`, `demo` and `day`
+`score`, `learn`, `daily`, `lookup`, `measure`, `measure-next`, `persistence`, `demo` and `day`
 require a shipping build: the test item route must return 404. Only `hostile`
 uses `test-hooks`. Runs fail on protocol/infrastructure errors and return
 nonzero on missed gates.
 Do not publish stores, provider exchanges or raw request logs.
 
-`measure`, `persistence` and `demo` also write `load.json`. One `nvidia-smi`
+`measure`, `measure-next`, `persistence` and `demo` also write `load.json`. One `nvidia-smi`
 process samples GPU 0 (the RTX 3070) every 500 ms; CPU usage is the busy share
-of elapsed OS CPU ticks across all logical cores. Both are system-wide, not
+of elapsed OS CPU ticks across all logical cores. Free physical memory is
+sampled in bytes at the same time. These are system-wide readings, not
 attributions to Chrome. The report includes samples before Chrome launches,
 during its lifetime and after exit. Match Unix millisecond timestamps to trial
 or recording intervals. Repeat contested runs in full rather than removing
@@ -151,6 +152,31 @@ A dash means not run, not a zero-time success.
 Times include the check and pictures; step 1 includes service and browser
 startup. Service times measure just the probes. Exit 0 requires every step to
 work through the interface, 1 signals a failure and 2 an incomplete day.
+
+## `#next`
+
+```powershell
+node e2e\run.mjs measure-next 'D:\akash-build\target-main\release\akashd.exe'
+```
+
+Use the same embedded shipping executable and disposable project as `day`.
+The service stays up for ten fresh Chrome processes at native speed, then
+ten at 4x renderer CPU slowdown. No GPU or service throttling. A separate
+process samples for build tools every 250 ms, including during browser
+startup and exit. Detection rejects the **whole run**, not just a slow
+trial. Report the minimum free memory during the series from `load.json`.
+
+| Reading | Start and end |
+| --- | --- |
+| First content | Navigation to `#next` through Chrome's first contentful paint. The single-use ticket has already been exchanged in the same tab. Navigate away, clear Chrome's cache and require a new Wasm transfer. This excludes launching Chrome, the service and ticket entry. |
+| Open Ask | Ctrl+K (shown in Keys) to the first presented frame with the field focused and expanded and a visible nonempty option. The collapsed field is already on screen. |
+| First words | Enter to the first presented, nonempty email item, alternating the reply digest and headcount questions from `measure`. Require the matching local `/api/ask` result. A project file or refusal is **not an answer**: `firstWordsMs` stays null, and the command exits nonzero. |
+| Longest zoom frame | Only this part uses `#next/fixture`: **50 sample projects**, not 50 live grants. Count projects in both lists, excluding Desk. Press 1 to enter Harbor and 0 to return. Take the largest gap between presentations within either move, through the frame showing its settled state. Exclude the motionless pause between keys. |
+
+`trace-{rate}x-{trial}-ask.json` and `-zoom.json` use the same Chrome
+presentation feedback as the default window. `firstGapMs` records the wait
+from a zoom key to the first presentation separately. A missing motion
+marker, presentation or return to the overview invalidates the trial.
 
 ## Pre-rewrite baseline, 2026-12-22
 
