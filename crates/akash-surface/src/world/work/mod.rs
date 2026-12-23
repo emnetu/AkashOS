@@ -21,6 +21,7 @@ mod page;
 mod patch;
 mod query;
 mod save;
+mod selected;
 mod service;
 mod spot;
 mod start;
@@ -32,7 +33,7 @@ mod typing;
 mod unsaved;
 mod wanted;
 
-use akash_proto::{Deed, Offer, ProjectId};
+use akash_proto::{Deed, Offer, ProjectId, RunAbout};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -96,6 +97,12 @@ pub fn things_in(_world: World, place: Place) -> Vec<New> {
 /// isn't among it.
 pub fn unsaved(world: World) -> Vec<Unsaved> {
     Area::of(world).unsaved()
+}
+
+/// The lines someone has selected in the code of this place, saved or not, for an agent that
+/// is told about them. The error is a sentence that says why no agent can be.
+pub fn selected(world: World, place: Place) -> Result<Option<RunAbout>, &'static str> {
+    Area::of(world).work(place).selected()
 }
 
 /// What changed in a project and its latest commits, for the sheet with all of them.
