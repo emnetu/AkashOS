@@ -257,9 +257,20 @@ fn an_undo_takes_back_exactly_one_change_or_nothing() {
             let (thing, before, after) = past[undone].clone();
             let outcome = by.undo(undone as u64 + 1).unwrap().unwrap();
             if now[thing] == after {
-                let UndoOutcome::Done { change, now: shows } = outcome else {
+                let UndoOutcome::Done {
+                    change,
+                    undone: past_one,
+                    now: shows,
+                } = outcome
+                else {
                     panic!("change {} can be undone", undone + 1);
                 };
+                assert_eq!(past_one.seq, undone as u64 + 1);
+                let since = Since::Undone {
+                    at_ms: number as i64,
+                    by: Some(number),
+                };
+                assert_eq!(past_one.since, Some(since));
                 assert_eq!(
                     (change.seq, change.undoes),
                     (number, Some(undone as u64 + 1))

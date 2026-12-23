@@ -188,9 +188,12 @@ impl By<'_> {
             (HistoryTarget::Item { id, .. }, _) => fs.write().remove(id),
             _ => {}
         }
-        let change = fs.past_change(undo)?;
-        Ok(change.map(|change| UndoOutcome::Done {
+        let Some(change) = fs.past_change(undo)? else {
+            return Ok(None);
+        };
+        Ok(Some(UndoOutcome::Done {
             change,
+            undone: fs.store.read()?.past(&row, now_ms)?,
             now: before,
         }))
     }

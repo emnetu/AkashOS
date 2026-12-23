@@ -164,6 +164,34 @@ pub struct DiffLine {
     pub text: String,
     pub ending: LineEnding,
     pub changed: Vec<TextSpan>,
+    /// The replacement is shown in full, but comparing its words exceeded the limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_omitted: bool,
+}
+
+impl DiffLine {
+    /// One-based line numbers. A line on both sides is unchanged context.
+    pub fn new(
+        text: &str,
+        ending: LineEnding,
+        old_line: Option<u32>,
+        new_line: Option<u32>,
+    ) -> Self {
+        Self {
+            kind: match (old_line, new_line) {
+                (Some(_), Some(_)) => DiffLineKind::Context,
+                (Some(_), None) => DiffLineKind::Removal,
+                (None, Some(_)) => DiffLineKind::Addition,
+                (None, None) => panic!("A diff line must belong to at least one version"),
+            },
+            old_line,
+            new_line,
+            text: text.into(),
+            ending,
+            changed: Vec::new(),
+            words_omitted: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

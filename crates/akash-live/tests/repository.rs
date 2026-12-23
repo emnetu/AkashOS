@@ -262,6 +262,34 @@ async fn omitted_hunks_have_reasons_and_private_blobs_require_an_exact_request()
 }
 
 #[tokio::test]
+async fn a_large_change_is_only_returned_when_its_file_opens() {
+    let (root, workspace, project) = workspace();
+    let git = git(&root);
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(
+        root.path().join("work").join("grid"),
+        "one\n".repeat(20_000),
+    )
+    .unwrap();
+    let compare = |path| {
+        workspace.diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path,
+            comparison: Comparison::Working,
+            allow_private: false,
+        })
+    };
+    let preview = compare(None).await.unwrap();
+    assert_eq!(preview.files[0].issue, Some(DiffIssue::FileRequired));
+    assert!(preview.files[0].hunks.is_empty());
+    let opened = compare(Some("grid".into())).await.unwrap();
+    assert!(!opened.partial);
+    let lines = &opened.files[0].hunks[0].lines;
+    assert_eq!(lines.len(), 20_000);
+    assert_eq!(lines[19_999].new_line, Some(20_000));
+}
+
+#[tokio::test]
 async fn a_line_follows_edits_and_moves_without_crediting_uncommitted_or_shallow_lines() {
     let (root, workspace, project) = workspace();
     let work = root.path().join("work");
@@ -462,7 +490,7 @@ async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
         Err(Error::GitGrant)
     ));
     fs::write(root.path().join("work").join("visible.rs"), "sample").unwrap();
-    let mut search = workspace
+    let mut page = workspace
         .search(akash_proto::ProjectSearch {
             project_id: project.project_id.clone(),
             kind: akash_proto::SearchKind::Text,
@@ -473,12 +501,17 @@ async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
         .await
         .unwrap();
     // On a busy computer a page can end before it has found anything.
-    while let (true, Some(cursor)) = (search.matches.is_empty(), search.cursor) {
+    let mut matches = page.matches;
+    while let Some(cursor) = page.cursor {
         let project_id = project.project_id.clone();
         let more = akash_proto::SearchMore { project_id, cursor };
-        search = workspace.search_more(more).await.unwrap();
+        page = workspace.search_more(more).await.unwrap();
+        matches.extend(page.matches);
     }
-    assert_eq!(search.matches.len(), 1);
+    assert!(matches!(
+        matches.as_slice(),
+        [akash_proto::SearchHit::Text { path, .. }] if path == "visible.rs"
+    ));
     let git = root.path().join("work").join(".git");
     fs::remove_file(&git).unwrap();
     fs::create_dir(&git).unwrap();

@@ -89,6 +89,21 @@ impl Desk {
         .await;
     }
 
+    /// Something about this run that the person has to know, also when it is over by now.
+    pub async fn note(&self, what: &'static str) {
+        self.blocking(move |desk| {
+            let _alone = desk.office.alone();
+            // Without a run, they removed it.
+            if let Ok(mut draft) = desk.office.draft(&desk.run) {
+                draft.step(RunStepKind::Failed, what);
+                if let Err(error) = desk.office.save(draft, |_, _| Ok(())) {
+                    tracing::error!(%error, what, "a run could not take a note");
+                }
+            }
+        })
+        .await;
+    }
+
     /// Uses a tool and waits for what it says, for a question until the person answers.
     /// Calls of one run come one after the other, in whatever way they are made.
     pub async fn call(&self, name: &str, input: Value) -> Answer {
