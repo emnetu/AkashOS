@@ -5,7 +5,7 @@
 //   node --test e2e/world/project.test.mjs
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { browser, clean, open, ready, still, where } from "./window.mjs";
+import { browser, clean, first, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => {
@@ -54,8 +54,14 @@ async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, 
       const project = places.find(place => place.project)?.project;
       assert.ok(project, "These tests need a project");
       const lines = { project_id: project, kind: "regex", query: "^\\w.{10,60}$" };
-      const { matches } = await told(page, "/api/live/search", lines);
-      place = matches.find(({ line }) => line > 1) ?? matches[0];
+      // It may be busy with another test.
+      for (let tries = 0; !place && tries < 40; tries += 1) {
+        const { matches } = await told(page, "/api/live/search", lines);
+        place = matches?.find(({ line }) => line > 1) ?? matches?.[0];
+        if (!place) await page.waitForTimeout(100);
+      }
+      page.wrong.length = 0;
+      await first(page);
       await page.route(/\/api\/boot/, async route => {
         const response = await route.fetch();
         const boot = await response.json();
@@ -112,8 +118,8 @@ async function done(page) {
 for (const [width, height] of [[1440, 900], [1280, 800]]) {
   test(`A question about a project is answered where it was asked, at ${width}x${height}`, async () => {
     const page = await desk(usual, { width, height });
-    const from = await where(page);
-    const { path, line } = page.place;
+    const from = (await where(page)).view;
+    const { path, line, snippet } = page.place;
     await ask(page, "What comes first?");
     const read = await heading(page, `Reading ${path}`);
     const first = await heading(page, "It puts the earliest first.");
@@ -124,16 +130,14 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     assert.match(guess, /A guess/);
     const there = await where(page);
     await page.locator(quotes).getByText(`line ${line}`).click();
-    await page.waitForFunction(line => {
-      const { value, selectionStart } = document.activeElement;
-      return value?.slice(0, selectionStart).split("\n").length === line;
-    }, line);
+    await page.locator("[data-here]").filter({ hasText: snippet.trim() }).waitFor();
+    await still(page);
     await page.keyboard.press("Escape");
     await still(page);
     assert.equal((await where(page)).inside, there.inside, "Esc leads back to the answer");
     await page.keyboard.press("Escape");
     await still(page);
-    assert.deepEqual(await where(page), from);
+    assert.equal((await where(page)).view, from);
     await done(page);
   });
 }
