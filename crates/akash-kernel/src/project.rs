@@ -143,6 +143,8 @@ pub trait Project: Send + Sync + 'static {
     fn identity(&self) -> &str;
     /// The name of the folder it lies in, to tell two projects with the same name apart.
     fn inside(&self) -> Option<&str>;
+    /// Whether it has an isolated worker. That one can still fail to answer.
+    fn has_terminal(&self) -> bool;
     /// No host shell fallback. A project without an isolated worker is code-only.
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>>;
     /// Keep writable project files separate from trusted application files.
@@ -442,6 +444,16 @@ impl Project for ProjectDir {
 
     fn inside(&self) -> Option<&str> {
         self.inside.as_deref()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn has_terminal(&self) -> bool {
+        self.bridge.is_some()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn has_terminal(&self) -> bool {
+        false
     }
 
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>> {
