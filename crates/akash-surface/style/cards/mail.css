@@ -26,7 +26,8 @@
 }
 .slip-from {
   display: flex;
-  gap: var(--s3);
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
   padding-right: var(--turn);
 }
 .slip-from b {
@@ -122,6 +123,11 @@
   font-family: var(--voice);
   font-size: var(--t-read);
   font-weight: 450;
+  color: var(--ink-2);
+}
+.credit-name .address {
+  display: block;
+  font-weight: 400;
   color: var(--ink-2);
 }
 [data-unread="true"] .credit-name {
