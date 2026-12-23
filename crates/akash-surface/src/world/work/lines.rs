@@ -311,9 +311,7 @@ impl Sheet {
         self.file.text.with_value(|text| {
             for line in &text.lines()[block.first..block.first + block.count] {
                 let Ok(row) = row.clone_node() else { continue };
-                if !write_marked(row.unchecked_ref(), &line.text) {
-                    write(row.unchecked_ref(), line);
-                }
+                write(row.unchecked_ref(), line);
                 let _ = rows.append_child(&row);
             }
         });
