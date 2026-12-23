@@ -69,6 +69,15 @@ pub const MAX_ITEM_BYTES: usize = 8_000_000;
 /// what it held before is left in the data files.
 pub const LOGINS: &str = "provider-credentials";
 
+/// Telling words for a local comparison, without putting the text in the index.
+pub fn search_terms(text: &str) -> Vec<String> {
+    words::words(text)
+        .into_iter()
+        .filter(|word| !words::is_filler(&word.plain))
+        .map(|word| words::stem(&word.plain))
+        .collect()
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Query {
     /// Natural language. Blank, or without a telling word as in "show me everything",

@@ -9,7 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Appearance, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId, ProviderId, SessionId,
+    Appearance, Forget, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId, ProviderId,
+    SessionId,
 };
 
 /// Something the person can press, with what it will do said beforehand.
@@ -57,6 +58,12 @@ pub enum Deed {
     ShowHistory,
     /// What was deleted and can still come back.
     ShowBin,
+    EnableMemory,
+    /// Only after showing the effect and getting a yes.
+    ForgetMemories {
+        target: Forget,
+        seen: String,
+    },
 
     /// Everything, from far away.
     ShowWorld,

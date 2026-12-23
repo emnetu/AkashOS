@@ -184,7 +184,9 @@ fn called(change: &PastChange) -> String {
             ItemKind::File => "files documents",
             ItemKind::Event => "events appointments meetings",
         },
-        HistoryTarget::Pin { .. } | HistoryTarget::Setting { .. } => "",
+        HistoryTarget::Pin { .. }
+        | HistoryTarget::Setting { .. }
+        | HistoryTarget::Memory { .. } => "",
     };
     format!("{} {kind}", change.name.as_deref().unwrap_or_default())
 }
