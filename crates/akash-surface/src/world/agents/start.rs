@@ -1,9 +1,11 @@
 //! An offer can only prepare. The request is made from the confirmation itself.
 
-use akash_proto::{Deed, Offer, ProjectId, Run, RunAgent, RunStart, RunState, RunWith};
+use akash_proto::{
+    Deed, Offer, ProjectId, Run, RunAgent, RunPlan, RunPreview, RunStart, RunState, RunWith,
+};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::KeyboardEvent;
+use web_sys::{AbortController, KeyboardEvent};
 
 use super::{Body, Crew, Key, New, Place, Thing, Words, World, areas, follow::reach, question};
 use crate::{
@@ -150,6 +152,58 @@ fn open(crew: Crew, place: Option<Place>, task: String) {
     );
 }
 
+fn practice(project_id: ProjectId, task: String) -> RunStart {
+    RunStart {
+        project_id,
+        task,
+        about: None,
+        may_change: Default::default(),
+        with: RunWith::Practice { script: Vec::new() },
+    }
+}
+
+enum Preview {
+    Checking,
+    Ready(Option<String>),
+    Blocked(String),
+}
+
+// Changing project opens a new confirmation. Typing a task doesn't change its scope.
+fn preview(project: Option<ProjectId>) -> RwSignal<Preview> {
+    let Some(project) = project else {
+        return RwSignal::new(Preview::Ready(None));
+    };
+    let Ok(stop) = AbortController::new() else {
+        return RwSignal::new(Preview::Blocked(
+            "The browser couldn’t check access.".into(),
+        ));
+    };
+    let signal = stop.signal();
+    let stop = StoredValue::new_local(stop);
+    on_cleanup(move || stop.with_value(AbortController::abort));
+    let state = RwSignal::new(Preview::Checking);
+    spawn_local(async move {
+        let request = practice(project, String::new());
+        let plan = RunPlan {
+            project_id: request.project_id,
+            about: request.about,
+            may_change: request.may_change,
+            with: Some(request.with),
+        };
+        let reply = live::post::<RunPreview>("/api/run/preview", &plan, Some(&signal)).await;
+        if !signal.aborted() {
+            state.try_set(match reply {
+                Ok(preview) => match preview.hurdles.into_iter().next() {
+                    Some(hurdle) => Preview::Blocked(hurdle.says),
+                    None => Preview::Ready(preview.blind_spot),
+                },
+                Err(error) => Preview::Blocked(error.message),
+            });
+        }
+    });
+    state
+}
+
 #[component]
 pub(super) fn Prepare(
     crew: Crew,
@@ -173,7 +227,13 @@ pub(super) fn Prepare(
     let only = move || projects.with(Vec::len) == 1 && target.with(Option::is_some);
     let task = RwSignal::new(task);
     let pending = RwSignal::new(false);
-    let missing = move || target.get().is_none() || task.with(|s| s.trim().is_empty());
+    let check = preview(
+        project
+            .filter(|_| !world.sample)
+            .and_then(|key| world.place(key)?.project.get_untracked()),
+    );
+    let ready = move || check.with(|value| matches!(value, Preview::Ready(_)));
+    let missing = move || !ready() || target.get().is_none() || task.with(|s| s.trim().is_empty());
     let choose = move |event| {
         let selected = event_target_value(&event).parse().ok();
         if selected != project && !pending.get_untracked() {
@@ -183,7 +243,7 @@ pub(super) fn Prepare(
         }
     };
     let press = move || {
-        if pending.get_untracked() {
+        if pending.get_untracked() || !untrack(ready) {
             return;
         }
         let Some((key, name)) = target.get_untracked() else {
@@ -207,13 +267,7 @@ pub(super) fn Prepare(
             world.trouble("Say in 1 to 8000 characters what to do.");
             return;
         }
-        let request = RunStart {
-            project_id,
-            task,
-            about: None,
-            may_change: Default::default(),
-            with: RunWith::Practice { script: Vec::new() },
-        };
+        let request = practice(project_id, task);
         pending.set(true);
         spawn_local(async move {
             let run = if let Some(sample) = crew.sample {
@@ -290,6 +344,12 @@ pub(super) fn Prepare(
                     None => "Choose the project the agent may read.".into(),
                 }}</p>
                 <p>"It follows a script instead of doing your task. It asks one question and can add practice files. Nothing in your project changes until you review it and put it in."</p>
+                {move || check.with(|value| match value {
+                    Preview::Checking => view! { <p role="status" class="w-agents-quiet">"Checking project access…"</p> }.into_any(),
+                    Preview::Ready(Some(note)) => view! { <p role="status" class="w-agents-quiet">{note.clone()}</p> }.into_any(),
+                    Preview::Ready(None) => ().into_any(),
+                    Preview::Blocked(why) => view! { <p role="alert">{why.clone()}</p> }.into_any(),
+                })}
             </div>
             <footer class="w-agents-actions">
                 <button class="primary" disabled=move || pending.get() || missing() on:keydown=key

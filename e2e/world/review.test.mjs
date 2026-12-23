@@ -30,7 +30,7 @@ before(async () => {
     env: {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: root, TMP: root,
       AKASH_ADDR: address, AKASH_PROJECT: project, AKASH_DATA: data, AKASH_KEYS: keys,
-      AKASH_SCRATCH: scratch,
+      AKASH_SCRATCH: scratch, AKASH_VESSEL: "docker",
     },
     windowsHide: true, stdio: "ignore",
   });
@@ -95,7 +95,11 @@ async function review(t, changes, mentioned = Object.keys(changes)) {
   });
   await page.keyboard.press("1");
   await window.still(page);
+  const preview = page.waitForResponse("**/api/run/preview");
   await button(page, /Have an agent do something/).click();
+  const { blind_spot } = await (await preview).json();
+  assert(blind_spot, "The isolated service has no personal Git settings");
+  await page.getByRole("region", { name: "Before the agent starts" }).getByText(blind_spot, { exact: true }).waitFor();
   await page.getByRole("textbox", { name: "What should the agent do?" }).fill("Add the ferry schedule.");
   const started = page.waitForResponse("**/api/run/start");
   await page.keyboard.press("Enter");
@@ -118,7 +122,18 @@ async function review(t, changes, mentioned = Object.keys(changes)) {
   await button(panel, "Show the lines for sentence 1").waitFor();
   await window.still(page);
   assert.deepEqual(await files(), []);
+  const card = page.getByRole("article").filter({ has: panel });
+  const readingHeight = await card.evaluate(el => el.offsetHeight);
+  const checkReceipt = async () => {
+    await window.still(page);
+    const [slot, sheet] = await card.evaluate(el => [el.offsetHeight, el.querySelector(".w-full").offsetHeight]);
+    assert.equal(slot, sheet);
+    assert(slot < readingHeight);
+    assert.equal(await card.locator("button kbd:visible").filter({ hasText: /^Esc$/i }).count(), 1);
+    assert.equal(await button(panel, "Back to your line").locator("kbd:visible").innerText(), "Esc");
+  };
   const undo = async (byKey = false) => {
+    await checkReceipt();
     const back = button(panel, /^Undo:/);
     if (byKey) {
       await panel.locator(".w-agents-receipt").focus();
@@ -127,12 +142,60 @@ async function review(t, changes, mentioned = Object.keys(changes)) {
       await back.click();
     }
     await back.waitFor({ state: "hidden" });
+    await checkReceipt();
     assert.deepEqual(await files(), []);
   };
   return { page, panel, read, decisions, undo };
 }
 
-test("Review points to the omitted lines; Enter on a row only reads, even held or repeated", async t => {
+test("Even with Apply ready, repeated Enter only reads and the named choice alone admits extra work", async t => {
+  const changes = { "times.md": "Sailing times\n", "extra.md": "Extra note\n" };
+  const { page, panel, read, decisions, undo } = await review(t, changes, ["times.md"]);
+  const lines = panel.getByRole("region", { name: "The lines" });
+  const extra = panel.getByRole("checkbox", { name: /Include what you didn.t ask for: extra\.md/ });
+  const apply = button(panel, "Put in what you asked for");
+  const card = page.getByRole("article").filter({ has: panel });
+  assert.equal(await card.locator("button kbd:visible").filter({ hasText: /^Esc$/i }).count(), 1);
+  assert(await apply.isEnabled());
+  for (const [index, path] of Object.keys(changes).entries()) {
+    const row = panel.locator("[data-sentence]").nth(index);
+    await enterTwice(page, row);
+    assert(await lines.evaluate(el => el === document.activeElement));
+    await lines.getByText(path, { exact: true }).waitFor();
+    await enterTwice(page, lines);
+    await enterTwice(page, lines.locator(".source").first());
+  }
+  await enterTwice(page, panel.getByRole("region", { name: "The sentences" }));
+  const send = panel.getByRole("textbox", { name: "What should be different?" });
+  await enterTwice(page, send);
+  await send.fill("Just the times?");
+  await enterTwice(page, button(panel, "Send it back"));
+  await panel.getByText(/Nothing was sent back/).waitFor();
+  await enterTwice(page, extra);
+  assert(!await extra.isChecked());
+  assert.deepEqual(decisions, []);
+  assert.deepEqual(await files(), []);
+  await enterTwice(page, apply);
+  await button(panel, /^Undo:/).waitFor();
+  assert.deepEqual(decisions, [[read.blocks.findIndex(block => block.path === "times.md")]]);
+  assert.deepEqual(await files(), ["times.md"]);
+  await panel.getByText(/extra\.md Left out/).waitFor();
+  await undo(true);
+  await enterTwice(page, button(panel, "Review again"));
+  await apply.waitFor();
+  assert(!await extra.isChecked());
+  await extra.press("Space");
+  await enterTwice(page, button(panel, "Show the lines for change 2"));
+  assert.deepEqual(await files(), []);
+  await enterTwice(page, button(panel, /Put it all into/));
+  await button(panel, /^Undo:/).waitFor();
+  assert.deepEqual(decisions[1], [0, 1]);
+  assert.deepEqual(await files(), ["extra.md", "times.md"]);
+  await undo();
+  window.clean(page);
+});
+
+test("Review points to the omitted lines of exactly the selected blocks", async t => {
   const long = Array.from({ length: 90 }, (_, i) => `Sailing ${i + 1}\n`).join("");
   const other = Array.from({ length: 181 }, (_, i) => `Extra ${i + 1}\n`).join("");
   const changes = { "index.md": "Times\n", "times.md": long, "extra.md": other };
@@ -141,23 +204,9 @@ test("Review points to the omitted lines; Enter on a row only reads, even held o
   const extra = panel.getByRole("checkbox", { name: /Include what you didn.t ask for: extra\.md/ });
   const apply = button(panel, "Put in what you asked for");
   const more = button(panel.locator("footer"), "30 lines not shown yet");
-  const card = page.getByRole("article").filter({ has: panel });
-  assert.equal(await card.locator("button kbd:visible").filter({ hasText: /^Esc$/i }).count(), 1);
   assert.equal(read.blocks.find(block => block.path === "times.md").more, 30);
   assert(await more.isVisible());
   assert(await apply.isDisabled());
-  for (const row of await panel.locator("[data-sentence]").all()) {
-    await enterTwice(page, row);
-    assert(await lines.evaluate(el => el === document.activeElement));
-    await enterTwice(page, lines);
-    await enterTwice(page, lines.locator(".source").first());
-  }
-  await enterTwice(page, panel.getByRole("region", { name: "The sentences" }));
-  await enterTwice(page, panel.getByRole("textbox", { name: "What should be different?" }));
-  await enterTwice(page, extra);
-  assert(!await extra.isChecked());
-  assert.deepEqual(decisions, []);
-  assert.deepEqual(await files(), []);
   await more.press("Enter");
   await lines.getByText("Sailing 90", { exact: true }).waitFor();
   await more.waitFor({ state: "hidden" });
