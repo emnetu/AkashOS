@@ -1,5 +1,6 @@
 mod files;
 mod machine;
+mod progress;
 mod project;
 mod restore;
 
