@@ -5,6 +5,8 @@ use serde_json::json;
 
 use crate::{Runs, lab::*};
 
+mod decided;
+
 fn found(answer: &str, path: &str, line: usize) -> PracticeStep {
     let input = json!({ "answer": answer, "path": path, "line": line });
     using("found_answer", input)
