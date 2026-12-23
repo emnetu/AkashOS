@@ -642,7 +642,8 @@ impl Heard<'_> {
         if self.has(DIFF) {
             return Some(compared).filter(|all| !all.is_empty());
         }
-        Some(if dated {
+        // "My history" is all of it, and the comparison only the files.
+        Some(if dated || self.says("history") {
             [vec![history], compared].concat()
         } else {
             [compared, vec![history]].concat()

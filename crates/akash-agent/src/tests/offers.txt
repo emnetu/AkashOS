@@ -352,6 +352,7 @@ my changes => history
 recent changes => history
 last changes => history
 show the history => history
+[harbor] show my history => history; compare harbor
 what did i just change => history
 what did i chnage => history
 what did i cha... => history
