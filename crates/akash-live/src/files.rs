@@ -1,3 +1,7 @@
+mod watch;
+
+pub use watch::FileListener;
+
 use std::{
     collections::VecDeque,
     io,

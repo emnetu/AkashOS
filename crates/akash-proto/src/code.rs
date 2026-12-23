@@ -60,6 +60,24 @@ pub struct DeletePath {
     pub allow_private: bool,
 }
 
+/// A notification is not permission to send the file's text.
+#[derive(Serialize, Deserialize)]
+pub struct FileEvent {
+    pub project_id: ProjectId,
+    pub path: String,
+    #[serde(flatten)]
+    pub state: FileState,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FileState {
+    Changed { revision: String },
+    Missing,
+    Unavailable,
+    Ended,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSearch {

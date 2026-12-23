@@ -8,7 +8,7 @@ mod search;
 mod terminal;
 
 pub use diff::diff_text;
-pub use files::{SaveCheckpoints, SaveOutcome};
+pub use files::{FileListener, SaveCheckpoints, SaveOutcome};
 pub use terminal::Listener;
 
 use std::sync::Arc;
@@ -48,6 +48,8 @@ pub enum Error {
     InvalidEdit,
     #[error("There is no earlier save for this revision.")]
     NoUndo,
+    #[error("Choose up to 32 different files and their current revisions.")]
+    InvalidWatch,
     #[error("This is a binary file, not editable text.")]
     Binary,
     #[error("This text is not encoded as UTF-8.")]
@@ -74,7 +76,7 @@ pub struct Workspace {
     terminals: terminal::Sessions,
     workers: Arc<Semaphore>,
     checkpoints: Arc<dyn SaveCheckpoints>,
-    watches: Semaphore,
+    watches: Arc<Semaphore>,
     inspecting: Arc<Semaphore>,
     searches: search::Searches,
 }
@@ -102,7 +104,7 @@ impl Workspace {
             terminals: terminal::Sessions::new(),
             workers: Arc::new(Semaphore::new(3)),
             checkpoints: Arc::new(files::RecentSaves::default()),
-            watches: Semaphore::new(8),
+            watches: Arc::new(Semaphore::new(8)),
             inspecting: Arc::new(Semaphore::new(1)),
             searches: search::Searches::new(),
         })

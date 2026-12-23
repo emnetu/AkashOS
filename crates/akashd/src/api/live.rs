@@ -41,6 +41,7 @@ impl From<Error> for Fault {
             | Error::Binary
             | Error::Encoding
             | Error::InvalidEdit
+            | Error::InvalidWatch
             | Error::Repository
             | Error::Query => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
