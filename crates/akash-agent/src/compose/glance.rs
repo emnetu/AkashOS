@@ -7,20 +7,20 @@
 use std::sync::Arc;
 
 use akash_cards::MAX_TITLE;
-use akash_proto::{Glance, Hit, WhyNot};
+use akash_proto::{Deed, Glance, Hit, ItemBody, Offer, WhyNot};
 
 use crate::{
     gather::{Answer, Gap, Recent, world::World},
     intent::{
-        Asks, Day, Scope,
+        Asks, Day, Part, Scope,
         deeds::{is_app, object_begun},
         lexicon::{Sense, lexicon},
         words::{Word, stem},
     },
-    offer::not_possible,
+    offer::{not_possible, opens},
 };
 
-use super::text::short;
+use super::text::{quoted, short, spoken};
 
 const HITS: usize = 5;
 
@@ -78,13 +78,15 @@ impl Answer {
     ) -> Glance {
         let found = guess(world, query, day, recent);
         match found {
-            Some(found) if !found.hits.is_empty() || found.ruled_out() => found.into_glance(seq),
+            Some(found) if !found.hits.is_empty() || found.ruled_out() => {
+                found.into_glance(query, seq)
+            }
             // An unfinished question must not claim that there is nothing. What matters now
             // is worth showing until there is something better.
             other => {
                 let missing = other.and_then(|found| found.missing());
                 let mut glance =
-                    Self::read(world, "What needs me today?", day, None).into_glance(seq);
+                    Self::read(world, "What needs me today?", day, None).into_glance("", seq);
                 if let Some(words) = missing {
                     glance.detail = Some(format!("Nothing here mentions {words} so far."));
                 } else if query.split_whitespace().count() > 3 {
@@ -97,7 +99,7 @@ impl Answer {
         }
     }
 
-    fn into_glance(self, seq: u32) -> Glance {
+    fn into_glance(self, query: &str, seq: u32) -> Glance {
         let said = self.said();
         let suggestions = self.followups();
         // Large type gives an address in a letter more weight than anywhere else.
@@ -107,7 +109,7 @@ impl Answer {
         // What was named stays beside it: "AkashOS can't print yet", and the floor plan.
         let offers = match self.gap {
             Some(Gap::Cannot(what)) => vec![not_possible(what, WhyNot::Yet)],
-            _ => vec![],
+            _ => self.opened(query).into_iter().collect(),
         };
         Glance {
             seq,
@@ -118,6 +120,44 @@ impl Answer {
             suggestions,
             took_us: 0,
         }
+    }
+
+    /// "Open the note about packing", if that is one thing and every word is about it.
+    fn opened(&self, query: &str) -> Option<Offer> {
+        let [group] = self.groups.as_slice() else {
+            return None;
+        };
+        let [only] = group.items.as_slice() else {
+            return None;
+        };
+        let known = |part: &Part| self.world.uses(*only, &part.echoes) > 0.5;
+        let mut topics = self
+            .intent
+            .clauses
+            .iter()
+            .flat_map(|clause| clause.topics());
+        if self.gap.is_some() || self.guess || !opens(query) || !topics.all(known) {
+            return None;
+        }
+        let item = self.item(*only);
+        let effect = match &item.body {
+            ItemBody::Email(mail) => format!("Email from {}.", spoken(&mail.from.name)),
+            ItemBody::Note(_) => "A note.".into(),
+            ItemBody::Todo(_) => "A task.".into(),
+            ItemBody::Event(_) => "In your calendar.".into(),
+            ItemBody::Media(_) => "A photo.".into(),
+            ItemBody::File(_) => "A document.".into(),
+            ItemBody::Metric(_) => "Numbers.".into(),
+        };
+        // A title can come from anyone, and nobody should be led to an address by it.
+        self.plain(&item.title, 2 * MAX_TITLE).then(|| Offer {
+            label: format!("Open {}", quoted(&item.title)),
+            effect,
+            way_back: true,
+            deed: Deed::ShowItem {
+                id: item.id.clone(),
+            },
+        })
     }
 
     /// The first of each kind before the second of any.

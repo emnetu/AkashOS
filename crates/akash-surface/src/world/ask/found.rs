@@ -56,7 +56,12 @@ pub fn Line(
     let name = move || found.with(|found| found.as_ref().map(|found| found.name.clone()));
     let line = move || found.with(|found| found.as_ref().map(|found| found.line.clone()));
     view! {
-        <div class="w-found" role="group" aria-label=name hidden=move || name().is_none()>
+        <div
+            class="w-found"
+            role="group"
+            aria-label=name
+            hidden=move || line().is_none_or(|line| line.is_empty())
+        >
             <span role="status">{line}</span>
             {move || {
                 page()

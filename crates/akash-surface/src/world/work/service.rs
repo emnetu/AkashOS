@@ -33,7 +33,10 @@ pub async fn ask<A: DeserializeOwned>(
 
 /// Waits before a question is asked again, longer each time.
 pub async fn pause(tries: u8) {
-    let ms = (PAUSE_MS * i32::from(tries)).min(LONGEST_MS);
+    wait((PAUSE_MS * i32::from(tries)).min(LONGEST_MS)).await;
+}
+
+pub async fn wait(ms: i32) {
     let wait = js_sys::Promise::new(&mut |done, _| {
         let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(&done, ms);
     });

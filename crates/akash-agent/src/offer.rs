@@ -120,6 +120,13 @@ pub(crate) fn explained(text: &str, here: &Here) -> String {
     )
 }
 
+/// Whether somebody wants to see one thing, whatever it is.
+pub(crate) fn opens(text: &str) -> bool {
+    let (words, asks) = said::plain(said::words(text), &[]);
+    let first = said::read(&words, &[]).into_iter().next();
+    !asks && first.is_some_and(|word| word.roles.meets(OPEN | READ) && word.text != "edit")
+}
+
 /// Questions that are answered by the page about keys.
 fn explains_itself(words: &[String]) -> bool {
     const ASKED: &[&str] = &[
@@ -1142,7 +1149,7 @@ impl Heard<'_> {
         }
         let asked = self.has(USED | HOW);
         let (about, label) = if self.has(SLOW) && self.has(IS | WHY | WHAT) {
-            (MachineQuestion::WhySlow, "Show why it's slow")
+            (MachineQuestion::WhySlow, "Why it's slow")
         } else if self.has(STORAGE) {
             (MachineQuestion::Storage, "Show how much space is left")
         } else if self.has(MEMORY) && asked {

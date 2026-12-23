@@ -159,12 +159,12 @@ test("The focus never falls out of the world", async () => {
   await page.keyboard.press("0");
   await still(page);
   assert.equal(await on(), "kite", "Looking at everything again changes nothing");
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
   await still(page);
-  assert.equal(await on(), "lantern", "An arrow goes on from there");
+  assert.equal(await on(), "cartwheel", "An arrow goes on from there");
   await page.keyboard.press("Enter");
   await still(page);
-  assert.equal((await where(page)).inside, "lantern");
+  assert.equal((await where(page)).inside, "cartwheel");
   clean(page);
 });
 

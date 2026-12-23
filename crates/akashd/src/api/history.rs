@@ -63,8 +63,8 @@ struct Next {
     back: bool,
 }
 
-/// What "undo" means without saying more, and what "bring it back" means: the change that is
-/// to be undone then.
+/// What "undo" means without saying more, and what "bring it back" means: the change to undo,
+/// and the one that was undone last.
 async fn next(
     State(services): Shared,
     Query(next): Query<Next>,

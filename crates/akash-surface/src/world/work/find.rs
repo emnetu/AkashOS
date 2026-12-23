@@ -4,7 +4,7 @@
 //! they are what most people look for, and then lines. The service answers in pages and
 //! works on one search in a project at a time, so a new one takes the place of the last.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use akash_proto::{
     OpenFile, ProjectFile, ProjectSearch, SearchHit, SearchKind, SearchMore, SearchPage,
@@ -43,6 +43,11 @@ pub struct Find {
     turn: StoredValue<u32>,
     stop: StoredValue<Option<AbortController>, LocalStorage>,
 }
+
+/// The service takes no longer words.
+const LONGEST: usize = 256;
+/// How long rows wait for each other.
+const TOGETHER: Duration = Duration::from_millis(300);
 
 /// What the list says and shows.
 struct Shown {
@@ -93,7 +98,7 @@ impl Find {
             Some(Verdict::Words) => plain(&asked),
             Some(Verdict::Says { .. }) => return self.halt(),
             None => match query {
-                Query::Words(words) if !words.text.is_empty() => words,
+                Query::Words(words) if (1..=LONGEST).contains(&words.text.len()) => words,
                 _ => return self.halt(),
             },
         };
@@ -119,13 +124,26 @@ impl Find {
         let work = area.searched()?;
         let project = work.place.name.get();
         let query = query::read(&asked);
+        // Without a kind it is still a question to AkashOS, and can lead anywhere.
+        let begins = |kind: &str| {
+            let head = asked.trim_start().get(..kind.len());
+            head.is_some_and(|head| head.eq_ignore_ascii_case(kind))
+        };
+        let asks = if begins(FILE) {
+            Some("Find a file")
+        } else if begins(FIND) {
+            Some("Find in files")
+        } else {
+            None
+        };
+        let sure = asks.is_some();
         let looking = || Shown {
             looking: true,
             ..said(&format!("Looking in {project}"))
         };
         let shown = match (self.judged(work, &query), query) {
             (Some(Verdict::Read(_) | Verdict::Names(_)), _) => looking(),
-            (Some(Verdict::Words), _) => self.shown(work, &project, &plain(&asked)),
+            (Some(Verdict::Words), _) => self.shown(work, &project, &plain(&asked), sure)?,
             (Some(Verdict::Says { line, rows }), _) => Shown {
                 line,
                 rows,
@@ -135,24 +153,17 @@ impl Find {
                 said("Type the text to find in all files.")
             }
             (None, Query::Words(words)) if words.text.is_empty() => open_files(work),
-            (None, Query::Words(words)) => self.shown(work, &project, &words),
+            (None, Query::Words(words)) if words.text.len() > LONGEST => {
+                asks?;
+                said("That is too long to find. Use a part of it.")
+            }
+            (None, Query::Words(words)) => self.shown(work, &project, &words, sure)?,
             (None, _) => return None,
         };
         let (rows, goals): (Vec<Row>, Vec<Goal>) = shown.rows.into_iter().unzip();
         self.goals.set_value(Some((work, goals)));
-        // Without a kind it is still a question to AkashOS, and can lead anywhere.
-        let begins = |kind: &str| {
-            let head = asked.trim_start().get(..kind.len());
-            head.is_some_and(|head| head.eq_ignore_ascii_case(kind))
-        };
         Some(Found {
-            asks: if begins(FILE) {
-                Some("Find a file")
-            } else if begins(FIND) {
-                Some("Find in files")
-            } else {
-                None
-            },
+            asks,
             name: format!("Matches in {project}"),
             line: shown.line,
             rows: rows.into(),
@@ -168,27 +179,30 @@ impl Find {
         })
     }
 
-    fn shown(&self, work: Work, project: &str, words: &Words) -> Shown {
+    /// Nothing if a question that only might be about files isn't.
+    fn shown(&self, work: Work, project: &str, words: &Words, sure: bool) -> Option<Shown> {
         self.hunt.with(|hunt| {
             let listed = hunt.listed(words, |name| about(work, name));
             let ended = hunt.has_ended(words);
             let trouble = hunt.trouble.as_ref().filter(|_| ended);
             let line = match trouble {
                 Some(trouble) => trouble.clone(),
+                None if listed.rows.is_empty() && ended && !sure => return None,
                 None if listed.rows.is_empty() && ended => format!(
                     "Nothing matches “{}” in {project}. Try fewer letters.",
                     words.text
                 ),
+                None if listed.rows.is_empty() && hunt.is_early() && !sure => String::new(),
                 None if listed.rows.is_empty() => format!("Looking in {project}"),
                 None if !ended => format!("{} so far", listed.line()),
                 None if hunt.partial => format!("{}. There may be more.", listed.line()),
                 None => listed.line(),
             };
-            Shown {
+            Some(Shown {
                 line,
                 rows: listed.rows,
                 looking: !ended,
-            }
+            })
         })
     }
 
@@ -243,6 +257,14 @@ impl Find {
             }
             hunt.start(words.clone());
         });
+        let find = *self;
+        let late = move || {
+            let still = find.turn.get_value() == turn && find.hunt.with_untracked(Hunt::is_early);
+            if still {
+                find.hunt.update(Hunt::show_so_far);
+            }
+        };
+        set_timeout(late, TOGETHER);
         let ask = move |kind, query: String| ProjectSearch {
             project_id: project_id.clone(),
             kind,
@@ -250,7 +272,6 @@ impl Find {
             include_ignored: false,
             case_sensitive: false,
         };
-        let find = *self;
         spawn_local(async move {
             let signal = signal.as_ref();
             let took = |page, again| find.hunt.update(|hunt| take(hunt, page, again));

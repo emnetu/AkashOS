@@ -37,6 +37,21 @@ or **`./start`** on Linux/macOS. Don't redirect standard input: the terminal
 is the power button. For unpacked QEMU, pass `-Qemu 'D:\path\qemu-system-x86_64.exe'`
 on Windows or set `QEMU` to the executable on Unix.
 
+The guest clock uses the host's time zone, including daylight saving changes.
+To choose a different zone, set `TZ` to an IANA name such as `Europe/Paris`
+before starting. The hardware clock stays in UTC.
+
+Use **`.\start.ps1 -Project`** or **`./start --project`** to let AkashOS work
+in **Notebook** on the guest disk. This creates `/state/Notebook` once and
+grants only that folder, only for this boot. No host folder, shell or terminal
+worker is shared. Start with the same option to reopen the folder.
+When the surface is ready, type **`next`** in the launch terminal and press
+Enter to go to `#next` in the same AkashOS window. A new Notebook starts
+with a small Rust project and its own local Git history. Open Notebook, ask
+`file label`, open `src/labels.rs`, then ask `What did I change?` to see
+how it now handles a single page. Git runs only in the builder. Starting
+again never replaces your project with the example.
+
 The guest uses four virtual CPUs, 3 GiB of RAM and a 1280 x 800 display.
 Both launchers refuse to start while another `qemu-system-x86_64` is running.
 On Windows (including Git Bash and WSL), they also require at least 6 GiB
@@ -80,6 +95,6 @@ outbound user-mode networking and no port forwarded to the host.
 After `/api/health` answers, Cage gives the whole display to Cog (WPE WebKit)
 under a separate unprivileged account. No display manager, login, desktop or
 browser toolbar runs. Software rendering works without a host GPU passthrough.
-The first serial port carries the boot log. The second treats Enter as a
-power button, not a command prompt. Both Enter and ACPI power-off close Cog,
+The first serial port carries the boot log. The second accepts only `next`
+and an empty line, never shell commands. Both Enter and ACPI power-off close Cog,
 send the service SIGTERM, sync and unmount state.

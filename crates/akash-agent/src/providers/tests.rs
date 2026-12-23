@@ -635,6 +635,7 @@ async fn only_a_model_answer_cites_the_ids_of_the_sentences_supplied() {
             ask: Ask::Request {
                 request: mail().request,
             },
+            beside: None,
             memory: Some(AskMemory {
                 input: MemoryInput::Typed,
                 scope: MemoryScope::Everywhere,
@@ -677,6 +678,7 @@ pub(super) fn drill(compose_locally: bool) -> AskRequest {
         },
         compose_locally,
         utc_offset_min: 0,
+        beside: None,
         memory: None,
     }
 }
@@ -719,6 +721,7 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
                 ask,
                 compose_locally: true,
                 utc_offset_min: 0,
+                beside: None,
                 memory: None,
             },
             None,
@@ -1166,6 +1169,7 @@ async fn yesterday(script: Script) -> (AgentEvent, usize) {
         },
         utc_offset_min: 0,
         compose_locally: false,
+        beside: None,
         memory: None,
     };
     let (tx, mut rx) = mpsc::channel(12);
@@ -1300,6 +1304,7 @@ async fn signed_in_copilot_answers_from_the_seeded_store() {
                 },
                 compose_locally: false,
                 utc_offset_min: 0,
+                beside: None,
                 memory: None,
             },
             Some(provider),

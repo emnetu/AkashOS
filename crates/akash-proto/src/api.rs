@@ -3,7 +3,8 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AskMemory, DrillTarget, Item, ItemId, Live, LiveCatalog, MemoryAnswer, Offer, PlaceId, ViewSpec,
+    AskMemory, Beside, DrillTarget, Item, ItemId, Live, LiveCatalog, MemoryAnswer, Offer, PlaceId,
+    ViewSpec,
 };
 
 /// `POST /api/enter`. Delivered by the launcher in the window's URL fragment.
@@ -181,6 +182,8 @@ pub struct AskRequest {
     /// Skip the connected provider for this one request.
     #[serde(default)]
     pub compose_locally: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<Beside>,
     /// Only supplied by the direct window, never inferred from request text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<AskMemory>,

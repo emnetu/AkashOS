@@ -167,12 +167,21 @@ async fn a_pause_since_the_last_ask_sends_an_undoable_receipt_on_the_same_stream
 
     let app = service().await;
     enable(&app).await;
-    let req = request("/api/stream", json!({"memory":true,"machine":true}));
+    let req = request(
+        "/api/stream",
+        json!({"memory":true,"machine":true,"checkpoints":true}),
+    );
     let response = app.clone().oneshot(req).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let mut events = response.into_body().into_data_stream();
-    let first: Value = serde_json::from_slice(&events.next().await.unwrap().unwrap()).unwrap();
-    assert_eq!(first["source"], "machine");
+    let initial = events
+        .by_ref()
+        .take(2)
+        .map(|line| serde_json::from_slice::<Value>(&line.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    let first = timeout(Duration::from_secs(5), initial).await.unwrap();
+    assert!(first.iter().any(|event| event["source"] == "machine"));
+    assert!(first.iter().any(|event| event["source"] == "checkpoints"));
 
     let line = "I always print labels in green.";
     let ask = async |words| post(&app, "/api/ask", typed(words)).await;
@@ -299,7 +308,7 @@ async fn mail_and_web_text_that_says_remember_this_creates_nothing() {
 }
 
 #[tokio::test]
-async fn receipts_undo_but_confirmed_forgetting_removes_even_the_bin_entry() {
+async fn receipts_undo_but_confirmed_forgetting_leaves_neither_history_nor_bin_entries() {
     let app = service().await;
     enable(&app).await;
     let first = post(&app, SAVE, fact("Bring the map."))
@@ -324,12 +333,12 @@ async fn receipts_undo_but_confirmed_forgetting_removes_even_the_bin_entry() {
         json!([first["memory"]])
     );
     let back = post(&app, &undo(&first), json!({})).await.json::<Value>();
-    let bin = async || {
-        call(&app, Method::GET, "/api/history?bin=true", "")
-            .await
-            .json::<Value>()
-    };
-    assert_eq!(bin().await["entries"].as_array().unwrap().len(), 1);
+    let history = async |path| call(&app, Method::GET, path, "").await.json::<Value>();
+    assert_eq!(history("/api/history?bin=true").await["entries"], json!([]));
+    assert_eq!(
+        history("/api/history").await["entries"][0]["target"]["id"],
+        id
+    );
 
     let target = json!({"one":id});
     let forget = "/api/memory/forget";
@@ -341,7 +350,8 @@ async fn receipts_undo_but_confirmed_forgetting_removes_even_the_bin_entry() {
     assert_eq!(offer["way_back"], false);
     let yes = json!({"target":target,"seen":offer["deed"]["seen"]});
     assert_eq!(post(&app, forget, yes).await.status, StatusCode::NO_CONTENT);
-    assert_eq!(bin().await["entries"], json!([]));
+    assert_eq!(history("/api/history").await["entries"], json!([]));
+    assert_eq!(history("/api/history?bin=true").await["entries"], json!([]));
     let redo = format!("/api/history/{}/undo", back["change"]["seq"]);
     assert_eq!(
         post(&app, &redo, json!({})).await.status,

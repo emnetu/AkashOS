@@ -520,7 +520,10 @@ impl World {
             .place
             .or_else(|| focus::on_card(*self));
         self.travel_out(last);
-        self.at.set(At::default());
+        self.at.set(At {
+            place: last,
+            thing: None,
+        });
         focus::to_card(*self, last);
     }
 
