@@ -9,6 +9,7 @@ use std::{
 
 use akash_kernel::{Kernel, KernelError, PrivateScratch, SharedKernel, Workload, Workloads};
 use akash_proto::{MachineOwner, ProviderId, ProviderState};
+use akash_run::Desk;
 use copilot_sdk::{
     Client, ClientMode, CreateSessionOptions, Error, ErrorKind, SessionErrorKind,
     SystemMessageConfig,
@@ -396,14 +397,16 @@ pub(super) async fn complete(
             .map(str::to_owned)
             .ok_or(Problem::InvalidOutput)
     };
-    converse(kernel, account, config(system), ask).await
+    converse(kernel, account, config(system), None, ask).await
 }
 
-/// Holds one conversation, and deletes it however it ends.
+/// Holds one conversation, and deletes it however it ends. If that fails, a run is told so
+/// even when it is over, and anything else fails with it.
 async fn converse<T, E, F>(
     kernel: &dyn Kernel,
     account: &Identity,
     config: CreateSessionOptions,
+    run: Option<Desk>,
     talk: impl FnOnce(Arc<Session>) -> F + Send + 'static,
 ) -> Result<T, E>
 where
@@ -423,6 +426,7 @@ where
             .to_string(),
         account: account.id.clone(),
         config,
+        run,
     };
     // A task of its own: a request that nobody waits for any more still has a
     // conversation to delete.
@@ -440,6 +444,7 @@ struct Turn {
     id: String,
     account: String,
     config: CreateSessionOptions,
+    run: Option<Desk>,
 }
 
 impl Turn {
@@ -456,9 +461,16 @@ impl Turn {
             _ = &mut dropped => return Err(Problem::Timeout.into()),
             runtime = Runtime::start(home, jobs) => runtime?,
         };
-        let id = self.id.clone();
+        let (id, run) = (self.id.clone(), self.run.clone());
         let answer = self.talk(&runtime.client, dropped, talk).await;
-        let ended = runtime.end(&id).await;
+        let mut ended = runtime.end(&id).await;
+        if let (Err(Problem::Undeleted | Problem::Scratch), Some(run)) = (ended, run) {
+            run.note(
+                "The conversation with Copilot could not be deleted. It is still on this computer.",
+            )
+            .await;
+            ended = Ok(());
+        }
         let answer = answer?;
         ended?;
         Ok(answer)

@@ -36,8 +36,11 @@ enum News {
     /// The run is over. Nothing the model says or does counts from here on.
     Over,
     /// The CLI did what a run must not do.
-    Beyond(String),
+    Beyond(Halt),
 }
+
+const RULED: &str = "A rule of your organization wants a person to approve what Copilot does. \
+                     AkashOS can't ask for that yet, so it was stopped.";
 
 pub(in crate::providers) async fn work(
     kernel: &dyn Kernel,
@@ -49,7 +52,8 @@ pub(in crate::providers) async fn work(
     let ours: Arc<HashSet<&str>> = Arc::new(tools().iter().map(|tool| tool.name).collect());
     let config = equipped(&desk, &news, &ours)?;
     let opening = brief.opening();
-    converse(kernel, account, config, |session| async move {
+    let run = Some(desk.clone());
+    converse(kernel, account, config, run, |session| async move {
         let mut talk = Talk {
             session: &session,
             desk,
@@ -58,6 +62,8 @@ pub(in crate::providers) async fn work(
             open: 0,
         };
         let done = talk.hold(opening).await;
+        // No call that is still waiting gets through.
+        drop(talk);
         // The model could still be at work, and what it writes is deleted next.
         let _ = timeout(END_TIMEOUT, session.abort()).await;
         done
@@ -174,7 +180,7 @@ impl Talk<'_> {
                     }
                     News::Ended => self.open -= 1,
                     News::Over => return Ok(true),
-                    News::Beyond(what) => return Err(beyond(&what)),
+                    News::Beyond(halt) => return Err(halt),
                 },
                 done = &mut turn => {
                     done.map_err(failure)?;
@@ -268,13 +274,18 @@ impl ToolHandler for Hands {
         let (go, may) = oneshot::channel();
         let _ = self.news.send(News::Began(go));
         let _open = Open(&self.news);
-        let _ = may.await;
-        let answer = self.desk.call(&call.tool_name, call.arguments).await;
-        if answer.over {
-            let _ = self.news.send(News::Over);
-        }
-        let kind = if answer.refused { "failure" } else { "success" };
-        let result = ToolResultExpanded::new(answer.text, kind);
+        let (text, refused) = match may.await {
+            Ok(()) => {
+                let answer = self.desk.call(&call.tool_name, call.arguments).await;
+                if answer.over {
+                    let _ = self.news.send(News::Over);
+                }
+                (answer.text, answer.refused)
+            }
+            Err(_) => ("This run is over.".into(), true),
+        };
+        let kind = if refused { "failure" } else { "success" };
+        let result = ToolResultExpanded::new(text, kind);
         Ok(ToolResult::Expanded(
             result.with_skip_large_output_processing(true),
         ))
@@ -298,13 +309,13 @@ impl PermissionHandler for Gate {
         let request = Value::from(&asked);
         let tool = request["toolName"].as_str();
         let ours = asked.kind == Some(PermissionRequestKind::CustomTool)
-            && tool.is_some_and(|name| self.ours.contains(name))
-            && asked.host_auto_approval_allowed();
-        if ours {
-            return PermissionResult::approve_once();
-        }
-        let what = tool.or(request["kind"].as_str()).unwrap_or_default();
-        let _ = self.news.send(News::Beyond(what.into()));
+            && tool.is_some_and(|name| self.ours.contains(name));
+        let halt = match ours {
+            true if asked.host_auto_approval_allowed() => return PermissionResult::approve_once(),
+            true => Halt::Because(RULED.into()),
+            false => beyond(tool.or(request["kind"].as_str()).unwrap_or_default()),
+        };
+        let _ = self.news.send(News::Beyond(halt));
         PermissionResult::reject(None)
     }
 }

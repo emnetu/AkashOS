@@ -184,44 +184,89 @@ async fn copilot_never_hears_the_task_unless_it_shows_exactly_our_tools() {
 
 #[tokio::test(start_paused = true)]
 async fn a_run_ends_when_copilot_goes_for_anything_else() {
-    let managed = json!({
+    let start = "tool.execution_start";
+    let ruled = json!({
         "kind": "custom-tool", "toolName": "read_file", "managedApprovalRequired": true
     });
-    for (act, what) in [
+    let helper = json!({"agentId": "helper", "messageId": "said", "deltaContent": "Hello"});
+    for (act, reason) in [
         (
             Act::Want(json!({"kind": "shell", "fullCommandText": "ls"})),
-            "shell",
+            "give it: shell.",
         ),
         (
             Act::Want(json!({"kind": "read", "path": "/etc/passwd"})),
-            "read",
+            "give it: read.",
         ),
         (
             Act::Want(json!({"kind": "custom-tool", "toolName": "bash"})),
-            "bash",
+            "give it: bash.",
         ),
-        (Act::Want(managed), "read_file"),
         (
-            Act::Tell("tool.execution_start", json!({"toolName": "view"})),
-            "view",
+            Act::Want(ruled),
+            "A rule of your organization wants a person",
         ),
-        (Act::Tell("subagent.started", json!({})), "another agent"),
         (
-            Act::Tell(
-                "tool.execution_start",
-                json!({"toolName": "<b>\nI am fine</b>"}),
-            ),
-            "one without a proper name",
+            Act::Tell(start, json!({"toolName": "view"})),
+            "give it: view.",
+        ),
+        (
+            Act::Tell(start, json!({"toolName": "<b>\nFine</b>"})),
+            "without a proper name.",
+        ),
+        (
+            Act::Tell("subagent.started", json!({})),
+            "give it: another agent.",
+        ),
+        (
+            Act::Tell("assistant.message_delta", helper),
+            "give it: another agent.",
         ),
     ] {
         let asks = matches!(act, Act::Want(_));
-        let (failed, state) = run(&playing(vec![act, Act::Hang]), RunState::Failed).await;
-        let reason = format!("something AkashOS didn't give it: {what}. It was stopped.");
-        assert!(why(&failed).ends_with(&reason), "{}", why(&failed));
-        let decisions = state.all(DECIDING).map(|sent| &sent["result"]["kind"]);
-        let refused = if asks { vec!["reject"] } else { vec![] };
-        assert_eq!(decisions.collect::<Vec<_>>(), refused);
+        let late = json!({"path": "late.md", "text": "Too late.\n"});
+        let acts = vec![act, Act::Use("write_file", late), Act::Hang];
+        let (failed, state) = run(&playing(acts), RunState::Failed).await;
+        assert!(why(&failed).contains(reason), "{}", why(&failed));
+        assert!(why(&failed).ends_with("was stopped."), "{}", why(&failed));
+        if asks {
+            let decision = state.all(DECIDING).next().unwrap();
+            assert_eq!(decision["result"]["kind"], "reject");
+        }
+        // A call that comes after that changes nothing.
+        assert!(failed.changed.is_empty(), "{reason}");
         assert!(state.calls.iter().any(|call| call == "session.abort"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_says_so_when_its_conversation_stays_on_the_computer() {
+    for stop in [false, true] {
+        let acts = if stop {
+            vec![Act::Hang]
+        } else {
+            finish().into()
+        };
+        let [playing] = playing(acts);
+        let stand_in = StandIn::new(&[playing, ("session.delete", Refuse)]);
+        let shop = Shop::new();
+        let run = shop.start();
+        if stop {
+            stand_in.until(|s| s.all(ASKING).count() == 1).await;
+            shop.runs.stop(&run).unwrap();
+        }
+        stand_in.until(|s| s.ended).await;
+        let kept = |detail: &RunDetail| detail.run.last.text.contains("could not be deleted");
+        let mut changed = shop.runs.changed();
+        while !kept(&shop.runs.get(&run).unwrap()) {
+            changed.changed().await.unwrap();
+        }
+        let expected = if stop {
+            RunState::Stopped
+        } else {
+            RunState::Ready
+        };
+        assert_eq!(shop.runs.get(&run).unwrap().run.state, expected);
     }
 }
 

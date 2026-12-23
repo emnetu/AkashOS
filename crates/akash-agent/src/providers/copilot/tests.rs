@@ -114,7 +114,8 @@ impl Line {
     async fn event(&self, session: &Value, kind: &str, data: Value) {
         let event = json!({
             "id": uuid::Uuid::from_u128(next()).to_string(), "parentId": null,
-            "timestamp": "2026-01-01T00:00:00Z", "type": kind, "data": data
+            "timestamp": "2026-01-01T00:00:00Z", "type": kind,
+            "agentId": data["agentId"], "data": data
         });
         let params = json!({"sessionId": session, "event": event});
         self.send(json!({"jsonrpc": "2.0", "method": "session.event", "params": params}))
