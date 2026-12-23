@@ -1,7 +1,7 @@
 //! While somebody reads a project for an answer: what they are at, how far they are, and the
 //! key that stops them. If they end halfway it says why, and they can read on.
 
-use std::{sync::Arc, time::Duration};
+use std::{borrow::Cow, sync::Arc, time::Duration};
 
 use akash_proto::{Run, RunState, RunStep, RunStepKind};
 use leptos::prelude::*;
@@ -163,14 +163,25 @@ fn files(read: u32) -> String {
 /// What they are at. Nothing if this step doesn't tell, and then the last one still holds.
 fn doing(step: &RunStep) -> Option<String> {
     match (step.kind, &step.path, &step.said) {
-        (RunStepKind::Read, Some(path), _) => Some(format!("Reading {path}")),
+        (RunStepKind::Read, Some(path), _) => Some(format!("Reading {}", end_of(path))),
         (RunStepKind::Looked, _, Some(words)) => Some(format!("Searching for “{}”", words.0)),
-        (RunStepKind::Looked, Some(folder), _) => Some(format!("Looking into {folder}")),
+        (RunStepKind::Looked, Some(folder), _) => Some(format!("Looking into {}", end_of(folder))),
         (RunStepKind::Looked, ..) => Some("Looking at the names of its files".into()),
         (RunStepKind::Started | RunStepKind::Answered | RunStepKind::Resumed, ..) => {
             Some(BEGIN.into())
         }
         _ => None,
+    }
+}
+
+/// A path with as many of its folders as fit into the line. The last name says the most.
+fn end_of(path: &str) -> Cow<'_, str> {
+    const MOST: usize = 56;
+    let fits = |end: &&str| end.chars().count() < MOST;
+    let mut ends = path.match_indices('/').map(|(at, _)| &path[at..]);
+    match ends.clone().find(fits).or(ends.next_back()) {
+        Some(end) if path.chars().count() > MOST => format!("…{end}").into(),
+        _ => path.into(),
     }
 }
 
@@ -204,6 +215,13 @@ mod tests {
         let says = |text: &str| Some(text.to_owned());
         let read = step(RunStepKind::Read, Some("src/board.rs"), None);
         assert_eq!(read, says("Reading src/board.rs"));
+        let deep = format!(
+            "src/{}/late.rs",
+            "timetable/".repeat(6).trim_end_matches('/')
+        );
+        let read = step(RunStepKind::Read, Some(&deep), None);
+        let end = format!("…/{}late.rs", "timetable/".repeat(4));
+        assert_eq!(read, says(&format!("Reading {end}")));
         let search = step(RunStepKind::Looked, None, Some("ferries"));
         assert_eq!(search, says("Searching for “ferries”"));
         let names = step(RunStepKind::Looked, None, None);

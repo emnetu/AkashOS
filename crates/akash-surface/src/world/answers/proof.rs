@@ -1,6 +1,7 @@
 //! An answer that rests on records: its sentence, the parts that prove it, and where all of
 //! it is from.
 
+mod lines;
 mod quotes;
 mod table;
 
