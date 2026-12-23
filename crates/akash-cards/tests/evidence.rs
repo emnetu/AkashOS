@@ -123,6 +123,7 @@ fn a_record_leads_to_something_and_never_changes_anything() {
                 run: RunId("run-1".into()),
                 question: QuestionId("q-1".into()),
                 choice: 0,
+                also: Vec::new(),
             });
         }),
         ("asking a model", |view| {
