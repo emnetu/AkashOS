@@ -94,57 +94,60 @@ def linoleum(colour):
 
 
 def shoe(at, turn, left, upper, sole, long=0.268, slim=1.0, rise=1.0):
-    """A plain slip-on, made as a shoemaker does: a last, hollowed out, on a sole."""
-    t = np.linspace(0, 1, 90)
-    curve = lambda points: stage.smooth_path(points, 400)
-    read = lambda points: np.interp(t, *curve(points).T)
-    half = read([(0, 0.014), (0.03, 0.026), (0.12, 0.033), (0.35, 0.030), (0.52, 0.036), (0.70, 0.047), (0.85, 0.043), (0.95, 0.029), (0.99, 0.013), (1, 0.004)]) * slim
-    middle = read([(0, 0.0), (0.3, 0.001), (0.55, -0.001), (0.8, 0.005), (1, 0.012)]) * (1 if left else -1)
-    top = read([(0, 0.052), (0.05, 0.062), (0.2, 0.058), (0.40, 0.066), (0.52, 0.070), (0.66, 0.055), (0.82, 0.041), (0.94, 0.032), (1, 0.012)]) * rise
+    """A plain slip-on: leather or canvas drawn from the opening down to the sole, as if over a last."""
+    way = -1 if left else 1  # towards the other foot
 
-    def form(inset, open_top):
-        around = np.linspace(0, 2 * math.pi, 64, endpoint=False)
-        c, d = np.cos(around), np.sin(around)
-        rows = []
-        for i, part in enumerate(t):
-            w, h = max(half[i] - inset, 0.002), max(top[i] - inset, 0.004)
-            y = np.sign(c) * np.abs(c) ** 0.72 * w
-            z = np.where(d > 0, np.abs(d) ** (0.80 if part > 0.5 else 0.60) * h, -np.abs(d) ** 0.4 * 0.004) + inset * 0.6
-            if open_top and part < 0.50:
-                z = np.where(d > 0.25, 0.16, z)
-                y = np.where(d > 0.25, y * 0.93, y)
-            x = inset * 1.1 + part * (long - inset * 2.6)
-            rows.append(np.stack([np.full(64, x), y + middle[i], z + 0.014], -1))
-        grid = np.array(rows)
-        points = np.concatenate([grid.reshape(-1, 3), [grid[0].mean(0)], [grid[-1].mean(0)]])
-        n, m = grid.shape[:2]
-        faces = [(i * m + j, i * m + (j + 1) % m, (i + 1) * m + (j + 1) % m, (i + 1) * m + j) for i in range(n - 1) for j in range(m)]
-        faces += [(n * m, (j + 1) % m, j) for j in range(m)] + [(n * m + 1, (n - 1) * m + j, (n - 1) * m + (j + 1) % m) for j in range(m)]
-        return points, faces
+    def loop(places, count=240):
+        """A closed curve from heel to toe and back. The two sides differ, as feet do."""
+        places = np.asarray(places, float)
+        back = places[-2:0:-1] * ([1, -1, 1] if places.shape[1] == 3 else [1, -1])
+        curve = stage.smooth_path(np.concatenate([places, back]), count + 1, closed=True)[:-1]
+        inwards = np.interp(curve[:, 0], (0, 0.3, 0.55, 0.8, 1), (0, 0.001, -0.001, 0.005, 0.013))
+        curve[:, 1] = curve[:, 1] * slim + inwards * way
+        curve[:, 0] *= long
+        return curve
 
-    body = stage.mesh("Shoe", *form(0.0, False), upper)
-    hollow = stage.mesh("Hollow", *form(0.0030, True))
-    hollow.hide_render = True
-    cut = body.modifiers.new("Hollow", "BOOLEAN")
-    cut.object, cut.operation = hollow, "DIFFERENCE"
-    rim = np.concatenate([np.c_[t * (long + 0.006) - 0.003, middle + half + 0.0028], np.c_[t * (long + 0.006) - 0.003, middle - half - 0.0028][::-1]])
-    n = len(rim)
-    points = np.concatenate([np.c_[rim, np.zeros(n)], np.c_[rim, np.full(n, 0.0155)]])
+    foot = loop([(0, 0), (0.020, 0.019), (0.07, 0.0275), (0.16, 0.0310), (0.34, 0.0295), (0.52, 0.0345), (0.70, 0.0455), (0.83, 0.0440), (0.925, 0.0335), (0.980, 0.0180), (1.0, 0)])
+    mouth = loop([(0.030, 0, 0.060), (0.045, 0.012, 0.0575), (0.10, 0.0195, 0.050), (0.20, 0.0230, 0.0440), (0.32, 0.0235, 0.0430), (0.42, 0.0195, 0.0480), (0.485, 0.0105, 0.0555), (0.505, 0, 0.0585)])
+    mouth[:, 2] = 0.014 + (mouth[:, 2] - 0.014) * rise
+    # From the front of the opening the vamp fans out over the whole toe.
+    n = len(foot)
+    part = np.arange(n) / n
+    half = np.minimum(part, 1 - part)
+    reach = np.interp(half, (0, 0.12, 0.25, 0.36, 0.44, 0.5), (0, 0.075, 0.17, 0.29, 0.40, 0.5))
+    reach = np.where(part <= 0.5, reach, 1 - reach) * n
+    closed = np.concatenate([foot, foot[:1]])
+    base = np.stack([np.interp(reach, np.arange(n + 1), closed[:, i]) for i in (0, 1)], -1)
+    v = np.linspace(0, math.pi / 2, 30)[:, None]
+    slope = np.interp(half, (0, 0.2, 0.34, 0.5), (0.95, 0.95, 1.35, 1.9))
+    flat = mouth[None, :, :2] + (base - mouth[:, :2])[None] * np.sin(v)[..., None]
+    z = 0.013 + (mouth[:, 2] - 0.013) * np.cos(v) ** slope
+    girth = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(foot, axis=0).T))])
+    uv = np.stack(np.broadcast_arrays(girth[None], v * 0.045), -1)
+    body = stage.sheet("Shoe", np.concatenate([flat, z[..., None]], -1), upper, uv=uv, closed=True)
+    skin = body.modifiers.new("Thickness", "SOLIDIFY")
+    skin.thickness, skin.offset = 0.0022, 0.0
+    binding = stage.tube("Binding", np.concatenate([mouth, mouth[:1]]), 0.0017, upper, sides=14)
+
+    along = np.roll(foot, -1, axis=0) - np.roll(foot, 1, axis=0)
+    outward = np.stack([along[:, 1], -along[:, 0]], -1) / np.linalg.norm(along, axis=1, keepdims=True)
+    outward *= np.sign(np.sum(outward * (foot - foot.mean(0)), axis=1).mean())
+    rim = foot + outward * 0.0030
+    points = np.concatenate([np.c_[rim, np.zeros(n)], np.c_[rim, np.full(n, 0.0145)]])
     faces = [tuple(range(n)), tuple(range(2 * n - 1, n - 1, -1))] + [(i, n + i, n + (i + 1) % n, (i + 1) % n) for i in range(n)]
-    under = stage.mesh("Sole", points, faces, sole)
-    stage.bevel(under, 0.0025, 3, angle=50)
-    for part in (body, hollow, under):
-        part.matrix_world = stage.place(at, (0, 0, turn))
+    under = stage.bevel(stage.mesh("Sole", points, faces, sole), 0.0028, 3, angle=50)
+    for thing in (body, binding, under):
+        thing.matrix_world = stage.place(at, (0, 0, turn))
 
 
-def leather(name, colour, rough=0.38):
+def leather(name, colour, rough=0.38, shine=0.5):
     made, g = stage.material(name)
     spot = g.coords().outputs["Object"]
     pores = g.voronoi(Vector=spot, Scale=900).outputs["Distance"]
     wear = g.noise(Vector=spot, Scale=34, Detail=4, Roughness=0.6).outputs["Factor"]
     tone = g.mix(tuple(c * 0.7 for c in colour), tuple(c * 1.25 for c in colour), g.fit(wear, 0.3, 0.7))
     bump = g.bump(Strength=0.5, Distance=0.0010, Height=g.plus(g.times(pores, 0.12), g.times(wear, 1.0)))
-    g.surface(g.principled(**{"Base Color": tone, "Roughness": g.fit(wear, 0.3, 0.7, rough + 0.08, rough - 0.05), "Normal": bump}))
+    g.surface(g.principled(**{"Base Color": tone, "Roughness": g.fit(wear, 0.3, 0.7, rough + 0.08, rough - 0.05), "Specular IOR Level": shine, "Normal": bump}))
     return made
 
 

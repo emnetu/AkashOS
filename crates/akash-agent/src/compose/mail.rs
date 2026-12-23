@@ -3,12 +3,16 @@
 use akash_proto::{Email, Importance, Item, ItemBody, ItemKind};
 
 use super::{
+    plans::gives_a_time,
     say::Said,
     text::{count, list, shorten, stopped, uncapital, verb},
 };
 use crate::{
     gather::{Answer, Group, facts::split},
-    intent::{Asks, Clause, State, words::stem},
+    intent::{
+        Asks, Clause, SAYING, State,
+        words::{self, stem},
+    },
 };
 
 impl Answer {
@@ -112,7 +116,7 @@ impl Answer {
         if clause.asks(Asks::HowMany) {
             return Said::new(with_names, point);
         }
-        if self.intent.yes_no {
+        if self.exists() {
             return Said::new(format!("Yes, {with_names}"), point);
         }
         // One that is waiting, or matters more than the rest, speaks for all of them.
@@ -149,7 +153,12 @@ impl Answer {
             noun.push_str(&list(senders));
         }
         if let Some(when) = clause.when() {
-            noun.push(' ');
+            let from = if when.said.starts_with("more than") {
+                " from "
+            } else {
+                " "
+            };
+            noun.push_str(from);
             noun.push_str(&when.said);
         }
         let plain = clause.kinds().all(|k| k == ItemKind::Email)
@@ -161,6 +170,26 @@ impl Answer {
             noun.push_str(" waiting for a reply");
         }
         noun
+    }
+
+    /// Whether the question is if there is anything at all: "any word from Theo?" Only that
+    /// is answered by there being a letter. "Was anyone charged twice?" is not.
+    fn exists(&self) -> bool {
+        let words = words::read(&self.request);
+        let said = words.iter().any(|w| {
+            SAYING.contains(&w.stem.as_str()) || matches!(w.stem.as_str(), "hear" | "touch")
+        });
+        self.any_at_all() || self.intent.yes_no && said
+    }
+
+    /// "Is there", "do we have", "any": a yes means that there is one.
+    pub(super) fn any_at_all(&self) -> bool {
+        let words = words::read(&self.request);
+        let text = |i: usize| words.get(i).map_or("", |w| w.text.as_str());
+        let some = (0..3).any(|i| text(i).starts_with("any") && text(i) != "anyone");
+        let there = text(1) == "there";
+        let have = matches!(text(1), "i" | "we") && matches!(text(2), "have" | "got" | "get");
+        self.intent.yes_no && (some || there || have)
     }
 
     fn email(&self, clause: &Clause, item: &Item, m: &Email) -> Said {
@@ -176,8 +205,13 @@ impl Answer {
         if let Some(quantity) = self.quantity_in(clause, item) {
             return Said::new(quantity, wrote);
         }
+        let fact = self.fact(clause, item);
         if clause.asks(Asks::When) {
-            return Said::new(wrote, gist);
+            // "What time does the door shut" is not about when that was written.
+            return match fact.filter(|fact| gives_a_time(fact)) {
+                Some(fact) => Said::new(fact, wrote),
+                None => Said::new(wrote, gist),
+            };
         }
         // "Who offered to help" is whoever wrote it. "Who bought one" may not be.
         let says = clause
@@ -191,8 +225,11 @@ impl Answer {
         if let Some(introduction) = self.introduction(clause, who) {
             return Said::new(introduction, gist);
         }
-        if self.intent.yes_no {
+        if self.exists() {
             return Said::new(format!("Yes, {wrote}"), gist);
+        }
+        if let Some(fact) = fact {
+            return Said::new(fact, wrote);
         }
         Said::new(gist, wrote.clone()).headed(small, wrote)
     }

@@ -56,6 +56,21 @@ pub(super) fn list(names: &[String]) -> String {
     format!("{} and {others} others", names[..3].join(", "))
 }
 
+/// As many of these as fit on a line, and how many more there are.
+pub(super) fn some_of(names: &[String]) -> String {
+    let most = if names.len() > 5 { 3 } else { 5 };
+    let mut length = 0;
+    let fits = names.iter().take(most).take_while(|name| {
+        length += name.chars().count() + 2;
+        length <= LARGEST
+    });
+    let fits = fits.count().max(1);
+    match names.len() - fits.min(names.len()) {
+        0 => join(names),
+        more => format!("{} and {}", names[..fits].join(", "), count(more, "other")),
+    }
+}
+
 pub(crate) fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {

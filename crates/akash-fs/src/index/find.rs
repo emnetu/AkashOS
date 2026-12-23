@@ -222,7 +222,8 @@ impl Entry {
     fn passes(&self, query: &Query) -> bool {
         let (from, until) = self.moment;
         (query.kinds.is_empty() || query.kinds.contains(&self.item.kind()))
-            && query.since_ms.is_none_or(|since| until >= since)
+            // What ends at midnight is not on the new day.
+            && query.since_ms.is_none_or(|since| from >= since || until > since)
             && query.until_ms.is_none_or(|end| from < end)
     }
 

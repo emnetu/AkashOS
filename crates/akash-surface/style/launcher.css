@@ -126,6 +126,13 @@ body:has(.view, .canvas-notice) .ask-door-words {
   border: 0;
 }
 
+/* Typeset the invitation before the first key, without making it interactive. */
+.ask-layer:not([open]) {
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .ask-layer::backdrop {
   background: transparent;
 }

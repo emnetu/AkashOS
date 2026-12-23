@@ -13,11 +13,12 @@ use akash_proto::{Importance, Item, ItemBody, ItemKind, Unit};
 
 use super::{
     Gap,
-    facts::Quantity,
+    facts::{Given, Quantity, names_a_quantity},
     world::{Tie, World},
 };
 use crate::intent::{
-    Asks, Clause, Count, Day, Intent, Need, Order, Part, State, When, words::stem,
+    Asks, Clause, Count, Day, Intent, Need, Order, Part, State, When,
+    words::{self, stem},
 };
 
 type Near = HashMap<usize, f32>;
@@ -224,26 +225,68 @@ impl Finder<'_> {
             .collect();
         let key = (words.join(" "), clause.kinds().collect::<Vec<_>>());
         let mut known = self.near.borrow_mut();
-        let near = known
-            .entry(key.clone())
-            .or_insert_with(|| self.world.near(&key.0, &key.1));
+        let near = known.entry(key.clone()).or_insert_with(|| {
+            let near = self.world.near(&key.0, &key.1);
+            // Words that are too small to search for match everything.
+            let least = near.values().copied().fold(1.0, f32::min);
+            if near.len() > 3 && least > 0.99 {
+                Near::new()
+            } else {
+                near
+            }
+        });
         near.clone()
     }
 
     /// The items for one clause, best first, and what is not quite right about them.
     pub fn pick(&self, clause: &Clause, intent: &Intent) -> Picked {
+        self.pick_and_read(clause, intent).0
+    }
+
+    /// The same, with the clause as it was read to find them.
+    pub fn pick_and_read(&self, clause: &Clause, intent: &Intent) -> (Picked, Clause) {
         let found = self.pick_as(clause, intent);
         // "How many lamps are finished" is not about finished tasks. When a state finds
         // nothing, it may have been a word like any other.
-        if found.is_err()
+        // "How many books are due" is not answered by a task about them.
+        let silent = |clause: &Clause, found: &Picked| {
+            let Some(quantity) = self.quantity(clause, intent) else {
+                return false;
+            };
+            let gives = |i: &usize| {
+                let number = self.item(*i).kind() == ItemKind::Metric;
+                number || self.gives(clause, &quantity, *i) > 0.0
+            };
+            !found
+                .as_ref()
+                .is_ok_and(|(items, _)| items.iter().any(gives))
+        };
+        if (found.is_err() || silent(clause, &found))
             && let Some(plain) = clause.stateless()
         {
             let second = self.pick_as(&plain, intent);
-            if matches!(second, Ok((_, None))) {
-                return second;
+            let better = found.is_err() || !silent(&plain, &second);
+            if matches!(second, Ok((_, None))) && better {
+                return (second, plain);
             }
         }
-        found
+        // "How tall is the lamp" is not answered by a call that has to do with lamps.
+        let about = |i: &usize| {
+            let known = |p: &Part| {
+                let mut echoes = p.echoes.iter();
+                let everywhere = echoes.any(|(w, _)| self.world.everywhere(w));
+                self.explains(p, *i) >= if everywhere { 0.85 } else { FITS }
+            };
+            let measure = |p: &Part| names_a_quantity(&p.said);
+            clause.topics().all(|p| measure(p) || known(p)) && clause.topics().any(known)
+        };
+        if silent(clause, &found)
+            && let Ok((items, _)) = &found
+            && !items.iter().any(about)
+        {
+            return (Err(Gap::Unknown), clause.clone());
+        }
+        (found, clause.clone())
     }
 
     /// Two numbers in one question: "do more visits mean more preorders". `None` when one
@@ -254,6 +297,7 @@ impl Finder<'_> {
         let numbers = || {
             self.all()
                 .filter(|&i| self.item(i).kind() == ItemKind::Metric)
+                .filter(|&i| !self.other_unit(clause, i))
         };
         let counts = |i: usize| topics.iter().any(|p| self.world.counts(i, &p.echoes));
         if clause.kinds().any(|k| k != ItemKind::Metric)
@@ -279,7 +323,7 @@ impl Finder<'_> {
     fn pick_as(&self, clause: &Clause, intent: &Intent) -> Picked {
         let mut clause = clause.clone();
         self.lean(&mut clause, intent);
-        self.relax(&mut clause);
+        self.relax(&mut clause, intent);
         let topics: Vec<Part> = clause.topics().cloned().collect();
         if topics.is_empty() {
             let found = self.settle(&clause, self.framed(&clause));
@@ -406,6 +450,9 @@ impl Finder<'_> {
             }
         }
         let extreme = matches!(clause.order, Some(Order::Highest | Order::Lowest));
+        // "What share of visitors", "the percentage who order"
+        let share = |p: &Part| Given::asked(&p.said) == Some(Given::Share);
+        let extreme = extreme || clause.parts.iter().any(share);
         if intent.shape.is_some() || intent.bound.is_some() || extreme {
             add(ItemKind::Metric);
         }
@@ -419,7 +466,10 @@ impl Finder<'_> {
     }
 
     /// Lets go of words that turn out not to be constraints.
-    fn relax(&self, clause: &mut Clause) {
+    fn relax(&self, clause: &mut Clause, intent: &Intent) {
+        let subject = |p: &Part| !names_a_quantity(&p.said);
+        let measuring = self.quantity(clause, intent).is_some()
+            && (clause.topics().any(subject) || clause.who().is_some());
         // "Anything planned for the weekend": the time says it all, unless something then
         // really is called a plan.
         let framed: Vec<usize> = self
@@ -444,20 +494,55 @@ impl Finder<'_> {
             .all()
             .filter(|&i| counting && clause.topics().any(|p| self.world.counts(i, &p.echoes)))
             .collect();
-        if !tracked.is_empty() {
-            clause.parts.push(Part::kind(ItemKind::Metric));
-        }
         let explained = |p: &Part, among: &[usize], least: f32| {
             let uses = |&i: &usize| self.world.uses(i, &p.echoes) >= least;
             among.iter().any(uses)
         };
+        // "How much money did preorders bring in" is about the money, not how many there were.
+        let given = |&i: &usize| !self.other_unit(clause, i);
+        let tracked: Vec<usize> = tracked.into_iter().filter(given).collect();
+        // "How much money is in the reserve" is about the reserve.
+        let by = |p: &&Part| tracked.iter().any(|&i| self.world.counts(i, &p.echoes));
+        let everything: Vec<usize> = self.all().collect();
+        let other = |p: &Part| {
+            !names_a_quantity(&p.said)
+                && !explained(p, &tracked, FOUND)
+                && explained(p, &everything, 0.6)
+        };
+        let loosely = clause
+            .topics()
+            .filter(by)
+            .all(|p| names_a_quantity(&p.said));
+        let elsewhere = loosely && clause.topics().any(other);
+        let tracked = if elsewhere { vec![] } else { tracked };
+        if !tracked.is_empty() {
+            clause.parts.push(Part::kind(ItemKind::Metric));
+        }
         for part in &mut clause.parts {
-            let loose = part.spare && !explained(part, &framed, 0.4);
+            // "How much does Ines charge" may be answered by a bill.
+            let named = measuring && names_a_quantity(&part.said);
+            let loose = (part.spare || named) && !explained(part, &framed, 0.4);
             let aside = !tracked.is_empty() && !part.must && !explained(part, &tracked, FOUND);
             if part.need == Need::Topic && (loose || aside) {
                 part.cost = 0.0;
             }
         }
+    }
+
+    /// Whether nothing here says this word, and it does more than name the quantity.
+    fn unheard(&self, part: &Part) -> bool {
+        !names_a_quantity(&part.said) && self.all().all(|i| self.explains(part, i) < FOUND)
+    }
+
+    /// Whether this is a number, but not in what was asked for: a count, when the question is
+    /// how much money.
+    fn other_unit(&self, clause: &Clause, i: usize) -> bool {
+        let ItemBody::Metric(metric) = &self.item(i).body else {
+            return false;
+        };
+        let mut asked = clause.parts.iter().filter(|p| !p.not);
+        let asked = asked.find_map(|p| Given::asked(&p.said));
+        asked.is_some_and(|given| !given.fits(&metric.unit))
     }
 
     /// The items a clause without a subject is about.
@@ -482,15 +567,20 @@ impl Finder<'_> {
             .map(|(word, _)| word.clone())
             .collect();
         let quantity = self.quantity(clause, intent);
+        let price = [("price".to_owned(), 1.0), ("pric".to_owned(), 1.0)];
+        let priced =
+            |i: usize| quantity == Some(Quantity::Money) && self.world.uses(i, &price) >= 0.8;
         let mut pairs = intent.pairs.clone();
         pairs.retain(|(a, b)| said.contains(a) && said.contains(b));
         let gains: Vec<f32> = clause.topics().map(|p| p.gain).collect();
         let fits = self.all().filter_map(|i| {
             let mut fit = self.fit(clause, i, &said)?;
             let meant = near.get(&i).copied().unwrap_or_default();
-            if fit.topic == 0.0 && meant < 0.5 {
+            if fit.topic == 0.0 && meant < 0.5 && !priced(i) {
                 return None;
             }
+            // "How much is a lamp" asks for a price without saying so.
+            fit.topic += if priced(i) { 0.3 } else { 0.0 };
             // Meaning only stands in for words that are missing. Two things that both say
             // what was asked for are equally good.
             for (sure, gain) in fit.each.iter().zip(&gains) {
@@ -501,32 +591,45 @@ impl Finder<'_> {
             Some(fit)
         });
         let mut fits = self.closest(clause, fits.collect());
+        fits.retain(|f| !self.other_unit(clause, f.item));
+        // A number cannot say who, and only some of them are lengths of time.
+        let tells = |f: &Fit| match &self.item(f.item).body {
+            ItemBody::Metric(_) if clause.asks(Asks::Who) => false,
+            ItemBody::Metric(m) if clause.asks(Asks::HowLong) => {
+                matches!(m.unit, Unit::Hours | Unit::Minutes)
+            }
+            ItemBody::Metric(_) => quantity.as_ref().is_none_or(|q| {
+                let counts = |p: &Part| self.world.counts(f.item, &p.echoes);
+                clause.topics().any(counts) || self.gives(clause, q, f.item) > 0.0
+            }),
+            _ => true,
+        };
+        let named = clause.kinds().next().is_some();
+        if !named && fits.iter().any(tells) {
+            fits.retain(tells);
+        }
+        // "How many have we sold" is not after an amount of money.
+        let money = |f: &Fit| match &self.item(f.item).body {
+            ItemBody::Metric(m) => matches!(m.unit, Unit::Currency { .. }),
+            _ => false,
+        };
+        if clause.asks(Asks::HowMany) && !fits.iter().all(money) {
+            fits.retain(|f| !money(f));
+        }
         // How long or how much is answered by whatever says so.
         let top = most(&fits);
         if let Some(quantity) = &quantity {
             for fit in fits.iter_mut().filter(|f| f.topic >= 0.4 * top) {
-                fit.gives = quantity.given_by(self.item(fit.item));
+                fit.gives = self.gives(clause, quantity, fit.item);
                 fit.topic += fit.gives;
             }
         }
         let top = most(&fits);
-        let given = |f: &Fit| f.gives > 0.5 && f.topic >= 0.8 * top;
+        let given = |f: &Fit| f.gives > 0.3 && f.topic >= 0.8 * top;
         if fits.iter().any(given) {
             fits.retain(given);
         }
-        let named = clause.kinds().next().is_some();
         if !named {
-            // A number cannot say who, and only some of them are lengths of time.
-            let tells = |f: &Fit| match &self.item(f.item).body {
-                ItemBody::Metric(_) if clause.asks(Asks::Who) => false,
-                ItemBody::Metric(m) if clause.asks(Asks::HowLong) => {
-                    matches!(m.unit, Unit::Hours | Unit::Minutes)
-                }
-                _ => true,
-            };
-            if fits.iter().any(tells) {
-                fits.retain(tells);
-            }
             fits = self.insisting(clause, fits);
         }
         let past = self.past || intent.settled;
@@ -601,10 +704,65 @@ impl Finder<'_> {
         fits
     }
 
+    /// How surely an item gives a quantity of what the clause is about.
+    pub fn gives(&self, clause: &Clause, quantity: &Quantity, i: usize) -> f32 {
+        let named = |part: &Part, stem: &str| {
+            let mut echoes = part.echoes.iter();
+            echoes.any(|(e, sure)| *sure > 0.5 && e == stem)
+        };
+        let says = |line: &str| {
+            let words = words::read(line);
+            clause
+                .topics()
+                .any(|p| words.iter().any(|w| named(p, &w.stem)))
+        };
+        let bare = clause.topics().next().is_none();
+        let gives = quantity.given_by(self.item(i), &|line| bare || says(line));
+        if gives == 0.0 {
+            return 0.0;
+        }
+        // "How many people live in Tokyo": whoever is coming to Tokyo is another number.
+        let unheard = |p: &Part| p.need == Need::Topic && self.unheard(p);
+        if clause.topics().any(unheard) {
+            return 0.0;
+        }
+        // "How long was our checkout broken": the checkout has to be in it, broken or not.
+        let counts = |p: &Part| match quantity {
+            Quantity::Of(of) => of.iter().any(|(word, sure)| *sure > 0.9 && named(p, word)),
+            _ => false,
+        };
+        let subject = clause.topics().find(|p| {
+            let known = self.all().any(|other| self.explains(p, other) >= FOUND);
+            known && !names_a_quantity(&p.said) && !counts(p)
+        });
+        // "How long do the lamps take" is not about a call that touches on them.
+        let called = |part: &Part| {
+            let event = matches!(self.item(i).body, ItemBody::Event(_));
+            !event || *quantity != Quantity::Time || self.world.heads(i, &part.echoes)
+        };
+        let about = subject.is_none_or(|part| {
+            self.explains(part, i) >= FOUND && called(part)
+                // A price list may leave out what everything here is about.
+                || gives >= 1.0 && part.echoes.iter().any(|(w, _)| self.world.everywhere(w))
+        });
+        if about { gives } else { 0.0 }
+    }
+
     /// What sort of quantity is asked for, when it is not one that is tracked or counted.
     pub fn quantity(&self, clause: &Clause, intent: &Intent) -> Option<Quantity> {
         if clause.kinds().next().is_some() {
             return None;
+        }
+        let amount = [Asks::HowMany, Asks::HowMuch, Asks::HowBig];
+        if amount.iter().any(|a| clause.asks(*a)) {
+            let said = clause
+                .parts
+                .iter()
+                .filter(|p| p.need == Need::Topic && !p.not);
+            let mut measured = said.map(|p| Quantity::measured(&p.said));
+            if let Some(quantity) = measured.find_map(|quantity| quantity) {
+                return Some(quantity);
+            }
         }
         if clause.asks(Asks::HowMany) {
             // "How many guests said yes" may be written down as "96 yes".
@@ -613,12 +771,14 @@ impl Finder<'_> {
                 .parts
                 .iter()
                 .filter(|p| p.need == Need::Topic && !p.not);
-            let said = said.filter(|p| !matches!(p.said.as_str(), "how" | "many" | "one"));
+            let said = said.filter(|p| matches!(p.said.as_str(), "yes" | "no" | "maybe"));
             of.extend(said.flat_map(|p| p.echoes.iter().filter(|(_, s)| *s > 0.9).cloned()));
             return Some(Quantity::Of(of));
         }
         if clause.asks(Asks::HowMuch) {
-            return Some(Quantity::Money);
+            // "How much paper is on the way"
+            let of = intent.counted.clone().map(Quantity::Of);
+            return Some(of.unwrap_or(Quantity::Money));
         }
         clause.asks(Asks::HowLong).then_some(Quantity::Time)
     }

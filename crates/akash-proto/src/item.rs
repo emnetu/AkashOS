@@ -163,6 +163,7 @@ pub struct Metric {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Point {
+    /// When the step it covers begins, so a total for January is stamped 1 January.
     pub at_ms: i64,
     pub value: f64,
 }
