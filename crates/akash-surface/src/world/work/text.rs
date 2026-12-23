@@ -358,6 +358,38 @@ impl Text {
         }
     }
 
+    /// Puts lines back in place of others, each with its own ending. This is a step like one
+    /// that was typed, so it can be taken back.
+    pub fn put_back(&mut self, lines: Range<usize>, new: &[Line], before: Span) -> Moved {
+        let from = Spot::new(lines.start, 0);
+        let to = match lines.end < self.lines.len() {
+            true => Spot::new(lines.end, 0),
+            false => self.end(),
+        };
+        let mut piece = new.to_vec();
+        let is_whole = piece.last().is_none_or(|last| last.ending != Ending::None);
+        if is_whole {
+            piece.push(Line::last(""));
+        }
+        let old = self.cut(from, to);
+        let mut moved = self.put(from, &old, &piece);
+        if is_whole && to.line == lines.end {
+            // The line behind them only took part in it.
+            moved.old -= 1;
+            moved.new -= 1;
+        }
+        self.future.clear();
+        self.growing = false;
+        self.past.push(Edit {
+            from,
+            old,
+            new: piece,
+            before,
+            how: How::Whole,
+        });
+        moved
+    }
+
     /// Ends the text with a line break, or without one, as those lines do. This is a step like
     /// one that was typed, so that the way back through the typing stays. True if it changed.
     pub fn end_like(&mut self, lines: &[Line], before: Span) -> bool {
@@ -774,6 +806,36 @@ mod tests {
         );
         text.undo().unwrap();
         assert_eq!(text.whole(), "a\nB\nBB\nc\nd\ne\n");
+    }
+
+    #[test]
+    fn lines_that_are_put_back_keep_their_endings() {
+        for (mine, lines, saved, whole) in [
+            ("a\nB\nc\n", 1..2, "b\r\n", "a\nb\r\nc\n"),
+            ("a\r\nx\ny\nc\n", 1..3, "", "a\r\nc\n"),
+            ("a\nc\n", 1..1, "b\r\nbb\n", "a\nb\r\nbb\nc\n"),
+            // At the end, with and without a last line break.
+            ("a\nb\nc\n", 1..3, "b", "a\nb"),
+            ("a\nx", 1..2, "b\n", "a\nb\n"),
+            ("a\n", 1..1, "b\n", "a\nb\n"),
+            ("", 0..0, "a\nb\n", "a\nb\n"),
+            ("a", 0..1, "", ""),
+        ] {
+            let mut text = Text::new(mine);
+            let (mut old, _) = split(saved);
+            old.retain(|line| line.ending != Ending::None || !line.text.is_empty());
+            let mut drawn = text.lines().to_vec();
+            let moved = text.put_back(lines.clone(), &old, caret(0, 1));
+            assert_eq!(text.whole(), whole, "{mine:?}");
+            let fresh = text.lines()[moved.line..moved.line + moved.new].to_vec();
+            drawn.splice(moved.line..moved.line + moved.old, fresh);
+            assert_eq!(drawn, text.lines(), "{mine:?}");
+
+            let (_, span) = text.undo().unwrap();
+            assert_eq!((text.whole().as_str(), span), (mine, caret(0, 1)));
+            text.redo().unwrap();
+            assert_eq!(text.whole(), whole);
+        }
     }
 
     #[test]
