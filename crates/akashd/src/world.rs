@@ -47,6 +47,8 @@ const EDGE: f64 = 1e9;
 #[derive(Serialize, Deserialize)]
 struct Known {
     name: String,
+    #[serde(default)]
+    inside: Option<String>,
     spot: Option<Spot>,
 }
 
@@ -185,12 +187,13 @@ impl Services {
         let mut places = Vec::new();
         for project in self.live.catalog().projects {
             let kept = known.remove(&project.place);
-            let renamed = kept.as_ref().is_none_or(|k| k.name != project.name);
             let place = Known {
                 name: project.name,
-                spot: kept.and_then(|k| k.spot),
+                inside: self.live.inside(&project.project_id).map(Into::into),
+                spot: kept.as_ref().and_then(|k| k.spot),
             };
-            if renamed {
+            if kept.is_none_or(|k| (k.name, k.inside) != (place.name.clone(), place.inside.clone()))
+            {
                 self.keep(&project.place, &place)?;
             }
             let standing = self.standings.seen().get(&project.place).cloned();
@@ -199,12 +202,14 @@ impl Services {
                 id: project.place,
                 project: Some(project.project_id),
                 name: place.name,
+                hint: place.inside,
                 spot: place.spot,
             });
         }
         places.extend(known.into_iter().map(|(id, place)| Place {
             id,
             name: place.name,
+            hint: place.inside,
             project: None,
             spot: place.spot,
             standing: Standing {
@@ -212,7 +217,14 @@ impl Services {
                 ..quiet()
             },
         }));
-        places.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        places.sort_by(|a, b| (&a.name, &a.hint, &a.id).cmp(&(&b.name, &b.hint, &b.id)));
+        let mut named: HashMap<String, usize> = HashMap::new();
+        for place in &places {
+            *named.entry(place.name.clone()).or_default() += 1;
+        }
+        for place in &mut places {
+            place.hint = place.hint.take().filter(|_| named[&place.name] > 1);
+        }
         let view = self.fs.record(WORLD, VIEW)?;
         Ok(World {
             places,

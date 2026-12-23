@@ -6,7 +6,7 @@ use gix_hash::{Kind::Sha1, ObjectId};
 use gix_object::{CommitRef, Kind, TreeRefIter, bstr::ByteSlice, tree::EntryMode};
 
 use super::{INDEX, Objects, compare, head, oid, optional};
-use crate::{Error, Result, diff::line_diff, files::require_consent};
+use crate::{Error, Result, files::require_consent};
 
 const PAGE: usize = 32;
 const SCAN: usize = 128;
@@ -259,7 +259,7 @@ fn map_line(before: &str, after: &str, line: u32) -> Result<(bool, Option<u32>)>
     check_line(after, line)?;
     let pos = line - 1;
     let (mut removed, mut added) = (0, 0);
-    for edit in line_diff(before, after)?.hunks() {
+    for edit in akash_diff::line_diff(before, after)?.hunks() {
         if pos < edit.after.start {
             break;
         }

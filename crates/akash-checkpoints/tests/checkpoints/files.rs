@@ -1,79 +1,9 @@
-mod machine;
+use std::{collections::BTreeMap, fs};
 
-use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
-
-use akash_checkpoints::{Checkpoints, Error, Result, Version};
-use akash_kernel::{Kernel, LinuxKernel, Project};
+use akash_checkpoints::{Checkpoints, Error};
 use akash_proto::CheckpointId;
-use machine::{Machine, NOW};
-use tempfile::TempDir;
 
-/// A real folder as a project, gone at the end of the test.
-struct Folder {
-    dir: TempDir,
-    project: Arc<dyn Project>,
-}
-
-impl Folder {
-    fn new() -> Self {
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        fs::create_dir(dir.path().join("work")).unwrap();
-        let kernel = LinuxKernel::new(
-            dir.path().join("data"),
-            dir.path().join("keys"),
-            "127.0.0.1:0",
-        );
-        let kernel = kernel.unwrap().with_project(dir.path().join("work"));
-        let project = kernel.unwrap().projects()[0].clone();
-        Self { dir, project }
-    }
-
-    fn at(&self, path: &str) -> PathBuf {
-        self.dir.path().join("work").join(path)
-    }
-
-    fn write(&self, path: &str, data: impl AsRef<[u8]>) {
-        fs::create_dir_all(self.at(path).parent().unwrap()).unwrap();
-        fs::write(self.at(path), data).unwrap();
-    }
-
-    fn keep(&self, checkpoints: &Checkpoints, paths: &[&str]) -> Result<CheckpointId> {
-        let paths: Vec<_> = paths.iter().map(|path| (*path).into()).collect();
-        checkpoints.keep(&*self.project, &paths, "Before a test")
-    }
-
-    /// Saves as the editor does.
-    fn save(&self, checkpoints: &Checkpoints, path: &str, next: &str) {
-        checkpoints
-            .keep_before(&*self.project, path, next.as_bytes(), "Before saving")
-            .unwrap();
-        self.write(path, next);
-    }
-
-    /// What the file was before it became what it is now.
-    fn before(&self, checkpoints: &Checkpoints, path: &str) -> Option<Option<String>> {
-        let now = fs::read(self.at(path)).unwrap();
-        let found = checkpoints.before(&*self.project, path, &now).unwrap()?;
-        let version = checkpoints.version(&found, path).unwrap();
-        Some(version.map(|version| String::from_utf8(version.data).unwrap()))
-    }
-}
-
-fn data(version: Option<Version>) -> Option<Vec<u8>> {
-    version.map(|version| version.data)
-}
-
-/// Different everywhere, so that no two pieces are the same.
-fn noise(len: usize) -> Vec<u8> {
-    let mut state = 1_u64;
-    let mut next = || {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1);
-        (state >> 56) as u8
-    };
-    (0..len).map(|_| next()).collect()
-}
+use crate::{Folder, data, machine::*, noise};
 
 #[test]
 fn every_kind_of_file_comes_back_as_it_was() {
