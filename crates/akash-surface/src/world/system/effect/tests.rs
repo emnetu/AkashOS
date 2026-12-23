@@ -82,6 +82,7 @@ fn a_few_files_are_named_and_of_many_the_number_is_said() {
         said(&three),
         ("a.rs, b.rs and docs/ (1,200 files)".into(), 0)
     );
+    assert_eq!(said(&[("docs/", 0)]), ("docs/ (empty)".into(), 0));
     let five = [("a", 1), ("b", 1), ("c", 1), ("d", 1), ("e", 1)];
     assert_eq!(said(&five), ("a, b".into(), 3));
     assert_eq!(Part::of("Deletes", &RestoreList::default()), None);

@@ -438,7 +438,8 @@ pub enum Body {
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
-            Self::Question | Self::Review(_) => Size { w: 928.0, h: 632.0 },
+            Self::Question => Size { w: 928.0, h: 632.0 },
+            Self::Review(_) => Size { w: 928.0, h: 0.0 },
             Self::All => Size { w: 966.0, h: 622.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
             Self::Prepare { .. } => Size { w: 534.0, h: 438.0 },

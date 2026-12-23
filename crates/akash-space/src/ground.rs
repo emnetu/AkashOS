@@ -28,15 +28,18 @@ pub fn clear_spot(wanted: Wanted, taken: &[Rect]) -> Rect {
     } = wanted;
     let near = beside.unwrap_or(eye).center();
     let taken: Vec<Rect> = taken.iter().copied().chain(beside).collect();
+    let alone = beside.is_none();
     let across = tries(
         taken.iter().map(|thing| (thing.x, thing.right())),
         (near.x, w, gap),
         (eye.x, eye.right()),
+        alone,
     );
     let down = tries(
         taken.iter().map(|thing| (thing.y, thing.bottom())),
         (near.y, h, gap),
         (eye.y, eye.bottom()),
+        alone,
     );
 
     let mut best = (
@@ -81,11 +84,13 @@ struct Try {
     extra: f64,
 }
 
-/// The best spot always touches the edge of something, so only edges are worth trying.
+/// The best spot always touches the edge of something, so only edges are worth trying. What
+/// belongs to nothing can stand in the middle too.
 fn tries(
     edges: impl Iterator<Item = (f64, f64)>,
     (near, length, gap): (f64, f64, f64),
     (from, to): (f64, f64),
+    alone: bool,
 ) -> Vec<Try> {
     let price = |start: f64, aligned: bool| {
         let hidden = (from - start).max(0.0) + (start + length - to).max(0.0);
@@ -95,7 +100,8 @@ fn tries(
             extra: OUT_OF_SIGHT * hidden - if aligned { ALIGNED } else { 0.0 },
         }
     };
-    let mut tries = vec![price(near - length / 2.0, false)];
+    let middle = alone.then(|| price(near - length / 2.0, false));
+    let mut tries = Vec::from_iter(middle);
     for (start, end) in edges {
         tries.extend([
             price(start, true),

@@ -63,6 +63,10 @@ pub struct Versions {
     asked: StoredValue<u32>,
     /// Rises when nothing that was worked out before holds any more.
     round: StoredValue<u32>,
+    /// Rises when files may have changed since the last look.
+    news: StoredValue<u32>,
+    /// What was worked out is being looked at once more.
+    pub is_old: RwSignal<bool>,
     timer: StoredValue<Option<TimeoutHandle>>,
     is_busy: StoredValue<bool>,
     /// The list has to be asked for again after that.
@@ -86,6 +90,8 @@ impl Versions {
                     looked: StoredValue::default(),
                     asked: StoredValue::new(0),
                     round: StoredValue::new(0),
+                    news: StoredValue::new(0),
+                    is_old: RwSignal::new(false),
                     timer: StoredValue::new(None),
                     is_busy: StoredValue::new(false),
                     is_stale: StoredValue::new(false),
@@ -185,6 +191,20 @@ impl Versions {
         self.timer.set_value(timer.ok());
     }
 
+    /// Someone was elsewhere, where files may have changed. What was worked out stays until
+    /// there is something newer: going back leaves alone what changed after it.
+    pub fn compare_again(self) {
+        let at = self.at.get_untracked();
+        let is_known = self
+            .compared
+            .with_untracked(|compared| at.is_some_and(|at| compared.contains_key(&at)));
+        if is_known {
+            self.news.update_value(|news| *news += 1);
+            self.is_old.set(true);
+            self.compare();
+        }
+    }
+
     /// Nobody wants to know any more.
     pub fn stop(self) {
         if let Some(timer) = self.timer.try_update_value(Option::take).flatten() {
@@ -196,6 +216,7 @@ impl Versions {
     pub fn forget(self) {
         self.round.update_value(|round| *round += 1);
         self.looked.set_value(Vec::new());
+        self.is_old.set(false);
         self.compared.update(HashMap::clear);
     }
 
@@ -207,7 +228,7 @@ impl Versions {
         spawn_local(async move {
             let mut last = None;
             while let Some(next) = self.next().filter(|next| last.as_ref() != Some(next)) {
-                let (round, question) = &next;
+                let (round, _, question) = &next;
                 let answer = live::post(PREVIEW, question, None).await;
                 if self.round.get_value() == *round {
                     self.take(question.to.clone(), answer);
@@ -215,6 +236,7 @@ impl Versions {
                 last = Some(next);
             }
             self.is_busy.set_value(false);
+            self.is_old.set(false);
             if self.is_stale.get_value() {
                 self.is_stale.set_value(false);
                 self.look().await;
@@ -222,13 +244,13 @@ impl Versions {
         });
     }
 
-    fn next(self) -> Option<(u32, PreviewRestore)> {
+    fn next(self) -> Option<(u32, u32, PreviewRestore)> {
         let question = PreviewRestore {
             project_id: untrack(|| self.project())?,
             to: self.at.get_untracked()?,
             scope: RestoreScope::Files,
         };
-        Some((self.round.get_value(), question))
+        Some((self.round.get_value(), self.news.get_value(), question))
     }
 
     fn take(self, to: CheckpointId, answer: Result<RestorePreview, Refused>) {
@@ -333,6 +355,9 @@ mod tests {
                 not_saved: Vec::new(),
                 not_saved_count: 0,
             },
+            by_hand: false,
+            by_look: false,
+            older_gone: false,
             interrupted: None,
         };
         let (morning, monday) = (version(5 * HOUR), version(48 * HOUR));

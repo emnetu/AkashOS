@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use akash_proto::{ProviderId, RunAgent};
 use akash_run::{Brief, Desk};
+#[cfg(feature = "test-hooks")]
+use serde_json::{Value, json};
 
 use super::{Problem, copilot, status, vault::Access};
 use crate::Agent;
@@ -56,6 +58,105 @@ impl ProjectTest {
             _ => Err("Set AKASH_TEST_PROJECT_AGENT to 1 or leave it unset.".into()),
         }
     }
+
+    async fn line(desk: &Desk, path: &str, expected: &str) -> Result<Option<u32>, String> {
+        let read = desk.call("read_file", json!({ "path": path })).await;
+        if read.over {
+            return Ok(None);
+        }
+        if read.refused {
+            return Err(format!("The local test stand-in couldn't read {path}."));
+        }
+        let line = read
+            .text
+            .lines()
+            .filter_map(|row| row.split_once('\t'))
+            .find(|(_, text)| *text == expected)
+            .and_then(|(number, _)| number.parse().ok())
+            .ok_or_else(|| format!("{path} doesn't have the line the local test expects."))?;
+        Ok(Some(line))
+    }
+
+    async fn readme(brief: &Brief, desk: &Desk) -> Result<(), String> {
+        const PATH: &str = "README.md";
+        const OLD: &str = "Teh river is quiet.";
+        const NEW: &str = "The river is quiet.";
+
+        let before = brief.before.as_ref();
+        let changed = before.is_some_and(|before| {
+            before.steps.iter().any(|step| {
+                step.kind == akash_proto::RunStepKind::Changed && step.path.as_deref() == Some(PATH)
+            })
+        });
+        let Some(line) = Self::line(desk, PATH, if changed { NEW } else { OLD }).await? else {
+            return Ok(());
+        };
+        if !changed {
+            let edit = json!({ "path": PATH, "old": OLD, "new": NEW });
+            let edited = desk.call("edit_file", edit).await;
+            if edited.over {
+                return Ok(());
+            }
+            if edited.refused {
+                return Err("The local test stand-in couldn't edit README.md in its copy.".into());
+            }
+        }
+        let answer = match before.and_then(|b| b.answered.last()) {
+            Some((_, answer)) => answer.clone(),
+            None => {
+                let question = json!({
+                    "doing": "I changed 'Teh' to 'The' in my copy of README.md.",
+                    "sentence": "Quote the original line in the review: ___.",
+                    "path": PATH, "line": line,
+                    "choices": [
+                        { "answer": "yes", "effect": "I'll include the original line." },
+                        { "answer": "no", "effect": "I'll quote only the corrected line." }
+                    ],
+                    "waiting": "I'll wait for your answer before handing over the correction."
+                });
+                let reply = desk.call("ask_person", question).await;
+                if reply.over {
+                    return Ok(());
+                }
+                if reply.refused {
+                    return Err("The local test stand-in couldn't ask about the correction.".into());
+                }
+                reply.text
+            }
+        };
+        desk.heard();
+        let quote = answer
+            .split_once(": ")
+            .is_some_and(|(_, words)| words.trim_end_matches('.').eq_ignore_ascii_case("yes"));
+        let report = format!("{PATH} now says \u{201c}{NEW}\u{201d}");
+        let end = json!({
+            "report": report,
+            "sentences": [{ "says": report, "was": if quote { OLD } else { "" }, "places": [1] }]
+        });
+        Self::finish(desk, end).await
+    }
+
+    async fn finish(desk: &Desk, answer: Value) -> Result<(), String> {
+        let mut done = desk.call("finish", answer.clone()).await;
+        if !done.over && !done.refused {
+            done = desk.call("finish", answer).await;
+        }
+        if done.refused || !done.over {
+            return Err("The local test stand-in couldn't hand over its answer.".into());
+        }
+        Ok(())
+    }
+
+    async fn talk(desk: &Desk) -> ! {
+        let words = "This local test will keep talking until you stop it.";
+        loop {
+            for word in words.split_inclusive(' ') {
+                desk.saying(word);
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            }
+            desk.said().await;
+        }
+    }
 }
 
 #[cfg(feature = "test-hooks")]
@@ -69,39 +170,24 @@ impl akash_run::Agent for ProjectTest {
     }
 
     async fn work(&self, brief: Brief, desk: Desk) -> Result<(), String> {
-        use serde_json::json;
-
-        if brief.may_change != akash_proto::MayChange::Nothing
-            || !brief.task.to_ascii_lowercase().contains("timetable")
-        {
-            return Err("The local test stand-in only answers the timetable question.".into());
+        let task = brief.task.to_ascii_lowercase();
+        match task.trim_end_matches('.') {
+            "keep talking until stopped" => Self::talk(&desk).await,
+            "fix the typo in the readme" => return Self::readme(&brief, &desk).await,
+            _ if brief.may_change == akash_proto::MayChange::Nothing
+                && task.contains("timetable") => {}
+            _ => return Err("The local test stand-in doesn't know this task.".into()),
         }
         let path = "crates/akash-figures/src/timetable.rs";
-        let read = desk.call("read_file", json!({ "path": path })).await;
-        if read.over {
+        let source = "const WORKDAY: (i64, i64) = (9, 17);";
+        let Some(line) = Self::line(&desk, path, source).await? else {
             return Ok(());
-        }
-        if read.refused {
-            return Err("The local test stand-in couldn't read the timetable.".into());
-        }
-        let line = read
-            .text
-            .lines()
-            .find_map(|row| {
-                row.strip_suffix("\tconst WORKDAY: (i64, i64) = (9, 17);")?
-                    .parse::<u32>()
-                    .ok()
-            })
-            .ok_or("The timetable doesn't have the expected workday.")?;
+        };
         let answer = json!({
             "report": "The timetable always includes 09:00 to 17:00.",
             "found": [{ "says": "WORKDAY fixes the minimum range.", "path": path, "line": line }]
         });
-        let done = desk.call("finish", answer).await;
-        if done.refused || !done.over {
-            return Err("The local test stand-in couldn't hand over its answer.".into());
-        }
-        Ok(())
+        Self::finish(&desk, answer).await
     }
 }
 

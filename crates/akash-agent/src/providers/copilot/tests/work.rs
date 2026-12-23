@@ -6,7 +6,7 @@ use std::fs;
 use akash_checkpoints::Checkpoints;
 use akash_kernel::LinuxKernel;
 use akash_proto::{
-    ProjectId, RunAgent, RunAnswer, RunDetail, RunId, RunReply, RunStart, RunState,
+    MayChange, ProjectId, RunAgent, RunAnswer, RunDetail, RunId, RunReply, RunStart, RunState,
     RunStepKind::{Changed, Finished, Looked, Read, Refused, Said, Started},
     RunWith,
 };
@@ -55,11 +55,15 @@ impl Shop {
     }
 
     fn start(&self) -> RunId {
+        self.start_with("Open later on Saturdays.", MayChange::Everything)
+    }
+
+    fn start_with(&self, task: &str, may_change: MayChange) -> RunId {
         let run = self.runs.start(RunStart {
             about: None,
-            may_change: Default::default(),
+            may_change,
             project_id: ProjectId("shop".into()),
-            task: "Open later on Saturdays.".into(),
+            task: task.into(),
             with: RunWith::Model {
                 provider: ProviderId::Copilot,
             },
@@ -96,44 +100,41 @@ impl Shop {
 }
 
 #[cfg(feature = "test-hooks")]
-#[tokio::test]
-async fn the_local_project_answer_needs_its_line_and_no_sign_in() {
-    use akash_proto::{MayChange, ProviderState};
-
+async fn local_shop() -> Shop {
     let kernel = Arc::new(MemoryKernel::new(0).unwrap());
     let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
     let mut agent = Agent::new(fs, kernel).unwrap();
-    let provider = ProviderId::Copilot;
     assert_eq!(
-        agent.state(provider).await.unwrap(),
-        ProviderState::Disconnected
+        agent.state(ProviderId::Copilot).await.unwrap(),
+        akash_proto::ProviderState::Disconnected
     );
     agent.providers.project_test = true;
-    let ProviderState::Connected {
+    Shop::with_agent(agent)
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test]
+async fn the_local_project_answer_needs_its_line_and_no_sign_in() {
+    let shop = local_shop().await;
+    let provider = ProviderId::Copilot;
+    let akash_proto::ProviderState::Connected {
         model,
         account: None,
         ..
-    } = agent.state(provider).await.unwrap()
+    } = shop.agent.state(provider).await.unwrap()
     else {
         panic!("Expected the stand-in without an account");
     };
-    let shop = Shop::with_agent(agent);
     let path = "crates/akash-figures/src/timetable.rs";
     let file = shop.folder.path().join("shop").join(path);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let source = "const WORKDAY: (i64, i64) = (9, 17);";
     fs::write(&file, format!("\n\n{source}\n")).unwrap();
     let ask = || {
-        shop.runs
-            .start(RunStart {
-                project_id: ProjectId("shop".into()),
-                task: "What hours are always on the timetable?".into(),
-                about: None,
-                may_change: MayChange::Nothing,
-                with: RunWith::Model { provider },
-            })
-            .unwrap()
-            .run_id
+        shop.start_with(
+            "What hours are always on the timetable?",
+            MayChange::Nothing,
+        )
     };
 
     let run = ask();
@@ -151,6 +152,92 @@ async fn the_local_project_answer_needs_its_line_and_no_sign_in() {
     fs::write(file, source.replace("17", "18")).unwrap();
     let stale = shop.until(&ask(), RunState::Failed).await;
     assert!(stale.run.report.is_none());
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test]
+async fn the_local_project_change_waits_for_an_answer_and_names_its_lines() {
+    use akash_proto::{QuestionState, RunStepKind::Asked};
+
+    let shop = local_shop().await;
+    let file = shop.folder.path().join("shop").join("README.md");
+    let original = "Teh river is quiet.\n";
+    fs::write(&file, original).unwrap();
+    let only = |path: &str| MayChange::Only {
+        paths: vec![path.into()],
+    };
+    let fix = |may| shop.start_with("fix the typo in the readme", may);
+    for (may, answer, quote) in [
+        (
+            MayChange::Everything,
+            RunReply::Words { text: "yes".into() },
+            true,
+        ),
+        (only("README.md"), RunReply::Choice { choice: 1 }, false),
+    ] {
+        let run = fix(may);
+        let asked = shop.until(&run, RunState::NeedsYou).await;
+        assert!(asked.run.report.is_none());
+        let steps: Vec<_> = asked.steps.iter().map(|step| step.kind).collect();
+        assert!(steps.ends_with(&[Read, Changed, Asked]));
+        let question = asked.run.question.unwrap();
+        let place = question.place.unwrap();
+        assert_eq!(place.path, "README.md");
+        assert_eq!(place.line, 1);
+        assert_eq!(place.lines, ["The river is quiet."]);
+        shop.runs
+            .answer(RunAnswer {
+                run_id: run.clone(),
+                question_id: question.question_id,
+                answer,
+            })
+            .unwrap();
+        let done = shop.until(&run, RunState::Ready).await;
+        assert!(matches!(
+            done.run.question.unwrap().state,
+            QuestionState::Answered {
+                read_ms: Some(_),
+                ..
+            }
+        ));
+        let review = shop.runs.review(&run).unwrap();
+        let handed = review.handed.unwrap();
+        assert!(handed.unsaid.is_empty());
+        assert_eq!(handed.sentences.len(), 1);
+        let sentence = &handed.sentences[0];
+        assert_eq!(sentence.says, done.run.report.unwrap());
+        assert!(sentence.says.0.contains("The river is quiet."));
+        assert_eq!(sentence.was.is_some(), quote);
+        assert_eq!(sentence.blocks, [0]);
+        assert_eq!(review.blocks.len(), 1);
+        let block = &review.blocks[0];
+        assert_eq!(block.path, "README.md");
+        assert_eq!((block.removed, block.added), (1, 1));
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    }
+
+    let denied = shop.until(&fix(only("hours.toml")), RunState::Failed).await;
+    assert!(denied.changed.is_empty());
+    assert!(denied.run.question.is_none());
+    assert!(denied.run.report.is_none());
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test(start_paused = true)]
+async fn the_local_project_talker_can_be_stopped_in_mid_sentence() {
+    let shop = local_shop().await;
+    let run = shop.start_with("keep talking until stopped", MayChange::Nothing);
+    shop.until_it(&run, |detail| {
+        assert_eq!(detail.run.state, RunState::Working);
+        detail.run.last.kind == Said && detail.run.saying.is_some()
+    })
+    .await;
+    let stopped = shop.runs.stop(&run).unwrap();
+    assert_eq!(stopped.state, RunState::Stopped);
+    assert!(stopped.saying.is_none());
+    assert_eq!((stopped.read, stopped.changed), (0, 0));
+    sleep(Duration::from_secs(30)).await;
+    assert_eq!(shop.runs.get(&run).unwrap().run, stopped);
 }
 
 /// One run, until the program has ended too.

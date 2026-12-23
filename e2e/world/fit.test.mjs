@@ -32,12 +32,17 @@ async function enter(page, kept) {
   await still(page);
 }
 
-/// Does something, and closes the window once the service knows the view it has led to.
-async function leaveAfter(page, action) {
-  const saved = page.waitForRequest(request => request.method() === "PUT" && request.url().endsWith("/api/world/view"));
+/// Does something, and closes the window once the service knows the view it has led to: one
+/// inside a project, and none after it.
+async function leaveAfter(page, kept, action) {
   await action();
-  await saved;
   await still(page);
+  let told;
+  for (let tries = 0; tries < 10 && !(kept.view?.zoom > 0.42 && kept.view === told); tries += 1) {
+    told = kept.view;
+    await page.waitForTimeout(1200);
+  }
+  assert.ok(kept.view?.zoom > 0.42, "The service knows the view");
   await page.context().close();
 }
 
@@ -65,7 +70,7 @@ for (const [was, now, text] of [[large, small, 15], [small, large, 15], [large, 
   test(`A project is seen as if one had just gone there: ${sizes}, text ${text}`, async () => {
     const kept = memory();
     const before = await look(kept, was);
-    await leaveAfter(before, () => enter(before, kept));
+    await leaveAfter(before, kept, () => enter(before, kept));
     kept.text = text;
     const page = await look(kept, now);
     assert.deepEqual(await cutOff(page, project), []);
@@ -82,7 +87,7 @@ test("What was open beside a project is gone after a restart, and leaves no empt
   const kept = memory();
   const before = await look(kept, large);
   await enter(before, kept);
-  await leaveAfter(before, () => before.keyboard.press("Control+,"));
+  await leaveAfter(before, kept, () => before.keyboard.press("Control+,"));
   const page = await look(kept, small);
   assert.deepEqual(await cutOff(page, project), []);
   await page.context().close();
@@ -91,7 +96,7 @@ test("What was open beside a project is gone after a restart, and leaves no empt
 test("From something that was opened far below a project, a restart leads back into the project", async () => {
   const kept = memory();
   const before = await look(kept, large);
-  await leaveAfter(before, () => enter(before, kept));
+  await leaveAfter(before, kept, () => enter(before, kept));
   kept.view.y += 900;
   const page = await look(kept, large);
   assert.deepEqual(await cutOff(page, project), []);
@@ -106,7 +111,7 @@ test("An answer that is kept beside a project is still there after a restart, be
   await before.keyboard.type("show my mail");
   await before.keyboard.press("Enter");
   await before.locator(".w-answer-body h1").waitFor();
-  await leaveAfter(before, async () => {
+  await leaveAfter(before, kept, async () => {
     await still(before);
     await before.locator(".w-answer-body [data-testid=pin]").click();
     await before.waitForTimeout(1200);

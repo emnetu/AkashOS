@@ -69,6 +69,7 @@ roles! {
     SOUND BRIGHTNESS WIFI BLUETOOTH CONNECT SLEEP LOCK
     OPEN READ FILES FOLDER SPACE DONE TINY
     CLOSE CLAUDE GPT COPILOT ANSWER
+    VERSION EARLIER TIME LOOK RESTORE KEEP
 }
 
 /// Words that belong together are joined with `_`. The likeliest rows come first: a word in
@@ -198,6 +199,16 @@ const WORDS: &[(Roles, &str)] = &[
     (CLOSE, "close dismiss hide go_back"),
     (SLEEP, "sleep"),
     (LOCK, "lock"),
+    (VERSION, "version versions checkpoint checkpoints snapshot snapshots"),
+    (EARLIER, "earlier previous older old past former"),
+    (RESTORE, "restore reset recover roll"),
+    (KEEP, "keep save make create take"),
+    (LOOK, "look looked"),
+    (
+        TIME,
+        "ago hour hours minute minutes day days week weeks morning afternoon evening night noon midnight
+         lunch last_night last_week monday tuesday wednesday thursday friday saturday sunday",
+    ),
     (STOP, "power_off"),
     // Never a word of a name that somebody gave to something.
     (

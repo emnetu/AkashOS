@@ -157,6 +157,11 @@ fn brief(offer: &Offer) -> String {
         Deed::ShowItem { id } => format!("item {}", id.0),
         Deed::Ask { .. } => "ask".into(),
         Deed::AskProject { project, .. } => format!("ask {}", project.0),
+        Deed::ShowVersions { project, at } => {
+            assert_eq!(*at, None, "the page knows which there are");
+            format!("versions {}", project.0)
+        }
+        Deed::KeepVersion { project } => format!("keep {}", project.0),
         Deed::Find { project, words } => {
             format!("find {} {words}", project.as_ref().unwrap().0)
         }

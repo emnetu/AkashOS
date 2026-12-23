@@ -80,12 +80,15 @@ impl Camera {
     /// It moves no further than it must, and steps back only when `rect` doesn't fit, but
     /// not past `least`. If it still doesn't fit, its top left corner is in sight, because
     /// that is where reading starts.
-    pub fn showing(self, rect: Rect, screen: Size, margin: f64, least: f64) -> Self {
-        let room = |length: f64| (length - 2.0 * margin).max(1.0);
-        let fits = (room(screen.w) / rect.w.max(1.0)).min(room(screen.h) / rect.h.max(1.0));
+    pub fn showing(self, rect: Rect, screen: Size, margin: Size, least: f64) -> Self {
+        let room = Size {
+            w: (screen.w - 2.0 * margin.w).max(1.0),
+            h: (screen.h - 2.0 * margin.h).max(1.0),
+        };
+        let fits = (room.w / rect.w.max(1.0)).min(room.h / rect.h.max(1.0));
         let zoom = self.zoom.min(fits.max(least)).max(LEAST_ZOOM);
-        let along = |at: f64, start: f64, length: f64, screen: f64| {
-            let half = room(screen) / 2.0 / zoom;
+        let along = |at: f64, start: f64, length: f64, room: f64| {
+            let half = room / 2.0 / zoom;
             let (first, last) = (start + length - half, start + half);
             if first > last {
                 last
@@ -94,8 +97,8 @@ impl Camera {
             }
         };
         Self {
-            x: along(self.x, rect.x, rect.w, screen.w),
-            y: along(self.y, rect.y, rect.h, screen.h),
+            x: along(self.x, rect.x, rect.w, room.w),
+            y: along(self.y, rect.y, rect.h, room.h),
             zoom,
         }
     }
@@ -107,7 +110,7 @@ impl Camera {
         new: Rect,
         about: Option<Rect>,
         screen: Size,
-        margin: f64,
+        margin: Size,
         least: f64,
     ) -> Self {
         let both = Rect::around(about.into_iter().chain([new])).unwrap_or(new);
