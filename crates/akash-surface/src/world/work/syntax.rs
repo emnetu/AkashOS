@@ -14,6 +14,17 @@ use web_sys::{Element, IntersectionObserver, IntersectionObserverEntry};
 use highlight::{Colours, Marks};
 use lex::Language;
 
+/// The editor and comparisons name the same controls without changing the file.
+pub(super) fn invisible(c: char) -> Option<String> {
+    let hidden = matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+        | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}');
+    (hidden || c.is_control() && !matches!(c, '\t' | '\n')).then(|| format!("U+{:04X}", c as u32))
+}
+
 pub(super) struct Painter(Option<Watch>);
 
 struct Watch {
