@@ -676,7 +676,7 @@ fn every_entry_says_in_one_sentence_what_happened() {
     expect(
         &|by| by.put(lease()).unwrap(),
         "Added Lease draft",
-        "Removed Lease draft",
+        "Deleted Lease draft",
     );
     let edited = note("Lease, final", "Two months of notice.");
     expect(
@@ -817,6 +817,6 @@ fn every_entry_says_in_one_sentence_what_happened() {
     expect(
         &|by| by.put(photo.clone()).unwrap(),
         "Added a photo",
-        "Removed a photo",
+        "Deleted a photo",
     );
 }
