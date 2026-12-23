@@ -96,6 +96,18 @@ impl Registration {
     }
 }
 
+impl Session {
+    pub(super) fn save(&self, fs: &AkashFs, kernel: &dyn Kernel) -> Call<()> {
+        self.protect(kernel)?.save(fs)
+    }
+
+    fn protect(&self, kernel: &dyn Kernel) -> Call<Record> {
+        let mut bytes = Zeroizing::new(vec![PLAN]);
+        serde_json::to_writer(&mut *bytes, self).map_err(|_| Problem::Storage)?;
+        Record::protect(kernel, slot(ProviderId::Gpt), &bytes)
+    }
+}
+
 // Intentionally neither Debug nor Serialize.
 pub(super) enum Access {
     ApiKey(Zeroizing<String>),
@@ -136,18 +148,14 @@ impl Access {
     }
 
     pub fn protect(&self, kernel: &dyn Kernel, id: ProviderId) -> Call<Record> {
-        let mut identity;
+        let identity;
         let bytes = match (self, id) {
             (Self::Copilot(account), ProviderId::Copilot) => {
                 identity =
                     Zeroizing::new(serde_json::to_vec(account).map_err(|_| Problem::Storage)?);
                 identity.as_slice()
             }
-            (Self::ChatGpt(session), ProviderId::Gpt) => {
-                identity = Zeroizing::new(vec![PLAN]);
-                serde_json::to_writer(&mut *identity, session).map_err(|_| Problem::Storage)?;
-                identity.as_slice()
-            }
+            (Self::ChatGpt(session), ProviderId::Gpt) => return session.protect(kernel),
             (Self::ApiKey(key), ProviderId::Claude | ProviderId::Gpt) => key.as_bytes(),
             _ => return Err(Problem::Method),
         };

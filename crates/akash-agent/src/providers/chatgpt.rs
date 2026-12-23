@@ -3,6 +3,7 @@
 
 use std::{num::NonZeroU16, time::Duration};
 
+use akash_fs::AkashFs;
 use akash_kernel::Kernel;
 use akash_proto::{ProviderId, ProviderState};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -188,7 +189,15 @@ impl Attempt {
         }
     }
 
-    async fn exchange(mut self, agent: &Agent, login: &mut Login, callback: Callback) -> Call<()> {
+    // `issued` holds on to the tokens for the caller, who revokes them unless
+    // this succeeds in time.
+    async fn exchange(
+        mut self,
+        agent: &Agent,
+        login: &mut Login,
+        callback: Callback,
+        issued: &mut Option<(String, Tokens)>,
+    ) -> Call<()> {
         if callback.iss.as_deref().is_some_and(|iss| iss != ISSUER) {
             return Err(Problem::Authorization);
         }
@@ -241,6 +250,7 @@ impl Attempt {
             }
             result => result?,
         };
+        *issued = Some((client.clone(), tokens.clone()));
         let expires_ms = tokens.expires_ms(kernel)?;
         let id_token = tokens.id_token.as_ref().ok_or(Problem::Authorization)?;
         let id = api
@@ -276,9 +286,7 @@ impl Attempt {
             expires_ms,
             tokens,
         };
-        Access::ChatGpt(Box::new(session))
-            .protect(kernel, GPT)?
-            .save(&agent.fs)
+        session.save(&agent.fs, kernel)
     }
 }
 
@@ -289,17 +297,22 @@ pub(super) struct Session {
     pub(super) account: Option<String>,
     nonce: String,
     pub(super) model: String,
+    // Zero while refreshed tokens still have to be checked.
     expires_ms: i64,
     tokens: Tokens,
 }
 
-#[derive(Serialize, Deserialize)]
+// An answer that leaves something out is refused later, by `expires_ms` or
+// `granted`, when its tokens can still be revoked.
+#[derive(Clone, Serialize, Deserialize)]
 struct Tokens {
     access_token: Zeroizing<String>,
     #[serde(default)]
     refresh_token: Zeroizing<String>,
     id_token: Option<Zeroizing<String>>,
+    #[serde(default)]
     token_type: String,
+    #[serde(default)]
     expires_in: u32,
     earliest_refresh_at: Option<i64>,
     scope: Option<String>,
@@ -356,7 +369,9 @@ impl Session {
                     .is_none_or(|at| now >= at.saturating_mul(1_000)))
     }
 
-    async fn renew(&mut self, api: &Api, kernel: &dyn Kernel) -> Call<()> {
+    // The old refresh token is spent once the answer is here. Save the new one
+    // before anything else can fail, and check it afterwards.
+    async fn renew(&mut self, api: &Api, fs: &AkashFs, kernel: &dyn Kernel) -> Call<()> {
         let mut tokens = api
             .tokens(&[
                 ("grant_type", "refresh_token"),
@@ -365,26 +380,35 @@ impl Session {
                 ("resource", RESOURCE),
             ])
             .await?;
-        let expires_ms = tokens.expires_ms(kernel)?;
-        if let Some(token) = &tokens.id_token {
+        // Nothing new to check about who this is.
+        let known = tokens.id_token.is_none() && self.expires_ms != 0;
+        let old = &mut self.tokens;
+        if tokens.refresh_token.is_empty() {
+            tokens.refresh_token = std::mem::take(&mut old.refresh_token);
+        }
+        tokens.id_token = tokens.id_token.or_else(|| old.id_token.take());
+        tokens.scope = tokens.scope.or_else(|| old.scope.take());
+        self.tokens = tokens;
+        self.expires_ms = 0;
+        self.save(fs, kernel)?;
+
+        let expires_ms = self.tokens.expires_ms(kernel)?;
+        if !known {
+            let Some(id_token) = &self.tokens.id_token else {
+                return Err(Problem::Authorization);
+            };
             let id = api
-                .identity(kernel, token, &self.client_id, &self.nonce, true)
+                .identity(kernel, id_token, &self.client_id, &self.nonce, true)
                 .await?;
             if id.sub != self.subject {
                 return Err(Problem::Authorization);
             }
-        } else {
-            tokens.id_token = self.tokens.id_token.take();
         }
-        if tokens.scope.is_none() {
-            tokens.scope = self.tokens.scope.take();
-        }
-        if !tokens.granted() {
+        if !self.tokens.granted() {
             return Err(Problem::Permission);
         }
-        self.tokens = tokens;
         self.expires_ms = expires_ms;
-        Ok(())
+        self.save(fs, kernel)
     }
 }
 
@@ -440,16 +464,21 @@ impl Api {
         serde_json::from_slice(&bytes).map_err(|_| Problem::Authorization)
     }
 
-    async fn revoke(&self, session: &Session) -> Call<()> {
+    async fn revoke(&self, client: &str, tokens: &Tokens) -> Call<()> {
+        let (token, hint) = if tokens.refresh_token.is_empty() {
+            (&tokens.access_token, "access_token")
+        } else {
+            (&tokens.refresh_token, "refresh_token")
+        };
         for attempt in 0..2 {
             let request = self
                 .client
                 .post(self.auth_url("/api/accounts/oauth/revoke"))
                 .timeout(Duration::from_secs(4))
                 .form(&[
-                    ("token", session.tokens.refresh_token.as_str()),
-                    ("token_type_hint", "refresh_token"),
-                    ("client_id", session.client_id.as_str()),
+                    ("token", token.as_str()),
+                    ("token_type_hint", hint),
+                    ("client_id", client),
                 ]);
             match request.send().await {
                 Ok(r) if r.status() == StatusCode::OK => return Ok(()),
@@ -481,13 +510,18 @@ impl Agent {
             return Err(Problem::Authorization.into());
         }
         let attempt = login.pending.take().ok_or(Problem::Authorization)?;
+        let mut issued = None;
         let result = timeout(
             CONNECT_TIMEOUT,
-            attempt.exchange(self, &mut login, callback),
+            attempt.exchange(self, &mut login, callback, &mut issued),
         )
         .await
         .unwrap_or(Err(Problem::Timeout));
         login.failure = result.err();
+        drop(login);
+        if let (Err(_), Some((client, tokens))) = (result, issued) {
+            let _ = self.providers.api.revoke(&client, &tokens).await;
+        }
         Ok(result?)
     }
 
@@ -504,29 +538,38 @@ impl Agent {
             return Ok(Access::ChatGpt(session));
         }
         // Finish a rotation even if the window disappears. A second request,
-        // sign-out or reconnect waits for the one atomic record replacement.
+        // sign-out or reconnect waits until the outcome is saved.
         let (api, fs, kernel) = (
             self.providers.api.clone(),
             self.fs.clone(),
             self.kernel.clone(),
         );
         tokio::spawn(async move {
-            let result = timeout(CONNECT_TIMEOUT, session.renew(&api, kernel.as_ref()))
+            let result = timeout(CONNECT_TIMEOUT, session.renew(&api, &fs, kernel.as_ref()))
                 .await
-                .map_err(|_| Problem::Timeout)?;
-            if let Err(error @ (Problem::Expired | Problem::Permission | Problem::Authorization)) =
-                result
+                .unwrap_or(Err(Problem::Timeout));
+            // Any other problem may pass, so the saved session stays.
+            if let Err(
+                error @ (Problem::Expired
+                | Problem::Permission
+                | Problem::Authorization
+                | Problem::Storage),
+            ) = result
             {
-                Access::remove(&fs, GPT)?;
                 login.failure = Some(error);
                 if matches!(error, Problem::Permission) {
                     login.next = Next::Consent;
                 }
+                let removed = Access::remove(&fs, GPT);
+                drop(login);
+                // An expired grant has already ended.
+                if !matches!(error, Problem::Expired) {
+                    let _ = api.revoke(&session.client_id, &session.tokens).await;
+                }
+                removed?;
             }
             result?;
-            let renewed = Access::ChatGpt(session);
-            renewed.protect(kernel.as_ref(), GPT)?.save(&fs)?;
-            Ok(renewed)
+            Ok(Access::ChatGpt(session))
         })
         .await
         .map_err(|_| Problem::Storage)?
@@ -537,7 +580,10 @@ impl Agent {
         self.providers.gpt_signed_out.notify_waiters();
         *login = Login::default();
         let result = match Access::load(&self.fs, self.kernel.as_ref(), GPT) {
-            Ok(Some(Access::ChatGpt(session))) => self.providers.api.revoke(&session).await,
+            Ok(Some(Access::ChatGpt(session))) => {
+                let api = &self.providers.api;
+                api.revoke(&session.client_id, &session.tokens).await
+            }
             Ok(_) => Ok(()),
             Err(_) => Err(Problem::Revocation),
         };
