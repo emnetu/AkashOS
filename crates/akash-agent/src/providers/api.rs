@@ -1,0 +1,220 @@
+use std::time::Duration;
+
+use akash_proto::ProviderId;
+use reqwest::{Client, Method, StatusCode, header::HeaderValue};
+use serde_json::{Value, json};
+
+use super::{Call, Problem, model};
+
+pub(super) struct Api {
+    client: Client,
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub endpoint: Option<String>,
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn test_endpoint(address: &str) -> Call<String> {
+    let port = address
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|p| p.parse::<std::num::NonZeroU16>().ok())
+        .ok_or(Problem::TestEndpoint)?;
+    Ok(format!("http://127.0.0.1:{port}/v1"))
+}
+
+impl Api {
+    pub fn new() -> Call<Self> {
+        #[cfg(any(test, feature = "test-hooks"))]
+        let endpoint = if cfg!(feature = "test-hooks") {
+            std::env::var_os("AKASH_TEST_PROVIDER_URL")
+                .map(|v| test_endpoint(v.to_str().ok_or(Problem::TestEndpoint)?))
+                .transpose()?
+        } else {
+            None
+        };
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(6))
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .build()
+            .map_err(|_| Problem::Offline)?;
+        Ok(Self {
+            client,
+            #[cfg(any(test, feature = "test-hooks"))]
+            endpoint,
+        })
+    }
+
+    fn base(&self, id: ProviderId) -> &str {
+        #[cfg(any(test, feature = "test-hooks"))]
+        if let Some(url) = self.endpoint.as_deref() {
+            return url;
+        }
+        match id {
+            ProviderId::Claude => "https://api.anthropic.com/v1",
+            ProviderId::Gpt => "https://api.openai.com/v1",
+            ProviderId::Copilot => unreachable!("Copilot uses the SDK"),
+        }
+    }
+
+    async fn request(
+        &self,
+        id: ProviderId,
+        key: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Call<Value> {
+        let method = if body.is_some() {
+            Method::POST
+        } else {
+            Method::GET
+        };
+        let url = format!("{}/{path}", self.base(id));
+        let mut request = self.client.request(method, url);
+        request = match id {
+            ProviderId::Claude => {
+                let mut value = HeaderValue::from_str(key).map_err(|_| Problem::InvalidKey)?;
+                value.set_sensitive(true);
+                request
+                    .header("x-api-key", value)
+                    .header("anthropic-version", "2026-10-21")
+            }
+            ProviderId::Gpt => request.bearer_auth(key),
+            ProviderId::Copilot => return Err(Problem::Method),
+        };
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let mut response = request.send().await.map_err(transport)?;
+        match response.status() {
+            StatusCode::TOO_MANY_REQUESTS => return Err(Problem::RateLimit),
+            StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT => {
+                return Err(Problem::Timeout);
+            }
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Problem::Rejected),
+            status if status.is_server_error() => return Err(Problem::Outage),
+            status if !status.is_success() => return Err(Problem::Rejected),
+            _ => {}
+        }
+        // A response, including an error page, can echo the authorization header.
+        // Never put response text, a header or a transport error into an error.
+        let mut bytes = vec![];
+        while let Some(chunk) = response.chunk().await.map_err(transport)? {
+            if bytes.len() + chunk.len() > 128 * 1024 {
+                return Err(Problem::InvalidOutput);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| Problem::InvalidOutput)
+    }
+
+    pub async fn verify(&self, id: ProviderId, key: &str) -> Call<()> {
+        let path = format!("models/{}", model(id));
+        let info = self.request(id, key, &path, None).await.map_err(|error| {
+            if matches!(error, Problem::InvalidOutput) {
+                Problem::Rejected
+            } else {
+                error
+            }
+        })?;
+        if !info["id"]
+            .as_str()
+            .is_some_and(|name| name.starts_with(model(id)))
+        {
+            return Err(Problem::Rejected);
+        }
+        Ok(())
+    }
+
+    pub async fn complete(
+        &self,
+        id: ProviderId,
+        key: &str,
+        system: &str,
+        input: &str,
+    ) -> Call<String> {
+        let (path, body) = match id {
+            ProviderId::Claude => (
+                "messages",
+                json!({
+                    "model": model(id), "max_tokens": 3072,
+                    "system": system, "messages": [{"role": "user", "content": input}],
+                }),
+            ),
+            ProviderId::Gpt => (
+                "responses",
+                json!({
+                    "model": model(id), "store": false, "max_output_tokens": 3072,
+                    "instructions": system, "input": input, "reasoning": {"effort": "low"},
+                    "text": {"format": {"type": "json_object"}},
+                }),
+            ),
+            ProviderId::Copilot => return Err(Problem::Method),
+        };
+        let response = self.request(id, key, path, Some(body)).await?;
+        let mut output = String::new();
+        if id == ProviderId::Claude {
+            if response["stop_reason"] == "refusal" {
+                return Err(Problem::Rejected);
+            }
+            if response["stop_reason"] == "max_tokens" {
+                return Err(Problem::InvalidOutput);
+            }
+            append_text(&response["content"], "text", &mut output)?;
+        } else {
+            if response["status"] == "failed" {
+                return Err(Problem::Rejected);
+            }
+            if response["status"] == "incomplete" {
+                return Err(Problem::InvalidOutput);
+            }
+            for message in response["output"]
+                .as_array()
+                .ok_or(Problem::InvalidOutput)?
+            {
+                if message["type"] == "message" {
+                    append_text(&message["content"], "output_text", &mut output)?;
+                }
+            }
+        }
+        if output.is_empty() || output.contains(key) {
+            return Err(Problem::InvalidOutput);
+        }
+        Ok(output)
+    }
+}
+
+fn append_text(parts: &Value, kind: &str, output: &mut String) -> Call<()> {
+    for part in parts.as_array().ok_or(Problem::InvalidOutput)? {
+        if part["type"] == "refusal" {
+            return Err(Problem::Rejected);
+        }
+        if part["type"] == kind {
+            output.push_str(part["text"].as_str().ok_or(Problem::InvalidOutput)?);
+        }
+    }
+    Ok(())
+}
+
+fn transport(error: reqwest::Error) -> Problem {
+    if error.is_timeout() {
+        Problem::Timeout
+    } else {
+        Problem::Offline
+    }
+}
+
+#[test]
+fn test_override_cannot_retarget_credentials_outside_loopback() {
+    assert_eq!(
+        test_endpoint("http://127.0.0.1:7802").unwrap(),
+        "http://127.0.0.1:7802/v1"
+    );
+    for value in [
+        "https://remote.example",
+        "http://127.0.0.1:80@remote.example",
+        "http://127.0.0.1:7802/other",
+        "http://127.0.0.1:0",
+    ] {
+        assert!(test_endpoint(value).is_err());
+    }
+}
