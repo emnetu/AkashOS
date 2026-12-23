@@ -13,13 +13,16 @@ use super::{
     rows::{Days, Rows},
     said::{Top, facts, invented, is_opened, maker, only, read, size, title},
 };
-use crate::canvas::{
-    cards::{
-        Around, TOLD,
-        format::{each, typeset},
-        note::share_out,
+use crate::{
+    canvas::{
+        cards::{
+            Around, TOLD,
+            format::{each, typeset},
+            note::share_out,
+        },
+        frame::WHOLE,
     },
-    frame::WHOLE,
+    world::system::Deletion,
 };
 
 #[component]
@@ -36,6 +39,9 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
     let asked = (!is_opened(&view)).then(|| title(&view));
     let item = view.cards.first().and_then(|card| card.items.first());
     let item = item.filter(|_| whole).cloned();
+    let deletion = item
+        .as_ref()
+        .map(|item| view! { <Deletion id=item.id.clone() /> });
     let about = move || {
         let mut said: Vec<(bool, String)> = Vec::new();
         said.extend(asked.clone().map(|asked| (false, asked)));
@@ -102,7 +108,7 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
             </header>
             {proof}
             <footer class="w-answer-foot line">
-                {next} <small class="tail">{made}</small>
+                {deletion} {next} <small class="tail">{made}</small>
             </footer>
         </section>
     }

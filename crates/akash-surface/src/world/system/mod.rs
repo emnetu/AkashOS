@@ -7,6 +7,7 @@ mod asked;
 mod bin;
 mod changes;
 pub(super) mod connect;
+mod deletion;
 mod list;
 mod missing;
 mod page;
@@ -31,6 +32,7 @@ use super::{
     stream::{StreamEvent, StreamRequest},
 };
 use bin::Bin;
+pub use deletion::Deletion;
 use saving::Saving;
 pub use settings::is_at_code;
 use undo::Which;
@@ -79,9 +81,19 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     None
 }
 
+/// Whether there is anything here that this could be about. The service still offers other
+/// colours, and the new look has none.
+pub fn knows(deed: &Deed) -> bool {
+    let about = match deed {
+        Deed::Set { to, .. } => Some(to.name()),
+        Deed::ShowSettings { about } => *about,
+        _ => None,
+    };
+    about.and_then(sentences::missing).is_none()
+}
+
 /// What is in the bin, each item with the change that deleted it, for whoever shows one.
 /// `bin_until_ms` of the change is how long it is kept.
-#[allow(dead_code)]
 pub fn gone(world: World) -> ReadSignal<HashMap<ItemId, PastChange>> {
     let bin = Bin::of(world);
     if bin.is_new() {
@@ -103,26 +115,26 @@ pub fn hears(_world: World, _event: &StreamEvent) {}
 /// The keys that work anywhere, for the page about keys: `("Ctrl P", "Find a file")`.
 pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl ,", "Settings, and back"),
-    ("Alt H", "What changed, and back"),
-    ("Alt Shift Z", "Bring back what was undone"),
+    ("Ctrl H", "What changed, and back"),
+    ("Ctrl Shift Z", "Bring back what was undone"),
 ];
 
 /// Whether this area took the key.
 pub fn press(world: World, key: &Pressed) -> bool {
-    let event = key.event;
-    let alt = event.alt_key() && !event.ctrl_key() && !event.meta_key();
-    let alt_shift_z = alt && event.shift_key() && event.key().eq_ignore_ascii_case("z");
+    // `Ctrl H` is the browser's own key for its history. On a Mac that's `Cmd Y`, because
+    // `Cmd H` hides the window.
+    let is_mac = key.event.meta_key();
     let act: fn(World) = if key.ctrl(",") {
         settings::turn
-    } else if alt && !event.shift_key() && event.key().eq_ignore_ascii_case("h") {
+    } else if key.ctrl("h") || is_mac && key.ctrl("y") {
         changes::turn
-    } else if alt_shift_z || (!key.writing && key.ctrl_shift("z")) {
+    } else if !key.writing && (key.ctrl_shift("z") || key.ctrl("y")) {
         |world| Saving::of(world).undo(Which::Undone)
     } else {
         return false;
     };
     // Held down, it would open and close a page, or bring back everything there is.
-    if !event.repeat() {
+    if !key.event.repeat() {
         act(world);
     }
     true
@@ -170,7 +182,7 @@ pub fn Load() -> impl IntoView {
         <button class="w-system-open" on:click=move |_| changes::turn(world)>
             <Sign icon=Icon::Clock />
             "What changed "
-            <kbd>"Alt H"</kbd>
+            <kbd>"Ctrl H"</kbd>
         </button>
     }
 }

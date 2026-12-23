@@ -89,7 +89,8 @@ pub struct PastChange {
     pub since: Option<Since>,
     /// Whether it took its thing away: deleted an item or unpinned something.
     pub removed: bool,
-    /// The change that this one took back.
+    /// The change that this one took back, or the undo of one. However often a change goes
+    /// back and forth, it's always the change itself that is undone.
     pub undoes: Option<u64>,
     /// Set while what was deleted or unpinned is still gone: until when it is kept, unless the
     /// history is full before.
