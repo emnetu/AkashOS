@@ -211,10 +211,12 @@ impl View<'_> {
     }
 }
 
-/// The local day a recording counts for. Days are stamped at local midnight, and when
-/// the clocks have changed since, that reads as 23:00 the evening before.
+/// The local day a recording counts for. Days are stamped at local midnight or shortly
+/// after, and when the clocks have changed since, that reads as 23:00 the evening before,
+/// or as 23:30 in a few places. Any later is the end of a day.
 fn day(ms: i64, now: Now) -> i64 {
-    now.day(ms) + i64::from(now.time(ms) >= 23 * HOUR)
+    let before = (23 * HOUR..=24 * HOUR - HOUR / 4).contains(&now.time(ms));
+    now.day(ms) + i64::from(before)
 }
 
 /// How many steps come closest to a length of time.

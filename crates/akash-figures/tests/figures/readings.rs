@@ -465,6 +465,16 @@ fn midnight_is_still_the_right_day_after_the_clocks_change() {
 }
 
 #[test]
+fn a_number_written_just_before_midnight_is_for_the_day_that_ends() {
+    let mut metric = sales([3.0, 4.0, NAN]);
+    for point in &mut metric.points {
+        point.at_ms += DAY - 60_000;
+    }
+    assert_eq!(read(&metric, last(1).ending(1)).value, 4.0);
+    assert_eq!(Reading::of(&metric, last(1)), None);
+}
+
+#[test]
 fn hours_weeks_and_months_are_counted_as_what_they_are() {
     let mut hourly = sales([1.0; 48]);
     hourly.step_ms = HOUR;
