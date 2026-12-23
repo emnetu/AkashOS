@@ -1,6 +1,6 @@
 //! Understands a request, chooses cards and fills them with real items.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use akash_cards::{MAX_REQUEST, plain_text};
 use akash_fs::AkashFs;
@@ -18,7 +18,7 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 
-use gather::Selection;
+use gather::{Recent, Selection, world::World};
 use intent::Day;
 
 #[derive(Debug, thiserror::Error)]
@@ -35,36 +35,35 @@ pub type Result<T> = std::result::Result<T, AgentError>;
 pub struct Agent {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
+    /// What was last put on the wall, so "what's attached?" means something.
+    recent: Mutex<Option<Recent>>,
 }
 
 impl Agent {
     pub fn new(fs: Arc<AkashFs>, kernel: SharedKernel) -> Result<Self> {
-        Ok(Self { fs, kernel })
+        Ok(Self {
+            fs,
+            kernel,
+            recent: Mutex::default(),
+        })
     }
 
     /// The launcher's as-you-type answer. Local only.
     pub fn glance(&self, request: &GlanceRequest) -> Result<Glance> {
+        let start = self.kernel.uptime_us();
         let day = Day {
             now: self.kernel.now_ms(),
             offset: request.utc_offset_min,
         };
-        let mut glance = if plain_text(&request.query, MAX_REQUEST) {
-            Selection::search(&self.fs, &request.query, day, true)?.glance(request.seq)
+        let query = if plain_text(&request.query, MAX_REQUEST) {
+            &request.query
         } else {
-            Glance {
-                seq: request.seq,
-                headline: None,
-                detail: None,
-                hits: vec![],
-                suggestions: vec![
-                    "What needs me today?".into(),
-                    "Show my inbox".into(),
-                    "My photos".into(),
-                ],
-                took_us: 0,
-            }
+            ""
         };
-        glance.took_us = self.elapsed(day.now) as u64 * 1000;
+        let world = Arc::new(World::load(&self.fs)?);
+        let recent = self.recent();
+        let mut glance = Selection::glance(&world, query, day, recent.as_ref(), request.seq);
+        glance.took_us = self.kernel.uptime_us().saturating_sub(start);
         Ok(glance)
     }
 
@@ -96,6 +95,11 @@ impl Agent {
         }
     }
 
+    fn recent(&self) -> Option<Recent> {
+        let recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+        recent.clone()
+    }
+
     fn elapsed(&self, start: i64) -> f64 {
         self.kernel.now_ms().saturating_sub(start).max(0) as f64
     }
@@ -124,18 +128,20 @@ impl Agent {
             now: self.kernel.now_ms(),
             offset: request.utc_offset_min,
         };
-        let selection = Selection::gather(&self.fs, &request.ask, day).map_err(|_| {
-            notice(
-                NoticeReason::Internal,
-                "The items could not be read.",
-                false,
-            )
-        })?;
+        let recent = self.recent();
+        let selection =
+            Selection::gather(&self.fs, &request.ask, day, recent.as_ref()).map_err(|_| {
+                notice(
+                    NoticeReason::Internal,
+                    "The items could not be read.",
+                    false,
+                )
+            })?;
         timing.gather_ms = self.elapsed(day.now);
-        let Some(selection) = selection.filter(|s| !s.hits.is_empty()) else {
+        let Some(selection) = selection else {
             return Err(notice(
                 NoticeReason::NothingFound,
-                "Try another name, subject or date.",
+                "It may have been removed.",
                 false,
             ));
         };
@@ -153,9 +159,7 @@ impl Agent {
                 true,
             ));
         }
-        let plan = selection
-            .plan()
-            .ok_or_else(|| notice(NoticeReason::NothingFound, "Try another subject.", false))?;
+        let plan = selection.plan().ok_or_else(|| selection.notice())?;
         timing.compose_ms = self.elapsed(start);
         thinking(out, Stage::Checking).await?;
         let start = self.kernel.now_ms();
@@ -167,6 +171,9 @@ impl Agent {
             )
         });
         timing.check_ms = self.elapsed(start);
+        if let (Ok(_), Some(recent)) = (&view, Recent::of(&selection)) {
+            *self.recent.lock().unwrap_or_else(PoisonError::into_inner) = Some(recent);
+        }
         view
     }
 }

@@ -1,0 +1,517 @@
+//! What the person has, indexed by the words they would use for it.
+
+use std::collections::{HashMap, HashSet};
+
+use akash_proto::{Item, ItemBody, ItemId, Person, Relation, Unit};
+
+use crate::intent::{
+    lexicon::{Sense, lexicon},
+    words::{Gap, Word, kin, read, slip, stem},
+};
+
+pub(crate) struct World {
+    pub items: Vec<Item>,
+    pub people: Vec<Somebody>,
+    entries: Vec<Entry>,
+    /// How many items use a word, and the best place it appears in, by stem.
+    known: HashMap<String, (usize, f32)>,
+    /// Words as written, and the best place they appear in.
+    written: HashMap<String, f32>,
+    /// How often a word keeps its capital inside a sentence, and how often it is there.
+    capitals: HashMap<String, (usize, usize)>,
+}
+
+pub(crate) struct Somebody {
+    pub person: Person,
+    /// Stems of their name.
+    pub names: Vec<String>,
+    /// A person rather than a company or a newsletter.
+    pub human: bool,
+}
+
+#[derive(Default)]
+struct Entry {
+    /// The best place each word appears in, by stem. A little more for each other place.
+    words: HashMap<String, f32>,
+    /// Titles, albums, projects and places, as sequences of stems.
+    names: Vec<Vec<String>>,
+    /// What a metric counts, in a word or two.
+    measures: Vec<String>,
+    /// Who sent it, wrote it or takes part, and who else is on it.
+    by: Vec<usize>,
+    with: Vec<usize>,
+}
+
+/// How a request ties someone to a thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tie {
+    From,
+    About,
+    Any,
+}
+
+const HEAD: f32 = 1.0;
+const TITLE: f32 = 0.88;
+const NAME: f32 = 0.9;
+const TAG: f32 = 0.8;
+const GIST: f32 = 0.75;
+const PART: f32 = 0.6;
+const BODY: f32 = 0.5;
+
+const LITTLE: &[&str] = &[
+    "a", "an", "the", "of", "to", "in", "on", "at", "for", "and", "or", "with", "by", "from", "is",
+    "are", "it", "we", "you", "i", "my", "your", "our", "that", "this", "as", "be",
+];
+
+pub(crate) fn little(word: &str) -> bool {
+    LITTLE.contains(&word)
+}
+
+/// "Preorder revenue" is about revenue; "Visit to preorder" is about visits.
+fn head(words: &[Word]) -> Option<&str> {
+    let end = words
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, w)| {
+            w.gap != Gap::Space
+                || matches!(
+                    w.text.as_str(),
+                    "to" | "for" | "with" | "of" | "from" | "at" | "in" | "after" | "about"
+                )
+        })
+        .map_or(words.len(), |(i, _)| i);
+    words[..end]
+        .iter()
+        .rev()
+        .find(|w| !little(&w.text) && !matches!(w.text.as_str(), "time" | "rate" | "list"))
+        .map(|w| w.stem.as_str())
+}
+
+impl World {
+    pub fn new(items: Vec<Item>) -> Self {
+        let mut world = Self {
+            people: vec![],
+            entries: vec![],
+            known: HashMap::new(),
+            written: HashMap::new(),
+            capitals: HashMap::new(),
+            items: vec![],
+        };
+        for item in &items {
+            let entry = world.entry(item);
+            for (word, weight) in &entry.words {
+                let (used, best) = world.known.entry(word.clone()).or_default();
+                *used += 1;
+                *best = best.max(*weight);
+            }
+            world.entries.push(entry);
+        }
+        world.items = items;
+        world
+    }
+
+    fn entry(&mut self, item: &Item) -> Entry {
+        let mut entry = Entry::default();
+        let title = read(&item.title);
+        let head = head(&title).map(str::to_owned);
+        match &item.body {
+            // "Preorder revenue" must not answer for preorders, and a rate between two
+            // things is about neither of them.
+            ItemBody::Metric(m) => {
+                self.add(&mut entry, &title, PART);
+                let measures = match m.unit {
+                    Unit::Percent => "percent conversion",
+                    Unit::Currency { .. } => "money",
+                    Unit::Rating { .. } => "rating score",
+                    _ => "",
+                };
+                let measures = read(measures);
+                self.add(&mut entry, &measures, TAG);
+                entry.measures = measures.into_iter().map(|w| w.stem).collect();
+                if let Some(head) = head.filter(|_| m.unit != Unit::Percent) {
+                    entry.measures.push(head.clone());
+                    self.head(&mut entry, &title, head);
+                }
+            }
+            _ => {
+                self.add(&mut entry, &title, TITLE);
+                if let Some(head) = head {
+                    self.head(&mut entry, &title, head);
+                }
+            }
+        }
+        entry
+            .names
+            .push(title.into_iter().map(|w| w.stem).collect());
+        for tag in &item.tags {
+            self.add(&mut entry, &read(tag), TAG);
+        }
+        let name = |world: &mut Self, entry: &mut Entry, text: &Option<String>| {
+            if let Some(text) = text {
+                let words = read(text);
+                world.add(entry, &words, NAME);
+                entry
+                    .names
+                    .push(words.into_iter().map(|w| w.stem).collect());
+            }
+        };
+        match &item.body {
+            ItemBody::Email(m) => {
+                entry.by = vec![self.meet(&m.from)];
+                self.role(&mut entry, &m.from);
+                entry.with = m.to.iter().map(|p| self.meet(p)).collect();
+                self.add(&mut entry, &read(&m.gist), GIST);
+                self.add(&mut entry, &read(&m.text), BODY);
+            }
+            ItemBody::Note(n) => self.add(&mut entry, &read(&n.text), BODY),
+            ItemBody::Metric(m) => {
+                self.add(&mut entry, &read(m.story.as_deref().unwrap_or("")), BODY);
+            }
+            ItemBody::Media(m) => {
+                name(self, &mut entry, &m.album);
+                name(self, &mut entry, &m.place);
+                self.add(&mut entry, &read(&m.caption), GIST);
+            }
+            ItemBody::Todo(t) => {
+                name(self, &mut entry, &t.project);
+                self.add(&mut entry, &read(t.detail.as_deref().unwrap_or("")), BODY);
+            }
+            ItemBody::File(f) => {
+                self.add(&mut entry, &read(&f.format), NAME);
+                self.add(&mut entry, &read(&f.extension), NAME);
+                self.add(&mut entry, &read(&f.summary), GIST);
+                if let Some(author) = &f.author {
+                    entry.by = vec![self.meet(author)];
+                    self.role(&mut entry, author);
+                }
+            }
+            ItemBody::Event(e) => {
+                name(self, &mut entry, &e.place);
+                entry.with = e.people.iter().map(|p| self.meet(p)).collect();
+                for person in &e.people {
+                    self.role(&mut entry, person);
+                }
+                self.add(&mut entry, &read(e.detail.as_deref().unwrap_or("")), BODY);
+            }
+        }
+        entry
+    }
+
+    fn add(&mut self, entry: &mut Entry, words: &[Word], weight: f32) {
+        let mut here = HashSet::new();
+        for word in words.iter().filter(|w| !little(&w.text)) {
+            if here.insert(word.stem.as_str()) {
+                let best = entry.words.entry(word.stem.clone()).or_default();
+                *best = if *best > 0.0 {
+                    best.max(weight) + 0.03
+                } else {
+                    weight
+                };
+            }
+            let written = self.written.entry(word.text.clone()).or_default();
+            *written = written.max(weight);
+            if word.gap != Gap::Stop {
+                let seen = self.capitals.entry(word.text.clone()).or_default();
+                seen.0 += usize::from(word.proper);
+                seen.1 += 1;
+            }
+        }
+    }
+
+    fn head(&mut self, entry: &mut Entry, title: &[Word], head: String) {
+        for word in title.iter().filter(|w| w.stem == head) {
+            self.written.insert(word.text.clone(), HEAD);
+        }
+        entry.words.insert(head, HEAD);
+    }
+
+    fn role(&mut self, entry: &mut Entry, person: &Person) {
+        self.add(entry, &read(&person.name), NAME);
+        self.add(entry, &read(person.role.as_deref().unwrap_or("")), GIST);
+    }
+
+    fn meet(&mut self, person: &Person) -> usize {
+        let same = |known: &Somebody| match (&known.person.address, &person.address) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            _ => known.person.name.eq_ignore_ascii_case(&person.name),
+        };
+        if let Some(at) = self.people.iter().position(same) {
+            if self.people[at].person.role.is_none() {
+                self.people[at].person.role = person.role.clone();
+            }
+            return at;
+        }
+        let names: Vec<String> = read(&person.name)
+            .into_iter()
+            .filter(|w| !little(&w.text))
+            .map(|w| w.stem)
+            .collect();
+        // People have their name in their address. bookings@ and hello@ are not people.
+        let own = person.address.as_deref().is_none_or(|address| {
+            let local = address.split('@').next().unwrap_or_default().to_lowercase();
+            names
+                .iter()
+                .any(|n| n.len() > 2 && local.contains(n.as_str()))
+        });
+        self.people.push(Somebody {
+            person: person.clone(),
+            human: own && names.len() <= 3,
+            names,
+        });
+        self.people.len() - 1
+    }
+
+    /// Someone called this. Companies and newsletters have names too, but only their
+    /// whole name will do.
+    pub fn person(&self, word: &Word) -> Option<usize> {
+        let called = |name: &str| {
+            name == word.stem
+                || lexicon()
+                    .alike(&word.stem)
+                    .iter()
+                    .any(|other| other == name)
+        };
+        self.people
+            .iter()
+            .position(|p| p.human && p.names.iter().any(|n| called(n)))
+    }
+
+    /// The one person with this role: "the engineer", "our investor".
+    pub fn role_of(&self, word: &Word) -> Option<usize> {
+        let mut found = self.people.iter().enumerate().filter(|(_, p)| {
+            let role = read(p.person.role.as_deref().unwrap_or_default());
+            // "Editor at Slow Objects magazine" is an editor, not a magazine.
+            let ends = |i: usize| {
+                role.get(i + 1).is_none_or(|next| {
+                    next.gap != Gap::Space
+                        || matches!(next.text.as_str(), "at" | "of" | "for" | "and" | "in")
+                })
+            };
+            let leads = role
+                .iter()
+                .position(|w| matches!(w.text.as_str(), "at" | "of" | "in"));
+            let leads = leads.unwrap_or(role.len());
+            p.human && (0..leads).any(|i| ends(i) && role[i].stem == word.stem)
+        });
+        let first = found.next().map(|(i, _)| i);
+        first.filter(|_| found.next().is_none())
+    }
+
+    /// The event these words name, the nearest one coming up if there are several.
+    pub fn event(&self, words: &[Word], now: i64) -> Option<usize> {
+        let echoes: Vec<_> = words.iter().map(|w| self.echoes(&w.stem)).collect();
+        let events = self.items.iter().enumerate().filter_map(|(i, item)| {
+            let ItemBody::Event(e) = &item.body else {
+                return None;
+            };
+            let sure = echoes.iter().map(|e| self.uses(i, e)).fold(1.0, f32::min);
+            let near = (e.start_ms < now, (e.start_ms - now).abs());
+            (sure >= 0.45).then_some((i, (sure * -20.0) as i32, near))
+        });
+        let best = events.min_by_key(|(_, sure, near)| (*sure, *near));
+        best.map(|(i, ..)| i)
+    }
+
+    pub fn knows(&self, stem: &str) -> bool {
+        self.known.contains_key(stem)
+    }
+
+    /// Whether something is called this, rather than only mentioning it.
+    pub fn titled(&self, stem: &str) -> bool {
+        self.known.get(stem).is_some_and(|(_, best)| *best >= GIST)
+    }
+
+    /// 1 for a word one item uses, falling to a little over half for one that is everywhere.
+    pub fn rarity(&self, stem: &str) -> f32 {
+        let used = self.known.get(stem).map_or(1, |(used, _)| *used) as f32;
+        let all = (self.items.len() + 1) as f32;
+        (1.0 - used.ln() / all.ln()).clamp(0.6, 1.0)
+    }
+
+    /// Words in the person's things that `word` could mean, and how surely.
+    pub fn echoes(&self, word: &str) -> Vec<(String, f32)> {
+        let mut found: HashMap<&str, f32> = HashMap::new();
+        let mut near = |target: &str, sure: f32| {
+            for known in self.known.keys() {
+                let close = kin(target, known) * sure;
+                if close > 0.0 {
+                    let best = found.entry(known).or_default();
+                    *best = best.max(close);
+                }
+            }
+        };
+        near(word, 1.0);
+        // The word itself comes first. Others like it step in when it is not there.
+        let likeness = if self.knows(word) { 0.5 } else { 0.75 };
+        for other in lexicon().alike(word) {
+            near(other, likeness);
+        }
+        found.into_iter().map(|(w, s)| (w.to_owned(), s)).collect()
+    }
+
+    /// How strongly an item uses any of these words.
+    pub fn uses(&self, item: usize, echoes: &[(String, f32)]) -> f32 {
+        let words = &self.entries[item].words;
+        echoes
+            .iter()
+            .filter_map(|(word, sure)| Some(words.get(word)? * sure))
+            .fold(0.0, f32::max)
+    }
+
+    /// Whether a metric counts what these words name, rather than only mentioning it.
+    pub fn counts(&self, item: usize, echoes: &[(String, f32)]) -> bool {
+        let measures = &self.entries[item].measures;
+        let named = |(word, sure): &(String, f32)| *sure >= 0.5 && measures.contains(word);
+        echoes.iter().any(named)
+    }
+
+    /// How strongly someone is tied to an item, from 0 to 1.
+    pub fn tied(&self, item: usize, person: usize, tie: Tie) -> f32 {
+        let entry = &self.entries[item];
+        let mentioned = self.people[person]
+            .names
+            .iter()
+            .filter_map(|n| entry.words.get(n))
+            .fold(0.0_f32, |a, b| a.max(*b));
+        let by = entry.by.contains(&person);
+        let with = entry.with.contains(&person);
+        match tie {
+            Tie::From if by => 1.0,
+            Tie::From => 0.0,
+            Tie::About if by => mentioned.min(BODY),
+            Tie::About => mentioned,
+            Tie::Any if by || with => 1.0,
+            Tie::Any => mentioned,
+        }
+    }
+
+    pub fn by(&self, item: usize) -> Option<usize> {
+        self.entries[item].by.first().copied()
+    }
+
+    /// The share of an item's best-fitting name that these words cover.
+    pub fn named(&self, item: usize, said: &HashSet<String>) -> f32 {
+        let share = |name: &Vec<String>| {
+            let words: Vec<_> = name.iter().filter(|w| !little(w)).collect();
+            let covered = words.iter().filter(|w| said.contains(**w)).count();
+            covered as f32 / words.len().max(1) as f32
+        };
+        self.entries[item]
+            .names
+            .iter()
+            .map(share)
+            .fold(0.0, f32::max)
+    }
+
+    /// Whether some name contains exactly these stems, side by side.
+    pub fn phrase(&self, stems: &[&str]) -> bool {
+        self.entries
+            .iter()
+            .flat_map(|e| &e.names)
+            .any(|name| name.windows(stems.len()).any(|w| w == stems))
+    }
+
+    /// The word someone meant when they mistyped one.
+    pub fn correct(&self, typed: &str) -> Option<String> {
+        if typed.len() < 3 || typed.bytes().any(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let known = lexicon()
+            .words()
+            .map(|(word, senses)| match senses {
+                [] => (word, 0.7),
+                [Sense::Quiet | Sense::Vague] => (word, 0.79),
+                _ => (word, 1.02),
+            })
+            .chain(
+                self.written
+                    .iter()
+                    .map(|(w, best)| (w.as_str(), best * 1.04)),
+            );
+        let mut best: Option<(f32, &str)> = None;
+        for (word, weight) in known {
+            // Plurals are not listed, so "taks" has to be read as "task" with an s to spare.
+            let plural = typed
+                .strip_suffix('s')
+                .filter(|t| t.len() > 3 && weight > 0.8);
+            let distance = [Some(typed), plural]
+                .into_iter()
+                .flatten()
+                .filter_map(|t| slip(t, word))
+                .min();
+            if let Some(distance) = distance {
+                let score = weight - 0.5 * distance as f32;
+                if best.is_none_or(|(s, w)| (score, word) > (s, w)) {
+                    best = Some((score, word));
+                }
+            }
+        }
+        best.map(|(_, word)| word.to_owned())
+    }
+
+    pub fn wrote(&self, word: &str) -> bool {
+        self.written.contains_key(word)
+    }
+
+    /// Whether a word is a name, going by how it is written mid-sentence.
+    pub fn proper(&self, word: &str) -> bool {
+        self.capitals
+            .get(&word.to_lowercase())
+            .is_some_and(|(capital, all)| 2 * capital > *all)
+    }
+
+    /// Words that begin as typed.
+    pub fn completions(&self, typed: &str) -> Vec<(String, f32)> {
+        let mut found: Vec<(String, f32)> = self
+            .written
+            .iter()
+            .filter(|(word, _)| word.starts_with(typed))
+            .map(|(word, best)| (word.clone(), best * 0.8))
+            .collect();
+        for somebody in &self.people {
+            if somebody.human
+                && let Some(name) = somebody.person.name.split_whitespace().next()
+            {
+                let name = name.to_lowercase();
+                if name.starts_with(typed) {
+                    found.push((name, 0.95));
+                }
+            }
+        }
+        found
+    }
+
+    pub fn find(&self, id: &ItemId) -> Option<usize> {
+        self.items.iter().position(|item| item.id == *id)
+    }
+
+    /// Everything linked to an item, in either direction.
+    pub fn linked(&self, item: usize) -> Vec<(usize, Relation)> {
+        let id = &self.items[item].id;
+        let mut found: Vec<(usize, Relation)> = vec![];
+        let out = self.items[item]
+            .links
+            .iter()
+            .filter_map(|link| Some((self.find(&link.to)?, link.relation)));
+        let back = self.items.iter().enumerate().filter_map(|(i, other)| {
+            let link = other.links.iter().find(|link| link.to == *id)?;
+            Some((i, link.relation))
+        });
+        for (i, relation) in out.chain(back) {
+            if i != item && found.iter().all(|(seen, _)| *seen != i) {
+                found.push((i, relation));
+            }
+        }
+        found
+    }
+}
+
+/// Unknown long words are often two known ones: "floorplan", "presskit".
+pub(crate) fn halves(world: &World, word: &str) -> Option<(String, String)> {
+    (3..word.len().saturating_sub(1))
+        .filter(|at| word.is_char_boundary(*at))
+        .map(|at| word.split_at(at))
+        .find(|(a, b)| world.knows(&stem(a)) && world.knows(&stem(b)))
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+}

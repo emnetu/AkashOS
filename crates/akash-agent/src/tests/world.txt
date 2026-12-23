@@ -1,0 +1,132 @@
+# A stand-in for the sample world, written from docs/SAMPLE_WORLD.md.
+# Columns are separated by " | ". Days are relative to today.
+
+@noor    | Noor Haddad    | noor@smallhours.example    | Co-founder, runs operations
+@kenji   | Kenji Mori     | kenji@kurahall.example     | Events at Kura Hall, Tokyo
+@theo    | Theo Lindqvist | theo@lindqvist.example     | Lamp electronics engineer
+@ines    | Ines Duarte    | ines@duarte.example        | Photographer
+@saoirse | Saoirse Quinn  | saoirse@slowobjects.example | Editor at Slow Objects magazine
+@priya   | Priya Raman    | priya@raman.example        | Advisor and first investor
+@dad     | Dad            | dad@family.example         | Family
+@kite    | Kite Air       | bookings@kiteair.example   | Airline
+@hotel   | Hotel Sazanami | stay@sazanami.example      | Hotel in Tokyo
+@freight | Northline Freight | track@northline.example | Shipping
+@parcel  | Parcel Desk    | hello@parceldesk.example   | Shipping
+@print   | Foxglove Print | orders@foxglove.example    | Printer
+@host    | Harbour Hosting | billing@harbour.example   | Website hosting
+@slow    | Slow Objects   | letters@slowobjects.example | Magazine
+@wick    | The Lamplighter | post@lamplighter.example  | Newsletter
+@shops   | Small Shops Weekly | hi@smallshops.example  | Newsletter
+@till    | Tillwork       | support@tillwork.example   | Payments
+
+# email | id | from | sent | flags | subject | gist | text | links
+email | email-venue-headcount | @kenji | 0 08:12 | high unread reply | Final headcount for the launch | Needs the final headcount by tomorrow evening, or the second room is released. | Good morning from a very wet Tokyo. I need the final headcount by tomorrow evening. We are holding the second room for you until then, and after that it goes to another party. Sixty seated is fine in the main hall. Eighty needs both rooms. I have attached the contract and the floor plan again so everything is in one place. | about:event-moth-launch attachment:file-kura-contract attachment:file-kura-floorplan mentions:todo-headcount
+email | email-brass-delay | @theo | 0 07:40 | high unread reply | Brass hinges, four days late | The brass hinges are four days late. Ship the 40 finished lamps by air, or wait? | Bad news first. The foundry rang and the brass hinges are four days late. 40 lamps are finished and packed. I can send those by air now, which costs more, or we wait and everything goes together. Tell me which and I will book it. We can also talk at half two. | attachment:file-hinge-drawing mentions:note-hinge-ideas mentions:event-theo-call
+email | email-press-embargo | @saoirse | -1 16:05 | high reply | Three images and a quote | Wants three images and a quote for the feature, by Friday. | The feature is yours if you can get me three images and a line or two from you by Friday. Landscape if possible. Nothing goes out before the night itself, I promise. | about:media-moth-01 mentions:file-press-kit mentions:todo-press-images
+email | email-investor-note | @priya | -1 11:20 | high | Those preorder numbers | Loved the preorder numbers and offers an introduction to a retailer in Kyoto. | I looked at the preorder numbers twice to be sure. Lovely work, both of you. I know a retailer in Kyoto who would care for Moth properly. Shall I introduce you? No rush, after Tokyo is fine. | about:metric-preorders
+email | email-ines-picks | @ines | -3 18:22 | normal thread=picks | Picks from the last shoot | Her six picks from the last Moth shoot, dusk window first. | Six picks, in order. The window at dusk is the one I would fight for. The hinge detail came out better than I hoped. | about:media-moth-05
+email | email-ines-cover | @ines | -2 09:48 | normal thread=picks | Re: Picks from the last shoot | Agrees the dusk picture should be the cover. | Yes, dusk for the cover. I will send the full size versions tonight. | follows_up:email-ines-picks
+email | email-ines-invoice | @ines | -8 12:10 | normal | Invoice, two days of shooting | Her invoice for two days of shooting. | Here is the invoice for the two days. Thirty days is fine, sooner is kinder. | mentions:todo-invoice-ines
+email | email-dad-garden | @dad | -1 08:30 | normal unread | The garden this week | Photos of the camellias, out early this year. | The camellias are out, three weeks early. Your mother would have said it means rain. Ring me when you have a minute. | mentions:todo-call-dad
+email | email-dad-lamp | @dad | -6 19:05 | normal | Found in the loft | Found the old reading lamp from the kitchen table. | Found the old reading lamp from the kitchen table, the green one. It still works. Do you want it for the studio? |
+email | email-noor-crates | @noor | -2 15:30 | normal | Crates | The packing crates arrive the day after tomorrow. | Crates come the day after tomorrow, sixty of them. I moved the workbench so they fit. Bring gloves. |
+email | email-noor-rent | @noor | -5 10:15 | normal | Studio rent | The studio rent goes up in spring. | The landlord wrote. The rent goes up in spring, not by much. We should answer before the end of next month. | mentions:todo-rent
+email | email-flight-confirmed | @kite | -10 21:02 | normal | Your flight to Tokyo is confirmed | Two seats to Tokyo, leaving at 11:05. | Two passengers, two bags each. Leaving at 11:05. Check-in opens a day before. | about:event-flight-tokyo
+email | email-hotel-confirmed | @hotel | -9 07:12 | normal | Your stay with us | Two rooms for four nights are confirmed. | We are happy to confirm two rooms for four nights. Breakfast is from half past six. |
+email | email-paper-shipped | @freight | -4 13:44 | low | On its way: paper rolls | The washi paper rolls left the warehouse. | Your parcel left the warehouse today. Four rolls, 6.2 kg. | 
+email | email-bulbs-delivered | @parcel | -7 11:31 | low | Delivered: bulbs | A box of bulbs was delivered. | Left with your neighbour. |
+email | email-print-receipt | @print | -6 16:20 | low | Receipt for care cards | Receipt for 300 printed care cards. | Thank you for your order. 300 care cards, matt, 86.00. | about:file-care-card
+email | email-hosting-receipt | @host | -12 06:00 | low | Receipt: website hosting | A yearly receipt for the website. | Your site is paid up for another year. 
+email | email-slow-objects-issue | @slow | -3 07:00 | low unread | Chairs that wait for you | The weekly letter: chairs, kettles and mending. | This week: chairs, kettles, and a long read about mending things you love. |
+email | email-lamplighter | @wick | -5 07:30 | low unread | Candles, and why we still like them | A newsletter about candles. | Two hundred years after we stopped needing them. |
+email | email-small-shops | @shops | -7 08:00 | low | Pricing what you make by hand | A newsletter about pricing handmade things. | Charge for the hours, then add a little for the love. |
+email | email-checkout-fixed | @till | -4 17:55 | normal | Checkout is working again | The checkout failed for two days and is fixed. | Card payments were failing on your checkout for two days. This is fixed. We are sorry. | about:metric-conversion
+email | email-theo-drawing | @theo | -9 14:12 | normal | Hinge drawing, final version | The final hinge drawing, with a softer stop. | This is the final one. The stop is softer, it should feel like closing a good book. | attachment:file-hinge-drawing
+email | email-kenji-thanks | @kenji | -15 10:20 | normal | Thank you for coming | Thanks for visiting Kura Hall, and says the second room is free that night. | It was a pleasure to show you the hall. The second room is free on the night if you want it. | about:note-kura-visit
+email | email-saoirse-link | @saoirse | -12 08:05 | normal | You are in the morning letter | Slow Objects linked to Moth this morning. | We linked to Moth in the morning letter. Tell me if your website survives. | about:metric-visits
+
+# todo | id | title | due | flags | project | detail | links
+todo | todo-headcount | Send Kenji the final headcount | 0 18:00 | high | Tokyo launch | Count the plus ones too. | mentions:email-venue-headcount about:event-moth-launch
+todo | todo-press-images | Send Saoirse three press images | 0 17:00 | high | Tokyo launch | Dusk, hinge and one from above. | about:email-press-embargo about:media-moth-05
+todo | todo-call-dad | Call Dad | 0 20:00 | normal | Home | Ask about the camellias. | mentions:email-dad-garden
+todo | todo-invoice-ines | Pay Ines's invoice | -3 12:00 | high | Studio | Two days of shooting. | mentions:email-ines-invoice
+todo | todo-passport-photo | Get a new passport photo | -2 18:00 | normal | Home | The machine at the station is fine. |
+todo | todo-hinge-decision | Decide: air freight, or wait for the hinges | 1 12:00 | high | Tokyo launch | Theo needs to book it. | about:email-brass-delay
+todo | todo-quote | Write the quote for Slow Objects | 2 12:00 | normal | Tokyo launch | Two lines, not three. | about:email-press-embargo
+todo | todo-pack-lamps | Pack six lamps for the display table | 4 12:00 | high | Tokyo launch | |
+todo | todo-practise-talk | Practise the talk out loud | 5 18:00 | normal | Tokyo launch | Under four minutes. | about:note-launch-talk
+todo | todo-plants | Ask next door to water the plants | 5 20:00 | low | Home | |
+todo | todo-rent | Write back to the landlord about the rent | 12 12:00 | low | Studio | | mentions:email-noor-rent
+todo | todo-insurance | Renew the studio insurance | 20 12:00 | normal | Studio | |
+todo | todo-birthday-present | Find a birthday present for Dad | 14 12:00 | normal | Home | Something for the garden. | about:note-dad-birthday
+todo | todo-book-flights | Book flights to Tokyo | -10 12:00 | normal done=-10 | Tokyo launch | | about:event-flight-tokyo
+todo | todo-care-cards | Print the care cards | -5 12:00 | normal done=-6 | Studio | | about:file-care-card
+todo | todo-choose-shots | Choose the final shots with Ines | -2 12:00 | normal done=-2 | Tokyo launch | | about:media-moth-01
+
+# file | id | title | edited | format | extension | size | pages | author | summary | tags | links
+file | file-tokyo-deck | Moth, Tokyo launch | -2 17:40 | Keynote deck | key | 48200000 | 24 | - | The deck for the Tokyo launch: the lamp, the light, and how it is made. | launch, slides | about:event-moth-launch about:note-launch-talk
+file | file-studio-deck | Small Hours, who we are | -70 11:00 | Keynote deck | key | 31000000 | 18 | - | Credentials deck for new clients: the studio, the team and past work. | studio, slides |
+file | file-launch-budget | Launch budget | -4 09:30 | Spreadsheet | xlsx | 88000 | - | @noor | What the Tokyo launch costs: hall, flights, freight and food. | launch, money | about:event-moth-launch
+file | file-kura-contract | Kura Hall contract | -14 15:00 | PDF | pdf | 1240000 | 9 | @kenji | Hire agreement for Kura Hall, both rooms, one evening. Half is due a week before. | venue | about:event-moth-launch
+file | file-kura-floorplan | Kura Hall floor plan | -14 15:02 | PDF | pdf | 2900000 | 2 | @kenji | Both rooms with doors, sockets and the west windows. | venue | about:event-kura-setup
+file | file-press-kit | Moth press kit | -6 13:15 | Archive | zip | 212000000 | - | - | Pictures, facts and a short story about the lamp, for journalists. | press | mentions:email-press-embargo
+file | file-hinge-drawing | Hinge, technical drawing | -9 14:10 | Drawing | dwg | 3400000 | 1 | @theo | The brass hinge at full size, with the softer stop. | hinge | about:note-hinge-ideas
+file | file-care-card | Care card | -6 16:00 | PDF | pdf | 640000 | 2 | - | How to look after Moth: dust it, keep it dry, let it rest. | print |
+file | file-preorder-list | Preorder list | -1 19:20 | Spreadsheet | csv | 54000 | - | @noor | Everyone who has ordered a Moth, by country. | orders | about:metric-preorders
+file | file-brand-notes | Brand notes | -30 10:00 | Document | md | 21000 | 5 | - | How Small Hours looks and speaks. | brand |
+
+# note | id | title | edited | tags | text | links
+note | note-launch-talk | Opening words for the night | -1 22:10 | launch, talk | Thank you for coming out in the cold.\n\nWe made a lamp that is mostly about noticing. It follows the daylight outside, so when the sky changes, the room does too.\n\n- Thank Kenji and the hall\n- Thank Theo for the hinge\n- Keep it under four minutes | about:event-moth-launch about:file-tokyo-deck
+note | note-hinge-ideas | Hinge ideas | -11 16:40 | hinge | A softer stop, like closing a good book.\n\n- Brass, not steel\n- Two positions or five?\n- Ask Theo about the spring | mentions:file-hinge-drawing
+note | note-kura-visit | Kura Hall visit | -16 20:30 | tokyo, venue | Cedar smell. Long shadows by four in the afternoon.\n\nThe second room is smaller and much warmer. Put the lamps low, on the floor if they let us. | about:event-moth-launch mentions:media-kura-01
+note | note-pricing | Pricing | -40 11:20 | money | 240 covers the brass and the hours.\n\nBelow 200 we lose money on every lamp. Do not discount, add a second shade instead. | about:metric-revenue
+note | note-dad-birthday | Dad's birthday | -8 21:00 | family | He turns seventy in two weeks.\n\n- The green secateurs he keeps mentioning\n- Dinner by the river\n- Print the garden pictures | mentions:todo-birthday-present
+note | note-reading | Reading list | -20 23:05 | books | - A book about shadows\n- The one Priya keeps recommending\n- Something with no ideas in it |
+note | note-packing | Packing for Tokyo | -3 21:45 | travel | - Six lamps, in hand luggage if they allow it\n- Spare bulbs\n- Good shoes\n- Adapter | about:event-flight-tokyo
+note | note-next-lamp | The lamp after Moth | -13 07:50 | ideas | Something for a bedside. It should go dark so slowly that you never see it happen. |
+note | note-studio-rules | Studio rules | -60 09:00 | studio | - No meetings before ten\n- Sweep on Fridays\n- Whoever breaks it, mends it |
+note | note-interview | Answers for interviews | -4 12:00 | press | Why a lamp? Because evenings are getting shorter and screens are not. | mentions:email-press-embargo
+
+# event | id | title | when | place | people | detail | links
+event | event-noor-checkin | Check-in with Noor | 0 10:00-10:30 | The studio | @noor | Crates, headcount, who carries what. | mentions:email-noor-crates
+event | event-theo-call | Call with Theo | 0 14:30-15:00 | Phone | @theo | Hinges: fly the lamps or wait. | about:email-brass-delay
+event | event-swim | Swim | 1 07:30-08:15 | The baths | - | |
+event | event-dentist | Dentist | 2 09:00-09:45 | Linden Street | - | Just a check-up. |
+event | event-priya-lunch | Lunch with Priya | 3 12:30-14:00 | The corner place | @priya | Kyoto, and what comes after Moth. | mentions:email-investor-note
+event | event-pack-lamps | Pack the lamps | 4 13:00-16:00 | The studio | @noor | | about:todo-pack-lamps
+event | event-flight-tokyo | Flight to Tokyo | 6 11:05-23:55 | Terminal 2 | @noor | Two bags each. | mentions:email-flight-confirmed mentions:note-packing
+event | event-kura-setup | Set up at Kura Hall | 8 10:00-18:00 | Kura Hall, Tokyo | @kenji @noor | Lamps low, lights off by four. | about:file-kura-floorplan
+event | event-moth-launch | Moth launch | 9 18:30-21:00 | Kura Hall, Tokyo | @noor @kenji @saoirse @theo | Doors at half six, a few words at seven. | about:file-tokyo-deck
+event | event-flight-home | Flight home | 11 13:20-23:10 | Terminal 1 | @noor | |
+event | event-last-shoot | Last shoot with Ines | -5 14:00-18:00 | The studio | @ines | | about:media-moth-01
+event | event-kura-visit | Kura Hall visit | -16 15:00-17:00 | Kura Hall, Tokyo | @kenji | | mentions:note-kura-visit
+
+# media | id | title | taken | album | place | caption
+media | media-moth-01 | Moth, glowing | -5 15:10 | Moth, final shots | The studio | The lamp glowing on a wooden table.
+media | media-moth-02 | Moth, hinge | -5 15:40 | Moth, final shots | The studio | Close on the brass hinge.
+media | media-moth-03 | Moth, paper | -5 16:05 | Moth, final shots | The studio | The grain of the paper shade.
+media | media-moth-04 | Moth, off | -5 16:20 | Moth, final shots | The studio | The lamp switched off in daylight.
+media | media-moth-05 | Moth at dusk | -5 17:30 | Moth, final shots | The studio | The lamp in a window at dusk.
+media | media-moth-06 | Moth from above | -5 17:45 | Moth, final shots | The studio | Seen from above, a small paper moon.
+media | media-kura-01 | The timber hall | -16 15:20 | Kura Hall visit | Kura Hall, Tokyo | The timber hall, empty.
+media | media-kura-02 | Long shadows | -16 16:00 | Kura Hall visit | Kura Hall, Tokyo | Long shadows across the floor.
+media | media-kura-03 | The doorway | -16 16:10 | Kura Hall visit | Kura Hall, Tokyo | The doorway from the garden side.
+media | media-kura-04 | The second room | -16 16:25 | Kura Hall visit | Kura Hall, Tokyo | The second room, smaller and warmer.
+media | media-study-01 | Study 1 | -34 10:00 | Paper and light | The studio | One fold, lit from the left.
+media | media-study-02 | Study 2 | -34 10:20 | Paper and light | The studio | Two sheets, barely touching.
+media | media-study-03 | Study 3 | -33 11:00 | Paper and light | The studio | Light through torn edges.
+media | media-study-04 | Study 4 | -33 11:30 | Paper and light | The studio | A curl of paper and its shadow.
+media | media-study-05 | Study 5 | -32 09:45 | Paper and light | The studio | Nearly nothing, just warmth.
+media | media-kamakura-01 | The sea at Kamakura | -14 08:30 | Kamakura weekend | Kamakura | The sea, very flat, early.
+media | media-kamakura-02 | Hillside path | -14 11:15 | Kamakura weekend | Kamakura | A path up the hillside through cedars.
+media | media-kamakura-03 | Evening train | -14 18:40 | Kamakura weekend | Kamakura | The evening train window, going home.
+
+# metric | id | title | unit | rollup | goal | story | tags
+metric | metric-preorders | Moth preorders | count | sum | - | The biggest day came after Slow Objects linked to Moth. | launch
+metric | metric-revenue | Preorder revenue | usd | sum | - | Follows preorders at 240 each. | launch, money
+metric | metric-visits | Site visits | count | sum | - | A spike when Slow Objects linked to Moth, and a higher plateau since. | website
+metric | metric-conversion | Visit to preorder | percent | mean | - | Dipped for two days when the checkout broke, then recovered. | website, conversion
+metric | metric-subscribers | Newsletter readers | count | last | - | Steady growth. | newsletter
+metric | metric-sleep | Sleep | hours | mean | 7.5 | Slipping over the last ten days. | health
+metric | metric-focus | Focus time | hours | mean | 4 | Strong in the middle of the week, thin on Mondays. | health
+metric | metric-rating | Owner rating | rating | mean | - | Holds near 4.8. | reviews

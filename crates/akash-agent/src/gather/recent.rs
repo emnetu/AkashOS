@@ -1,0 +1,217 @@
+//! What was just shown, so a request can carry on from it.
+
+use std::mem::discriminant;
+
+use akash_proto::{ItemBody, ItemId, ItemKind};
+
+use super::{Finder, Found, Gap, Scope, Selection, by_kind, world::Tie};
+use crate::intent::{Asks, Clause, Count, Intent, Need, Part, Points, Shape, State};
+
+#[derive(Debug, Clone)]
+pub(crate) struct Recent {
+    clause: Clause,
+    asks: Vec<Asks>,
+    shape: Option<Shape>,
+    scope: Scope,
+    shown: Vec<ItemId>,
+}
+
+impl Recent {
+    pub fn of(selection: &Selection) -> Option<Self> {
+        let first = selection.groups.first()?;
+        Some(Self {
+            clause: first.clause.clone(),
+            asks: selection.intent.asks.clone(),
+            shape: selection.intent.shape,
+            scope: selection.scope,
+            shown: selection.hits.iter().map(|h| h.item.id.clone()).collect(),
+        })
+    }
+
+    /// Reads a request that leans on the last answer. `None` when it stands on its own.
+    pub(super) fn carry_on(&self, finder: &Finder<'_>, intent: &mut Intent) -> Option<Found> {
+        let world = finder.world;
+        let shown: Vec<usize> = self.shown.iter().filter_map(|id| world.find(id)).collect();
+        let lead = *shown.first()?;
+        let clause = intent.clauses.first()?.clone();
+        let anchored = clause.anchored();
+        let limits = clause.states().next().is_some() || clause.when().is_some();
+        let back = intent.points.is_some() || intent.carries;
+        if !back && (anchored || limits || intent.pressing || intent.missed || clause.hinted()) {
+            return None;
+        }
+        let asks_something = !intent.asks.is_empty() || intent.shape.is_some();
+        if !back && clause.nth.is_none() && !asks_something || intent.clauses.len() > 1 {
+            return None;
+        }
+        let show = |items: Vec<usize>, clause: &Clause| Found {
+            groups: by_kind(world, items, clause),
+            scope: Scope::Search,
+            gap: None,
+        };
+
+        // "And after that?"
+        if let (Some(after), ItemBody::Event(e)) = (intent.then, &world.items[lead].body) {
+            let start = e.start_ms;
+            let others = (0..world.items.len()).filter_map(|i| match &world.items[i].body {
+                ItemBody::Event(e) if after && e.start_ms > start => Some((e.start_ms, i)),
+                ItemBody::Event(e) if !after && e.start_ms < start => Some((-e.start_ms, i)),
+                _ => None,
+            });
+            let next = others.min().map(|(_, i)| i);
+            return Some(show(next.into_iter().collect(), &clause));
+        }
+        // "Without the newsletters"
+        if clause.parts.iter().any(|p| p.not) && !anchored {
+            let mut kept = clause.clone();
+            kept.parts.retain(|p| p.not);
+            kept.parts
+                .extend(self.clause.parts.iter().filter(|p| !p.not).cloned());
+            let (mut items, _) = finder.pick(&kept, &Intent::default()).ok()?;
+            items.retain(|i| shown.contains(i));
+            return Some(show(items, &kept));
+        }
+
+        if let Some(n) = clause.nth {
+            let chosen = shown.get(n).copied().into_iter().collect();
+            return Some(show(chosen, &clause));
+        }
+        if intent.asks(Asks::Attached) && !anchored {
+            let lead = show(vec![lead], &clause).groups;
+            return Some(Found {
+                groups: finder.attached(&lead),
+                ..show(vec![], &clause)
+            });
+        }
+        if intent.points == Some(Points::Person) && (anchored || intent.asks(Asks::Else)) {
+            return self.theirs(finder, intent, &clause, &shown);
+        }
+
+        // "Just the unread ones": some of what is already here.
+        let narrows = limits || clause.who().is_some() || clause.topics().next().is_some();
+        if narrows && back && intent.points != Some(Points::One) {
+            let among = Clause {
+                count: Count::Unsaid,
+                ..clause.clone()
+            };
+            if let Ok((mut items, None)) = finder.pick(&among, &Intent::default()) {
+                items.retain(|i| shown.contains(i));
+                if !items.is_empty() && items.len() < shown.len() {
+                    return Some(show(items, &among));
+                }
+            }
+        }
+
+        if !anchored && intent.points == Some(Points::One) && intent.asks(Asks::Else) {
+            let linked = world.linked(lead).into_iter().map(|(i, _)| i).collect();
+            return Some(Found {
+                scope: Scope::Related,
+                ..show(linked, &clause)
+            });
+        }
+        // "When is it due?" after an email: the email has no date, but its task does.
+        let due = clause.states().any(|s| s == State::Due);
+        if due && !anchored_beyond_due(&clause) && intent.points.is_some() {
+            let dated = |i: &usize| matches!(&world.items[*i].body, ItemBody::Todo(t) if t.due_ms.is_some());
+            let near = std::iter::once(lead).chain(world.linked(lead).into_iter().map(|(i, _)| i));
+            let task = near.into_iter().find(dated)?;
+            return Some(show(vec![task], &clause));
+        }
+        // "Where is it?", "who's coming?"
+        if !anchored && !limits && intent.shape.is_none() {
+            return Some(show(vec![lead], &clause));
+        }
+        self.changed(finder, intent, &clause)
+    }
+
+    /// "Anything else from him?", "his number"
+    fn theirs(
+        &self,
+        finder: &Finder<'_>,
+        intent: &Intent,
+        clause: &Clause,
+        shown: &[usize],
+    ) -> Option<Found> {
+        let world = finder.world;
+        let lead = shown[0];
+        let taking_part = (0..world.people.len()).find(|&p| world.tied(lead, p, Tie::Any) >= 1.0);
+        let who = world.by(lead).or(self.clause.who()).or(taking_part)?;
+        let mut theirs = clause.clone();
+        theirs.count = Count::Unsaid;
+        theirs.parts.push(Part {
+            need: Need::Who(who, Tie::Any),
+            gain: 1.2,
+            cost: 1.2,
+            ..Part::kind(ItemKind::Email)
+        });
+        if theirs.kinds().next().is_none() {
+            theirs.parts.push(Part::kind(ItemKind::Email));
+        }
+        let (mut items, _) = finder.pick(&theirs, intent).ok()?;
+        if intent.asks(Asks::Else) {
+            items.retain(|i| !shown.contains(i));
+        }
+        Some(Found {
+            gap: items.is_empty().then_some(Gap::Nothing),
+            groups: by_kind(world, items, &theirs),
+            scope: Scope::Search,
+        })
+    }
+
+    /// "And last month?", "what about revenue": the same question with one part changed.
+    fn changed(&self, finder: &Finder<'_>, intent: &mut Intent, clause: &Clause) -> Option<Found> {
+        if matches!(self.scope, Scope::Briefing | Scope::Missed) {
+            return None;
+        }
+        let new: Vec<Part> = clause
+            .parts
+            .iter()
+            .filter(|p| p.need != Need::Topic || p.cost > 0.3)
+            .cloned()
+            .collect();
+        let mut merged = self.clause.clone();
+        let tie = merged.parts.iter().find_map(|p| match p.need {
+            Need::Who(_, tie) => Some(tie),
+            _ => None,
+        });
+        let replaced: Vec<_> = new.iter().map(|p| discriminant(&p.need)).collect();
+        merged
+            .parts
+            .retain(|p| !replaced.contains(&discriminant(&p.need)));
+        merged.parts.extend(new.into_iter().map(|mut part| {
+            // "Emails from Kenji", "and Theo?" keeps the "from".
+            if let (Need::Who(who, Tie::Any), Some(tie)) = (&part.need, tie) {
+                part.need = Need::Who(*who, tie);
+            }
+            part
+        }));
+        if clause.count != Count::Unsaid {
+            merged.count = clause.count;
+        }
+        let mut whole = intent.clone();
+        if whole.asks.is_empty() {
+            whole.asks.clone_from(&self.asks);
+        }
+        whole.shape = whole.shape.or(self.shape);
+        let (items, gap) = finder.pick(&merged, &whole).ok()?;
+        whole.clauses = vec![merged.clone()];
+        *intent = whole;
+        let groups = by_kind(finder.world, items, &merged);
+        let scope = if groups.len() > 1 {
+            Scope::Overview
+        } else {
+            Scope::Search
+        };
+        Some(Found { groups, scope, gap })
+    }
+}
+
+/// Whether a clause names something besides the task that "due" implies.
+fn anchored_beyond_due(clause: &Clause) -> bool {
+    clause.who().is_some()
+        || clause.topics().next().is_some()
+        || clause
+            .parts
+            .iter()
+            .any(|p| matches!(p.need, Need::Kind(_)) && !p.said.is_empty())
+}

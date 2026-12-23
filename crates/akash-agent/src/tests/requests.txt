@@ -1,0 +1,485 @@
+# What people type, and what should come back. Grouped by kind of request.
+#
+#   request => card:which + card:which | words the summary must contain
+#
+# `which` is a list of alternatives split by `,`; each is made of tests split by `&`.
+# `#id` names an item without its kind prefix. `!` negates a test.
+# `||` separates answers that are equally good. `~` means "at least this, in at most 4 cards".
+# `nothing` means no items at all, only a plain statement.
+# `a >> b` asks b after a. Only the last answer is judged.
+# A line that starts with `?` is one we know we get wrong.
+
+## waiting for a reply
+which emails need a reply? => email:reply | 3
+who's waiting on me? => email:reply | Kenji; Theo; Saoirse
+emails i haven't answered yet => email:reply
+do i owe anyone a response? => email:reply | Yes
+anyone still waiting to hear back from me? => email:reply
+what do i need to answer => email:reply
+unanswered => email:reply
+who am i ignoring => email:reply
+who should i write back to => email:reply
+people i haven't gotten back to => email:reply
+Is there anybody I still have to respond to? => email:reply
+messages waiting for an answer => email:reply
+which of my emails still need answering => email:reply
+replies i owe => email:reply
+needs reply => email:reply
+how many emails need a reply? => email:reply | 3
+have I replied to everyone? => email:reply | No
+
+## unread and important mail
+unread => email:unread
+unread emails => email:unread | 5
+anything new in my inbox? => email:unread
+new messages => email:unread
+what haven't i read yet => email:unread
+have i got mail => email:unread || email:all || email:reply
+how many unread emails do i have => email:unread | 5
+important emails => email:high | 4
+just the important ones in my mail => email:high
+any urgent messages? => email:high
+which emails actually matter => email:high
+high priority email => email:high
+Show me what's important in my inbox, nothing else => email:high
+unread and important => email:unread&high
+inbox => email:all
+show me all my email => email:all
+the emails that can't wait => email:high || email:reply
+is anything in my inbox urgent => email:high || email:reply | Yes
+
+## mail from someone
+anything from kenji? => email:from=kenji | Yes
+anything from dad? => email:from=dad
+kenji's emails => email:from=kenji
+emails from theo => email:from=theo
+mail from Ines => email:from=ines
+what did dad write => email:from=dad || email:#dad-garden
+latest from ines => email:#ines-cover
+last email from theo => email:#brass-delay
+theo's last message => email:#brass-delay
+newest message => email:#venue-headcount
+has saoirse been in touch? => email:from=saoirse || email:#press-embargo | Yes
+did priya write to me => email:from=priya | Yes
+did noor email this week => email:from=noor | Yes
+what does kenji want => email:#venue-headcount | headcount
+what did saoirse want? => email:#press-embargo | three images
+what's theo asking me => email:#brass-delay | 40
+messages from my dad => email:from=dad
+the mail from our investor => email:#investor-note
+anything from the photographer => email:from=ines
+email from the editor => email:from=saoirse || email:#press-embargo
+what did our advisor say about preorders => email:#investor-note
+kenji and theo's emails => email:from=kenji,from=theo
+emails from noor or dad => email:from=noor,from=dad
+everything ines sent me => email:from=ines || ~ email:from=ines
+
+## mail about something
+the email about the headcount => email:#venue-headcount
+kenji's email about the headcount => email:#venue-headcount
+brass hinges email => email:#brass-delay
+the one from theo about the delay => email:#brass-delay
+email about the rent => email:#noor-rent
+that email about crates => email:#noor-crates
+messages about the shoot => email:#ines-picks,#ines-cover,#ines-invoice || email:#ines-picks,#ines-cover || ~ email:#ines-picks
+receipts => email:#print-receipt,#hosting-receipt
+newsletters => email:#lamplighter,#small-shops || email:#lamplighter,#small-shops,#slow-objects-issue
+where did i see something about camellias => email:#dad-garden
+the flight confirmation => email:#flight-confirmed
+hotel booking => email:#hotel-confirmed
+the introduction priya offered => email:#investor-note
+who offered to introduce us to a shop in kyoto => email:#investor-note | Priya
+what broke the checkout => email:#checkout-fixed || metric:#conversion || chart:#conversion || ~ email:#checkout-fixed
+when does the rent go up => email:#noor-rent | spring
+what did ines pick => email:#ines-picks || email:#ines-picks,#ines-cover
+invoice from ines => email:#ines-invoice
+how much was the care card receipt => email:#print-receipt
+
+## mail by date
+emails from today => email:day=0 | 2
+today's mail => email:day=0
+yesterday's emails => email:day=-1
+what came in yesterday => email:day=-1
+emails from the last three days => email:day=-2..0
+mail since the day before yesterday => email:day=-2..0
+what did theo send this week => email:#brass-delay
+did anything come in today? => email:day=0 | Yes
+emails older than a week => email:day=-99..-8 || email:day=-99..-7
+
+## tasks
+todos => todo:open
+my tasks => todo:open
+what do i have to do => todo:open || ~ todo:due=-9..0
+to do list => todo:open
+what's left to do => todo:open
+what's due today => todo:today | 3
+due today => todo:today
+tasks for today => todo:today || todo:today,overdue
+what do i need to get done today => todo:today || todo:today,overdue || ~ todo:today
+overdue => todo:overdue | 2
+what's overdue? => todo:overdue | 2
+what am i late on => todo:overdue
+what have i let slip => todo:overdue
+anything past due? => todo:overdue | Yes
+which deadlines did i miss => todo:overdue
+what's due tomorrow => todo:day=1
+due this week => todo:day=0..6 || todo:day=-9..6
+tasks due in the next three days => todo:day=0..3 || todo:day=0..2 || todo:day=1..3
+finished tasks => todo:done
+what have i finished => todo:done
+what did i get done last week => todo:done&day=-8..-2
+high priority tasks => todo:open&high
+most important task => todo:open&high || todo:#headcount || todo:#press-images || todo:#invoice-ines
+what should i do first => todo:#invoice-ines || todo:#press-images || todo:#headcount || ~ todo:#headcount
+how many tasks are left => todo:open | 13
+launch tasks => todo:open&project=launch
+what's left for the tokyo launch => todo:open&project=launch || ~ todo:open&project=launch
+chores at home => todo:open&project=home
+home todos => todo:open&project=home
+studio tasks => todo:open&project=studio
+the landlord task => todo:#rent
+passport photo => todo:#passport-photo
+did i pay ines? => todo:#invoice-ines || ~ todo:#invoice-ines | No
+have i called dad yet => todo:#call-dad | No
+did we book the flights => todo:#book-flights || ~ todo:#book-flights | Yes
+is the insurance renewed => todo:#insurance | No
+what do i need to send saoirse => todo:#press-images || email:#press-embargo || ~ todo:#press-images
+remind me what i promised the landlord => todo:#rent || email:#noor-rent || ~ todo:#rent
+when is ines's invoice due => todo:#invoice-ines || ~ todo:#invoice-ines | 3 days
+care cards printed? => todo:#care-cards | Yes
+
+## calendar
+calendar => agenda:upcoming
+what's on my calendar => agenda:upcoming
+upcoming events => agenda:upcoming
+my agenda for today => agenda:day=0
+meetings today => agenda:day=0 | 2
+what's on tomorrow => agenda:day=1 || agenda:day=1 + todo:day=1 | 07:30
+what's on this week => agenda:day=0..6
+what's happening this week => agenda:day=0..6 || ~ agenda:day=0..6
+appointments => agenda:upcoming
+what's next => agenda:next
+what's my next meeting => agenda:next
+next appointment => agenda:next
+when is the dentist => agenda:#dentist | 09:00
+dentist => agenda:#dentist
+when do i fly to tokyo => agenda:#flight-tokyo | 11:05
+when's my flight => agenda:#flight-tokyo | 11:05
+when am i flying home => agenda:#flight-home | 13:20
+what time is the call with theo => agenda:#theo-call | 14:30
+what time am i talking to theo => agenda:#theo-call | 14:30
+when am i meeting priya => agenda:#priya-lunch | 12:30
+lunch with priya => agenda:#priya-lunch
+where am i having lunch with priya => agenda:#priya-lunch | corner
+where's the launch => agenda:#moth-launch | Kura Hall
+when is the launch => agenda:#moth-launch | 18:30
+how long until the launch => agenda:#moth-launch | 9 days
+how many days until the launch? => agenda:#moth-launch | 9 days
+days to launch => agenda:#moth-launch | 9 days
+who's coming to the launch => agenda:#moth-launch | Noor
+how long is the flight => agenda:#flight-tokyo | 12 h
+how long is the call with theo => agenda:#theo-call | 30 min
+when do we set up at the hall => agenda:#kura-setup | 10:00
+what time do doors open at the launch => agenda:#moth-launch | half six
+kura setup => agenda:#kura-setup
+when did we visit kura hall => agenda:#kura-visit | 16 days ago
+
+## free or busy
+am i free tomorrow afternoon => nothing | Yes
+am i free on day+2 => agenda:day=2 | 09:00
+am i busy today => agenda:day=0 | 2
+do i have anything on date+7 => nothing | Nothing
+any meetings tomorrow? => agenda:day=1 | Yes
+what am i doing on day+3 => agenda:day=3 || ~ agenda:day=3
+
+## numbers
+preorders => metric:#preorders || chart:#preorders
+how many preorders do we have => metric:#preorders
+how are preorders doing => metric:#preorders || chart:#preorders
+how many preorders this week => metric:#preorders | 7 days
+preorders today => metric:#preorders || chart:#preorders
+how many preorders did we get yesterday => metric:#preorders || chart:#preorders | yesterday
+revenue => metric:#revenue || chart:#revenue
+how much money have we made => metric:#revenue | $
+how much did we make this month => metric:#revenue | $
+sales this week => metric:#revenue || metric:#preorders || metric:#preorders,#revenue
+what's our total revenue => metric:#revenue | $
+website traffic => metric:#visits || chart:#visits
+how many people visited the site => metric:#visits
+how many newsletter readers do we have => metric:#subscribers
+how big is our newsletter => metric:#subscribers
+subscriber count => metric:#subscribers
+conversion => metric:#conversion || chart:#conversion
+what's our conversion rate => metric:#conversion | %
+how am i sleeping => metric:#sleep || chart:#sleep | 7.5
+how much sleep am i getting => metric:#sleep
+did i sleep enough last night => metric:#sleep || chart:#sleep
+average sleep this week => metric:#sleep
+sleep => metric:#sleep || chart:#sleep
+how much focus time did i get this week => metric:#focus
+? do people like the lamp => metric:#rating || ~ metric:#rating
+what do owners rate it => metric:#rating | 4.8
+owner rating => metric:#rating
+all my numbers => metric:all
+metrics => metric:all
+stats => metric:all
+how's business => ~ metric:#preorders,#revenue
+how is the website doing => metric:#visits || chart:#visits || ~ metric:#visits
+
+## charts and trends
+chart preorders => chart:#preorders
+graph of site visits => chart:#visits
+plot revenue over the last 90 days => chart:#revenue
+show me sleep over time => chart:#sleep
+sleep trend => chart:#sleep
+is my sleep getting worse => chart:#sleep || metric:#sleep | Yes
+how has traffic changed since last month => chart:#visits
+preorder history => chart:#preorders
+are preorders going up or down => chart:#preorders || metric:#preorders
+revenue as bars => chart:#revenue
+daily focus time for the past two weeks => chart:#focus
+newsletter growth => chart:#subscribers
+what's the trend for ratings => chart:#rating
+
+## comparing
+preorders vs visits => chart:#preorders,#visits
+compare preorders and revenue => chart:#preorders,#revenue || metric:#preorders,#revenue
+sleep versus focus => chart:#sleep,#focus
+does sleep affect my focus => chart:#sleep,#focus
+visits against conversion last month => chart:#visits,#conversion
+preorders this week compared to last week => chart:#preorders || metric:#preorders | before
+are we doing better than last week => ~ metric:#preorders || ~ chart:#preorders
+
+## goals
+am i on track for my sleep goal => metric:#sleep | 7.5
+am i on track for sleep => metric:#sleep | 7.5
+am i hitting my focus target => metric:#focus | 4
+am i getting enough focus time => metric:#focus | 4
+how far am i from my sleep goal => metric:#sleep
+how many nights did i sleep more than 7 hours this month => metric:#sleep || chart:#sleep
+are we on track for the launch => ~ todo:open&project=launch
+
+## best and worst
+best day for preorders => chart:#preorders | 12 days ago
+when did we get the most preorders => chart:#preorders | 12 days ago
+what was our biggest day for traffic => chart:#visits | 12 days ago
+worst night of sleep this month => chart:#sleep
+highest rating => chart:#rating || metric:#rating
+why did preorders jump => chart:#preorders || metric:#preorders || ~ chart:#preorders | Slow Objects
+why did conversion drop => chart:#conversion || metric:#conversion || ~ chart:#conversion | checkout
+
+## photos
+photos => media:all
+my pictures => media:all
+photos of the lamp => media:album=moth
+moth photos => media:album=moth
+final shots => media:album=moth
+pictures from kura hall => media:album=kura
+kura hall photos => media:album=kura
+kamakura => media:album=kamakura
+photos from the kamakura weekend => media:album=kamakura
+the sea picture => media:#kamakura-01
+picture of the hinge => media:#moth-02
+the dusk shot => media:#moth-05
+that photo of the second room => media:#kura-04
+the train photo => media:#kamakura-03
+light studies => media:album=paper
+paper and light => media:album=paper
+latest photos => media:album=moth || media:all
+show me the lamp from above => media:#moth-06
+photo of the lamp turned off => media:#moth-04
+how many photos did we take at kura hall => media:album=kura | 4
+images of the timber hall => media:#kura-01 || media:album=kura
+
+## files
+files => file:all
+documents => file:all
+the deck => file:#tokyo-deck
+tokyo deck => file:#tokyo-deck
+the slides for the launch => file:#tokyo-deck
+presentations => file:#tokyo-deck,#studio-deck
+the deck for new clients => file:#studio-deck
+older deck => file:#studio-deck
+launch budget => file:#launch-budget
+the budget => file:#launch-budget
+what's the launch going to cost => file:#launch-budget
+kura contract => file:#kura-contract
+the contract => file:#kura-contract
+agreement with the venue => file:#kura-contract
+floor plan => file:#kura-floorplan
+floorplan => file:#kura-floorplan
+pdfs => file:#kura-contract,#kura-floorplan,#care-card
+spreadsheets => file:#launch-budget,#preorder-list
+press kit => file:#press-kit
+hinge drawing => file:#hinge-drawing || ~ file:#hinge-drawing
+who has preordered => file:#preorder-list
+list of everyone who ordered => file:#preorder-list
+care instructions for the lamp => file:#care-card
+? how do i look after the lamp => file:#care-card
+brand notes => file:#brand-notes
+files kenji sent => file:#kura-contract,#kura-floorplan
+latest file => file:#preorder-list
+what did i edit yesterday => file:#preorder-list + note:#launch-talk || ~ file:#preorder-list
+how many slides are in the tokyo deck => file:#tokyo-deck | 24
+how big is the press kit => file:#press-kit | 212 MB
+biggest file => file:#press-kit | 212 MB
+when is the second half of the hall payment due => file:#kura-contract
+
+## notes
+notes => note:all
+my notes => note:all
+what did i write about pricing => note:#pricing | 240
+pricing note => note:#pricing
+my speech for the launch => note:#launch-talk
+opening words => note:#launch-talk
+what am i going to say on the night => note:#launch-talk
+hinge ideas => note:#hinge-ideas
+ideas for the hinge => note:#hinge-ideas
+reading list => note:#reading
+packing list => note:#packing
+what do i need to pack => note:#packing || ~ note:#packing
+dad's birthday => note:#dad-birthday || ~ note:#dad-birthday
+gift ideas for dad => note:#dad-birthday || todo:#birthday-present || ~ note:#dad-birthday
+notes from the hall visit => note:#kura-visit
+studio rules => note:#studio-rules
+ideas for the next lamp => note:#next-lamp
+what should i say in interviews => note:#interview
+latest note => note:#launch-talk
+notes from this week => note:day=-6..0
+
+## what needs me
+what needs me today? => ~ email:reply + todo:today
+what needs my attention => ~ email:reply + todo:today
+what did i miss => ~ email:unread&high
+catch me up => ~ email:unread&high
+how does my day look => ~ agenda:day=0 + todo:today
+what's going on today => ~ agenda:day=0
+today => ~ agenda:day=0 + todo:today
+good morning => ~ agenda:day=0 + todo:today
+anything urgent? => ~ email:reply
+what should i worry about => ~ todo:overdue
+what's on my plate => ~ todo:today
+tomorrow => ~ agenda:day=1 + todo:day=1
+my week => ~ agenda:day=0..6
+brief me => ~ email:reply + todo:today
+where should i start => ~ email:reply || ~ todo:today
+what am i forgetting => todo:overdue || ~ todo:overdue
+
+## people and topics
+kenji => ~ email:from=kenji
+theo => ~ email:#brass-delay + agenda:#theo-call
+what's going on with theo => ~ email:#brass-delay
+everything about kura hall => ~ media:album=kura + file:#kura-contract
+kura hall => ~ media:album=kura
+tokyo launch => ~ agenda:#moth-launch || ~ todo:open&project=launch
+hinges => ~ email:#brass-delay
+how's the launch going => ~ todo:open&project=launch
+everything for the launch => ~ agenda:#moth-launch
+who is priya => ~ email:from=priya | investor
+who's kenji? => ~ email:from=kenji | Kura Hall
+what's theo's email address => ~ email:from=theo | theo@lindqvist.example
+prep me for my call with theo => ~ agenda:#theo-call + email:#brass-delay
+
+## mixed
+today's tasks and the emails waiting for a reply => todo:today + email:reply
+my tasks and meetings for tomorrow => todo:day=1 + agenda:day=1
+the contract and the floor plan => file:#kura-contract,#kura-floorplan
+theo's email and our call => email:#brass-delay + agenda:#theo-call
+preorders and revenue => metric:#preorders,#revenue
+the tokyo deck and my opening words => file:#tokyo-deck + note:#launch-talk
+unread mail and overdue tasks => email:unread + todo:overdue
+kenji's headcount email with the matching task => email:#venue-headcount + todo:#headcount
+photos of kura hall plus the floor plan => media:album=kura + file:#kura-floorplan
+sleep and focus this week => metric:#sleep,#focus
+the dentist and the lunch with priya => agenda:#dentist,#priya-lunch
+overdue and due today => todo:overdue,today
+emails from kenji and the contract he sent => email:from=kenji + file:#kura-contract || email:#venue-headcount + file:#kura-contract
+hinge drawing, hinge ideas => file:#hinge-drawing + note:#hinge-ideas
+what's due today and how are preorders => todo:today + metric:#preorders
+
+## leaving things out
+emails except newsletters => email:!from=lamplighter&!from=shops&!from=slow || email:!from=lamplighter&!from=shops
+important emails that don't need a reply => email:#investor-note
+unread but not important => email:unread&!high
+due today, not the overdue ones => todo:today
+tasks that aren't for the launch => todo:open&!project=launch
+photos but not the kamakura ones => media:!album=kamakura
+emails not from kenji => email:!from=kenji
+everything due today except calling dad => todo:#headcount,#press-images
+
+## how many, first, last
+last three emails => email:#venue-headcount,#brass-delay,#press-embargo
+two most recent notes => note:#launch-talk,#packing
+next two events => agenda:day=0
+first email today => email:#brass-delay
+the oldest task => todo:#invoice-ines
+how many files do i have => file:all | 10
+how many notes => note:all | 10
+three latest files => file:#preorder-list,#tokyo-deck,#launch-budget
+
+## typing in a hurry
+unraed emials => email:unread
+emails form kenji => email:from=kenji
+overdeu taks => todo:overdue
+whats due tmrw => todo:day=1
+preoders this wk => metric:#preorders
+show me teh deck => file:#tokyo-deck
+dentits => agenda:#dentist
+kenjis email => email:#venue-headcount || email:from=kenji
+whens the lanuch => agenda:#moth-launch
+kamakurra pics => media:album=kamakura
+revnue last 30 days => metric:#revenue || chart:#revenue
+calender for tommorow => agenda:day=1
+importnat mesages => email:high
+flor plan => file:#kura-floorplan
+todo tday => todo:today
+reciepts => email:#print-receipt,#hosting-receipt
+hows my slep => metric:#sleep || chart:#sleep
+bugdet => file:#launch-budget
+emails thta need a rpely => email:reply
+
+## the long way round
+hey, could you please show me which emails i still need to reply to? thanks => email:reply
+I'm trying to find the presentation that we put together for the launch in Tokyo, do you know where it is? => file:#tokyo-deck
+can you pull up the thing kenji sent me about how many people are coming => email:#venue-headcount
+I have five minutes before my next call, what should I look at first? => ~ email:reply || ~ agenda:next || ~ todo:today
+sorry to bother you again but what was the time of that dentist thing => agenda:#dentist
+I think Dad sent me something about his garden recently, can you find it => email:#dad-garden
+okay so remind me, what exactly does Saoirse need from us by Friday? => email:#press-embargo || ~ email:#press-embargo
+Before I go to bed: is there anything due tomorrow that I should know about? => todo:day=1 || ~ todo:day=1
+I want to look at the photos we took of the finished lamp, the final ones => media:album=moth
+let me see how the shop has been doing over the past month, preorders mainly => metric:#preorders || chart:#preorders || ~ metric:#preorders || ~ chart:#preorders
+
+## not here
+emails from marcus => nothing | Marcus
+anything from berlin => nothing | Berlin
+weather tomorrow => nothing
+play some music => nothing
+who won the football => nothing
+my tax return => nothing
+asdfgh => nothing
+photos of my cat => nothing
+what is the capital of france => nothing
+overdue emails from priya => nothing || email:from=priya
+
+## carrying on
+kenji's headcount email >> what's attached => file:#kura-contract,#kura-floorplan
+kenji's headcount email >> who is he => ~ email:#venue-headcount | Kura Hall
+kenji's headcount email >> anything else from him? => email:#kenji-thanks
+kenji's headcount email >> when is it due? => todo:#headcount || ~ todo:#headcount | today
+which emails need a reply? >> just the unread ones => email:reply&unread
+which emails need a reply? >> only the one from theo => email:#brass-delay
+preorders this week >> and last month? => metric:#preorders || chart:#preorders | 30 days
+preorders this week >> what about revenue => metric:#revenue || chart:#revenue | 7 days
+preorders this week >> as a chart => chart:#preorders
+my tasks >> just the overdue ones => todo:overdue
+my tasks >> only the launch ones => todo:open&project=launch
+what's on today >> and tomorrow => agenda:day=1 || ~ agenda:day=1
+emails from kenji >> and theo? => email:from=theo
+photos from kura hall >> show me the second one => media:#kura-02
+when is the launch >> who's coming => agenda:#moth-launch | Noor
+when is the launch >> where is it => agenda:#moth-launch | Kura Hall
+when is the launch >> how long is it => agenda:#moth-launch | 2.5 h
+unread emails >> which of those are important => email:unread&high
+call with theo >> what's it about => agenda:#theo-call || ~ agenda:#theo-call
+the contract >> who sent it => file:#kura-contract || ~ file:#kura-contract | Kenji
