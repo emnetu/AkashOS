@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use akash_proto::{
-    ChangeKind, ProjectFile, Repository, SessionId, StreamEvent, TerminalColor, TerminalEvent,
-    TerminalOutput, TerminalSession, TerminalSize,
+    ChangeKind, MachineOwner, MachineScope, ProjectFile, Repository, SessionId, StreamEvent,
+    TerminalColor, TerminalEvent, TerminalOutput, TerminalSession, TerminalSize,
 };
 use axum::body::BodyDataStream;
 use futures_util::StreamExt;
@@ -23,6 +23,32 @@ async fn subscribe(app: &Router, cursors: Value) -> BodyDataStream {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-type"], "application/x-ndjson");
     response.into_body().into_data_stream()
+}
+
+async fn expect_session_usage(app: &Router, session_id: &SessionId) {
+    let req = request("/api/stream", json!({"machine":true}));
+    let response = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut lines = response.into_body().into_data_stream();
+    let owner = MachineOwner::Terminal {
+        session_id: session_id.clone(),
+    };
+    timeout(Duration::from_secs(5), async {
+        while let Some(line) = lines.next().await {
+            let StreamEvent::Machine { reading } = serde_json::from_slice(&line.unwrap()).unwrap()
+            else {
+                panic!("unexpected source in a machine-only stream");
+            };
+            if let Some(work) = reading.workloads.iter().find(|w| w.owner == owner) {
+                assert_eq!(work.scope, MachineScope::WorkspaceContainer);
+                assert!(work.resident_bytes.is_some_and(|n| n > 0));
+                return;
+            }
+        }
+        panic!("machine stream ended before the session reported");
+    })
+    .await
+    .expect("no reading for the open terminal");
 }
 
 async fn input(app: &Router, id: &SessionId, text: &str) {
@@ -279,6 +305,7 @@ async fn real_pty_through_the_service() {
             })
     );
     drop(first);
+    expect_session_usage(&app, id).await;
     input(&app, id, "sleep 1; printf 'still %s\\n' \"$state\"\r").await;
     sleep(Duration::from_millis(1200)).await;
     assert_eq!(

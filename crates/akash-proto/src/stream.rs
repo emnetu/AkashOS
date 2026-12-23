@@ -4,7 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    FileEvent, RunCursor, RunUpdates, SessionId, TerminalCursor, TerminalEvent, WatchFile,
+    FileEvent, MachineReading, RunCursor, RunUpdates, SessionId, TerminalCursor, TerminalEvent,
+    WatchFile,
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -20,6 +21,9 @@ pub struct StreamRequest {
     /// Every run at once. Without it, none.
     #[serde(default)]
     pub runs: Option<RunCursor>,
+    /// Opt in to the latest reading and, on the first update, the preceding hour.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub machine: bool,
 }
 
 /// One JSON object per line. Sources advance and end independently.
@@ -40,4 +44,8 @@ pub enum StreamEvent {
     World,
     /// At once, and then whenever something changed.
     Runs(RunUpdates),
+    Machine {
+        #[serde(flatten)]
+        reading: MachineReading,
+    },
 }
