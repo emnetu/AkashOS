@@ -414,17 +414,20 @@ impl Agent {
         if provider == ProviderId::Copilot && self.pending_login().await?.is_some() {
             return Err(Problem::SignIn);
         }
-        let access = if provider == ProviderId::Gpt {
-            self.gpt_access().await?
-        } else {
-            Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)?
-        };
         Ok(Model {
             provider,
-            access,
+            access: self.access(provider).await?,
             api: &self.providers.api,
             kernel: self.kernel.as_ref(),
         })
+    }
+
+    /// The saved connection, fit for one request. A plan's token may be a new one by the next.
+    async fn access(&self, provider: ProviderId) -> Call<Access> {
+        if provider == ProviderId::Gpt {
+            return self.gpt_access().await;
+        }
+        Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)
     }
 }
 
