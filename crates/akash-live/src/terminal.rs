@@ -5,6 +5,7 @@ mod filter;
 mod screen;
 
 use std::{
+    collections::HashMap,
     io,
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -13,11 +14,11 @@ use std::{
 
 use akash_kernel::{TERMINAL_INPUT_TIMEOUT, Terminal};
 use akash_proto::{
-    MachineOwner, SessionId, TerminalClose, TerminalCursor, TerminalEvent, TerminalInput,
-    TerminalOpen, TerminalOutput, TerminalResize, TerminalSession, TerminalSize,
+    MachineOwner, ProjectId, SessionId, TerminalClose, TerminalCursor, TerminalEvent,
+    TerminalInput, TerminalOpen, TerminalOutput, TerminalResize, TerminalSession, TerminalSize,
 };
 use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
+    sync::{OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore, mpsc, oneshot, watch},
     time::{MissedTickBehavior, interval, timeout},
 };
 
@@ -31,6 +32,8 @@ pub(super) struct Sessions {
     active: Arc<Mutex<Vec<Session>>>,
     slots: Arc<Semaphore>,
     listeners: Arc<Semaphore>,
+    /// An open terminal holds the one of its project for reading.
+    projects: Mutex<HashMap<ProjectId, Arc<RwLock<()>>>>,
 }
 
 struct Session {
@@ -140,7 +143,19 @@ impl Sessions {
             active: Arc::default(),
             slots: Arc::new(Semaphore::new(16)),
             listeners: Arc::new(Semaphore::new(32)),
+            projects: Mutex::default(),
         }
+    }
+
+    fn project(&self, id: &ProjectId) -> Arc<RwLock<()>> {
+        let mut projects = self.projects.lock().unwrap_or_else(PoisonError::into_inner);
+        projects.entry(id.clone()).or_default().clone()
+    }
+
+    /// Keeps terminals out of a project for as long as the answer lives. `None` while one
+    /// is open.
+    pub(super) fn pause(&self, id: &ProjectId) -> Option<OwnedRwLockWriteGuard<()>> {
+        self.project(id).try_write_owned().ok()
     }
 
     fn active(&self) -> MutexGuard<'_, Vec<Session>> {
@@ -165,6 +180,8 @@ impl Sessions {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Error::Busy)?;
+        let project = self.project(&info.project_id);
+        let project = project.try_read_owned().map_err(|_| Error::Busy)?;
         let pty = timeout(IO_TIMEOUT, connect)
             .await
             .map_err(|_| Error::Terminal)?
@@ -204,7 +221,7 @@ impl Sessions {
                     .unwrap_or_else(PoisonError::into_inner)
                     .retain(|s| s.id != id);
             }
-            drop(slot);
+            drop((slot, project));
             publish(&output, &mut display);
             output.send_modify(|tail| tail.ended = true);
         });

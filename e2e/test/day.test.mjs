@@ -90,6 +90,20 @@ test("a step needs both proofs and never retries a broken interaction as service
   }
 });
 
+test("a missing review after a real answer does not start another agent as a fallback", async () => {
+  const row = {};
+  let replayed = false;
+  await checkStep(row, async (_confirm, probe) => {
+    await probe(() => { throw new NotBuilt("No review route."); });
+  }, () => {
+    replayed = true;
+    return "Another run.";
+  });
+  assert.equal(row.status, "not built yet");
+  assert.equal(row.service, "No review route.");
+  assert(!replayed);
+});
+
 test("no hidden save shortcut substitutes for a missing control", async () => {
   let pressed;
   const page = { getByText: () => ({ filter: () => ({ count: () => 0 }) }),
