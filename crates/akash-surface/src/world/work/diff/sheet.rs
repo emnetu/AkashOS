@@ -1,43 +1,45 @@
 //! A window onto one comparison. Even an expanded gap only draws the rows near the view.
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
-use akash_proto::{DiffHunk, DiffKind, DiffLineKind, FileDiff, OpenFile, ProjectFile};
+use akash_proto::{DiffHunk, DiffKind, FileDiff, OpenFile, ProjectFile};
 use leptos::{html, prelude::*, task::spawn_local};
 
 use super::{
     super::{
+        super::focus,
         service,
         spot::quantity,
         state::{File, Work},
         text::{Target, join},
     },
-    Row, Source, painted, reveal, rows, word_note,
+    FIELD, Row, Source, painted, reveal, rows, word_note,
 };
 
 const BLOCK: usize = 16;
 const WINDOW: usize = 5 * BLOCK;
 
-type Numbers = (Option<u32>, Option<u32>);
-
 #[derive(Clone, Copy)]
 struct Draft {
     file: File,
     hunks: StoredValue<Arc<Vec<DiffHunk>>>,
-    starts: StoredValue<HashMap<Numbers, usize>>,
 }
 
-// Use the two line numbers, not the row on screen: opening a gap shifts later rows.
-fn starts(hunks: &[DiffHunk]) -> HashMap<Numbers, usize> {
+// Each action gets its own line, so a long line of code can't push it off screen.
+// Find the starts in one pass, even after a gap has been filled in.
+fn buttons(rows: &[Row], hunks: &[DiffHunk]) -> Vec<usize> {
+    let mut numbered = rows.iter().enumerate().filter_map(|(at, row)| match row {
+        Row::Line { line, .. } => Some((at, line.old_line, line.new_line)),
+        Row::Between { .. } => None,
+    });
     hunks
         .iter()
         .enumerate()
         .filter_map(|(i, hunk)| {
-            let first = hunk
-                .lines
-                .iter()
-                .find(|l| l.kind != DiffLineKind::Context)?;
-            Some(((first.old_line, first.new_line), i))
+            let first = hunk.lines.first()?;
+            let (at, ..) =
+                numbered.find(|&(_, old, new)| old == first.old_line && new == first.new_line)?;
+            Some(at + i)
         })
         .collect()
 }
@@ -69,7 +71,6 @@ pub(super) fn file(work: Work, file: &FileDiff) -> AnyView {
 pub(super) fn draft(work: Work, file: File, hunks: Arc<Vec<DiffHunk>>) -> AnyView {
     let draft = Draft {
         file,
-        starts: StoredValue::new(starts(&hunks)),
         hunks: StoredValue::new(hunks.clone()),
     };
     lines(work, &file.path.get_value(), false, &hunks, Some(draft))
@@ -98,16 +99,25 @@ fn lines(
     };
     let node = sheet.node;
     let first = RwSignal::new(0_usize);
+    let actions = Memo::new(move |_| {
+        let Some(draft) = draft else {
+            return Vec::new();
+        };
+        sheet.version.track();
+        sheet
+            .rows
+            .with_value(|rows| draft.hunks.with_value(|hunks| buttons(rows, hunks)))
+    });
     let count = move || {
         sheet.version.track();
-        sheet.rows.with_value(Vec::len)
+        sheet.rows.with_value(Vec::len) + actions.with(Vec::len)
     };
     let scroll = move |_| {
         let Some(node) = node.get_untracked() else {
             return;
         };
         let height = node.scroll_height().max(1) as usize;
-        let length = sheet.rows.with_value(Vec::len);
+        let length = untrack(count);
         let top = (node.scroll_top().max(0) as f64 * length as f64 / height as f64) as usize;
         let start = (top / BLOCK).saturating_sub(1) * BLOCK;
         if first.get_untracked() != start {
@@ -131,6 +141,11 @@ fn lines(
         let start = first.get();
         (start..count().min(start + WINDOW)).map(move |at| (version, at))
     };
+    let draw = move |(_, at)| match actions.with_untracked(|positions| positions.binary_search(&at))
+    {
+        Ok(i) => sheet.restore(at, i),
+        Err(before) => sheet.draw(at, at - before),
+    };
     view! {
         {note.map(|note| view! { <p class="notice">{note}</p> })}
         {move || sheet.trouble.get().map(|why| view! { <p class="notice" role="alert">{why}</p> })}
@@ -140,7 +155,7 @@ fn lines(
             <div style="min-width:100%;width:max-content"
                 style:height=move || format!("{}lh", count())
                 style:padding-top=move || format!("{}lh", first.get())>
-                <For each=visible key=|&key| key children=move |(_, at)| sheet.draw(at) />
+                <For each=visible key=|&key| key children=draw />
             </div>
         </div>
     }
@@ -148,14 +163,37 @@ fn lines(
 }
 
 impl Sheet {
-    fn draw(self, at: usize) -> AnyView {
-        self.rows.with_value(|rows| match &rows[at] {
+    fn restore(self, at: usize, i: usize) -> AnyView {
+        let draft = self.draft.expect("only a draft has actions");
+        let undo = move |_| {
+            let before = draft.file.draft.edits.get_untracked();
+            draft
+                .hunks
+                .with_value(|hunks| draft.file.take_back(&hunks[i]));
+            if before == draft.file.draft.edits.get_untracked() {
+                self.trouble.set(Some(
+                    "That change is no longer there. Nothing was overwritten.".into(),
+                ));
+            } else if let Some(thing) = self.work.thing() {
+                focus::to_field(self.work.area.world, thing, FIELD.into());
+            }
+        };
+        view! {
+            <button class="link" style="position:sticky;left:0;display:block;height:1lh;padding-left:2ch"
+                data-field=format!("restore-{at}") title="Restore the saved lines in your draft"
+                aria-label=format!("Take back change {} in your draft", i+1)
+                on:click=undo>"Take back this change"</button>
+        }.into_any()
+    }
+
+    fn draw(self, at: usize, index: usize) -> AnyView {
+        self.rows.with_value(|rows| match &rows[index] {
             Row::Between { count, .. } => {
                 let label = quantity(*count as usize, "line");
                 view! {
                     <button class="link" disabled=self.busy data-field=format!("change-{at}")
-                        style="display:block;height:1lh;padding-left:2ch"
-                        on:click=move |_| self.expand(at)>
+                        style="position:sticky;left:0;display:block;height:1lh;padding-left:2ch"
+                        on:click=move |_| self.expand(index)>
                         "Show what's between " <small>{label}</small>
                     </button>
                 }
@@ -180,32 +218,13 @@ impl Sheet {
                     None => "See where this line was removed".into(),
                 };
                 let open = move |_| self.work.open(&self.path.get_value(), Some(target));
-                let code = view! {
+                view! {
                     <button style="display:block;width:100%;height:1lh;user-select:text"
                         title=title data-field=format!("change-{at}") on:click=open>
                         {row}
                     </button>
-                };
-                let Some(draft) = self.draft else { return code.into_any() };
-                let numbers = (line.old_line, line.new_line);
-                let Some(i) = draft.starts.with_value(|starts| starts.get(&numbers).copied()) else {
-                    return code.into_any();
-                };
-                let undo = move |_| {
-                    if let Some(node) = self.node.get_untracked() {
-                        let _ = node.focus();
-                    }
-                    draft.hunks.with_value(|hunks| draft.file.take_back(&hunks[i]));
-                };
-                view! {
-                    <div style="display:flex;height:1lh">
-                        {code}
-                        <button class="link" style="flex:none;padding-inline:var(--space-2)"
-                            data-field=format!("restore-{at}") title="Restore the saved lines in your draft"
-                            aria-label=format!("Take back change {} in your draft", i+1)
-                            on:click=undo>"Take back this change"</button>
-                    </div>
-                }.into_any()
+                }
+                .into_any()
             }
         })
     }
@@ -261,25 +280,13 @@ mod tests {
         let before = "old\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\ngone\n";
         let after = "new\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
         let hunks = akash_diff::diff_file(before, after).unwrap();
-        let starts = starts(&hunks);
-        let mut lines = rows(hunks);
+        let mut lines = rows(hunks.clone());
+        assert_eq!(buttons(&lines, &hunks), [0, 7]);
         let gap = lines
             .iter()
             .position(|r| matches!(r, Row::Between { .. }))
             .unwrap();
         reveal(&mut lines, gap, after).unwrap();
-        let actions: Vec<_> = lines
-            .iter()
-            .filter_map(|r| {
-                let Row::Line { line, .. } = r else {
-                    return None;
-                };
-                Some((
-                    line.text.as_str(),
-                    *starts.get(&(line.old_line, line.new_line))?,
-                ))
-            })
-            .collect();
-        assert_eq!(actions, [("old", 0), ("gone", 1)]);
+        assert_eq!(buttons(&lines, &hunks), [0, 10]);
     }
 }
