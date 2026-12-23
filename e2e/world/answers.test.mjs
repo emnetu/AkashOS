@@ -260,16 +260,13 @@ test("The desk gets its name once something is kept there, and nothing moves for
   const name = page.locator(".w-head", { hasText: "One answer you kept" });
   await ask(page, "what needs a reply?");
   const before = await page.locator(`${answer} h1`).boundingBox();
-  const { left, right } = await page.locator(answer).evaluate(one => {
-    const { left, right } = one.getBoundingClientRect();
-    return { left, right: innerWidth - right };
-  });
-  assert.ok(Math.abs(left - right) < 2, `The answer stands in the middle: ${left} and ${right}`);
   assert.ok(!(await name.isVisible()));
   await pin(page);
   await name.waitFor();
   await still(page);
   assert.deepEqual(await page.locator(`${answer} h1`).boundingBox(), before);
+  const { x } = await name.boundingBox();
+  assert.ok(Math.abs(x - before.x) < 2, `The answer begins where its place does: ${before.x} and ${x}`);
   await pin(page);
   await name.waitFor({ state: "hidden" });
   fine(page);
