@@ -206,6 +206,11 @@ impl Sheet {
         let room = room.max(10.0) as usize;
         let wraps = self.scroller.has_attribute("data-wrap");
         self.file.text.with_value(|text| {
+            if !wraps {
+                let widest = text.lines().iter().map(|line| units(&line.text)).max();
+                let widest = widest.unwrap_or_default().to_string();
+                let _ = style.set_property("--widest", &widest);
+            }
             for block in blocks.iter() {
                 let lines = &text.lines()[block.first..block.first + block.count];
                 let rows: usize = if wraps {

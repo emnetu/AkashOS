@@ -1,1 +1,235 @@
-/* Work: files, terminals and servers. Class names begin with `w-work`. */
+/* The files of a project. Only layout: the look is in `tokens.css` and `parts.css`.
+   Class names begin with `w-work`. */
+
+.w-work {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  height: 100%;
+  min-height: 0;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.w-work :is(h4, ul) {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  list-style: none;
+}
+
+/* How to get to a file, always at the top right */
+
+.w-work-ways {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: var(--space-1) var(--space-6);
+  font-size: var(--size-control);
+}
+
+.w-work-ways button {
+  min-height: var(--height-quiet);
+}
+
+/* What changed, while no file is open */
+
+.w-work-brief {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  width: min(100%, 36em);
+  min-height: 0;
+  overflow: auto;
+}
+
+.w-work-brief h4 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  margin: 0 0 var(--space-2);
+  color: var(--quiet);
+  font: var(--weight-action) var(--size-control) / var(--leading-body) var(--plain);
+}
+
+.w-work-brief h4::after {
+  content: "";
+  flex: 1;
+  height: var(--hairline);
+  background: var(--rule);
+}
+
+.w-work-brief h4:not(:first-child) {
+  margin-top: var(--space-6);
+}
+
+.w-work-brief h4 code {
+  color: var(--ink);
+  font-weight: var(--weight-text);
+}
+
+.w-work-change,
+.w-work-more,
+.w-work-brief li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--height-quiet);
+  max-width: 100%;
+}
+
+.w-work-change code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.w-work-change .link {
+  color: var(--action);
+}
+
+.w-work-brief time {
+  color: var(--quiet);
+  font-size: var(--size-meta);
+}
+
+/* The open files. One of them shows its lines, and the others keep to one row. */
+
+.w-work-files {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-height: 0;
+  overflow: auto;
+}
+
+.w-work-file {
+  flex: none;
+}
+
+.w-work-file[data-current] {
+  position: relative;
+  display: flex;
+  flex: 1 0 14em;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.w-work-file > .line {
+  flex: none;
+  min-height: var(--height-quiet);
+  font-size: var(--size-control);
+}
+
+.w-work-file h4 {
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-work-file > .notice {
+  flex: none;
+  padding-bottom: var(--space-2);
+}
+
+.w-work-refused {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  padding-block: var(--space-4);
+}
+
+.w-work-refused .link {
+  margin: 0;
+}
+
+/* Most files are there at once, and then this never shows. */
+.w-work-opening {
+  position: absolute;
+  top: calc(var(--height-quiet) + var(--space-3));
+  left: var(--space-4);
+  color: var(--quiet);
+  animation: w-work-late 0.3s step-end;
+}
+
+@keyframes w-work-late {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* The lines. `--digits` says how many the last number has. */
+
+.w-work-lines {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-radius: var(--inner);
+  color: var(--body);
+  background: var(--hollow);
+  cursor: text;
+  user-select: text;
+  scrollbar-width: thin;
+}
+
+.w .w-work-lines:focus-visible {
+  outline: none;
+}
+
+.w-work-block {
+  content-visibility: auto;
+}
+
+.w-work-block[data-near] {
+  content-visibility: visible;
+}
+
+.w-work-line {
+  --numbers: calc((var(--digits) + 2) * 1ch);
+  padding: 0 1ch 0 var(--numbers);
+  counter-increment: w-line;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+.w-work-line::before {
+  content: counter(w-line);
+  display: inline-block;
+  width: calc((var(--digits) + 1) * 1ch);
+  margin: 0 1ch 0 calc(-1 * var(--numbers));
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+}
+
+.w-work-line[data-here] {
+  background: var(--wash);
+}
+
+/* Where the keyboard is */
+.w-work-lines:focus .w-work-line[data-here]::before {
+  color: var(--action);
+  font-weight: bold;
+}
+
+/* Long lines go on to the right. */
+
+.w-work-lines:not([data-wrap]) .w-work-block {
+  width: max-content;
+  min-width: max(100%, (var(--digits) + var(--widest) + 3) * 1ch);
+}
+
+.w-work-lines:not([data-wrap]) .w-work-line {
+  white-space: pre;
+}
+
+.w-work-probe {
+  position: absolute;
+  width: max-content;
+  visibility: hidden;
+  white-space: pre;
+}
