@@ -13,7 +13,7 @@ use super::{
 use crate::canvas::{
     cards::{
         Around,
-        format::{Clock, capital, count, typeset},
+        format::{Clock, count, typeset},
     },
     frame::WHOLE,
 };
@@ -25,6 +25,8 @@ const HIGH: f64 = 510.0;
 /// How high a picture gets when it is the answer, and beside other things.
 const LARGE: f64 = 440.0;
 const BESIDE: f64 = 340.0;
+/// Below this an upright picture leaves its words more room beside it than below.
+const UPRIGHT: f64 = 0.9;
 
 /// `None` when there is something else in the card. Then a table shows all of it.
 pub fn piece(card: &Card, head: Head, around: &Around) -> Option<AnyView> {
@@ -37,9 +39,10 @@ pub fn piece(card: &Card, head: Head, around: &Around) -> Option<AnyView> {
         let (id, shot) = (shot.id.clone(), shot.clone());
         let wide = if around.alone { WIDE } else { WIDE / 2.0 };
         let tall = large.min(wide / shot.ratio);
+        let beside = titled && shot.ratio < UPRIGHT;
         let one = view! {
             <section class="part pictures" data-testid="item" data-item-id=id>
-                <Large shot tall titled />
+                <Large shots=vec![shot] at=Signal::stored(0) tall beside titled />
             </section>
         };
         return Some(one.into_any());
@@ -54,27 +57,27 @@ pub fn piece(card: &Card, head: Head, around: &Around) -> Option<AnyView> {
             high: HIGH,
             most: 160.0,
             large,
-            worded: false,
+            alone: true,
         },
         (None, true) => Room {
             wide: WIDE,
             high: HIGH,
             most: 400.0,
             large,
-            worded: true,
+            alone: true,
         },
         (None, false) => Room {
             wide: WIDE / 2.0,
             high: HIGH / 2.0,
             most: 130.0,
             large,
-            worded: false,
+            alone: false,
         },
     };
     let albums = several.unwrap_or_else(|| {
         vec![Album {
             name,
-            about: String::new(),
+            about: Vec::new(),
             way: None,
             shots,
         }]
@@ -138,25 +141,15 @@ pub fn are_names(view: &ViewSpec, said: &str) -> bool {
     left.all(|word| matches!(word, "" | "and"))
 }
 
-/// "Six photos · 29 November · Small Hours, the studio".
+/// Its name, "29 November" and "Small Hours, the studio". How many there are can be seen.
 fn album((name, items): (&str, Vec<&Item>), clock: Clock) -> Album {
-    let photos = if items.len() == 1 { "photo" } else { "photos" };
-    let many = format!("{} {photos}", capital(&count(items.len() as i64)));
     let place = |item: &Item| pictured(item).and_then(|media| media.place.clone());
     let shared = place(items[0])
         .filter(|first| items.iter().all(|item| place(item).as_ref() == Some(first)));
-    let said = [
-        Some(many),
-        taken(&items, clock),
-        shared.as_deref().map(typeset),
-    ];
+    let about = [taken(&items, clock), shared.as_deref().map(typeset)];
     Album {
         name: typeset(name),
-        about: said
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" \u{b7} "),
+        about: about.into_iter().flatten().collect(),
         way: Some(Way::ask(&format!("Show the photos from {name}"))),
         shots: items.iter().filter_map(|item| shot(item, clock)).collect(),
     }
@@ -243,13 +236,13 @@ mod tests {
     #[test]
     fn an_album_says_when_its_pictures_were_taken_and_not_when_they_were_changed() {
         for (ago, said) in [
-            ([30, 30], "Two photos \u{b7} 16 November \u{b7} Tokyo"),
-            ([30, 29], "Two photos \u{b7} 16 to 17 November \u{b7} Tokyo"),
-            ([1, 1], "Two photos \u{b7} Yesterday \u{b7} Tokyo"),
+            ([30, 30], "16 November"),
+            ([30, 29], "16 to 17 November"),
+            ([1, 1], "Yesterday"),
         ] {
             let photos = ago.map(|ago| photo(Some("Hall"), ago));
             let album = album(("Hall", photos.iter().collect()), clock());
-            assert_eq!(album.about, said);
+            assert_eq!(album.about, [said, "Tokyo"]);
         }
     }
 

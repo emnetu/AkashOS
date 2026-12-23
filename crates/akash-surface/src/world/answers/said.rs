@@ -93,10 +93,10 @@ impl Top {
             top.rest = added(view).as_deref().map(typeset);
         } else if let Some(said) = view.summary.as_deref() {
             let (heading, rest) = first(said);
-            let rest = rest.filter(|rest| !pictures::are_names(view, rest));
             top.heading = Some(typeset(heading));
-            top.rest = rest.map(typeset);
             top.count = rest.is_none().then(|| counted(view)).flatten();
+            let rest = rest.filter(|rest| !pictures::are_names(view, rest));
+            top.rest = rest.map(typeset);
         } else {
             top.heading = Some(typeset(&view.title));
             top.count = counted(view);

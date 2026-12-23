@@ -119,9 +119,10 @@
   .strip { display:flex; align-items:center; justify-content:space-between; gap:var(--space-5); }
   .strip > .link { flex:none; white-space:nowrap; }
   .albums { flex:1; min-width:0; display:grid; gap:var(--between); }
-  .albums[data-named] .album { display:grid; grid-template-columns:176px minmax(0,1fr); column-gap:var(--space-6); align-items:center; }
+  .albums[data-named] .album { display:grid; grid-template-columns:176px minmax(0,1fr); column-gap:var(--space-6); }
   .album .says { font-size:var(--size-project); }
   .album .named p { margin-top:var(--space-1); color:var(--quiet); font-size:var(--size-control); line-height:var(--leading-rail); }
+  .album .named span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:var(--lines); overflow:hidden; }
   .rows { display:grid; gap:var(--between); }
   .shots { display:flex; align-items:start; gap:var(--between); }
   .shot { flex:calc(var(--ratio) * 100) 1 0; min-width:0; display:grid; gap:var(--space-2); padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; white-space:normal; cursor:pointer; }
@@ -136,13 +137,16 @@
   .shot:focus-visible { outline:none; }
   .shot:focus-visible .frame { outline:var(--outline); outline-offset:2px; }
   .gone { position:absolute; inset:0; display:grid; place-content:center; padding:var(--space-3); background:var(--surface); color:var(--body); font-size:var(--size-control); line-height:var(--leading-rail); text-align:center; }
-  .large { display:grid; justify-items:start; gap:var(--space-3); margin:0; }
-  .strip + .large { margin-top:var(--space-3); }
+  .large { display:grid; justify-items:start; align-content:start; gap:var(--space-3); margin:0; }
+  .strip + .large { min-height:var(--tall); margin-top:var(--space-3); }
   .large .frame { width:calc(var(--ratio) * var(--tall)); max-width:100%; border-radius:var(--radius-row); }
-  .large figcaption { display:grid; gap:var(--space-1); max-width:var(--measure); }
+  .large figcaption { display:grid; }
+  .large figcaption > div { grid-area:1/1; display:grid; align-content:start; gap:var(--space-1); max-width:var(--measure); visibility:hidden; }
+  .large figcaption > .shown { visibility:visible; }
   .large q { font-size:var(--size-summary); }
   .large .facts { color:var(--quiet); font-size:var(--size-control); }
-  .large[data-beside] { grid-template-columns:auto minmax(0,1fr); align-items:end; column-gap:var(--space-6); }
+  .large[data-beside] { grid-template-columns:minmax(0,max-content) minmax(16rem,1fr); align-items:end; column-gap:var(--space-6); }
+  .large[data-beside] figcaption > div { align-self:end; }
   .pictures[data-open] {
     --between:var(--space-2);
     .albums { display:flex; flex:0 1 calc(var(--share) * 44px + (var(--count) - 1) * var(--between)); }

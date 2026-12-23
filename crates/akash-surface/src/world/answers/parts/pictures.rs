@@ -50,7 +50,8 @@ impl Shot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Album {
     pub name: String,
-    pub about: String,
+    /// When and where, a line each.
+    pub about: Vec<String>,
     /// To these pictures alone.
     pub way: Option<Way>,
     pub shots: Vec<Shot>,
@@ -65,15 +66,18 @@ pub struct Room {
     pub most: f64,
     /// As high as a single picture gets.
     pub large: f64,
-    /// Whether its name stands below each picture, and what was written about it where all
-    /// of them share a row.
-    pub worded: bool,
+    /// Whether they are the whole answer. Then the name of each stands below it, and the words
+    /// of a large one beside it.
+    pub alone: bool,
 }
 
 /// A name below a picture, with what is between them.
 const NAME: f64 = 27.0;
 /// An album takes a second row before its pictures get much lower than this.
 const LEAST: f64 = 84.0;
+/// What the name of an album takes of its row, and each line below it.
+const NAMED: f64 = 28.0;
+const LINE: f64 = 19.0;
 
 /// One album stands in rows, and of several each has a line with its name before it.
 #[component]
@@ -86,9 +90,10 @@ pub fn Pictures(
 ) -> impl IntoView {
     let root = NodeRef::<html::Section>::new();
     let named = albums.len() > 1;
+    let worded = room.alone && !named;
     let ratios =
         |album: &Album| -> Vec<f64> { album.shots.iter().map(|shot| shot.ratio).collect() };
-    let below = GAP + if room.worded { NAME } else { 0.0 };
+    let below = GAP + if worded { NAME } else { 0.0 };
     let high = if named { 4.0 * LEAST } else { room.high };
     let rows = albums
         .iter()
@@ -106,12 +111,17 @@ pub fn Pictures(
 
     let shots: Vec<Shot> = albums.iter().flat_map(|one| one.shots.clone()).collect();
     let last = shots.len().saturating_sub(1);
-    // Every one gets as high as the widest can, so nothing below them moves.
+    // Where the words stand below, every one gets as high as the widest can, so they stay.
     let widest = shots.iter().map(|shot| room.wide / shot.ratio);
-    let tall = widest.fold(room.large, f64::min);
+    let tall = if room.alone {
+        room.large
+    } else {
+        widest.fold(room.large, f64::min).max(room.large * 0.6)
+    };
     let share = shots.iter().map(|shot| shot.ratio).sum::<f64>();
 
     let (at, open) = (RwSignal::new(0_usize), RwSignal::new(None::<usize>));
+    let shown = Memo::new(move |last: Option<&usize>| open.get().or(last.copied()).unwrap_or(0));
     // What the pointer is on goes before what the keys are on.
     let (over, held) = (RwSignal::new(None::<usize>), RwSignal::new(None));
     let read = Signal::derive(move || over.get().or(held.get()).filter(|_| open.get().is_none()));
@@ -153,7 +163,7 @@ pub fn Pictures(
     let button = move |place: usize| {
         let shot = shots.with_value(|shots| shots[place].clone());
         let is_open = move || open.get() == Some(place);
-        let words = room.worded.then(|| {
+        let words = worded.then(|| {
             let name = shot.name.clone();
             let says = shot.says.clone().filter(|_| count == 1);
             view! {
@@ -200,10 +210,12 @@ pub fn Pictures(
         let name = album.name.clone();
         let words = named.then(|| {
             let about = album.about;
-            let read = move || {
-                read.get()
-                    .filter(|at| mine.contains(at))
-                    .and_then(|_| says.get())
+            let said = move || {
+                let read = read.get().filter(|at| mine.contains(at));
+                let said = read.and_then(|_| says.get()).map(|said| vec![said]);
+                let said = said.unwrap_or_else(|| about.clone()).into_iter();
+                said.map(|line| view! { <span>{line}</span> })
+                    .collect_view()
             };
             let name = match album.way {
                 Some(way) => view! { <Drill way>{album.name}</Drill> }.into_any(),
@@ -212,7 +224,7 @@ pub fn Pictures(
             view! {
                 <div class="named">
                     <h3 class="says">{name}</h3>
-                    <p>{move || read().unwrap_or_else(|| about.clone())}</p>
+                    <p>{said}</p>
                 </div>
             }
         });
@@ -225,12 +237,13 @@ pub fn Pictures(
     });
     let albums = albums.collect_view();
     // Words below a picture, or beside its album, already say what is read.
-    let reads = (!room.worded && !named).then_some(says);
+    let reads = (!worded && !named).then_some(says);
     view! {
         <section
             class="part pictures"
             class:reading=move || reads.is_some() && read.get().is_some()
             data-open=move || open.get().map(|_| "")
+            style=("--lines", ((most - NAMED) / LINE).floor().to_string())
             style=("--share", format!("{share:.4}"))
             style=("--count", (last + 1).to_string())
             node_ref=root
@@ -254,10 +267,9 @@ pub fn Pictures(
                     </button>
                 </Show>
             </div>
-            {move || {
-                let shot = shots.with_value(|shots| open.get().and_then(|at| shots.get(at).cloned()));
-                shot.map(|shot| view! { <Large shot tall /> })
-            }}
+            <Show when=move || open.get().is_some()>
+                <Large shots=shots.get_value() at=shown tall beside=room.alone />
+            </Show>
         </section>
     }
 }

@@ -1,39 +1,36 @@
-//! One picture, as large as there is room for it, and its words below. An upright one that is
-//! the whole answer has them beside it.
+//! One picture, as large as there is room for it, with its words below it or beside it.
 
 use leptos::{html, prelude::*};
 
 use super::pictures::Shot;
 use crate::world::answers::Drill;
 
+/// The words of all of them share a place, and only those of the one that is shown can be
+/// read. So going from one to the next changes the height of nothing.
 #[component]
 pub fn Large(
-    shot: Shot,
+    shots: Vec<Shot>,
+    /// Which of them is shown.
+    #[prop(into)]
+    at: Signal<usize>,
     /// As high as it gets, in pixels.
     tall: f64,
+    /// Whether its words stand beside it.
+    beside: bool,
     /// Whether the headline has said its name.
     #[prop(optional)]
     titled: bool,
 ) -> impl IntoView {
-    let beside = (titled && shot.ratio < 0.9).then_some("");
-    let picture = framed(&shot, true);
-    let Shot {
-        name,
-        says,
-        facts,
-        ratio,
-        way,
-        ..
-    } = shot;
-    view! {
-        <figure
-            class="large"
-            data-beside=beside
-            style=("--ratio", format!("{ratio:.4}"))
-            style=("--tall", format!("{tall:.0}px"))
-        >
-            {picture}
-            <figcaption>
+    let words = shots.iter().cloned().enumerate().map(|(place, shot)| {
+        let Shot {
+            name,
+            says,
+            facts,
+            way,
+            ..
+        } = shot;
+        view! {
+            <div class:shown=move || at.get() == place>
                 {(!titled).then(|| view! { <h3 class="says">{name}</h3> })}
                 {says.map(|says| view! { <q>{says}</q> })}
                 {(!facts.is_empty()).then(|| view! { <p class="facts">{facts.join(" \u{b7} ")}</p> })}
@@ -45,7 +42,18 @@ pub fn Large(
                             </p>
                         }
                     })}
-            </figcaption>
+            </div>
+        }
+    });
+    let words = words.collect_view();
+    view! {
+        <figure
+            class="large"
+            data-beside=beside.then_some("")
+            style=("--tall", format!("{tall:.0}px"))
+        >
+            {move || shots.get(at.get()).map(|shot| framed(shot, true))}
+            <figcaption>{words}</figcaption>
         </figure>
     }
 }
@@ -70,7 +78,12 @@ pub fn framed(shot: &Shot, large: bool) -> impl IntoView + use<> {
         shot.described()
     };
     view! {
-        <span class="frame" class:there=move || there.get() style:background-color=shot.colour.clone()>
+        <span
+            class="frame"
+            class:there=move || there.get()
+            style=("--ratio", format!("{:.4}", shot.ratio))
+            style:background-color=shot.colour.clone()
+        >
             <img
                 node_ref=image
                 src=shot.source.clone()
