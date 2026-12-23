@@ -15,6 +15,10 @@ Read `docs/ARCHITECTURE.md` first, then `crates/akash-proto`: it is the contract
 | Design | `crates/akash-surface`, and the rest of `design/` |
 | Figures | `crates/akash-figures`: readings, scales and shapes for metric, chart and agenda cards. No styling |
 | Space | `crates/akash-space`, owned by the lead. Its own documentation says what it does |
+| Checkpoints | `crates/akash-checkpoints`: earlier versions of project files. Core owns it |
+| History | `history.rs` in `akash-fs` and `akash-proto`: undo and the bin. Figures owns it |
+| Code | `files.rs`, `repository*` and search in `crates/akash-live`: finding, reading, editing and comparing files |
+| Runs | `crates/akash-run`: agents that work on a copy of a project |
 | Quality | `e2e/`, `docs/METRICS.md` |
 | Safety | Reviews everything, owns nothing. Findings go to the lead |
 | Lead | `crates/akash-proto`, root `Cargo.toml`, `README.md`, `docs/ARCHITECTURE.md`, merges to `main` |
@@ -27,7 +31,8 @@ C: is nearly full, so build output lives on D:.
 ```powershell
 $env:CARGO_TARGET_DIR = 'D:\akash-build\target-<area>'   # one per area
 $env:PATH = "D:\akash-build\tools;$env:PATH"             # trunk
-cargo run -p akashd                                      # http://127.0.0.1:7777
+cargo run -p akashd                                      # http://127.0.0.1:7777/#enter=<ticket>
+cargo run -q -p akashd window-ticket                     # prints a ticket: works once, for a minute or two
 cd crates\akash-surface; trunk build --release
 ```
 
@@ -49,6 +54,8 @@ restart or a measurement, check that the process on your port is new:
 - Say what you observed. If something was not run, say it was not run.
 - `cargo fmt`, `cargo clippy -- -D warnings` and `cargo test` pass before a commit.
 - Small commits that each work. Commit on your own branch; the lead merges.
+- New contract types go into a file of your own in `crates/akash-proto/src`. The lead reviews them at the merge.
+- What changes by itself (a terminal, a run, a reading) reaches the window over the one shared stream. Chrome allows six connections per address, so nothing else may hold one open.
 - Do not leave work in `git stash`. All checkouts share it. Commit before you merge `main`.
 
 ## Sample world format

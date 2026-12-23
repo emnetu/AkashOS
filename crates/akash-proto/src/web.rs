@@ -14,6 +14,23 @@ const SPOTIFY: &str = "https://open.spotify.com";
 /// The surface's entire `frame-src` list. The service does not fetch these URLs.
 pub const EMBED_ORIGINS: &[&str] = &[YOUTUBE, VIMEO, SPOTIFY];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebPlayer {
+    YouTube,
+    Vimeo,
+    Spotify,
+}
+
+impl WebPlayer {
+    pub fn origin(self) -> &'static str {
+        match self {
+            Self::YouTube => YOUTUBE,
+            Self::Vimeo => VIMEO,
+            Self::Spotify => SPOTIFY,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "provider",
@@ -161,7 +178,9 @@ impl WebAddress {
 }
 
 /// Derived locally from a reference, never deserialized or supplied by a model.
+#[derive(Clone)]
 pub struct WebFrame {
+    pub player: WebPlayer,
     pub title: &'static str,
     pub src: String,
     pub sandbox: &'static str,
@@ -171,27 +190,30 @@ pub struct WebFrame {
 impl Live {
     /// Only mount after a person opens this placement. A restored reference is inert.
     pub fn web_frame(&self) -> Option<WebFrame> {
-        // Both video players fail in an opaque origin. They keep their own
-        // origin, never ours: frame-src permits only the remote player hosts.
-        const VIDEO_SANDBOX: &str = "allow-scripts allow-same-origin";
+        // An opaque origin breaks video loading and makes Spotify's Pause
+        // restart playback. Only remote player origins are allowed by frame-src.
+        const PLAYER_SANDBOX: &str = "allow-scripts allow-same-origin";
         Some(match self {
             Self::Video(Video::YouTube(id)) => WebFrame {
+                player: WebPlayer::YouTube,
                 title: "YouTube video",
                 src: format!("{YOUTUBE}/embed/{}", id.0),
-                sandbox: VIDEO_SANDBOX,
+                sandbox: PLAYER_SANDBOX,
                 // YouTube requires the embedding origin, never our path or query.
                 referrer_policy: "strict-origin",
             },
             Self::Video(Video::Vimeo(id)) => WebFrame {
+                player: WebPlayer::Vimeo,
                 title: "Vimeo video",
                 src: format!("{VIMEO}/video/{}?dnt=1", id.0),
-                sandbox: VIDEO_SANDBOX,
+                sandbox: PLAYER_SANDBOX,
                 referrer_policy: "no-referrer",
             },
             Self::WebPage(WebPage::Spotify(id)) => WebFrame {
+                player: WebPlayer::Spotify,
                 title: "Spotify player",
                 src: format!("{SPOTIFY}/embed/{}", id.0.replace(':', "/")),
-                sandbox: "allow-scripts",
+                sandbox: PLAYER_SANDBOX,
                 referrer_policy: "no-referrer",
             },
             _ => return None,

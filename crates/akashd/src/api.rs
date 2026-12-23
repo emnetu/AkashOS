@@ -1,10 +1,13 @@
 //! Every address the service answers. The shapes are in `akash_proto`.
 
+mod live;
+mod routes;
+
 use std::sync::Arc;
 
 use akash_proto::{
     AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody, ItemDetail,
-    ItemId, Placement, ProviderId, ProviderStatus, Settings,
+    ItemId, Placement, ProviderId, ProviderStatus, Settings, WindowProof, WindowTicket,
 };
 use axum::{
     Json, Router,
@@ -17,14 +20,15 @@ use axum::{
 
 use crate::{
     Services, Surface,
-    guard::{CALLBACK, browser_port, guard},
-    reply::{Body, Fault, Reply, describe, file},
+    guard::{CALLBACK, ENTER, HEALTH, browser_port, guard, reopen},
+    reply::{Body, Fault, Reply, file},
     stream, surface,
 };
+use routes::Routes;
 
 const RELATED: usize = 8;
 
-/// Far more than any request needs, apart from a pin.
+/// Far more than any request needs, apart from a pin or file save.
 const SMALL: DefaultBodyLimit = DefaultBodyLimit::max(64 << 10);
 /// A pinned view carries its items in full, and a mail can be very long.
 const WHOLE_ITEMS: DefaultBodyLimit = DefaultBodyLimit::max(16 << 20);
@@ -35,9 +39,10 @@ const MEDIA_CACHE: &str = "private, max-age=300, stale-while-revalidate=604800";
 
 type Shared = State<Arc<Services>>;
 
-pub fn router(services: Arc<Services>, surface: Surface) -> Router {
-    let api = Router::new()
-        .route("/api/health", get(|| async { "ok" }))
+fn routes() -> Routes {
+    let api = Routes::default()
+        .route(HEALTH, get(|| async { "ok" }))
+        .route(ENTER, post(enter).layer(DefaultBodyLimit::max(256)))
         .route("/api/boot", get(boot))
         .route("/api/settings", put(save_settings).layer(SMALL))
         .route("/api/canvas", get(canvas))
@@ -53,12 +58,38 @@ pub fn router(services: Arc<Services>, surface: Surface) -> Router {
         .route("/api/providers/{id}", delete(disconnect))
         .route("/api/providers/{id}/connect", post(connect).layer(SMALL))
         .route(CALLBACK, get(callback))
+        // Images can't send the window header. Close this route before serving personal pictures.
         .route("/media/{*blob}", get(media));
     #[cfg(feature = "test-hooks")]
     let api = api.route("/api/test/item", put(plant).layer(WHOLE_ITEMS));
-    api.with_state(services)
-        .fallback_service(surface::router(surface))
-        .layer(middleware::from_fn(guard))
+    live::routes(api)
+}
+
+pub fn router(services: Arc<Services>, surface: Surface) -> Router {
+    let window = services.window.clone();
+    let files = surface::router(surface, services.kernel.clone());
+    routes()
+        .router
+        .with_state(services)
+        .fallback_service(files)
+        .layer(middleware::from_fn_with_state(window, guard))
+}
+
+async fn enter(
+    State(services): Shared,
+    Body(entry): Body<WindowTicket>,
+) -> Reply<Json<WindowProof>> {
+    wait(services, move |services| {
+        match services.window.enter(&entry.ticket) {
+            Ok(Some(proof)) => Ok(Json(proof)),
+            Ok(None) => Err(reopen()),
+            Err(_) => {
+                tracing::error!("could not replace the window ticket");
+                Err(Fault::internal())
+            }
+        }
+    })
+    .await
 }
 
 /// The filesystem and the launcher's search are synchronous, so they run where waiting
@@ -83,16 +114,13 @@ async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json
     wait(services, move |services| {
         // A person whose sample world failed can still reach everything else.
         if let Err(error) = services.fs.prepare_sample_world(local.utc_offset_min) {
-            tracing::error!(
-                error = describe(&error),
-                "could not prepare the sample world"
-            );
+            tracing::error!(%error, "could not prepare the sample world");
         }
         Ok(Json(Boot {
             settings: services.settings()?,
             providers,
             canvas: services.canvas()?,
-            live: Default::default(),
+            live: services.live.catalog(),
             now_ms: services.kernel.now_ms(),
             vessel: services.kernel.info().vessel,
         }))

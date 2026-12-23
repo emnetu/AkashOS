@@ -15,7 +15,8 @@ provider failure is a notice, not a silent switch to local output.
   for [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
   Disconnect before changing paths. Both use Responses with `store: false`.
   For both API-key providers, connection checks access with
-  `GET /v1/models/{model}` before storing the key.
+  `GET /v1/models/{model}` before storing the key. Disconnecting during that
+  check wins: the key is not kept.
 - **GitHub Copilot:** install **GitHub Copilot CLI 1.0.129** as `copilot` on the
   service's `PATH`. The pinned
   [Rust SDK 2.0.16](https://docs.rs/crate/copilot-sdk/2.0.16) uses **protocol 4**.
@@ -68,6 +69,12 @@ handler, a replacement system prompt and no project working directory or
 configuration discovery. The CLI itself still needs its own configuration
 and network; this is not an OS sandbox.
 
+The CLI keeps every conversation on the disk until it is told to delete it.
+AkashOS has it deleted when a request ends, **also after an error, a timeout or
+a cancellation**, and shows no answer before the CLI confirms this. In a private
+home, it goes with the folder. A conversation can still remain if the CLI or
+AkashOS is killed during a request.
+
 ## What is sent and checked
 
 The model receives the request, card catalog, schema and the items that match
@@ -108,7 +115,7 @@ and the remaining view is validated again. This checks values, not what the
 model says about them. Other invalid output after one correction is a notice.
 
 Connection and turn deadlines are 12 and 35 seconds respectively. Dropping
-the response cancels the operation.
+the response cancels the operation, and so does disconnecting its provider.
 
 Provider records are sealed with XChaCha20-Poly1305, a fresh kernel nonce,
 `Kernel::sealing_key` and the provider as authenticated context. A record
@@ -123,6 +130,10 @@ runtime-generated inputs and a real `AkashFs` over `MemoryKernel`. No real
 Anthropic or OpenAI API key was available. ChatGPT sign-in, JWKS, token rotation,
 revocation, model discovery and streaming also use local stand-ins and fresh
 test signing keys, **not a live ChatGPT account**.
+
+Copilot requests use a stand-in for the CLI that runs inside the test. Only the
+ignored live tests can start the installed one. Deleting the conversation of a
+failed or stopped request was tried with the stand-in, **not with the real CLI**.
 
 Normal builds ignore `AKASH_TEST_PROVIDER_URL`. For Quality, build with
 `cargo build -p akashd --features test-hooks` and set

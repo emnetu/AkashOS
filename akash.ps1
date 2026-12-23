@@ -75,7 +75,7 @@ function Get-Image {
 }
 
 function Build-Image {
-    Write-Host 'Building AkashOS from source. The first time takes several minutes.'
+    Write-Host 'Building AkashOS from source. The first time downloads up to 1 GB and takes several minutes.'
     & docker build --provenance=false --tag akashos $PSScriptRoot
     if ($LASTEXITCODE -eq 0) { return }
     if (-not $before) {
@@ -148,6 +148,17 @@ $(Invoke-Docker logs --tail 5 akashos)
 "@
 }
 
+# AkashOS only answers windows opened from here. This ticket lets one in. It works once and
+# not for long, so it is asked for at the last moment and never shown.
+function Get-Entry([string]$Url) {
+    $ticket = Invoke-Docker exec akashos /akashd window-ticket
+    if ($LASTEXITCODE -eq 0 -and $ticket -match '^[A-Za-z0-9_-]+$') { return "$Url/#enter=$ticket" }
+    Stop-Because @"
+AkashOS is running, but it didn't let this window in.
+Run akash.cmd stop, then akash.cmd again. Everything you pinned is kept.
+"@
+}
+
 # A window without tabs or an address bar. Chrome and its relatives can do that. It gets
 # a profile of its own, so browser extensions can't read along. The other settings keep
 # it that way: Edge would sign in by itself and bring them back, and all of them would
@@ -163,11 +174,11 @@ function Open-Window([string]$Url) {
             $key = "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$browser"
             $path = "$((Get-ItemProperty $key -ErrorAction SilentlyContinue).'(default)')".Trim('"')
             if (-not $path -or -not (Test-Path $path)) { continue }
-            Start-Process $path -ArgumentList (@("--app=$Url") + $window)
+            Start-Process $path -ArgumentList (@("--app=$(Get-Entry $Url)") + $window)
             return
         }
     }
-    Start-Process $Url
+    Start-Process (Get-Entry $Url)
 }
 
 switch ($Do) {
@@ -181,10 +192,12 @@ switch ($Do) {
         Wait-UntilReady $url
         if ($before -and $before -ne (Get-Image)) { $null = Invoke-Docker image rm $before }
         if ($env:AKASH_NO_WINDOW) {
-            Write-Host "`nAkashOS is ready. Open $url in a browser on this computer."
+            Write-Host "`nAkashOS is ready. To open its window, run akash.cmd."
+            Write-Host "To use another browser on this computer, open $url/#enter="
+            Write-Host 'followed by what this prints: docker exec akashos /akashd window-ticket'
         } else {
             Open-Window $url
-            Write-Host "`nAkashOS is open. You can also find it at $url"
+            Write-Host "`nAkashOS is open. To open its window again, run akash.cmd again."
         }
         Write-Host 'It keeps what you pinned when you close its window.'
         Write-Host 'To stop it: akash.cmd stop'

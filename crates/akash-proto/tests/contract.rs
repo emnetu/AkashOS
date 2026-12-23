@@ -103,7 +103,7 @@ fn web_pins_keep_only_the_provider_and_resource_id() {
             "https://open.spotify.com/track/0123456789abcdefghijkl?si=ignored",
             json!({"kind":"web_page","provider":"spotify","id":"track:0123456789abcdefghijkl"}),
             "https://open.spotify.com/embed/track/0123456789abcdefghijkl",
-            "allow-scripts",
+            "allow-scripts allow-same-origin",
             "no-referrer",
         ),
     ] {
@@ -112,6 +112,7 @@ fn web_pins_keep_only_the_provider_and_resource_id() {
         let saved: Live = from_value(reference).unwrap();
         let frame = saved.web_frame().unwrap();
         assert_eq!(frame.src, src);
+        assert!(src.starts_with(&format!("{}/", frame.player.origin())));
         assert_eq!((frame.sandbox, frame.referrer_policy), (sandbox, referrer));
         assert_eq!(WebAddress::parse(src).unwrap().live(), Some(live));
     }

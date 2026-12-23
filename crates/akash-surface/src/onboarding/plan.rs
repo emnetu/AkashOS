@@ -73,40 +73,19 @@ pub fn InUse() -> impl IntoView {
 
 #[component]
 pub fn ReturnPage(connected: bool) -> impl IntoView {
-    let shell = Shell::expect();
-    // The fragment is only a routing hint. It cannot establish a connection.
-    let message = move || {
-        if !connected {
-            (
-                "Sign-in didn't finish",
-                "Go back to AkashOS and try again. You can close this tab.",
-            )
-        } else if shell.connection.boot_error.with(Option::is_some) {
-            (
-                "Couldn't check the connection",
-                "Go back to AkashOS to check your connection.",
-            )
-        } else if !shell.booted.get() {
-            ("Checking your connection", "One moment…")
-        } else if shell.providers.with(|all| signed_in(all)) {
-            (
-                "You're connected",
-                "You can close this tab and return to AkashOS.",
-            )
-        } else {
-            (
-                "Not connected",
-                "Go back to AkashOS and sign in again. You can close this tab.",
-            )
-        }
+    // This tab has no proof. Only the original window checks provider state.
+    let title = if connected {
+        "You're connected"
+    } else {
+        "Sign-in didn't finish"
     };
     view! {
         <main class="arrival">
             <div class="frontispiece sign-in-return">
                 <span data-swarm-home="" aria-hidden="true"></span>
                 <div role="status">
-                    <h1 class="say">{move || message().0}</h1>
-                    <p class="arrival-story">{move || message().1}</p>
+                    <h1 class="say">{title}</h1>
+                    <p class="arrival-story">"You can close this tab and return to AkashOS."</p>
                 </div>
             </div>
         </main>

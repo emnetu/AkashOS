@@ -3,7 +3,7 @@ use std::{
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
     io::{self, Read, Write},
     net::TcpListener,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -11,8 +11,10 @@ use std::{
 
 use crate::{
     Kernel, KernelError, KernelInfo, Project, Result, Volume, check_volume_name,
-    project::ProjectDir, system_random,
+    project::ProjectDir, system_random, window,
 };
+
+const DEFAULT_KEYS: &str = "data/keys";
 
 /// AkashOS on a Linux userland. Also runs on a developer's machine, where the
 /// same `std` calls apply.
@@ -20,7 +22,8 @@ pub struct LinuxKernel {
     data: PathBuf,
     keys: PathBuf,
     scratch: Option<PathBuf>,
-    project: Option<Arc<ProjectDir>>,
+    projects: Vec<Arc<dyn Project>>,
+    surface: Option<PathBuf>,
     address: String,
     fixed_now: Option<i64>,
     started: Instant,
@@ -39,17 +42,27 @@ impl LinuxKernel {
             data,
             keys,
             scratch: None,
-            project: None,
+            projects: Vec::new(),
+            surface: None,
             address: address.into(),
             fixed_now: None,
             started: Instant::now(),
         })
     }
 
-    /// Reads `AKASH_DATA`, `AKASH_KEYS`, `AKASH_SCRATCH`, `AKASH_PROJECT`, `AKASH_ADDR`
-    /// and, for repeatable tests, `AKASH_NOW_MS`. Empty variables count as unset.
+    /// Reads `AKASH_DATA`, `AKASH_KEYS`, `AKASH_SCRATCH`, `AKASH_PROJECT(S)`,
+    /// `AKASH_ADDR` and, for repeatable tests, `AKASH_NOW_MS`. Empty variables
+    /// count as unset.
     pub fn from_env() -> Result<Self> {
         Self::from_settings(|name| std::env::var_os(name))
+    }
+
+    /// The launcher needs only the key directory. It must not open the store or projects.
+    pub fn window_ticket() -> Result<String> {
+        let keys = std::env::var_os("AKASH_KEYS")
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| DEFAULT_KEYS.into());
+        window::read(Path::new(&keys))
     }
 
     fn from_settings(read: impl Fn(&str) -> Option<OsString>) -> Result<Self> {
@@ -77,7 +90,7 @@ impl LinuxKernel {
             .transpose()?;
         let mut kernel = Self::new(
             path("AKASH_DATA", "data/volumes"),
-            path("AKASH_KEYS", "data/keys"),
+            path("AKASH_KEYS", DEFAULT_KEYS),
             address,
         )?;
         kernel.scratch = set("AKASH_SCRATCH").map(PathBuf::from);
@@ -85,23 +98,49 @@ impl LinuxKernel {
         if let Some(path) = set("AKASH_PROJECT") {
             kernel = kernel.with_project(path)?;
         }
+        if let Some(grants) = set("AKASH_PROJECTS") {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Grant {
+                path: PathBuf,
+                bridge: Option<PathBuf>,
+            }
+            let grants = grants.to_str().ok_or(KernelError::UnsafeProject)?;
+            for grant in serde_json::from_str::<Vec<Grant>>(grants)
+                .map_err(|_| KernelError::UnsafeProject)?
+            {
+                kernel = kernel.grant(&grant.path, grant.bridge)?;
+            }
+        }
         Ok(kernel)
     }
 
-    pub fn with_project(mut self, path: impl AsRef<Path>) -> Result<Self> {
-        if !self
-            .address
-            .parse::<std::net::SocketAddr>()
-            .is_ok_and(|address| address.ip().is_loopback())
-        {
+    pub fn with_project(self, path: impl AsRef<Path>) -> Result<Self> {
+        self.grant(path.as_ref(), None)
+    }
+
+    fn grant(mut self, path: &Path, bridge: Option<PathBuf>) -> Result<Self> {
+        if self.projects.len() >= 16 {
             return Err(KernelError::UnsafeProject);
         }
-        let project = ProjectDir::open(path.as_ref())?;
+        for existing in &self.projects {
+            existing.require_separate(path)?;
+            if let Some(bridge) = &bridge {
+                existing.require_separate(bridge)?;
+            }
+        }
+        let project = ProjectDir::open(path, bridge)?;
         for private in [&self.data, &self.keys].into_iter().chain(&self.scratch) {
             project.require_separate(private)?;
         }
-        self.project = Some(Arc::new(project));
+        self.projects.push(Arc::new(project));
         Ok(self)
+    }
+
+    /// Where someone is working on the surface.
+    pub fn with_surface(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.surface = Some(folder.into());
+        self
     }
 
     pub fn at_fixed_time(mut self, now_ms: i64) -> Self {
@@ -150,7 +189,7 @@ impl Kernel for LinuxKernel {
             .create(true)
             .truncate(false)
             .open(self.data.join(format!("{name}.akv")))?;
-        claim(&file, name)?;
+        claim(name, || file.try_lock())?;
         sync_dir(&self.data);
         Ok(Box::new(FileVolume(file)))
     }
@@ -173,6 +212,10 @@ impl Kernel for LinuxKernel {
         read_key(&path)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound).into())
     }
 
+    fn set_window_ticket(&self, ticket: Option<&str>) -> Result<()> {
+        window::publish(&self.keys, ticket)
+    }
+
     fn private_scratch(&self) -> Result<PathBuf> {
         let root = self
             .scratch
@@ -181,8 +224,16 @@ impl Kernel for LinuxKernel {
         verify_scratch(root)
     }
 
-    fn project(&self) -> Option<Arc<dyn Project>> {
-        self.project.clone().map(|p| p as Arc<dyn Project>)
+    fn projects(&self) -> &[Arc<dyn Project>] {
+        &self.projects
+    }
+
+    fn surface_file(&self, name: &str) -> Option<Vec<u8>> {
+        let (folder, name) = (self.surface.as_ref()?, Path::new(name));
+        let stays_inside = name
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+        stays_inside.then(|| fs::read(folder.join(name)).ok())?
     }
 
     fn surface_listener(&self) -> Result<TcpListener> {
@@ -286,21 +337,25 @@ impl PrivateScratch {
     }
 }
 
-/// Two writers would destroy each other's data, so a volume has one holder. The
-/// short wait is for a holder that was just killed: the system may release its claim
-/// a moment after the process is gone.
-fn claim(file: &File, name: &str) -> Result<()> {
+/// Two writers would destroy each other's data, so a volume has one holder, and none
+/// where files cannot be locked, as on some network folders. The short wait is for a
+/// holder that was just killed: the system may release its claim a moment after the
+/// process is gone.
+fn claim(name: &str, try_lock: impl Fn() -> std::result::Result<(), TryLockError>) -> Result<()> {
     let give_up = Instant::now() + Duration::from_secs(1);
     loop {
-        match file.try_lock() {
+        match try_lock() {
             Ok(()) => return Ok(()),
             Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
                 thread::sleep(Duration::from_millis(20));
             }
             Err(TryLockError::WouldBlock) => return Err(KernelError::VolumeBusy(name.into())),
-            // Some shared folders have no locks. Running unguarded beats not running.
-            Err(TryLockError::Error(e)) if e.kind() == io::ErrorKind::Unsupported => return Ok(()),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
+            Err(TryLockError::Error(source)) => {
+                return Err(KernelError::VolumeLock {
+                    name: name.into(),
+                    source,
+                });
+            }
         }
     }
 }
@@ -477,13 +532,67 @@ mod tests {
     }
 
     #[test]
+    fn a_project_grant_does_not_decide_where_the_service_listens() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        fs::create_dir(root.join("work")).unwrap();
+        let kernel = LinuxKernel::from_settings(|name| match name {
+            "AKASH_ADDR" => Some("0.0.0.0:7777".into()),
+            "AKASH_PROJECT" => Some(root.join("work").into()),
+            "AKASH_DATA" | "AKASH_KEYS" => Some(root.join(name).into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(kernel.projects()[0].name(), "work");
+    }
+
+    #[test]
+    fn only_explicit_non_overlapping_startup_grants_are_accepted() {
+        use serde_json::json;
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let a = root.join("a");
+        let b = root.join("b");
+        fs::create_dir_all(a.join("child")).unwrap();
+        fs::create_dir(&b).unwrap();
+        let start = |grants: serde_json::Value| {
+            LinuxKernel::from_settings(|name| match name {
+                "AKASH_DATA" | "AKASH_KEYS" => Some(root.join(name).into()),
+                "AKASH_PROJECTS" => Some(grants.to_string().into()),
+                _ => None,
+            })
+        };
+        let kernel = start(json!([{"path": a}, {"path": b}])).unwrap();
+        assert_eq!(kernel.projects()[0].name(), "a");
+        assert_eq!(kernel.projects()[1].name(), "b");
+        for grants in [
+            json!([{"path":a},{"path":a.join("child")}]),
+            json!([{"path":a.join("child")},{"path":a}]),
+            json!([{"path":a,"command":"test"}]),
+            json!([{"path":b,"bridge":b}]),
+            json!([{"path":root.join("AKASH_KEYS")}]),
+        ] {
+            assert!(start(grants).is_err());
+        }
+    }
+
+    #[test]
+    fn a_volume_that_cannot_be_locked_is_refused() {
+        let without_locks = || Err(TryLockError::Error(io::ErrorKind::Unsupported.into()));
+        assert!(matches!(
+            claim("store", without_locks),
+            Err(KernelError::VolumeLock { name, .. }) if name == "store"
+        ));
+    }
+
+    #[test]
     fn settings_are_strict_about_the_clock_and_relaxed_about_empty_values() {
         let folder = std::env::temp_dir().join(format!("akash-settings-{}", std::process::id()));
         let start = |now: &'static str| {
             LinuxKernel::from_settings(|name| match name {
                 "AKASH_NOW_MS" => Some(now.into()),
                 "AKASH_ADDR" => Some("".into()),
-                "AKASH_PROJECT" => None,
+                "AKASH_PROJECT" | "AKASH_PROJECTS" => None,
                 _ => Some(folder.join(name).into()),
             })
         };

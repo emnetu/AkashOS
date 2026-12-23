@@ -2,6 +2,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::{DrillTarget, Item, ItemId, Live, LiveCatalog, ViewSpec};
 
+/// `POST /api/enter`. Delivered by the launcher in the window's URL fragment.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowTicket {
+    pub ticket: String,
+}
+
+/// Returned only by the ticket exchange. Send on API calls until the service restarts.
+#[derive(Serialize, Deserialize)]
+pub struct WindowProof {
+    pub proof: String,
+}
+
+pub const WINDOW_HEADER: &str = "x-akash-window";
+
 /// `GET /api/boot?utc_offset_min=-480`
 ///
 /// The offset is the person's local time zone. The first boot plants the sample

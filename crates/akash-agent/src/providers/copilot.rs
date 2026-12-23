@@ -1,6 +1,7 @@
 use std::{
     env,
     path::{Path, PathBuf},
+    pin::{Pin, pin},
     process::Stdio,
     sync::Arc,
     time::Duration,
@@ -18,17 +19,27 @@ use copilot_sdk::{
         AccountSetActiveRequest, AuthenticateMethod,
     },
 };
+use serde_json::json;
 use tokio::{
     process::{Child, Command},
+    sync::oneshot,
     task::JoinHandle,
     time::timeout,
 };
 use zeroize::Zeroizing;
 
 use super::{
-    Call, Problem, model,
+    Call, Problem, TURN_TIMEOUT,
+    chatgpt::random,
+    model,
     vault::{Access, Identity, Profile, Record},
 };
+
+#[cfg(test)]
+mod tests;
+
+// For each step of ending a conversation.
+const END_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl Profile {
     fn collect(home: PrivateScratch) -> Call<Self> {
@@ -117,16 +128,36 @@ fn cli_command(home: Option<&Path>) -> Command {
     command
 }
 
-// Use the installed CLI over the SDK's stream transport. Each request owns its
-// child; cancelling or timing out drops it along with the in-flight session.
+// The running CLI, or what a test puts in its place.
+enum Program {
+    Installed(Box<Child>),
+    #[cfg(test)]
+    StandIn(tokio::task::JoinSet<()>),
+}
+
+impl Program {
+    async fn kill(&mut self) -> Call<()> {
+        match self {
+            Self::Installed(child) => child.kill().await.map_err(|_| Problem::Cli),
+            #[cfg(test)]
+            Self::StandIn(task) => {
+                task.shutdown().await;
+                Ok(())
+            }
+        }
+    }
+}
+
+// Use the installed CLI over the SDK's stream transport. Each operation owns
+// its child, which ends with it.
 struct Runtime {
     client: Client,
-    child: Child,
+    program: Program,
     home: Option<PrivateScratch>,
 }
 
 impl Runtime {
-    async fn start(home: Option<PrivateScratch>) -> Call<Self> {
+    fn launch(home: Option<&Path>) -> Call<(Client, Program)> {
         // Never launch in the user's project or inherit unrelated service secrets.
         #[cfg(windows)]
         let cwd = env::var_os("SystemRoot")
@@ -134,7 +165,7 @@ impl Runtime {
             .ok_or(Problem::Cli)?;
         #[cfg(not(windows))]
         let cwd = PathBuf::from("/");
-        let mut child = cli_command(home.as_ref().map(PrivateScratch::path))
+        let mut child = cli_command(home)
             .current_dir(&cwd)
             .args([
                 "--server",
@@ -156,22 +187,52 @@ impl Runtime {
         let writer = child.stdin.take().ok_or(Problem::Cli)?;
         let client =
             Client::from_streams(ClientMode::Empty, reader, writer, cwd).map_err(failure)?;
+        Ok((client, Program::Installed(child.into())))
+    }
+
+    async fn start(home: Option<PrivateScratch>) -> Call<Self> {
+        let dir = home.as_ref().map(PrivateScratch::path);
+        #[cfg(not(test))]
+        let (client, program) = Self::launch(dir)?;
+        // No test reaches the installed CLI by accident.
+        #[cfg(test)]
+        let (client, program) = tests::launch(dir)?;
         client
             .verify_protocol_version()
             .await
             .map_err(|_| Problem::Cli)?;
         Ok(Self {
             client,
-            child,
+            program,
             home,
         })
     }
 
     async fn into_home(mut self) -> Call<Option<PrivateScratch>> {
         if self.home.is_some() {
-            self.child.kill().await.map_err(|_| Problem::Cli)?;
+            self.program.kill().await?;
         }
         Ok(self.home.take())
+    }
+
+    /// Ends the CLI and leaves nothing of the conversation on the disk, or says so.
+    async fn end(self, id: &str) -> Call<()> {
+        let call = |method| {
+            let params = json!({"sessionId": id});
+            timeout(END_TIMEOUT, self.client.call(method, Some(params)))
+        };
+        // Delete it even if the CLI won't let go of it first.
+        let _ = call("session.detach").await;
+        let deleted = matches!(
+            call("session.delete").await,
+            Ok(Ok(reply)) if reply["success"] != false
+        );
+        match self.into_home().await? {
+            // The conversation was in there too.
+            Some(home) => home.close().map_err(|_| Problem::Scratch),
+            None if deleted => Ok(()),
+            None => Err(Problem::Undeleted),
+        }
     }
 
     async fn signed_in(&self) -> Call<Option<Access>> {
@@ -316,39 +377,92 @@ pub(super) async fn complete(
         None if fresh_home(kernel)?.is_some() => return Err(Problem::SignIn),
         None => None,
     };
-    let runtime = Runtime::start(home).await?;
-    let session = runtime
-        .client
-        .create_session(config(system))
-        .await
-        .map_err(failure)?;
-    // Device authorization saves the account but does not activate it. Select
-    // only the saved identity, for this session, without changing CLI defaults.
-    let accounts = session.rpc().account();
-    let active = accounts.get_active().await.map_err(failure)?;
-    if !active.is_some_and(|a| a.account_id == account.id) {
-        accounts
-            .set_active(AccountSetActiveRequest {
-                account_id: account.id.clone(),
-            })
+    let turn = Turn {
+        id: uuid::Builder::from_random_bytes(random(kernel)?)
+            .into_uuid()
+            .to_string(),
+        account: account.id.clone(),
+        config: config(system),
+        input: input.to_owned(),
+    };
+    // A task of its own: a request that nobody waits for any more still has a
+    // conversation to delete.
+    let (mut reply, answer) = oneshot::channel();
+    tokio::spawn(async move {
+        let result = turn.run(home, reply.closed()).await;
+        let _ = reply.send(result);
+    });
+    answer.await.map_err(|_| Problem::Cli)?
+}
+
+// The CLI keeps a conversation on the disk until it is told to delete it.
+struct Turn {
+    id: String,
+    account: String,
+    config: CreateSessionOptions,
+    input: String,
+}
+
+impl Turn {
+    async fn run(
+        self,
+        home: Option<PrivateScratch>,
+        dropped: impl Future<Output = ()>,
+    ) -> Call<String> {
+        let mut dropped = pin!(dropped);
+        let runtime = tokio::select! {
+            biased;
+            _ = &mut dropped => return Err(Problem::Timeout),
+            runtime = Runtime::start(home) => runtime?,
+        };
+        let id = self.id.clone();
+        let answer = self.ask(&runtime.client, dropped).await;
+        let ended = runtime.end(&id).await;
+        let answer = answer?;
+        ended.map(|()| answer)
+    }
+
+    async fn ask(
+        self,
+        client: &Client,
+        dropped: Pin<&mut impl Future<Output = ()>>,
+    ) -> Call<String> {
+        // Not cut short: a conversation must exist before it can be deleted.
+        let create = client.create_session(self.config.with_session_id(self.id));
+        let session = timeout(TURN_TIMEOUT, create)
             .await
-            .map_err(|_| Problem::SignIn)?;
+            .map_err(|_| Problem::Timeout)?
+            .map_err(failure)?;
+        let question = async {
+            // Device authorization saves the account but does not activate it. Select
+            // only the saved identity, for this session, without changing CLI defaults.
+            let accounts = session.rpc().account();
+            let active = accounts.get_active().await.map_err(failure)?;
+            if !active.is_some_and(|a| a.account_id == self.account) {
+                accounts
+                    .set_active(AccountSetActiveRequest {
+                        account_id: self.account,
+                    })
+                    .await
+                    .map_err(|_| Problem::SignIn)?;
+            }
+            let reply = session.send_and_wait(self.input).await;
+            let event = reply.map_err(failure)?.ok_or(Problem::InvalidOutput)?;
+            event.data["content"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(Problem::InvalidOutput)
+        };
+        tokio::select! {
+            biased;
+            _ = dropped => {
+                // Or the CLI could still be writing to what is deleted next.
+                let _ = timeout(END_TIMEOUT, session.abort()).await;
+                Err(Problem::Timeout)
+            }
+            answer = question => answer,
+        }
     }
-    let reply = session.send_and_wait(input.to_owned()).await;
-    session.disconnect().await.map_err(failure)?;
-    runtime
-        .client
-        .delete_session(session.id())
-        .await
-        .map_err(failure)?;
-    if let Some(home) = runtime.into_home().await? {
-        home.close().map_err(|_| Problem::Scratch)?;
-    }
-    let event = reply.map_err(failure)?.ok_or(Problem::InvalidOutput)?;
-    event.data["content"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or(Problem::InvalidOutput)
 }
 
 fn failure(error: Error) -> Problem {
@@ -370,8 +484,10 @@ fn failure(error: Error) -> Problem {
     }
 }
 
+/// For the live tests only: from here on, this test uses the installed CLI.
 #[cfg(test)]
 pub(super) async fn existing_account() -> Call<Access> {
+    tests::use_installed();
     Runtime::start(None)
         .await?
         .signed_in()

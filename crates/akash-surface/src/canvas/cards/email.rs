@@ -36,6 +36,13 @@ fn open(item: &Item) -> DrillTarget {
     }
 }
 
+/// Anybody can write under any name, so the address stands beside it, and in full: the end
+/// is the part that gives a stranger away.
+fn address(mail: &Email) -> impl IntoView + use<> {
+    let address = mail.from.address.clone();
+    address.map(|address| view! { <span class="small quiet address">{address}</span> })
+}
+
 /// Whether the view has said it already, right above.
 fn is_heard(gist: &str, heard: &str) -> bool {
     heard.contains(typeset(gist).trim_end_matches('.'))
@@ -97,6 +104,7 @@ fn letter((mail, item): (Email, Item), heard: &str) -> impl IntoView + use<> {
             {mail.needs_reply.then(|| view! { <Turned why="" /> })}
             <div class="margin">
                 <p class="name">{mail.from.name.clone()}</p>
+                {address(&mail)}
                 <p class="small quiet">{mail.from.role}</p>
                 <p class="small quiet">{when}</p>
                 {mail.needs_reply.then(|| view! { <p class="small waits">"Waiting for a reply"</p> })}
@@ -205,6 +213,7 @@ fn slip(desk: Desk, slip: Slip) -> impl IntoView {
         words,
     } = slip;
     let sent = mail.sent_ms;
+    let address = address(&mail);
     view! {
         <li
             class="sheet slip"
@@ -218,6 +227,7 @@ fn slip(desk: Desk, slip: Slip) -> impl IntoView {
                 {mail.needs_reply.then(|| view! { <Turned why=REPLY /> })}
                 <span class="slip-from small">
                     <b>{mail.from.name.clone()}</b>
+                    {address}
                     <time class="quiet">{move || desk.clock.get().stamp(sent)}</time>
                 </span>
                 {gist.map(|gist| view! { <span class="gist">{gist}</span> })}
@@ -231,6 +241,7 @@ fn inbox(mail: Vec<(Email, Item)>) -> impl IntoView {
     let desk = Desk::expect();
     let long = mail.len() > 14;
     let clock = desk.clock.get_untracked();
+    let shared = shared_names(&mail);
     let mut days: Vec<(String, Vec<(Email, Item)>)> = Vec::new();
     for entry in mail {
         let day = clock.day(entry.0.sent_ms);
@@ -249,7 +260,7 @@ fn inbox(mail: Vec<(Email, Item)>) -> impl IntoView {
                         <section>
                             <h3 class="small quiet">{day}</h3>
                             <ol>
-                                {list.into_iter().map(|entry| credit(desk, entry)).collect_view()}
+                                {list.into_iter().map(|entry| credit(desk, entry, &shared)).collect_view()}
                             </ol>
                         </section>
                     }
@@ -259,7 +270,17 @@ fn inbox(mail: Vec<(Email, Item)>) -> impl IntoView {
     }
 }
 
-fn credit(desk: Desk, (mail, item): (Email, Item)) -> impl IntoView {
+/// Names that more than one address writes under.
+fn shared_names(mail: &[(Email, Item)]) -> Vec<String> {
+    let senders = || mail.iter().map(|(mail, _)| &mail.from);
+    let shared = senders().filter(|one| {
+        senders().any(|other| one.name == other.name && one.address != other.address)
+    });
+    shared.map(|one| one.name.clone()).collect()
+}
+
+fn credit(desk: Desk, (mail, item): (Email, Item), shared: &[String]) -> impl IntoView + use<> {
+    let unclear = shared.contains(&mail.from.name).then(|| address(&mail));
     let sent = mail.sent_ms;
     let unread = unread(desk, item.clone());
     view! {
@@ -270,7 +291,9 @@ fn credit(desk: Desk, (mail, item): (Email, Item)) -> impl IntoView {
             data-call=mail.needs_reply.to_string()
         >
             <Drill class="credit" to=open(&item)>
-                <span class="credit-name">{mail.from.name.clone()}</span>
+                <span class="credit-name">
+                    {mail.from.name.clone()} {unclear}
+                </span>
                 <span class="credit-mark">
                     {mail.needs_reply.then(|| view! { <Turned why=REPLY /> })}
                 </span>

@@ -814,6 +814,96 @@ async fn dropping_the_response_stream_cancels_a_stalled_provider() {
     assert_eq!(server.calls.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test]
+async fn disconnecting_stops_a_running_request_to_that_provider_only() {
+    let ids = [ProviderId::Claude, ProviderId::Gpt];
+    for (id, other) in [(ids[0], ids[1]), (ids[1], ids[0])] {
+        let server = stand_in(id, Script::Stall).await;
+        let agent = open(Arc::new(MemoryKernel::new(0).unwrap()), &server);
+        agent.fs.put(mail().hits.remove(0).item).unwrap();
+        let key = server.input.clone();
+        agent.connect(id, Connect::ApiKey { key }).await.unwrap();
+        let (tx, mut rx) = mpsc::channel(12);
+        let ask = agent.ask(drill(false), Some(id), tx);
+        tokio::pin!(ask);
+        tokio::select! {
+            _ = server.started.notified() => {}
+            _ = &mut ask => panic!("Stalled provider unexpectedly returned"),
+        }
+        agent.disconnect(other).await.unwrap();
+        assert!(timeout(Duration::from_millis(50), &mut ask).await.is_err());
+        agent.disconnect(id).await.unwrap();
+        timeout(Duration::from_secs(3), ask).await.unwrap();
+        let mut reason = None;
+        while let Some(event) = rx.recv().await {
+            match event {
+                AgentEvent::Notice { notice } => reason = Some(notice.reason),
+                AgentEvent::View { .. } => panic!("Answered after disconnecting"),
+                _ => {}
+            }
+        }
+        assert_eq!(reason, Some(NoticeReason::ProviderRejected));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_is_not_saved_if_its_provider_is_disconnected_during_the_check() {
+    let id = ProviderId::Claude;
+    let (checking, answer) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let check = {
+        let (checking, answer) = (checking.clone(), answer.clone());
+        move |Path(model): Path<String>| async move {
+            checking.notify_one();
+            answer.notified().await;
+            Json(json!({ "id": model }))
+        }
+    };
+    let app = Router::new().route("/v1/models/{id}", get(check));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut agent = sample_agent();
+    agent.providers.api.endpoint = Some(format!("http://{}/v1", listener.local_addr().unwrap()));
+    let agent = Arc::new(agent);
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let connect = || {
+        let (agent, key) = (agent.clone(), generated_input());
+        tokio::spawn(async move { agent.connect(id, Connect::ApiKey { key }).await })
+    };
+    let key_arrives = async || {
+        let arrival = timeout(Duration::from_secs(10), checking.notified());
+        arrival.await.expect("The key was never checked");
+    };
+    let connected = async || {
+        let state = agent.providers().await.remove(0).state;
+        matches!(state, ProviderState::Connected { .. })
+    };
+    for _ in 0..5 {
+        // Only a disconnect during the check counts, not an earlier one.
+        agent.disconnect(id).await.unwrap();
+        let window = connect();
+        key_arrives().await;
+        answer.notify_one();
+        window.await.unwrap().unwrap();
+        assert!(connected().await);
+
+        let window = connect();
+        key_arrives().await;
+        agent.disconnect(id).await.unwrap();
+        answer.notify_one();
+        let problem = window.await.unwrap().unwrap_err();
+        assert_eq!(problem.to_string(), Problem::Disconnected.to_string());
+        assert!(!connected().await);
+
+        // At the same moment, either window can come first.
+        let window = connect();
+        key_arrives().await;
+        answer.notify_one();
+        agent.disconnect(id).await.unwrap();
+        let _ = window.await.unwrap();
+        assert!(!connected().await);
+    }
+    server.abort();
+}
+
 fn sample_agent() -> Agent {
     let kernel = Arc::new(MemoryKernel::new(1_797_984_000_000).unwrap());
     let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());

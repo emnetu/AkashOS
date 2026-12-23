@@ -31,16 +31,38 @@ RUN set -eu; \
     rm -rf /tmp/copilot.tgz /tmp/home /tmp/unpacked
 
 FROM base AS tools
+# wasm-bindgen has to be the version in Cargo.lock, wasm-opt the one Trunk was made for.
+# Trunk finds them here, and --offline below stops the build if a version doesn't fit.
 RUN set -eu; \
-    case "$(uname -m)" in \
-      x86_64)  sum=8c2ace46d7aac385096fee7e6905047a6b449b7917031f2b91e9a1caf437b827 ;; \
-      aarch64) sum=019e6cf750622bdf6c3e56da1d0913ac63cf0a303a532aa46ad9d61c1b9252a0 ;; \
+    machine="$(uname -m)"; \
+    case "$machine" in \
+      x86_64)  trunk=8c2ace46d7aac385096fee7e6905047a6b449b7917031f2b91e9a1caf437b827 \
+               bindgen=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f \
+               opt=b5bf1f0eaf17c63ee588ff7a5954dc8f6ce2c26989051c66f24dfe9ece3e46db ;; \
+      aarch64) trunk=019e6cf750622bdf6c3e56da1d0913ac63cf0a303a532aa46ad9d61c1b9252a0 \
+               bindgen=99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d \
+               opt=ba991f677edd9a21d2bc96c0144bc8ac5b112d4d98a3eb266e075e22e557df2a ;; \
       *) echo "AkashOS builds on x86-64 and arm64 computers." >&2; exit 1 ;; \
     esac; \
-    curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v0.22.3/trunk-$(uname -m)-unknown-linux-musl.tar.gz" -o /tmp/trunk.tgz; \
-    echo "$sum  /tmp/trunk.tgz" | sha256sum -c -; \
-    tar -xzf /tmp/trunk.tgz -C /usr/local/bin; \
-    rm /tmp/trunk.tgz
+    install_from() { \
+      curl -fsSL "https://github.com/$1" -o /tmp/tool.tgz; \
+      echo "$2  /tmp/tool.tgz" | sha256sum -c -; \
+      tar -xzf /tmp/tool.tgz -C /usr/local/bin --transform='s|.*/||' "$3"; \
+      rm /tmp/tool.tgz; \
+    }; \
+    install_from "trunk-rs/trunk/releases/download/v0.22.3/trunk-$machine-unknown-linux-musl.tar.gz" \
+      "$trunk" trunk; \
+    install_from "wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-$machine-unknown-linux-musl.tar.gz" \
+      "$bindgen" "wasm-bindgen-0.2.130-$machine-unknown-linux-musl/wasm-bindgen"; \
+    install_from "WebAssembly/binaryen/releases/download/version_131/binaryen-version_131-$machine-linux.tar.gz" \
+      "$opt" binaryen-version_131/bin/wasm-opt
+# Together the two builds need more than 4 GB of memory, which is about what Docker gets
+# on a Mac with 8. Where memory and swap come to less than 6 GB, they take turns.
+RUN printf '%s\n' '#!/bin/sh' \
+      "awk '/^(Mem|Swap)Total/ { kb += \$2 } END { exit kb < 6e6 }' /proc/meminfo \\" \
+      '  || exec flock /cargo/turn "$@"' \
+      'exec "$@"' > /usr/local/bin/in-turn \
+ && chmod +x /usr/local/bin/in-turn
 # The next two stages run at the same time and share their downloads. Cargo keeps its
 # lock in this folder, so all of it is shared: with only the registry they collide.
 ENV CARGO_HOME=/cargo
@@ -52,9 +74,11 @@ RUN find . -type f -exec touch {} +
 
 FROM tools AS surface
 RUN --mount=type=cache,id=akash-cargo,target=/cargo \
-    --mount=type=cache,id=akash-trunk,target=/root/.cache/trunk \
     --mount=type=cache,id=akash-surface,target=/src/target \
-    cd crates/akash-surface && trunk build --release --locked --dist /out/surface
+    set -eu; \
+    cargo fetch --locked --target wasm32-unknown-unknown --target "$(uname -m)-unknown-linux-gnu"; \
+    cd crates/akash-surface; \
+    in-turn trunk build --release --locked --offline --dist /out/surface
 
 FROM tools AS service
 # Optimising across crates made the program no faster and slightly larger, and every
@@ -65,7 +89,7 @@ ENV CC_aarch64_unknown_linux_musl=musl-gcc
 # All but the last step, while the surface is being built.
 RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     --mount=type=cache,id=akash-service,target=/src/target \
-    cargo build --release --locked -p akashd --lib --target "$(uname -m)-unknown-linux-musl"
+    in-turn cargo build --release --locked -p akashd --lib --target "$(uname -m)-unknown-linux-musl"
 COPY --from=surface /out/surface /surface
 RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     --mount=type=cache,id=akash-service,target=/src/target \

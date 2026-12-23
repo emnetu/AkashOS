@@ -1,0 +1,250 @@
+# Live workspaces
+
+Off by default. Only the person starting `akashd` can grant directories.
+Use a trusted **embedded** surface. A development folder makes startup with
+grants fail. The service's usual address policy applies: loopback on the
+host or in a VM, and a loopback-published port in Docker.
+`AKASH_PROJECT` grants one absolute path without a terminal. `AKASH_PROJECTS`
+is a JSON array of up to 16 disjoint grants, for example:
+
+```json
+[{"path":"/projects/river","bridge":"/bridges/river"},{"path":"/projects/lake"}]
+```
+
+Before enabling a workspace the launcher must say once:
+
+> Tools here can change every file in this folder and reach the internet and
+> other programs on this computer, just like programs you run yourself.
+
+Grant a dedicated local checkout, not a home directory or a parent of other
+projects. A terminal can read and change **everything in its grant**, including
+`.git`, hidden files and any sign-ins you placed there. The editor's file
+filters do not apply to commands. Keep credentials, private state, runtime
+sockets, hard links to outside files and nested mounts out of that folder.
+
+Use the same launcher and ticket exchange as the rest of AkashOS. Every live
+request needs the `X-Akash-Window` proof and a matching `Origin`, including
+reads and stream reconnects. Never send either the ticket or the proof to
+the workspace. Do not expose the service through a proxy.
+
+`GET /api/boot` returns the current `live.projects` and `live.terminals`.
+IDs are opaque, allocated with kernel randomness, stable through page reloads
+and invalid after service restart. A pin references an ID; **never** use a
+missing ID as a reason to open something. Show it as ended. No command,
+program, project path or terminal bytes are part of a pin or a view plan.
+
+## Terminal transport
+
+Direct same-origin JSON POSTs only. No forwarded host, CORS or navigation.
+Only a person's explicit action may start a shell or send input. Never feed
+item text, model output, URL parameters, clipboard reads or terminal replies
+back into this interface automatically.
+
+| Endpoint under `/api/live/terminal/` | Request | Response |
+|---|---|---|
+| `open` | `project_id`, `size: {cols, rows}` | `TerminalSession` |
+| `stream` | `session_id`, `after` (default 0) | `application/x-ndjson` |
+| `input` | `session_id`, `input` (1-8192 UTF-8 bytes, no added newline) | 204 |
+| `resize` | `session_id`, `size` (1-512 cells per axis) | 204 |
+| `close` | `session_id` | 204 |
+
+Unknown or expired ID: 410. No worker: 503, **never** a host shell.
+Serialize input requests; do not retry ambiguous writes. `open` takes no
+initial command. The service drains each PTY even with no listeners.
+`stream` emits `resized` (including the initial size), `output`, `gap` or
+`ended`, each with `seq`. Reconnect after the last processed sequence or
+replay from zero. Base64-decode each `bytes_b64` as bytes and feed the result
+to **one persistent** UTF-8/VT parser. Reset it on a gap. The service filters
+the byte stream before buffering it: it keeps screen drawing, colors, the
+alternate screen and cursor movement, not terminal queries, window operations
+or control strings (including titles, OSC 8 links and OSC 52 clipboard).
+Treat the result as untrusted: no HTML, automatic input, clipboard actions
+or link launches. Scrollback is not a screen snapshot; after a gap a
+full-screen program may need to redraw.
+
+The service supports 16 terminals and 32 stream readers. Each PTY keeps at
+most 1,024 events and 256 KiB of encoded output in memory. Closing a stream
+does not close its terminal. Closing the session or service drops the PTY
+and its private lease. The worker reaps that shell and its descendants.
+
+## Project files
+
+The same POST guard applies to these routes. All take `project_id` and
+`path`, a slash-separated path below the granted root. The terminal, editor
+and local repository all use the same files. There is no export or copy step.
+
+| Endpoint under `/api/live/` | Additional fields | Response |
+|---|---|---|
+| `list` | None; `path: ""` for root | Array of `{name, directory}` |
+| `read` | None | `{text, revision}` |
+| `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
+| `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
+
+Long-poll while a file is open. Polling reads at one-second intervals; a
+change to the bytes counts even if the timestamp and size stay the same.
+A deleted file returns 404. A stale save returns 409: do not overwrite the
+editor buffer on conflicts. Saves recheck the current bytes after flushing
+the draft, then atomically replace the original. An external editor is not
+locked out between the final check and the rename.
+
+Only existing regular UTF-8 text files up to 256 KiB can be edited. No NULs,
+absolute paths, traversal, links, private filenames, `.git`, alternate data
+streams, or hidden paths except `.gitignore` and `.gitattributes`. Linux
+also requires `openat2` without symlinks or mount crossings. Limit: 4,096
+directory entries, three concurrent blocking jobs and eight file watches.
+
+## Local repository
+
+`POST /api/live/repository` with `{project_id}` returns `branch` (null for a
+detached HEAD), `changes` (path, staged and unstaged states), `commits` (up
+to ten first-parent IDs and subjects, newest first) and `partial`. Display
+everything as text. If `partial` is true, some tracked files could not be
+compared; do not label the checkout clean. No repository returns 404.
+
+Only a local `.git` directory in the grant is used. Rust reads Git data via
+the kernel, never runs Git, never discovers parents or follows a gitdir
+pointer, and does not load config, hooks, alternates, remotes or accounts.
+This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
+local ignore files. Working bytes are compared literally: no filters or
+line-ending conversion. Renames appear as delete/add. Only editor-visible
+untracked files are listed. No linked worktrees, split or sparse indexes,
+submodule inspection, network requests, issues or pull requests.
+
+One scan at a time. Limits: 16,384 entries each for the tree, index and
+worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
+32 MiB decoded objects (2 MiB each), and 64 MiB of working files (8 MiB each).
+Over-limit metadata returns 413, malformed or unsupported data 422. Only
+the test fixtures and commands explicitly run in the terminal use Git itself.
+
+## Linux worker
+
+Build the optional Debian image only when a person enables a workspace.
+The normal scratch image still has no shell, Docker access or worker binary.
+Each terminal-enabled project gets **its own worker, network, home and socket volume**.
+Up to eight terminals in one project share its files, processes and home.
+Bash starts in `/work` without inherited environment, startup scripts or
+saved history. Git trusts `/work` in this image only. Git, curl, Vim, less,
+htop, Python 3 and the SSH client are installed. Put additional tools in
+`~/.local/bin` or `~/.cargo/bin`. Keep the home private to this project:
+tools and their own sign-ins survive container replacement. Never copy in
+the person's home, keys, agent socket or tokens.
+
+Use a fresh, ordinary user-defined Docker bridge for each worker. It has
+normal outbound DNS and TCP (including SSH), no required proxy and **no
+published ports**. The launcher must keep `akashd` and other containers
+off that network; only the launcher can check membership and port mappings.
+Reaching the host, including the AkashOS page and health check, is expected.
+The window proof, not network isolation, protects the data APIs.
+
+The service connects to `pty.sock` on its **read-only** bridge mount. The
+peers check Linux credentials and require separate PID namespaces. The
+worker matches the project device and inode before starting Bash on a
+controlling PTY. Only the master crosses the socket (`SCM_RIGHTS`); the
+connection then serves as a lease. Resize uses `TIOCSWINSZ`.
+
+Use Linux with cgroup v2, devpts, `openat2` and `/proc/thread-self/children`.
+The worker must be PID 1, with a read-only root, one virtual network link,
+no capabilities and finite memory and process limits. Never use `--init`,
+`--privileged`, shared PID or host networking, a Docker socket, extra mounts,
+`--volumes-from` or `akashd`'s environment. The only shared storage is the
+granted project and its socket volume. No service data, keys or scratch
+volume goes to the worker. Where these protections aren't available, omit
+`bridge` for a files-only grant. Do not run the worker directly on a host.
+
+### Docker check
+
+From the repository root, use **fresh, disposable** names for this network
+and these volumes. Never use a person's project or home for the test.
+Start the worker first: Docker initializes the volumes from the image with
+the required ownership. The smoke image contains tests, not the product.
+
+```sh
+docker build -f crates/akash-live/Dockerfile --target worker -t akash-pty .
+docker build -f crates/akash-live/Dockerfile --target smoke -t akash-pty-smoke .
+docker network create --driver bridge live-check-net
+docker run -d --name live-check --read-only --network live-check-net --cap-drop ALL \
+  --security-opt no-new-privileges --pids-limit 256 --cpus 2 --memory 1g --memory-swap 1g \
+  --mount type=volume,src=live-check-bridge,dst=/bridge \
+  --mount type=volume,src=live-check-home,dst=/home/workspace \
+  --mount type=volume,src=live-check-project,dst=/work \
+  --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=128m \
+  akash-pty
+docker exec live-check test -S /bridge/pty.sock
+docker network inspect -f '{{len .Containers}}' live-check-net
+docker port live-check
+```
+
+Wait for `test -S` to succeed. Expect one container and no port mappings.
+The test service runs on a different network. It opens the same project
+and gets the socket volume read-only.
+
+```sh
+docker run --rm --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --mount type=volume,src=live-check-bridge,dst=/bridge,readonly \
+  --mount type=volume,src=live-check-project,dst=/project \
+  --tmpfs /state:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=128m \
+  akash-pty-smoke
+```
+
+Require **one passed test**, not just exit code zero. It exchanges a ticket,
+starts Bash through the real router, checks isolation, `git status`, editor
+filters, bidirectional edits and filtered terminal output. It leaves Vim
+with an unsaved edit, htop and `python3 -m http.server` running, disconnects
+every reader, resizes, boots again and reattaches. It then saves from Vim,
+stops htop, suspends and resumes Python, reads the edit over workspace
+loopback and interrupts the server. It checks replay after 100,000 lines,
+close and child cleanup. Finally it runs `ssh -T git@github.com` with no
+identity or agent. An SSH `Permission denied (publickey)` is success; a
+network timeout is not. This requires outgoing DNS and TCP port 22.
+
+Recreate the worker with the same home and project volumes and a new bridge:
+`cat /work/shared.txt` should say `done` and `cat /home/workspace/smoke`
+should say `kept`. Remove only these test containers, volumes and the
+test network afterwards.
+
+Repeat with one protection missing at a time: drop `--read-only`,
+`--security-opt`, `--pids-limit` or both memory limits, disconnect the network,
+add a capability, omit a required mount, mount `/work` read-only or add an
+unrelated empty mount at `/keys`. The worker must exit before accepting a
+lease. A writable bridge in the service must fail startup. Wiring a different
+project to the same bridge must fail `open`, never open the wrong project.
+
+For a real grant, replace **both** test project mounts with
+`--mount "type=bind,src=$PROJECT,dst=...,bind-recursive=disabled"` using
+the same absolute host path, at `/work` in the worker and the grant path
+in `akashd`. Both UIDs (65531 worker, 65532 service, shared group 65532)
+need access to read and write there. Check access before starting; never
+silently change ownership or permissions on a person's files. Use a new
+bridge (65531:65532, 0750) for each pair and retain only that project's
+home (65531:65532, 0700) across runs. Only `akashd` has its usual private
+volumes, separate network and loopback-published browser port.
+
+### Browser lab
+
+For a manual window reload, keep the disposable worker above and use this
+test service **instead of** the smoke container. Only this target embeds
+the lab page and a checksum-pinned copy of xterm.js. There is no CDN or
+project-supplied script. Use an available loopback port for the lab service;
+the worker still has no published port.
+
+```sh
+docker build -f crates/akash-live/Dockerfile --target lab \
+  --build-context live-page=crates/akashd/lab/live -t akash-pty-lab .
+docker run -d --name live-window --read-only --cap-drop ALL \
+  --security-opt no-new-privileges -p 127.0.0.1:17777:7777 \
+  --mount type=volume,src=live-check-bridge,dst=/bridge,readonly \
+  --mount type=volume,src=live-check-project,dst=/project \
+  --tmpfs /state:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=128m \
+  akash-pty-lab
+```
+
+Capture `docker exec live-window /akashd window-ticket` in the launcher
+and open `http://127.0.0.1:17777/#enter=<ticket>`. Do not print or log the
+ticket or URL. The page removes the fragment before exchange. Start a shell,
+accept the warning once and run `git status`. In separate sessions start
+Vim with an unsaved edit, htop and `python3 -m http.server 8000 --bind 127.0.0.1`.
+Resize, detach, reload and explicitly **Attach** to each original ID. Check
+the edit, live counters, `Ctrl+Z`, `fg`, `Ctrl+C` and `q`. Use `curl` inside
+the workspace to check the server, not the browser. Reloading or switching
+sessions never creates a new shell. Only **End session** closes one.

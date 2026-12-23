@@ -8,10 +8,15 @@
 mod linux;
 mod memory;
 mod project;
+#[cfg(target_os = "linux")]
+mod pty;
+mod window;
 
 pub use linux::{LinuxKernel, PrivateScratch};
 pub use memory::MemoryKernel;
-pub use project::{Entry, Project};
+pub use project::{Entry, Project, Terminal, check_project_path};
+#[cfg(all(target_os = "linux", feature = "pty-worker"))]
+pub use pty::{SERVICE_UID, WORKER_UID, open_pty};
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 
@@ -25,12 +30,20 @@ pub enum KernelError {
     ScratchUnavailable,
     #[error("AKASH_SCRATCH must be a private, user-owned directory on tmpfs")]
     UnsafeScratch,
-    #[error("AKASH_PROJECT needs a dedicated local directory and a loopback listener")]
+    #[error("Each project needs a dedicated local directory separate from private state")]
     UnsafeProject,
     #[error("invalid volume name: {0}")]
     VolumeName(String),
     #[error("volume {0} is in use, probably by another running AkashOS")]
     VolumeBusy(String),
+    #[error(
+        "volume {name} cannot be locked, so a second AkashOS could damage it. \
+         Keep it in a Docker volume or point AKASH_DATA at a local disk"
+    )]
+    VolumeLock {
+        name: String,
+        source: std::io::Error,
+    },
     #[error("cannot listen on {address}: {source}")]
     Listen {
         address: String,
@@ -79,10 +92,13 @@ pub trait Kernel: Send + Sync + 'static {
     fn uptime_us(&self) -> u64;
     fn fill_random(&self, out: &mut [u8]) -> Result<()>;
     /// Opens a named volume, creating it when it does not exist. A volume has one
-    /// holder at a time; anyone else gets [`KernelError::VolumeBusy`].
+    /// holder at a time; anyone else gets [`KernelError::VolumeBusy`]. Where the system
+    /// cannot keep others out, it is refused with [`KernelError::VolumeLock`].
     fn volume(&self, name: &str) -> Result<Box<dyn Volume>>;
     /// A key that never leaves this machine, used to seal provider credentials.
     fn sealing_key(&self) -> Result<[u8; 32]>;
+    /// Atomically replace the launcher's private entry ticket, or remove it at shutdown.
+    fn set_window_ticket(&self, ticket: Option<&str>) -> Result<()>;
     /// In memory, gone at shutdown, readable only by this process's user.
     /// Allocate a separate [`PrivateScratch`] here for each child process.
     fn private_scratch(&self) -> Result<PathBuf> {
@@ -90,7 +106,12 @@ pub trait Kernel: Send + Sync + 'static {
     }
     /// Only the person starting AkashOS can grant a project. Never a path
     /// supplied by the surface, an item or an agent.
-    fn project(&self) -> Option<Arc<dyn Project>> {
+    fn projects(&self) -> &[Arc<dyn Project>] {
+        &[]
+    }
+    /// One file of a surface that is being worked on, as it is right now. A finished
+    /// AkashOS has its surface built in and needs no files.
+    fn surface_file(&self, _name: &str) -> Option<Vec<u8>> {
         None
     }
     /// The socket the surface connects to.

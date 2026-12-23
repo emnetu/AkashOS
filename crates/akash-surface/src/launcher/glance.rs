@@ -114,13 +114,20 @@ pub(super) fn Results(state: LauncherState) -> impl IntoView {
                             let (name, caption) = describe(&hit.item);
                             let related = format!("Related to {name}");
                             let subject = matches!(hit.item.body, ItemBody::Email(_));
+                            // Anybody can write under any name.
+                            let address = match &hit.item.body {
+                                ItemBody::Email(mail) => mail.from.address.clone(),
+                                _ => None,
+                            };
                             let selected = move || state.selected.get() == Some(i);
                             view! {
                                 <div class="glance-row" class:chosen=selected>
                                     <button type="button" id=format!("glance-{i}") role="option"
                                         aria-selected=move || selected().to_string()
                                         on:click=move |_| state.drill(i, false)>
-                                        <span class="name">{name}</span><span class:subject=subject>{caption}</span>
+                                        <span class="name">{name}</span>
+                                        {address.map(|address| view! { <span class="address">{address}</span> })}
+                                        <span class:subject=subject>{caption}</span>
                                     </button>
                                     <button type="button" aria-label=related class="glance-related"
                                         title="See related things (Shift + Enter)" on:click=move |_| state.drill(i, true)>

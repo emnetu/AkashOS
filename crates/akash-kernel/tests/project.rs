@@ -11,8 +11,8 @@ fn project(root: &Path) -> Arc<dyn Project> {
     kernel(root, "127.0.0.1:0")
         .with_project(root.join("work"))
         .unwrap()
-        .project()
-        .unwrap()
+        .projects()[0]
+        .clone()
 }
 
 #[test]
@@ -20,7 +20,7 @@ fn the_grant_is_explicit_local_and_separate_from_private_state() {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = tmp.path();
     let start = || kernel(root, "[::1]:7777");
-    assert!(start().project().is_none());
+    assert!(start().projects().is_empty());
     fs::create_dir(root.join("keys").join("child")).unwrap();
     for bad in [
         root.to_owned(),
@@ -32,11 +32,14 @@ fn the_grant_is_explicit_local_and_separate_from_private_state() {
     }
     let grant = project(root);
     assert!(grant.require_separate(&root.join("work")).is_err());
-    assert!(
-        kernel(root, "0.0.0.0:7777")
-            .with_project(root.join("work"))
-            .is_err()
-    );
+    fs::create_dir(root.join("other")).unwrap();
+    let grants = start()
+        .with_project(root.join("work"))
+        .unwrap()
+        .with_project(root.join("other"))
+        .unwrap();
+    assert_eq!(grants.projects().len(), 2);
+    assert!(grants.with_project(root.join("other")).is_err());
 }
 
 #[test]
@@ -52,6 +55,7 @@ fn only_project_files_can_be_read_or_replaced() {
     fs::write(root.join("other"), "outside").unwrap();
     fs::hard_link(root.join("other"), dir.join("alias")).unwrap();
     fs::write(dir.join("src/run.rs"), "hello").unwrap();
+    fs::write(dir.join("src/wrong\u{202e}txt"), "outside").unwrap();
     for bad in [
         "../other",
         "src/../../other",
@@ -62,6 +66,7 @@ fn only_project_files_can_be_read_or_replaced() {
         "src//run.rs",
         "src/run.rs:stream",
         "src/run.rs.",
+        "src/wrong\u{202e}txt",
         "alias",
         ".git/config",
         ".git/HEAD",
@@ -79,7 +84,9 @@ fn only_project_files_can_be_read_or_replaced() {
         grant.git_file("HEAD", 100).unwrap(),
         b"ref: refs/heads/main"
     );
-    assert_eq!(grant.list("src").unwrap()[0].name, "run.rs");
+    let listed = grant.list("src").unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "run.rs");
     assert_eq!(grant.read("src/run.rs", 5).unwrap(), b"hello");
     assert_eq!(
         grant.read("src/run.rs", 4).unwrap_err().kind(),
@@ -94,7 +101,7 @@ fn only_project_files_can_be_read_or_replaced() {
         ErrorKind::AlreadyExists
     );
     assert_eq!(fs::read(dir.join("src/run.rs")).unwrap(), b"new");
-    assert_eq!(fs::read_dir(dir.join("src")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(dir.join("src")).unwrap().count(), 2);
 }
 
 #[test]

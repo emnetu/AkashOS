@@ -1,12 +1,26 @@
-use std::{panic, sync::Arc};
+use std::{io::Write, panic, sync::Arc};
 
 use akash_kernel::LinuxKernel;
 use akashd::Surface;
 
 static BUNDLED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/surface.rs"));
 
+fn main() -> anyhow::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if let Some(command) = args.next() {
+        if command != "window-ticket" || args.next().is_some() {
+            anyhow::bail!("Usage: akashd [window-ticket]");
+        }
+        let ticket = LinuxKernel::window_ticket()
+            .map_err(|_| anyhow::anyhow!("Run AkashOS before opening its window."))?;
+        writeln!(std::io::stdout().lock(), "{ticket}")?;
+        return Ok(());
+    }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -22,12 +36,15 @@ async fn main() -> anyhow::Result<()> {
         );
     }));
 
-    let surface = match std::env::var_os("AKASH_SURFACE").filter(|folder| !folder.is_empty()) {
-        Some(folder) => Surface::Folder(folder.into()),
-        None if BUNDLED.is_empty() => Surface::Folder("crates/akash-surface/dist".into()),
-        None => Surface::Bundled(BUNDLED),
+    let mut kernel = LinuxKernel::from_env()?;
+    let folder = std::env::var_os("AKASH_SURFACE").filter(|folder| !folder.is_empty());
+    let surface = if folder.is_none() && !BUNDLED.is_empty() {
+        Surface::Bundled(BUNDLED)
+    } else {
+        kernel = kernel.with_surface(folder.unwrap_or("crates/akash-surface/dist".into()));
+        Surface::Folder
     };
-    akashd::serve(Arc::new(LinuxKernel::from_env()?), surface, stopped()).await
+    akashd::serve(Arc::new(kernel), surface, stopped()).await
 }
 
 /// Ctrl-C, or the system asking politely. In a container this process is the first one,
