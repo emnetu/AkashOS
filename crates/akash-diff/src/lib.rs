@@ -105,11 +105,14 @@ fn compare(before: &str, after: &str, file: bool) -> Result<Vec<DiffHunk>> {
         }
         let (removed, added) = lines[start..].split_at_mut(edit.before.len());
         for (a, b) in removed.iter_mut().zip(added) {
-            words(a, b)?;
+            mark_words(a, b);
+            let count = a.changed.len() + b.changed.len();
+            if file && count > spans {
+                omit_words(a, b);
+                continue;
+            }
             let budget = if file { &mut spans } else { &mut remaining };
-            *budget = budget
-                .checked_sub(a.changed.len() + b.changed.len())
-                .ok_or(Error::Limit)?;
+            *budget = budget.checked_sub(count).ok_or(Error::Limit)?;
         }
         for i in 0..suffix {
             let pos = edit.before.end + i;
@@ -132,12 +135,27 @@ pub fn line(raw: &str, old: Option<u32>, new: Option<u32>) -> DiffLine {
     DiffLine::new(text, ending, old.map(|n| n + 1), new.map(|n| n + 1))
 }
 
-fn words(old: &mut DiffLine, new: &mut DiffLine) -> Result<()> {
+fn omit_words(old: &mut DiffLine, new: &mut DiffLine) {
+    for line in [old, new] {
+        line.changed = Vec::new();
+        line.words_omitted = true;
+    }
+}
+
+/// Mark one replacement pair. A minified line must not hide the rest of the file.
+pub fn mark_words(old: &mut DiffLine, new: &mut DiffLine) {
+    for line in [&mut *old, &mut *new] {
+        line.changed.clear();
+        line.words_omitted = false;
+    }
+    if old.text == new.text {
+        return;
+    }
     let mut input = InternedInput::default();
     input.update_before(old.text.split_word_bounds().take(MAX_OUTPUT + 1));
     input.update_after(new.text.split_word_bounds().take(MAX_OUTPUT + 1));
     if input.before.len() + input.after.len() > MAX_OUTPUT {
-        return Err(Error::Limit);
+        return omit_words(old, new);
     }
     let offsets = |tokens: &[Token]| {
         let mut pos = 0;
@@ -165,7 +183,6 @@ fn words(old: &mut DiffLine, new: &mut DiffLine) -> Result<()> {
             });
         }
     }
-    Ok(())
 }
 
 /// Percentage of words in common, in order. For rename detection, require
@@ -189,6 +206,22 @@ pub fn word_similarity(old: &str, new: &str) -> u32 {
 mod tests {
     use super::*;
     use akash_proto::DiffLineKind;
+
+    #[test]
+    fn an_oversized_pair_only_loses_its_own_word_marks() {
+        let long = "go();".repeat(5000);
+        let before = format!("{long}\nnext one\n");
+        let after = "short\nnext two\n";
+        for compare in [diff_text, diff_file] {
+            let diff = compare(&before, after).unwrap();
+            let lines = &diff[0].lines;
+            assert_eq!(lines[0].text, long);
+            assert!(lines[0].words_omitted && lines[2].words_omitted);
+            assert!(lines[0].changed.is_empty() && lines[2].changed.is_empty());
+            assert!(!lines[1].words_omitted && !lines[3].words_omitted);
+            assert_eq!(lines[3].changed, [TextSpan { start: 5, end: 8 }]);
+        }
+    }
 
     #[test]
     fn only_an_opened_file_can_replace_twenty_thousand_lines() {
