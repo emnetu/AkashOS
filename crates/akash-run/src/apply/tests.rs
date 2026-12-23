@@ -306,6 +306,12 @@ async fn one_file_that_can_not_be_changed_keeps_all_the_others_out() {
         .filter(|(_, is)| *is != FileOutcome::Restored);
     let blocked: Vec<_> = blocked.map(|(path, _)| path).collect();
     assert_eq!(blocked, ["b.md"]);
+    let shown = now(&runs, &run.run_id);
+    let why = conflict(runs.undo(&run.run_id));
+    let refused = "Nothing was undone, because of b.md. It is read-only, or can't be changed \
+                   safely.";
+    assert_eq!(why, refused);
+    assert_eq!(now(&runs, &run.run_id), shown);
     read_only(&b, false);
     let undone = runs.undo(&run.run_id).unwrap();
     assert_eq!(undone.run.state, RunState::Ready);
