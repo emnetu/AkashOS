@@ -194,10 +194,10 @@
   .check::after { content:""; position:absolute; inset:-8px; }
   .check > svg {
     width:18px; height:18px; border-radius:var(--radius-mark); background:transparent;
-    box-shadow:inset 0 0 0 var(--stroke) var(--pressable-edge); stroke:var(--on-action); stroke-width:2;
+    box-shadow:inset 0 0 0 calc(var(--stroke)*1px) color-mix(in srgb,var(--pressable) 72%,transparent); stroke:var(--on-action); stroke-width:2;
     stroke-dasharray:1 2; stroke-dashoffset:1.1; transition:background-color var(--quick),box-shadow var(--quick);
   }
-  .check:hover > svg { box-shadow:inset 0 0 0 var(--stroke) var(--pressable); }
+  .check:hover > svg { box-shadow:inset 0 0 0 calc(var(--stroke)*1px) var(--pressable); }
   /* The box fills, and then the tick is drawn into it. It goes at once. */
   .check[aria-checked="true"] > svg {
     background:var(--pressable); box-shadow:none; stroke-dashoffset:0;
@@ -207,6 +207,9 @@
   .table td > .check { position:absolute; left:0; top:calc(var(--space-2-half) + (1lh - 18px) / 2); }
   .table tr[data-done] td:first-child .link { color:var(--quiet); font-weight:var(--weight-body); }
   .table tr[data-done] td:first-child .link:hover { color:var(--action-hover); }
+
+  /* What can be done with one whole thing, below its text. */
+  .w-answer-letter > * + .line { margin-top:var(--space-4); }
 
   /* The keys are at a row, not at its box alone. */
   .table[data-ticks] tbody tr:has(:focus-visible) { background:var(--wash); }
