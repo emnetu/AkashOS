@@ -235,9 +235,14 @@ marks would exceed the remaining span budget also sets `words_omitted`.
 
 `POST /api/live/repository` with `{project_id}` returns `branch` (null for a
 detached HEAD), `changes` (path, staged and unstaged states), `commits` (up
-to ten first-parent IDs and subjects, newest first) and `partial`. Display
-everything as text. If `partial` is true, some tracked files could not be
-compared; do not label the checkout clean. No repository returns 404.
+to ten first-parent IDs and subjects, newest first), `skipped` and `partial`.
+Display everything as text. No repository returns 404.
+
+Both status and `diff` report how many working files Git was told to leave
+out (`assume-unchanged` or `skip-worktree`) as `skipped`, zero if absent.
+The count respects a requested path. Staged changes remain visible; comparisons
+between stored versions skip nothing. If `skipped` is nonzero or `partial`
+is true, do not label the checkout clean.
 
 `POST /api/live/branches {project_id}` lists up to 4,096 local `branches`
 as `{name, id}`, plus `current` (null if detached). A new, unborn branch

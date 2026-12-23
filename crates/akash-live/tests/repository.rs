@@ -368,6 +368,52 @@ async fn a_real_checkout_before_and_after_packing() {
 }
 
 #[tokio::test]
+async fn working_comparisons_report_files_git_was_told_to_leave_out() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "main"]);
+    for name in ["local", "sparse", "visible"] {
+        fs::write(work.join(name), "before").unwrap();
+    }
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Start"]);
+    git(&["update-index", "--assume-unchanged", "local"]);
+    git(&["update-index", "--skip-worktree", "sparse"]);
+    fs::write(work.join("local"), "different").unwrap();
+    fs::remove_file(work.join("sparse")).unwrap();
+    assert_eq!(git(&["status", "--porcelain"]), "");
+    let status = workspace.repository(project.clone()).await.unwrap();
+    assert!(status.changes.is_empty());
+    assert_eq!(status.skipped, 2);
+
+    fs::write(work.join("visible"), "after").unwrap();
+    let compare = |comparison, path: Option<&str>| {
+        workspace.diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path: path.map(str::to_owned),
+            comparison,
+            allow_private: false,
+        })
+    };
+    for comparison in [Comparison::Working, Comparison::Unstaged] {
+        let diff = compare(comparison.clone(), None).await.unwrap();
+        assert_eq!(diff.skipped, 2);
+        assert_eq!(diff.files.len(), 1);
+        assert_eq!(diff.files[0].path, "visible");
+        let one = compare(comparison, Some("local")).await.unwrap();
+        assert_eq!(one.skipped, 1);
+        assert!(one.files.is_empty());
+    }
+    let staged = compare(Comparison::Staged, None).await.unwrap();
+    assert_eq!(staged.skipped, 0);
+    git(&["update-index", "--no-assume-unchanged", "local"]);
+    let status = workspace.repository(project).await.unwrap();
+    assert_eq!(status.skipped, 1);
+    assert_eq!(status.changes.len(), 2);
+}
+
+#[tokio::test]
 async fn packed_trees_share_one_work_allowance_per_inspection() {
     let (root, workspace, project) = workspace();
     let work = root.path().join("work");
