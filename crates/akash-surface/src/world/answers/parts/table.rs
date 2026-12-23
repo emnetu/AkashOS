@@ -35,7 +35,7 @@ pub fn Table(
     /// What they are: "messages".
     noun: &'static str,
     /// Ticks a record off, or takes it back.
-    #[prop(optional)]
+    #[prop(optional, into)]
     turn: Option<Callback<(String, bool)>>,
 ) -> impl IntoView {
     let here = Here::expect();
