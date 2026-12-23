@@ -65,24 +65,8 @@ fn outcomes(result: RunResult) -> Vec<(String, FileOutcome)> {
     files.map(|file| (file.path, file.result)).collect()
 }
 
-/// Every file of a project with its text, and every folder.
 fn all(lab: &Lab) -> BTreeMap<String, String> {
-    fn collect(folder: &Path, name: &str, found: &mut BTreeMap<String, String>) {
-        for entry in fs::read_dir(folder).unwrap() {
-            let entry = entry.unwrap();
-            let name = format!("{name}{}", entry.file_name().to_str().unwrap());
-            if entry.file_type().unwrap().is_dir() {
-                let name = format!("{name}/");
-                collect(&entry.path(), &name, found);
-                found.insert(name, String::new());
-            } else {
-                found.insert(name, fs::read_to_string(entry.path()).unwrap());
-            }
-        }
-    }
-    let mut found = BTreeMap::new();
-    collect(&lab.project(), "", &mut found);
-    found
+    everything(&lab.project())
 }
 
 fn checkpoints(lab: &Lab, runs: &Runs) -> usize {

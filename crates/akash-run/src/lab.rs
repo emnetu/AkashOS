@@ -1,8 +1,9 @@
 //! What the tests share: a project on disk, runs in it, and stand-ins for agents.
 
 use std::{
+    collections::BTreeMap,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -219,6 +220,29 @@ pub(crate) fn kinds(runs: &Runs, run: &Run) -> Vec<RunStepKind> {
     let steps = runs.get(&run.run_id).unwrap().steps;
     assert!(steps.iter().map(|step| step.seq).eq(1..=run.steps));
     steps.into_iter().map(|step| step.kind).collect()
+}
+
+/// Every file below a folder with its text, and every folder and link.
+pub(crate) fn everything(folder: &Path) -> BTreeMap<String, String> {
+    fn collect(folder: &Path, name: &str, found: &mut BTreeMap<String, String>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            let name = format!("{name}{}", entry.file_name().to_str().unwrap());
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                let name = format!("{name}/");
+                collect(&entry.path(), &name, found);
+                found.insert(name, String::new());
+            } else if kind.is_symlink() {
+                found.insert(name, "a link".into());
+            } else {
+                found.insert(name, fs::read_to_string(entry.path()).unwrap());
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    collect(folder, "", &mut found);
+    found
 }
 
 pub(crate) fn conflict<T>(result: crate::Result<T>) -> String {
