@@ -2,7 +2,7 @@ use akash_proto::{Deed, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, 
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::{Asked, Crew, New, Thing, areas, things_in};
+use super::{Asked, Crew, New, Thing, areas, question, things_in, together};
 use crate::live;
 
 pub(super) fn card(crew: Crew, run: &Run) -> New {
@@ -47,6 +47,102 @@ pub(super) fn reach(project: &str, practice: bool) -> String {
     } else {
         format!("{copy} What it reads goes to the model’s provider.")
     }
+}
+
+#[component]
+pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
+    let questions = Memo::new(move |_| {
+        crew.runs.with(|runs| {
+            let groups = together::waiting(runs);
+            let asked = groups.first().and_then(|group| Asked::of(group[0]))?;
+            let total = groups.iter().map(Vec::len).sum::<usize>();
+            let label = match (total, groups.len()) {
+                (1, _) => "One agent asks".into(),
+                (n, 1) => format!("{n} agents ask one question"),
+                (n, m) => format!("{n} agents ask {m} questions"),
+            };
+            Some((asked, label))
+        })
+    });
+    view! {
+        <section class="w-agents-follow" aria-label="All agents">
+            <div class="w-agents-roll">
+                <ul class="w-agents-grid" aria-label="Agents">
+                    <For
+                        each=move || crew.runs.with(|runs| runs.iter().map(|run| run.run_id.clone()).collect::<Vec<_>>())
+                        key=|id| id.clone()
+                        children=move |id| view! { <Person crew id /> }
+                    />
+                </ul>
+            </div>
+            <footer class="w-agents-actions">
+                {move || questions.get().map(|(asked, label)| view! {
+                    <button class="primary" data-first on:click=move |_| crew.show(asked.clone())>
+                        <kbd aria-hidden="true">"F8"</kbd> {label}
+                    </button>
+                })}
+                <button class="secondary w-agents-back" on:click=move |_| crew.world.close(thing)>
+                    <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
+                </button>
+            </footer>
+        </section>
+    }
+}
+
+#[component]
+fn Person(crew: Crew, id: RunId) -> impl IntoView {
+    let Some(run) = crew.find(&id) else {
+        return ().into_any();
+    };
+    let id = StoredValue::new(id);
+    let status = Memo::new(move |_| {
+        crew.runs.with(|all| {
+            let run = all.iter().find(|r| id.with_value(|id| *id == r.run_id))?;
+            Some((run.because.clone(), run.state))
+        })
+    });
+    let read = move || crew.follow(&id.get_value());
+    let toggle = move || crew.toggle(id.get_value());
+    let key = move |e: web_sys::KeyboardEvent| {
+        if question::plain(&e) && !e.shift_key() && e.key() == "F9" {
+            e.prevent_default();
+            if !e.repeat() {
+                toggle();
+            }
+        }
+    };
+    let label = format!("{} · {}", run.project, crew.label(&run));
+    let scope = if run.by == RunAgent::Practice {
+        "Only its copy. No model."
+    } else {
+        "Only its copy. Its provider gets what it reads."
+    };
+    view! {
+        <li on:keydown=key>
+            <div>
+                <button class="link" on:click=move |_| read()>{label}</button>
+                <p><q dir="auto">{run.task}</q></p>
+                <p class:needs=move || matches!(status.get(), Some((_, RunState::NeedsYou)))>
+                    {move || status.get().map(|(line, _)| line)}
+                </p>
+                <small>{scope}</small>
+            </div>
+            {move || {
+                let label = match status.get()?.1 {
+                    RunState::Working | RunState::NeedsYou => "Stop",
+                    RunState::Stopped | RunState::Failed => "Go on",
+                    _ => return None,
+                };
+                Some(view! {
+                    <button class="secondary" aria-keyshortcuts="F9"
+                        disabled=move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)))
+                        on:click=move |e| if e.is_trusted() { toggle(); }>
+                        <kbd aria-hidden="true">"F9"</kbd> {label}
+                    </button>
+                })
+            }}
+        </li>
+    }.into_any()
 }
 
 #[component]
@@ -117,7 +213,7 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
                 <p role="status"><strong>{now}</strong></p>
                 {said}
                 <p class="w-agents-quiet">{scope}</p>
-                <button class="w-agents-link" aria-controls=step_id.clone()
+                <button class="link" aria-controls=step_id.clone()
                     aria-expanded=move || read.get().to_string()
                     on:click=move |_| read.update(|open| *open = !*open)>
                     {move || if read.get() { "Hide steps" } else { "Show steps" }}
@@ -130,12 +226,12 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
             </div>
             <footer class="w-agents-actions">
                 {move || question.get().map(|(asked, open)| view! {
-                    <button class:w-agents-go=open on:click=move |_| crew.show(asked.clone())>
+                    <button class=if open { "primary" } else { "secondary" } on:click=move |_| crew.show(asked.clone())>
                         {if open { "Answer the question" } else { "See the question" }}
                     </button>
                 })}
                 <Show when=move || matches!(state.get(), Some(RunState::Working | RunState::NeedsYou | RunState::Stopped | RunState::Failed))>
-                    <button aria-keyshortcuts="F9" on:click=stop disabled=pending>
+                    <button class="secondary" aria-keyshortcuts="F9" on:click=stop disabled=pending>
                         <kbd aria-hidden="true">"F9"</kbd>
                         {let name = name.clone(); move || match state.get() {
                             Some(RunState::Stopped | RunState::Failed) => format!("Let {name} go on"),
@@ -178,7 +274,7 @@ fn Steps(crew: Crew, id: StoredValue<RunId>, count: Memo<Option<u32>>) -> impl I
         None => view! { <p role="status">"Getting the steps…"</p> }.into_any(),
         Some(Err(message)) => view! {
             <p role="alert">{message}</p>
-            <button class="w-agents-link" on:click=move |_| again.update(|n| *n += 1)>
+            <button class="link" on:click=move |_| again.update(|n| *n += 1)>
                 "Try again"
             </button>
         }

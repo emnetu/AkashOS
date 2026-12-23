@@ -190,7 +190,7 @@ pub(super) fn Prepare(
             <div class="w-agents-roll w-agents-stack">
                 <label class="w-agents-field">
                     "In"
-                    <select aria-label="Project" disabled=pending
+                    <select class="field" aria-label="Project" disabled=pending
                         on:change=move |event| selected.set(event_target_value(&event).parse().ok())>
                         <option value="">"Choose a project"</option>
                         {move || projects.get().into_iter().map(|(key, name)| view! {
@@ -200,7 +200,7 @@ pub(super) fn Prepare(
                 </label>
                 <label class="w-agents-field">
                     "What should the agent do?"
-                    <input type="text" data-first data-field="task" aria-label="What should the agent do?"
+                    <input class="field" type="text" data-first data-field="task" aria-label="What should the agent do?"
                         autocomplete="off" maxlength="8000" readonly=pending prop:value=task
                         on:input=move |e| task.set(event_target_value(&e)) on:keydown=key />
                 </label>
@@ -212,12 +212,12 @@ pub(super) fn Prepare(
                 <p>"It follows a script instead of doing your task. It asks one question and can add a practice file. Nothing in your project changes until you review it and put it in."</p>
             </div>
             <footer class="w-agents-actions">
-                <button class="w-agents-go" disabled=move || pending.get() || missing()
+                <button class="primary" disabled=move || pending.get() || missing()
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { press(); }>
                     <kbd aria-hidden="true">"Enter"</kbd>
                     {move || if pending.get() { "Starting…" } else { "Start practice agent" }}
                 </button>
-                <button class="w-agents-back" on:click=move |_| world.close(thing)>
+                <button class="secondary w-agents-back" on:click=move |_| world.close(thing)>
                     <kbd aria-hidden="true">"Esc"</kbd>
                     {move || if pending.get() { "Back to your line" } else { "Cancel" }}
                 </button>

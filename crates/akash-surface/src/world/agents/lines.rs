@@ -58,7 +58,12 @@ fn finding(found: RunFinding) -> impl IntoView {
     }
 }
 
-pub(super) fn show(q: RunQuestion, who: &str, pick: Signal<Option<u32>>) -> AnyView {
+pub(super) fn show(
+    q: RunQuestion,
+    who: &str,
+    pick: Signal<Option<u32>>,
+    people: AnyView,
+) -> AnyView {
     let open = q.state == QuestionState::Open;
     let place = match q.state {
         QuestionState::Answered {
@@ -101,6 +106,7 @@ pub(super) fn show(q: RunQuestion, who: &str, pick: Signal<Option<u32>>) -> AnyV
                 <p class="w-agents-quiet">"The agent didn’t point to a line."</p>
             })}
             {open.then_some(preview)}
+            {people}
             {(open && !q.found.is_empty()).then(|| view! {
                 <div class="w-agents-block">
                     <strong>{head}</strong>

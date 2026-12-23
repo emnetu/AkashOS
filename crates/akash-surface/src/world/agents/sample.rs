@@ -3,8 +3,9 @@
 use std::{collections::HashMap, time::Duration};
 
 use akash_proto::{
-    QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunChoice, RunDetail, RunFinding, RunId,
-    RunLines, RunPlace, RunQuestion, RunReply, RunStart, RunState, RunStep, RunStepKind, Said,
+    ProjectId, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunChoice, RunDetail,
+    RunFinding, RunId, RunLines, RunPlace, RunQuestion, RunReply, RunStart, RunState, RunStep,
+    RunStepKind, Said,
 };
 use leptos::prelude::*;
 use web_sys::UrlSearchParams;
@@ -23,6 +24,7 @@ pub(super) const SWAP: &str = "sample-swap";
 enum Moment {
     Start,
     Following,
+    Twelve,
     Question,
     Withdrawn,
 }
@@ -43,6 +45,7 @@ impl Sample {
         let moment = match options.get("fixture")?.as_str() {
             "start-agent" => Moment::Start,
             "agent" => Moment::Following,
+            "twelve" => Moment::Twelve,
             "agents" => Moment::Question,
             "withdrawn" => Moment::Withdrawn,
             _ => return None,
@@ -58,7 +61,9 @@ impl Sample {
         for place in crew.world.places.get_untracked() {
             place.standing.update(|s| s.needs.clear());
         }
-        if self.moment == Moment::Following {
+        if self.moment == Moment::Twelve {
+            crew.runs.set(twelve());
+        } else if self.moment == Moment::Following {
             let mut run = kite();
             run.project = "Harbor".into();
             run.question = None;
@@ -235,12 +240,11 @@ impl Sample {
     }
 }
 
-pub(super) fn name(run: &Run) -> &'static str {
-    if run.run_id.0.starts_with("practice-") {
-        "Practice agent"
-    } else {
-        "Kite"
-    }
+pub(super) fn name(run: &Run) -> &str {
+    run.run_id
+        .0
+        .strip_prefix("sample-")
+        .unwrap_or("Practice agent")
 }
 
 fn finding(path: &str, line: u32, says: &str) -> RunFinding {
@@ -342,7 +346,7 @@ pub(super) fn kite() -> Run {
         state: QuestionState::Open,
     };
     Run {
-        run_id: RunId("sample-kite".into()),
+        run_id: RunId("sample-Kite".into()),
         project_id: None,
         project: "Skerry".into(),
         task: "People whose boat is cancelled can swap their ticket.".into(),
@@ -368,6 +372,124 @@ pub(super) fn kite() -> Run {
         left_out: 0,
         can_undo: false,
     }
+}
+
+pub(super) fn twelve() -> Vec<Run> {
+    let invoice = |word: &str, total: &str| {
+        vec![
+            edit(
+                "prices.toml",
+                3,
+                "show_prices = \"\"",
+                &format!("show_prices = \"{word}\""),
+            ),
+            edit("invoice.html", 31, "Total", total),
+        ]
+    };
+    let choices = vec![
+        choice(
+            "without tax, and the tax below",
+            "What companies expect. Every invoice gets one line longer.",
+            invoice("without tax", "Tax 25 %, then Total"),
+        ),
+        choice(
+            "with tax",
+            "People see what they pay. Companies have to work out the rest for their books.",
+            invoice("with tax", "Total, 25 % tax included"),
+        ),
+        choice(
+            "as the customer needs it",
+            "Right for both. 40 of your 212 customers don’t say which they are.",
+            vec![
+                edit(
+                    "prices.toml",
+                    3,
+                    "show_prices = \"\"",
+                    "show_prices = \"by customer\"",
+                ),
+                edit(
+                    "customers.csv",
+                    1,
+                    "name, address, language",
+                    "name, address, language, company",
+                ),
+            ],
+        ),
+    ];
+    let mut runs = Vec::new();
+    for (who, doing, minute) in [
+        ("Moss", "the invoice itself", 17 * 60 + 52),
+        ("Wren", "the email it comes with", 17 * 60 + 58),
+        ("Pip", "the reminder after 14 days", 18 * 60 + 5),
+    ] {
+        let first = QuestionId(format!("sample-tax-{who}"));
+        let asked_ms = minute * MINUTE;
+        let mut run = kite();
+        run.run_id = RunId(format!("sample-{who}"));
+        run.project = "Ledger".into();
+        run.project_id = Some(ProjectId("ledger".into()));
+        run.task = "Make invoices ready for Norway.".into();
+        run.started_ms = (16 * 60 + 10) * MINUTE;
+        run.since_ms = asked_ms;
+        run.last.at_ms = asked_ms;
+        run.last.text = "Asked about prices.toml.".into();
+        run.last.path = Some("prices.toml".into());
+        run.question = Some(RunQuestion {
+            question_id: first.clone(),
+            first,
+            asked_ms,
+            doing: Said(doing.into()),
+            before: Said("On an invoice, prices are shown ".into()),
+            after: Said(".".into()),
+            place: Some(RunPlace {
+                path: "prices.toml".into(),
+                line: 3,
+                first_line: 1,
+                lines: ["currency = \"NOK\"", "tax = 25", "show_prices = \"\""]
+                    .map(str::to_owned)
+                    .into(),
+            }),
+            found: vec![finding(
+                "old/invoices.md",
+                14,
+                "9 show prices without tax, 5 with.",
+            )],
+            choices: choices.clone(),
+            suggestion: Some(Said("most of your old invoices do it that way".into())),
+            waiting: Said(
+                "If you leave it, nothing wrong goes out. Invoices for Norway just aren’t ready."
+                    .into(),
+            ),
+            outdated: vec![],
+            state: QuestionState::Open,
+        });
+        runs.push(run);
+    }
+    for (who, project, task) in [
+        ("Kite", "Harbor", "Make tickets swappable."),
+        ("Rue", "Ferry", "Show the free seats."),
+        ("Tarn", "Tidewater", "Add the tides around Iceland."),
+        ("Odd", "Pantry", "Put the winter hours on the page."),
+        ("Lark", "Lantern", "Give each lamp its own name."),
+        ("Sable", "Postcard", "Find the missing return address."),
+        ("Nell", "Cartwheel", "Show only the bikes for hire."),
+        ("Fenn", "Almanac", "Make reminders use local time."),
+        ("Moth", "Kite", "Check the wind table."),
+    ] {
+        let mut run = kite();
+        run.run_id = RunId(format!("sample-{who}"));
+        run.project = project.into();
+        run.task = task.into();
+        run.state = RunState::Working;
+        run.question = None;
+        run.because = format!("Reading a copy of {project}.");
+        run.last.text.clone_from(&run.because);
+        run.last.kind = RunStepKind::Read;
+        run.last.path = None;
+        run.read = 1;
+        runs.push(run);
+    }
+    runs
 }
 
 impl Sample {
@@ -425,7 +547,11 @@ impl Sample {
                     run,
                     state,
                     RunStepKind::Resumed,
-                    "It goes on from where it was.",
+                    if state == RunState::NeedsYou {
+                        "Waiting for your answer."
+                    } else {
+                        "It goes on from where it was."
+                    },
                 );
                 if id.0.starts_with("practice-") && run.question.is_none() {
                     self.ask_later(crew, id.clone());

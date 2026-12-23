@@ -6,6 +6,7 @@ mod lines;
 mod question;
 mod sample;
 mod start;
+mod together;
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,6 +27,7 @@ use super::{
 use crate::{canvas::cards::format::Clock, live};
 use follow::Following;
 use question::{Draft, Question};
+use together::Group;
 
 const ATTENTION: &str = "agents/question";
 
@@ -59,7 +61,7 @@ struct Crew {
     sample: Option<sample::Sample>,
     runs: RwSignal<Vec<Run>>,
     pending: RwSignal<HashSet<RunId>>,
-    current: RwSignal<Option<Asked>>,
+    current: RwSignal<Option<Group>>,
     drafts: StoredValue<HashMap<Asked, (QuestionId, Draft)>>,
 }
 
@@ -156,13 +158,30 @@ impl Crew {
     }
 
     fn show(self, asked: Asked) {
-        let Some(run) = self.find(&asked.run) else {
+        let group = self
+            .runs
+            .with_untracked(|runs| Group::for_question(runs, asked));
+        let Some(run) = self.find(&group.lead.run) else {
             self.world.trouble("That agent isn’t here any more.");
             return;
         };
-        let changed = self.current.with_untracked(|q| q.as_ref() != Some(&asked));
-        self.current.set(Some(asked));
-        let name = self.label(&run);
+        let changed = self.current.with_untracked(|q| q.as_ref() != Some(&group));
+        let name = if group.count() == 1 {
+            self.label(&run)
+        } else {
+            let practice = if run.by == RunAgent::Practice {
+                " practice"
+            } else {
+                ""
+            };
+            let sample = if self.sample.is_some() {
+                " · Sample data"
+            } else {
+                ""
+            };
+            format!("{}{practice} agents{sample}", group.count())
+        };
+        self.current.set(Some(group));
         let new = New {
             id: ATTENTION.into(),
             title: name.clone(),
@@ -222,6 +241,34 @@ impl Crew {
         }
     }
 
+    fn toggle(self, id: RunId) -> bool {
+        match self.find(&id).map(|run| run.state) {
+            Some(RunState::Working | RunState::NeedsYou) => {
+                self.world.run(Deed::StopRun { run: id })
+            }
+            Some(RunState::Stopped | RunState::Failed) => self.resume(id, None),
+            _ => return false,
+        }
+        true
+    }
+
+    fn toggle_question(self) {
+        let Some(group) = self.current.get_untracked() else {
+            return;
+        };
+        let Some(lead) = self.find(&group.lead.run) else {
+            return;
+        };
+        for member in group.members() {
+            if let Some(run) = self.find(&member.run)
+                && Asked::of(&run).as_ref() == Some(member)
+                && run.state == lead.state
+            {
+                self.toggle(member.run.clone());
+            }
+        }
+    }
+
     fn resume(self, id: RunId, words: Option<String>) {
         if let Some(sample) = self.sample {
             sample.resume(self, &id);
@@ -263,6 +310,7 @@ impl Crew {
 #[derive(Clone)]
 pub enum Body {
     Question,
+    All,
     Following(RunId),
     Prepare { project: Option<Key>, task: String },
 }
@@ -271,6 +319,7 @@ impl Body {
     pub fn size(&self) -> Size {
         match *self {
             Self::Question => Size { w: 906.0, h: 590.0 },
+            Self::All => Size { w: 966.0, h: 622.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
             Self::Prepare { .. } => Size { w: 534.0, h: 438.0 },
         }
@@ -280,6 +329,7 @@ impl Body {
         let crew = Crew::of(world);
         match self {
             Self::Question => view! { <Question crew thing /> }.into_any(),
+            Self::All => view! { <follow::All crew thing /> }.into_any(),
             Self::Following(id) => view! { <Following crew thing id /> }.into_any(),
             Self::Prepare { project, task } => {
                 view! { <start::Prepare crew thing project task /> }.into_any()
@@ -327,23 +377,21 @@ pub fn needs(world: World) -> Vec<(Need, Key)> {
     let crew = Crew::of(world);
     let places = world.places.get();
     crew.runs.with(|runs| {
-        runs.iter()
-            .filter_map(|run| {
-                let q = run
-                    .question
-                    .as_ref()
-                    .filter(|q| q.state == QuestionState::Open)?;
+        together::waiting(runs)
+            .into_iter()
+            .filter_map(|group| {
+                let run = group[0];
+                let q = run.question.as_ref()?;
                 let place = places
                     .iter()
                     .find(|p| crew.in_place(run, **p))
                     .or_else(|| places.iter().find(|p| p.desk))?;
-                let name = crew.label(run);
                 let need = Need {
                     id: format!("run:{}:{}", run.run_id.0, q.first.0),
-                    asks: format!("1 needs you, in {}", run.project),
+                    asks: format!("{} asks: “{}…{}”", crew.label(run), q.before.0, q.after.0),
                     since_ms: q.asked_ms,
                     by_ms: None,
-                    holds_up: vec![name],
+                    holds_up: group.iter().map(|r| crew.label(r)).collect(),
                     from: NeedFrom::Run {
                         run: run.run_id.clone(),
                     },
@@ -370,18 +418,20 @@ pub fn open_need(world: World, need: &Need) -> bool {
 pub fn next(world: World, backwards: bool) -> bool {
     let crew = Crew::of(world);
     let mut open = crew.runs.with_untracked(|runs| {
-        runs.iter()
-            .filter_map(|run| {
-                let q = run.question.as_ref()?;
-                (q.state == QuestionState::Open || backwards)
-                    .then_some((q.asked_ms, Asked::of(run)?))
-            })
-            .collect::<Vec<_>>()
+        let mut open = together::waiting(runs)
+            .iter()
+            .filter_map(|group| Asked::of(group[0]))
+            .collect::<Vec<_>>();
+        if backwards {
+            open.extend(runs.iter().filter_map(|run| {
+                (run.question.as_ref()?.state != QuestionState::Open).then(|| Asked::of(run))?
+            }));
+        }
+        open
     });
     if open.is_empty() {
         return false;
     }
-    open.sort_by_key(|(time, _)| *time);
     if backwards {
         open.reverse();
     }
@@ -393,9 +443,9 @@ pub fn next(world: World, backwards: bool) -> bool {
     let at = here
         .filter(|t| t.id.with_value(|id| id == ATTENTION))
         .and_then(|_| crew.current.get_untracked())
-        .and_then(|asked| open.iter().position(|(_, other)| *other == asked))
+        .and_then(|group| open.iter().position(|other| *other == group.lead))
         .map_or(0, |i| (i + 1) % open.len());
-    crew.show(open.swap_remove(at).1);
+    crew.show(open.swap_remove(at));
     true
 }
 
@@ -407,24 +457,19 @@ pub fn press(world: World, key: &Pressed) -> bool {
         return false;
     }
     let crew = Crew::of(world);
-    let Some(id) = key.thing.and_then(|thing| {
-        thing.body.with_value(|body| match body {
-            areas::Body::Agents(Body::Following(id)) => Some(id.clone()),
-            areas::Body::Agents(Body::Question) => crew.current.get_untracked().map(|q| q.run),
-            _ => None,
-        })
-    }) else {
+    let Some(thing) = key.thing else {
         return false;
     };
-    if event.repeat() {
-        return true;
+    match thing.body.get_value() {
+        areas::Body::Agents(Body::Following(id)) => event.repeat() || crew.toggle(id),
+        areas::Body::Agents(Body::Question) => {
+            if !event.repeat() {
+                crew.toggle_question();
+            }
+            true
+        }
+        _ => false,
     }
-    match crew.find(&id).map(|run| run.state) {
-        Some(RunState::Working | RunState::NeedsYou) => world.run(Deed::StopRun { run: id }),
-        Some(RunState::Stopped | RunState::Failed) => crew.resume(id, None),
-        _ => return false,
-    }
-    true
 }
 
 /// What can be done here and fits the words, for the asking field.
@@ -449,20 +494,39 @@ pub fn Rail() -> impl IntoView {
             [] => String::new(),
             [run] if run.by == RunAgent::Practice => "Practice agent".into(),
             [run] => crew.label(run),
+            all if all.iter().all(|r| r.by == RunAgent::Practice) => {
+                format!("{} practice agents", all.len())
+            }
             all => format!("{} agents", all.len()),
         })
     });
     let show = move |_| {
-        if let Some(id) = crew
-            .runs
-            .with_untracked(|runs| runs.first().map(|r| r.run_id.clone()))
-        {
+        let only = crew.runs.with_untracked(|runs| match runs.as_slice() {
+            [run] => Some(run.run_id.clone()),
+            _ => None,
+        });
+        if let Some(id) = only {
             crew.follow(&id);
+        } else {
+            world.open(
+                New {
+                    id: "agents/all".into(),
+                    title: if world.sample {
+                        "Agents · Sample data"
+                    } else {
+                        "Agents"
+                    }
+                    .into(),
+                    line: String::new(),
+                    body: areas::Body::Agents(Body::All),
+                },
+                None,
+            );
         }
     };
     view! {
         <Show when=move || !crew.runs.with(Vec::is_empty)>
-            <button class="w-agents-link" on:click=show>{label}</button>
+            <button class="link" on:click=show>{label}</button>
         </Show>
     }
 }
