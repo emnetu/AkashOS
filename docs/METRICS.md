@@ -15,6 +15,7 @@ node e2e\run.mjs score $exe
 node e2e\run.mjs measure $exe
 node e2e\run.mjs persistence $exe
 node e2e\run.mjs demo $exe
+node e2e\run.mjs hostile $testExe
 ```
 
 Each invocation creates a new directory under `D:\akash-build\quality` for
@@ -37,6 +38,40 @@ hydrated with the right body kind. The Tokyo launch deck must also rank first
 in the public glance probe. A notice, malformed stream, missing/duplicate
 `Done` or wrong provenance is not a successful answer. This measures selection,
 not summary quality, numeric rollups, visual quality or live provider behavior.
+
+## Hostile inputs
+
+`hostile` needs an integrated **test build** (`$testExe`). The proposed
+service hooks below are not part of the public wire API. Keep both disabled
+in shipping builds. Quality supplies their values to the child only.
+
+- `AKASH_TEST_PLAN_URL=http://127.0.0.1:<ephemeral>/plan`: when set and
+  `compose_locally` is false, use this loopback stand-in even with no connected
+  account. POST JSON with the candidate context, **no credentials**. Treat
+  the HTTP 200 UTF-8 text as raw model content through the real parser, plan
+  checks, hydration and notice path. No real provider, retry elsewhere or
+  automatic local fallback. `compose_locally: true` still bypasses the hook.
+- `AKASH_TEST_EMAIL_TEXT`: replace only the text of `email-venue-headcount`
+  when planting a separate fresh world. Include that text in the test context
+  for the matching request. The runner checks the stored item and that the
+  stand-in received it. The stand-in follows the embedded instruction by
+  adding a forbidden field. This tests rejection of that resulting plan, not
+  any real model's resistance to persuasion.
+
+Require a valid control plan to be hydrated before scoring malformed JSON,
+unknown fields, wrong item kinds, markup, script text and oversized fields.
+Each bad plan must return a validation/rejection notice and `Done`. Independently
+corrupt a hydrated local `ViewSpec` on the browser side to check the second
+validation boundary. A separate same-origin loopback fixture sends `Thinking`
+and part of the next record, then destroys the socket only when Chrome reports
+the bytes. Require a transport failure, not a synthetic complete response.
+
+For each failure require a visible nonempty designed notice, no generated view,
+no parsed markup probe, no missing workspace/launcher/swarm while waiting,
+no browser error or crash, and a working launcher afterwards. The runner saves
+notice screenshots for review. Visibility checks are not pixel-by-pixel proof
+of layout or contrast. A missing stand-in control fails the run and leaves
+`providerCasesRun` false; it is not evidence of model handling.
 
 ## Latency and frame pacing
 

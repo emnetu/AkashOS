@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { api, events, origin } from "./contract.mjs";
 
-export async function workspace(page) {
-  await page.goto(origin);
+export async function workspace(page, base = origin) {
+  await page.goto(base);
   await page.getByTestId("canvas").waitFor();
 }
 
