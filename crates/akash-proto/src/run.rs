@@ -341,6 +341,9 @@ pub struct RunReview {
     pub run_id: RunId,
     /// Stands for exactly what this review shows. Applying needs it.
     pub revision: String,
+    /// Why nothing of it can be applied now, in one sentence: the agent is still at work, it
+    /// is in the project already, or there would be no way back. `None` when it can.
+    pub why_not: Option<String>,
     /// What the agent says about exactly this change. `None` when it was stopped or failed
     /// before it could say anything, or is still at work.
     pub handed: Option<RunHandover>,
