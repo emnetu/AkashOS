@@ -352,9 +352,15 @@ Bash starts in `/work` with a clean environment. Its `~/.bashrc` and
 person's home. By default Bash appends history at each prompt so concurrent
 shells keep their commands even after **End session**. A leading space
 keeps a command out of history. The project's `.bashrc` can change these
-defaults. Git trusts `/work` in this image only. Git, curl, Vim, less,
-htop, Python 3 and the SSH client are installed. Put additional tools in
-`~/.local/bin` or `~/.cargo/bin`. Keep the home private to this project:
+defaults. Git trusts `/work` in this image only. A C and C++ compiler with
+make, pkg-config and OpenSSL's headers, Node with npm, Python 3 with venv,
+Git, ripgrep, jq, curl, Vim, less, htop and the SSH client are installed.
+Everything else goes into the home: rustup works as it is, `npm install -g`
+puts programs into `~/.local/bin`, and `~/.cargo/bin` is on the path too.
+Everybody gets the same image; one of a person's own is for later.
+When the programs in a project together reach their memory or process limit,
+its terminals say so before the next prompt (`limits.bash`).
+Keep the home private to this project:
 tools and their own sign-ins survive container replacement. Never copy in
 the person's home, keys, agent socket or tokens.
 
@@ -406,7 +412,7 @@ docker run -d --name live-check --read-only --network live-check-net --cap-drop 
   --mount type=volume,src=live-check-bridge,dst=/bridge \
   --mount type=volume,src=live-check-home,dst=/home/workspace \
   --mount type=volume,src=live-check-project,dst=/work \
-  --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=128m \
+  --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
   akash-pty
 docker exec live-check test -S /bridge/pty.sock
 docker network inspect -f '{{len .Containers}}' live-check-net
