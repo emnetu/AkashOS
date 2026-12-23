@@ -37,8 +37,9 @@ person's things and runs the agent. The surface draws whatever the agent compose
 4. The plan is checked against the card library.
 5. The service swaps each id for the real item, producing a `ViewSpec`. A model
    can choose what to show, but it cannot put an invented email or number on a card.
-   Its title, summary and notes are its own prose. They carry no markup or links, but
-   being valid does not make them true.
+   Its title, summary and notes are its own prose. They carry no markup or links, and
+   their numbers and dates must match the shown items. What is said about those numbers
+   is not checked, so being valid does not make a sentence true.
 6. The surface checks the `ViewSpec` again and the swarm gathers into it.
 
 If any check fails, the person sees a designed notice.
