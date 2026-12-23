@@ -68,18 +68,11 @@ impl Looked {
     /// Every changed file in its three versions.
     pub fn compared(&self) -> impl Iterator<Item = Compared<'_>> {
         self.places.files.iter().zip(&self.now).map(|(file, now)| {
-            let start = file.versions.start.as_deref();
-            let now = match now {
+            file.compared(match now {
                 Ok(now) => now.as_ref().map(|(data, _)| &data[..]),
                 // What the agent did is shown even when there is nothing to compare it with.
-                Err(_) => start,
-            };
-            Compared::new(
-                start,
-                file.versions.agent.as_deref(),
-                now,
-                file.edits.clone(),
-            )
+                Err(_) => file.versions.start.as_deref(),
+            })
         })
     }
 
@@ -143,6 +136,20 @@ fn has_key(data: &[u8]) -> bool {
     std::str::from_utf8(data).is_ok_and(holds_a_key)
 }
 
+/// Why the person can't decide about a result as the run stands.
+pub(crate) fn not_now(record: &Record) -> Option<&'static str> {
+    match record.state {
+        RunState::Working => {
+            Some("It is still at work. Stop it first, or wait until it is finished.")
+        }
+        RunState::NeedsYou => Some("It waits for an answer from you. Give it, or stop the agent."),
+        _ if record.state == RunState::Applied || record.applied.is_some() => {
+            Some("It is in the project already.")
+        }
+        _ => None,
+    }
+}
+
 impl Runs {
     /// The whole result, also of an agent that is still at work and after it was applied.
     pub fn review(&self, run: &RunId) -> Result<RunReview> {
@@ -154,29 +161,20 @@ impl Runs {
     }
 
     fn why_not(&self, record: &Record, project: &dyn Project, looked: &Looked) -> Option<String> {
-        let why = match record.state {
-            RunState::Working => {
-                "It is still at work. Stop it first, or wait until it is finished."
+        let nothing = (looked.places.count() == 0).then_some("It changed nothing.");
+        if let Some(why) = not_now(record).or(nothing) {
+            return Some(why.into());
+        }
+        // Only trying it shows whether something can be kept.
+        match self.0.checkpoints.keep(project, &[], "Before a review") {
+            Ok(kept) => {
+                self.forget_checkpoint(&kept);
+                None
             }
-            RunState::NeedsYou => "It waits for an answer from you. Give it, or stop the agent.",
-            _ if looked.places.count() == 0 => "It changed nothing.",
-            _ if record.state == RunState::Applied || record.applied.is_some() => {
-                "It is in the project already."
-            }
-            // Only trying it shows whether something can be kept.
-            _ => match self.0.checkpoints.keep(project, &[], "Before a review") {
-                Ok(kept) => {
-                    self.forget_checkpoint(&kept);
-                    return None;
-                }
-                Err(error) => {
-                    return Some(format!(
-                        "Nothing can be applied, because there would be no way back. {error}"
-                    ));
-                }
-            },
-        };
-        Some(why.into())
+            Err(error) => Some(format!(
+                "Nothing can be applied, because there would be no way back. {error}"
+            )),
+        }
     }
 
     /// One changed file in full.

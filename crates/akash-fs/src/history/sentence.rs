@@ -3,25 +3,37 @@
 use akash_proto::{
     HistoryTarget,
     HistoryVersion::{self, Item, Memory, Pin, Settings},
-    ItemBody, Live, Placement, PlacementContent, RecordedSetting,
+    ItemBody, Live, Placement, PlacementContent, SettingName,
 };
 
 const LONGEST_NAME: usize = 80;
 
-/// What became of a thing, and the name it goes by in the sentence. `back` marks an undo.
+/// What became of a thing, and the name it goes by in the sentence. `back` marks an undo,
+/// but not one that takes back another undo: that does the same thing once more.
 pub(super) fn tell(
     target: &HistoryTarget,
     was: Option<&HistoryVersion>,
     is: Option<&HistoryVersion>,
     back: bool,
 ) -> Option<(String, Option<String>)> {
+    if let (Some(Settings { settings: was }), Some(Settings { settings: is })) = (was, is)
+        && let Some(name) = sayable(target)
+    {
+        let (was, is) = (was.get(name), is.get(name));
+        let sentence = if back {
+            is.as_before()
+        } else {
+            is.changed_from(&was)
+        };
+        return Some((sentence, None));
+    }
     let (title, nameless) = match is.or(was)? {
         Item { item } => (item.title.as_str(), kind(&item.body)),
         Pin { placement } => match &placement.content {
             PlacementContent::View { view } => (view.title.as_str(), "a view"),
             PlacementContent::Live { live, .. } => ("", live_kind(live)),
         },
-        Settings { .. } => ("", setting(target)),
+        Settings { .. } => ("", "your name"),
         Memory { .. } => ("", "a memory"),
     };
     let again = if back { " back" } else { "" };
@@ -69,19 +81,13 @@ fn live_kind(live: &Live) -> &'static str {
     }
 }
 
-fn setting(target: &HistoryTarget) -> &'static str {
-    match target {
-        HistoryTarget::Setting { setting } => match setting {
-            RecordedSetting::Name => "your name",
-            RecordedSetting::Appearance => "the appearance",
-            RecordedSetting::Theme => "the theme",
-            RecordedSetting::Motion => "the motion setting",
-            RecordedSetting::TextSize => "the text size",
-            RecordedSetting::CodeSize => "the text size for code",
-            RecordedSetting::WrapLines => "line wrapping",
-        },
-        _ => "a setting",
-    }
+/// The setting that has a sentence of its own. All of them do, except the person's name.
+fn sayable(target: &HistoryTarget) -> Option<SettingName> {
+    let HistoryTarget::Setting { setting } = target else {
+        return None;
+    };
+    let mut names = SettingName::ALL.into_iter();
+    names.find(|name| name.recorded() == Some(*setting))
 }
 
 /// How an item was marked, if nothing else about it is different.

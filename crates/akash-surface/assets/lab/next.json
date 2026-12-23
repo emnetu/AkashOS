@@ -14,6 +14,13 @@
   "noteTalk": "Notes from the call\n\nAmara wants the numbers per station, not per line. That is a different sum, because two lines share four stations.\n\nJonas will ask whether the counters can be read twice a day. If they can, we don't need the estimate at all, and the page gets simpler.\n\nAgreed: we ship with the estimate, and the page says that it is one.\n\nOpen: what happens on the day the clocks change. Last year one hour was counted twice and nobody noticed until March.",
   "noteDecide": "Why we keep one database\n\nWe looked at splitting it in October. The reports would get faster, and that is the only thing that gets better.\n\nAgainst it: two backups that have to match, a second password to rotate, and an evening of work every time a column changes. The slow report runs once a night. Nobody waits for it.\n\nWe decided to add an index and to look again when there are more than two million rows. There are 640,000 today."
  },
+ "few": [
+  "lantern",
+  "postcard",
+  "paperweight",
+  "kite",
+  "juniper"
+ ],
  "places": [
   {
    "id": "harbor",
@@ -21,7 +28,7 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "The tests pass again after the last change. It can go out whenever you like.",
+    "line": "The tests pass again after the last change.",
     "since_ms": 1798047360000,
     "pace": "quiet",
     "needs": []
@@ -133,9 +140,9 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "The release waits for you: publish version 2.4, or hold it until Monday?",
+    "line": "Version 2.4 is built, and its tests pass.",
     "since_ms": 1798045800000,
-    "pace": "working",
+    "pace": "quiet",
     "needs": [
      {
       "id": "publish-lantern",
@@ -146,8 +153,7 @@
        "the 09:00 release"
       ],
       "from": {
-       "from": "run",
-       "run": "run-lantern"
+       "from": "akash_os"
       },
       "offers": [
        {
@@ -232,44 +238,10 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "One test fails since this morning, because the note is written before the picture.",
+    "line": "The picture is written before its note now, and every test passes.",
     "since_ms": 1798045020000,
-    "pace": "broken",
-    "needs": [
-     {
-      "id": "fix-moth",
-      "asks": "Write the picture first, then its note?",
-      "since_ms": 1798036800000,
-      "by_ms": null,
-      "holds_up": [
-       "the next build"
-      ],
-      "from": {
-       "from": "run",
-       "run": "run-moth"
-      },
-      "offers": [
-       {
-        "label": "Do that",
-        "effect": "Changes two lines in prints.rs. The tests run again afterwards.",
-        "way_back": true,
-        "deed": {
-         "do": "not_possible",
-         "what": "answer an agent"
-        }
-       },
-       {
-        "label": "Leave it",
-        "effect": "The test keeps failing until somebody changes it.",
-        "way_back": true,
-        "deed": {
-         "do": "not_possible",
-         "what": "answer an agent"
-        }
-       }
-      ]
-     }
-    ]
+    "pace": "quiet",
+    "needs": []
    },
    "things": [
     {
@@ -434,7 +406,7 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "Copilot stopped because its sign-in has expired.",
+    "line": "Copilot stopped in the middle of the address list.",
     "since_ms": 1798042680000,
     "pace": "broken",
     "needs": [
@@ -571,7 +543,7 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "Copilot is waiting for the same sign-in before it can go on with the invoices.",
+    "line": "Copilot waits for the same sign-in before it goes on with the invoices.",
     "since_ms": 1798041120000,
     "pace": "broken",
     "needs": [
@@ -708,45 +680,10 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "Codex asks which of two rounding rules the invoices follow.",
+    "line": "Each line is rounded now, as it is on the printed invoices.",
     "since_ms": 1798039560000,
-    "pace": "working",
-    "needs": [
-     {
-      "id": "rounding-ledger",
-      "asks": "Round each line, or only the total?",
-      "since_ms": 1798046040000,
-      "by_ms": null,
-      "holds_up": [
-       "Codex",
-       "the December invoices"
-      ],
-      "from": {
-       "from": "run",
-       "run": "run-ledger"
-      },
-      "offers": [
-       {
-        "label": "Each line",
-        "effect": "Matches the printed invoices since 2019. Totals can differ by a cent from the old program.",
-        "way_back": true,
-        "deed": {
-         "do": "not_possible",
-         "what": "answer an agent"
-        }
-       },
-       {
-        "label": "Only the total",
-        "effect": "Matches the old program. The lines may not add up to the cent.",
-        "way_back": true,
-        "deed": {
-         "do": "not_possible",
-         "what": "answer an agent"
-        }
-       }
-      ]
-     }
-    ]
+    "pace": "quiet",
+    "needs": []
    },
    "things": [
     {
@@ -799,7 +736,7 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "The proofs are back, and the printer needs an answer by tomorrow at noon.",
+    "line": "The proofs are back from the printer.",
     "since_ms": 1798038780000,
     "pace": "quiet",
     "needs": [
@@ -1000,44 +937,10 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "Two branches changed the same function, and they disagree about the time zone.",
+    "line": "Both branches are merged, and the time zone of the station counts.",
     "since_ms": 1798036440000,
-    "pace": "broken",
-    "needs": [
-     {
-      "id": "merge-semaphore",
-      "asks": "Which time zone counts: the station's or the reader's?",
-      "since_ms": 1797954000000,
-      "by_ms": null,
-      "holds_up": [
-       "two branches"
-      ],
-      "from": {
-       "from": "run",
-       "run": "run-semaphore"
-      },
-      "offers": [
-       {
-        "label": "The station's",
-        "effect": "Keeps the change from north-pier and drops eleven lines of the other branch.",
-        "way_back": true,
-        "deed": {
-         "do": "not_possible",
-         "what": "merge branches"
-        }
-       },
-       {
-        "label": "The reader's",
-        "effect": "Keeps the change from readers and drops six lines of the other branch.",
-        "way_back": true,
-        "deed": {
-         "do": "not_possible",
-         "what": "merge branches"
-        }
-       }
-      ]
-     }
-    ]
+    "pace": "quiet",
+    "needs": []
    },
    "things": [
     {
@@ -1202,33 +1105,10 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "Claude has finished the new settings page. It hasn't been looked at yet.",
+    "line": "The new settings page is in, with six changed files.",
     "since_ms": 1798034100000,
     "pace": "quiet",
-    "needs": [
-     {
-      "id": "review-velvet",
-      "asks": "Take over the new settings page?",
-      "since_ms": 1798043400000,
-      "by_ms": null,
-      "holds_up": [],
-      "from": {
-       "from": "run",
-       "run": "run-velvet"
-      },
-      "offers": [
-       {
-        "label": "Compare it",
-        "effect": "Shows 6 changed files beside what you have now.",
-        "way_back": true,
-        "deed": {
-         "do": "review_run",
-         "run": "run-velvet"
-        }
-       }
-      ]
-     }
-    ]
+    "needs": []
    },
    "things": [
     {
@@ -1393,9 +1273,9 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "Seven of the nine stations report. The two on the north pier have been silent since 14:20.",
+    "line": "All nine stations report again, and the two on the north pier have new batteries.",
     "since_ms": 1798031760000,
-    "pace": "broken",
+    "pace": "quiet",
     "needs": []
    },
    "things": [
@@ -1953,9 +1833,9 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "The server stopped on its own at 11:05 and is running again.",
+    "line": "The server was stopped on Monday, and nobody has asked for it since.",
     "since_ms": 1798023960000,
-    "pace": "working",
+    "pace": "quiet",
     "needs": []
    },
    "things": [
@@ -2009,32 +1889,10 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "Two packages have newer versions, and one of them fixes a security problem.",
+    "line": "Two packages have newer versions, and neither of them is urgent.",
     "since_ms": 1798023180000,
     "pace": "quiet",
-    "needs": [
-     {
-      "id": "update-kiln",
-      "asks": "Install the version that closes the security problem?",
-      "since_ms": 1798015200000,
-      "by_ms": null,
-      "holds_up": [],
-      "from": {
-       "from": "akash_os"
-      },
-      "offers": [
-       {
-        "label": "Install it",
-        "effect": "Changes one line in package.json. The old version stays in the history.",
-        "way_back": true,
-        "deed": {
-         "do": "not_possible",
-         "what": "install packages"
-        }
-       }
-      ]
-     }
-    ]
+    "needs": []
    },
    "things": [
     {
@@ -2535,9 +2393,9 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "The form loses what was typed when the connection drops, and there is no fix yet.",
+    "line": "The form keeps what was typed when the connection drops.",
     "since_ms": 1798016160000,
-    "pace": "broken",
+    "pace": "quiet",
     "needs": []
    },
    "things": [
@@ -2815,9 +2673,9 @@
    "project": null,
    "spot": null,
    "standing": {
-    "line": "The total is off by one cent in three of 9,000 invoices.",
+    "line": "The totals agree to the cent in all 9,000 invoices.",
     "since_ms": 1798012260000,
-    "pace": "broken",
+    "pace": "quiet",
     "needs": []
    },
    "things": [

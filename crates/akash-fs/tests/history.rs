@@ -8,7 +8,7 @@ use akash_proto::{
     Actor, Appearance, Email, HistoryEntry, HistoryQuery, HistoryTarget, HistoryVersion,
     Importance, Item, ItemBody, ItemKind, Layout, Live, Media, MemoryId, Metric, MotionPreference,
     Note, PastChange, Person, Placement, PlacementContent, Point, Provenance, ProviderId, Rollup,
-    RunId, SessionId, Settings, Todo, UndoOutcome, Unit, VIEW_VERSION, ViewSpec, Who,
+    RunId, SessionId, Setting, Settings, Todo, UndoOutcome, Unit, VIEW_VERSION, ViewSpec, Who,
 };
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -204,6 +204,10 @@ fn a_deleted_item_is_found_again_as_soon_as_it_is_back() {
     assert_eq!(found(&fs), [lease()]);
     assert!(fs.revision() > revision);
     assert_eq!(bin(&fs), []);
+    // By now two changes led to an empty place, and the bin still shows it once.
+    let removed = undone(&me, change.seq);
+    assert_eq!(bin(&fs), std::slice::from_ref(&removed));
+    undone(&me, removed.seq);
     drop(fs);
     assert_eq!(found(&AkashFs::open(kernel).unwrap()), [lease()]);
 }
@@ -299,42 +303,145 @@ fn undoing_one_setting_leaves_the_others_alone() {
     };
     let undone_alone = [
         (
-            "the appearance",
+            "AkashOS is now dark",
+            "As before: AkashOS is light or dark like your computer",
             but(|now, usual| now.appearance = usual.appearance),
         ),
-        ("your name", but(|now, usual| now.name = usual.name)),
-        ("the theme", but(|now, usual| now.theme = usual.theme)),
         (
-            "the motion setting",
+            "Changed your name",
+            "Changed your name back",
+            but(|now, usual| now.name = usual.name),
+        ),
+        (
+            "The colours are now Moss",
+            "As before: the colours are Akasha",
+            but(|now, usual| now.theme = usual.theme),
+        ),
+        (
+            "Movement is now calm",
+            "As before: movement is full or calm like your computer",
             but(|now, usual| now.motion = usual.motion),
         ),
         (
-            "the text size",
+            "Text size is now 18. It was 15",
+            "As before: text size is 15",
             but(|now, usual| now.text_size = usual.text_size),
         ),
         (
-            "the text size for code",
+            "Code size is now 16. It was 15",
+            "As before: code size is 15",
             but(|now, usual| now.code_size = usual.code_size),
         ),
         (
-            "line wrapping",
+            "Long lines now run on",
+            "As before: long lines wrap",
             but(|now, usual| now.wrap_lines = usual.wrap_lines),
         ),
     ];
     let mut entries = changes(&fs, HistoryQuery::default());
     entries.reverse();
     assert_eq!(entries.len(), undone_alone.len());
-    for (entry, (what, settings)) in entries.iter().zip(undone_alone) {
-        assert_eq!(entry.sentence, format!("Changed {what}"));
+    for (entry, (says, says_back, settings)) in entries.iter().zip(undone_alone) {
+        assert_eq!(entry.sentence, says);
         let Some(UndoOutcome::Done { change, now }) = me.undo(entry.seq).unwrap() else {
-            panic!("{what} can be undone");
+            panic!("{says} can be undone");
         };
-        assert_eq!(change.sentence, format!("Changed {what} back"));
+        assert_eq!(change.sentence, says_back);
         assert_eq!(fs.settings().unwrap(), settings);
         assert_eq!(now, Some(HistoryVersion::Settings { settings }));
-        undone(&me, change.seq);
+        assert_eq!(undone(&me, change.seq).sentence, says);
         assert_eq!(fs.settings().unwrap(), all);
     }
+}
+
+#[test]
+fn trying_one_value_after_the_other_is_one_change() {
+    let (kernel, fs) = new();
+    let me = fs.by(Actor::Person);
+    me.set(Setting::Appearance(Appearance::Dark), None).unwrap();
+    let mut tried = None;
+    for size in [16, 17, 14, 18] {
+        kernel.set_now_ms(NOW + i64::from(size));
+        tried = me
+            .set(Setting::TextSize(size), tried)
+            .unwrap()
+            .map(|change| change.seq);
+        assert_eq!(tried, Some(2));
+        assert_eq!(fs.settings().unwrap().text_size, size);
+    }
+    let change = last(&fs);
+    assert_eq!(change.sentence, "Text size is now 18. It was 15");
+    assert_eq!(change.at_ms, NOW + 18);
+    undone(&me, 2);
+    let dark = Settings {
+        appearance: Appearance::Dark,
+        ..Settings::default()
+    };
+    assert_eq!(fs.settings().unwrap(), dark);
+
+    // Back where it started, nothing happened. Its number isn't given to anything else.
+    let tried = me.set(Setting::WrapLines(false), None).unwrap().unwrap();
+    assert_eq!(tried.seq, 4);
+    let back = me.set(Setting::WrapLines(true), Some(tried.seq)).unwrap();
+    assert_eq!(back, None);
+    assert_eq!(fs.settings().unwrap(), dark);
+    assert_eq!(last(&fs).seq, 3);
+    assert_eq!(me.undo(4).unwrap(), None);
+    let next = me.set(Setting::CodeSize(18), Some(tried.seq)).unwrap();
+    assert_eq!(next.unwrap().seq, 5);
+}
+
+#[test]
+fn a_value_only_goes_on_with_the_newest_change_to_the_same_setting() {
+    let (_, fs) = new();
+    let (me, terminal) = (fs.by(Actor::Person), fs.by(Actor::Terminal));
+    let size = |by: &By, size, continues| {
+        let change = by.set(Setting::TextSize(size), Some(continues)).unwrap();
+        let change = change.unwrap();
+        (change.seq, change.sentence)
+    };
+    let said = |seq, now, was| (seq, format!("Text size is now {now}. It was {was}"));
+    // There is nothing yet to go on with.
+    assert_eq!(size(&me, 16, u64::MAX), said(1, 16, 15));
+    assert_eq!(size(&me, 17, 0), said(2, 17, 16));
+    me.put(lease()).unwrap();
+    assert_eq!(size(&me, 18, 2), said(4, 18, 17));
+    assert_eq!(size(&terminal, 19, 4), said(5, 19, 18));
+    let code = me.set(Setting::CodeSize(16), Some(5)).unwrap().unwrap();
+    assert_eq!((code.seq, last(&fs).seq), (6, 6));
+    let undo = undone(&me, 6);
+    assert_eq!(undo.sentence, "As before: code size is 15");
+    let code = me.set(Setting::CodeSize(17), Some(undo.seq)).unwrap();
+    assert_eq!(code.unwrap().sentence, "Code size is now 17. It was 15");
+    // This one didn't get an entry, and nobody may think that it never was.
+    let settings = Settings {
+        code_size: 20,
+        ..fs.settings().unwrap()
+    };
+    let bytes = serde_json::to_vec(&settings).unwrap();
+    fs.set_record("settings", "person", &bytes).unwrap();
+    let code = me.set(Setting::CodeSize(21), Some(8)).unwrap();
+    assert_eq!(code.unwrap().sentence, "Code size is now 21. It was 20");
+    // Two settings can hold the same number and are still two.
+    assert_eq!(size(&me, 21, 0), said(10, 21, 19));
+    let code = me.set(Setting::CodeSize(22), Some(10)).unwrap();
+    assert_eq!(code.unwrap().sentence, "Code size is now 22. It was 21");
+    assert_eq!(changes(&fs, HistoryQuery::default()).len(), 11);
+}
+
+#[test]
+fn who_answers_is_saved_without_an_entry() {
+    let (_, fs) = new();
+    let me = fs.by(Actor::Person);
+    me.set(Setting::TextSize(16), None).unwrap();
+    let claude = Setting::Provider(Some(ProviderId::Claude));
+    assert_eq!(me.set(claude, Some(1)).unwrap(), None);
+    undone(&me, 1);
+    let settings = Settings {
+        provider: Some(ProviderId::Claude),
+        ..Settings::default()
+    };
+    assert_eq!(fs.settings().unwrap(), settings);
 }
 
 #[test]
@@ -466,7 +573,8 @@ fn every_entry_says_in_one_sentence_what_happened() {
             assert!(change.sentence.contains(name.as_str()));
         }
         let undo = undone(&me, change.seq);
-        undone(&me, undo.seq);
+        // Undoing the undo does the same thing once more.
+        assert_eq!(undone(&me, undo.seq).sentence, change.sentence);
         (change.sentence, undo.sentence)
     };
     let expect = |work: &dyn Fn(&By), change: &str, undo: &str| {
@@ -585,8 +693,8 @@ fn every_entry_says_in_one_sentence_what_happened() {
     };
     expect(
         &|by| by.save_settings(&calm).unwrap(),
-        "Changed the motion setting",
-        "Changed the motion setting back",
+        "Movement is now calm",
+        "As before: movement is full or calm like your computer",
     );
 
     // A name can't add lines, hide anything or turn the sentence around.

@@ -5,12 +5,17 @@ use leptos::{either::Either, html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{FocusOptions, HtmlElement};
 
-use super::{areas, flag, help, state::World};
+use super::{areas, flag, focus, help, state::World};
 
 /// What was just done, in one sentence, with the way back beside it.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Said {
     pub text: String,
+    /// More to press beside it: "Bring it back", "Back to Codex", "Try again".
+    pub more: Vec<(String, Deed)>,
+    /// Said right before "Undo" when that is about something else: "Before that: deleted
+    /// Lease draft".
+    pub before: Option<String>,
     pub undo: Option<Deed>,
     pub wrong: bool,
 }
@@ -21,15 +26,15 @@ impl World {
         self.said.set(Some(Said {
             text: text.into(),
             undo,
-            wrong: false,
+            ..Said::default()
         }));
     }
 
     pub fn trouble(&self, text: impl Into<String>) {
         self.said.set(Some(Said {
             text: text.into(),
-            undo: None,
             wrong: true,
+            ..Said::default()
         }));
     }
 
@@ -67,11 +72,11 @@ impl World {
         }
     }
 
+    /// Takes back what was said last, or else whatever was done last.
     pub fn undo(&self) {
-        if let Some(undo) = self.said.get_untracked().and_then(|said| said.undo) {
-            self.said.set(None);
-            self.run(undo);
-        }
+        let undo = self.said.get_untracked().and_then(|said| said.undo);
+        self.said.set(None);
+        self.run(undo.unwrap_or(Deed::Undo { change: None }));
     }
 }
 
@@ -178,28 +183,42 @@ pub fn Offers(offers: Vec<Offer>) -> impl IntoView {
 #[component]
 pub fn Told() -> impl IntoView {
     let world = World::expect();
+    let more = move |(label, deed): (String, Deed)| {
+        let press = move |_| {
+            focus::go_on(world);
+            world.said.set(None);
+            world.run(deed.clone());
+        };
+        view! {
+            <button class="w-offer" on:click=press>
+                {label}
+            </button>
+        }
+    };
+    let undo = move |_| {
+        focus::go_on(world);
+        world.undo();
+    };
+    let told = move |said: Said| {
+        view! {
+            <span data-wrong=said.wrong>{said.text}</span>
+            {said.more.into_iter().map(more).collect_view()}
+            {said.before.map(|before| view! { <span class="w-before">{before}</span> })}
+            {said
+                .undo
+                .map(|_| {
+                    view! {
+                        <button class="w-offer" on:click=undo>
+                            "Undo "
+                            <kbd>"Alt Z"</kbd>
+                        </button>
+                    }
+                })}
+        }
+    };
     view! {
         <div class="w-said" role="status" data-testid="said">
-            {move || {
-                world
-                    .said
-                    .get()
-                    .map(|said| {
-                        view! {
-                            <span data-wrong=said.wrong>{said.text}</span>
-                            {said
-                                .undo
-                                .is_some()
-                                .then(|| {
-                                    view! {
-                                        <button class="w-offer" on:click=move |_| world.undo()>
-                                            "Undo"
-                                        </button>
-                                    }
-                                })}
-                        }
-                    })
-            }}
+            {move || world.said.get().map(told)}
         </div>
     }
 }

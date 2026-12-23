@@ -280,11 +280,23 @@ mod tests {
         assert_eq!(read("file boa"), words("boa", true, false, false));
         assert_eq!(read("file "), words("", true, false, false));
         assert_eq!(read("find"), words("", false, true, false));
-        assert_eq!(read("Find late in all files"), words("late", false, true, false));
-        assert_eq!(read("find: late in files"), words("late", false, true, false));
+        assert_eq!(
+            read("Find late in all files"),
+            words("late", false, true, false)
+        );
+        assert_eq!(
+            read("find: late in files"),
+            words("late", false, true, false)
+        );
         assert_eq!(read("word at"), words("at", false, true, true));
-        assert_eq!(read("\"open the door\""), words("open the door", false, true, false));
-        assert_eq!(read("find \"in files\""), words("in files", false, true, false));
+        assert_eq!(
+            read("\"open the door\""),
+            words("open the door", false, true, false)
+        );
+        assert_eq!(
+            read("find \"in files\""),
+            words("in files", false, true, false)
+        );
         assert_eq!(read("finder"), words("finder", true, true, false));
         assert_eq!(read("übersicht"), words("übersicht", true, true, false));
     }
@@ -295,12 +307,24 @@ mod tests {
             ("src/board.rs:8:21", line("src/board.rs", 8, Some(21))),
             ("src/board.rs:8", line("src/board.rs", 8, None)),
             ("  --> src/board.rs:8:21", line("src/board.rs", 8, Some(21))),
-            ("at draw (web/board.js:4:12)", line("web/board.js", 4, Some(12))),
+            (
+                "at draw (web/board.js:4:12)",
+                line("web/board.js", 4, Some(12)),
+            ),
             ("[src/board.rs:8]", line("src/board.rs", 8, None)),
             ("See ./src/board.rs:8.", line("./src/board.rs", 8, None)),
-            ("app/[id]/page.tsx:3:5", line("app/[id]/page.tsx", 3, Some(5))),
-            (r"C:\dev\crossing\src\board.rs:8:21: error", line("C:/dev/crossing/src/board.rs", 8, Some(21))),
-            ("File \"src/board.py\", line 8, in draw", line("src/board.py", 8, None)),
+            (
+                "app/[id]/page.tsx:3:5",
+                line("app/[id]/page.tsx", 3, Some(5)),
+            ),
+            (
+                r"C:\dev\crossing\src\board.rs:8:21: error",
+                line("C:/dev/crossing/src/board.rs", 8, Some(21)),
+            ),
+            (
+                "File \"src/board.py\", line 8, in draw",
+                line("src/board.py", 8, None),
+            ),
         ] {
             assert_eq!(printed(text), expected, "{text}");
         }
@@ -317,7 +341,10 @@ mod tests {
         for text in ["localhost:8080", "src/board.ts(8,21)", "row(3)"] {
             assert!(!printed(text).unwrap().sure, "{text}");
         }
-        assert_eq!(read("find board.rs:8"), words("board.rs:8", false, true, false));
+        assert_eq!(
+            read("find board.rs:8"),
+            words("board.rs:8", false, true, false)
+        );
         assert_eq!(read("src/board.rs:"), Query::LineOf("src/board.rs".into()));
         assert_eq!(read("error:"), words("error:", true, true, false));
     }
@@ -325,8 +352,14 @@ mod tests {
     #[test]
     fn a_printed_path_leads_into_the_project_or_nowhere() {
         assert_eq!(inside("./src/board.rs", "Crossing"), ["src/board.rs"]);
-        assert_eq!(inside("C:/dev/crossing/src/board.rs", "Crossing"), ["src/board.rs"]);
-        assert_eq!(inside("/work/crossing/src/../data/x", "Crossing"), ["data/x"]);
+        assert_eq!(
+            inside("C:/dev/crossing/src/board.rs", "Crossing"),
+            ["src/board.rs"]
+        );
+        assert_eq!(
+            inside("/work/crossing/src/../data/x", "Crossing"),
+            ["data/x"]
+        );
         assert_eq!(
             inside("crossing/src/board.rs", "Crossing"),
             ["crossing/src/board.rs", "src/board.rs"]

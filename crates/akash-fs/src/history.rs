@@ -18,7 +18,7 @@ use std::{collections::BTreeSet, fmt, slice};
 use akash_proto::{
     Actor, HISTORY_BYTES, HISTORY_DAYS, History, HistoryEntry, HistoryQuery, HistoryTarget,
     HistoryVersion, Item, ItemId, ItemKind, MemoryId, PastChange, Placement, RecordedSetting,
-    Settings, UndoOutcome,
+    Setting, Settings, UndoOutcome,
 };
 use redb::{Key, ReadTransaction, ReadableTable, TableDefinition, Value};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -143,6 +143,18 @@ impl By<'_> {
                 })
             })
             .map(drop)
+    }
+
+    /// Changes one setting. `continues` is the number of the change that this one goes on
+    /// with, for as long as someone tries one value after the other: the two become one, or
+    /// none once the setting is back where it started. `None` as well if nothing is different
+    /// or the setting has no history.
+    pub fn set(&self, to: Setting, continues: Option<u64>) -> Result<Option<PastChange>> {
+        let _changing = self.fs.change();
+        let last = self
+            .fs
+            .record_as(&self.actor, |recording| recording.set(to, continues))?;
+        self.fs.past_change(last)
     }
 
     /// Takes one change back, unless something newer happened to the same thing. `None` if
@@ -403,24 +415,28 @@ fn record(
     work: impl FnOnce(&mut Recording) -> Result<()>,
 ) -> Result<Option<u64>> {
     store.write(|change| {
-        let (first, used, left_early_ms) = change.totals()?;
+        let (next, used, left_early_ms) = change.totals()?;
         let mut recording = Recording {
             change,
             by,
             now_ms,
-            next: first,
+            first: next,
+            next,
             used,
             left_early_ms,
         };
         work(&mut recording)?;
-        if recording.next == first {
+        let last = (recording.next > recording.first).then(|| recording.next - 1);
+        if last.is_none() && recording.first == next {
             return Ok(None);
         }
-        recording.make_room(first, room)?;
-        let totals = (recording.next, recording.used, recording.left_early_ms);
+        recording.make_room(room)?;
+        // The number of a change that was taken out again isn't given to another one.
+        let next = recording.next.max(next);
+        let totals = (next, recording.used, recording.left_early_ms);
         let mut table = change.0.open_table(TOTALS).map_err(broken)?;
         table.insert((), totals).map_err(broken)?;
-        Ok(Some(recording.next - 1))
+        Ok(last)
     })
 }
 
@@ -429,6 +445,8 @@ pub(crate) struct Recording<'a> {
     change: &'a Change,
     by: &'a Actor,
     now_ms: i64,
+    /// The number of the first entry this change writes.
+    first: u64,
     next: u64,
     used: u64,
     left_early_ms: Option<i64>,
@@ -456,6 +474,53 @@ impl Recording<'_> {
             change.remove_item(&id)?;
             change.claim_sample(&id)
         })
+    }
+
+    fn set(&mut self, to: Setting, continues: Option<u64>) -> Result<()> {
+        let mut settings = self.change.settings()?;
+        let recorded = to.name().recorded();
+        settings.set(to);
+        let bytes = serde_json::to_vec(&settings)?;
+        let save = |change: &Change| change.set_record(SETTINGS.0, SETTINGS.1, &bytes);
+        let Some(setting) = recorded else {
+            return save(self.change);
+        };
+        let target = HistoryTarget::Setting { setting };
+        let earlier = match continues {
+            Some(seq) => self.take_out(seq, &target)?,
+            None => None,
+        };
+        let old = match earlier {
+            Some(old) => old,
+            None => self.change.stored(&target)?,
+        };
+        save(self.change)?;
+        self.add(target, old, None, None)
+    }
+
+    /// Takes the newest change out of the history, for one that goes on with it, and returns
+    /// what was there before. `None` if this isn't the newest, or not one of the same kind.
+    fn take_out(&mut self, seq: u64, target: &HistoryTarget) -> Result<Option<Option<Vec<u8>>>> {
+        let newest = self.next - 1;
+        let row = match seq == newest {
+            true => self.change.row(seq, self.now_ms)?,
+            false => None,
+        };
+        let stored = self.change.stored(target)?;
+        let Some(row) = row.filter(|row| {
+            row.target == *target
+                && row.by == *self.by
+                && row.undoes.is_none()
+                && row.after == hash(stored.as_deref())
+        }) else {
+            return Ok(None);
+        };
+        let before = self.change.replaced(&row, stored, self.now_ms)?;
+        if before.is_some() {
+            self.forget(&[(seq, address(target))])?;
+            (self.first, self.next) = (seq, seq);
+        }
+        Ok(before)
     }
 
     /// Makes a thing what it was before a change: `value`, to the byte.
@@ -527,7 +592,8 @@ impl Recording<'_> {
         let is = self.change.version(&target, new.as_deref())?;
         // What can't be read wasn't there for anyone, and an undo doesn't bring it back.
         let old = old.filter(|_| was.is_some());
-        let told = sentence::tell(&target, was.as_ref(), is.as_ref(), undone.is_some());
+        let back = undone.is_some_and(|undone| undone.undoes.is_none());
+        let told = sentence::tell(&target, was.as_ref(), is.as_ref(), back);
         let Some((sentence, name)) = told else {
             return Ok(());
         };
@@ -574,15 +640,16 @@ impl Recording<'_> {
     }
 
     /// Lets the oldest changes go: those that are too old, and others for as long as there
-    /// is too little room. What was only just recorded, from `first` on, stays.
-    fn make_room(&mut self, first: u64, room: u64) -> Result<()> {
-        let mut rows = self.change.0.open_table(ROWS).map_err(broken)?;
+    /// is too little room. What was only just recorded stays.
+    fn make_room(&mut self, room: u64) -> Result<()> {
+        let rows = self.change.0.open_table(ROWS).map_err(broken)?;
+        let mut used = self.used;
         let mut leaving = Vec::new();
-        for entry in rows.range(..first).map_err(broken)? {
+        for entry in rows.range(..self.first).map_err(broken)? {
             let (seq, row) = entry.map_err(broken)?;
             let (at_ms, size, address, _) = row.value();
             if !is_over(at_ms, self.now_ms) {
-                if self.used <= room {
+                if used <= room {
                     // The clock may have been ahead for a while. Look behind that.
                     if at_ms > self.now_ms {
                         continue;
@@ -591,15 +658,25 @@ impl Recording<'_> {
                 }
                 self.left_early_ms = self.left_early_ms.max(Some(at_ms.min(self.now_ms)));
             }
-            self.used = self.used.saturating_sub(size);
+            used = used.saturating_sub(size);
             leaving.push((seq.value(), address.to_owned()));
         }
-        let mut replaced = self.change.0.open_table(REPLACED).map_err(broken)?;
-        let mut states = self.change.0.open_table(STATES).map_err(broken)?;
+        drop(rows);
+        self.forget(&leaving)
+    }
+
+    /// Takes changes out of the history, by number and address. What they did stays.
+    fn forget(&mut self, leaving: &[(u64, String)]) -> Result<()> {
+        let tables = &self.change.0;
+        let mut rows = tables.open_table(ROWS).map_err(broken)?;
+        let mut replaced = tables.open_table(REPLACED).map_err(broken)?;
+        let mut states = tables.open_table(STATES).map_err(broken)?;
         for (seq, address) in leaving {
-            rows.remove(seq).map_err(broken)?;
+            if let Some(row) = rows.remove(seq).map_err(broken)? {
+                self.used = self.used.saturating_sub(row.value().1);
+            }
             replaced.remove(seq).map_err(broken)?;
-            states.remove((address.as_str(), seq)).map_err(broken)?;
+            states.remove((address.as_str(), *seq)).map_err(broken)?;
         }
         Ok(())
     }
