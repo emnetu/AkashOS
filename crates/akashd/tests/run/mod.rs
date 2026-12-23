@@ -2,7 +2,8 @@ use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 use akash_proto::{
     BlockStanding, Deed, FileOutcome, Need, NeedFrom, ProjectId, Run, RunAgent, RunDetail,
-    RunPreview, RunResult, RunReview, RunState, RunStepKind, Standing, StreamEvent, World,
+    RunPreview, RunResult, RunReview, RunRules, RunState, RunStepKind, Standing, StreamEvent,
+    World,
 };
 use axum::body::BodyDataStream;
 use futures_util::StreamExt;
@@ -304,9 +305,14 @@ async fn a_question_starts_from_a_plan_and_its_answer_waits_until_it_is_read() {
     let app = granted(kernel, tmp.path()).await;
     let project = &boot(&app).await.live.projects[0].project_id;
     let nothing = json!({"is": "nothing"});
+    let rules = json!({"project_id": project, "was": [], "rules": ["Say you."]});
+    let changed = post(&app, "/api/run/rules/change", rules).await;
+    let rules = post(&app, "/api/run/rules", json!({"project_id": project})).await;
+    assert_eq!(rules.json::<RunRules>(), changed.json());
     let plan = json!({"project_id": project, "may_change": nothing});
     let preview: RunPreview = post(&app, "/api/run/preview", plan).await.json();
     assert_eq!(preview.hurdles, []);
+    assert_eq!(preview.rules, ["Say you."]);
     assert!(Window::open(&app).await.runs.is_empty());
 
     let question = json!({
