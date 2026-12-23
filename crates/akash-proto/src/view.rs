@@ -1,0 +1,144 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{Item, ItemId, ProviderId};
+
+pub const VIEW_VERSION: u16 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CardKind {
+    /// A short written answer. Holds no items.
+    Answer,
+    Email,
+    Metric,
+    Chart,
+    Media,
+    Todo,
+    Note,
+    File,
+    Agenda,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    /// One thing, given the whole stage.
+    Focus,
+    /// A lead card with a supporting column.
+    Split,
+    /// Several cards of mixed weight.
+    Board,
+    /// Image-led.
+    Gallery,
+    /// A single reading column.
+    Column,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Emphasis {
+    Hero,
+    #[default]
+    Regular,
+    Quiet,
+}
+
+/// What an agent is allowed to say. Unknown fields are rejected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewPlan {
+    /// A few words naming what the person is looking at.
+    pub title: String,
+    /// The concise answer, in one or two plain sentences.
+    #[serde(default)]
+    pub summary: Option<String>,
+    pub layout: Layout,
+    pub cards: Vec<CardPlan>,
+    /// Up to three natural next requests.
+    #[serde(default)]
+    pub followups: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CardPlan {
+    pub kind: CardKind,
+    /// One of the variants the card library declares for this kind.
+    #[serde(default)]
+    pub variant: Option<String>,
+    #[serde(default)]
+    pub emphasis: Emphasis,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// One line of framing. For an answer card, the answer itself.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Ids of real items. Values are always read from the filesystem.
+    #[serde(default)]
+    pub items: Vec<ItemId>,
+    /// How many days of history a metric or chart covers.
+    #[serde(default)]
+    pub window_days: Option<u16>,
+    #[serde(default)]
+    pub drill: Option<DrillTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DrillTarget {
+    /// One item, in full.
+    Item { id: ItemId },
+    /// Everything connected to an item.
+    Related { id: ItemId },
+    /// A fuller view, described as a request.
+    Ask { request: String },
+}
+
+/// What the surface draws: a validated plan with every id replaced by its item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewSpec {
+    pub version: u16,
+    pub id: String,
+    pub request: String,
+    pub title: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+    pub layout: Layout,
+    pub cards: Vec<Card>,
+    #[serde(default)]
+    pub followups: Vec<String>,
+    /// Set by the service. An agent cannot claim it.
+    pub provenance: Provenance,
+    pub created_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Card {
+    pub id: String,
+    pub kind: CardKind,
+    pub variant: String,
+    #[serde(default)]
+    pub emphasis: Emphasis,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub items: Vec<Item>,
+    #[serde(default)]
+    pub window_days: Option<u16>,
+    #[serde(default)]
+    pub drill: Option<DrillTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub enum Provenance {
+    /// Composed on this machine by rules, with no model involved.
+    Local,
+    Model {
+        provider: ProviderId,
+        model: String,
+    },
+}

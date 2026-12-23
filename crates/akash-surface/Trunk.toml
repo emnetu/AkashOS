@@ -1,0 +1,13 @@
+[build]
+target = "index.html"
+dist = "dist"
+cargo_profile = "surface"
+
+[serve]
+port = 7780
+
+[[proxy]]
+backend = "http://127.0.0.1:7777/api"
+
+[[proxy]]
+backend = "http://127.0.0.1:7777/media"

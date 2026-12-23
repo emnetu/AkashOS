@@ -1,0 +1,10 @@
+[package]
+name = "akash-kernel"
+description = "The only door between AkashOS and whatever kernel is underneath it."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+thiserror.workspace = true

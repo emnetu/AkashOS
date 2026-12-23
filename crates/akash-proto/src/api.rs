@@ -1,0 +1,258 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{DrillTarget, Item, ItemId, ViewSpec};
+
+/// `GET /api/boot`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Boot {
+    pub settings: Settings,
+    pub providers: Vec<ProviderStatus>,
+    pub canvas: Vec<Placement>,
+    pub now_ms: i64,
+    pub vessel: String,
+}
+
+/// `PUT /api/settings`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub onboarded: bool,
+    pub name: Option<String>,
+    pub appearance: Appearance,
+    /// Palette theme id, defined by the design system.
+    pub theme: String,
+    pub motion: MotionPreference,
+    /// The provider answering requests. `None` means the local composer.
+    pub provider: Option<ProviderId>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            onboarded: false,
+            name: None,
+            appearance: Appearance::Auto,
+            theme: "akasha".into(),
+            motion: MotionPreference::Auto,
+            provider: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionPreference {
+    /// Follow the system's reduced-motion setting.
+    #[default]
+    Auto,
+    Full,
+    Calm,
+}
+
+/// Something pinned to the canvas. `GET /api/canvas`, `PUT|DELETE /api/canvas/{id}`.
+///
+/// Unpinned views live only in the surface and are never sent here. On boot the
+/// service refreshes each card's items, so a pinned view shows current data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Placement {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub z: i32,
+    pub view: ViewSpec,
+}
+
+/// `POST /api/glance`: the launcher's as-you-type answer. Never calls a model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GlanceRequest {
+    /// Echoed back so the launcher can drop answers to older keystrokes.
+    pub seq: u32,
+    pub query: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Glance {
+    pub seq: u32,
+    /// The answer itself, when the items support one: "3 emails need a reply".
+    pub headline: Option<String>,
+    pub detail: Option<String>,
+    pub hits: Vec<Hit>,
+    /// Requests worth asking next.
+    pub suggestions: Vec<String>,
+    pub took_us: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hit {
+    pub item: Item,
+    /// 0 to 1.
+    pub score: f32,
+    /// Why it matched, in a few words.
+    pub why: Option<String>,
+}
+
+/// `POST /api/ask`: answers with newline-delimited [`AgentEvent`]s.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Ask {
+    Request { request: String },
+    Drill { target: DrillTarget },
+}
+
+/// Every stream ends with exactly one `Done`, after either a `View` or a `Notice`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentEvent {
+    /// Sent at once, then whenever the agent moves on.
+    Thinking {
+        stage: Stage,
+    },
+    View {
+        view: ViewSpec,
+    },
+    Notice {
+        notice: Notice,
+    },
+    Done {
+        timing: Timing,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Listening,
+    Gathering,
+    Composing,
+    Checking,
+}
+
+/// The calm, designed state shown when there is no view to draw.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub reason: NoticeReason,
+    pub title: String,
+    pub detail: String,
+    /// Offer to answer the same request with the local composer.
+    pub can_compose_locally: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeReason {
+    /// The agent's description failed validation.
+    InvalidView,
+    NothingFound,
+    ProviderUnreachable,
+    ProviderRejected,
+    Internal,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Timing {
+    pub gather_ms: f64,
+    pub compose_ms: f64,
+    pub check_ms: f64,
+    pub total_ms: f64,
+}
+
+/// `GET /api/item/{id}`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ItemDetail {
+    pub item: Item,
+    pub related: Vec<Hit>,
+}
+
+/// `POST /api/item/{id}/act`: answers with the updated [`Item`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ItemAction {
+    SetDone { done: bool },
+    SetRead { read: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderId {
+    Claude,
+    Gpt,
+    Copilot,
+}
+
+/// `GET /api/providers`. Never contains a credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderStatus {
+    pub id: ProviderId,
+    pub label: String,
+    pub maker: String,
+    pub methods: Vec<ConnectMethod>,
+    pub state: ProviderState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectMethod {
+    ApiKey,
+    /// The provider's own sign-in page, confirmed with a short code.
+    SignIn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ProviderState {
+    Disconnected,
+    /// Waiting for the person to finish on the provider's page.
+    AwaitingSignIn {
+        url: String,
+        code: String,
+        expires_ms: i64,
+    },
+    Connected {
+        model: String,
+        account: Option<String>,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+/// `POST /api/providers/{id}/connect`: answers with [`ProviderStatus`].
+/// `DELETE /api/providers/{id}` disconnects and erases the stored credential.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "snake_case")]
+pub enum Connect {
+    ApiKey { key: String },
+    SignIn,
+}
+
+impl std::fmt::Debug for Connect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ApiKey { .. } => "ApiKey { key: <hidden> }",
+            Self::SignIn => "SignIn",
+        })
+    }
+}
+
+/// Body of every non-2xx answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    pub message: String,
+}
+
+/// Convenience for a glance hit list and drill-downs.
+impl From<&ItemId> for DrillTarget {
+    fn from(id: &ItemId) -> Self {
+        Self::Item { id: id.clone() }
+    }
+}

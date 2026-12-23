@@ -1,0 +1,16 @@
+[package]
+name = "akash-agent"
+description = "Understands a request, chooses cards, fills them with real items."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+[dependencies]
+akash-cards.workspace = true
+akash-fs.workspace = true
+akash-kernel.workspace = true
+akash-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

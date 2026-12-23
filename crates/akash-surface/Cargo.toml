@@ -1,0 +1,17 @@
+[package]
+name = "akash-surface"
+description = "What the person sees: canvas, cards, launcher and swarm. Compiles to WebAssembly."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+[dependencies]
+akash-cards.workspace = true
+akash-proto.workspace = true
+console_error_panic_hook = "0.1"
+gloo-net = { version = "0.8", default-features = false, features = ["http", "json"] }
+leptos = { version = "0.8", features = ["csr"] }
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Document"] }

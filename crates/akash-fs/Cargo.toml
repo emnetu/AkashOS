@@ -1,0 +1,12 @@
+[package]
+name = "akash-fs"
+description = "The agent-first filesystem: items, meaning, recency and relationships."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+[dependencies]
+akash-kernel.workspace = true
+akash-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

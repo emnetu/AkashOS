@@ -1,0 +1,10 @@
+/target
+**/dist
+node_modules
+.env
+.env.*
+/data
+*.key
+*.sealed
+/e2e/out
+/tmp

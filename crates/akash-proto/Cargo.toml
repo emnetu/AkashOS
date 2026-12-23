@@ -1,0 +1,13 @@
+[package]
+name = "akash-proto"
+description = "The typed contract shared by the AkashOS services, the agent and the surface."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+schemars.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
