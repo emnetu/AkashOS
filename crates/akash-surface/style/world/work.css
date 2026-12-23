@@ -37,7 +37,7 @@
   list-style: none;
 }
 
-/* How to get to a file: beside the project's name, or below the code */
+/* How to get to a file: in the line with the project's name, or below the code */
 
 .w-work-ways {
   display: flex;
@@ -46,12 +46,6 @@
   gap: var(--space-1) var(--space-6);
   margin-left: auto;
   font-size: var(--size-control);
-}
-
-.w-work[data-empty] > .w-work-ways {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + var(--space-5));
 }
 
 .w-work-ways button {

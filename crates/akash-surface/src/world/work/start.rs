@@ -187,12 +187,13 @@ impl Start {
 
 /// Changed files and the latest commits of a project, with room for so many files. A file
 /// opens where it is. In a window with this project `alone`, the way to all its files
-/// stands here too.
+/// stands here too. As a `part` of the work it has that name, and may have the focus.
 #[component]
 pub fn Brief(
     work: Work,
     #[prop(into)] room: Signal<usize>,
     #[prop(optional, into)] alone: Signal<bool>,
+    #[prop(optional)] part: Option<&'static str>,
 ) -> impl IntoView {
     let start = work.start;
     let news = work.area.news;
@@ -273,7 +274,7 @@ pub fn Brief(
         clock.listed(ms)
     };
     view! {
-        <section class="w-work-brief" aria-label="What changed">
+        <section class="w-work-brief" aria-label="What changed" data-field=part tabindex=part.map(|_| "-1")>
             {head}
             {said}
             <For each=shown key=|change| format!("{change:?}") let:change>
@@ -328,7 +329,7 @@ fn Changed(work: Work, change: Change) -> impl IntoView {
         move |_| work.open(&path, None)
     };
     view! {
-        <button class="w-work-change" data-field=field on:click=open>
+        <button class="w-work-change" data-field=field data-first on:click=open>
             <Sign icon=Icon::File />
             <code class="link">{path}</code>
             {note}
