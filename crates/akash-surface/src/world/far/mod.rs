@@ -100,9 +100,24 @@ impl Sheet {
     /// The card one step away from this one.
     pub fn beside(self, from: Key, direction: Direction) -> Option<Key> {
         let cards = self.cards();
-        let middle = cards.iter().find(|(key, _)| *key == from)?.1.center();
+        let Some((_, from)) = cards.iter().find(|(key, _)| *key == from) else {
+            return self.first();
+        };
+        let middle = from.center();
         let rects: Vec<Rect> = cards.iter().map(|(_, rect)| *rect).collect();
         toward(middle, direction, &rects).map(|at| cards[at].0)
+    }
+
+    /// Where the middle of a card is in the window.
+    pub fn on_screen(self, world: World, card: Key) -> Option<Point> {
+        let (_, card) = self.cards().into_iter().find(|(key, _)| *key == card)?;
+        let Point { x, y } = card.center();
+        let corner = self.corner.get_value();
+        let at = Point {
+            x: corner.x + x / FAR,
+            y: corner.y + y / FAR,
+        };
+        Some(world.view.camera().to_screen(at, world.view.screen()))
     }
 
     /// Lays the sheet so that the card of a place is where the place stands.

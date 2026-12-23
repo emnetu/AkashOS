@@ -270,7 +270,12 @@ impl Moment {
     }
 
     pub fn restore(self, world: World) -> bool {
-        world.view.fly(self.view.camera(world.view.screen()));
+        world.at.set(self.at);
+        if self.view.zoom > NEAR {
+            world.travel(self.view.camera(world.view.screen()));
+        } else {
+            world.travel_out(self.at.place);
+        }
         self.restore_focus(world);
         true
     }
@@ -291,6 +296,9 @@ impl Moment {
 /// A hand has gone so far out that the short forms take over. The caret waits where it was.
 pub fn went_far(world: World) {
     let at = world.at.get_untracked();
+    if let Some(place) = world.in_view() {
+        world.far.hold(world, place);
+    }
     // Whoever looks around while asking is still asking.
     if world.asking.is_open() {
         world.at.set(At {
@@ -318,7 +326,7 @@ pub fn went_far(world: World) {
 
 /// A hand has come near again. In the same place, the caret goes on where it was.
 pub fn came_near(world: World) {
-    let Some(place) = world.nearest_place() else {
+    let Some(place) = world.far.held(world).or_else(|| world.nearest_place()) else {
         return;
     };
     if world.asking.is_open() {

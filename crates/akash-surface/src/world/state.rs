@@ -513,9 +513,39 @@ impl World {
             .get_untracked()
             .place
             .or_else(|| focus::on_card(*self));
+        self.travel_out(last);
         self.at.set(At::default());
-        self.view.fly(self.camera_for(At::default()));
         focus::to_card(*self, last);
+    }
+
+    /// Flies to a view of where someone is now. From far away, that begins on the card of
+    /// the place it leads to.
+    pub fn travel(&self, to: Camera) {
+        if !self.near.get_untracked()
+            && to.zoom > layout::NEAR
+            && let Some(place) = self.here()
+        {
+            self.far.hold(*self, place);
+        }
+        self.view.fly(to);
+    }
+
+    /// Flies out until everything is in view, and ends on the card of the place that was.
+    /// This card is in sight then.
+    pub fn travel_out(&self, show: Option<Key>) {
+        if self.near.get_untracked()
+            && let Some(place) = self.in_view()
+        {
+            self.far.hold(*self, place);
+        }
+        self.view.fly(self.far.view(*self, show));
+    }
+
+    /// The place someone sees now, which a hand may have moved away from the one they are in.
+    pub fn in_view(&self) -> Option<Place> {
+        let eye = self.view.eye();
+        let seen = |place: &Place| layout::frame(place.spot.get_untracked()).touches(&eye);
+        self.here().filter(seen).or_else(|| self.nearest_place())
     }
 
     /// To a place, by choice. There is nothing left to come back from.
@@ -536,7 +566,7 @@ impl World {
             thing: None,
         };
         self.at.set(at);
-        self.view.fly(self.camera_for(at));
+        self.travel(self.camera_for(at));
         focus::to_place(*self, place);
     }
 
@@ -559,7 +589,7 @@ impl World {
         };
         self.at.set(at);
         self.fill(thing);
-        self.view.fly(self.camera_for(at));
+        self.travel(self.camera_for(at));
         focus::into(*self, thing);
     }
 
@@ -592,8 +622,15 @@ impl World {
                 Some(thing) => self.approach(thing),
                 None => self.go(place),
             }
-        } else if let Some(place) = self.nearest_place() {
-            self.go(place);
+        } else {
+            let next = if self.inside.get_untracked() {
+                self.nearest_place()
+            } else {
+                self.far.first().and_then(|key| self.place(key))
+            };
+            if let Some(place) = next {
+                self.go(place);
+            }
         }
     }
 
@@ -627,27 +664,18 @@ impl World {
     pub fn arrow(&self, direction: Direction) {
         let At { place, thing } = self.at.get_untracked();
         if !self.inside.get_untracked() {
-            let places = self.places.get_untracked();
-            let rects: Vec<Rect> = places
-                .iter()
-                .map(|place| layout::cell(place.spot.get_untracked()))
-                .collect();
-            let from = place
-                .or_else(|| focus::on_card(*self))
-                .and_then(|key| self.place(key));
+            let from = place.or_else(|| focus::on_card(*self));
             let next = match from {
-                Some(place) => {
-                    toward(place.spot.get_untracked(), direction, &rects).map(|index| places[index])
-                }
-                None => self.nearest_place(),
+                Some(from) => self.far.beside(from, direction),
+                None => self.far.first(),
             };
-            if let Some(place) = next {
+            if let Some(next) = next {
                 self.at.set(At {
-                    place: Some(place.key),
+                    place: Some(next),
                     thing: None,
                 });
-                self.show(layout::cell(place.spot.get_untracked()));
-                focus::to_card(*self, Some(place.key));
+                self.view.fly(self.far.view(*self, Some(next)));
+                focus::to_card(*self, Some(next));
             }
             return;
         }
@@ -713,9 +741,7 @@ impl World {
         }
         match at.place.and_then(|key| self.place(key)) {
             Some(place) => layout::place(place.spot.get_untracked(), sky),
-            None => self.places.with_untracked(|places| {
-                layout::everything(places.iter().map(|p| p.spot.get_untracked()), sky)
-            }),
+            None => self.far.view(*self, None),
         }
     }
 
@@ -732,18 +758,19 @@ impl World {
     /// The window onto the world has another size. A view that showed exactly one level
     /// still does, unless only the line at the bottom has grown.
     pub fn fit(&self, sky: Size) {
+        let (view, at) = (self.view, self.at.get_untracked());
+        let inside = self.inside.get_untracked();
+        let framed = !inside || view.is_at(self.camera_for(at));
+        let (window, flying) = (view.resized(sky), view.is_flying());
+        if !framed || !(window || flying) {
+            return;
+        }
         // From far away one card may be chosen, and still everything is in view.
-        let at = if self.inside.get_untracked() {
-            self.at.get_untracked()
+        let to = self.camera_for(if inside { at } else { At::default() });
+        if flying {
+            view.fly(to);
         } else {
-            At::default()
-        };
-        let framed = self.view.is_at(self.camera_for(at));
-        let window = self.view.resized(sky);
-        if framed && self.view.is_flying() {
-            self.view.fly(self.camera_for(at));
-        } else if framed && window {
-            self.view.jump(self.camera_for(at));
+            view.jump(to);
         }
     }
 
@@ -785,8 +812,7 @@ impl World {
             });
             let from = self.vantage(thing.place);
             let least = layout::READABLE.min(from.zoom);
-            let view = self.view;
-            view.fly(from.showing(self.rect(thing), view.screen(), GAP, least));
+            self.travel(from.showing(self.rect(thing), self.view.screen(), GAP, least));
             focus::into(*self, thing);
             return thing;
         }
@@ -846,11 +872,10 @@ impl World {
                 .and_then(|key| self.thing(key))
                 .map(|about| self.rect(about))
                 .or_else(|| Some(heading(self.place(thing.place?)?)));
-            let view = self.view;
-            view.fly(self.vantage(thing.place).making_room(
+            self.travel(self.vantage(thing.place).making_room(
                 rect,
                 about,
-                view.screen(),
+                self.view.screen(),
                 GAP,
                 layout::READABLE + 0.08,
             ));

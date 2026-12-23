@@ -131,7 +131,7 @@ fn Window() -> impl IntoView {
                     node_ref=layer
                     style=("--k", move || format!("{:.5}", 1.0 / world.view.drawn.get().zoom))
                 >
-                    <place::Cards />
+                    <far::Everything />
                     <div class="w-near" inert=move || !world.inside.get()>
                         <For
                             each=move || world.drawn.get()
