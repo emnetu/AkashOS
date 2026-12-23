@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs";
+import { servicePractice } from "../day-practice.mjs";
 import { file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
 import { checkStep, dayHtml } from "../day.mjs";
 import { checkDiff, edits, serviceConflict } from "../day-work.mjs";
@@ -15,10 +16,8 @@ function service(t, reply, check) {
   t.mock.method(globalThis, "fetch", async (url, { headers, body }) => {
     const path = new URL(url).pathname;
     if (path === "/api/enter") return Response.json({ proof: value() });
-    if (path.startsWith("/api/live/")) {
-      assert.equal(headers.Origin, origin);
-      assert.equal(JSON.parse(body).project_id, project.project_id);
-    }
+    if (/^\/api\/(live\/|run\/|stream$)/.test(path)) assert.equal(headers.Origin, origin);
+    if (path.startsWith("/api/live/")) assert.equal(JSON.parse(body).project_id, project.project_id);
     return reply(path, body && JSON.parse(body));
   });
   return withWindows(value, async () => {
@@ -130,6 +129,60 @@ test("a diff of the draft rather than the version on disk cannot pass", () => {
   assert.doesNotThrow(() => checkDiff(diff, versions));
   addition.text = versions.draft.line;
   assert.throws(() => checkDiff(diff, versions), /working diff/);
+});
+
+test("practice applies only the reviewed addition, then checks the file is really gone", async t => {
+  const path = "practice-run.md";
+  const text = "A note.\n";
+  const run_id = "practice";
+  let run, onDisk, fault;
+  await service(t, (url, body) => {
+    switch (url) {
+      case "/api/run/updates": return Response.json({ runs: run ? [run] : [] });
+      case "/api/run/start":
+        assert.deepEqual(body.with, { agent: "practice" });
+        run = { run_id, by: body.with, project_id: body.project_id, state: "needs_you", question: {
+          question_id: "q", state: { is: "open" }, before: "This run", choices: [
+            { writes: [] }, { writes: [{ path, was: [], becomes: ["A note."] }] },
+          ],
+        } };
+        return Response.json(run);
+      case "/api/live/list": return Response.json(onDisk ? [{ name: path }] : []);
+      case "/api/run/answer":
+        assert.deepEqual(body, { run_id, question_id: "q", answer: { with: "choice", choice: 1 } });
+        run.state = "ready";
+        run.question.state = { is: "answered", answer: body.answer, read_ms: 10, used: { path } };
+        return Response.json(run);
+      case "/api/run/review":
+        if (fault === "unbuilt") return new Response(null, { status: 404 });
+        return Response.json({ run_id, revision: "read", outdated: [], files: [{ path, kind: "added" }],
+          blocks: [{ path, standing: { is: "fits" } }] });
+      case "/api/run/file":
+        return Response.json({ start: { is: "missing" }, now: { is: "missing" },
+          agent: { is: "text", text: fault === "different" ? "Another change." : text } });
+      case "/api/run/apply":
+        assert.deepEqual(body, { run_id, revision: "read", blocks: [0] });
+        onDisk = true;
+        run.state = "applied";
+        run.can_undo = true;
+        return Response.json({ run });
+      case "/api/live/read": return Response.json({ text: onDisk ? text : "" });
+      case "/api/run/undo":
+        onDisk = fault === "left behind";
+        run.last = { kind: "undone" };
+        run.can_undo = false;
+        return Response.json({ run });
+      default: assert.fail(`Unexpected request to ${url}`);
+    }
+  }, async () => {
+    await servicePractice(boot);
+    for (const [scenario, reason] of [["unbuilt", NotBuilt], ["different", /reviewed change/],
+      ["left behind", /should not be in the project/]]) {
+      run = undefined;
+      fault = scenario;
+      await assert.rejects(servicePractice(boot), reason);
+    }
+  });
 });
 
 test("a failed navigation preserves safe observations, not driver URLs, in both reports", async () => {

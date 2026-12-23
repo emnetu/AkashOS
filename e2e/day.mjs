@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withChrome, withPage } from "./browser.mjs";
 import { enterWindow, origin, ProtocolError } from "./contract.mjs";
+import { practice, servicePractice } from "./day-practice.mjs";
 import { copyProject, NotBuilt, projectName, standing } from "./day-project.mjs";
 import { compare, edit, find, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
 import { withService } from "./service.mjs";
@@ -133,17 +134,21 @@ async function visit(page, dir, steps, boot, repo, started) {
     };
     await checkStep(row, async confirm => {
       if (number !== 1 && steps[0].status !== "works") throw new NotBuilt("No open project in #next.");
-      return interact({ page, boot, repo, photo, confirm });
+      try {
+        return await interact({ page, boot, repo, photo, confirm });
+      } catch (error) {
+        // Record the person's window before a service-only run changes it.
+        if (page.url() === `${origin}/#next`) await photo(error instanceof NotBuilt ? "window" : "error");
+        throw error;
+      }
     }, serviceOnly);
-    if ((row.status !== "works" || !row.pictures.length) && page.url() === `${origin}/#next`) {
-      await photo(row.status === "fails" ? "error" : "window");
-    }
     row.ms = Math.round(performance.now() - start);
   }
   await step(1, openPlace);
   await step(2, find, () => serviceSearch(boot, repo));
   await step(3, edit, () => serviceConflict(boot, repo));
   await step(4, compare, () => serviceDiff(boot, repo));
+  await step(7, practice, () => servicePractice(boot));
 }
 
 function escape(text) {

@@ -91,12 +91,18 @@ version must survive on disk, and the comparison must show the original
 and replacement lines. Without an editor, a separate service check requires
 a stale save to return both versions and HTTP 409.
 
+Step 7 starts **practice only**, not a provider. The reply must be read and
+used. The proposed note must be absent before apply, match the reviewed
+text on disk afterwards, and disappear on undo. Merely reaching review is
+not a pass, even for the service. A picture of a missing interaction is
+taken before any service-only check can change the screen.
+
 Only visible results reached by clicks and keys **and** confirmed by the
 service count as **works**. A successful probe without a working window is
 **service only**. A missing feature is **not built yet**; a broken response,
 interaction or unadvertised shortcut as the only way forward **fails**.
 Neither the sample studio nor the workspace lab counts as a project.
-Steps 5–11 are not exercised yet; the terminal needs Linux. A dash means
+Steps 5, 6 and 8–11 are not exercised yet; the terminal needs Linux. A dash means
 not run, not a zero-time success.
 
 Times include the check and pictures; step 1 includes service and browser
