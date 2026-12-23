@@ -54,9 +54,10 @@ pub enum MachineOwner {
 }
 
 /// A local reading covers the service process or one child it started. Several
-/// programs can have the same owner. Workspace reports have their own clock
-/// and processor allowance. Don't add them to the service's usage, or sum RSS
-/// (resident pages may be shared).
+/// programs can have the same owner. A workspace report covers the session's
+/// process tree, with the workspace's own clock and processor allowance.
+/// Its RSS includes shared pages once per process, not unique physical memory.
+/// Neither that RSS nor the processor share belongs in the service's totals.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkloadReading {
     pub owner: MachineOwner,

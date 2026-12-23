@@ -29,6 +29,13 @@
 //! `world.asking.text` in an `Effect`, and keep the finds in a signal.
 //! `world.asking.begin_with(world, "find ")` opens the field with the start of a sentence.
 //!
+//! **Hundreds of finds.** More rows than anyone reads at once, like files and lines, are a
+//! [Found]: the list shows five of them at a time, below the offers.
+//!
+//! **A step inside a thing.** When a thing shows something else, like another file, call
+//! `world.trail.step(world, leave)` before you change it. `Esc` then calls `leave`, which puts
+//! back what was there, and the view, the focus and the caret follow.
+//!
 //! **Something that changes by itself.** Ask for it in `wants`, with the last cursor you
 //! have, and take it in `hears`. Call `world.stream.listen_again()` when you want something
 //! else. Never open a connection of your own that stays open.
@@ -47,7 +54,11 @@ use super::{
     stream::{StreamEvent, StreamRequest},
     system, work,
 };
-pub use super::{ask::words::Words, input::Pressed};
+pub use super::{
+    agents::{needs, open_need},
+    ask::{found::Found, words::Words},
+    input::Pressed,
+};
 
 /// What a thing contains.
 #[derive(Clone)]
@@ -117,6 +128,16 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     offers.extend(agents::offers(world, words));
     offers.extend(system::offers(world, words));
     offers
+}
+
+/// What an area found for the words in the asking field, below the offers.
+pub fn found(world: World) -> Option<Found> {
+    work::found(world)
+}
+
+/// Opens a row of it, counted from the first.
+pub fn open_found(world: World, row: usize) {
+    work::open_found(world, row);
 }
 
 /// What the areas want to hear from the window's one stream.

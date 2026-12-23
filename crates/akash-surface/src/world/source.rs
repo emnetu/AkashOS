@@ -1,9 +1,7 @@
 //! Where the world's places come from.
 //!
-//! With `#next/fixture` they are the sample. Otherwise they are what the service knows,
-//! and how they stand is asked for again when the window comes back.
-
-use std::collections::HashMap;
+//! With `#next/fixture` they are the sample. Otherwise they are what the service knows.
+//! How they stand is asked for again when the window comes back.
 
 use akash_proto::{PlaceId, Spot, Viewpoint};
 use akash_space::{Camera, Point};
@@ -28,36 +26,54 @@ pub fn follow(world: World) {
     });
     if !world.sample {
         keep_view(world);
-        // What happened meanwhile should be there when somebody looks again.
-        let _ = window_event_listener(leptos::ev::focus, move |_| {
-            if world.ready.get_untracked() {
-                spawn_local(refresh(world));
-            }
+    }
+    // What happened meanwhile should be there when somebody looks again.
+    let _ = window_event_listener(leptos::ev::focus, move |_| {
+        if world.ready.get_untracked() {
+            spawn_local(refresh(world));
+        }
+    });
+}
+
+#[derive(Default)]
+struct Told {
+    places: Vec<(NewPlace, Option<Point>)>,
+    view: Option<Viewpoint>,
+}
+
+async fn ask(world: World) -> Result<Told, String> {
+    if world.sample {
+        let (now_ms, places) = sample::read().await?;
+        world.shell.now_ms.set(now_ms);
+        return Ok(Told {
+            places: places.into_iter().map(|place| (place, None)).collect(),
+            view: None,
         });
     }
+    let told = live::world().await?;
+    let place = |place: akash_proto::Place| {
+        let new = NewPlace {
+            id: place.id,
+            name: place.name,
+            hint: place.hint,
+            project: place.project,
+            standing: place.standing,
+            things: Vec::new(),
+        };
+        (new, place.spot.map(|Spot { x, y }| Point { x, y }))
+    };
+    Ok(Told {
+        places: told.places.into_iter().map(place).collect(),
+        view: told.view,
+    })
 }
 
 async fn begin(world: World) {
-    let desk = layout::desk();
-    if world.sample {
-        match sample::read().await {
-            Ok((now_ms, places)) => {
-                world.shell.now_ms.set(now_ms);
-                let spots = settle(world, std::iter::repeat_n(None, places.len()), desk);
-                stand(world, desk, places.into_iter().zip(spots));
-            }
-            Err(error) => world.shell.connection.boot_error.set(Some(error)),
-        }
-        world.view.jump(world.camera_for(At::default()));
-        world.ready.set(true);
-        return;
-    }
-    let told = live::world().await.unwrap_or_else(|error| {
+    let told = ask(world).await.unwrap_or_else(|error| {
         world.trouble(error);
-        akash_proto::World::default()
+        Told::default()
     });
-    let spots = settle(world, told.places.iter().map(spot), desk);
-    stand(world, desk, told.places.into_iter().map(new).zip(spots));
+    settle(world, told.places);
     match told.view {
         Some(Viewpoint { x, y, zoom }) => world.arrive(Camera { x, y, zoom }),
         None => world.view.jump(world.camera_for(At::default())),
@@ -65,54 +81,19 @@ async fn begin(world: World) {
     world.ready.set(true);
 }
 
-fn spot(place: &akash_proto::Place) -> Option<Point> {
-    place.spot.map(|Spot { x, y }| Point { x, y })
-}
-
-fn new(place: akash_proto::Place) -> NewPlace {
-    NewPlace {
-        id: place.id,
-        name: place.name,
-        project: place.project,
-        standing: place.standing,
-        things: Vec::new(),
-    }
-}
-
-/// A spot for each, and whether it is a new one. What already stands somewhere stays.
-fn settle(
-    world: World,
-    known: impl Iterator<Item = Option<Point>>,
-    desk: Point,
-) -> Vec<(Point, bool)> {
-    let taken = world
-        .places
-        .with_untracked(|places| places.iter().map(|p| p.spot.get_untracked()).collect());
-    let taken: Vec<Point> = std::iter::once(desk).chain::<Vec<_>>(taken).collect();
-    let known: Vec<Option<Point>> = known.collect();
-    let all: Vec<Option<Point>> = taken
-        .iter()
-        .copied()
-        .map(Some)
-        .chain(known.clone())
-        .collect();
-    layout::settle(&all, world.view.screen())
-        .into_iter()
-        .skip(taken.len())
-        .zip(known)
-        .map(|(spot, was)| (spot, was.is_none()))
-        .collect()
-}
-
-/// Puts places into the world. The list is in the order one reads them, so the first nine
-/// keep their numbers for as long as they stay where they are.
-fn stand(world: World, desk: Point, new: impl Iterator<Item = (NewPlace, (Point, bool))>) {
+/// Puts places into the world, each on its own spot or on one that is still clear. What
+/// already stands somewhere stays. The list is in the order one reads them, so the first
+/// nine keep their numbers for as long as they stay where they are.
+fn settle(world: World, new: Vec<(NewPlace, Option<Point>)>) {
     let mut places = world.places.get_untracked();
     if places.is_empty() {
-        places.push(world.new_desk(desk));
+        places.push(world.new_desk(layout::desk()));
     }
-    for (new, (spot, is_new)) in new {
-        if is_new && !world.sample {
+    let taken = places.iter().map(|place| Some(place.spot.get_untracked()));
+    let spots: Vec<Option<Point>> = taken.chain(new.iter().map(|(_, spot)| *spot)).collect();
+    let spots = layout::settle(&spots, world.view.screen()).split_off(places.len());
+    for ((new, was), spot) in new.into_iter().zip(spots) {
+        if was.is_none() && !world.sample {
             put(new.id.clone(), spot);
         }
         places.push(world.new_place(new, spot));
@@ -140,37 +121,40 @@ pub fn put(place: PlaceId, spot: Point) {
 
 /// Asks again how everything stands. Nothing moves, and nothing that is open closes.
 pub async fn refresh(world: World) {
-    let Ok(told) = live::world().await else {
+    let Ok(told) = ask(world).await else {
         return;
     };
-    let mut told: HashMap<PlaceId, akash_proto::Place> = told
-        .places
-        .into_iter()
-        .map(|place| (place.id.clone(), place))
-        .collect();
-    for place in world.places.get_untracked() {
-        let Some(now) = told.remove(&place.id.get_value()) else {
+    let places = world.places.get_untracked();
+    let mut more = Vec::new();
+    for (now, spot) in told.places {
+        let known = places
+            .iter()
+            .find(|place| place.id.with_value(|id| *id == now.id));
+        let Some(place) = known else {
+            more.push((now, spot));
             continue;
         };
-        if place.standing.with_untracked(|was| *was != now.standing) {
-            place.standing.set(now.standing);
-        }
-        if place.name.with_untracked(|was| *was != now.name) {
-            place.name.set(now.name);
-        }
-        if place.project.with_untracked(|was| *was != now.project) {
-            place.project.set(now.project);
-            if world.drawn.with_untracked(|drawn| drawn.contains(&place)) {
-                world.furnish(place, world.things_in(place));
-            }
+        renew(place.standing, now.standing);
+        renew(place.name, now.name);
+        renew(place.hint, now.hint);
+        if renew(place.project, now.project)
+            && world.drawn.with_untracked(|drawn| drawn.contains(place))
+        {
+            world.furnish(*place, world.things_in(*place));
         }
     }
-    if !told.is_empty() {
-        let more: Vec<akash_proto::Place> = told.into_values().collect();
-        let desk = layout::desk();
-        let spots = settle(world, more.iter().map(spot), desk);
-        stand(world, desk, more.into_iter().map(new).zip(spots));
+    if !more.is_empty() {
+        settle(world, more);
     }
+}
+
+/// Only what is different is drawn again.
+fn renew<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, now: T) -> bool {
+    let other = signal.with_untracked(|was| *was != now);
+    if other {
+        signal.set(now);
+    }
+    other
 }
 
 /// Saves where someone looks once they have stayed there for a moment.

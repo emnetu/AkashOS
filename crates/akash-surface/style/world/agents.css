@@ -1,1 +1,205 @@
-/* Agents: runs, their questions and their changes. Class names begin with `w-agents`. */
+/* The sentence and the place it refers to share a thing, not the editor's space. */
+.w-agents-pair,
+.w-agents-follow {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+.w-agents-pair {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+}
+
+.w-agents-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--w-5);
+  line-height: var(--w-tight);
+}
+
+.w-agents-grid li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: var(--w-2);
+  align-items: start;
+  padding-block: var(--w-2);
+  border-bottom: var(--hairline) solid var(--w-line);
+}
+
+.w-agents-grid .link {
+  white-space: normal;
+  text-align: start;
+}
+
+.w-agents-who li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--w-2);
+  margin-block: var(--w-2);
+}
+
+.w-agents-steps li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--w-3);
+  padding: var(--w-2) 0;
+  border-top: 1px solid var(--w-line);
+}
+
+.w-agents-steps time {
+  color: var(--w-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.w-agents-field {
+  display: grid;
+  gap: var(--w-1);
+  font-weight: var(--weight-action);
+}
+
+.w-agents-field :is(input, select) {
+  min-width: 0;
+  border: none;
+  color: var(--w-ink);
+  font: var(--weight-body) var(--w-read) / var(--w-tight) var(--w-face);
+}
+
+.w-agents-roll {
+  min-width: 0;
+  min-height: 0;
+  padding: var(--w-4) var(--w-5);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  line-height: var(--w-loose);
+}
+
+.w .w-agents-stack > * + * {
+  margin-top: var(--w-3);
+}
+
+.w .w-agents-sentence {
+  margin-block: var(--w-4);
+  color: var(--w-ink);
+  font: var(--weight-title) var(--w-name) / var(--w-tight) var(--voice);
+}
+
+.w-agents-pair q,
+.w-agents-follow q {
+  quotes: "“" "”" "‘" "’";
+  unicode-bidi: isolate;
+}
+
+.w-agents-said {
+  padding-inline-start: var(--w-3);
+  border-inline-start: 2px solid var(--w-edge);
+}
+
+.w-agents-sentence .gap {
+  display: inline-block;
+  font: inherit;
+}
+
+.w .w-agents-option {
+  align-items: baseline;
+  padding: var(--w-2) 0;
+}
+
+.w .w-agents-option[aria-checked="true"] {
+  color: var(--action);
+}
+
+.w .w-agents-option[aria-checked="true"] kbd {
+  color: var(--on-action);
+  background: var(--action);
+  border-color: transparent;
+}
+
+.w-agents-quiet,
+.w-agents-cost {
+  color: var(--w-ink-2);
+}
+
+.w-agents-cost {
+  display: block;
+  font-weight: var(--weight-body);
+}
+
+.w-agents-lines {
+  border-inline-start: 1px solid var(--w-line);
+}
+
+.w-agents-lines ol {
+  margin-block: var(--w-3);
+  font: 400 var(--w-code) / var(--w-loose) var(--w-mono);
+}
+
+.w-agents-block {
+  margin-top: var(--w-3);
+  padding-top: var(--w-3);
+  border-top: 1px solid var(--w-line);
+}
+
+.w-agents-block summary {
+  margin-top: var(--w-2);
+  cursor: pointer;
+  color: var(--w-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+
+.w-agents-block :is(ins, del) {
+  display: block;
+}
+
+.w-agents-block ins {
+  color: var(--w-accent);
+  text-decoration: none;
+  background: color-mix(in srgb, var(--w-accent) 10%, transparent);
+}
+
+.w-agents-lines li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--w-3);
+}
+
+.w-agents-lines li span {
+  min-width: 3ch;
+  color: var(--w-ink-2);
+  text-align: right;
+}
+
+.w-agents-lines code {
+  font: inherit;
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+}
+
+.w-agents-lines [data-here] {
+  color: var(--w-needs-text);
+  background: color-mix(in srgb, var(--w-needs) 10%, transparent);
+}
+
+.w-agents-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--w-2);
+  padding: var(--w-3) var(--w-4);
+  border-top: 1px solid var(--w-line);
+}
+
+.w-agents-actions .primary kbd {
+  color: inherit;
+  border-color: currentColor;
+}
+
+.w .w-agents-actions .primary {
+  color: var(--on-action);
+}
+
+.w-agents-back {
+  margin-inline-start: auto;
+}

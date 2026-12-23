@@ -11,6 +11,7 @@ use web_sys::{Element, FocusOptions, HtmlElement, HtmlInputElement, HtmlTextArea
 
 use super::{
     camera::Corner,
+    layout::NEAR,
     state::{At, Key, Place, Thing, World},
 };
 
@@ -27,6 +28,8 @@ pub enum Why {
     /// A look at everything.
     Around,
     Opened(Key),
+    /// A thing shows something else than before.
+    Within,
 }
 
 #[derive(Clone, Copy)]
@@ -49,6 +52,17 @@ pub struct Trail {
 struct Step {
     why: Why,
     moment: Moment,
+    /// Puts back what a thing showed.
+    leave: Option<Box<dyn FnOnce()>>,
+}
+
+impl Step {
+    fn take_back(self, world: World) -> bool {
+        if let Some(leave) = self.leave {
+            leave();
+        }
+        self.moment.restore(world)
+    }
 }
 
 impl Trail {
@@ -89,12 +103,31 @@ impl Trail {
     }
 
     fn keep(&self, why: Why, moment: Moment) {
+        self.steps
+            .update_value(|steps| steps.retain(|step| step.why != why));
+        self.push(Step {
+            why,
+            moment,
+            leave: None,
+        });
+    }
+
+    fn push(&self, step: Step) {
         self.steps.update_value(|steps| {
-            steps.retain(|step| step.why != why);
             if steps.len() == LONGEST {
                 steps.remove(0);
             }
-            steps.push(Step { why, moment });
+            steps.push(step);
+        });
+    }
+
+    /// Keeps where someone is, before a thing shows something else. `leave` puts back what
+    /// it showed.
+    pub fn step(&self, world: World, leave: impl FnOnce() + 'static) {
+        self.push(Step {
+            why: Why::Within,
+            moment: Moment::here(world),
+            leave: Some(Box::new(leave)),
         });
     }
 
@@ -116,8 +149,7 @@ impl Trail {
             let last = steps.iter().rposition(|step| !left(step.why))?;
             Some(steps.remove(last))
         });
-        step.flatten()
-            .is_some_and(|step| step.moment.restore(world))
+        step.flatten().is_some_and(|step| step.take_back(world))
     }
 
     /// Back to before this interruption, wherever someone went during it.
@@ -126,8 +158,7 @@ impl Trail {
             let at = steps.iter().rposition(|step| step.why == why)?;
             steps.drain(at..).next()
         });
-        step.flatten()
-            .is_some_and(|step| step.moment.restore(world))
+        step.flatten().is_some_and(|step| step.take_back(world))
     }
 
     pub fn is(&self, why: Why) -> bool {
@@ -150,6 +181,16 @@ impl Trail {
     pub fn moved_on(&self) {
         self.steps
             .update_value(|steps| steps.retain(|step| matches!(step.why, Why::Opened(_))));
+    }
+
+    /// Whether `Esc` leads back to work in this place. The view someone gets back is only
+    /// right as long as nothing there has moved.
+    pub fn leads_to(&self, place: Key) -> bool {
+        self.steps.with_value(|steps| {
+            steps.iter().any(|Step { moment, .. }| {
+                moment.at.place == Some(place) && moment.view.zoom > NEAR
+            })
+        })
     }
 
     pub fn is_own(&self) -> bool {
@@ -272,6 +313,7 @@ pub fn came_near(world: World) {
     };
     if world.asking.is_open() {
         world.draw_place(place);
+        world.come(place);
         world.at.set(At {
             place: Some(place.key),
             thing: None,
@@ -282,10 +324,14 @@ pub fn came_near(world: World) {
         steps.pop_if(|step| step.why == Why::Around && step.moment.at.place == Some(place.key))
     });
     match was.flatten() {
-        Some(step) => step.moment.restore_focus(world),
+        Some(step) => {
+            world.come(place);
+            step.moment.restore_focus(world);
+        }
         None => {
             world.trail.moved_on();
             world.draw_place(place);
+            world.come(place);
             world.at.set(At {
                 place: Some(place.key),
                 thing: None,
