@@ -531,6 +531,56 @@ fn drill(compose_locally: bool) -> AskRequest {
     }
 }
 
+#[tokio::test]
+async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt() {
+    let server = stand_in(ProviderId::Gpt, Script::Correct).await;
+    let agent = open(Arc::new(MemoryKernel::new(0).unwrap()), &server);
+    let good = mail().hits.remove(0).item;
+    let mut bad = good.clone();
+    bad.id = "undrawable".into();
+    bad.title = "Hidden\u{202e}title".into();
+    agent.fs.put_all(vec![bad, good.clone()]).unwrap();
+    let ask = Ask::Request {
+        request: mail().request,
+    };
+    let mut selection = Selection::gather(&agent.fs, &ask, mail().day)
+        .unwrap()
+        .unwrap();
+    assert_eq!(selection.hits.len(), 2);
+    selection.hits.sort_by_key(|h| h.item.id == good.id);
+    let input = prompt::input(&mut selection).unwrap();
+    assert_eq!(selection.hits.len(), 1);
+    assert_eq!(selection.hits[0].item, good);
+    assert_eq!(input["items"][0]["id"], good.id.as_str());
+    assert!(
+        input["items"][0]["extract"]
+            .as_str()
+            .unwrap()
+            .contains(INSTRUCTION)
+    );
+    assert!(!input.to_string().contains("undrawable"));
+
+    let (tx, mut rx) = mpsc::channel(8);
+    agent
+        .ask(
+            AskRequest {
+                ask,
+                compose_locally: true,
+                utc_offset_min: 0,
+            },
+            None,
+            tx,
+        )
+        .await;
+    let mut shown = vec![];
+    while let Some(event) = rx.recv().await {
+        if let AgentEvent::View { view } = event {
+            shown.extend(view.cards.into_iter().flat_map(|c| c.items));
+        }
+    }
+    assert_eq!(shown, [good]);
+}
+
 #[derive(Default, Clone)]
 struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -697,6 +747,88 @@ async fn dropping_the_response_stream_cancels_a_stalled_provider() {
     .await
     .unwrap();
     assert_eq!(server.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+#[ignore = "uses a signed-in Copilot CLI and a real model turn"]
+async fn signed_in_copilot_answers_from_the_seeded_store() {
+    let kernel = Arc::new(MemoryKernel::new(1_797_984_000_000).unwrap());
+    let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+    fs.prepare_sample_world(0).unwrap();
+    let agent = Agent::new(fs, kernel.clone()).unwrap();
+    let provider = ProviderId::Copilot;
+    timeout(CONNECT_TIMEOUT, copilot::existing_account())
+        .await
+        .unwrap()
+        .unwrap()
+        .protect(kernel.as_ref(), provider)
+        .unwrap()
+        .save(&agent.fs)
+        .unwrap();
+    let request = "What needs a reply?";
+    let mut longest = 0;
+    for n in 1..=request.len() {
+        let glance = agent
+            .glance(&akash_proto::GlanceRequest {
+                seq: n as u32,
+                query: request[..n].into(),
+                utc_offset_min: 0,
+            })
+            .unwrap();
+        longest = longest.max(glance.took_us);
+    }
+    let (tx, mut rx) = mpsc::channel(16);
+    agent
+        .ask(
+            AskRequest {
+                ask: Ask::Request {
+                    request: request.into(),
+                },
+                compose_locally: false,
+                utc_offset_min: 0,
+            },
+            Some(provider),
+            tx,
+        )
+        .await;
+    let mut shown = vec![];
+    let mut attempts = 0;
+    while let Some(event) = rx.recv().await {
+        match event {
+            AgentEvent::Thinking {
+                stage: Stage::Composing,
+            } => attempts += 1,
+            AgentEvent::View { view } => {
+                akash_cards::check_view(&view).unwrap();
+                assert!(matches!(
+                    view.provenance,
+                    Provenance::Model {
+                        provider: ProviderId::Copilot,
+                        ..
+                    }
+                ));
+                for item in view.cards.into_iter().flat_map(|card| card.items) {
+                    assert!(item.sample && agent.fs.get(&item.id).unwrap().as_ref() == Some(&item));
+                    shown.push(item.id.0);
+                }
+            }
+            AgentEvent::Notice { notice } => panic!("Unexpected notice: {:?}", notice.reason),
+            AgentEvent::Done { timing } => {
+                eprintln!("{timing:?}, attempts={attempts}, slowest prefix={longest} us")
+            }
+            _ => {}
+        }
+    }
+    shown.sort();
+    assert_eq!(
+        shown,
+        [
+            "email-brass-delay",
+            "email-press-embargo",
+            "email-venue-headcount"
+        ]
+    );
+    assert!(longest < 300_000);
 }
 
 #[tokio::test]
