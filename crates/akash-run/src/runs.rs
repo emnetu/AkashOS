@@ -17,6 +17,7 @@ use tokio::{sync::watch, task::spawn_blocking, time::sleep};
 use crate::{
     Agents, Before, Brief, Error, Place, Result,
     copy::{Copy, Trouble},
+    handover::in_its_copy,
     office::{Draft, Office, active},
     question::{Look, cause, choice_of, look_again, make},
     random_id,
@@ -77,7 +78,7 @@ impl Runs {
             );
             let why = "AkashOS was restarted while it worked.";
             draft.step(RunStepKind::Stopped, why);
-            let what = "Let it go on, or look at what it has so far.";
+            let what = in_its_copy(draft.record.changed as usize);
             draft.state(RunState::Stopped, format!("{why} {what}"));
             draft.record.cut_off = true;
             self.0.close(draft);
@@ -111,12 +112,12 @@ impl Runs {
         let now_ms = office.kernel.now_ms();
         let (because, first) = match by {
             RunAgent::Practice => (
-                "It follows a script. No model takes part.",
-                "Started a practice run on a copy of the project. No model takes part.",
+                "It follows a script on a copy of your project. No model takes part.",
+                "Started a practice run on a copy of your project. No model takes part.",
             ),
             RunAgent::Model { .. } => (
-                "It works on a copy. The project changes only when you apply the result.",
-                "Started on a copy of the project.",
+                "It works on a copy. Your project changes only when you apply the result.",
+                "Started on a copy of your project.",
             ),
         };
         let mut draft = office.draft_new(Record {
@@ -285,11 +286,8 @@ impl Runs {
         draft.cut_off();
         draft.withdraw("You stopped the agent.", None);
         draft.step(RunStepKind::Stopped, "You stopped it.");
-        let because = match draft.record.changed {
-            0 => "You stopped it. It had changed nothing.",
-            _ => "You stopped it. What it had changed is still in its copy.",
-        };
-        draft.state(RunState::Stopped, because);
+        let what = in_its_copy(draft.record.changed as usize);
+        draft.state(RunState::Stopped, format!("You stopped it. {what}"));
         Ok(office.close(draft))
     }
 
@@ -313,7 +311,7 @@ impl Runs {
             RunState::NeedsYou => Some("It waits for an answer to its question."),
             RunState::Working => Some("It is at work already."),
             RunState::Applied if draft.record.applied.is_some() => {
-                Some("Its result is in the project. Undo that first.")
+                Some("Its result is in your project. Undo that first.")
             }
             RunState::Ready | RunState::Applied if words.is_some() => None,
             RunState::Ready | RunState::Applied | RunState::Stopped | RunState::Failed => {

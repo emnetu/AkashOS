@@ -1,8 +1,8 @@
 //! How a project stands because of its agents, and what they need from the person.
 
 use akash_proto::{
-    Deed, Need, NeedFrom, Offer, Pace, ProjectId, ProviderId, QuestionState, RunAgent, RunQuestion,
-    RunState, Standing,
+    AskedBy, Deed, Need, NeedFrom, Offer, Pace, ProjectId, ProviderId, QuestionState, RunAgent,
+    RunQuestion, RunState, Standing,
 };
 
 use crate::{Runs, question::sentence, store::Record};
@@ -161,14 +161,24 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
         let all = agents.into_iter().chain(some(practice, "practice run"));
         format!("{} ask the same", all.collect::<Vec<_>>().join(" and "))
     };
+    let also = asking[1..].iter().map(|(run, question)| AskedBy {
+        run: run.run_id.clone(),
+        question: question.question_id.clone(),
+    });
+    let also: Vec<_> = also.collect();
+    let words = match asking.len() {
+        1 => "In the agent's words".into(),
+        n => format!("Answers all {n}. In their words"),
+    };
     let offers = question.choices.iter().zip(0..).map(|(choice, i)| Offer {
         label: format!("“{}”", one_line(&choice.answer.0)),
-        effect: format!("In the agent's words: “{}”", one_line(&choice.effect.0)),
+        effect: format!("{words}: “{}”", one_line(&choice.effect.0)),
         way_back: true,
         deed: Deed::AnswerRun {
             run: run.run_id.clone(),
             question: question.question_id.clone(),
             choice: i,
+            also: also.clone(),
         },
     });
     Need {
@@ -180,9 +190,9 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
         from: NeedFrom::Run {
             run: run.run_id.clone(),
         },
-        // A deed answers one agent, and what an outdated question shows is no longer true.
-        // Both are only right where the whole question is shown.
-        offers: if asking.len() == 1 && question.outdated.is_empty() {
+        // What an outdated question shows is no longer true. That is only said where the
+        // whole question is shown.
+        offers: if question.outdated.is_empty() {
             offers.collect()
         } else {
             Vec::new()
@@ -210,8 +220,7 @@ fn review(run: &Record) -> Option<Need> {
         },
         offers: vec![Offer {
             label: "Review it".into(),
-            effect: "Shows every change. Nothing in the project is different until you apply them."
-                .into(),
+            effect: "Shows every change. Your project is untouched until you apply them.".into(),
             way_back: true,
             deed: Deed::ReviewRun {
                 run: run.run_id.clone(),

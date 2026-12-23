@@ -240,7 +240,8 @@ async fn a_run_ends_when_copilot_goes_for_anything_else() {
         let acts = vec![act, Act::Rush("write_file", late), Act::Hang];
         let (failed, state) = run(&playing(acts), RunState::Failed).await;
         assert!(why(&failed).contains(reason), "{}", why(&failed));
-        assert!(why(&failed).ends_with("was stopped."), "{}", why(&failed));
+        let untouched = "was stopped. It changed nothing. Your project is untouched.";
+        assert!(why(&failed).ends_with(untouched), "{}", why(&failed));
         if asks {
             let decision = state.all(DECIDING).next().unwrap();
             assert_eq!(decision["result"]["kind"], "reject");
