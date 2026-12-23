@@ -828,6 +828,37 @@ async fn a_place_stays_where_it_was_put() {
     assert!(root.join("lake").is_dir());
 }
 
+#[tokio::test]
+async fn two_places_with_the_same_name_say_where_they_lie() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    for folder in ["home/app", "work/app", "work/river"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let told = async |folders: &[&str]| {
+        let mut kernel =
+            LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0").unwrap();
+        for name in folders {
+            kernel = kernel.with_project(root.join(name)).unwrap();
+        }
+        let app = granted(Arc::new(kernel), root).await;
+        let world: World = call(&app, Method::GET, "/api/world", "").await.json();
+        let told = world.places.into_iter().map(|p| (p.name, p.hint));
+        told.collect::<Vec<_>>()
+    };
+    let place = |name: &str, hint: Option<&str>| (name.to_owned(), hint.map(str::to_owned));
+
+    let alone = [place("app", None), place("river", None)];
+    assert_eq!(told(&["work/app", "work/river"]).await, alone);
+    // The one whose folder isn't open any more counts too.
+    let both = [
+        place("app", Some("home")),
+        place("app", Some("work")),
+        place("river", None),
+    ];
+    assert_eq!(told(&["home/app", "work/river"]).await, both);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_window_that_follows_the_world_hears_when_a_place_changes() {
     use futures_util::StreamExt;

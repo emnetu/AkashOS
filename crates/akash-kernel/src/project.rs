@@ -132,6 +132,8 @@ pub trait Project: Send + Sync + 'static {
     /// The same for this folder after every restart, and never its path. What AkashOS keeps
     /// about a project is kept under this.
     fn identity(&self) -> &str;
+    /// The name of the folder it lies in, to tell two projects with the same name apart.
+    fn inside(&self) -> Option<&str>;
     /// No host shell fallback. A project without an isolated worker is code-only.
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>>;
     /// Keep writable project files separate from trusted application files.
@@ -183,6 +185,7 @@ pub(crate) struct ProjectDir {
     path: PathBuf,
     name: String,
     identity: String,
+    inside: Option<String>,
     #[cfg(target_os = "linux")]
     bridge: Option<crate::pty::Bridge>,
     root: Dir,
@@ -278,12 +281,13 @@ fn local_root(path: &Path) -> Result<PathBuf> {
 }
 
 impl ProjectDir {
-    /// `id` is the launcher's word for where the folder really is. In a container every
-    /// project has a path like `/projects/name`, which two different folders can share.
+    /// `real` is the launcher's word for which folder it really is, and what that one lies in.
+    /// In a container every project has a path like `/projects/name`, which two different
+    /// folders can share.
     pub(crate) fn open(
         path: &Path,
         bridge: Option<PathBuf>,
-        id: Option<String>,
+        real: Option<(String, Option<String>)>,
         git_dir: Option<PathBuf>,
     ) -> Result<Self> {
         let path = local_root(path)?;
@@ -310,11 +314,17 @@ impl ProjectDir {
         if bridge.is_some() {
             return Err(KernelError::UnsafeProject);
         }
-        let identity = match id {
-            Some(id) if hex(&id, 64) => id.to_ascii_lowercase(),
+        let (identity, inside) = match real {
+            Some((id, inside)) if hex(&id, 64) => (id.to_ascii_lowercase(), inside),
             Some(_) => return Err(KernelError::UnsafeProject),
-            None => identity(&path),
+            None => {
+                let inside = path.parent().and_then(Path::file_name);
+                let inside = inside.and_then(|s| s.to_str()).map(str::to_owned);
+                (identity(&path), inside)
+            }
         };
+        // Only for people to read, so an odd name is left out and nothing is refused.
+        let inside = inside.filter(|s| plain(s) && !s.contains('/'));
         let root = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
         let git = git_dir
             .as_deref()
@@ -334,6 +344,7 @@ impl ProjectDir {
             path,
             name,
             identity,
+            inside,
             #[cfg(target_os = "linux")]
             bridge,
             root,
@@ -418,6 +429,10 @@ impl Project for ProjectDir {
 
     fn identity(&self) -> &str {
         &self.identity
+    }
+
+    fn inside(&self) -> Option<&str> {
+        self.inside.as_deref()
     }
 
     async fn terminal(&self, cols: u16, rows: u16) -> io::Result<Box<dyn Terminal>> {
