@@ -809,6 +809,7 @@ impl File {
 
     fn restore(&self, kept: &Kept) {
         self.resume(Text::new(&kept.mine), split(&kept.base).0);
+        self.draft.typed.set_value((0, kept.at_ms));
         self.kept.set_value(Some((0, 0, Standing::Draft)));
     }
 
