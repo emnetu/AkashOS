@@ -10,9 +10,12 @@ not a silent switch to local output.
   [does not permit routing consumer subscriptions through third-party apps](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
   We use [Messages](https://platform.claude.com/docs/en/api/messages/create)
   with `anthropic-version: 2026-10-21`.
-- **GPT:** an OpenAI API key for [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
-  through Responses, with `store: false`. For both API-key providers, connection
-  checks access with `GET /v1/models/{model}` before storing the key.
+- **GPT:** [Continue with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+  uses the person's ChatGPT plan. An OpenAI API key is a separate billing path
+  for [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
+  Disconnect before changing paths. Both use Responses with `store: false`.
+  For both API-key providers, connection checks access with
+  `GET /v1/models/{model}` before storing the key.
 - **GitHub Copilot:** install **GitHub Copilot CLI 1.0.129** as `copilot` on the
   service's `PATH`. The pinned
   [Rust SDK 2.0.16](https://docs.rs/crate/copilot-sdk/2.0.16) uses **protocol 4**.
@@ -22,6 +25,32 @@ not a silent switch to local output.
   existing sign-in and GitHub device authorization. On a desktop AkashOS stores
   only an account reference, never reads the CLI's token, and refuses a request
   to write it in plaintext. Disconnecting does not sign other applications out.
+
+### ChatGPT sign-in
+
+The service supplies the browser-facing port to `Agent::connect_at`. OpenAI
+returns to `http://127.0.0.1:<port>/auth/callback`. Attempts expire after ten
+minutes and use fresh state, nonce and S256 PKCE. The guarded route consumes a
+matching callback once and redirects to `/#connected` or `/#connection-failed`
+without the query. The browser never gets a verifier, token or ID-token hint.
+
+The Agent verifies the OpenAI signature and ID-token claims, checks the grant
+for plan access and selects a listed model from this account's catalog.
+[Plan requests](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+use the public Responses API and require a completed stream, not just text.
+An interrupted stream, refusal or usage limit is a notice, not a request
+charged to another account. Refreshes are serialized and rotate the protected
+credentials together.
+
+AkashOS supports one ChatGPT registration at a time.
+[Disconnect](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
+stops requests and attempts to revoke the renewable session. Even when offline,
+it clears the local tokens and email and reports unconfirmed revocation.
+**Only the host ID, issued client ID and opaque account ID remain**, sealed so
+the same account can reuse its OpenAI registration. A different verified
+account cannot use that registration. Sign in again to register it afresh.
+
+### GitHub Copilot
 
 Headless Linux deployments without a keychain need `AKASH_SCRATCH`, an
 absolute, user-owned **tmpfs** directory with mode `0700`. Docker and QEMU
@@ -37,6 +66,8 @@ The Copilot session uses `ClientMode::Empty`, no tools, a deny-all permission
 handler, a replacement system prompt and no project working directory or
 configuration discovery. The CLI itself still needs its own configuration
 and network; this is not an OS sandbox.
+
+## What is sent and checked
 
 The model receives the request, card catalog, schema and up to 48 matching
 items as untrusted JSON. This includes titles, people's names, typed facts,
@@ -70,9 +101,12 @@ credentials, prompts or provider response bodies in diagnostics.
 
 `cargo test -p akash-agent` uses loopback Claude and GPT stand-ins with
 runtime-generated inputs and a real `AkashFs` over `MemoryKernel`. No real
-Anthropic or OpenAI API key was available. For Quality builds only, feature
+Anthropic or OpenAI API key was available. ChatGPT sign-in, JWKS, token rotation,
+revocation, model discovery and streaming also use local stand-ins and fresh
+test signing keys, **not a live ChatGPT account**. For Quality builds only, feature
 `test-hooks` accepts `AKASH_TEST_PROVIDER_URL=http://127.0.0.1:<port>` with
-no path; the adapters add `/v1`. Use only disposable data and simulated keys.
+no path; the API-key adapters add `/v1`. This does not redirect OAuth traffic.
+Use only disposable data and simulated keys.
 
 One live Copilot request through the signed-in CLI returned a valid plan for
 fictional unread mail, bound to the actual supplied item (4.04 s including
