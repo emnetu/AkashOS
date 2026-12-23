@@ -11,16 +11,17 @@ use std::{
 };
 
 use akash_checkpoints::{Checkpoints, Error};
-use akash_kernel::SharedKernel;
+use akash_kernel::{Kernel, OnVolume, SharedKernel};
 use akash_proto::{
     CheckpointId, Interrupted, RestoreList, RestorePreview, RestoreScope, RestoreSkipped,
     RestoreSkippedWhy, Restored,
 };
+use redb::{Builder, ReadableTable, TableDefinition};
 
-use crate::{Folder, machine::Machine, open, project::some_files};
+use crate::{Folder, machine::Machine, noise, open, project::some_files};
 
 use RestoreScope::{Files, FilesAndHistory};
-use RestoreSkippedWhy::{Changed, InTheWay};
+use RestoreSkippedWhy::{Changed, Damaged, InTheWay};
 
 /// All that is in a folder, with its mode. The path of a folder ends with `/`.
 type Everything = BTreeMap<String, (u32, Vec<u8>)>;
@@ -469,13 +470,16 @@ fn what_somebody_changes_meanwhile_stays() {
     let (checkpoints, machine) = folder.whole();
     folder.write("changes back", "back then");
     folder.write("comes back", "back then");
+    folder.write("turns", "back then");
     let first = folder.save_all(&checkpoints);
     folder.write("changes back", "it is now");
     folder.write("goes away", "it is now");
     fs::remove_file(folder.at("comes back")).unwrap();
+    fs::remove_file(folder.at("turns")).unwrap();
+    folder.write("turns/into", "it is now");
     let shown = folder.look(&checkpoints, &first.id, &Files);
 
-    let paths = ["changes back", "comes back", "goes away"];
+    let paths = ["changes back", "comes back", "goes away", "turns/into"];
     let places = paths.map(|path| folder.at(path));
     // It writes nothing before all is saved, and changes nothing before it has written.
     machine.cut_the_power_when(move || {
@@ -487,7 +491,10 @@ fn what_somebody_changes_meanwhile_stays() {
     let done = checkpoints
         .restore(&*folder.project, &first.id, &shown.seen, &Files)
         .unwrap();
-    assert_eq!(skipped(&done.skipped), paths.map(|path| (path, Changed)));
+    let mut stay = paths.to_vec();
+    stay.insert(3, "turns");
+    let left: Vec<_> = stay.iter().map(|path| (*path, Changed)).collect();
+    assert_eq!(skipped(&done.skipped), left);
     assert_eq!(done.files, 0);
     for path in paths {
         assert_eq!(fs::read(folder.at(path)).unwrap(), b"meanwhile");
@@ -678,6 +685,58 @@ fn a_file_and_a_folder_change_places() {
     assert_eq!(skipped(&done.skipped), [("a", InTheWay)]);
     now.retain(|path, _| !path.starts_with('b'));
     now.extend(then.into_iter().filter(|(path, _)| path.starts_with('b')));
+    assert_same(&folder.everything(), &now);
+}
+
+/// Damages what is stored of all files of these lengths.
+fn damage(machine: &Machine, folder: &Folder, lengths: [usize; 2]) {
+    const PIECES: TableDefinition<&[u8; 32], &[u8]> = TableDefinition::new("pieces");
+    let name = format!("checkpoints-{}", folder.project.identity());
+    let volume = OnVolume::new(Arc::from(machine.volume(&name).unwrap())).unwrap();
+    let store = Builder::new().create_with_backend(volume).unwrap();
+    let write = store.begin_write().unwrap();
+    {
+        let mut pieces = write.open_table(PIECES).unwrap();
+        let stored = pieces.iter().unwrap().map(|piece| {
+            let (name, sealed) = piece.unwrap();
+            (*name.value(), sealed.value().to_vec())
+        });
+        // Sealed, they are 16 bytes longer.
+        let hit = |len: usize| lengths.iter().any(|it| it + 16 == len);
+        let hit: Vec<_> = stored.filter(|(_, sealed)| hit(sealed.len())).collect();
+        assert_eq!(hit.len(), lengths.len());
+        for (name, mut sealed) in hit {
+            sealed[7] ^= 1;
+            pieces.insert(&name, &*sealed).unwrap();
+        }
+    }
+    write.commit().unwrap();
+}
+
+#[test]
+fn a_damaged_store_costs_no_file_that_is_still_there() {
+    let folder = Folder::new();
+    let (checkpoints, machine) = folder.whole();
+    for (name, len) in [("a", 1_000), ("b", 2_000), ("in/c", 3_000)] {
+        folder.write(name, noise(len));
+    }
+    let first = folder.save_all(&checkpoints);
+    for (name, len) in [("a", 1_500), ("b", 2_500), ("in/c", 3_500)] {
+        folder.write(name, noise(len));
+    }
+    folder.save_all(&checkpoints);
+    let mut now = folder.everything();
+    drop(checkpoints);
+    // What `a` was, and what `b` is, so that nobody could bring that back.
+    damage(&machine, &folder, [1_000, 2_500]);
+
+    let checkpoints = Checkpoints::new(machine);
+    let seen = folder.look(&checkpoints, &first.id, &Files).seen;
+    let done = checkpoints.restore(&*folder.project, &first.id, &seen, &Files);
+    let done = done.unwrap();
+    assert_eq!(skipped(&done.skipped), [("a", Damaged), ("b", InTheWay)]);
+    assert_eq!(done.files, 1);
+    now.get_mut("in/c").unwrap().1 = noise(3_000);
     assert_same(&folder.everything(), &now);
 }
 
