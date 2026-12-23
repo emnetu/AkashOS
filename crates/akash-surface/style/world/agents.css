@@ -35,7 +35,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--w-2);
-  margin-block: var(--w-2);
+  margin-block: var(--w-3);
+}
+
+.w-agents-who li > :is(p, q) {
+  flex-basis: 100%;
+  min-width: 0;
 }
 
 .w-agents-steps li {
@@ -57,7 +62,7 @@
   font-weight: var(--weight-action);
 }
 
-.w-agents-field :is(input, select) {
+.w-agents-field input {
   min-width: 0;
   border: none;
   color: var(--w-ink);
@@ -189,13 +194,13 @@
   content: "− ";
 }
 
-.w-agents-lines li {
+.w-agents-lines ol > li {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--w-3);
 }
 
-.w-agents-lines li span {
+.w-agents-lines ol > li > span {
   min-width: 3ch;
   color: var(--w-ink-2);
   text-align: right;
