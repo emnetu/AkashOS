@@ -81,12 +81,7 @@ const MOST: usize = 3;
 
 /// `in_code` is whether someone was at code when they began to ask, and `last` the number
 /// they changed last, which "more" goes on with.
-pub fn asked(
-    text: &str,
-    now: &Settings,
-    in_code: bool,
-    last: Option<SettingName>,
-) -> Vec<Meant> {
+pub fn asked(text: &str, now: &Settings, in_code: bool, last: Option<SettingName>) -> Vec<Meant> {
     let words = words(text);
     let said: Vec<&str> = words.iter().map(String::as_str).collect();
     let (said, polite) = match said.as_slice() {
@@ -195,12 +190,7 @@ fn only(said: &[&str], known: &[&[&str]]) -> bool {
         .all(|word| SMALL.contains(word) || known.iter().any(|words| words.contains(word)))
 }
 
-fn wishes(
-    said: &[&str],
-    now: &Settings,
-    in_code: bool,
-    last: Option<SettingName>,
-) -> Vec<Meant> {
+fn wishes(said: &[&str], now: &Settings, in_code: bool, last: Option<SettingName>) -> Vec<Meant> {
     if let Some(what) = out_of_reach(said) {
         return vec![Meant::OutOfReach(what)];
     }
@@ -286,7 +276,7 @@ fn provider(said: &[&str]) -> Option<Option<ProviderId>> {
         ("copilot", ProviderId::Copilot),
     ];
     const ANSWER: &[&str] = &["answer", "answers", "use", "using"];
-    let named = |word: &&str| NAMES.iter().find(|(name, _)| name == *word);
+    let named = |word: &&str| NAMES.iter().find(|(name, _)| name == word);
     let mut ids: Vec<_> = said.iter().filter_map(named).map(|(_, id)| *id).collect();
     ids.dedup();
     let known = |word: &&str| {
@@ -303,12 +293,7 @@ fn provider(said: &[&str]) -> Option<Option<ProviderId>> {
     }
 }
 
-fn sizes(
-    said: &[&str],
-    now: &Settings,
-    in_code: bool,
-    last: Option<SettingName>,
-) -> Vec<Meant> {
+fn sizes(said: &[&str], now: &Settings, in_code: bool, last: Option<SettingName>) -> Vec<Meant> {
     const TEXT: &[&str] = &["font", "fonts", "letters", "text"];
     const SIZE: &[&str] = &["size", "sizes"];
     const LARGER: &[&str] = &["bigger", "larger"];
@@ -465,9 +450,15 @@ mod tests {
             ("full motion", vec![moves(Full)]),
             ("motion like my computer", vec![moves(Auto)]),
             ("use Claude", vec![answers(ProviderId::Claude)]),
-            ("switch to GitHub Copilot", vec![answers(ProviderId::Copilot)]),
+            (
+                "switch to GitHub Copilot",
+                vec![answers(ProviderId::Copilot)],
+            ),
             ("let codex answer", vec![answers(ProviderId::Gpt)]),
-            ("work without a model", vec![Meant::To(Setting::Provider(None))]),
+            (
+                "work without a model",
+                vec![Meant::To(Setting::Provider(None))],
+            ),
             ("bigger", vec![text(16), code(16)]),
             ("make everything a bit smaller", vec![text(14), code(14)]),
             ("text bigger", vec![text(16)]),
@@ -537,8 +528,14 @@ mod tests {
         assert_eq!(shown("my settings"), [Meant::Show(None)]);
         assert_eq!(shown("what can I change here?"), [Meant::Show(None)]);
         assert_eq!(shown("make it da"), [show(Name::Appearance)]);
-        assert_eq!(shown("mode"), [show(Name::Appearance), show(Name::Provider)]);
-        assert_eq!(shown("font size"), [show(Name::TextSize), show(Name::CodeSize)]);
+        assert_eq!(
+            shown("mode"),
+            [show(Name::Appearance), show(Name::Provider)]
+        );
+        assert_eq!(
+            shown("font size"),
+            [show(Name::TextSize), show(Name::CodeSize)]
+        );
         assert_eq!(shown("claude"), [show(Name::Provider)]);
         assert_eq!(shown("text size 40"), [show(Name::TextSize)]);
         assert_eq!(shown("d"), []);

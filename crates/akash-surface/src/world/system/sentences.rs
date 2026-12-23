@@ -56,6 +56,15 @@ pub fn is_number(name: SettingName) -> bool {
     matches!(name, SettingName::TextSize | SettingName::CodeSize)
 }
 
+/// How far it goes: "Text size goes from 12 to 22."
+pub fn range(name: SettingName) -> String {
+    let choices = choices(name);
+    let end = |choice: Option<&Setting>| choice.map(Setting::value).unwrap_or_default();
+    let (least, most) = (end(choices.first()), end(choices.last()));
+    let what = name.around().0.trim_end_matches(" is");
+    format!("{what} goes from {least} to {most}.")
+}
+
 /// The next choice, or the one before. At its ends a setting stays what it is.
 pub fn step(from: &Setting, by: isize) -> Setting {
     let choices = choices(from.name());
@@ -92,6 +101,7 @@ pub fn silent(id: Option<ProviderId>, providers: &[ProviderStatus]) -> Option<St
     let name = Setting::Provider(id).value();
     Some(format!("{name} isn't signed in yet, so it can't answer."))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

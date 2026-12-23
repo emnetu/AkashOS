@@ -258,8 +258,8 @@ impl Saving {
 
     /// What the service has now, for the one setting that it put back. Any other may
     /// already be something else here.
-    fn take_over(self, target: &HistoryTarget, now: HistoryVersion) {
-        let (HistoryTarget::Setting { setting }, HistoryVersion::Settings { settings: now }) =
+    fn take_over(self, target: &HistoryTarget, now: Option<HistoryVersion>) {
+        let (HistoryTarget::Setting { setting }, Some(HistoryVersion::Settings { settings: now })) =
             (target, now)
         else {
             return;
