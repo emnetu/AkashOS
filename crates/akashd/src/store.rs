@@ -4,7 +4,7 @@ use std::sync::PoisonError;
 
 use akash_cards::check_view;
 use akash_fs::Result;
-use akash_proto::{Placement, ProviderId, Settings};
+use akash_proto::{Placement, PlacementContent, ProviderId, Settings};
 use axum::http::StatusCode;
 use serde::de::DeserializeOwned;
 
@@ -52,9 +52,12 @@ impl Services {
             .filter_map(|(_, bytes)| readable(CANVAS, bytes))
             .collect();
         canvas.retain_mut(|placement: &mut Placement| {
-            match self.agent.refresh(placement.view.clone()) {
-                Ok(Some(view)) => {
-                    placement.view = view;
+            let PlacementContent::View { view } = &mut placement.content else {
+                return true;
+            };
+            match self.agent.refresh(view.clone()) {
+                Ok(Some(refreshed)) => {
+                    *view = refreshed;
                     true
                 }
                 Ok(None) => false,
@@ -70,7 +73,11 @@ impl Services {
 
     pub fn pin(&self, placement: &Placement) -> Reply<()> {
         // Said now, because an invalid view would silently be missing after a restart.
-        if check_view(&placement.view).is_err() {
+        let valid = match &placement.content {
+            PlacementContent::View { view } => check_view(view).is_ok(),
+            PlacementContent::Live { height, .. } => *height > 0.0 && placement.width > 0.0,
+        };
+        if !valid {
             return Err(Fault::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "This view can't be pinned.",

@@ -273,6 +273,32 @@ async fn only_a_test_build_can_plant_items() {
 }
 
 #[tokio::test]
+async fn a_stored_pin_from_before_live_placements_still_loads() {
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    let saved = json!({
+        "id":"saved","x":12.0,"y":18.0,"width":320.0,"z":3,
+        "view":{"version":1,"id":"view-old","request":"hello","title":"Welcome",
+            "layout":"focus","cards":[{"id":"c1","kind":"answer","variant":"headline","note":"Hello."}],
+            "provenance":{"by":"local"},"created_ms":NOW}
+    });
+    fs.set_record("canvas", "saved", &serde_json::to_vec(&saved).unwrap())
+        .unwrap();
+    drop(fs);
+    let app = service_on(kernel);
+    let boot = call(&app, Method::GET, "/api/boot", "")
+        .await
+        .json::<Boot>();
+    let [pin] = boot.canvas.as_slice() else {
+        panic!("stored view was lost")
+    };
+    assert!(
+        matches!(&pin.content, akash_proto::PlacementContent::View { view } if view.id == "view-old")
+    );
+    assert_eq!((pin.id.as_str(), pin.z), ("saved", 3));
+}
+
+#[tokio::test]
 async fn settings_pins_and_finished_todos_survive_a_power_cut() {
     let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
     let todo = json!({

@@ -57,16 +57,26 @@ fn unknown_cards_layouts_and_drills_are_refused() {
 }
 
 #[test]
-fn a_live_pin_is_only_a_position_and_a_kind() {
-    let pin = json!({"id":"term","x":0.0,"y":8.0,"width":360.0,"z":2,"live":"terminal"});
-    let placed: CanvasPlacement = from_value(pin.clone()).unwrap();
-    assert!(matches!(&placed, CanvasPlacement::Live(_)));
+fn a_live_pin_is_only_a_rectangle_and_a_reference() {
+    let pin = json!({"id":"term","x":0.0,"y":8.0,"width":360.0,"height":240.0,"z":2,
+        "live":{"kind":"terminal","session_id":"a"}});
+    let placed: Placement = from_value(pin.clone()).unwrap();
+    assert!(matches!(
+        &placed.content,
+        PlacementContent::Live {
+            live: Live::Terminal { .. },
+            ..
+        }
+    ));
     assert_eq!(to_value(placed).unwrap(), pin);
-    for field in ["input", "command", "path", "session", "view"] {
+    for field in ["input", "command", "path", "project_id", "view"] {
         let mut extra = pin.clone();
-        extra[field] = json!("echo hello");
-        assert!(from_value::<CanvasPlacement>(extra).is_err(), "{field}");
+        extra["live"][field] = json!("echo hello");
+        assert!(from_value::<Placement>(extra).is_err(), "{field}");
     }
+    let mut missing = pin.clone();
+    missing.as_object_mut().unwrap().remove("height");
+    assert!(from_value::<Placement>(missing).is_err());
     let mut proposal = plan();
     proposal["live"] = pin;
     assert!(from_value::<ViewPlan>(proposal).is_err());

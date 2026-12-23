@@ -3,56 +3,49 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Placement;
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ProjectId(pub String);
 
-/// `GET /api/canvas?live=true` or `Boot<CanvasPlacement>`. Without the opt-in
-/// the service sends only the original [`Placement`]s.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum CanvasPlacement {
-    View(Placement),
-    Live(LivePlacement),
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SessionId(pub String);
+
+/// One reference per kind. Missing references are ended, never a request
+/// to create or reopen something.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Live {
+    Terminal { session_id: SessionId },
+    Code { project_id: ProjectId },
+    Repository { project_id: ProjectId },
 }
 
-impl CanvasPlacement {
-    pub fn id(&self) -> &str {
-        match self {
-            Self::View(p) => &p.id,
-            Self::Live(p) => &p.id,
-        }
-    }
-
-    pub fn z(&self) -> i32 {
-        match self {
-            Self::View(p) => p.z,
-            Self::Live(p) => p.z,
-        }
-    }
+/// The active ids at boot, independent of the pins that reference them.
+/// An empty catalog is the default. No host paths or terminal output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveCatalog {
+    pub projects: Vec<GrantedProject>,
+    pub terminals: Vec<TerminalSession>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantedProject {
+    pub project_id: ProjectId,
+    pub name: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LivePlacement {
-    pub id: String,
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub z: i32,
-    pub live: LiveKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LiveKind {
-    Terminal,
-    Code,
-    Repository,
+pub struct ProjectRef {
+    pub project_id: ProjectId,
 }
 
 /// A slash-separated path in the selected project. The empty path is its root.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectPath {
+    pub project_id: ProjectId,
     pub path: String,
 }
 
@@ -72,6 +65,7 @@ pub struct ProjectFile {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SaveFile {
+    pub project_id: ProjectId,
     pub path: String,
     pub revision: String,
     pub text: String,
@@ -80,6 +74,7 @@ pub struct SaveFile {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WatchFile {
+    pub project_id: ProjectId,
     pub path: String,
     pub revision: String,
 }
@@ -91,6 +86,8 @@ pub struct Repository {
     pub branch: Option<String>,
     pub changes: Vec<Change>,
     pub commits: Vec<RecentCommit>,
+    /// Some tracked files were not safe or small enough to compare.
+    pub partial: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,16 +113,57 @@ pub struct RecentCommit {
     pub subject: String,
 }
 
-/// Deliberately not part of a placement, an item, a drill or a view plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalSize {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// `POST /api/live/terminal/open` is the only operation that can create a
+/// session. It takes a granted project, never a program or a command.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalOpen {
+    pub project_id: ProjectId,
+    pub size: TerminalSize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalSession {
+    pub project_id: ProjectId,
+    pub session_id: SessionId,
+    pub size: TerminalSize,
+}
+
+/// `POST /api/live/terminal/resize`. Dimensions are terminal cells, not pixels.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalResize {
+    pub session_id: SessionId,
+    pub size: TerminalSize,
+}
+
+/// `POST /api/live/terminal/close`.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalClose {
+    pub session_id: SessionId,
+}
+
+/// `POST /api/live/terminal/input`. Only the person's keystrokes. A placement,
+/// an item, a drill and a view plan cannot carry this operation.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerminalInput {
+    pub session_id: SessionId,
     pub input: String,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerminalCursor {
+    pub session_id: SessionId,
     #[serde(default)]
     pub after: u64,
 }
@@ -142,9 +180,15 @@ pub struct TerminalEvent {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TerminalOutput {
+    /// The next byte is not contiguous. Reset the decoder and terminal parser.
     Gap,
-    Running,
-    Output { text: String },
-    Finished { status: i32 },
-    Stopped { message: String },
+    /// Standard padded base64 of exact PTY bytes, including escape sequences.
+    /// Feed decoded bytes to one streaming terminal parser, not per-frame UTF-8.
+    Output {
+        bytes_b64: String,
+    },
+    Resized {
+        size: TerminalSize,
+    },
+    Ended,
 }
