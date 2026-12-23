@@ -76,12 +76,18 @@ const NEAR: [f64; 2] = [0.07, 0.13];
 
 fn scale(plan: &Plan) -> impl IntoView + use<> {
     let now = plan.dates.iter().find_map(|date| date.now);
-    let hours = plan.named.iter().enumerate().map(|(place, (at, name))| {
+    let hours = plan.named.iter().map(|(at, name)| {
         let far = now.map_or(1.0, |now| (at - now).abs());
+        let (is_first, is_last, is_near) = (*at <= 0.0, *at >= 1.0, far < NEAR[1]);
         (far >= NEAR[0]).then(|| {
-            let wide = place % 2 == 1 || far < NEAR[1];
             view! {
-                <span class="at" data-wide=wide.then_some("") style=("--at", share(*at))>
+                <span
+                    class="at"
+                    class:from=is_first
+                    class:to=is_last
+                    data-near=is_near.then_some("")
+                    style=("--at", share(*at))
+                >
                     {name.clone()}
                 </span>
             }
@@ -143,7 +149,13 @@ pub fn Schedule(head: Head, #[prop(into)] plan: Signal<Plan>) -> impl IntoView {
             })
         });
         let own = key.clone();
-        let tab = move || if stop.get().as_ref() == Some(&own) { "0" } else { "-1" };
+        let tab = move || {
+            if stop.get().as_ref() == Some(&own) {
+                "0"
+            } else {
+                "-1"
+            }
+        };
         let name = is_named.then(|| {
             let (kind, target) = way.named();
             view! {
@@ -198,3 +210,106 @@ pub fn Schedule(head: Head, #[prop(into)] plan: Signal<Plan>) -> impl IntoView {
             </li>
         }
     };
+
+    // Days in which something begins or ends stay the same nodes, too.
+    let date = move |first: Date| {
+        let at = first.at_ms;
+        let date = Memo::new(move |_| {
+            dates.with(|dates| {
+                let date = dates.iter().find(|date| date.at_ms == at);
+                date.unwrap_or(&first).clone()
+            })
+        });
+        let named = move || {
+            date.with(|date| date.named.clone()).map(|[name, day]| {
+                view! {
+                    <h4 class="date-of">
+                        <b>{name}</b>
+                        " "
+                        <span>{day}</span>
+                    </h4>
+                }
+            })
+        };
+        view! {
+            <div
+                class="day-of"
+                data-now=move || date.with(|date| date.now).map(|_| "")
+                style=("--now", move || date.with(|date| date.now).map(share))
+            >
+                {named}
+                <ol>
+                    <For
+                        each=move || date.with(|date| date.on.clone())
+                        key=|one| one.id.clone()
+                        children=move |one| row(at, one)
+                    />
+                </ol>
+            </div>
+        }
+    };
+    let more = move |_| {
+        let next = plan.with_untracked(|plan| {
+            let date = plan.dates.get(most)?;
+            Some(format!("{}-{}", date.at_ms, date.on.first()?.id))
+        });
+        all.set(true);
+        // The keys go on with the first of them, once it is there.
+        if let Some((list, id)) = root.get_untracked().zip(next) {
+            request_animation_frame(move || stops::go_to(&list, &id));
+        }
+    };
+    let rest = move || {
+        let left = left();
+        (left > 0).then(|| {
+            view! {
+                <p class="rest">
+                    <button type="button" class="link" data-field="rest" on:click=more>
+                        {format!("{left} more events")}
+                    </button>
+                </p>
+            }
+        })
+    };
+    view! {
+        <section
+            class="part schedule"
+            node_ref=root
+            data-dated=move || {
+                plan.with(|plan| plan.dates.iter().any(|date| date.named.is_some())).then_some("")
+            }
+            style=("--hours", move || plan.with(|plan| plan.hours.to_string()))
+            on:keydown=move |event| stops::go(&event, 6)
+        >
+            <Heading head />
+            <div class="hours-of" aria-hidden="true">
+                {move || plan.with(scale)}
+            </div>
+            <For each=move || dates.get() key=|date| date.at_ms children=date />
+            {rest}
+        </section>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::at_first;
+
+    #[test]
+    fn as_many_whole_days_are_shown_as_fit_the_window() {
+        // Seven rows fit a window 900 px high, and five one of 768.
+        assert_eq!(at_first(900.0, &[2, 3, 2, 1, 4]), 3);
+        assert_eq!(at_first(768.0, &[2, 3, 2, 1, 4]), 2);
+        // A day is never shown in part.
+        assert_eq!(at_first(900.0, &[9, 4]), 1);
+        assert_eq!(at_first(900.0, &[6, 3, 1]), 1);
+    }
+
+    #[test]
+    fn two_rows_more_need_no_button() {
+        assert_eq!(at_first(900.0, &[6, 1, 1]), 3);
+        assert_eq!(at_first(900.0, &[6, 1, 1, 1, 1]), 2);
+        assert_eq!(at_first(900.0, &[1]), 1);
+        assert_eq!(at_first(900.0, &[]), 0);
+    }
+}

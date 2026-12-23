@@ -8,7 +8,7 @@ use akash_proto::{
 use leptos::prelude::*;
 
 use super::{
-    Drill, Here, Way, kept, mail, note, numbers,
+    Drill, Here, Way, events, kept, mail, note, numbers,
     parts::{Head, Heading},
     pictures, proof,
     question::name,
@@ -239,6 +239,7 @@ fn piece(card: Card, around: &Around, offset_min: i32, main: bool) -> AnyView {
             numbers::piece(&card, head.clone(), around, offset_min)
         }
         CardKind::Media => pictures::piece(&card, head.clone(), around),
+        CardKind::Agenda => events::piece(&card, head.clone(), around),
         _ => None,
     };
     let Card { items, note, .. } = card;

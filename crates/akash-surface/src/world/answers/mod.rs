@@ -20,6 +20,7 @@
 
 mod along;
 mod attend;
+mod events;
 mod frame;
 mod kept;
 mod mail;
