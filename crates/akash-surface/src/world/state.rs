@@ -1079,7 +1079,8 @@ impl World {
         let taken = self.taken(|other| *other != thing);
         let from = self.vantage(thing.place);
         let near = same.grown(GAP - 0.1);
-        let rect = if !first && !taken.iter().any(|other| other.touches(&near)) {
+        let stays = !first && !taken.iter().any(|other| other.touches(&near));
+        let rect = if stays {
             same
         } else {
             self.clear(&taken, size, thing.about, thing.place, from)
@@ -1087,8 +1088,11 @@ impl World {
         thing.slot.set(Slot { rect, scale: 1.0 });
         thing.placed.set(true);
         if self.at.get_untracked().thing == Some(thing.key) {
-            // Whoever sees all of it already is reading, and nothing may move under their eyes.
-            if first || !from.eye(self.sky()).holds(&rect) {
+            // Whoever sees all of it already is reading, and so is whoever is somewhere along
+            // something taller than the window. Nothing may move under their eyes.
+            let eye = self.goal().eye(self.sky());
+            let along = stays && was.h.min(height) > eye.h && eye.touches(&same);
+            if first || !(along || from.eye(self.sky()).holds(&rect)) {
                 self.travel(self.as_now(self.with_room_for(thing, from)));
             }
         }
