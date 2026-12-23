@@ -23,6 +23,16 @@ pub(super) async fn subscribe(
 ) -> Reply<Response> {
     let mut sources = Sources::new();
     terminals(&s.live, request.terminals, &mut sources)?;
+    if !request.files.is_empty() {
+        let files = s.live.subscribe_files(request.files)?;
+        sources.push(
+            stream::unfold(files, |mut files| async move {
+                let event = files.next_event().await?;
+                Some((StreamEvent::File { event }, files))
+            })
+            .boxed(),
+        );
+    }
     if sources.is_empty() {
         return Err(Fault::new(
             StatusCode::UNPROCESSABLE_ENTITY,

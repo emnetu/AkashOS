@@ -58,8 +58,8 @@ fn listen(world: World, patience: Duration) {
     }
     let mut request = StreamRequest::default();
     untrack(|| areas::wants(world, &mut request));
-    let StreamRequest { terminals } = &request;
-    if terminals.is_empty() {
+    let StreamRequest { terminals, files } = &request;
+    if terminals.is_empty() && files.is_empty() {
         return;
     }
     let Ok(controller) = AbortController::new() else {

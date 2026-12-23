@@ -2,6 +2,7 @@
 //! project capability. A checkout cannot supply config, hooks or programs.
 
 mod compare;
+mod history;
 mod index;
 mod objects;
 
@@ -12,8 +13,8 @@ use std::{
 
 use akash_kernel::{Project, ProjectReader};
 use akash_proto::{
-    Change, ChangeKind, CompareProject, ProjectDiff, ProjectEntry, ProjectRef, RecentCommit,
-    Repository,
+    BranchList, Change, ChangeKind, CompareProject, HistoryPage, ProjectDiff, ProjectEntry,
+    ProjectHistory, ProjectRef, RecentCommit, Repository,
 };
 use gix_hash::{Kind::Sha1, ObjectId};
 use gix_object::{CommitRef, Kind, TreeRefIter, bstr::ByteSlice, tree::EntryMode};
@@ -59,6 +60,17 @@ impl Workspace {
         })
         .await
     }
+
+    pub async fn history(&self, request: ProjectHistory) -> Result<HistoryPage> {
+        self.inspect(request.project_id.clone(), move |project| {
+            history::page(project, request)
+        })
+        .await
+    }
+
+    pub async fn branches(&self, request: ProjectRef) -> Result<BranchList> {
+        self.inspect(request.project_id, history::branches).await
+    }
 }
 
 pub(super) fn mark_changes(
@@ -93,7 +105,7 @@ pub(super) fn mark_changes(
 
 fn inspect(project: &dyn Project, limit: usize) -> Result<Repository> {
     let (branch, head) = head(project)?;
-    let (commits, mut tree) = history(project, head)?;
+    let (commits, mut tree) = recent(project, head)?;
     let mut changes = BTreeMap::new();
     let mut tracked = BTreeSet::new();
     let mut budget = Budget {
@@ -201,7 +213,7 @@ fn head(project: &dyn Project) -> Result<(Option<String>, Option<ObjectId>)> {
     Ok((Some(branch.to_owned()), id))
 }
 
-fn history(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<RecentCommit>, Tree)> {
+fn recent(project: &dyn Project, mut head: Option<ObjectId>) -> Result<(Vec<RecentCommit>, Tree)> {
     let shallow = optional(project.git_file("shallow", 64 * 1024))?.unwrap_or_default();
     let mut objects = Objects::new(project);
     let mut commits = Vec::new();

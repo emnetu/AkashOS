@@ -8,6 +8,7 @@ mod search;
 mod terminal;
 
 pub use diff::diff_text;
+pub use files::{FileListener, SaveCheckpoints, SaveOutcome};
 pub use terminal::Listener;
 
 use std::sync::Arc;
@@ -41,6 +42,16 @@ pub enum Error {
     Missing,
     #[error("This file changed elsewhere. Read it again before saving.")]
     Conflict,
+    #[error("Something is already at that destination. Choose another name.")]
+    NameTaken,
+    #[error("Only empty folders can be deleted until project checkpoints are available.")]
+    NotEmpty,
+    #[error("Supply the current revision for a file. Folders take neither revisions nor text.")]
+    InvalidEdit,
+    #[error("There is no earlier save for this revision.")]
+    NoUndo,
+    #[error("Choose up to 32 different files and their current revisions.")]
+    InvalidWatch,
     #[error("This is a binary file, not editable text.")]
     Binary,
     #[error("This text is not encoded as UTF-8.")]
@@ -53,6 +64,8 @@ pub enum Error {
     Storage,
     #[error("The local repository is damaged or uses an unsupported format.")]
     Repository,
+    #[error("Choose a line in a text file to see its history.")]
+    HistoryLine,
     #[error("Use a nonempty search of at most 256 bytes and a valid, simple pattern.")]
     Query,
     #[error("This search was replaced or its page has already been read.")]
@@ -66,7 +79,8 @@ pub struct Workspace {
     projects: Vec<(GrantedProject, Arc<dyn Project>)>,
     terminals: terminal::Sessions,
     workers: Arc<Semaphore>,
-    watches: Semaphore,
+    checkpoints: Arc<dyn SaveCheckpoints>,
+    watches: Arc<Semaphore>,
     inspecting: Arc<Semaphore>,
     searches: search::Searches,
 }
@@ -93,7 +107,8 @@ impl Workspace {
             projects,
             terminals: terminal::Sessions::new(),
             workers: Arc::new(Semaphore::new(3)),
-            watches: Semaphore::new(8),
+            checkpoints: Arc::new(files::RecentSaves::default()),
+            watches: Arc::new(Semaphore::new(8)),
             inspecting: Arc::new(Semaphore::new(1)),
             searches: search::Searches::new(),
         })
