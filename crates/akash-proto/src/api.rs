@@ -236,6 +236,8 @@ pub struct Notice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeReason {
+    /// A local answer, clarification or receipt. Never part of a pinned view.
+    Memory,
     /// The agent's description failed validation.
     InvalidView,
     NothingFound,

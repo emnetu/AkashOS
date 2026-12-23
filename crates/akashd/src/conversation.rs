@@ -40,6 +40,10 @@ impl Conversation {
         self.cancelled.send_replace(());
     }
 
+    pub fn cancellation(&self) -> watch::Receiver<()> {
+        self.cancelled.subscribe()
+    }
+
     pub fn submit(&self, s: Weak<Services>, line: Option<Candidate>, provider: Option<ProviderId>) {
         let mut pending = self.pending();
         if let Some(line) = line {

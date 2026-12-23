@@ -237,18 +237,19 @@ async fn ask(
         return Ok(crate::guard::forbidden());
     }
     let weak = Arc::downgrade(&services);
-    let (request, provider) = wait(services.clone(), move |s| {
+    let (request, provider, answer) = wait(services.clone(), move |s| {
         let _alone = s.alone();
         let provider = s.settings()?.provider;
+        let answer = memory::prepare(s, &request, request.compose_locally || provider.is_none())?;
         let line = s.memories.candidate(&request)?;
         s.conversation
             .submit(weak, line, provider.filter(|_| !request.compose_locally));
-        Ok((request, provider))
+        Ok((request, provider, answer))
     })
     .await?;
     let kernel = services.kernel.clone();
     Ok(stream::answer(kernel, |out| async move {
-        services.agent.ask(request, provider, out).await;
+        answer.send(&services, request, provider, out).await;
     }))
 }
 

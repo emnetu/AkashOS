@@ -1,5 +1,8 @@
 //! Memory management and automatic receipts for the authenticated window.
 
+mod asking;
+pub(super) use asking::prepare;
+
 use std::sync::Arc;
 
 use akash_memory::{Error, Memories};

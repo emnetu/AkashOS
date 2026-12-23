@@ -265,6 +265,7 @@ async fn thinking(out: &mpsc::Sender<AgentEvent>, stage: Stage) -> std::result::
 
 fn notice(reason: NoticeReason, detail: &str, can_compose_locally: bool) -> Notice {
     let title = match reason {
+        NoticeReason::Memory => "Memory",
         NoticeReason::InvalidView => "This view didn't pass its checks",
         NoticeReason::NothingFound => "Nothing found",
         NoticeReason::ProviderUnreachable => "Couldn't reach the provider",

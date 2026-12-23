@@ -14,6 +14,48 @@ fn typed(line: &str) -> Value {
 }
 
 #[tokio::test]
+async fn an_explicit_ask_keeps_no_draft_then_saves_locally_and_answers_with_its_id() {
+    let app = service().await;
+    let ask = async |body| {
+        let answer = post(&app, "/api/ask", body).await;
+        let events: Vec<Value> = answer
+            .body
+            .split_inclusive(|b| *b == b'\n')
+            .map(|line| serde_json::from_slice(line).unwrap())
+            .collect();
+        assert_eq!(events[1]["notice"]["reason"], "memory");
+        assert_eq!(events[2]["type"], "done");
+        (
+            events[1]["notice"]["detail"].clone(),
+            events[2]["memory"].clone(),
+        )
+    };
+    let line = "Remember this: Keep the labels dry.";
+    let (off, no) = ask(typed(line)).await;
+    assert!(!off.to_string().contains("labels"));
+    assert_eq!(no["offer"]["deed"]["do"], "enable_memory");
+    enable(&app).await;
+    let mut pasted = typed(line);
+    pasted["memory"]["input"] = json!("pasted");
+    assert!(ask(pasted).await.1.is_null());
+    let (refusal, _) = ask(typed("Remember this: API key: [omitted]")).await;
+    assert!(refusal.as_str().unwrap().contains("won't remember"));
+    assert_eq!(
+        post(&app, EXPORT, json!({})).await.json::<Value>(),
+        json!([])
+    );
+    let (message, receipt) = ask(typed(line)).await;
+    assert_eq!(message, "Remembered: Keep the labels dry.");
+    assert!(receipt["undo"].is_u64());
+    let (detail, cited) = ask(typed("What about that one thing with the labels?")).await;
+    assert_eq!(detail, "Keep the labels dry.");
+    assert_eq!(
+        cited,
+        json!({"kind":"matched","ids":[receipt["id"]],"confidence":"clear"})
+    );
+}
+
+#[tokio::test]
 async fn leaving_checks_only_submissions_since_consent() {
     let app = service().await;
     let ask = async |line| post(&app, "/api/ask", typed(line)).await;
