@@ -102,7 +102,6 @@ impl Desk {
         if crew.sample.is_some() || !crew.begin(&id) {
             return;
         }
-        let back = matches!(&action, Action::SendBack(_));
         let close = matches!(&action, Action::Decide(request) if request.blocks.is_empty());
         spawn_local(async move {
             let run_id = id.clone();
@@ -129,12 +128,11 @@ impl Desk {
             let here = crew.world.thing(self.thing.key).is_some();
             match result {
                 Ok(reply) => {
-                    if back || close {
-                        crew.send_back.update_value(|drafts| {
-                            drafts.remove(&id);
-                        });
-                    }
+                    crew.send_back.update_value(|drafts| {
+                        drafts.remove(&id);
+                    });
                     if here && !close {
+                        self.refusal.set(None);
                         self.show(Page::Receipt(Box::new(reply)));
                     } else {
                         if here {
@@ -228,13 +226,13 @@ pub(super) fn Review(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     };
     let body = move || {
         desk.page.with(|page| match page {
-        Page::Loading => view! {
-            <p role="status" class="w-agents-roll" tabindex="-1" data-first>"Getting the result…"</p>
-        }.into_any(),
-        Page::Unavailable(message) => unavailable(desk, message.clone()),
-        Page::Reading(run, read) => ready(desk, run, read.clone()),
-        Page::Receipt(result) => receipt(desk, result),
-    })
+            Page::Loading => view! {
+                <p role="status" class="w-agents-roll" tabindex="-1" data-first>"Getting the result…"</p>
+            }.into_any(),
+            Page::Unavailable(message) => unavailable(desk, message.clone()),
+            Page::Reading(run, read) => ready(desk, run, read.clone()),
+            Page::Receipt(result) => receipt(desk, result),
+        })
     };
     view! {
         <section class="w-agents-pair w-agents-review" aria-label="Review the result" data-keys="own" on:keydown=key>
@@ -261,7 +259,7 @@ fn receipt(desk: Desk, result: &RunResult) -> AnyView {
         .map(|file| {
             let line = match &file.result {
                 FileOutcome::Applied => "Put in.",
-                FileOutcome::Restored => "Restored.",
+                FileOutcome::Restored => "Taken out.",
                 FileOutcome::KeptYours => "Kept your version.",
                 FileOutcome::AlreadyThere => "Already there.",
                 FileOutcome::LeftOut => "Left out.",
