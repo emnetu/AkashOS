@@ -20,6 +20,8 @@ const SPARE: f64 = 40.0;
 /// With fewer lines than this for everybody, the first row gets them, and what stands below
 /// it is told in one.
 const ENOUGH: usize = 4;
+/// The name of a quiet project among many, in pixels.
+const NAME: f64 = 56.0;
 
 /// What one project gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +37,7 @@ pub struct Share {
 }
 
 /// What all of them get. The cards of a shorter row are wider.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shares {
     rows: Vec<usize>,
     /// In the first row, and in the ones below it.
@@ -48,16 +50,10 @@ impl Shares {
     /// For so many projects in this window. The desk has a card like theirs while something
     /// lies on it, and is always the last.
     pub fn new(projects: usize, desk: bool, room: &Room, text: f64) -> Self {
-        let size = room.size();
-        let across = match room.sky.w / text {
-            narrow if narrow < 40.0 => 1,
-            narrow if narrow < 57.0 => 2,
-            _ => (((size.w + BETWEEN) / text / CARD) as usize).clamp(3, MOST_ACROSS),
-        };
         let alone = projects < 3;
-        let mut rows = deal(projects + usize::from(desk && !alone), across);
-        let height = size.h - 3.6 * text - SPARE;
-        let (first, below) = (5.0 * text + 120.0, 2.8 * text + 110.0);
+        let mut rows = deal(projects + usize::from(desk && !alone), cards(room, text));
+        let height = height(room, text);
+        let (first, below) = (first(text), 2.8 * text + 110.0);
         let more = rows.len().saturating_sub(1) as f64;
         let each = fitting(height / (more + 1.0) - first, if alone { 20 } else { 12 });
         let lines = if more == 0.0 || alone || each >= ENOUGH || rows == [2, 2] {
@@ -75,6 +71,20 @@ impl Shares {
             answers: alone,
             plain: lines[1] == 1,
         }
+    }
+
+    /// For those that matter now, above so many rows with the names of the others. There is
+    /// none for a window without room for what goes on in all of them.
+    pub fn above(names: usize, projects: usize, room: &Room, text: f64) -> Option<Self> {
+        let rows = deal(projects, cards(room, text));
+        let height = height(room, text) - names as f64 * NAME - BETWEEN;
+        let each = fitting(height / rows.len().max(1) as f64 - first(text), 12);
+        (projects > 0 && each > 1).then_some(Self {
+            rows,
+            lines: [each; 2],
+            answers: projects < 3,
+            plain: false,
+        })
     }
 
     /// The sheet is divided into this many columns, so that every row ends where it does.
@@ -99,6 +109,25 @@ impl Shares {
     }
 }
 
+/// How many cards with what goes on stand side by side.
+fn cards(room: &Room, text: f64) -> usize {
+    match room.sky.w / text {
+        narrow if narrow < 40.0 => 1,
+        narrow if narrow < 57.0 => 2,
+        _ => (((room.size().w + BETWEEN) / text / CARD) as usize).clamp(3, MOST_ACROSS),
+    }
+}
+
+/// What is left for them below the title.
+fn height(room: &Room, text: f64) -> f64 {
+    room.size().h - 3.6 * text - SPARE
+}
+
+/// A card before its first line, with its headings.
+fn first(text: f64) -> f64 {
+    5.0 * text + 120.0
+}
+
 /// How many of many projects stand side by side, each with its sentence.
 pub fn across(room: &Room, text: f64) -> usize {
     (((room.size().w + BETWEEN) / text / COLUMN) as usize).clamp(3, 7)
@@ -114,7 +143,7 @@ fn deal(cards: usize, across: usize) -> Vec<usize> {
 /// How many files fit in this height together with half as many commits.
 fn fitting(height: f64, most: usize) -> usize {
     let fits = |files: &usize| (files + (files / 2).max(1)) as f64 * LINE <= height;
-    (1..=most).rev().find(fits).unwrap_or(1)
+    (1..=most).rev().find(fits).unwrap_or(0)
 }
 
 /// The least number both go into.
@@ -170,6 +199,18 @@ mod tests {
         assert_eq!(columns(1920.0, 1080.0, 15.0), 4);
         assert_eq!(columns(3440.0, 1440.0, 15.0), 7);
         assert_eq!(columns(3440.0, 1440.0, 22.0), 5);
+    }
+
+    #[test]
+    fn those_that_matter_among_many_are_told_where_there_is_room() {
+        let lines = |names, projects, (w, h)| {
+            let shares = Shares::above(names, projects, &window(w, h), 15.0);
+            shares.map(|shares| (shares.rows.clone(), shares.of(0).lines))
+        };
+        assert_eq!(lines(3, 10, (3440.0, 1440.0)), Some((vec![5, 5], 5)));
+        assert_eq!(lines(7, 10, (1920.0, 1080.0)), None);
+        assert_eq!(lines(2, 3, (1440.0, 900.0)), Some((vec![3], 5)));
+        assert_eq!(lines(9, 0, (3440.0, 1440.0)), None);
     }
 
     #[test]
