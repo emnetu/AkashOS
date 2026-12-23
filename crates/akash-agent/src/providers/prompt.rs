@@ -1,5 +1,6 @@
+use akash_cards::Fault;
 use akash_figures::{Mark, Now, Reading, Window};
-use akash_proto::{Item, ItemBody, Metric, Person, Unit, ViewPlan};
+use akash_proto::{CardKind, Item, ItemBody, Metric, Person, Unit, ViewPlan};
 use serde_json::{Value, json};
 
 use super::{Call, Problem};
@@ -22,11 +23,16 @@ pub(super) fn system() -> String {
          Select real supplied ids only, each at most once. Include at least one real item. \
          Use 1-8 cards, only listed variants and counts. A drill id must be on its card. \
          Use window_days (1-366) only on a metric or chart. Only with window_days, set \
-         window_ended_days_ago (0-366, omitted means today). For yesterday use 1 and 1; \
-         for the previous week use 7 and 7. Use the supplied window_days on each metric or chart. \
+         window_ended_days_ago (0-366, omitted means today). Use the supplied window_days \
+         and window_ended_days_ago on each metric or chart. windows[0] is the requested \
+         period, windows[1] is the one before it. \
          A metric's history describes its entire series, not the selected window. \
          Use only the selected window for numbers, dates and best or worst days. \
-         Use its like_for_like change for trends; it can exclude an unfinished day. \
+         Use its value for the total. When unfinished is true, include today and say 'so far'. \
+         Use like_for_like.change for trends: it compares now with before, not the two totals. \
+         When like_for_like.days is less than window_days, say how many matching days were \
+         compared (finished days if today is unfinished). For a last-value metric, compare \
+         the two end readings. When the days match the window, keep the change short. \
          Label any previous total as such. An answer card requires note. \
          Titles are 1-80 characters, summary and notes 1-280, at most 3 followups of 1-120. \
          Use plain single-line text, no markup, links or code. Summarize only supplied facts. \
@@ -74,8 +80,55 @@ pub(super) fn now(day: Day) -> Now {
     }
 }
 
-fn metric_window(metric: &Metric, day: Day, days: u16, ago: u16) -> Value {
-    let window = Window::last(days, now(day)).ending(ago);
+fn requested_window(selection: &Selection) -> Window {
+    let days = selection.intent.days;
+    let ago = selection
+        .intent
+        .clauses
+        .iter()
+        .filter_map(|clause| clause.when()?.window)
+        .find_map(|(length, ago)| (length == days).then_some(ago))
+        .unwrap_or(0);
+    Window::last(days, now(selection.day)).ending(ago)
+}
+
+// Omitted dates inherit the supplied reading, not the surface's 30-day default.
+// An explicit conflict needs a correction, not a different set of facts.
+pub(super) fn bind_window(
+    mut plan: ViewPlan,
+    selection: &Selection,
+) -> Result<ViewPlan, Vec<Fault>> {
+    let window = requested_window(selection);
+    for (i, card) in plan.cards.iter_mut().enumerate() {
+        if !matches!(card.kind, CardKind::Metric | CardKind::Chart) {
+            continue;
+        }
+        if card.window_ended_days_ago.is_none() {
+            card.window_days.get_or_insert(window.days);
+            card.window_ended_days_ago =
+                (window.ended_days_ago > 0).then_some(window.ended_days_ago);
+        }
+        if card.window_days != Some(window.days)
+            || card.window_ended_days_ago.unwrap_or(0) != window.ended_days_ago
+        {
+            return Err(vec![Fault {
+                at: format!("cards[{i}]"),
+                problem: format!(
+                    "Use the supplied window_days {} and window_ended_days_ago {}.",
+                    window.days, window.ended_days_ago
+                ),
+            }]);
+        }
+    }
+    Ok(plan)
+}
+
+pub(super) fn previous(window: Window) -> Window {
+    window.ending(window.ended_days_ago.saturating_add(window.days))
+}
+
+fn metric_window(metric: &Metric, day: Day, window: Window) -> Value {
+    let ago = window.ended_days_ago;
     let Some(reading) = Reading::of(metric, window) else {
         return json!({"window_ended_days_ago": ago, "value": null});
     };
@@ -85,12 +138,12 @@ fn metric_window(metric: &Metric, day: Day, days: u16, ago: u16) -> Value {
         "recorded": reading.recorded, "unfinished": reading.unfinished,
         "best": reading.best.map(mark), "worst": reading.worst.map(mark),
         "like_for_like": reading.change.ok().map(|c| json!({
-            "change": c.to_string(), "periods": c.days, "now": c.now, "before": c.before,
+            "change": c.to_string(), "days": c.days, "now": c.now, "before": c.before,
         })),
     })
 }
 
-fn describe(item: &Item, day: Day, days: u16) -> Value {
+fn describe(item: &Item, day: Day, window: Window) -> Value {
     let short = |s: &str| text(s, 280);
     let facts = match &item.body {
         ItemBody::Email(m) => json!({
@@ -118,7 +171,7 @@ fn describe(item: &Item, day: Day, days: u16) -> Value {
             json!({
                 "unit": unit, "rollup": m.rollup, "goal": m.goal,
                 "history": {"whole_series_story": m.story.as_deref().map(short)},
-                "windows": [metric_window(m, day, days, 0), metric_window(m, day, days, days)],
+                "windows": [metric_window(m, day, window), metric_window(m, day, previous(window))],
             })
         }
         ItemBody::File(f) => json!({
@@ -151,9 +204,10 @@ pub(super) fn input(selection: &mut Selection) -> Call<Value> {
         Scope::Related => "Show the supplied related items.",
         _ => &selection.request,
     };
-    let days = selection.intent.days;
+    let window = requested_window(selection);
     let mut input = json!({
-        "request": text(request, akash_cards::MAX_REQUEST), "window_days": days,
+        "request": text(request, akash_cards::MAX_REQUEST), "window_days": window.days,
+        "window_ended_days_ago": window.ended_days_ago,
         "day_offsets": "0 is today, negative is past, positive is future",
         "items": [],
     });
@@ -163,7 +217,7 @@ pub(super) fn input(selection: &mut Selection) -> Call<Value> {
         .hits
         .retain(|hit| akash_cards::valid_item(&hit.item));
     for hit in selection.hits.iter().take(MAX_ITEMS) {
-        let item = describe(&hit.item, selection.day, days);
+        let item = describe(&hit.item, selection.day, window);
         let size = item.to_string().len() + usize::from(!items.is_empty());
         if size > remaining {
             break;
