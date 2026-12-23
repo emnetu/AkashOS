@@ -5,6 +5,7 @@
 //! [`find`] searches from the asking field, and [`lines`] draws the text.
 
 mod away;
+mod back;
 mod clash;
 mod code;
 pub(crate) mod diff;
@@ -20,6 +21,7 @@ mod page;
 mod patch;
 mod query;
 mod save;
+mod selected;
 mod service;
 mod spot;
 mod start;
@@ -29,15 +31,15 @@ mod text;
 mod told;
 mod typing;
 mod unsaved;
+mod wanted;
 
-use akash_proto::{Deed, Offer, ProjectId};
+use akash_proto::{Deed, Offer, ProjectId, RunAbout};
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
     areas::{self, Found, Pressed, Words},
     icon::{Icon, Sign},
-    layout::{FRAME, Takes, table},
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -54,16 +56,14 @@ pub enum Body {
     Page(page::Page),
 }
 
+/// Code gets a column of its place, whatever it says here. This is only how large it is
+/// drawn as a small sheet.
+const SIZE: Size = Size { w: 700.0, h: 440.0 };
+
 impl Body {
     pub fn size(&self) -> Size {
         match self {
-            Self::Code(_) => {
-                let table = table(Takes::GUESS, 1);
-                Size {
-                    w: FRAME.w,
-                    h: table.front - table.head,
-                }
-            }
+            Self::Code(_) => SIZE,
             Self::Page(_) => page::SIZE,
         }
     }
@@ -80,7 +80,7 @@ impl Body {
 }
 
 /// What stands in a project, the work itself first.
-pub fn things_in(world: World, place: Place) -> Vec<New> {
+pub fn things_in(_world: World, place: Place) -> Vec<New> {
     if place.project.with_untracked(Option::is_none) {
         return Vec::new();
     }
@@ -90,13 +90,19 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
         line: "No files open".to_owned(),
         body: areas::Body::Work(Body::Code(place.key)),
     };
-    vec![code, page::thing(world, place)]
+    vec![code]
 }
 
 /// Everything that was typed in any project and isn't saved. A file whose name looks private
 /// isn't among it.
 pub fn unsaved(world: World) -> Vec<Unsaved> {
     Area::of(world).unsaved()
+}
+
+/// The lines someone has selected in the code of this place, saved or not, for an agent that
+/// is told about them. The error is a sentence that says why no agent can be.
+pub fn selected(world: World, place: Place) -> Result<Option<RunAbout>, &'static str> {
+    Area::of(world).work(place).selected()
 }
 
 /// What changed in a project and its latest commits, for the sheet with all of them.

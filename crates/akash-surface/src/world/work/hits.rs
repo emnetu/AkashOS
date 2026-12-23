@@ -2,10 +2,13 @@
 
 use std::cmp::Reverse;
 
+use akash_proto::{SearchHit, SearchPage};
+
 use super::{
     super::areas::{Row, grouped},
     query::Words,
-    text::Target,
+    text::{Target, Text},
+    wanted::Wanted,
 };
 
 /// A file whose name fits.
@@ -44,6 +47,9 @@ pub struct Hunt {
     pub words: Option<Words>,
     pub names: Vec<Name>,
     pub hits: Vec<Hit>,
+    /// Files with something typed that isn't saved. The service only knows what is saved, so
+    /// the lines it finds in them don't count.
+    drafts: Vec<String>,
     earlier: (Vec<Name>, Vec<Hit>),
     /// It has only just begun. Rows that came in one by one would move under the eye, so
     /// new ones wait until they fill the list or all are there.
@@ -71,6 +77,10 @@ const FEW: usize = 5;
 /// Among names alone, one that fits far worse than the best is only in the way.
 const FAR: u8 = 10;
 
+/// The service finds no more lines than this in all files together, and here one draft
+/// doesn't add more either.
+pub const MOST: usize = 512;
+
 /// How many characters of a line show before a match, and after it.
 const BEFORE: usize = 24;
 const AFTER: usize = 100;
@@ -83,6 +93,66 @@ impl Hunt {
             early: true,
             ..Self::default()
         };
+    }
+
+    /// Looks through a file as it stands in the window, with what isn't saved. Its lines may
+    /// have moved, so nothing else that is known about them holds.
+    pub fn look_in(&mut self, path: &str, text: &Text) {
+        let Some(wanted) = self.words.as_ref().map(Wanted::new) else {
+            return;
+        };
+        let lines = text.lines().iter().enumerate();
+        let mut hits = lines.filter_map(|(at, line)| wanted.hit(path, at, &line.text));
+        self.hits.extend(hits.by_ref().take(MOST));
+        self.partial |= hits.next().is_some();
+        self.earlier.1.retain(|hit| hit.path != path);
+        self.drafts.push(path.to_owned());
+    }
+
+    /// Takes in what the service found. `again` if its pages come once more.
+    pub fn take(&mut self, page: SearchPage, again: bool) {
+        self.partial |= page.partial;
+        for hit in page.matches {
+            match hit {
+                SearchHit::Name {
+                    path,
+                    private,
+                    score,
+                    ..
+                } => {
+                    let name = Name {
+                        path,
+                        private,
+                        score,
+                    };
+                    if !(again && self.names.contains(&name)) {
+                        self.names.push(name);
+                    }
+                }
+                SearchHit::Text { path, .. } if self.drafts.contains(&path) => {}
+                SearchHit::Text {
+                    path,
+                    line,
+                    column,
+                    length,
+                    snippet,
+                    highlight,
+                } => {
+                    let hit = Hit {
+                        path,
+                        line,
+                        column,
+                        length,
+                        snippet,
+                        from: highlight.start as usize,
+                        to: highlight.end as usize,
+                    };
+                    if !(again && self.hits.contains(&hit)) {
+                        self.hits.push(hit);
+                    }
+                }
+            }
+        }
     }
 
     /// It takes longer than anyone should wait without seeing something.
@@ -325,20 +395,8 @@ fn score(path: &str, words: &str) -> Option<u8> {
 
 /// The line that was found, if it has the new words too.
 fn again(hit: &Hit, words: &Words) -> Option<Hit> {
-    let small = |c: char| c.to_lowercase().next().unwrap_or(c);
-    let line: Vec<char> = hit.snippet.chars().map(small).collect();
-    let wanted: Vec<char> = words.text.chars().map(small).collect();
-    if wanted.is_empty() {
-        return None;
-    }
-    let belongs = |at: Option<usize>| {
-        at.and_then(|at| line.get(at))
-            .is_some_and(|c| c.is_alphanumeric() || *c == '_')
-    };
-    let from = (0..=line.len().checked_sub(wanted.len())?).find(|&at| {
-        line[at..at + wanted.len()] == wanted[..]
-            && !(words.whole && (belongs(at.checked_sub(1)) || belongs(Some(at + wanted.len()))))
-    })?;
+    let wanted = Wanted::new(words);
+    let from = wanted.first_in(&hit.snippet)?;
     let column = i64::from(hit.column) + from as i64 - hit.from as i64;
     Some(Hit {
         column: u32::try_from(column).unwrap_or(1).max(1),

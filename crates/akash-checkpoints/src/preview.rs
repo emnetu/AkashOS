@@ -185,7 +185,7 @@ impl<'a> Look<'a> {
             Step::Blocked => self.blocked(RestoreSkippedWhy::InTheWay),
             Step::Into(now, then) => {
                 let listings = (listing(now)?, listing(then)?);
-                if now.mode != then.mode {
+                if now.changes_mode(then) {
                     let path = tree::shown(&self.path) + "/";
                     add(&mut self.lists.changes_back, path, 0);
                 }

@@ -9,6 +9,7 @@
 //! | `several` | How do these go together? | a table |
 //! | `compare` | Which is most? | a table |
 //! | `moments` | What happened when? | a table |
+//! | `pictures` | What does it look like? | their names |
 //! | `table` | Which ones? | one line for each |
 //!
 //! One grain is one record. A solid stroke or bar is worked out from records, loose grains
@@ -19,18 +20,23 @@
 mod cell;
 mod change;
 mod compare;
+mod large;
 mod moments;
 mod number;
+mod pictures;
 mod plot;
 mod several;
+mod sheet;
 mod table;
 mod text;
 
 use leptos::{either::EitherOf3, prelude::*};
 
 pub use cell::{Cell, Column, Row, Voice};
-pub use change::{Change, Day, Form, Mark, Named, Picture, Told, WIDE};
+pub use change::{Change, Day, Form, Mark, Named, Picture, Told, WIDE, beside};
+pub use large::Large;
 pub use number::{Figure, Number};
+pub use pictures::{Album, Pictures, Room, Shot};
 pub use several::{Series, Several, Shared};
 pub use table::Table;
 pub use text::Text;

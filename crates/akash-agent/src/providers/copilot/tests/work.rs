@@ -6,7 +6,7 @@ use std::fs;
 use akash_checkpoints::Checkpoints;
 use akash_kernel::LinuxKernel;
 use akash_proto::{
-    ProjectId, RunAgent, RunAnswer, RunDetail, RunId, RunReply, RunStart, RunState,
+    MayChange, ProjectId, RunAgent, RunAnswer, RunDetail, RunId, RunReply, RunStart, RunState,
     RunStepKind::{Changed, Finished, Looked, Read, Refused, Said, Started},
     RunWith,
 };
@@ -28,6 +28,10 @@ struct Shop {
 
 impl Shop {
     fn new() -> Self {
+        Self::with_agent(agent())
+    }
+
+    fn with_agent(agent: Agent) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let project = folder.path().join("shop");
         fs::create_dir(&project).unwrap();
@@ -39,7 +43,7 @@ impl Shop {
             id: ProjectId("shop".into()),
             project: kernel.projects()[0].clone(),
         };
-        let agent = Arc::new(agent());
+        let agent = Arc::new(agent);
         let workers = Arc::new(Workers::new(agent.clone()));
         let checkpoints = Arc::new(Checkpoints::new(kernel.clone()));
         let runs = Runs::open(kernel, vec![place], workers, checkpoints).unwrap();
@@ -51,11 +55,15 @@ impl Shop {
     }
 
     fn start(&self) -> RunId {
+        self.start_with("Open later on Saturdays.", MayChange::Everything)
+    }
+
+    fn start_with(&self, task: &str, may_change: MayChange) -> RunId {
         let run = self.runs.start(RunStart {
             about: None,
-            may_change: Default::default(),
+            may_change,
             project_id: ProjectId("shop".into()),
-            task: "Open later on Saturdays.".into(),
+            task: task.into(),
             with: RunWith::Model {
                 provider: ProviderId::Copilot,
             },
@@ -89,6 +97,147 @@ impl Shop {
             next.expect("Nothing happens any more").unwrap();
         }
     }
+}
+
+#[cfg(feature = "test-hooks")]
+async fn local_shop() -> Shop {
+    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
+    let mut agent = Agent::new(fs, kernel).unwrap();
+    assert_eq!(
+        agent.state(ProviderId::Copilot).await.unwrap(),
+        akash_proto::ProviderState::Disconnected
+    );
+    agent.providers.project_test = true;
+    Shop::with_agent(agent)
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test]
+async fn the_local_project_answer_needs_its_line_and_no_sign_in() {
+    let shop = local_shop().await;
+    let provider = ProviderId::Copilot;
+    let akash_proto::ProviderState::Connected {
+        model,
+        account: None,
+        ..
+    } = shop.agent.state(provider).await.unwrap()
+    else {
+        panic!("Expected the stand-in without an account");
+    };
+    let path = "crates/akash-figures/src/timetable.rs";
+    let file = shop.folder.path().join("shop").join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let source = "const WORKDAY: (i64, i64) = (9, 17);";
+    fs::write(&file, format!("\n\n{source}\n")).unwrap();
+    let ask = || {
+        shop.start_with(
+            "What hours are always on the timetable?",
+            MayChange::Nothing,
+        )
+    };
+
+    let run = ask();
+    let done = shop.until(&run, RunState::Ready).await;
+    assert_eq!(done.run.by, RunAgent::Model { provider, model });
+    assert_eq!(done.read.len(), 1);
+    assert_eq!(done.read[0].path, path);
+    assert!(done.changed.is_empty());
+    let review = shop.runs.review(&run).unwrap().handed.unwrap();
+    let place = review.found[0].place.as_ref().unwrap();
+    assert_eq!(place.path, path);
+    assert_eq!(place.line, 3);
+    assert_eq!(place.lines, [source]);
+
+    fs::write(file, source.replace("17", "18")).unwrap();
+    let stale = shop.until(&ask(), RunState::Failed).await;
+    assert!(stale.run.report.is_none());
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test]
+async fn the_local_project_change_waits_for_an_answer_and_names_its_lines() {
+    use akash_proto::{QuestionState, RunStepKind::Asked};
+
+    let shop = local_shop().await;
+    let file = shop.folder.path().join("shop").join("README.md");
+    let original = "Teh river is quiet.\n";
+    fs::write(&file, original).unwrap();
+    let only = |path: &str| MayChange::Only {
+        paths: vec![path.into()],
+    };
+    let fix = |may| shop.start_with("fix the typo in the readme", may);
+    for (may, answer, quote) in [
+        (
+            MayChange::Everything,
+            RunReply::Words { text: "yes".into() },
+            true,
+        ),
+        (only("README.md"), RunReply::Choice { choice: 1 }, false),
+    ] {
+        let run = fix(may);
+        let asked = shop.until(&run, RunState::NeedsYou).await;
+        assert!(asked.run.report.is_none());
+        let steps: Vec<_> = asked.steps.iter().map(|step| step.kind).collect();
+        assert!(steps.ends_with(&[Read, Changed, Asked]));
+        let question = asked.run.question.unwrap();
+        let place = question.place.unwrap();
+        assert_eq!(place.path, "README.md");
+        assert_eq!(place.line, 1);
+        assert_eq!(place.lines, ["The river is quiet."]);
+        shop.runs
+            .answer(RunAnswer {
+                run_id: run.clone(),
+                question_id: question.question_id,
+                answer,
+            })
+            .unwrap();
+        let done = shop.until(&run, RunState::Ready).await;
+        assert!(matches!(
+            done.run.question.unwrap().state,
+            QuestionState::Answered {
+                read_ms: Some(_),
+                ..
+            }
+        ));
+        let review = shop.runs.review(&run).unwrap();
+        let handed = review.handed.unwrap();
+        assert!(handed.unsaid.is_empty());
+        assert_eq!(handed.sentences.len(), 1);
+        let sentence = &handed.sentences[0];
+        assert_eq!(sentence.says, done.run.report.unwrap());
+        assert!(sentence.says.0.contains("The river is quiet."));
+        assert_eq!(sentence.was.is_some(), quote);
+        assert_eq!(sentence.blocks, [0]);
+        assert_eq!(review.blocks.len(), 1);
+        let block = &review.blocks[0];
+        assert_eq!(block.path, "README.md");
+        assert_eq!((block.removed, block.added), (1, 1));
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    }
+
+    let denied = shop.until(&fix(only("hours.toml")), RunState::Failed).await;
+    assert!(denied.changed.is_empty());
+    assert!(denied.run.question.is_none());
+    assert!(denied.run.report.is_none());
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test(start_paused = true)]
+async fn the_local_project_talker_can_be_stopped_in_mid_sentence() {
+    let shop = local_shop().await;
+    let run = shop.start_with("keep talking until stopped", MayChange::Nothing);
+    shop.until_it(&run, |detail| {
+        assert_eq!(detail.run.state, RunState::Working);
+        detail.run.last.kind == Said && detail.run.saying.is_some()
+    })
+    .await;
+    let stopped = shop.runs.stop(&run).unwrap();
+    assert_eq!(stopped.state, RunState::Stopped);
+    assert!(stopped.saying.is_none());
+    assert_eq!((stopped.read, stopped.changed), (0, 0));
+    sleep(Duration::from_secs(30)).await;
+    assert_eq!(shop.runs.get(&run).unwrap().run, stopped);
 }
 
 /// One run, until the program has ended too.
@@ -308,6 +457,22 @@ async fn stopping_and_signing_out_end_a_copilot_agent_in_mid_sentence() {
         let State { calls, kept, .. } = stand_in.state();
         assert!(kept.is_empty(), "Still on disk: {calls:?}");
         assert!(calls.iter().any(|call| call == "session.abort"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn copilot_may_take_minutes_to_start_for_an_agent_but_not_forever() {
+    let [connect, create] = ["connect", "session.create"];
+    let slowly = Late(Duration::from_secs(150));
+    let [hears] = playing(finish().into());
+    run(
+        &[(connect, slowly.clone()), (create, slowly), hears],
+        RunState::Ready,
+    )
+    .await;
+    for step in [connect, create] {
+        let (failed, _) = run(&[(step, Silence)], RunState::Failed).await;
+        assert!(why(&failed).starts_with("Copilot didn't answer for too long."));
     }
 }
 

@@ -141,6 +141,37 @@ test("The words of every line the window offers lead to that line", async () => 
   }
 });
 
+test("What the computer is doing is measured, and never looked for in the mail", async () => {
+  for (const [words, line] of [
+    ["What is using my computer?", "Show what keeps this computer busy"],
+    ["What takes so much memory?", "Show how much memory is in use"],
+  ]) {
+    assert.equal((await say(words)).taken, line, words);
+    await enter();
+    const answer = page.locator(".w-answer-body").last();
+    await answer.locator("h1").waitFor();
+    assert.doesNotMatch(await answer.innerText(), /Nothing about|Message|Sample/, words);
+    await page.keyboard.press("Escape");
+    await window.still(page);
+  }
+});
+
+test("What somebody has stands after the question, with who it is from and when", async () => {
+  assert.equal((await say("Kenji")).taken, "Ask");
+  const rows = await page.locator(".w-entry").allInnerTexts();
+  assert.ok(rows.some(row => /Message · Kenji Mori · kenji@kurahall\.example · /.test(row)), rows.join(" | "));
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Shift+Enter");
+  await page.locator(".w-answer-body h1").last().waitFor();
+  await window.still(page);
+  assert.ok((await things()).some(name => /^What goes with /.test(name)), (await things()).join(" | "));
+  // What matters today isn't what these words are about.
+  assert.deepEqual((await say("zebra")).all, ["Ask", "Find“zebra”infiles"]);
+  assert.equal((await say("packing")).taken, "Packing for Tokyo");
+  await enter();
+  assert.ok((await things()).includes("Packing for Tokyo"), (await things()).join(" | "));
+});
+
 test("Half a name finds the file, and a name inside files only offers to look there", async () => {
   const half = await say("timeta");
   assert.equal(half.taken.replace(/\s+/g, ""), "src/timetable.rs");
@@ -172,7 +203,10 @@ test("A setting is changed by saying it, and undone the same way", async () => {
   assert.equal((await say("undo that")).taken, "Undo the last change");
   await enter();
   assert.match(await said(), /15/);
-  assert.equal((await say("what does dark mode do in this project?")).taken, "Ask");
+  // No setting. Nobody who could read the project is connected here, so it is looked for.
+  const mode = await say("what does dark mode do in this project?");
+  assert.equal(mode.taken, "Find “dark” in crossing");
+  assert.ok(mode.all.includes("ConnectanAItoaskaboutthecode"));
   await page.keyboard.press("Escape");
   // While the service is busy with the repository, it says so, and the window asks again.
   page.wrong = page.wrong.filter(line => !line.includes("429"));

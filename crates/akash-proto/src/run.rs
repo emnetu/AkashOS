@@ -134,12 +134,16 @@ pub struct Run {
     pub may_change: MayChange,
     pub by: RunAgent,
     pub state: RunState,
+    /// A restart of AkashOS stopped it, not the person. It can go on where it was.
+    pub cut_off: bool,
     pub since_ms: i64,
     /// Why it is in this state, in one sentence.
     pub because: String,
     pub started_ms: i64,
     /// The latest question, also after it was answered or withdrawn.
     pub question: Option<RunQuestion>,
+    /// Questions before that one that found their own answer: the last five, the oldest first.
+    pub earlier: Vec<RunQuestion>,
     /// The sentence it is in the middle of.
     pub saying: Option<Said>,
     /// What it reported at the end. When it may change nothing, this is the answer.
@@ -275,6 +279,15 @@ pub enum QuestionState {
         /// Where the agent's copy is different because of it.
         used: Option<RunPlace>,
     },
+    /// The place had changed, and the project has the answer by now. The agent goes on with it.
+    /// The person can still decide otherwise.
+    Found {
+        at_ms: i64,
+        answer: Said,
+        /// The line that says so. AkashOS read it in the project, where the agent had changed
+        /// nothing.
+        place: RunPlace,
+    },
     /// It no longer matters. `why` is one sentence, about `path` if there is one.
     Withdrawn {
         at_ms: i64,
@@ -286,6 +299,10 @@ pub enum QuestionState {
 /// `POST /api/run/answer`: answers with the [`Run`]. After a restart of the service
 /// this is also what sets the agent to work again. An answer to a question that has
 /// changed or is closed is refused.
+///
+/// A question that found its own answer takes one, in the person's words or as a choice. An
+/// agent at work hears it with its next step, and one that has ended goes on at once. A result
+/// that is in the project has to be undone first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunAnswer {
@@ -420,9 +437,13 @@ pub struct RunPreview {
     /// What the agent gets although Git ignores it, because the plan names it. Worth a word
     /// before the start: people keep passwords in such files.
     pub given_anyway: Vec<String>,
-    /// `false` when the project is so large that AkashOS didn't look at all of it. What it
-    /// missed stays out as well, but nobody knows of it before an agent asks for it.
+    /// `false` when AkashOS didn't get to look at every file, because the project is large or
+    /// the computer busy. What it missed stays out as well, but nobody knows of it before an
+    /// agent asks for it.
     pub whole: bool,
+    /// One sentence when AkashOS can't see all rules about what to ignore. An agent can get
+    /// what only those leave out.
+    pub blind_spot: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -566,6 +587,8 @@ pub struct ReviewFile {
     pub removed: u32,
     /// The project has changes in this file that aren't the agent's.
     pub changed_meanwhile: bool,
+    /// Never part of what one button accepts, whatever the agent says about it. The person
+    /// says yes to each such file alone, through [`RunApply::runs_later`].
     pub runs_later: Option<RunsLater>,
     /// What to mark in the agent's new lines, the first 100 of `unseen_count`. Persian, Arabic
     /// and emoji need such characters, so an agent may write them.
@@ -663,6 +686,10 @@ pub struct RunApply {
     /// Those of `blocks` that take the place of what was changed in the project meanwhile.
     #[serde(default)]
     pub replace: Vec<u32>,
+    /// Files with [`ReviewFile::runs_later`] that the person said yes to one by one, by path.
+    /// A block in one that isn't named here is refused, so no window fills this in by itself.
+    #[serde(default)]
+    pub runs_later: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

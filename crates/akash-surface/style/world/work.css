@@ -48,7 +48,9 @@
   font-size: var(--size-control);
 }
 
+.w-work > footer.line > button,
 .w-work-ways button {
+  flex: none;
   min-height: var(--height-quiet);
 }
 
@@ -87,6 +89,10 @@
 
 .w-work-brief > h3 {
   margin-top: var(--space-8);
+}
+
+.w-work-head:empty + h3 {
+  margin-top: 0;
 }
 
 .w-work-head {
@@ -228,9 +234,19 @@
   font-size: var(--size-control);
 }
 
-.w-work-told .link {
+.w-work-told .line > .link {
   flex: none;
   margin-left: auto;
+}
+
+/* Someone comes back */
+.w-work-returned {
+  color: var(--quiet);
+}
+
+.w-work-returned .link {
+  font: inherit;
+  vertical-align: baseline;
 }
 
 .w-work-file > .notice {
@@ -360,6 +376,72 @@
 
 .w-work-lines:not([data-wrap]) .w-work-line {
   white-space: pre;
+}
+
+/* Each comparison row has exactly one line, including its focus ring. */
+.w-work-lines[data-field="changes"] {
+  container: comparison / size scroll-state;
+  scrollbar-gutter: auto;
+
+  button.link {
+    position: sticky;
+    left: 0;
+    padding-right: 2ch;
+  }
+
+  button:focus-visible {
+    border-radius: var(--radius-key);
+    outline-offset: calc(-1 * var(--focus-width));
+  }
+}
+
+/* A long line can run off either edge. Its ring stays in the visible column. */
+@container comparison scroll-state(scrollable: x) {
+  .w-work-lines button:not(.link):focus-visible {
+    outline: none;
+
+    &::before {
+      content: "";
+      position: sticky;
+      left: var(--step);
+      display: block;
+      width: calc(100cqw - 2 * var(--step));
+      height: 1lh;
+      margin-bottom: -1lh;
+      border-radius: inherit;
+      outline: var(--outline);
+      outline-offset: calc(-1 * var(--focus-width));
+      pointer-events: none;
+    }
+  }
+}
+
+/* Show where the comparison continues without adding height to the measured rows. */
+.w-work-lines[data-field="changes"]::before {
+  position: sticky;
+  top: 0;
+  left: 0;
+  display: block;
+  height: 100cqh;
+  margin-bottom: -100cqh;
+  background:
+    linear-gradient(to right, var(--more-left, transparent), transparent var(--space-3)),
+    linear-gradient(to left, var(--more-right, transparent), transparent var(--space-3)),
+    linear-gradient(to top, var(--more-below, transparent), transparent var(--space-3));
+  pointer-events: none;
+
+  @container comparison scroll-state(scrollable: left) {
+    content: "";
+    --more-left: var(--edge);
+  }
+  @container comparison scroll-state(scrollable: right) {
+    content: "";
+    --more-right: var(--edge);
+  }
+  @container comparison scroll-state(scrollable: bottom) {
+    content: "";
+    --more-below: var(--edge);
+  }
 }
 
 /* Two versions of the same lines. They stand below the text, so nothing moves under the

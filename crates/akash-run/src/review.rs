@@ -13,9 +13,8 @@ use akash_proto::{
 use crate::{
     Error, Result, Runs,
     blocks::{Compared, LINES},
-    copy::now_in,
+    copy::{Now, now_in},
     handover::{Handed, Places},
-    later::runs_later,
     may::allows,
     names::holds_a_key,
     store::{Record, Store, digest, digest_of, digest_of_text},
@@ -24,14 +23,11 @@ use crate::{
 /// Marks in one file. The person hears how many there are, but nobody reads more of them.
 const MARKS: usize = 100;
 
-/// The contents of a file and whether it can be executed. `None` when it isn't there.
-type Now = Option<(Vec<u8>, bool)>;
-
 /// A result and everything it is compared with, all read at one time.
 pub(crate) struct Looked {
     pub places: Places,
     /// Each changed file as the project has it now. The error is one sentence for the person.
-    pub now: Vec<std::result::Result<Now, String>>,
+    pub now: Vec<Now>,
     handed: Option<Handed>,
     outdated: Vec<String>,
     wanted: Vec<String>,
@@ -116,7 +112,6 @@ impl Looked {
                     },
                 });
             }
-            let (start, agent) = (&file.versions.start, &file.versions.agent);
             let mut unseen = compared.unseen();
             let unseen_count = unseen.len() as u32;
             unseen.truncate(MARKS);
@@ -126,7 +121,7 @@ impl Looked {
                 added,
                 removed,
                 changed_meanwhile: now.is_ok() && compared.others,
-                runs_later: runs_later(&file.path, start.as_deref(), agent.as_deref()),
+                runs_later: file.runs_later(),
                 unseen,
                 unseen_count,
             });
@@ -150,7 +145,7 @@ impl Looked {
 }
 
 /// As [`now_in`], for a file whose lines are shown.
-fn shown_now(project: &dyn Project, path: &str) -> std::result::Result<Now, String> {
+fn shown_now(project: &dyn Project, path: &str) -> Now {
     let now = now_in(project, path)?;
     if now.as_ref().is_some_and(|(data, _)| has_key(data)) {
         return Err("It has a secret key in it now, so AkashOS leaves it alone.".into());

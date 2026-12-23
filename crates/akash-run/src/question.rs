@@ -17,7 +17,7 @@ use crate::{
     unseen::blank,
 };
 
-const TEXT: usize = 600;
+pub(crate) const TEXT: usize = 600;
 const CHOICES: usize = 4;
 const FOUND: usize = 6;
 /// Files that one choice can change.
@@ -64,7 +64,8 @@ pub(crate) struct Finding {
     /// The file that shows it. Empty if no file does. The person then sees it as a guess.
     #[serde(default)]
     path: String,
-    /// The line that shows it, counted from 1. 0 if there is no file.
+    /// The one line that proves it, such as the condition or the value, not the line where
+    /// its function begins. Counted from 1. 0 if there is no file.
     #[serde(default)]
     line: usize,
 }
@@ -118,7 +119,6 @@ pub(crate) fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
              don't know. For example: On Saturdays the shop closes at ___.",
         ));
     };
-    let short = |text: &str| text.chars().count() <= TEXT && !blank(text);
     if ![&input.doing, &input.sentence, &input.waiting]
         .iter()
         .all(|text| short(text))
@@ -185,8 +185,12 @@ pub(crate) fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
     Ok(effect)
 }
 
+pub(crate) fn short(text: &str) -> bool {
+    text.chars().count() <= TEXT && !blank(text)
+}
+
 /// The lines an agent points at, and the project's file they rest on.
-fn show(
+pub(crate) fn show(
     copy: &Copy,
     path: &str,
     line: usize,

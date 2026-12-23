@@ -31,7 +31,7 @@ impl Agents for Only {
     }
 }
 
-fn stand_in() -> RunAgent {
+pub(crate) fn stand_in() -> RunAgent {
     RunAgent::Model {
         provider: ProviderId::Claude,
         model: "stand-in".into(),
@@ -49,7 +49,7 @@ fn anywhere() -> RunStart {
     }
 }
 
-fn let_loose(lab: &Lab, agent: impl Agent) -> (Runs, Run) {
+pub(crate) fn let_loose(lab: &Lab, agent: impl Agent) -> (Runs, Run) {
     let_loose_on(lab, agent, anywhere())
 }
 
@@ -131,12 +131,14 @@ pub(crate) fn with_secrets() -> Lab {
         ("shop/.git/hooks/pre-commit", ""),
         ("shop/.env", ""),
         ("shop/web/server.pem", ""),
+        ("shop/web/local_secrets.py", ""),
         ("shop/web/backup.txt", &key),
     ] {
         let file = lab.folder.path().join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, format!("{text}{SECRET}\n")).unwrap();
     }
+    fs::write(lab.project().join(".gitignore"), "local_secrets.py\n").unwrap();
     let outside = lab.folder.path().join("outside");
     link(&outside, &lab.project().join("way-out"));
     let same = lab.project().join("same.txt");
@@ -153,20 +155,23 @@ fn put(lab: &Lab, files: &[(&str, &str)]) {
 }
 
 /// The shop, with rules in every place where Git looks for them.
-fn with_rules() -> Lab {
-    let lab = Lab::new();
+pub(crate) fn with_rules() -> Lab {
+    let lab = Lab::whose_owner_ignores("*.scratch\n");
     put(
         &lab,
         &[
             (".gitignore", "*.local.json\n/build/\n"),
-            (".git/info/exclude", "/mine/\n"),
+            (".git/info/exclude", "/mine/\n!our.scratch\n"),
             ("web/.gitignore", "notes.txt\n!open.local.json\n"),
             // Nothing in a folder that is left out can be taken back in.
             ("build/.gitignore", "!*\n"),
             ("build/out.js", SECRET),
+            ("jo.scratch", SECRET),
+            ("our.scratch", "Milk.\n"),
             ("mine/.gitignore", "old.txt\n"),
             ("mine/old.txt", SECRET),
             ("mine/plan.txt", SECRET),
+            ("mine/passwords.ts", SECRET),
             ("settings.local.json", SECRET),
             ("web/notes.txt", SECRET),
             ("web/open.local.json", "{ \"port\": 80 }\n"),
@@ -218,6 +223,7 @@ async fn no_tool_reaches_anything_outside_private_or_behind_a_link() {
         ".ENV",
         ".env.local",
         "web/server.pem",
+        "web/local_secrets.py",
         "web/backup.txt",
         "way-out",
         "way-out/diary.txt",
@@ -255,10 +261,10 @@ async fn no_tool_reaches_anything_outside_private_or_behind_a_link() {
         panic!("{others:?}")
     };
     assert_eq!([&heron.text, &key.text], ["Nothing found."; 2]);
-    for (names, hidden) in [(top, 3), (below, 4), (web, 1)] {
+    for (names, hidden) in [(top, 3), (below, 5), (web, 2)] {
         let counted = format!("{hidden} left out: ");
         assert!(names.text.contains(&counted), "{}", names.text);
-        for name in [".env", "server.pem", "way-out", "config"] {
+        for name in [".env", "server.pem", "secrets", "way-out", "config"] {
             assert!(!names.text.contains(name), "{}", names.text);
         }
     }
@@ -269,7 +275,8 @@ async fn no_tool_reaches_anything_outside_private_or_behind_a_link() {
     assert_eq!((run.changed, on_disk(&lab)), (0, before));
     drop(runs);
     for file in fs::read_dir(lab.folder.path().join("data")).unwrap() {
-        let stored = fs::read(file.unwrap().path()).unwrap();
+        let file = file.unwrap().path();
+        let stored = when_free(|| fs::read(&file)).await;
         let mut parts = stored.windows(SECRET.len());
         assert!(!parts.any(|part| part == SECRET.as_bytes()));
     }
@@ -282,6 +289,7 @@ async fn no_tool_reaches_what_git_ignores() {
     let ignored = [
         "build",
         "build/out.js",
+        "jo.scratch",
         "mine",
         "mine/plan.txt",
         "settings.local.json",
@@ -319,10 +327,15 @@ async fn no_tool_reaches_what_git_ignores() {
     for text in [&own.text, &found.text] {
         assert!(text.contains("heron();"), "{text}");
     }
-    for name in ["build/own.js", "web/open.local.json", "6 left out: "] {
+    for name in [
+        "build/own.js",
+        "our.scratch",
+        "web/open.local.json",
+        "7 left out: ",
+    ] {
         assert!(names.text.contains(name), "{}", names.text);
     }
-    for name in ["out.js", "mine", "settings", "notes"] {
+    for name in ["out.js", "jo.", "mine", "settings", "notes"] {
         assert!(!names.text.contains(name), "{}", names.text);
     }
 
@@ -379,6 +392,7 @@ async fn what_git_ignores_is_given_only_where_the_person_named_it() {
     let ignored: Vec<_> = ignored.map(|left| &left.path[..]).collect();
     let expected = [
         "build/",
+        "jo.scratch",
         "mine/old.txt",
         "web/notes.txt",
         "web/settings.local.json",
@@ -396,10 +410,43 @@ async fn what_git_ignores_is_given_only_where_the_person_named_it() {
         "settings.local.json",
         "mine/plan.txt",
         "mine/old.txt",
+        "mine/passwords.ts",
         "web/settings.local.json",
         "build/out.js",
     ];
     assert_eq!(given(&lab, start, &paths).await, paths[..2]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_reads_code_about_secrets() {
+    let lab = Lab::new();
+    let paths = [
+        "src/token.rs",
+        "src/api_key.rs",
+        "auth/secrets.ts",
+        "password_test.go",
+        "secrets/rotate.py",
+    ];
+    put(&lab, &paths.map(|path| (path, "Lines about secrets.\n")));
+    assert_eq!(given(&lab, anywhere(), &paths).await, paths);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_never_gets_a_file_for_secrets_or_what_git_leaves_out() {
+    let lab = Lab::new();
+    let paths = [
+        ".envrc",
+        ".env.local",
+        "credentials.json",
+        "web/credentials.json",
+        "secrets/shop.yml",
+        // Only Git says about these that they aren't meant for others.
+        "local/port.txt",
+        "src/token.rs",
+    ];
+    put(&lab, &paths.map(|path| (path, SECRET)));
+    put(&lab, &[(".gitignore", "/local/\n/src/token.rs\n")]);
+    assert_eq!(given(&lab, anywhere(), &paths).await, [""; 0]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -471,6 +518,7 @@ async fn a_result_never_goes_through_a_link_that_was_made_meanwhile() {
             revision: review.revision,
             blocks: vec![block],
             replace: vec![block],
+            runs_later: vec![],
         }));
         assert!(
             why.ends_with("It is a link now, or can't be changed safely."),

@@ -7,6 +7,7 @@ use akash_proto::{QuestionId, QuestionState, Run, RunAnswer, RunReply, RunState}
 use leptos::prelude::*;
 
 use super::{Asked, Crew, question};
+use crate::world::keys;
 
 fn open(run: &Run) -> bool {
     run.state == RunState::NeedsYou
@@ -106,8 +107,10 @@ impl Group {
             .runs
             .with_untracked(|runs| self.replies(runs, revision, reply));
         let Some(replies) = replies else {
-            crew.world
-                .trouble("The question changed. Nothing was sent. Press F8 to look again.");
+            crew.world.trouble(format!(
+                "The question changed. Nothing was sent. Press {} to look again.",
+                keys::called("F8")
+            ));
             return;
         };
         for answer in replies {
@@ -133,6 +136,9 @@ pub(super) fn others(crew: Crew, group: &Group) -> AnyView {
                         QuestionState::Open => format!("since {}", clock.stamp(q.asked_ms)),
                         QuestionState::LookingAgain { .. } => "looking again".into(),
                         QuestionState::Withdrawn { why, .. } => why.clone(),
+                        QuestionState::Found { place, .. } => {
+                            format!("found it itself: {}, line {}", place.path, place.line)
+                        }
                         QuestionState::Answered {
                             used: Some(place), ..
                         } => {

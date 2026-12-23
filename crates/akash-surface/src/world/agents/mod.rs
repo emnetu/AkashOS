@@ -4,6 +4,7 @@
 mod follow;
 mod lines;
 mod question;
+pub mod reader;
 mod review;
 mod sample;
 mod start;
@@ -21,8 +22,10 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::KeyboardEvent;
 
 use super::{
+    answers,
     areas::{self, Pressed, Words},
     focus,
+    keys::{self, Keys},
     state::{At, Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -175,10 +178,12 @@ impl Crew {
     }
 
     fn agents(self) {
-        let only = self.runs.with_untracked(|runs| match runs.as_slice() {
-            [run] => Some(run.run_id.clone()),
-            _ => None,
-        });
+        let only = self
+            .runs
+            .with_untracked(|runs| match reader::without_read(runs).as_slice() {
+                [run] => Some(run.run_id.clone()),
+                _ => None,
+            });
         if let Some(id) = only {
             self.follow(&id);
         } else {
@@ -200,7 +205,7 @@ impl Crew {
     }
 
     fn shift_f9(self, event: &KeyboardEvent) -> bool {
-        if event.key() != "F9" || !event.shift_key() || !question::plain(event) {
+        if !keys::pressed("Shift F9", event) || !question::trusted(event) {
             return false;
         }
         if !event.repeat() {
@@ -211,6 +216,9 @@ impl Crew {
 
     fn follow(self, id: &RunId) {
         if let Some(run) = self.find(id) {
+            if reader::only_reads(&run) {
+                return answers::follow(self.world, &run);
+            }
             let new = follow::card(self, &run);
             let place = self.project(&run);
             if let Some(place) = place {
@@ -430,7 +438,8 @@ pub enum Body {
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
-            Self::Question | Self::Review(_) => Size { w: 928.0, h: 632.0 },
+            Self::Question => Size { w: 928.0, h: 632.0 },
+            Self::Review(_) => Size { w: 928.0, h: 0.0 },
             Self::All => Size { w: 966.0, h: 622.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
             Self::Prepare { .. } => Size { w: 534.0, h: 438.0 },
@@ -455,7 +464,7 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     let crew = Crew::of(world);
     crew.runs.with_untracked(|runs| {
         runs.iter()
-            .filter(|run| crew.in_place(run, place))
+            .filter(|run| !reader::only_reads(run) && crew.in_place(run, place))
             .map(|run| follow::card(crew, run))
             .collect()
     })
@@ -610,21 +619,27 @@ pub const KEYS: &[(&str, &str)] = &[
 
 pub fn press(world: World, key: &Pressed) -> bool {
     let event = key.event;
-    if key.ctrl_shift("Enter") {
-        if !event.repeat() && event.is_trusted() {
+    if !question::trusted(event) {
+        return false;
+    }
+    if key.is("Ctrl Shift Enter") {
+        if !event.repeat() {
             start::begin(world, world.here());
         }
         return true;
     }
-    if event.key() != "F9" || !question::plain(event) {
+    if key.is("Shift F9") {
+        return Crew::of(world).shift_f9(event);
+    }
+    if !key.is("F9") {
         return false;
     }
     let crew = Crew::of(world);
-    if event.shift_key() {
-        return crew.shift_f9(event);
-    }
     match key.thing.map(|thing| thing.body.get_value()) {
         Some(areas::Body::Agents(Body::Following(id))) => event.repeat() || crew.toggle(id),
+        Some(areas::Body::Answer(body)) => body
+            .reads()
+            .is_some_and(|id| event.repeat() || crew.toggle(id)),
         Some(areas::Body::Agents(Body::Question)) => {
             if !event.repeat() {
                 crew.toggle_question();
@@ -662,20 +677,21 @@ pub fn Rail() -> impl IntoView {
     follow::furnish(crew);
     start::watch(crew);
     let label = Memo::new(move |_| {
-        crew.runs.with(|runs| match runs.as_slice() {
-            [] => String::new(),
-            [run] => crew.label(run),
-            all if all.iter().all(|r| r.by == RunAgent::Practice) => {
-                format!("{} practice agents", all.len())
-            }
-            all => format!("{} agents", all.len()),
-        })
+        crew.runs
+            .with(|runs| match reader::without_read(runs).as_slice() {
+                [] => String::new(),
+                [run] => crew.label(run),
+                all if all.iter().all(|r| r.by == RunAgent::Practice) => {
+                    format!("{} practice agents", all.len())
+                }
+                all => format!("{} agents", all.len()),
+            })
     });
     view! {
-        <Show when=move || !crew.runs.with(Vec::is_empty)>
-            <button class="link" aria-keyshortcuts="Shift+F9"
+        <Show when=move || !label.with(String::is_empty)>
+            <button class="link" aria-keyshortcuts=keys::spoken("Shift F9")
                 on:mousedown=|event| event.prevent_default() on:click=move |_| crew.agents()>
-                {label} <kbd aria-hidden="true">"Shift F9"</kbd>
+                {label} <Keys of="Shift F9" attr:aria-hidden="true" />
             </button>
         </Show>
     }

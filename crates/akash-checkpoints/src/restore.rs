@@ -182,7 +182,7 @@ impl<'a> Work<'a> {
                 self.opened(&inner, |work| {
                     work.bring_back(&inner, area.inside(name), &sides)
                 })?;
-                if now.mode != then.mode {
+                if now.changes_mode(then) {
                     let shown = matches!(seen, Some(Node::Folder(seen)) if seen.mode == now.mode);
                     if !shown || inner.mode()? != now.mode {
                         return Err(CHANGED);

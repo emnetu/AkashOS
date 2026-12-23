@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use akash_proto::{Notice, NoticeReason, Stage};
+use akash_proto::{Deed, Notice, NoticeReason, ProviderId, Stage};
 use leptos::prelude::*;
 
-use super::{Body, Here, State, question::name};
-use crate::onboarding::plan;
+use super::{Asks, Body, Here, State, WHOLE, question::name, said::size, whom};
+use crate::{onboarding::plan, world::state::World};
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.
 const LONG: Duration = Duration::from_secs(8);
@@ -41,29 +41,32 @@ pub fn Asking(body: Body) -> impl IntoView {
         }),
     };
     view! {
-        <Asked />
-        <p class="w-answer-doing" role="status">
-            {doing}
-        </p>
-        <p class="line">
-            {move || {
-                late.get()
-                    .map(|_| {
-                        view! {
-                            <button
-                                type="button"
-                                class="secondary"
-                                on:click=move |_| body.begin(world, true, || {})
-                            >
-                                "Ask without a model"
-                            </button>
-                        }
-                    })
-            }}
-            <button type="button" class="link" on:click=move |_| world.close(thing)>
-                "Cancel"
-            </button>
-        </p>
+        <header class="w-answer-head" data-reading="on">
+            <Asked />
+            <h1 data-size="sentence" aria-live="polite">
+                {doing}
+            </h1>
+            <p class="w-answer-far line">
+                {move || {
+                    late.get()
+                        .map(|_| {
+                            view! {
+                                <button
+                                    type="button"
+                                    class="secondary"
+                                    data-field=WHOLE
+                                    on:click=move |_| body.begin(world, true, || {})
+                                >
+                                    "Ask without a model"
+                                </button>
+                            }
+                        })
+                }}
+                <button type="button" class="link" on:click=move |_| world.close(thing)>
+                    "Cancel"
+                </button>
+            </p>
+        </header>
     }
 }
 
@@ -87,12 +90,27 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
     } = notice;
     let shell = world.shell;
     let limited = move || reason == NoticeReason::UsageLimit && plan::using(shell);
+    // Nobody reads the project before somebody may. What is missing changes as soon as one
+    // of them is connected.
+    let reads = body.asks.with_value(|asks| matches!(asks, Asks::Reader(_)));
+    let unread = reads && reason == NoticeReason::ProviderUnreachable;
+    let says = (unread || !detail.is_empty()).then(|| {
+        let says = move || {
+            if unread {
+                whom::why(world)
+            } else {
+                detail.clone()
+            }
+        };
+        view! { <p class="w-answer-says">{says}</p> }
+    });
     view! {
-        <Asked />
-        <div class="w-answer-nothing" role="alert" data-testid="notice" data-reason=named(reason)>
-            <h1 data-size="sentence">{title}</h1>
-            <p>{detail}</p>
-        </div>
+        <section class="w-answer-view">
+        <header class="w-answer-head" role="alert" data-testid="notice" data-reason=named(reason)>
+            <Asked />
+            <h1 data-size=size(&title)>{title.clone()}</h1>
+            {says}
+        </header>
         <p class="line">
             {can_compose_locally
                 .then(|| {
@@ -100,19 +118,30 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                         <button
                             type="button"
                             class="secondary"
+                            data-field=WHOLE
                             on:click=move |_| body.begin(world, true, || {})
                         >
                             "Ask without a model"
                         </button>
                     }
                 })}
-            <button
-                type="button"
-                class="link"
-                on:click=move |_| body.begin(world, false, || {})
+            <Show
+                when=move || unread
+                fallback=move || {
+                    view! {
+                        <button
+                            type="button"
+                            class="link"
+                            data-field=WHOLE
+                            on:click=move |_| body.begin(world, false, || {})
+                        >
+                            "Ask again"
+                        </button>
+                    }
+                }
             >
-                "Ask again"
-            </button>
+                <whom::Let body />
+            </Show>
             {move || {
                 limited()
                     .then(|| {
@@ -129,12 +158,31 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                     })
             }}
         </p>
+        </section>
+    }
+}
+
+/// Whether there is no model yet that could do more.
+pub fn is_alone(world: World) -> bool {
+    whom::connected(world).is_empty()
+}
+
+/// The way to a first model.
+#[component]
+pub fn Connect(class: &'static str) -> impl IntoView {
+    let Here { world, .. } = Here::expect();
+    let provider = ProviderId::Copilot;
+    view! {
+        <button type="button" class=class data-field=WHOLE on:click=move |_| world.run(Deed::Connect { provider })>
+            "Connect "
+            {name(provider)}
+        </button>
     }
 }
 
 /// The question stands where it will stand above the answer.
 #[component]
-fn Asked() -> impl IntoView {
+pub fn Asked() -> impl IntoView {
     let Here { thing, .. } = Here::expect();
     view! { <p class="w-answer-about">{move || thing.title.get()}</p> }
 }

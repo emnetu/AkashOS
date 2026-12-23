@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { api, bootPath, enterWindow, ProtocolError, windowOrigin, withWindows } from "./contract.mjs";
 import { file, grant, matchingLines, projectName, route, word } from "./day-project.mjs";
 import { firstUpdate, openTerminal } from "./day-system.mjs";
-import { ask, show, textInSight } from "./day-ui.mjs";
+import { ask, reloadWorld, show, textInSight } from "./day-ui.mjs";
 import { runDay } from "./day.mjs";
 import { checkFreshWindow } from "./service.mjs";
 
@@ -104,7 +104,7 @@ async function liveTerminal({ page, boot, repo, photo, probe, confirm }) {
   await typeCommand(`less -S +${index + 1} ${file}`);
   for (const picture of ["reader", "reloaded"]) {
     if (picture === "reloaded") {
-      await page.reload();
+      await reloadWorld(page);
       await show(page.getByRole("heading", { name: projectName, exact: true }), "the project after reload");
       if (!await terminal.isVisible()) await ask(page, "Show terminal");
       await show(input, "the rejoined terminal");

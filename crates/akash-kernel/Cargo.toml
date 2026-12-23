@@ -24,7 +24,9 @@ cap-std = "4"
 cap-tempfile = "4"
 flate2.workspace = true
 getrandom.workspace = true
+gix-glob = "0.30"
 gix-hash.workspace = true
+gix-ignore = "0.25"
 redb = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

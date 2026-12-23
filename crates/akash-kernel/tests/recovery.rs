@@ -34,6 +34,16 @@ impl Folder {
     fn root(&self) -> RecoveryFolder<'_> {
         self.recovery.root().unwrap()
     }
+
+    #[cfg(windows)]
+    fn names(&self) -> Vec<String> {
+        let names = fs::read_dir(self.at("")).unwrap();
+        let mut names: Vec<_> = names
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
 }
 
 fn name(name: &str) -> &OsStr {
@@ -307,6 +317,59 @@ fn only_an_empty_folder_is_removed() {
     assert!(!folder.at("inner").exists());
 }
 
+/// A scanner, Git or AkashOS itself, while they read something.
+#[cfg(windows)]
+#[test]
+fn what_another_program_has_open_for_a_moment_is_waited_for() {
+    use std::{os::windows::fs::OpenOptionsExt, thread, time::Duration, time::Instant};
+
+    let folder = Folder::new();
+    let root = folder.root();
+    // Others may read and write it meanwhile, but not remove it or give it another name.
+    let hold = |path: &str| {
+        let mut options = fs::OpenOptions::new();
+        let folders_too = 0x0200_0000;
+        options.read(true).share_mode(3).custom_flags(folders_too);
+        options.open(folder.at(path)).unwrap()
+    };
+    let for_a_moment = |path: &str| {
+        let held = hold(path);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            drop(held);
+        });
+    };
+    fs::create_dir(folder.at("empty")).unwrap();
+    for name in ["old", "changed", "spelled"] {
+        fs::write(folder.at(name), "before").unwrap();
+    }
+
+    for_a_moment("empty");
+    root.remove_folder(name("empty")).unwrap();
+    for_a_moment("old");
+    let print = read(&root, "old").1;
+    root.remove(name("old"), &print).unwrap();
+    for_a_moment("changed");
+    let print = read(&root, "changed").1;
+    put(&root, "changed", Some(&print), "after").unwrap();
+    for_a_moment("spelled");
+    root.respell(name("spelled"), name("Spelled")).unwrap();
+    assert_eq!(folder.names(), ["Spelled", "changed"]);
+    assert_eq!(read(&root, "changed").0, "after");
+
+    // Whoever keeps it open holds up everything only once.
+    let _held = hold("changed");
+    let print = read(&root, "changed").1;
+    let start = Instant::now();
+    for _ in 0..20 {
+        assert!(put(&root, "changed", Some(&print), "late").is_err());
+        assert!(root.remove(name("changed"), &print).is_err());
+    }
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_eq!(folder.names(), ["Spelled", "changed"]);
+    assert_eq!(read(&root, "changed").0, "after");
+}
+
 #[test]
 fn no_name_leads_out_of_its_folder() {
     let folder = Folder::new();
@@ -366,6 +429,25 @@ mod unix {
         let inner = root.make_folder(name("inner")).unwrap();
         inner.set_mode(0o700).unwrap();
         assert_eq!((mode("inner"), inner.mode().unwrap()), (0o700, 0o700));
+    }
+
+    #[test]
+    fn a_folder_keeps_that_what_is_made_in_it_belongs_to_its_group() {
+        let folder = Folder::new();
+        let root = folder.root();
+        let mode =
+            |path: &str| fs::metadata(folder.at(path)).unwrap().permissions().mode() & 0o7777;
+        let own = root.make_folder(name("own")).unwrap();
+        own.set_mode(0o2770).unwrap();
+        assert_eq!((mode("own"), own.mode().unwrap()), (0o2770, 0o2770));
+        let inner = own.make_folder(name("inner")).unwrap();
+        for bits in [0o700, 0o755] {
+            inner.set_mode(bits).unwrap();
+            assert_eq!(mode("own/inner"), 0o2000 | bits);
+        }
+        let mut fill = |out: &mut dyn Write| out.write_all(b"#!/bin/sh");
+        own.put(name("run"), None, 0o6755, &mut fill).unwrap();
+        assert_eq!(mode("own/run"), 0o755);
     }
 
     #[test]

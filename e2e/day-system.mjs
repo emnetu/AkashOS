@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { api, bootPath, ProtocolError, send, windowTimeout } from "./contract.mjs";
-import { file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, enterNext, onScreen, show, textInSight, use } from "./day-ui.mjs";
+import { currentStanding, file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
+import {
+  action, answer, ask, crowdedPanels, enterNext, escapeWorld, onScreen, reloadWorld, requireContent, show, textInSight,
+  undoKey, use,
+} from "./day-ui.mjs";
+import { still } from "./world/window.mjs";
 
 const notePath = "/api/item/note-packing";
 const history = async () => (await route("/api/history")).entries;
@@ -65,10 +69,58 @@ async function savedWork(boot) {
   };
 }
 
+async function reloadUnkept(page, photo, probe, projectZoom) {
+  // Reload only after the service has saved the camera move, not just after the animation.
+  async function savedZoom(matches, description) {
+    const deadline = performance.now() + windowTimeout(5_000);
+    for (;;) {
+      const { view } = await probe(() => route("/api/world"));
+      if (view && matches(view.zoom)) return view.zoom;
+      assert(performance.now() < deadline, `The service did not save ${description}.`);
+      await delay(100);
+    }
+  }
+
+  await escapeWorld(page);
+  const overview = page.getByRole("list", { name: "Projects" });
+  if (!await overview.isVisible()) {
+    const everything = page.getByRole("navigation", { name: "Where you are" })
+      .getByRole("button", { name: /^Everything\b/ });
+    assert(await onScreen(everything), "No way back to Everything after leaving the editor.");
+    await everything.click();
+  }
+  await show(overview, "Everything before asking away from the project");
+  await still(page);
+  await photo("overview");
+  // Esc leaves the project selected. Asking there would test a project answer instead.
+  const far = await savedZoom(zoom => zoom < projectZoom, "the overview");
+  await reloadWorld(page, "reloading Everything");
+  assert(await onScreen(overview.getByRole("button", { name: projectName, exact: true })),
+    "The overview did not return before asking.");
+  const words = "What needs a reply?";
+  await ask(page, words);
+  const answer = page.getByRole("article", { name: words, exact: true });
+  const keep = answer.getByRole("button", { name: "Keep", exact: true });
+  await show(keep, "a temporary answer that can be kept");
+  await still(page);
+  assert(await onScreen(keep) && await textInSight(answer.getByRole("heading", { level: 1 })),
+    "The temporary answer or its Keep button is out of sight.");
+  await photo("unkept");
+  await savedZoom(zoom => zoom > far, "the view of the unkept answer");
+  assert.equal((await probe(() => route("/api/canvas"))).length, 0, "The temporary answer was kept.");
+  await reloadWorld(page, "reloading with an unkept answer open");
+  assert(!await answer.isVisible(), "The temporary answer survived reload without being kept.");
+  await photo("reloaded");
+}
+
 export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids, containers }) {
   const opened = page.getByRole("region", { name: projectName, exact: true });
   const location = opened.getByRole("heading", { name: projectName, exact: true });
-  await show(location, "the open project before restart");
+  // At the end of a long answer the heading can be above the camera.
+  const breadcrumb = page.getByRole("navigation", { name: "Where you are" })
+    .getByRole("button", { name: projectName, exact: true });
+  assert(await textInSight(location, projectName) || await textInSight(breadcrumb, projectName),
+    "The open project's name is out of sight before restart.");
   await photo("before");
   const before = await probe(() => route(bootPath()));
   const saved = await probe(() => savedWork(before));
@@ -95,23 +147,26 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   });
   await enterNext(page);
   await show(location, "the previous project without selecting it again");
-  const { places } = await probe(() => route("/api/world"));
-  const line = places.find(p => p.id === saved.place)?.standing.line;
-  assert(line, "The restarted service did not report the project's standing.");
+  const { line } = await probe(() => currentStanding(grant(after)));
   const standing = opened.getByText(line);
   await show(standing, "the restored project's current standing");
   // Let the camera finish returning without scrolling or moving it ourselves.
+  await still(page);
+  await requireContent(page, "restart");
   const deadline = performance.now() + windowTimeout(5_000);
-  while (!await textInSight(standing, line)) {
-    assert(performance.now() < deadline, "The restored standing is outside the window.");
+  const inSight = async () => await textInSight(location, projectName) && await textInSight(standing, line);
+  while (!await inSight() && performance.now() < deadline) {
     await delay(50);
   }
-  await photo("returned");
-  return `Reopened at ${projectName} without choosing it again: ${line}`;
+  const returned = await inSight();
+  await photo(returned ? "returned" : "standing-hidden");
+  await reloadUnkept(page, photo, probe, saved.view.zoom);
+  assert(returned, "The restored project name or standing was outside the window. Esc and reload kept work in sight.");
+  return `Reopened at ${projectName} without choosing it again: ${line} Work remained in sight after Esc and reload.`;
 }
 
-async function dark() {
-  assert((await settings()).appearance === "dark", "The service did not save dark appearance.");
+async function changedAppearance(value) {
+  assert((await settings()).appearance === value, `The service did not save ${value} appearance.`);
   const change = (await history()).find(entry => entry.target?.setting === "appearance");
   assert(change?.target.what === "setting" && change.by.who === "person" && change.can_undo,
     "The appearance change is missing from undo history.");
@@ -155,7 +210,7 @@ export async function serviceHistory() {
   assert(original.appearance !== "dark", "The setting already changed; not replaying the action.");
   await history();
   await (await api("/api/settings", "PUT", { ...original, appearance: "dark" })).arrayBuffer();
-  const change = await dark();
+  const change = await changedAppearance("dark");
   await undo(change);
   await appearanceBack(change, original.appearance);
   const { item } = await route(notePath);
@@ -181,24 +236,41 @@ export async function openNote(page, note) {
   return card;
 }
 
+const undoButton = page => action(page, /^undo(?:\s+ctrl\s*\+?\s*z)?$/i);
+
+export async function bringBack(page, title) {
+  const restore = action(page, /^(?:bring it back|put it back|restore)(?:\s+ctrl\s*\+?\s*z)?$/i);
+  await use(page, await onScreen(restore) ? restore : undoButton(page), "Bring the note back", undoKey);
+  const receipt = responseText(page, `Brought back ${title}.`);
+  await show(receipt, "the note restored");
+  assert(await textInSight(receipt, title), "The note's recovery notice is out of sight.");
+}
+
 export async function undoAndRestore({ page, photo, confirm, probe }) {
+  let crowding;
+  async function capture(name) {
+    await still(page);
+    await photo(name);
+    const [problem] = await crowdedPanels(page);
+    if (problem) crowding ??= `${name}: ${problem}`;
+  }
   const original = await settings();
-  assert(original.appearance !== "dark", "This fresh window already uses dark appearance.");
-  await ask(page, "Make it dark");
-  await answer(page, page.getByText(/(?:AkashOS|appearance) is (?:now )?dark\b|changed (?:appearance )?to dark/i),
-    "a sentence confirming dark appearance");
-  const change = await dark();
-  await photo("dark");
-  const shortcut = { key: "Control+z", hint: /\bundo\b.*ctrl\s*\+?\s*z\b/i };
-  await use(page, action(page, /^undo(?:\s+ctrl\s*\+?\s*z)?$/i), "Undo appearance", shortcut);
-  await show(page.getByText(/as before:.*(?:light|computer)|appearance (?:restored|undone)/i),
+  assert(original.appearance === "auto", "This fresh window is not following the computer's appearance.");
+  const target = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark";
+  await ask(page, `Make it ${target}`);
+  const changed = new RegExp(`(?:AkashOS|appearance) is (?:now )?${target}\\b|changed (?:appearance )?to ${target}`, "i");
+  await answer(page, responseText(page, changed), `a sentence confirming ${target} appearance`);
+  const change = await changedAppearance(target);
+  await capture(target);
+  await use(page, undoButton(page), "Undo appearance", undoKey);
+  await show(page.getByText(/as before:.*(?:light|dark|computer)|appearance (?:restored|undone)/i),
     "the original appearance restored");
   await appearanceBack(change, original.appearance);
-  await photo("appearance-back");
+  await capture("appearance-back");
 
   const { item } = await route(notePath);
   const card = await openNote(page, item);
-  await photo("note");
+  await capture("note");
   const remove = action(card, /^delete(?: (?:this )?note)?$/i);
   if (await onScreen(remove)) await remove.click();
   else await ask(page, `Delete my note "${item.title}"`);
@@ -216,17 +288,16 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
     const reason = (await refusal.innerText()).trim();
     const current = await probe(() => route(notePath));
     assert.deepEqual(current.item, item, "The note changed despite the refusal.");
-    throw new NotBuilt(`Asked for dark, undid it and opened "${item.title}". ${reason}`);
+    throw new NotBuilt(`Asked for ${target}, undid it and opened "${item.title}". ${reason}`);
   }
   const seq = await deleted(item);
-  await photo("deleted");
-  await use(page, action(page, /^(?:undo|bring it back|put it back|restore)(?:\s+ctrl\s*\+?\s*z)?$/i),
-    "Bring the note back", shortcut);
-  await show(page.getByText(/\b(?:restored|brought back|back again|is back|as before|undone)\b/i), "the note restored");
+  await capture("deleted");
+  await bringBack(page, item.title);
   await openNote(page, item);
   await confirm(() => restored(seq, item));
-  await photo("restored");
-  return `Asked for dark, undid it, deleted "${item.title}" and opened the recovered note.`;
+  await capture("restored");
+  assert(!crowding, `Appearance and note restored, but ${crowding}`);
+  return `Asked for ${target}, undid it, deleted "${item.title}" and opened the recovered note. No empty panel crowded out another.`;
 }
 
 // The runner has its own admitted window. Read just its first update, then

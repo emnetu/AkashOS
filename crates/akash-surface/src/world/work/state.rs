@@ -4,8 +4,7 @@
 //! top. Closing takes a file off the pile but not out of the memory, so it comes back as it
 //! was. Every step goes onto the trail of the world, and `Esc` puts back what stood there.
 
-use akash_proto::{Deed, FileState, OpenFile, ProjectFile, ProjectId, WatchFile};
-use akash_space::{Camera, Rect, Size, Slot};
+use akash_proto::{Deed, FileState, OpenFile, ProjectFile, ProjectId, Run, RunStepKind, WatchFile};
 use leptos::{
     prelude::*,
     task::{spawn_local, tick},
@@ -13,14 +12,12 @@ use leptos::{
 
 use super::{
     super::{
-        camera::Corner,
         focus,
-        layout::{self, CELL, FRAME, GAP},
         state::{At, Key, Place, Thing, World},
         stream::{StreamEvent, StreamRequest},
     },
     away::Away,
-    diff,
+    back, diff,
     draft::{Draft, Standing},
     find::{FILE, Find},
     kept::{Kept, Mark},
@@ -49,14 +46,12 @@ pub struct Area {
     pub used: RwSignal<Option<Key>>,
     /// The project a question is about, if it isn't the one someone is in.
     pub meant: RwSignal<Option<Key>>,
-    /// Goes up when something changed in a project, so that its folder is read again.
+    /// Goes up when some project changed and nothing says which, so all are looked at again.
     pub news: RwSignal<u32>,
     works: StoredValue<Vec<Work>>,
     /// Open files and drafts are about to be kept.
     pub keeping: StoredValue<bool>,
     pub turns: Turns,
-    /// The window onto the world, as large as it is while nobody asks.
-    room: RwSignal<Size>,
     pub away: Away,
 }
 
@@ -74,8 +69,6 @@ pub struct Work {
     pub start: Start,
     /// Every file that was ever opened here.
     all: StoredValue<Vec<File>>,
-    /// As tall as the window, while someone works in it.
-    tall: RwSignal<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -126,7 +119,6 @@ struct Shown {
     files: Vec<File>,
     current: Option<(File, Span, Option<Top>)>,
     comparing: bool,
-    tall: bool,
 }
 
 impl PartialEq for File {
@@ -166,19 +158,12 @@ impl Area {
             works: StoredValue::new(Vec::new()),
             keeping: StoredValue::new(false),
             turns: Turns::new(),
-            room: RwSignal::new(world.view.screen()),
             away: Away::new(),
         };
-        // The list of the asking field takes a part of the window, and gives it back.
-        Effect::new(move |_| {
-            let sky = world.view.sky.get();
-            if !world.asking.is_open() {
-                area.room.set(sky);
-            }
-        });
         area.find.follow(area);
         area.keep_all();
         area.away.begin(area);
+        back::meet(area);
         area
     }
 
@@ -289,8 +274,8 @@ impl Area {
         let event = match event {
             StreamEvent::File { event } => event,
             StreamEvent::World => return self.news.update(|news| *news += 1),
+            StreamEvent::Runs(updates) => return self.hears_of(&updates.runs),
             StreamEvent::Terminal { .. }
-            | StreamEvent::Runs(_)
             | StreamEvent::Machine { .. }
             | StreamEvent::Memory { .. }
             | StreamEvent::Checkpoints { .. } => return,
@@ -313,7 +298,20 @@ impl Area {
             FileState::Missing => file.gone.set(true),
             FileState::Unavailable | FileState::Ended => {}
         }
-        self.news.update(|news| *news += 1);
+        work.look_again();
+    }
+
+    /// An agent's work that goes into a project and out again changes its files, but not
+    /// what is said about it, so nothing else tells of that.
+    fn hears_of(&self, runs: &[Run]) {
+        let moved =
+            |run: &&Run| matches!(run.last.kind, RunStepKind::Applied | RunStepKind::Undone);
+        for run in runs.iter().filter(moved) {
+            let project = run.project_id.as_ref();
+            if let Some(place) = project.and_then(|project| self.world.place_of(project)) {
+                self.work(place).look_again();
+            }
+        }
     }
 }
 
@@ -328,9 +326,7 @@ impl Work {
             page: Page::new(),
             start: Start::new(),
             all: StoredValue::new(Vec::new()),
-            tall: RwSignal::new(false),
         };
-        Effect::new(move |_| work.fit());
         Effect::new(move |_| {
             work.place.things.track();
             let (title, line) = match work.current.get() {
@@ -509,7 +505,6 @@ impl Work {
             files: self.files.get_untracked(),
             current: current.map(|file| (file, file.span.get_untracked(), file.top.get_value())),
             comparing: self.reading.open.get_untracked(),
-            tall: self.tall.get_untracked(),
         };
         focus::remember(world);
         world.trail.step(world, move || work.put_back(was));
@@ -525,8 +520,6 @@ impl Work {
             file.top.set_value(top);
             file.go.update(|go| *go += 1);
         }
-        self.tall.set(was.tall);
-        self.stand();
         self.area.world.stream.listen_again();
     }
 
@@ -543,10 +536,8 @@ impl Work {
             place: Some(self.place.key),
             thing: Some(thing.key),
         });
-        self.tall.set(true);
-        self.stand();
         world.fill(thing);
-        self.look(thing);
+        world.look_into(thing);
         let field = match self.current.get_untracked() {
             Some(file) => file.field(),
             None if self.reading.open.get_untracked() => diff::FIELD.to_owned(),
@@ -593,98 +584,6 @@ impl Work {
                 focus::to_field(world, thing, file.field());
             });
         }
-    }
-
-    // Room.
-
-    /// Where the code stands in its place. It takes the whole width, because lines are
-    /// long, and all the height of the window while someone works in it.
-    fn rect(&self, tall: bool) -> Rect {
-        let table = self.place.table.get_untracked();
-        let room = self.area.room.get_untracked();
-        let least = table.front - table.head;
-        let width = (room.w - 2.0 * GAP).clamp(FRAME.w / 2.0, FRAME.w);
-        let height = if tall {
-            (room.h - 2.0 * GAP).clamp(least, self.below(width).max(least))
-        } else {
-            least
-        };
-        Rect::new(0.0, table.head, width, height)
-    }
-
-    /// How tall the code can be before it covers what stands below it: a question, something
-    /// that was opened there, or the next place.
-    fn below(&self, width: f64) -> f64 {
-        let table = self.place.table.get_untracked();
-        let least = table.front - table.head;
-        if table.foot > 0.0 {
-            return least;
-        }
-        let world = self.area.world;
-        let corner = layout::corner(self.place.spot.get_untracked());
-        let (left, top) = (corner.x, corner.y + table.head);
-        let open = world.loose.get_untracked();
-        open.into_iter()
-            .filter(|thing| thing.placed.get_untracked())
-            .map(|thing| world.rect(thing))
-            .filter(|rect| rect.x < left + width && rect.right() > left)
-            .filter(|rect| rect.y >= top + least)
-            .map(|rect| rect.y - top - GAP)
-            .fold(least + CELL.h - FRAME.h - GAP, f64::min)
-    }
-
-    fn stand(&self) {
-        let alone = self.place.things.with_untracked(|things| things.len() == 1);
-        let Some(thing) = self.thing().filter(|_| alone) else {
-            return;
-        };
-        let rect = self.rect(self.tall.get_untracked());
-        if thing.slot.with_untracked(|slot| slot.rect != rect) {
-            thing.slot.set(Slot { rect, scale: 1.0 });
-        }
-    }
-
-    /// Keeps the height right wherever someone goes. A click into the code from further
-    /// away moves nothing under the hand, so it only grows if all of it would be in sight.
-    fn fit(&self) {
-        let world = self.area.world;
-        let at = world.at.get();
-        self.area.room.track();
-        self.place.things.track();
-        self.place.table.track();
-        let Some(thing) = self.thing() else { return };
-        if at.thing != Some(thing.key) {
-            self.tall.set(false);
-        } else if !self.tall.get_untracked() {
-            let corner = layout::corner(self.place.spot.get_untracked());
-            let rect = self.rect(true);
-            let rect = Rect::new(rect.x + corner.x, rect.y + corner.y, rect.w, rect.h);
-            let view = world.view;
-            if view.goal().eye(view.screen()).holds(&rect) {
-                self.tall.set(true);
-            } else if view.is_at(world.camera_for(at)) {
-                self.tall.set(true);
-                self.stand();
-                self.look(thing);
-            }
-        }
-        self.stand();
-    }
-
-    /// Moves the view no more than it takes to have the code in sight at its real size.
-    /// The list of the asking field may still be closing, so this reckons with the window
-    /// as it will be.
-    fn look(&self, thing: Thing) {
-        let world = self.area.world;
-        let view = world.view;
-        let room = self.area.room.get_untracked();
-        let goal = Corner::of(view.goal(), view.screen()).camera(room);
-        let near = Camera {
-            zoom: goal.zoom.max(1.0),
-            ..goal
-        };
-        let shown = near.showing(world.rect(thing), room, GAP, 1.0);
-        view.fly(Corner::of(shown, room).camera(view.screen()));
     }
 
     // What the service says.

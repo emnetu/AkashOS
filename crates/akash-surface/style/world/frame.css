@@ -38,7 +38,7 @@
   white-space: normal;
 }
 
-/* The two lines around the window. On a very wide one they end where the sheet does. */
+/* The two lines around the window. They begin and end where everything between them does. */
 
 .w-rail,
 .w-foot {
@@ -46,7 +46,7 @@
   display: grid;
   align-items: center;
   gap: var(--space-6);
-  padding-inline: max(3.6vw, (100vw - 1550px) / 2 + 56px);
+  padding-inline: var(--beside);
   color: var(--body);
   font-size: var(--size-control);
   line-height: var(--leading-rail);
@@ -267,24 +267,25 @@
   position: absolute;
   bottom: calc(100% - var(--head));
   left: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-content: start;
-  gap: var(--w-1);
+  align-items: center;
+  gap: var(--w-1) var(--w-5);
   width: 100%;
 }
 
-.w-head:not([data-desk]) {
-  min-height: calc(3 * max(var(--height-quiet), 1.45 * var(--w-read)) + 2 * var(--w-1));
+.w-head > * {
+  min-height: max(var(--height-quiet), 1.45 * var(--w-read));
 }
 
 /* The ways to its files keep the right end of this row, however long the name is. */
 .w-heading {
+  flex: 0 0 100%;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--w-5);
-  min-height: var(--height-quiet);
 }
 
 .w-heading > .w-name {
@@ -293,12 +294,21 @@
   overflow-wrap: anywhere;
 }
 
+/* Its buttons are higher than the name, and the row stays as high as without them. */
 .w-ways {
   flex: none;
+  margin-block: calc(-1 * var(--w-1));
 }
 
 .w-head > .w-line {
+  max-width: 100%;
   font-size: var(--w-read);
+}
+
+/* An agent's line stands beside the sentence, or below it if there is little room left. */
+.w-head > .w-line + .line {
+  flex: 1 1 34em;
+  min-width: 0;
 }
 
 .w-since,
@@ -319,7 +329,7 @@
   left: 0;
   display: grid;
   gap: var(--w-2);
-  width: 100%;
+  width: var(--asks);
 }
 
 .w-need {
@@ -416,7 +426,7 @@
 }
 
 .w-thing[data-chosen] :is(.w-full, .w-short) {
-  border-color: var(--w-ink);
+  border-color: var(--w-accent);
 }
 
 .w-thing:focus-visible :is(.w-full, .w-short) {

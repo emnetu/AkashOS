@@ -106,8 +106,9 @@ fn going_back_says_how_far_it_is() {
     let (seen, done) = folder.seen(on, restore);
     let files = done.unwrap().files;
     assert_eq!(files, 5);
-    assert_eq!(steps(&seen), [GoingBack { to: to.clone() }]);
-    let far: Vec<_> = seen.iter().map(how_far).collect();
+    assert_eq!(steps(&seen), [Saving, GoingBack { to: to.clone() }]);
+    let back = seen.iter().filter(|work| work.doing != Saving);
+    let far: Vec<_> = back.map(how_far).collect();
     assert_eq!(far[0], (Some(files), 0, 0));
     assert_eq!(far[far.len() - 1], (Some(files), files, 99));
 }

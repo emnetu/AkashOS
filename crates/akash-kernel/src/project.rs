@@ -11,7 +11,15 @@ use cap_fs_ext::{DirEntryExt, MetadataExt};
 use cap_std::fs::{Dir, File, Metadata, Permissions};
 use sha2::{Digest, Sha256};
 
-use crate::{KernelError, Result};
+use crate::{KernelError, Result, persons_git::PersonsGit};
+
+mod ignored;
+mod private;
+
+pub use private::{private_project_folder, private_project_path};
+
+use ignored::Rules;
+use private::Says;
 
 pub struct Entry {
     pub name: String,
@@ -27,6 +35,7 @@ pub struct Entry {
 pub struct ProjectReader<'a> {
     project: &'a ProjectDir,
     parents: Vec<(String, Dir)>,
+    rules: Rules,
 }
 
 /// A single explicit editor operation. Automatic clients use `Project`'s
@@ -79,10 +88,32 @@ impl ProjectReader<'_> {
         if !directory.is_empty() {
             check_project_path(directory)?;
         }
-        if private_project_path(directory) {
+        if private_project_folder(directory) {
             return Err(DENIED.into());
         }
-        entries(self.directory(directory)?, directory, false)
+        let mut found = entries(self.directory(directory)?, directory, false)?;
+        self.judge(directory, &mut found);
+        Ok(found)
+    }
+
+    fn judge(&mut self, directory: &str, entries: &mut [Entry]) {
+        for entry in entries {
+            let path = join(directory, &entry.name);
+            entry.private = match entry.directory {
+                true => private_project_folder(&path),
+                false => self.is_private(&path),
+            };
+        }
+    }
+
+    /// Whether a file probably holds a sign-in or a key. The person is asked before AkashOS opens
+    /// it, and an agent never gets it.
+    pub fn is_private(&mut self, path: &str) -> bool {
+        match private::says(path) {
+            Says::Ordinary => false,
+            Says::Perhaps => self.is_left_out(path).unwrap_or(true),
+            Says::Private => true,
+        }
     }
 
     pub fn read_tracked(
@@ -90,7 +121,7 @@ impl ProjectReader<'_> {
         path: &str,
         limit: usize,
     ) -> io::Result<(Vec<u8>, Option<bool>)> {
-        if private_project_path(path) {
+        if self.is_private(path) {
             return Err(DENIED.into());
         }
         self.read_private(path, limit)
@@ -164,6 +195,10 @@ pub trait Project: Send + Sync + 'static {
     /// size, path or Git metadata restrictions.
     fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
     fn reader(&self) -> ProjectReader<'_>;
+    /// See [`ProjectReader::is_private`].
+    fn is_private(&self, path: &str) -> bool {
+        self.reader().is_private(path)
+    }
     /// Bytes and, on filesystems that have one, the owner's execute bit.
     fn read_tracked(&self, path: &str, limit: usize) -> io::Result<(Vec<u8>, Option<bool>)> {
         self.reader().read_tracked(path, limit)
@@ -188,6 +223,10 @@ pub trait Project: Send + Sync + 'static {
     }
     /// Read-only repository metadata. No discovery, config, hooks or alternates.
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
+    /// What the person has Git ignore in every repository, or in this one from a list that
+    /// lies elsewhere (`core.excludesFile`). Empty without such a list. An error when it
+    /// can't be seen, as in a container: that isn't the person's computer.
+    fn git_excludes(&self, limit: usize) -> io::Result<Vec<u8>>;
     fn git_packs(&self) -> io::Result<Vec<String>>;
     fn git_heads(&self) -> io::Result<Vec<String>>;
 }
@@ -201,6 +240,7 @@ pub(crate) struct ProjectDir {
     bridge: Option<crate::pty::Bridge>,
     root: Dir,
     git: Option<GrantedGit>,
+    pub(crate) persons_git: Option<PersonsGit>,
     writing: Mutex<()>,
 }
 
@@ -360,6 +400,7 @@ impl ProjectDir {
             bridge,
             root,
             git,
+            persons_git: None,
             writing: Mutex::new(()),
         })
     }
@@ -394,15 +435,6 @@ impl ProjectDir {
         }
         check_project_path(path)?;
         descend(&self.root, path)
-    }
-
-    fn parent<'a>(&self, path: &'a str, allow_private: bool) -> io::Result<(Dir, &'a str)> {
-        check_project_path(path)?;
-        let (parent, name) = split(path);
-        if !allow_private && private_project_path(path) {
-            return Err(DENIED.into());
-        }
-        Ok((self.directory(parent)?, name))
     }
 
     pub(crate) fn guard(&self) -> io::Result<std::sync::MutexGuard<'_, ()>> {
@@ -480,7 +512,9 @@ impl Project for ProjectDir {
     }
 
     fn browse(&self, directory: &str) -> io::Result<Vec<Entry>> {
-        entries(&self.directory(directory)?, directory, true)
+        let mut found = entries(&self.directory(directory)?, directory, true)?;
+        self.reader().judge(directory, &mut found);
+        Ok(found)
     }
 
     fn read_private(&self, path: &str, limit: usize) -> io::Result<Vec<u8>> {
@@ -493,6 +527,7 @@ impl Project for ProjectDir {
         ProjectReader {
             project: self,
             parents: Vec::new(),
+            rules: Rules::default(),
         }
     }
 
@@ -532,6 +567,22 @@ impl Project for ProjectDir {
             return Ok(raw);
         }
         contents(ordinary(&dir, name)?, limit)
+    }
+
+    fn git_excludes(&self, limit: usize) -> io::Result<Vec<u8>> {
+        let persons = self.persons_git.as_ref().ok_or(ErrorKind::Unsupported)?;
+        let settings = self
+            .git_directory(false)
+            .and_then(|git| contents(ordinary(&git, "config")?, 256 << 10));
+        let settings = match settings {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::Unsupported) => vec![],
+            settings => settings?,
+        };
+        let folder = match &self.git {
+            Some(git) => git.path.clone(),
+            None => self.path.join(".git"),
+        };
+        persons.excludes(&settings, &folder, limit)
     }
 
     fn git_packs(&self) -> io::Result<Vec<String>> {
@@ -577,9 +628,28 @@ impl Project for ProjectDir {
 }
 
 impl ProjectEditor<'_> {
+    /// By their names only, so an agent can add a file that Git leaves out.
+    fn check(&self, path: &str, folder: bool) -> io::Result<()> {
+        check_project_path(path)?;
+        let private = match folder {
+            true => private_project_folder(path),
+            false => private_project_path(path),
+        };
+        if private && !self.allow_private {
+            return Err(DENIED.into());
+        }
+        Ok(())
+    }
+
+    fn parent<'a>(&self, path: &'a str, folder: bool) -> io::Result<(Dir, &'a str)> {
+        self.check(path, folder)?;
+        let (parent, name) = split(path);
+        Ok((self.project.directory(parent)?, name))
+    }
+
     pub fn replace(&self, path: &str, expected: &[u8], data: &[u8]) -> io::Result<()> {
         let _guard = self.project.guard()?;
-        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        let (dir, name) = self.parent(path, false)?;
         let original = ordinary(&dir, name)?;
         let permissions = original.metadata()?.permissions();
         if permissions.readonly() {
@@ -608,10 +678,7 @@ impl ProjectEditor<'_> {
     }
 
     pub fn create(&self, path: &str, data: &[u8], executable: bool) -> io::Result<()> {
-        check_project_path(path)?;
-        if !self.allow_private && private_project_path(path) {
-            return Err(DENIED.into());
-        }
+        self.check(path, false)?;
         let (parent, name) = split(path);
         let _guard = self.project.guard()?;
         let mut dir = self.project.root.try_clone()?;
@@ -646,7 +713,7 @@ impl ProjectEditor<'_> {
 
     pub fn create_folder(&self, path: &str) -> io::Result<()> {
         let _guard = self.project.guard()?;
-        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        let (dir, name) = self.parent(path, true)?;
         dir.create_dir(name)?;
         sync_parent(&dir)
     }
@@ -667,7 +734,7 @@ impl ProjectEditor<'_> {
         expected: Option<&[u8]>,
         planned: Option<&Removal>,
     ) -> io::Result<()> {
-        let (dir, name) = self.project.parent(path, self.allow_private)?;
+        let (dir, name) = self.parent(path, expected.is_none())?;
         if let Some(expected) = expected {
             let file = ordinary(&dir, name)?;
             let meta = file.metadata()?;
@@ -692,7 +759,7 @@ impl ProjectEditor<'_> {
     }
 
     pub fn plan_folder_removal(&self, path: &str) -> io::Result<FolderRemoval<'_>> {
-        let (parent, name) = self.project.parent(path, self.allow_private)?;
+        let (parent, name) = self.parent(path, true)?;
         if parent.dir_metadata()?.permissions().readonly() {
             return Err(DENIED.into());
         }
@@ -702,15 +769,22 @@ impl ProjectEditor<'_> {
         };
         let mut room = 1024;
         let mut bytes = 16 << 20;
-        plan.visit(descend(&parent, name)?, path.into(), &mut room, &mut bytes)?;
+        let folder = descend(&parent, name)?;
+        plan.visit(
+            &mut self.project.reader(),
+            folder,
+            path.into(),
+            &mut room,
+            &mut bytes,
+        )?;
         Ok(plan)
     }
 
     /// `None` is a directory move, never an unchecked file move.
     pub fn rename(&self, path: &str, to: &str, expected: Option<&[u8]>) -> io::Result<()> {
         let _guard = self.project.guard()?;
-        let (from, name) = self.project.parent(path, self.allow_private)?;
-        let (into, dest) = self.project.parent(to, self.allow_private)?;
+        let (from, name) = self.parent(path, expected.is_none())?;
+        let (into, dest) = self.parent(to, expected.is_none())?;
         if let Some(expected) = expected {
             unchanged(ordinary(&from, name)?, expected)?;
         } else {
@@ -753,6 +827,7 @@ impl Removal {
 impl FolderRemoval<'_> {
     fn visit(
         &mut self,
+        reader: &mut ProjectReader,
         dir: Dir,
         path: String,
         room: &mut usize,
@@ -762,7 +837,8 @@ impl FolderRemoval<'_> {
         if meta.permissions().readonly() {
             return Err(DENIED.into());
         }
-        let children = entries(&dir, &path, false)?;
+        let mut children = entries(&dir, &path, false)?;
+        reader.judge(&path, &mut children);
         *room = room
             .checked_sub(children.len())
             .ok_or(ErrorKind::FileTooLarge)?;
@@ -772,7 +848,7 @@ impl FolderRemoval<'_> {
             }
             let next = format!("{path}/{}", child.name);
             if child.directory {
-                self.visit(descend(&dir, child.name)?, next, room, bytes)?;
+                self.visit(reader, descend(&dir, child.name)?, next, room, bytes)?;
             } else {
                 let file = ordinary(&dir, &child.name)?;
                 let meta = file.metadata()?;
@@ -896,6 +972,13 @@ fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
+fn join(folder: &str, name: &str) -> String {
+    match folder {
+        "" => name.into(),
+        _ => format!("{folder}/{name}"),
+    }
+}
+
 fn hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -973,7 +1056,7 @@ pub fn check_project_path(path: &str) -> io::Result<()> {
 }
 
 fn project_name(name: &str) -> bool {
-    !name.eq_ignore_ascii_case(".git") && plain(name)
+    private::folded(name) != ".git" && plain(name)
 }
 
 fn plain(name: &str) -> bool {
@@ -1002,67 +1085,9 @@ fn plain(name: &str) -> bool {
         })
 }
 
-pub fn private_project_path(path: &str) -> bool {
-    path.split('/').any(private_name)
-}
-
-fn private_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    // Public design tokens are CSS values, not sign-ins. Keep hidden names
-    // and more specific names such as auth-tokens.css behind the prompt.
-    if matches!(
-        lower.rsplit_once('.'),
-        Some((
-            "tokens" | "design-tokens" | "design_tokens",
-            "css" | "scss" | "sass" | "less"
-        ))
-    ) {
-        return false;
-    }
-    let name = lower.trim_start_matches('.');
-    matches!(
-        name,
-        "ssh"
-            | "gnupg"
-            | "aws"
-            | "kube"
-            | "docker"
-            | "netrc"
-            | "npmrc"
-            | "pypirc"
-            | "git-credentials"
-            | "gitconfig"
-            | "htpasswd"
-            | "keys"
-            | "id_rsa"
-            | "id_dsa"
-            | "id_ecdsa"
-            | "id_ed25519"
-            | "id_ed25519_sk"
-            | "id_ecdsa_sk"
-    ) || name.split(['.', '-', '_']).any(|part| {
-        matches!(
-            part,
-            "env"
-                | "secret"
-                | "secrets"
-                | "credential"
-                | "credentials"
-                | "password"
-                | "passwords"
-                | "token"
-                | "tokens"
-        )
-    }) || [
-        ".key", ".pem", ".p12", ".pfx", ".akv", ".kdbx", ".jks", ".ppk",
-    ]
-    .iter()
-    .any(|suffix| lower.ends_with(suffix))
-}
-
+/// Doesn't say yet which are private: see [`ProjectReader::judge`].
 fn entries(dir: &Dir, parent: &str, details: bool) -> io::Result<Vec<Entry>> {
     let mut result = Vec::new();
-    let private = private_project_path(parent);
     let depth = parent.split('/').count();
     let mut name_bytes = 0;
     for (i, entry) in dir.entries()?.enumerate() {
@@ -1102,7 +1127,7 @@ fn entries(dir: &Dir, parent: &str, details: bool) -> io::Result<Vec<Entry>> {
         }
         result.push(Entry {
             directory: kind.is_dir(),
-            private: private || private_name(&name),
+            private: false,
             blocked,
             link,
             size,

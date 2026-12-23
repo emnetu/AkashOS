@@ -5,8 +5,8 @@ use akash_proto::{LeftOutWhy, MayChange};
 
 use crate::{
     Error, Result,
-    copy::{Copy, Found, No, Obstacle, Trouble, below, look, path_of},
-    given::refused,
+    copy::{Copy, Found, No, Obstacle, Trouble, below, look, place_of},
+    given::{private, refused},
     tools::{LINE_CHARS, clean},
 };
 
@@ -63,7 +63,7 @@ fn name(copy: &Copy, asked: &str, except: bool, wanted: &[String]) -> Result<Str
         Some(path) => (path, true),
         None => (asked, false),
     };
-    let path = match path_of(path) {
+    let path = match place_of(path) {
         Ok(path) => path,
         // It never gets this one anyway.
         Err(Trouble::No(no)) if except && no.left_out == Some(LeftOutWhy::Private) => {
@@ -85,6 +85,8 @@ fn name(copy: &Copy, asked: &str, except: bool, wanted: &[String]) -> Result<Str
             let project = copy.project.name();
             format!("There's nothing called “{shown}” in {project}.")
         }
+        Err(Obstacle::Private) if except => return Ok(asked.into()),
+        Err(Obstacle::Private) => private(&shown),
         Err(Obstacle::Spelling(there)) => format!("There's no “{shown}”, but there is “{there}”."),
         Err(Obstacle::Link | Obstacle::Unreadable) => format!("An agent can't get to {shown}."),
     };
@@ -176,7 +178,8 @@ pub(crate) fn heard(may: &MayChange) -> Option<String> {
         ),
         MayChange::Nothing => {
             "It is a question. You can't change any file. Find the answer in the project and use \
-             finish: the answer itself is the report. Under found, give what shows it, each with \
+             finish: the answer itself is the report. The first sentence of the report answers \
+             the question itself, in at most 15 words. Under found, give what shows it, each with \
              its file and line. Under not_done, say what you could not find out."
                 .into()
         }

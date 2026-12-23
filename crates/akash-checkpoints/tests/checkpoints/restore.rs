@@ -604,6 +604,82 @@ fn a_file_with_several_names_comes_back_under_each() {
     assert_same(&folder.everything(), &now);
 }
 
+impl Folder {
+    fn lines(&self, checkpoints: &Checkpoints) -> Vec<(String, i64)> {
+        let all = checkpoints.list(&*self.project).unwrap().into_iter();
+        all.map(|line| (line.note, line.at_ms)).collect()
+    }
+}
+
+fn line(note: &str, at_ms: i64) -> (String, i64) {
+    (note.into(), at_ms)
+}
+
+#[test]
+fn a_look_is_called_so_until_something_follows_from_it() {
+    const LOOKED: &str = "When you looked at earlier versions";
+    let folder = Folder::new();
+    let (checkpoints, machine) = folder.whole();
+    let look = |to| folder.look(&checkpoints, to, &Files).seen;
+    folder.write("a", "one");
+    machine.set_now_ms(1);
+    let first = folder.save_all(&checkpoints).id;
+    folder.write("a", "two");
+    machine.set_now_ms(2);
+    let seen = look(&first);
+    machine.set_now_ms(3);
+    assert_eq!(look(&first), seen);
+    let begin = line("Before a test", 1);
+    assert_eq!(folder.lines(&checkpoints), [line(LOOKED, 2), begin.clone()]);
+    let back = checkpoints.restore(&*folder.project, &first, &seen, &Files);
+    assert_eq!(back.unwrap().undo, seen);
+    let went = line("Before going back", 3);
+    assert_eq!(folder.lines(&checkpoints), [went.clone(), begin.clone()]);
+
+    folder.write("a", "three");
+    let seen = look(&first);
+    machine.set_now_ms(4);
+    assert_eq!(folder.save_all(&checkpoints).id, seen);
+    let saved = line("Before a test", 4);
+    assert_eq!(folder.lines(&checkpoints), [saved, went, begin]);
+
+    // The lines stay in the order of their times.
+    folder.write("a", "four");
+    let seen = look(&first);
+    machine.set_now_ms(5);
+    folder.save(&checkpoints, "b", "x");
+    fs::remove_file(folder.at("b")).unwrap();
+    machine.set_now_ms(6);
+    assert_ne!(folder.save_all(&checkpoints).id, seen);
+    let newest = [("Before a test", 6), ("Before saving", 5), (LOOKED, 4)];
+    let newest = newest.map(|(note, at_ms)| line(note, at_ms));
+    assert_eq!(folder.lines(&checkpoints)[..3], newest);
+}
+
+#[test]
+fn going_back_and_forth_adds_no_lines() {
+    let folder = Folder::new();
+    let (checkpoints, machine) = folder.whole();
+    folder.write("a", "one");
+    machine.set_now_ms(1);
+    let one = folder.save_all(&checkpoints).id;
+    folder.write("a", "two");
+    machine.set_now_ms(2);
+    let two = folder.go_back(&checkpoints, &one, &Files).undo;
+    for now in 3..6 {
+        machine.set_now_ms(now);
+        assert_eq!(folder.go_back(&checkpoints, &two, &Files).undo, one);
+        assert_eq!(folder.go_back(&checkpoints, &one, &Files).undo, two);
+    }
+    let lines = [line("Before going back", 2), line("Before a test", 1)];
+    assert_eq!(folder.lines(&checkpoints), lines);
+
+    // Here it matters when that was.
+    machine.set_now_ms(9);
+    let saved = folder.save_all(&checkpoints);
+    assert_eq!((saved.at_ms, saved.id == one), (9, false));
+}
+
 const UNTIL_KILLED: &str = "AKASH_TEST_GO_BACK_UNTIL_KILLED";
 
 /// The same with a real process, real files and a real disk.
@@ -997,9 +1073,17 @@ fn links_and_modes_come_back() {
     set("private", 0o700);
     set("closed/in", 0o500);
     set("closed", 0o555);
+    folder.write("team/x", "x");
+    folder.write("group/x", "x");
+    set("team", 0o2775);
+    set("group", 0o2750);
+    folder.write("team/made/in/it", "x");
     let then = folder.everything();
+    assert_eq!(then["team/made/in/"].0 & 0o7000, 0o2000);
     let first = folder.save_all(&checkpoints);
 
+    fs::remove_dir_all(folder.at("team")).unwrap();
+    set("group", 0o750);
     set("run", 0o644);
     set("private", 0o755);
     set("closed", 0o755);
@@ -1016,8 +1100,26 @@ fn links_and_modes_come_back() {
     let back = folder.go_back(&checkpoints, &first.id, &Files);
     assert_same(&folder.everything(), &then);
     folder.go_back(&checkpoints, &back.undo, &Files);
+    // What the group has is only ever added.
+    set("group", 0o750);
     assert_same(&folder.everything(), &now);
     for path in ["closed", "closed/in"] {
         set(path, 0o755);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_belongs_to_its_group_by_now_is_no_difference() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new();
+    let (checkpoints, _) = folder.whole();
+    folder.write("team/x", "one");
+    let first = folder.save_all(&checkpoints);
+    fs::set_permissions(folder.at("team"), fs::Permissions::from_mode(0o2755)).unwrap();
+    folder.write("team/x", "two");
+    let look = folder.look(&checkpoints, &first.id, &Files);
+    assert_eq!(entries(&look.changes_back), [("team/x", 1)]);
+    folder.go_back(&checkpoints, &first.id, &Files);
+    assert_eq!(folder.everything()["team/"].0, 0o2755);
 }

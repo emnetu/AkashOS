@@ -11,6 +11,13 @@ is a JSON array of up to 16 disjoint grants, for example:
 [{"path":"/projects/river","bridge":"/bridges/river"},{"path":"/projects/lake"}]
 ```
 
+`AKASH_GIT_IGNORE` is the path of the person's own list of what Git leaves out
+in every repository (`core.excludesFile`). No agent gets those files. A launcher
+that uses a container asks Git for the list, mounts it read-only and names it
+here, or sets the variable to an empty value if there is none. Without it a
+container can't see the list, and AkashOS says so before an agent starts.
+Outside a container AkashOS finds the list itself.
+
 Before enabling a workspace the launcher must say once:
 
 > Tools here can change every file in this folder and reach the internet and
@@ -91,8 +98,13 @@ Rows and cursor use zero-based terminal cells. Each run has untrusted
 `fg`/`bg` are a palette index or `[r,g,b]`; absent means default. The rest
 of each row is blank. Use `modes` to encode keys and explicit paste. Only
 send mouse and focus events for the terminal itself, not the whole window.
-Synchronized drawing is held for at most eight frame ticks. Don't interpret
-text as markup, links, terminal codes or instructions.
+Don't interpret text as markup, links, terminal codes or instructions.
+
+Each terminal publishes output at most 30 times a second. Resize and exit
+flush the latest screen immediately. An interrupted synchronized drawing
+is shown on the fourth tick. A busy writer can wait on its pipe between
+frames; input and resize still go through. Plain scrolling text can skip
+lines only when they have passed both the screen and its scrollback.
 
 One service-side VT parser per session answers cursor position, device
 status and attributes, character dimensions, default colors and selected
@@ -164,13 +176,20 @@ also below a folder; null means unknown, **not** clean. Decorations yield to
 an active repository request and skip scans over 1,024 entries.
 Names, including dotfiles, are untrusted display text. Do not turn them into
 markup or commands. `blocked` entries (including `.git` and unsupported names)
-cannot be opened. Private-looking names such as `.env.example`, private keys
-and descendants of `.ssh` require an explicit choice **for that path**. A
-name is a hint, not proof that a file contains no secrets. No editor action
-sends files to a model. No absolute paths, traversal, links or alternate data
+cannot be opened. No absolute paths, traversal, links or alternate data
 streams. Linux also requires `openat2` without symlinks or mount crossings.
 Limit: 32,768 names or 2 MiB of names per directory. A regular file over
 256 KiB returns 413; binary (NUL) and non-UTF-8 data return distinct 422s.
+
+Names that stand for secrets, such as `.env.example`, `id_rsa`, `*.pem`,
+`credentials.json` or anything below `.ssh`, require an explicit choice **for
+that path**. Source code is not private because of its name: `src/token.rs`
+opens like any other file, also in a folder called `secrets`. If Git is told
+to leave such a file out, `read` and a comparison with the working copy ask
+as well. Saving, watching and moving a file go by its name alone, so whoever
+has it open when it is added to `.gitignore` loses nothing. What is private
+here never reaches an agent, and no editor action sends files to a model. A
+name is a hint, not proof that a file contains no secrets.
 
 ## Find
 
@@ -182,11 +201,12 @@ scalar offsets in the full path. `text` is literal, `regex` is a
 Rust regex, both line by line. `line` and `column` are one-based Unicode
 scalar positions. `length` is the full match; `highlight` is a zero-based,
 half-open scalar range inside the clipped `snippet`. Only names, never
-contents, are searched for private files. No descent into private folders
-or Git metadata. Default ignores include nested `.gitignore` and the local
-repository's `info/exclude`. If a rule file exceeds 64 KiB or a `.gitignore`
-exceeds the remaining rules budget, search, status and comparisons continue
-without that file's rules and report `partial`. Other rules still apply.
+contents, are searched for private files. No descent into Git metadata or
+folders such as `.ssh`, where everything is private. Default ignores include
+nested `.gitignore` and the local repository's `info/exclude`. If a rule file
+exceeds 64 KiB or a `.gitignore` exceeds the remaining rules budget, search,
+status and comparisons continue without that file's rules and report `partial`.
+Other rules still apply.
 
 Responses have `{matches, partial, cursor}`. Append pages with
 `POST /api/live/search/more {project_id, cursor}` until the cursor is null,

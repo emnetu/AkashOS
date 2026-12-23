@@ -177,7 +177,7 @@ impl Away {
     }
 }
 
-/// The project whose code someone is in or in front of.
+/// The project whose code someone is in.
 fn left_in(area: Area) -> Option<Key> {
     let World { at, inside, .. } = area.world;
     let (at, is_near) = (at.get(), inside.get());
@@ -185,9 +185,7 @@ fn left_in(area: Area) -> Option<Key> {
     let place = place.filter(|place| is_near && place.project.with(Option::is_some))?;
     place.things.track();
     let code = area.work(place).thing()?;
-    at.thing
-        .is_none_or(|key| key == code.key)
-        .then_some(place.key)
+    (at.thing == Some(code.key)).then_some(place.key)
 }
 
 /// People press these to wake a screen, and mean nothing else by it.
@@ -212,7 +210,7 @@ fn hear(on: &EventTarget, name: &str, act: impl Fn(Event) + 'static) {
     heard.forget();
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     js_sys::Date::now() as i64
 }
 

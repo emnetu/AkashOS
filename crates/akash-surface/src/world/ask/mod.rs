@@ -8,7 +8,7 @@ pub mod found;
 pub mod meant;
 pub mod words;
 
-use akash_proto::{Deed, Offer};
+use akash_proto::{Deed, ItemId, MemoryInput, Offer};
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
@@ -18,16 +18,13 @@ use super::{
     focus::Why,
     icon::{Icon, Sign},
     keys::{self, Keys},
+    memory,
     state::{Key, Place, World},
 };
 use found::{Found, PAGE};
 use meant::{Lines, Meant};
 use words::Words;
 
-/// Nobody reads more than this while writing.
-const MOST: usize = 8;
-/// The same above what was found.
-const FEW: usize = 3;
 const PROJECTS: usize = 4;
 /// Fewer letters than this are in nearly every sentence.
 const SAID_LEAST: usize = 3;
@@ -35,6 +32,9 @@ const SAID_LEAST: usize = 3;
 #[derive(Clone, Copy)]
 pub struct Asking {
     pub text: RwSignal<String>,
+    source: StoredValue<MemoryInput>,
+    /// Available only while carrying out the choice, never to a retry or a follow-up.
+    pub(super) submitted: StoredValue<Option<(String, MemoryInput)>>,
     pub meant: Meant,
     open: RwSignal<bool>,
     field: NodeRef<html::Input>,
@@ -51,6 +51,8 @@ impl Asking {
     pub fn new() -> Self {
         Self {
             text: RwSignal::new(String::new()),
+            source: StoredValue::new(MemoryInput::Typed),
+            submitted: StoredValue::new(None),
             meant: Meant::new(),
             open: RwSignal::new(false),
             field: NodeRef::new(),
@@ -115,7 +117,7 @@ impl Asking {
     /// The same with the beginning of a sentence, like "find ".
     pub fn begin_with(&self, world: World, text: &str) {
         self.open(world);
-        self.write(text.to_owned());
+        self.write(text.to_owned(), MemoryInput::Pasted);
         if let Some(field) = self.field.get_untracked() {
             field.set_value(text);
         }
@@ -123,6 +125,7 @@ impl Asking {
 
     pub fn close(&self) {
         self.text.set(String::new());
+        self.source.set_value(MemoryInput::Typed);
         self.open.set(false);
     }
 
@@ -134,8 +137,13 @@ impl Asking {
         }
     }
 
-    fn write(&self, text: String) {
+    fn write(&self, text: String, source: MemoryInput) {
         self.choose(0);
+        self.source.set_value(if text.is_empty() {
+            MemoryInput::Typed
+        } else {
+            source
+        });
         self.text.set(text);
     }
 
@@ -153,9 +161,22 @@ impl Asking {
             self.sure.set(true);
             return;
         }
+        if matches!(offer.deed, Deed::Remember { .. }) && untrack(|| self.meant.is_pending(world)) {
+            return world.trouble("The words changed. Choose what to remember again.");
+        }
+        let sent = (self.text.get_untracked(), self.source.get_value());
         self.close();
         world.trail.back_to(world, Why::Asked);
+        self.submitted.set_value(Some(sent));
         world.run(offer.deed);
+        self.submitted.set_value(None);
+    }
+
+    /// Opens everything that belongs to one of their things.
+    fn take_related(&self, world: World, id: ItemId, title: &str) {
+        self.close();
+        world.trail.back_to(world, Why::Asked);
+        answers::related(world, id, title);
     }
 
     /// Opens a row that an area found, from where the person was before they asked.
@@ -176,12 +197,8 @@ fn lines(world: World, found: Option<&Found>) -> Lines {
     // Whoever says "find" isn't asking.
     let looks = found.is_some_and(|found| found.asks.is_some());
     let question = (!looks).then(|| answers::offer(world, &words)).flatten();
-    let understood = world.asking.meant.offers(found);
-    let mut lines = meant::ordered(&words, understood, named, question, found);
-    lines
-        .above
-        .truncate(if found.is_some() { FEW } else { MOST });
-    lines
+    let understood = world.asking.meant.now(found);
+    meant::ordered(&words, understood, named, question, found)
 }
 
 /// The projects with this name. If there is none, those that say something with these words.
@@ -292,16 +309,24 @@ pub fn Field() -> impl IntoView {
             })
             .unwrap_or_default()
     });
-    let take = move |at: usize| {
-        let (above, fits) = untrack(|| (above(), fits()));
-        let offer = lines.with_untracked(|lines| match at.checked_sub(fits) {
+    let offer = move |at: usize| {
+        let fits = untrack(fits);
+        lines.with_untracked(|lines| match at.checked_sub(fits) {
             Some(at) => lines.below.get(at).cloned(),
             None => lines.above.get(at).cloned(),
-        });
-        match offer {
-            Some(offer) => asking.take(world, offer),
-            None => asking.take_found(world, at - above),
-        }
+        })
+    };
+    let take = move |at: usize| match offer(at) {
+        Some(offer) => asking.take(world, offer),
+        None => asking.take_found(world, at - untrack(above)),
+    };
+    let take_related = move |at: usize| match offer(at) {
+        Some(Offer {
+            deed: Deed::ShowItem { id },
+            label,
+            ..
+        }) => asking.take_related(world, id, &label),
+        _ => take(at),
     };
     let turn = move |by: isize| {
         let last = untrack(count).saturating_sub(1);
@@ -337,6 +362,7 @@ pub fn Field() -> impl IntoView {
             // A key held down doesn't mean it twice.
             "Enter" if event.repeat() => {}
             _ if count == 0 => return,
+            "Enter" if event.shift_key() => take_related(at),
             "Enter" => take(at),
             _ if long && is("Ctrl Home") => turn(isize::MIN),
             _ if long && is("Ctrl End") => turn(isize::MAX),
@@ -370,7 +396,7 @@ pub fn Field() -> impl IntoView {
                     role="listbox"
                     aria-label=move || match found.with(Option::is_some) {
                         true => "Files, lines and actions",
-                        false => "What you can do",
+                        false => "What you can do, and what you have",
                     }
                 >
                     {move || {
@@ -431,7 +457,17 @@ pub fn Field() -> impl IntoView {
                     maxlength=akash_cards::MAX_REQUEST
                     prop:value=move || asking.text.get()
                     on:focus=move |_| asking.open(world)
-                    on:input=move |event| asking.write(event_target_value(&event))
+                    on:paste=move |_| asking.source.set_value(MemoryInput::Pasted)
+                    on:drop=move |_| asking.source.set_value(MemoryInput::Pasted)
+                    on:input=move |event| {
+                        let text = event_target_value(&event);
+                        let input = event.dyn_ref::<web_sys::InputEvent>();
+                        let kind = input.map(|e| e.input_type());
+                        let whole = input.and_then(|e| e.data()).is_some_and(|data| data == text);
+                        let was = asking.source.get_value();
+                        let source = memory::edited(was, event.is_trusted(), kind.as_deref(), whole);
+                        asking.write(text, source);
+                    }
                     on:keydown=press
                 />
                 <Keys of="Ctrl K" />

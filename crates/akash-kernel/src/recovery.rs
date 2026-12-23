@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicI64, AtomicU64, Ordering::Relaxed},
     },
 };
 
@@ -19,6 +19,7 @@ use cap_std::{
 use crate::project::{DENIED, ProjectDir, descend, move_new, plain_file, sync_parent};
 
 mod batch;
+mod held;
 mod unchanged;
 pub use batch::RecoveryBatch;
 
@@ -37,6 +38,8 @@ struct Recovery {
     project: Arc<ProjectDir>,
     drafts: String,
     count: AtomicU64,
+    /// How many ms may still be spent on waiting in vain.
+    patience: AtomicI64,
 }
 
 /// An open folder. It stays the same one, whatever happens to its name. What is put here or
@@ -81,13 +84,16 @@ impl ProjectRecovery {
             project,
             drafts: format!("{DRAFT}{:016x}", u64::from_le_bytes(random)),
             count: AtomicU64::default(),
+            patience: AtomicI64::default(),
         })))
     }
 
     pub fn root(&self) -> io::Result<RecoveryFolder<'_>> {
+        let dir = self.0.project.root()?;
+        self.0.patience.store(held::patience(&dir), Relaxed);
         Ok(RecoveryFolder {
             recovery: &self.0,
-            dir: self.0.project.root()?.into(),
+            dir: dir.into(),
         })
     }
 
@@ -191,12 +197,23 @@ impl RecoveryFolder<'_> {
         Ok(mode(&self.dir.dir_metadata()?))
     }
 
+    /// Whether what is made in here belongs to its group is only ever added: a new folder has
+    /// that from the one around it.
     pub fn set_mode(&self, mode: u32) -> io::Result<()> {
-        let now = self.dir.dir_metadata()?.permissions();
         #[cfg(unix)]
-        self.dir.set_permissions(".", permissions(now, mode))?;
+        {
+            use cap_std::fs::PermissionsExt;
+            let mut permissions = self.dir.dir_metadata()?.permissions();
+            let now = permissions.mode() & 0o7777;
+            let mode = now & 0o7000 | mode & FOLDER_BITS;
+            // Linux would take that away from whoever isn't in the group.
+            if mode != now {
+                permissions.set_mode(mode);
+                self.dir.set_permissions(".", permissions)?;
+            }
+        }
         #[cfg(not(unix))]
-        let _ = (now, mode);
+        let _ = mode;
         Ok(())
     }
 
@@ -245,10 +262,10 @@ impl RecoveryFolder<'_> {
         // name in between says which one it should get.
         let to = to.to_str().ok_or(DENIED)?;
         let draft = OsString::from(format!("{}{RESPELL}{to}", self.recovery.drafts));
-        self.dir.rename(name, &self.dir, &draft)?;
-        let moved = self.move_new(&draft, to.as_ref());
+        self.patiently(|| self.dir.rename(name, &self.dir, &draft))?;
+        let moved = self.patiently(|| self.move_new(&draft, to.as_ref()));
         if moved.is_err() {
-            self.dir.rename(&draft, &self.dir, name)?;
+            self.patiently(|| self.dir.rename(&draft, &self.dir, name))?;
         }
         moved
     }
@@ -262,18 +279,22 @@ impl RecoveryFolder<'_> {
     /// Removes a file or a link, never what it points to.
     pub fn remove(&self, name: &OsStr, expected: &Fingerprint) -> io::Result<()> {
         leaf(name)?;
-        let _guard = self.recovery.project.guard()?;
-        self.release(name, expected)?;
-        self.dir.remove_file_or_symlink(name)
+        self.patiently(|| {
+            let _guard = self.recovery.project.guard()?;
+            self.release(name, expected)?;
+            self.dir.remove_file_or_symlink(name)
+        })
     }
 
     /// Only when nothing is in it.
     pub fn remove_folder(&self, name: &OsStr) -> io::Result<()> {
         leaf(name)?;
-        let _guard = self.recovery.project.guard()?;
-        // Windows would remove a junction as if it were an empty folder.
-        drop(descend(&self.dir, name)?);
-        self.dir.remove_dir(name)
+        self.patiently(|| {
+            let _guard = self.recovery.project.guard()?;
+            // Windows would remove a junction as if it were an empty folder.
+            drop(descend(&self.dir, name)?);
+            self.dir.remove_dir(name)
+        })
     }
 
     pub fn sync(&self) -> io::Result<()> {
@@ -318,14 +339,15 @@ impl RecoveryFolder<'_> {
         name: &OsStr,
         expected: Option<&Fingerprint>,
     ) -> io::Result<()> {
-        let placed = written.and_then(|()| {
+        let place = || {
             let _guard = self.recovery.project.guard()?;
             let Some(expected) = expected else {
                 return self.move_new(draft, name);
             };
             self.release(name, expected)?;
             self.dir.rename(draft, &self.dir, name)
-        });
+        };
+        let placed = written.and_then(|()| self.patiently(place));
         if placed.is_err() {
             self.discard(draft)?;
         }
@@ -507,11 +529,16 @@ fn is_draft(name: &str) -> bool {
     random.is_some_and(|it| it.len() == 16 && it.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// Besides the rights: what is made in here belongs to its group, and only owners remove
+/// something. A program never gets the rights of its owner back.
+#[cfg(unix)]
+const FOLDER_BITS: u32 = 0o3777;
+
 fn mode(meta: &Metadata) -> u32 {
     #[cfg(unix)]
     {
         use cap_std::fs::PermissionsExt;
-        meta.permissions().mode() & 0o777
+        meta.permissions().mode() & if meta.is_dir() { FOLDER_BITS } else { 0o777 }
     }
     #[cfg(not(unix))]
     match (meta.is_dir(), meta.permissions().readonly()) {

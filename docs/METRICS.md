@@ -78,10 +78,27 @@ Live projects cannot use an external `AKASH_SURFACE` directory.
 node e2e\run.mjs day 'D:\akash-build\target-main\release\akashd.exe'
 ```
 
-One Chrome window on `#next`, not `#next/fixture`, with a service restart at
-the last step. The runner
-copies the executable, shallow-clones local `main` without hard links, removes
-the remote and calls the clean branch `day`. Only the copy is granted. The
+For **step 12** as well, supply a second executable built at the same
+revision with the matching embedded surface and `--features test-hooks`:
+
+```powershell
+node e2e\run.mjs day $shippingExe --project-agent $testHooksExe
+```
+
+Only this second invocation gets `AKASH_TEST_PROJECT_AGENT=1`. It runs
+in a separate store and browser, with a fresh copy of the same commit.
+It must identify only the local Copilot stand-in, without an account.
+The report records the two hashes separately. Without `--project-agent`
+the shipping run covers steps 1–11 only, not a connected answer.
+
+Run the whole Windows day three times, in order: **1440 x 900 dark**,
+**1920 x 1080 light**, **3440 x 1440 dark**. Each size gets a fresh Chrome
+window on `#next`, not `#next/fixture`, using that system colour preference,
+and its own results directory. These are native-size pictures, not resizes.
+The runner copies the executable, shallow-clones local `main` without hard
+links (using `git clone --revision`), removes the remote and
+calls the clean branch `day`. Later sizes use the first copy's exact commit
+and must match the first executable's SHA-256. Only the copy is granted. The
 clone, executable, keys and store are removed after the run. Keep `day.html`,
 the PNGs and `report.json` together. The revision identifies the project copy;
 the SHA-256 identifies the executable, not a claim about its source revision.
@@ -109,9 +126,11 @@ and reattachment on reload in Docker; this day does not claim those results.
 
 Step 6 adds `day-preview.html` to the disposable copy. A loopback server on
 an ephemeral port serves just that file, with a one-second refresh and no
-cache. Use **Local address or port** and **Open page**, or ask `open page`
-with the port. The real page and the named editor must be in sight side by side
-both before and after editing and saving the heading. The project service
+cache. Use **Show a page** when offered, **Local address or port**
+and **Open page**, or ask `open page`
+with the port. Once the camera stops, the heading on the real page and
+its full source line in the named editor must be in sight side by side
+both before and after the edit. An empty edge of the editor does not count. The project service
 must read back the new source. A link, a screenshot or a saved file alone
 does not count.
 
@@ -135,7 +154,8 @@ listing the files is not a review or a pass, even for the service. A picture
 of a missing interaction is taken before a service-only check can change
 the screen.
 
-Step 8 takes place **during** step 7, while the practice agent works. Leave
+Step 8 takes place **during** step 7, once the practice agent visibly
+starts. Switch back to the timetable by its file name when visible. Leave
 an unsaved edit midway through a scrolled line, open the real question flag,
 then press **Back to your line**. Check focus, the whole draft, selection and
 both scroll offsets without touching the editor again. Count logical lines,
@@ -143,9 +163,14 @@ not wrapped rows, including text outside the viewport. The saved file must
 not change, the same question must remain open and neither addition may have
 reached the project. Step 7's elapsed time includes this interruption.
 
-Step 9 asks for dark appearance, uses **Undo** (not **Undo save** in
-the editor), then opens a sample note
-and reads its first line. Use Delete on the note or ask to delete it.
+Step 9 asks for the opposite appearance, uses **Undo** (not **Undo save**
+in the editor), then opens a sample note and reads its first line.
+Use Delete on the note or ask to delete it. Use **Put it back** at the
+note when it is in sight, otherwise the general **Undo**. Require the
+recovery notice to name this note, not just any earlier "Undone". In
+each settled picture, fail if a blank vertical band in sight takes more
+than half a panel's height while another panel in the same column has
+content outside the camera. Text, media and input areas count as occupied.
 An explicit refusal must leave the note intact; it is not a successful
 deletion. History must link each undo to the right change. The note
 must really be gone, appear in the bin, and come back intact. The service
@@ -154,13 +179,31 @@ understood. Step 10 asks why the computer is slow and looks for the actual
 explanation from a dated reading, including when no cause is known. Neither
 an editor showing the test code nor a search hit is a system explanation.
 
-Step 11 leaves the document, restarts the same binary on the same store
+Step 11 starts with the project name in sight in its heading or **Where
+you are**, leaves the document, restarts the same binary on the same store
 and re-enters with new tickets. Check the new listener PID, a fresh grant
 for the same place, its spot and viewpoint, the saved file, settings,
 history, note and practice runs with their questions. The window must
-return to the project and show its current standing without picking the
+return to the project and show its heading and current standing without picking the
 project again. Check the whole sentence even when a button ends before
 the final period. This does not assert that unsaved text survived a restart.
+Press Esc and return to Everything. Reload the saved overview to clear
+the project selection, ask **What needs a reply?** and reload with the
+answer still open. Wait for the service to save each viewpoint. Check
+that the service has no kept answers and the temporary answer disappears.
+After every reload and Esc, at least one thing or place must be in sight
+without moving the camera again. A breadcrumb, clock, Ask field or an
+off-screen panel is not evidence of that.
+
+Step 12 asks what hours the timetable shows even when nothing is planned.
+Require the selected **Ask about AkashOS-day** offer and its read-only
+effect. Enter must not start anything. Read the sharing notice, choose
+**Ask Copilot** and require exactly one read-only run of the **local test
+stand-in (no model)**. Check the visible answer (09:00 to 17:00), source
+label, finding and quoted declaration against the actual `timetable.rs`.
+Follow the citation to the visible line and caret. Esc must return to
+the answer. Require one read of that file and no changes in the run,
+review, saved file or Git copy. This tests the interface, not a model.
 
 Only visible results reached by clicks and keys **and** confirmed by the
 service count as **works**. A successful probe without a working window is
@@ -169,7 +212,7 @@ interaction or unadvertised shortcut as the only way forward **fails**.
 Neither the sample studio nor the workspace lab counts as a project.
 A dash means not run, not a zero-time success.
 
-Times include the check and pictures; step 1 includes service and browser
+Times include the check and pictures; steps 1 and 12 include service and browser
 startup. Service times measure just the probes. Exit 0 requires every step to
 work through the interface, 1 signals a failure and 2 an incomplete day.
 

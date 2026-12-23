@@ -11,6 +11,7 @@ use akash_proto::{
 };
 use tokio::sync::mpsc;
 
+mod about;
 mod compose;
 mod gather;
 mod intent;
@@ -20,9 +21,10 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 
+pub use about::about;
 use gather::{Answer, Recent, world::World};
 use intent::Day;
-pub use offer::{Files, Here};
+pub use offer::{Files, Here, Reader};
 pub use providers::Workers;
 
 #[derive(Debug, thiserror::Error)]
@@ -58,7 +60,13 @@ impl Agent {
     }
 
     /// The as-you-type answer, and what the words ask to be done. Local only.
-    pub fn glance(&self, request: &GlanceRequest, here: Here, files: Files<'_>) -> Result<Glance> {
+    pub fn glance(
+        &self,
+        request: &GlanceRequest,
+        here: Here,
+        files: Files<'_>,
+        reader: Reader<'_>,
+    ) -> Result<Glance> {
         let start = self.kernel.uptime_us();
         let day = Day {
             now: self.kernel.now_ms(),
@@ -77,7 +85,10 @@ impl Agent {
             ..here
         };
         let newest = || self.fs.newest_undoable().ok().flatten();
-        let offers = offer::offers(query, &here, &newest, files);
+        let mut offers = offer::offers(query, &here, &newest, files);
+        if offers.is_empty() {
+            offers = offer::kept(query, &here);
+        }
         // "Light" by itself is a setting, and may be a subject of theirs as well. So may the
         // name of a file.
         let file = |offer: &Offer| matches!(offer.deed, Deed::OpenFile { .. } | Deed::Find { .. });
@@ -106,6 +117,9 @@ impl Agent {
                 if offers.is_empty() {
                     let told = || Answer::told(&world, query, day);
                     offers = offer::tasks(query, &here, files, &told);
+                    if offers.is_empty() {
+                        offers = offer::questions(query, &here, files, &told, reader);
+                    }
                 }
                 // Whoever can have it done needn't hear that AkashOS can't do it.
                 if !offers.iter().any(prepares) {

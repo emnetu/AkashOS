@@ -441,6 +441,24 @@ async fn an_invalid_open_never_contacts_the_worker() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_second_terminal_opens_beside_the_first() {
+    let workspace = workspace();
+    let _first = start(&workspace, "one").await;
+    let second = info("two");
+    let (pty, _second) = transport(second.session_id.clone());
+    let sessions = &workspace.terminals;
+    let place = sessions.place(&second.project_id, second.size).unwrap();
+    sessions
+        .start(second, place, async {
+            tokio::time::sleep(Duration::from_secs(9)).await;
+            Ok(pty)
+        })
+        .await
+        .unwrap();
+    assert_eq!(sessions.catalog().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn opening_distinguishes_a_files_only_project_from_an_unresponsive_worker() {
     let sessions = Sessions::new();
     let place = || sessions.place(&ProjectId("a".into()), SIZE).unwrap();
@@ -454,12 +472,14 @@ async fn opening_distinguishes_a_files_only_project_from_an_unresponsive_worker(
         failed(io::ErrorKind::ConnectionRefused).await,
         Err(Error::TerminalBlocked)
     ));
+    let began = Instant::now();
     assert!(matches!(
         sessions
             .start(info("one"), place(), std::future::pending())
             .await,
         Err(Error::TerminalBlocked)
     ));
+    assert_eq!(began.elapsed(), Duration::from_secs(10));
     assert!(sessions.catalog().is_empty());
 }
 
@@ -501,6 +521,72 @@ fn coalesce_rows_append_history_and_recover_from_a_gap_without_a_redraw() {
     assert_eq!(tail.scrollback.len(), 1);
     assert_eq!(tail.scrollback[0].runs[0].text, "998");
     assert_eq!(tail.scrollback_len, 512);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_busy_writer_waits_between_frames_but_typing_does_not() {
+    let workspace = workspace();
+    let busy = start(&workspace, "log").await;
+    let mut other = start(&workspace, "other").await;
+    let mut reader = listen(&workspace, &busy.id, 1);
+    let mut slow = listen(&workspace, &busy.id, 0);
+    busy.output.send(b"ready\r\n".to_vec()).await.unwrap();
+    next(&mut reader).await;
+
+    let flood = async move {
+        let chunk = b"y\r\n".repeat(2048);
+        for _ in 0..180 {
+            busy.output.send(chunk.clone()).await.unwrap();
+        }
+        busy.output.send(b"done".to_vec()).await.unwrap();
+        drop(busy.output);
+    };
+    tokio::pin!(flood);
+    let half_frame = Duration::from_millis(16);
+    assert!(timeout(half_frame, &mut flood).await.is_err());
+    let key = workspace.input(TerminalInput {
+        session_id: other.id,
+        input: "x".into(),
+    });
+    let (result, bytes) = tokio::join!(key, accept(&mut other.input));
+    result.unwrap();
+    assert_eq!(bytes, b"x");
+    assert!(timeout(half_frame, reader.next_event()).await.is_err());
+
+    flood.await;
+    while !matches!(next(&mut reader).await.event, TerminalOutput::Ended) {}
+    let last = screen(next(&mut slow).await);
+    assert!(last.full);
+    assert_eq!(last.scrollback.len(), 512);
+    assert_eq!(last.rows.last().unwrap().line.runs[0].text, "done");
+}
+
+#[test]
+fn a_scrolling_log_preserves_the_reachable_lines_and_the_next_vt_command() {
+    let mut display = Display::new(TerminalSize { cols: 10, rows: 3 });
+    display.process(b"\x1b[32m");
+    display.process(&b"before\r\n".repeat(600));
+    for n in 1..=1000 {
+        display.process(format!("{n}\r\n").as_bytes());
+    }
+    display.process(b"here\x1b[6n");
+    assert_eq!(display.replies(), b"\x1b[3;5R");
+    let frame = display.capture(None).after(0);
+    assert_eq!(frame.scrollback.len(), 512);
+    for (line, n) in frame.scrollback.iter().zip(487..=998) {
+        assert_eq!(line.runs[0].text, n.to_string());
+        assert_eq!(line.runs[0].style.fg, Some(TerminalColor::Index(2)));
+    }
+    assert_eq!(frame.rows[0].line.runs[0].text, "999");
+    assert_eq!(frame.rows[1].line.runs[0].text, "1000");
+    assert_eq!(frame.rows[2].line.runs[0].text, "here");
+
+    display.process(b"\r\n");
+    display.process(b"Z\r\n");
+    display.process(&b"\r\n".repeat(600));
+    display.process(b"\x1b[3b");
+    let after = display.capture(None).after(0);
+    assert_eq!(after.rows[2].line.runs[0].text, "ZZZ");
 }
 
 #[tokio::test(start_paused = true)]

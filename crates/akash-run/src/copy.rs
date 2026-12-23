@@ -4,10 +4,13 @@
 //! Everything else is read from the project at that moment, through the kernel, which
 //! follows no links. Nothing here writes to the project.
 
-use std::{collections::BTreeMap, io::ErrorKind};
+use std::{
+    collections::BTreeMap,
+    io::{self, ErrorKind},
+};
 
 use akash_diff::line_diff;
-use akash_kernel::{Project, check_project_path};
+use akash_kernel::{Project, check_project_path, private_project_folder, private_project_path};
 use akash_proto::{LeftOutWhy, MayChange, RunAbout, RunId, Unseen};
 
 use crate::{
@@ -145,8 +148,35 @@ impl From<Error> for Trouble {
 
 pub(crate) type Tried<T> = std::result::Result<T, Trouble>;
 
-/// The path the agent means, if it is one an agent may use.
+/// The file the agent means, if it is one an agent may use. [`look`] also knows what the project
+/// says about it.
 pub(crate) fn path_of(asked: &str) -> Tried<String> {
+    let path = in_copy(asked)?;
+    if private_project_path(path) {
+        return Err(No::private(path).into());
+    }
+    Ok(path.into())
+}
+
+/// As [`path_of`], for a folder. Nothing at all means the top one.
+pub(crate) fn folder_of(asked: &str) -> Tried<String> {
+    let trimmed = asked.trim_end_matches('/');
+    if matches!(trimmed, "" | ".") && asked != "/" {
+        return Ok(String::new());
+    }
+    place_of(trimmed)
+}
+
+/// As [`path_of`], for something that may be a folder.
+pub(crate) fn place_of(asked: &str) -> Tried<String> {
+    let path = in_copy(asked)?;
+    if private_project_folder(path) {
+        return Err(No::private(path).into());
+    }
+    Ok(path.into())
+}
+
+fn in_copy(asked: &str) -> Tried<&str> {
     let path = asked.strip_prefix("./").unwrap_or(asked);
     let odd = |step: &str, tell: &str| No {
         tell: tell.into(),
@@ -172,19 +202,7 @@ pub(crate) fn path_of(asked: &str) -> Tried<String> {
         )
         .into());
     }
-    if names::private(path) {
-        return Err(No::private(path).into());
-    }
-    Ok(path.into())
-}
-
-/// As [`path_of`], and nothing at all means the top folder.
-pub(crate) fn folder_of(asked: &str) -> Tried<String> {
-    let trimmed = asked.trim_end_matches('/');
-    if matches!(trimmed, "" | ".") && asked != "/" {
-        return Ok(String::new());
-    }
-    path_of(trimmed)
+    Ok(path)
 }
 
 pub(crate) fn join(folder: &str, name: &str) -> String {
@@ -212,6 +230,8 @@ pub(crate) enum Found {
 /// Why a path in the project can't be used.
 pub(crate) enum Obstacle {
     Link,
+    /// It probably holds a sign-in or a key, or lies in a folder for them.
+    Private,
     /// It is there in another spelling.
     Spelling(String),
     /// Something on the way to it is a file.
@@ -223,6 +243,7 @@ impl Obstacle {
     fn no(self, path: &str) -> No {
         match self {
             Self::Link => No::link(path),
+            Self::Private => No::private(path),
             Self::Spelling(there) => No::other_case(path, &there),
             Self::InTheWay(file) => No::in_the_way(path, &file),
             Self::Unreadable => No::unreadable(path),
@@ -232,6 +253,7 @@ impl Obstacle {
     fn sentence(self) -> String {
         match self {
             Self::Link => "It is a link now, or can't be changed safely.".into(),
+            Self::Private => "It looks private now, so AkashOS leaves it alone.".into(),
             Self::Spelling(there) => {
                 format!("The project has {there}, which differs only in upper and lower case.")
             }
@@ -274,6 +296,9 @@ pub(crate) fn look(project: &dyn Project, path: &str) -> Result<(Found, bool), O
         if entry.blocked {
             return Err(Obstacle::Link);
         }
+        if entry.private {
+            return Err(Obstacle::Private);
+        }
         if last {
             let found = if entry.directory {
                 Found::Folder
@@ -290,16 +315,38 @@ pub(crate) fn look(project: &dyn Project, path: &str) -> Result<(Found, bool), O
     Ok((Found::Folder, built))
 }
 
-/// What the project has under exactly this name now, and whether it can be executed.
-/// The error is one sentence for the person.
-pub(crate) fn now_in(project: &dyn Project, path: &str) -> Result<Option<(Vec<u8>, bool)>, String> {
-    match look(project, path) {
+/// What the project has under a name, and whether it can be executed. `None` when there is
+/// nothing. The error is one sentence for the person.
+pub(crate) type Now = Result<Option<(Vec<u8>, bool)>, String>;
+
+/// What it has under exactly this name now.
+pub(crate) fn now_in(project: &dyn Project, path: &str) -> Now {
+    let found = look(project, path);
+    now(found, || project.read_tracked(path, FILE_BYTES))
+}
+
+/// As [`now_in`], for a file that a result went into. Git may leave it out since, and then its
+/// name can make it private. So this is only for taking the result out again, never for showing
+/// what is in it.
+pub(crate) fn now_in_applied(project: &dyn Project, path: &str) -> Now {
+    let found = match look(project, path) {
+        Err(Obstacle::Private) if !private_project_path(path) => Ok((Found::File, false)),
+        found => found,
+    };
+    now(found, || project.reader().read_private(path, FILE_BYTES))
+}
+
+fn now(
+    found: Result<(Found, bool), Obstacle>,
+    read: impl FnOnce() -> io::Result<(Vec<u8>, Option<bool>)>,
+) -> Now {
+    match found {
         Ok((Found::File, _)) => {}
         Ok((Found::Nothing, _)) => return Ok(None),
         Ok((Found::Folder, _)) => return Err("There is a folder with this name now.".into()),
         Err(obstacle) => return Err(obstacle.sentence()),
     }
-    match project.read_tracked(path, FILE_BYTES) {
+    match read() {
         Ok((data, executable)) => Ok(Some((data, executable.unwrap_or(false)))),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) if e.kind() == ErrorKind::FileTooLarge => {
@@ -443,10 +490,7 @@ impl<'a> Copy<'a> {
         let mut left_out = 0;
         for entry in entries {
             let path = join(folder, &entry.name);
-            if entry.blocked
-                || entry.private
-                || names::private(&path)
-                || ignored.leaves_out(around, &path, entry.directory)
+            if entry.blocked || entry.private || ignored.leaves_out(around, &path, entry.directory)
             {
                 left_out += 1;
             } else if self
@@ -917,5 +961,7 @@ mod tests {
         }
         assert!(folder_of("src/").is_ok_and(|path| path == "src"));
         assert!(folder_of("/").is_err());
+        assert!(folder_of("src/secrets/").is_ok_and(|path| path == "src/secrets"));
+        assert!(folder_of("home/.ssh").is_err());
     }
 }

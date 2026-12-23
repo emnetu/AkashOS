@@ -58,6 +58,11 @@ fn files(project: &ProjectId) -> Option<Arc<[String]>> {
     Some(files.split_whitespace().map(str::to_owned).collect())
 }
 
+/// Somebody signed in with GitHub.
+fn reader() -> Option<ProviderId> {
+    Some(ProviderId::Copilot)
+}
+
 /// What is offered for these words, when nothing else is known but `here`.
 fn offered(text: &str, here: &Here) -> Vec<Offer> {
     offers(text, here, &deleted, &files)
@@ -99,7 +104,7 @@ pub(crate) fn here(so: &str) -> Here {
             _ if so == "auto" => here.settings.appearance = Appearance::Auto,
             _ if so == "runs on" => here.settings.wrap_lines = false,
             _ if so == "in code" => here.in_code = true,
-            _ if so == "new" => {}
+            _ if matches!(so, "new" | "nobody") => {}
             _ => {
                 let place = here.places.iter().find(|p| p.id.0 == so);
                 here.at = Some(place.unwrap_or_else(|| panic!("no place {so}")).id.clone());
@@ -150,6 +155,13 @@ fn brief(offer: &Offer) -> String {
             format!("open {} {path}{line}", project.0)
         }
         Deed::ShowItem { id } => format!("item {}", id.0),
+        Deed::Ask { .. } => "ask".into(),
+        Deed::AskProject { project, .. } => format!("ask {}", project.0),
+        Deed::ShowVersions { project, at } => {
+            assert_eq!(*at, None, "the page knows which there are");
+            format!("versions {}", project.0)
+        }
+        Deed::KeepVersion { project } => format!("keep {}", project.0),
         Deed::Find { project, words } => {
             format!("find {} {words}", project.as_ref().unwrap().0)
         }
@@ -190,6 +202,8 @@ struct Case {
     here: Here,
     /// Nothing was changed yet.
     new: bool,
+    /// Nobody can read a project.
+    nobody: bool,
     asked: String,
     wanted: String,
 }
@@ -223,6 +237,7 @@ fn read(text: &str) -> Vec<Case> {
             group: group.clone(),
             here: here(so),
             new: so == "new",
+            nobody: so.ends_with("nobody"),
             asked: asked.trim_end_matches("...").into(),
             wanted: wanted.into(),
         });
@@ -257,6 +272,53 @@ fn what_is_said_is_offered_and_what_only_sounds_like_it_is_not() {
     );
 }
 
+/// About forty questions of developers about their own project, and those that only sound like it.
+#[test]
+fn a_question_about_the_project_goes_to_whoever_can_read_it() {
+    let text = match std::env::var("AKASH_PROJECT_QUESTIONS") {
+        Ok(path) => std::fs::read_to_string(path).unwrap(),
+        Err(_) => include_str!("project.txt").into(),
+    };
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let mut wrong = vec![];
+    for case in read(&text) {
+        let request = GlanceRequest {
+            query: case.asked.clone(),
+            utc_offset_min: TODAY.offset,
+            at: case.here.at.clone(),
+            ..GlanceRequest::default()
+        };
+        let reader = || reader().filter(|_| !case.nobody);
+        let glance = agent
+            .glance(&request, case.here.clone(), &files, &reader)
+            .unwrap();
+        let offered: Vec<String> = glance.offers.iter().map(brief).collect();
+        let offered = offered.join("; ");
+        if offered != case.wanted.replace("nothing", "") {
+            wrong.push(format!(
+                "[{}] {} => {}, not {offered}",
+                case.group, case.asked, case.wanted
+            ));
+        }
+        for offer in &glance.offers {
+            if let Deed::AskProject { question, .. } = &offer.deed {
+                assert_eq!(*question, case.asked, "in the person's own words");
+                assert_eq!(
+                    offer.effect,
+                    "Copilot reads the project's files. It changes nothing."
+                );
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 /// Whether something is for an agent depends on what else the words could mean. So these go the
 /// whole way of a glance, and only what is neither refused nor one of their things counts.
 #[test]
@@ -275,9 +337,16 @@ fn a_task_for_a_project_goes_to_an_agent_and_other_instructions_do_not() {
             at: case.here.at.clone(),
             ..GlanceRequest::default()
         };
-        let glance = agent.glance(&request, case.here, &files).unwrap();
-        let theirs =
-            |offer: &&Offer| matches!(offer.deed, Deed::NotPossible { .. } | Deed::ShowItem { .. });
+        let glance = agent.glance(&request, case.here, &files, &reader).unwrap();
+        // A question about the project is tested with the others.
+        let theirs = |offer: &&Offer| {
+            use Deed::{Ask, AskProject, NotPossible, ShowItem};
+            let deed = &offer.deed;
+            matches!(
+                deed,
+                NotPossible { .. } | ShowItem { .. } | Ask { .. } | AskProject { .. }
+            )
+        };
         let offered = glance
             .offers
             .iter()
@@ -348,7 +417,7 @@ fn a_glance_offers_what_can_be_done_and_keeps_what_was_named() {
             utc_offset_min: TODAY.offset,
             ..GlanceRequest::default()
         };
-        let glance = agent.glance(&request, here(""), &files).unwrap();
+        let glance = agent.glance(&request, here(""), &files, &reader).unwrap();
         let hits: Vec<String> = glance
             .hits
             .iter()
@@ -482,7 +551,7 @@ fn the_label_of_an_offer_is_understood_as_that_offer() {
 /// Ordinary requests, said by somebody who is in a project.
 /// `cargo test -p akash-agent --release ordinary_requests_in_a_project -- --ignored --nocapture`
 #[test]
-#[ignore = "reads every request once more and prints which ones go to an agent"]
+#[ignore = "reads every request once more and prints which ones go to an agent or the project"]
 fn ordinary_requests_in_a_project() {
     let text = match std::env::var("AKASH_REQUESTS") {
         Ok(path) => std::fs::read_to_string(path).unwrap(),
@@ -500,12 +569,16 @@ fn ordinary_requests_in_a_project() {
             ..GlanceRequest::default()
         };
         all += 1;
-        let glance = agent.glance(&request, harbor, &files).unwrap();
-        for offer in glance.offers {
-            if matches!(offer.deed, Deed::PrepareRun { .. }) {
-                let refused = if case.refused() { "refused" } else { "       " };
-                println!("{refused} {}", request.query);
-            }
+        let glance = agent.glance(&request, harbor, &files, &reader).unwrap();
+        // What stands first is what `Enter` does.
+        for offer in glance.offers.into_iter().take(1) {
+            let to = match offer.deed {
+                Deed::PrepareRun { .. } => "agent  ",
+                Deed::AskProject { .. } => "project",
+                _ => continue,
+            };
+            let refused = if case.refused() { "refused" } else { "       " };
+            println!("{to} {refused} {}", request.query);
         }
     }
     println!("{all} requests");
@@ -548,6 +621,35 @@ fn many_files() {
             "{:?} {asked}: {:?}",
             began.elapsed(),
             found.iter().map(|o| &o.label).collect::<Vec<_>>()
+        );
+    }
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let everywhere = |_: &ProjectId| Some(all.clone());
+    for (query, at) in [
+        ("how does the board decide which ferries to show", "harbor"),
+        ("how does the board decide which ferries to show", ""),
+        ("what does deeds12.rs do", ""),
+        ("what needs a reply?", ""),
+    ] {
+        let here = here(at);
+        let request = GlanceRequest {
+            query: query.into(),
+            utc_offset_min: TODAY.offset,
+            at: here.at.clone(),
+            ..GlanceRequest::default()
+        };
+        // The first one reads their things.
+        agent
+            .glance(&request, here.clone(), &everywhere, &reader)
+            .unwrap();
+        let began = std::time::Instant::now();
+        let glance = agent.glance(&request, here, &everywhere, &reader).unwrap();
+        let offers: Vec<String> = glance.offers.iter().map(brief).collect();
+        println!(
+            "{:?} [{at}] {query}: {}",
+            began.elapsed(),
+            offers.join("; ")
         );
     }
 }

@@ -47,7 +47,7 @@ pub(super) fn open(crew: Crew, id: &RunId) {
     {
         return crew.show(asked);
     }
-    if !available(&run) {
+    if super::reader::only_reads(&run) || !available(&run) {
         return crew.follow(id);
     }
     let task = match run.task.char_indices().nth(40) {
@@ -195,8 +195,9 @@ impl Desk {
 
     fn back(self, class: &'static str) -> impl IntoView {
         view! {
-            <button class=class class:w-agents-back=true on:click=move |_| self.crew.world.close(self.thing)>
-                <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
+            <button class=class class:w-agents-back=true aria-keyshortcuts=keys::spoken("Esc")
+                on:click=move |_| self.crew.world.close(self.thing)>
+                <Keys of="Esc" attr:aria-hidden="true" /> "Back to your line"
             </button>
         }
     }
@@ -246,13 +247,13 @@ pub(super) fn Review(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     let key = move |event: KeyboardEvent| {
         if super::held_enter(&event) || crew.shift_f9(&event) {
             event.prevent_default();
-        } else if question::plain(&event) && event.key() == "Escape" {
+        } else if question::trusted(&event) && keys::pressed("Esc", &event) {
             event.prevent_default();
             crew.world.close(thing);
         } else if keys::pressed("Ctrl Z", &event) && !in_text(&event) && untrack(|| desk.can_undo())
         {
             event.prevent_default();
-            if event.is_trusted() && !event.repeat() && !event.is_composing() {
+            if question::trusted(&event) && !event.repeat() {
                 desk.send(Action::Undo);
             }
         }
@@ -520,7 +521,7 @@ fn decisions(
         }
     };
     let key = move |e: KeyboardEvent| {
-        if question::plain(&e) && !e.shift_key() && e.key() == "Enter" {
+        if question::trusted(&e) && keys::pressed("Enter", &e) {
             e.prevent_default();
             if !e.repeat() && !desk.pending() {
                 send();
@@ -540,7 +541,7 @@ fn decisions(
                 } />
             <button class="secondary" disabled=move || desk.pending() || words.with(|s| s.trim().is_empty())
                 on:click=move |e| if e.is_trusted() && e.detail() < 2 { send(); }>
-                <kbd class="w-agents-enter" aria-hidden="true">"Enter"</kbd> "Send it back"
+                <Keys of="Enter" attr:class="w-agents-enter" attr:aria-hidden="true" /> "Send it back"
             </button>
             {practice.then(|| view! { <small>"Practice only. It follows its script, not your words."</small> })}
             <span role="status">{ask}</span>

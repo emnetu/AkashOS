@@ -99,6 +99,10 @@
   margin: var(--w-2) var(--w-3) var(--w-1);
 }
 
+.w-system-filters:not(:has(button)) {
+  display: none;
+}
+
 .w-system-filters {
   display: flex;
   flex-wrap: wrap;
@@ -155,6 +159,57 @@
 .w-system-change .primary {
   display: flex;
   width: fit-content;
+  margin-top: var(--w-2);
+}
+
+/* What going back to a version changes. It has its height before it's known, so that the
+   lines below don't move once it is. */
+.w-system-ahead {
+  min-height: calc(var(--height-control) + 1lh + var(--w-3));
+}
+
+.w .w-system-ahead p {
+  margin: var(--w-1) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.w-system-ahead .secondary {
+  margin-top: var(--w-2);
+}
+
+.w .w-system-quiet {
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+}
+
+.w .w-system-quiet .word {
+  display: inline;
+  white-space: normal;
+}
+
+.w-system-names {
+  max-height: 14lh;
+  margin: var(--w-1) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+/* A project halfway between two versions: that comes before every line. */
+.w-system-halfway {
+  margin: var(--w-1) 0 var(--w-2);
+  padding: var(--w-2) var(--w-3) var(--w-3);
+  border: 1px solid var(--w-edge);
+  border-radius: var(--w-corner-box);
+}
+
+.w-system-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--w-2);
   margin-top: var(--w-2);
 }
 

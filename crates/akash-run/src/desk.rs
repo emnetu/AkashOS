@@ -143,7 +143,9 @@ impl Desk {
                 count => format!("Set up its copy. {count} entries stay out of it."),
             };
             if !kept.whole {
-                text.push_str(" The project is so large that AkashOS didn't look at all of it.");
+                text.push_str(
+                    " AkashOS hasn't looked at every file yet, so more can still stay out.",
+                );
             }
             draft.step(RunStepKind::Looked, text);
             draft.record.left_out = kept.count;
@@ -173,20 +175,24 @@ impl Desk {
         };
         draft.withdraw("The agent isn't waiting for the answer any more.", None);
         match how {
-            Ok(()) => match draft.record.listed.take().map(Listed::finished) {
-                Some(done) => {
+            Ok(()) => {
+                let unheard = draft.unheard();
+                let listed = draft.record.listed.take().filter(|_| !unheard);
+                if let Some(done) = listed.map(Listed::finished) {
                     let step = "Finished and handed over its work.";
                     let step = draft.step(RunStepKind::Finished, step);
                     step.said = Some(done.report.clone());
                     hand_over(&mut draft, &done);
-                }
-                None => {
+                } else {
                     draft.step(RunStepKind::Finished, "Ended its work without a report.");
                     let what = in_its_copy(draft.record.changed as usize);
-                    let because = format!("It ended without saying that it was finished. {what}");
-                    draft.state(RunState::Ready, because);
+                    let how = match unheard {
+                        true => "It ended before it had heard your decision.",
+                        false => "It ended without saying that it was finished.",
+                    };
+                    draft.state(RunState::Ready, format!("{how} {what}"));
                 }
-            },
+            }
             Err(why) => {
                 draft.cut_off();
                 draft.step(RunStepKind::Failed, why.clone());
@@ -275,9 +281,8 @@ impl Desk {
         }
         let (may, about) = (&record.may_change, record.about.as_ref());
         let copy = Copy::open(&*self.project, &self.office.store, &self.run, may, about)?;
-        let listed = record.listed.is_some();
         let now_ms = self.office.kernel.now_ms();
-        call(&copy, name, input, listed, now_ms, &self.stop)
+        call(&copy, name, input, record, now_ms, &self.stop)
     }
 
     /// Everything a call did becomes true at once, unless the run ended meanwhile.
@@ -287,6 +292,7 @@ impl Desk {
         let Some(mut draft) = office.draft_by(&self.run, &self.stop) else {
             return Ok(None);
         };
+        let mut effect = draft.after_news(effect);
         // The list of its changes is the first half of finishing, not a tool it used.
         draft.record.calls += u32::from(!matches!(effect.then, Then::Listed(_)));
         draft.record.handed_out += effect.tell.len() as u64;
@@ -296,13 +302,15 @@ impl Desk {
 
         if let Some(changed) = &effect.changed {
             draft.settle();
-            if let Some(question) = &mut draft.record.question
-                && let Some(place) = used(question, changed)
-                && let QuestionState::Answered { used, .. } = &mut question.state
-            {
-                used.get_or_insert(place);
+            for question in draft.record.heard() {
+                if let Some(place) = used(question, changed)
+                    && let QuestionState::Answered { used, .. } = &mut question.state
+                {
+                    used.get_or_insert(place);
+                }
             }
         }
+        draft.add_unheard(&mut effect.tell);
         let refused = matches!(effect.then, Then::Refused);
         let (mut over, mut asked) = (false, false);
         match &effect.then {
@@ -319,6 +327,7 @@ impl Desk {
                 asked = true;
                 draft.ask((**question).clone());
             }
+            Then::Found(answer, place) => draft.found(answer, place),
             Then::Listed(listed) => draft.record.listed = Some(listed.clone()),
             Then::Finish(done) => {
                 over = true;
