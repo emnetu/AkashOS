@@ -3,16 +3,12 @@
 //! An agent only ever changes its copy. The project changes when the person
 //! applies a result they reviewed, never because an agent said so.
 //!
-//! Every text here is written by AkashOS, except [`Said`] and paths.
+//! Every text here is written by AkashOS, except [`Said`] and paths. A run keeps its id
+//! and its question when the service restarts.
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ProjectId, ProviderId};
-
-/// Stays the same across restarts of the service.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct RunId(pub String);
+use crate::{ProjectId, ProviderId, QuestionId, RunId};
 
 /// An agent's own words. Untrusted: show them as a quotation ("The agent says"),
 /// never as a label, a button or a fact.
@@ -150,11 +146,12 @@ pub enum RunStepKind {
 /// Everything someone needs to answer after an hour away.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunQuestion {
-    pub question_id: u32,
+    pub question_id: QuestionId,
     pub asked_ms: i64,
     pub doing: Said,
     pub question: Said,
     pub place: Option<RunPlace>,
+    /// At most four, the one the agent suggests first. None when only words can answer.
     pub choices: Vec<RunChoice>,
     /// What waits for the answer.
     pub waiting: Said,
@@ -197,7 +194,7 @@ pub enum QuestionOutcome {
 #[serde(deny_unknown_fields)]
 pub struct RunAnswer {
     pub run_id: RunId,
-    pub question_id: u32,
+    pub question_id: QuestionId,
     pub answer: RunReply,
 }
 
@@ -206,7 +203,7 @@ pub struct RunAnswer {
 pub enum RunReply {
     /// Counted from 0.
     Choice {
-        choice: u8,
+        choice: u32,
     },
     Words {
         text: String,
@@ -289,13 +286,13 @@ pub struct RunReview {
 pub struct ReviewFile {
     pub path: String,
     pub kind: RunChangeKind,
-    pub standing: Standing,
+    pub standing: FileStanding,
     pub runs_later: Option<RunsLater>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
-pub enum Standing {
+pub enum FileStanding {
     /// Unchanged in the project since the agent started on it.
     Fits,
     /// Changed in the project meanwhile. That version stays unless the person decides otherwise.
