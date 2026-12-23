@@ -184,7 +184,7 @@ impl Body {
                 return;
             }
             self.asking.set_value(None);
-            memory::came(world, self.asking, &answer);
+            memory::came(world, self.asking, &request, &answer);
             self.state.set(match answer {
                 Answer::View(view, _) => State::There(Arc::new(view)),
                 Answer::Notice(notice, _) => State::Nothing(notice),

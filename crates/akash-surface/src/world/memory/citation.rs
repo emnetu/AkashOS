@@ -3,10 +3,10 @@
 
 use std::collections::HashMap;
 
-use akash_proto::{MemoryAnswer, MemoryId, NoticeReason, Provenance};
+use akash_proto::{AskRequest, Deed, MemoryAnswer, MemoryId, NoticeReason, Provenance};
 use leptos::prelude::*;
 
-use super::{Book, Filter, World};
+use super::{Book, Filter, World, input};
 use crate::live::Answer;
 
 type Question = StoredValue<Option<web_sys::AbortController>, LocalStorage>;
@@ -17,12 +17,23 @@ pub(super) struct Citation {
     shared: bool,
 }
 
-pub(crate) fn came(world: World, question: Question, answer: &Answer) {
+pub(crate) fn came(world: World, question: Question, request: &AskRequest, answer: &Answer) {
     // The person can choose Ask instead of the field's direct Remember action.
-    if let Answer::Notice(notice, Some(MemoryAnswer::Saved { undo, .. })) = answer
+    if let Answer::Notice(notice, Some(memory)) = answer
         && notice.reason == NoticeReason::Memory
     {
-        return Book::of(world).receipt(&notice.detail, *undo);
+        match memory {
+            MemoryAnswer::Saved { undo, .. } => {
+                return Book::of(world).receipt(&notice.detail, *undo);
+            }
+            MemoryAnswer::Off { offer } if offer.deed == Deed::EnableMemory => {
+                if let Some(fact) = input::requested(request) {
+                    Book::of(world).request(fact);
+                }
+                return;
+            }
+            _ => {}
+        }
     }
     if let Some(citation) = citation(answer) {
         Book::of(world).citations.update_value(|waiting| {

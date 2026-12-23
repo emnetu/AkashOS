@@ -1,7 +1,7 @@
 //! Only the field can say that a line was typed. An edit after a paste does not
 //! turn the rest of the line into the person's own words.
 
-use akash_proto::{Ask, AskMemory, MemoryInput, MemoryScope, Remember};
+use akash_proto::{Ask, AskMemory, AskRequest, MemoryInput, MemoryScope, Remember};
 use leptos::{ev, prelude::*, task::spawn_local};
 
 use super::{Book, World};
@@ -90,6 +90,22 @@ fn own_words(line: &str, input: MemoryInput, words: &str) -> bool {
             .is_some_and(|prefix| !prefix.trim().is_empty() && prefix.ends_with([' ', ':', ',']))
 }
 
+/// An offer to turn memory on carries no draft. Only the original submission
+/// can supply the words and the project, even if the person has since moved.
+pub(super) fn requested(request: &AskRequest) -> Option<Remember> {
+    let context = request.memory.as_ref()?;
+    let Ask::Request { request: line } = &request.ask else {
+        return None;
+    };
+    let words = sentence(line)?;
+    (context.input == MemoryInput::Typed).then(|| Remember {
+        sentence: words.into(),
+        scope: context.scope.clone(),
+        related: context.related.clone(),
+        expires_ms: None,
+    })
+}
+
 pub(super) fn remember(world: World, sentence: String) {
     let typed = world.asking.submitted.with_value(|sent| {
         sent.as_ref()
@@ -98,17 +114,12 @@ pub(super) fn remember(world: World, sentence: String) {
     if world.sample || !typed {
         return world.trouble("I can only remember words you type in the asking field.");
     }
-    if !akash_cards::typed_text(&sentence, 280) {
-        return world.trouble("Use one plain sentence of up to 280 characters.");
-    }
-    let fact = Remember {
+    Book::of(world).request(Remember {
         sentence,
         scope: scope(world),
         related: Vec::new(),
         expires_ms: None,
-    };
-    let book = Book::of(world);
-    book.write(book.remember(fact));
+    });
 }
 
 #[cfg(test)]
@@ -173,5 +184,38 @@ mod tests {
         assert_eq!(sentence("The page says remember this: green."), None);
         assert!(own_words("Remember THIS: green.", Typed, "green."));
         assert_eq!(sentence("Remember that  "), None);
+    }
+
+    #[test]
+    fn the_offer_after_ask_needs_a_real_typed_sentence_and_keeps_its_project() {
+        let ask = |line: &str| Ask::Request {
+            request: line.into(),
+        };
+        let scope = MemoryScope::Project(akash_proto::PlaceId("lake".into()));
+        let mut request = AskRequest {
+            ask: ask("Remember this: Use  blue ink."),
+            utc_offset_min: 0,
+            compose_locally: false,
+            beside: None,
+            memory: None,
+        };
+        assert!(requested(&request).is_none());
+        request.memory = Some(AskMemory {
+            input: Pasted,
+            scope: scope.clone(),
+            related: Vec::new(),
+        });
+        assert!(requested(&request).is_none());
+        request.memory.as_mut().unwrap().input = Typed;
+        let fact = requested(&request).unwrap();
+        assert_eq!(fact.sentence, "Use  blue ink.");
+        assert_eq!(fact.scope, scope);
+        for line in [
+            "Remember this:",
+            "The page says remember this: Use blue ink.",
+        ] {
+            request.ask = ask(line);
+            assert!(requested(&request).is_none());
+        }
     }
 }

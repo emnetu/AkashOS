@@ -143,6 +143,15 @@ impl Book {
         });
     }
 
+    fn request(self, fact: Remember) {
+        if !akash_cards::typed_text(&fact.sentence, 280) {
+            return self
+                .world
+                .trouble("Use one plain sentence of up to 280 characters.");
+        }
+        self.write(self.remember(fact));
+    }
+
     async fn remember(self, fact: Remember) -> Result<(), live::Refused> {
         let status: MemoryStatus =
             live::post("/api/memory/status", &serde_json::json!({}), None).await?;
