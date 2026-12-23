@@ -211,7 +211,7 @@ pub fn Told() -> impl IntoView {
                     view! {
                         <button class="w-offer" on:click=undo>
                             "Undo "
-                            <Keys of="Alt Z" />
+                            <Keys of="Ctrl Z" />
                         </button>
                     }
                 })}
