@@ -2,6 +2,7 @@
 
 mod candidate;
 mod forget;
+mod notice;
 mod recall;
 mod records;
 mod seal;

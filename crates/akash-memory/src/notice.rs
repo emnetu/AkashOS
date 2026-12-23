@@ -1,0 +1,162 @@
+use akash_proto::{MemorySource, Remembered};
+
+use crate::{Candidate, Memories, Result, candidate::normalized};
+
+impl Memories {
+    /// Only the original candidate can cross this boundary, not model prose.
+    /// Check again under the same lock as a correction or a change of consent.
+    pub fn notice(&self, candidate: Candidate) -> Result<Option<Remembered>> {
+        let mut book = self.enabled()?;
+        let fact = candidate.fact;
+        let line = normalized(&fact.sentence);
+        let subject = topic(&line);
+        let mut previous = None;
+        for memory in self.read(&mut book)? {
+            if memory.fact.scope != fact.scope {
+                continue;
+            }
+            let old = normalized(&memory.fact.sentence);
+            if old == line {
+                return Ok(None);
+            }
+            if subject.is_some() && topic(&old) == subject {
+                if previous.is_some() {
+                    // Not clear which one would be overwritten.
+                    return Ok(None);
+                }
+                previous = Some(memory);
+            }
+        }
+        let source = MemorySource::Noticed {
+            words: fact.sentence.clone(),
+        };
+        if let Some(mut memory) = previous {
+            memory.source = source;
+            memory.fact.sentence = fact.sentence;
+            if !fact.related.is_empty() {
+                memory.fact.related = fact.related;
+            }
+            self.replace(&mut book, memory).map(Some)
+        } else {
+            self.create(&mut book, fact, source).map(Some)
+        }
+    }
+}
+
+// Match a named subject, not just a word the two sentences share. A reason
+// can change without changing the subject of a decision.
+fn topic(line: &str) -> Option<(&str, &str)> {
+    let line = line.split_once(" because ").map_or(line, |(main, _)| main);
+    if let Some((_, role)) = line.split_once(" is my ") {
+        return Some(("role", role));
+    }
+    if (line.starts_with("my ") || line.starts_with("our "))
+        && let Some((subject, _)) = line.split_once(" is ")
+    {
+        return Some(("named", subject));
+    }
+    let line = line
+        .strip_prefix("from now on, ")
+        .or_else(|| line.strip_prefix("from now on "))
+        .unwrap_or(line);
+    let (kind, rest) = [
+        ("i prefer ", "preference"),
+        ("i like my ", "preference"),
+        ("i always ", "routine"),
+        ("we decided ", "decision"),
+        ("we chose ", "decision"),
+        ("we use ", "choice"),
+        ("use ", "choice"),
+    ]
+    .into_iter()
+    .find_map(|(prefix, kind)| line.strip_prefix(prefix).map(|rest| (kind, rest)))?;
+    if let Some((action, _)) = rest.rsplit_once(" in ") {
+        return Some((kind, action));
+    }
+    let object = rest
+        .strip_prefix("to use ")
+        .or_else(|| rest.strip_prefix("use "))
+        .unwrap_or(rest);
+    let (first, second) = object.split_once(' ')?;
+    if kind == "routine" && object == rest {
+        return None;
+    }
+    if second.contains(' ') && !second.starts_with("for ") && !second.contains(" for ") {
+        return None;
+    }
+    Some((
+        kind,
+        if line.starts_with("i like my ") {
+            first
+        } else {
+            second
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use akash_proto::{Actor, Ask, AskMemory, MemoryInput, MemoryScope, PlaceId};
+
+    use super::*;
+    use crate::tests::{fact, on};
+
+    pub(super) fn typed(line: &str, project: &str) -> Candidate {
+        let ask = Ask::Request {
+            request: line.into(),
+        };
+        let context = AskMemory {
+            input: MemoryInput::Typed,
+            scope: MemoryScope::Project(PlaceId(project.into())),
+            related: vec![],
+        };
+        Candidate::submitted(&ask, &context).unwrap()
+    }
+
+    #[test]
+    fn a_changed_fact_replaces_just_that_projects_guess_and_keeps_undo() {
+        let (_, store) = on();
+        let old = "I prefer  blue labels.";
+        let new = "I prefer green labels.";
+        let first = store.notice(typed(old, "lake")).unwrap().unwrap();
+        assert_eq!(first.message, format!("Remembered: {old}"));
+        assert!(matches!(&first.memory.source, MemorySource::Noticed { words } if words == old));
+        assert!(
+            store
+                .notice(typed("I prefer blue labels", "lake"))
+                .unwrap()
+                .is_none()
+        );
+        let other = store.notice(typed(new, "river")).unwrap().unwrap();
+        let change = store.notice(typed(new, "lake")).unwrap().unwrap();
+        assert!(first.memory.id == change.memory.id && other.memory.id != change.memory.id);
+        let all = store.export().unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(
+            all.iter()
+                .all(|m| m.fact.sentence == new && m.source.guessed())
+        );
+        store
+            .fs
+            .by(Actor::Person)
+            .undo(change.undo)
+            .unwrap()
+            .unwrap();
+        assert!(store.export().unwrap().contains(&first.memory));
+    }
+
+    #[test]
+    fn a_new_reason_preserves_the_scope_connections_and_expiry() {
+        let (_, store) = on();
+        let mut original = fact("We decided to use ink for labels because it lasts.");
+        original.scope = MemoryScope::Project(PlaceId("lake".into()));
+        original.related = vec!["map".into()];
+        original.expires_ms = Some(8_000);
+        let old = store.remember(original.clone()).unwrap();
+        let new = "We decided to use chalk for labels because it washes off.";
+        let saved = store.notice(typed(new, "lake")).unwrap().unwrap();
+        assert!(old.memory.id == saved.memory.id);
+        original.sentence = new.into();
+        assert!(saved.memory.fact == original);
+    }
+}
