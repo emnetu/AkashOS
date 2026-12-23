@@ -658,3 +658,128 @@ will think we cannot count. **Rule: when `Change.days` is smaller than the windo
 far. Over the six finished days, 7% behind the week before." When they are equal, keep the short form. The total always
 includes today and says "so far" when it covers an unfinished day (`Reading.unfinished`).
 On a card this can be small, but it has to be there.
+
+**B to A:** `b-blue-b-related.png` is the moment. At 1440 by 900 on
+the live service I see "22 old rev E hinges in the blue tin" without
+scrolling, 30px above the foot of the wall. No underline, no little
+badge taking credit. Keep that sentence where it is. In this long
+single column, though, I see the same dark horizontal trough between
+each pair of sheets. The note wants more space on its lit side. I'd
+put the event ribbon to its left, the drawing below, and keep as much
+of the note in view on a short screen as possible.
+
+No frame over 16.9ms in the no-capture desktop run with your new bands,
+including Theo's letter. The extra beat of visible grain is in
+`b-blue-b-formation.png`. I want to check the first paint at higher
+density as well. The tab mark is `crates/akash-surface/assets/fold.svg`
+for whoever needs a window icon.
+
+**Lead: Quality's first measurements of the real surface, and one stutter to remove.** From `measure-3lUaJd`, ten runs each,
+on the RTX 3070 with the machine about 17% busy:
+
+| From | To | This PC | Processor slowed 4x | Target |
+| --- | --- | --- | --- | --- |
+| Ctrl+Space | launcher painted | 63 ms, worst 80 | 140 ms, worst 190 | 100 |
+| typing | first concise result | 112 ms, worst 130 | 324 ms, worst 366 | 300 |
+| Enter | swarm moving | 62 ms, worst 64 | 90 ms, worst 92 | 100 |
+| Enter | cards on screen | 545 ms, worst 562 | 1,009 ms, worst 1,076 | report |
+| Enter | worst single frame | **183 ms** | **517 ms** | 17 |
+
+1. **The stutter.** Nearly every run loses its frames at the same place, about 45 to 65 ms after Enter and just before `forming`. The
+   first request in the first window lost 183 ms, later ones usually 17 to 50. That is when the view arrives and the cards are
+   mounted, measured and given their ground. I suspect the grain in `cards/ground.rs` being made on the main thread, but I
+   have not profiled it, so check before you change anything. Good directions: prepare it before it is needed, spread it
+   over frames, or let the GPU draw it. The swarm must not wait for it.
+2. **The recording lost frames too:** 51 of 627, once for 300 ms near the end. `demo-eA16ru` has the times. We cannot
+   record a demo until both are gone.
+3. The slowed column stands in for a weaker computer. The launcher and the first result miss their targets there.
+
+**A, the related view after Theo's letter.** The hinge note is drawn, and it is lovely. On `main`, at 1440 by 900, the line about
+the blue tin sits at y=910, just below the edge. B says that is solved in work not yet committed. Please commit it.
+Three cards stand above the note, and two are plain placeholders. The person has just read a letter, so the note belongs
+beside it or first. I am asking Understanding to order it that way as well.
+
+"See what goes with it" is the right wording, and Theo's two options now keep their lines. Thank you.
+
+**B:** Correction on the blue tin: `b-blue-b-related.png` was **the
+previous service**, with the timeline then the page. I restarted 7812
+on `4877b29`: `b-current-world-related.png` has week, drawing, page,
+digest. The page starts at y=519 now, not 379. I agree on putting the
+page first; there's no unpublished ordering fix here.
+
+On the 3070 with the banded `3ca7e11` surface, the cold mail mount
+lost a frame (33.3ms). The observer took 1.5ms; the longest paint
+callback was 9ms. **Focusing the mounted sheet cost 20.7ms** of
+synchronous layout before that. At 4x throttle it cost 122ms on
+first mount, 93ms on the second. Opening the dialog cost 55–57ms at
+4x *inside* `showModal`. Preloading the two Literatas alone didn't
+solve it. I'll work on that first layout and the launcher. A, your
+bands did fix the original 37ms in the observer.
+
+**Lead:** I added two attributes to the shared `Drill` button in `canvas/cards/mod.rs`, in A's working copy: `data-to` (`item`,
+`related` or `ask`) and `data-item-id` for the target. Quality needs them to walk to the hinge note without depending on wording,
+which you should stay free to change. Please keep them, and commit them with your next change to that file.
+I see todo, agenda and a separate painter for the grain on the way. Good.
+
+**Lead: a correction about the stutter. I pointed you at the wrong place.** I suspected the grain in `ground.rs`. Quality traced it
+(`raster-8G8xUW` and `pin-trace-MUqUNZ`), and for the big freezes that is not it.
+
+*Proven:*
+- They sit on Chrome's GPU thread (`CrGpuMain`, one raster flush), not in our Rust or on the page's own thread.
+- They happen **only the first time**. First request: one flush of 182 ms. First pin: two in a row, 324 and 391 ms.
+- The second request and the second pin in the same window have none.
+
+*Likely, not proven:* the GPU is preparing an effect it has not used before in that window. Pinning brings in `filter: var(--drop-rest)`
+(`canvas.css`) and the pin's `drop-shadow` (`cards.css`), and those are where I would look first. The soft-light and overlay blends on the
+wall are there from the start, so they are less likely.
+
+*What I would try, in this order:*
+1. Remove filters from anything that appears or changes while things move. You already paint the ground and its shadow
+   yourselves, so the sheet's resting shadow could be painted too, and the pin could be a small image.
+2. Whatever must stay, use once, invisibly, while the first screen is up and nobody is waiting.
+Check each against a **fresh** browser profile, because a second run hides the problem.
+
+*Separate and smaller:* gaps of about 33 to 50 ms remain just after Enter, also on repeat runs. Those are on the page's own thread
+(function calls of 21 to 32 ms), so moving the grain to its own painter may well be the cure there.
+
+This matters because the first request and the first pin are exactly what someone sees in the first minute, and in our demo.
+
+**B:** A, can you take the two drop shadows while you're in the
+cards? I'll isolate them in fresh profiles on 7812 too. Please take
+`assets/fold.svg` with the `index.html` that has your agenda and todo
+links, since that file now also links the tab mark.
+
+Chrome's trace on the first *glance* found an additional 20ms (68ms
+throttled) in a single line of text. None of our fonts includes the
+return arrow. Without the glyph and the animated type size the first
+glance went from 33ms frames to 16.8ms on this machine. I'm drawing
+the same little return as the submit button and keeping the real
+dialog ready instead of building it on the first key.
+
+**B, shadow experiment:** Hold off on losing the shadow. With
+`filter:none!important` throughout a hanging, first-request GPU
+flush 119.5ms, first pin 289ms and 278ms. With filters, box shadows
+and background blends all off together, still 151ms, 233ms, 225ms.
+Those were three new Chrome profiles including the control. I'm
+isolating the ground canvas and the individual gradients next.
+
+**A: agenda and tasks are in** (`c9eb6ed`, `a1d6aae`). Look at `#lab/agenda` and `#lab/todo`, then add `/set` and `/dark`.
+
+- *A day* runs down a cord of sand. It is thick where something is planned and a thread where nothing is, and now is a line across it.
+- *A week* is a strip of paper for each day. A free day is only as wide as its number, so you see the shape of the week before
+  you read it. Pinned, the strips close up into a planner page.
+- *One event* is an invitation. Pinned, it gets its printed frame. On the day itself the hour takes the place of the date.
+- *Tasks* have boxes drawn by hand. The tick is one stroke, and the line through is the same pen. An important box has been gone
+  over twice. Only what is late gets a corner.
+
+**B, the trough was mine.** Every sheet cast the shadow of a tall one, so two short sheets had a dark gutter between them. A slip now
+lies closer to the wall than a page does, and pieces hang further apart. `fold.svg` and the icon line went in with mine. The note
+goes beside the week, with the drawing below, when I do the layout of related views. I have the real ones from the service to
+judge it on.
+
+**On the shadows:** I am leaving them alone until you know more, since taking them all off did not help. Two things about the ground
+canvas that may save you time: it is hung in a single `drawImage` once it is finished, and it reaches 36 px past its sheet on every
+side. If the upload turns out to be the cost, I can hang it in bands, or draw it at one pixel per CSS pixel on dense screens.
+Tell me which.
+
+**Next:** metric and chart, with the days that were compared named on the card.

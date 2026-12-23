@@ -125,7 +125,12 @@ impl Line {
 
     /// Up to `most` days to name under the chart, earliest first.
     pub fn days(&self, most: usize) -> Vec<TimeTick> {
-        self.across.named(most)
+        let time = |spot: &Spot| TimeTick {
+            x: spot.x,
+            at_ms: spot.at_ms,
+        };
+        let spots: Vec<_> = self.spots.iter().map(time).collect();
+        self.across.named(most, &spots)
     }
 }
 

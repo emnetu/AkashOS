@@ -12,7 +12,23 @@ const DAYS: [&str; 7] = [
     "Sunday",
 ];
 const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+/// Small numbers are words, as in a sentence.
+const WORDS: [&str; 13] = [
+    "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+    "twelve",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,23 +47,68 @@ impl Clock {
         self.local(ms).div_euclid(DAY) - self.local(self.now_ms).div_euclid(DAY)
     }
 
+    /// Days since 1 January 1970, here.
+    pub fn today(&self) -> i64 {
+        self.local(self.now_ms).div_euclid(DAY)
+    }
+
+    /// "Thursday".
+    pub fn weekday(&self, ms: i64) -> &'static str {
+        DAYS[(self.local(ms).div_euclid(DAY) + 3).rem_euclid(7) as usize]
+    }
+
+    /// 12 and "February".
+    pub fn date(&self, ms: i64) -> (i64, &'static str) {
+        let (month, date) = civil(self.local(ms).div_euclid(DAY));
+        (date, MONTHS[month - 1])
+    }
+
     pub fn time(&self, ms: i64) -> String {
         let minutes = self.local(ms).rem_euclid(DAY) / MINUTE;
         format!("{}:{:02}", minutes / 60, minutes % 60)
     }
 
-    /// "Today", "Yesterday", "Friday", then "12 Nov".
-    pub fn day(&self, ms: i64) -> String {
-        let day = self.local(ms).div_euclid(DAY);
+    /// "Today", "Yesterday" or "Friday".
+    pub fn named(&self, ms: i64) -> &'static str {
         match self.days_away(ms) {
-            0 => "Today".into(),
-            -1 => "Yesterday".into(),
-            1 => "Tomorrow".into(),
-            -6..=6 => DAYS[(day + 3).rem_euclid(7) as usize].into(),
+            0 => "Today",
+            -1 => "Yesterday",
+            1 => "Tomorrow",
+            _ => self.weekday(ms),
+        }
+    }
+
+    /// The day's name, or "12 Nov" when it is a week away or more.
+    pub fn day(&self, ms: i64) -> String {
+        match self.days_away(ms) {
+            -6..=6 => self.named(ms).into(),
             _ => {
-                let (month, date) = civil(day);
-                format!("{date} {}", MONTHS[month - 1])
+                let (date, month) = self.date(ms);
+                format!("{date} {}", &month[..3])
             }
+        }
+    }
+
+    /// How far off something is: "in 40 minutes", "tomorrow", "in nine days", "two days ago".
+    pub fn away(&self, ms: i64) -> String {
+        let left = ms - self.now_ms;
+        match self.days_away(ms) {
+            0 if left > 0 => format!("in {}", length(left)),
+            0 => "today".into(),
+            1 => "tomorrow".into(),
+            -1 => "yesterday".into(),
+            days if days > 0 => format!("in {} days", count(days)),
+            days => format!("{} days ago", count(-days)),
+        }
+    }
+
+    /// When a task has to be done. The flag says it is too late.
+    pub fn due(&self, ms: i64) -> (String, bool) {
+        match self.days_away(ms) {
+            0 if ms < self.now_ms => (format!("Since {}", self.time(ms)), true),
+            -1 => ("A day late".into(), true),
+            days if days < 0 => (format!("{} days late", -days), true),
+            _ => (self.day(ms), false),
         }
     }
 
@@ -58,6 +119,40 @@ impl Clock {
         } else {
             self.day(ms)
         }
+    }
+}
+
+/// "nine", but "14".
+pub fn count(number: i64) -> String {
+    let word = usize::try_from(number).ok().and_then(|n| WORDS.get(n));
+    word.map_or_else(|| number.to_string(), |word| (*word).into())
+}
+
+/// How long something takes, in words and no more exact than anyone needs.
+pub fn length(ms: i64) -> String {
+    const HOUR: i64 = 60 * MINUTE;
+    let unit = |n: i64, one: &str, many: &str| match n {
+        1 => one.to_owned(),
+        _ => format!("{} {many}", count(n)),
+    };
+    let minutes = (ms.max(0) + MINUTE - 1) / MINUTE;
+    match minutes {
+        0..60 => match minutes {
+            1 => "a minute".into(),
+            n => format!("{n} minutes"),
+        },
+        60..180 if minutes % 60 == 30 => {
+            format!("{} and a half hours", count(minutes / 60))
+        }
+        60..180 if minutes % 60 != 0 => format!(
+            "{} {} minutes",
+            unit(minutes / 60, "an hour", "hours"),
+            minutes % 60
+        ),
+        180.. if minutes % 60 != 0 => {
+            format!("about {}", unit((ms + HOUR / 2) / HOUR, "an hour", "hours"))
+        }
+        _ => unit(minutes / 60, "an hour", "hours"),
     }
 }
 
@@ -79,19 +174,17 @@ pub fn typeset(text: &str) -> String {
     out
 }
 
-/// What a sentence says once the name is already beside it:
-/// "Kenji needs a number" under "Kenji Mori" becomes "Needs a number".
-pub fn beside_name(sentence: &str, name: &str) -> String {
-    let first = name.split_whitespace().next().unwrap_or_default();
-    let rest = sentence
-        .strip_prefix(first)
-        .and_then(|rest| rest.strip_prefix(' '))
-        .map(|rest| {
-            let mut letters = rest.chars();
-            let head = letters.next().into_iter().flat_map(char::to_uppercase);
-            head.chain(letters).collect::<String>()
-        });
-    typeset(&rest.unwrap_or_else(|| sentence.to_owned()))
+/// The whole sentences at the start of `text` that take up no more than `room`.
+pub fn sentences(text: &str, room: usize) -> &str {
+    if text.chars().count() <= room {
+        return text;
+    }
+    let ends = text
+        .match_indices(['.', '?', '!'])
+        .map(|(at, end)| at + end.len())
+        .filter(|at| text[*at..].starts_with([' ', '\n']))
+        .take_while(|at| text[..*at].chars().count() <= room);
+    &text[..ends.last().unwrap_or(0)]
 }
 
 /// Month and date from days since 1 January 1970, counting in 400-year eras from March.
@@ -143,6 +236,36 @@ mod tests {
     }
 
     #[test]
+    fn distance_is_given_in_words() {
+        let clock = Clock {
+            now_ms: TUESDAY + 9 * HOUR,
+            offset_min: 0,
+        };
+        for (at, words) in [
+            (9 * HOUR + 40 * MINUTE, "in 40 minutes"),
+            (11 * HOUR + 10 * MINUTE, "in two hours 10 minutes"),
+            (10 * HOUR + 30 * MINUTE, "in one and a half hours"),
+            (14 * HOUR + 20 * MINUTE, "in about five hours"),
+            (15 * HOUR, "in six hours"),
+            (24 * HOUR, "tomorrow"),
+            (9 * DAY, "in nine days"),
+            (26 * DAY, "in 26 days"),
+            (-2 * DAY, "two days ago"),
+        ] {
+            assert_eq!(clock.away(TUESDAY + at), words);
+        }
+        for (at, words, late) in [
+            (-3 * DAY, "3 days late", true),
+            (-DAY, "A day late", true),
+            (8 * HOUR, "Since 8:00", true),
+            (18 * HOUR, "Today", false),
+            (DAY, "Tomorrow", false),
+        ] {
+            assert_eq!(clock.due(TUESDAY + at), (words.into(), late));
+        }
+    }
+
+    #[test]
     fn quotes_curl_the_right_way() {
         assert_eq!(
             typeset("Kenji's \"second room\" can't wait ('soon')"),
@@ -151,16 +274,10 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_not_said_twice() {
-        assert_eq!(
-            beside_name("Kenji needs a number.", "Kenji Mori"),
-            "Needs a number."
-        );
-        assert_eq!(
-            beside_name("Kenjiro is late.", "Kenji Mori"),
-            "Kenjiro is late."
-        );
-        assert_eq!(beside_name("Two crates.", "Oak & Ash"), "Two crates.");
+    fn a_passage_ends_with_a_sentence() {
+        assert_eq!(sentences("One. Two. Three.", 10), "One. Two.");
+        assert_eq!(sentences("One. Two. Three.", 16), "One. Two. Three.");
+        assert_eq!(sentences("At 9.30 or so.", 8), "");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use akash_proto::{Appearance, MotionPreference};
+use akash_proto::{Appearance, Item, ItemAction, ItemBody, ItemId, MotionPreference};
 use gloo_net::http::Request;
 use leptos::{prelude::*, task::spawn_local};
 
@@ -49,17 +49,41 @@ pub fn Lab() -> impl IntoView {
             s.motion = MotionPreference::Calm;
         }
     });
+    let latest = RwSignal::new(HashMap::<ItemId, Item>::new());
+    let world = RwSignal::new(None::<Vec<Entry>>);
+    let act = move |(id, action): (ItemId, ItemAction)| {
+        let known = latest.with_untracked(|latest| latest.get(&id).cloned());
+        let planted = || {
+            world.with_untracked(|world| {
+                let items = world.iter().flatten().flat_map(|e| &e.view.cards);
+                items
+                    .flat_map(|card| &card.items)
+                    .find(|i| i.id == id)
+                    .cloned()
+            })
+        };
+        let Some(mut item) = known.or_else(planted) else {
+            return;
+        };
+        match (&mut item.body, action) {
+            (ItemBody::Todo(todo), ItemAction::SetDone { done }) => todo.done = done,
+            (ItemBody::Email(mail), ItemAction::SetRead { read }) => mail.unread = !read,
+            _ => return,
+        }
+        latest.update(|latest| {
+            latest.insert(id, item);
+        });
+    };
     provide_context(Desk {
         clock: Signal::derive(move || Clock {
             now_ms: shell.now_ms.get(),
             offset_min: 0,
         }),
         open: Callback::new(|_| {}),
-        act: Callback::new(|_| {}),
-        latest: RwSignal::new(HashMap::new()),
+        act: Callback::new(act),
+        latest,
     });
 
-    let world = RwSignal::new(None::<Vec<Entry>>);
     spawn_local(async move {
         let read = async {
             let answer = Request::get("/lab/world.json").send().await.ok()?;

@@ -15,8 +15,22 @@
   max-width: 100%;
   container-type: inline-size;
 }
+/* What you write yourself is on your own paper. */
+.card:is([data-kind="note"], [data-kind="todo"]),
+.view:has(> .pieces > .card:only-child:is([data-kind="note"], [data-kind="todo"])) {
+  --dust: var(--own);
+  --paper: var(--own-paper);
+}
 .view[data-pinned="true"] {
   --apart: 0px;
+}
+/* On a sheet with other things, your own words are a slip let into it. */
+.view[data-pinned="true"]
+  > .pieces
+  > .card:not(:only-child):is([data-kind="note"], [data-kind="todo"])
+  .sheet {
+  background: var(--laid);
+  background-blend-mode: normal, soft-light;
 }
 
 /* The one sheet everything becomes. */
@@ -35,10 +49,25 @@
   position: absolute;
   inset: 0;
   border-radius: var(--r-cut);
-  background:
-    url("/textures/paper.webp") 0 0 / 256px,
-    var(--paper);
-  background-blend-mode: soft-light;
+  background: var(--laid);
+  background-blend-mode: normal, soft-light;
+}
+.paper i::before,
+.paper i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.paper i::before {
+  background: radial-gradient(farthest-side, var(--paper) 60%, transparent);
+  opacity: var(--smoothed);
+}
+.paper i::after {
+  background: radial-gradient(
+    110% 90% at calc(50% + var(--lean) * 80%) 104%,
+    color-mix(in srgb, var(--light) var(--lit), transparent),
+    transparent
+  );
 }
 .view[data-pinned="true"] .paper {
   opacity: 1;
@@ -51,7 +80,7 @@
   transition: padding var(--bloom) var(--settle);
 }
 .view-head[data-said="false"] {
-  padding-right: calc(var(--pad) + 10rem);
+  padding-top: 2.4rem;
 }
 .view[data-pinned="true"] .view-head {
   padding: var(--s6) var(--pad) var(--s5);
@@ -66,6 +95,13 @@
 .view-title {
   min-height: 1.6rem;
   margin-bottom: var(--s2);
+  padding-right: 10rem;
+}
+@container (min-width: 40rem) {
+  .view-head[data-said="false"] {
+    padding-top: 0;
+    padding-right: calc(var(--pad) + 10rem);
+  }
 }
 
 /* The pin lies beside a sketch, then goes in at the top of the sheet, where you would
@@ -153,7 +189,7 @@
 
 .pieces {
   display: grid;
-  gap: var(--apart);
+  gap: calc(var(--apart) * 1.7);
   transition: gap var(--bloom) var(--settle);
 }
 

@@ -57,15 +57,15 @@ impl Compare {
         slots.sort_unstable();
         slots.dedup();
         let stop = |slot: i64| {
-            let at_ms = finest.ms(slot).min(across.to_ms);
+            let ms = finest.ms(slot).min(across.to_ms);
             let spot = |view: &Option<View>| {
                 let view = view.as_ref()?;
-                let slot = view.series.during(at_ms);
+                let slot = view.series.during(ms);
                 view.cells.binary_search_by_key(&slot, |c| c.slot).ok()
             };
             Stop {
-                x: across.x(at_ms),
-                at_ms,
+                x: across.x(ms),
+                at_ms: finest.at(slot).map_or(ms, |c| c.at_ms),
                 spots: views.iter().map(spot).collect(),
             }
         };
@@ -84,6 +84,11 @@ impl Compare {
 
     /// Up to `most` days to name, earliest first. Once is enough for all the charts.
     pub fn days(&self, most: usize) -> Vec<TimeTick> {
-        self.across.named(most)
+        let time = |stop: &Stop| TimeTick {
+            x: stop.x,
+            at_ms: stop.at_ms,
+        };
+        let stops: Vec<_> = self.stops.iter().map(time).collect();
+        self.across.named(most, &stops)
     }
 }

@@ -23,8 +23,12 @@
 //! let reading = Reading::of(metric, window)?;
 //! let headline = reading.text.to_string(); // "$149,040"
 //! let change = match &reading.change {
-//!     Ok(change) => change.to_string(), // "up 93%", and change.better is Some(true)
-//!     Err(why) => why.to_string(),      // "Not enough history to compare"
+//!     // The total has today in it. The change leaves today out until it is over.
+//!     Ok(change) => match &change.over {
+//!         Some(over) => format!("{change} over {over}"), // "up 93% over 29 days"
+//!         None => change.to_string(), // "up 93%", and change.better is Some(true)
+//!     },
+//!     Err(why) => why.to_string(), // "Not enough history to compare"
 //! };
 //! // A line for a small space, with 3 pixels around it for the ends of the stroke.
 //! let small = Line::of(metric, window, Frame::new(120.0, 32.0).inset(3.0, 3.0, 3.0, 3.0))?;

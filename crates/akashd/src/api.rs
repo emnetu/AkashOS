@@ -8,16 +8,16 @@ use akash_proto::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Path, Query, RawQuery, State},
     http::{HeaderMap, StatusCode},
     middleware,
-    response::Response,
+    response::{Redirect, Response},
     routing::{delete, get, post, put},
 };
 
 use crate::{
     Services, Surface,
-    guard::guard,
+    guard::{CALLBACK, browser_port, guard},
     reply::{Body, Fault, Reply, describe, file},
     stream, surface,
 };
@@ -44,6 +44,7 @@ pub fn router(services: Arc<Services>, surface: Surface) -> Router {
         .route("/api/providers", get(providers))
         .route("/api/providers/{id}", delete(disconnect))
         .route("/api/providers/{id}/connect", post(connect))
+        .route(CALLBACK, get(callback))
         .route("/media/{*blob}", get(media))
         .with_state(services)
         .fallback_service(surface::router(surface))
@@ -198,9 +199,30 @@ async fn providers(State(services): Shared) -> Json<Vec<ProviderStatus>> {
 async fn connect(
     State(services): Shared,
     Path(id): Path<ProviderId>,
+    headers: HeaderMap,
     Body(how): Body<Connect>,
 ) -> Reply<Json<ProviderStatus>> {
-    see_through(async move { Ok(Json(services.agent.connect(id, how).await?)) }).await
+    let port = browser_port(&headers);
+    see_through(async move { Ok(Json(services.agent.connect_at(id, how, port).await?)) }).await
+}
+
+async fn callback(
+    State(services): Shared,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Redirect {
+    let connected = if let (Some(port), Some(query)) = (browser_port(&headers), query) {
+        see_through(async move { Ok(services.agent.finish_sign_in(port, &query).await?) })
+            .await
+            .is_ok()
+    } else {
+        false
+    };
+    Redirect::to(if connected {
+        "/#connected"
+    } else {
+        "/#connection-failed"
+    })
 }
 
 async fn disconnect(
@@ -208,9 +230,10 @@ async fn disconnect(
     Path(id): Path<ProviderId>,
 ) -> Reply<Json<ProviderStatus>> {
     see_through(async move {
-        let status = services.agent.disconnect(id).await?;
+        // Remote revocation can fail after the local credential was removed.
+        let status = services.agent.disconnect(id).await;
         wait(services, move |services| Ok(services.forget_provider(id)?)).await?;
-        Ok(Json(status))
+        Ok(Json(status?))
     })
     .await
 }

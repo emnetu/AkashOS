@@ -3,25 +3,21 @@
 //! that has caught the light around the words, and the wall shows through. Either way it
 //! is drawn from what is written on it, so no two sheets are alike.
 
-use leptos::{html, prelude::*};
-use wasm_bindgen::{Clamped, JsCast, closure::Closure};
-use web_sys::{
-    CanvasRenderingContext2d, CssStyleDeclaration, Element, HtmlCanvasElement, ImageData,
-    ResizeObserver,
-};
+use std::ops::Range;
 
+use leptos::{html, prelude::*};
+use wasm_bindgen::JsCast;
+use web_sys::{Element, HtmlCanvasElement};
+
+use super::painter::{
+    Turns, blend, ease, ink, is_dark, lean, measured, paint, settle, soften, wander,
+};
 use crate::{light::Dye, motion::Rect};
 
 /// How far the drawing reaches past the sheet, for its shadow and its uneven edge.
 const REACH: f32 = 36.0;
 /// A sheet changes slowly, so its density is worked out on a coarse mesh of this size.
 const MESH: f32 = 6.0;
-const TILE: usize = 128;
-/// The order in which grains land: blue noise from `design/textures/build.py`.
-static ORDER: &[u8; TILE * TILE] = include_bytes!("scatter.bin");
-/// A very large sheet on a dense screen gets coarser grain rather than a late first frame.
-const MOST_GRAINS: f32 = 2.0e6;
-
 /// The numbers were chosen by eye, on the wall, with real mail on the sheet.
 struct Stuff {
     /// How much of it lies where nothing is written, and the most of the wall it hides.
@@ -104,6 +100,8 @@ impl Sheet {
         let columns = ((self.width + 2.0 * REACH) / MESH) as usize + 3;
         let rows = ((self.height + 2.0 * REACH) / MESH) as usize + 3;
         let written = self.written(columns, rows);
+        // A small slip lies closer to the wall, so the wall still shows between two of them.
+        let rise = (self.height / 260.0).clamp(0.45, 1.0);
         let mut points = Vec::with_capacity(columns * rows);
         for row in 0..rows {
             let y = row as f32 * MESH - REACH;
@@ -123,10 +121,10 @@ impl Sheet {
 
                 // The shadow falls away from the light, and never under the sheet itself,
                 // where it would only dirty the paper.
-                let under = self.inside(x + self.lean * 9.0, y - 14.0);
-                let beyond = 1.0 - ease((inside + 14.0) / 18.0);
+                let under = self.inside(x + self.lean * 9.0 * rise, y - 14.0 * rise);
+                let beyond = 1.0 - ease((inside + 14.0 * rise) / (14.0 * rise + 4.0));
                 let shade = stuff.shade
-                    * ease(under / stuff.blur + 0.6).powf(1.6)
+                    * ease(under / (stuff.blur * rise) + 0.6).powf(1.6)
                     * beyond
                     * (1.0 + 0.25 * drift);
                 points.push([
@@ -177,115 +175,49 @@ impl Sheet {
     }
 }
 
-/// A running mean along one axis of the mesh. `step` moves along it, `next` to the
-/// line beside it.
-fn soften(
-    from: &[f32],
-    columns: usize,
-    rows: usize,
-    step: usize,
-    next: usize,
-    radius: usize,
-) -> Vec<f32> {
-    let (length, lines) = if step == 1 {
-        (columns, rows)
-    } else {
-        (rows, columns)
-    };
-    let mut to = vec![0.0; from.len()];
-    let share = 1.0 / (2 * radius + 1) as f32;
-    for line in 0..lines {
-        let at = |i: usize| from[line * next + i * step];
-        let mut sum: f32 = (0..radius.min(length)).map(at).sum();
-        for i in 0..length {
-            sum += if i + radius < length {
-                at(i + radius)
-            } else {
-                0.0
-            };
-            to[line * next + i * step] = sum * share;
-            if i >= radius {
-                sum -= at(i - radius);
-            }
-        }
-    }
-    to
-}
-
-fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Slow, smooth unevenness from -1 to 1.
-fn wander(x: f32, y: f32, seed: u32) -> f32 {
-    let (left, top) = (x.floor(), y.floor());
-    let (u, v) = (ease(x - left), ease(y - top));
-    let knot = |dx: f32, dy: f32| {
-        let mut h = ((left + dx) as i32 as u32).wrapping_mul(0x9e37_79b1)
-            ^ ((top + dy) as i32 as u32).wrapping_mul(0x85eb_ca77)
-            ^ seed.wrapping_mul(0xc2b2_ae3d);
-        h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
-        (h ^ (h >> 13)) as f32 / u32::MAX as f32 * 2.0 - 1.0
-    };
-    let upper = knot(0.0, 0.0) + (knot(1.0, 0.0) - knot(0.0, 0.0)) * u;
-    let lower = knot(0.0, 1.0) + (knot(1.0, 1.0) - knot(0.0, 1.0)) * u;
-    upper + (lower - upper) * v
-}
-
-fn blend<const N: usize>(from: [f32; N], to: [f32; N], share: f32) -> [f32; N] {
-    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * share)
-}
-
-/// Lets the grain fall, one to each pixel of the drawing. `size` is a pixel's width in CSS
-/// pixels. A grain is never simply there or not: that would read as spray paint.
+/// Lets the grain fall on some rows of a drawing, one to each pixel. `size` is a pixel's
+/// width in CSS pixels.
 fn scatter(
     density: &Density,
-    (columns, rows): (usize, usize),
+    columns: usize,
+    rows: Range<usize>,
     size: f32,
     seed: usize,
     stuff: &Stuff,
     inks: &Inks,
 ) -> Vec<u8> {
     const NOTHING: f32 = 0.004;
-    let settle =
-        |amount: f32, order: f32, grain: f32| ((amount - order) * grain + amount).clamp(0.0, 1.0);
     let mesh = density.columns;
     let mut line = vec![[0.0; 3]; mesh];
-    let mut out = vec![0; columns * rows * 4];
-    for (row, pixels) in out.chunks_exact_mut(columns * 4).enumerate() {
+    let mut out = vec![0; columns * rows.len() * 4];
+    for (row, pixels) in rows.zip(out.chunks_exact_mut(columns * 4)) {
         let y = (row as f32 + 0.5) * size / MESH;
         let above = &density.points[y as usize * mesh..][..2 * mesh];
         for (column, value) in line.iter_mut().enumerate() {
             *value = blend(above[column], above[mesh + column], y.fract());
         }
-        let order_at = |down: usize| &ORDER[(row + down + seed) % TILE * TILE..][..TILE];
-        let orders = [(order_at(0), 0), (order_at(29), 53), (order_at(71), 17)];
+        let [first, second, third] = [0, 1, 2].map(|layer| Turns::on(row, seed, layer));
         for (column, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = (column as f32 + 0.5) * size / MESH;
             let [paper, shade, warm] = blend(line[x as usize], line[x as usize + 1], x.fract());
             if paper < NOTHING && shade < NOTHING {
                 continue;
             }
-            let order = |which: usize| {
-                let (tile, along) = orders[which];
-                f32::from(tile[(column + along + seed) % TILE]) * (1.0 / 255.0)
-            };
             let sheet = if paper < NOTHING {
                 0.0
             } else {
-                settle(paper, order(0), stuff.grain) * stuff.cover
+                settle(paper, first.at(column), stuff.grain) * stuff.cover
             };
             let shadow = if shade < NOTHING {
                 0.0
             } else {
-                settle(shade, order(1), 0.7) * 0.5 * (1.0 - sheet)
+                settle(shade, second.at(column), 0.7) * 0.5 * (1.0 - sheet)
             };
             let alpha = sheet + shadow;
             if alpha < NOTHING {
                 continue;
             }
-            let (bare, chance) = (1.0 - paper, order(2));
+            let (bare, chance) = (1.0 - paper, third.at(column));
             let ink = if bare > 0.25
                 && chance < stuff.flecks
                 && chance < stuff.flecks * bare.powf(stuff.rimmed)
@@ -304,7 +236,26 @@ fn scatter(
     out
 }
 
-fn draw(canvas: &HtmlCanvasElement) -> Option<()> {
+fn draw(canvas: &HtmlCanvasElement) {
+    let Some((sheet, inks)) = read(canvas) else {
+        return;
+    };
+    let full = (sheet.width + 2.0 * REACH, sheet.height + 2.0 * REACH);
+    paint(canvas, full, move |columns, size| {
+        let seed = sheet.seed as usize % 9_973;
+        let mut density = None;
+        Box::new(move |rows| match &density {
+            Some(density) => scatter(density, columns, rows, size, seed, sheet.stuff, &inks),
+            None => {
+                density = Some(sheet.density());
+                Vec::new()
+            }
+        })
+    });
+}
+
+/// Everything the page knows about a sheet, read in one go.
+fn read(canvas: &HtmlCanvasElement) -> Option<(Sheet, Inks)> {
     let sheet = canvas.parent_element()?;
     let bounds = Rect::of(&sheet);
     // Layout sizes, so a view caught mid-transform is still drawn at its real size.
@@ -320,8 +271,6 @@ fn draw(canvas: &HtmlCanvasElement) -> Option<()> {
         shade: ink(&style, "--shade")?,
         glint: ink(&style, "--swarm-glint")?,
     };
-    let root = document().document_element()?;
-    let dark = root.get_attribute("data-mode").as_deref() == Some("dark");
     let mut words = words(&sheet, bounds, zoom);
     let turned = sheet
         .query_selector(":scope > .turned, :scope > button > .turned")
@@ -344,37 +293,13 @@ fn draw(canvas: &HtmlCanvasElement) -> Option<()> {
         height,
         words,
         turn: turned.unwrap_or(0.0),
-        lean: style
-            .get_property_value("--lean")
-            .ok()
-            .and_then(|lean| lean.trim().parse().ok())
-            .unwrap_or(-0.5),
-        stuff: if dark { &HAZE } else { &WASHI },
+        lean: lean(&style),
+        stuff: if is_dark() { &HAZE } else { &WASHI },
         seed: name.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
             (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
         }),
     };
-
-    let dense = window().device_pixel_ratio().clamp(1.0, 3.0) as f32;
-    let dense = dense.min((MOST_GRAINS / (full_w * full_h)).sqrt());
-    let (columns, rows) = ((full_w * dense) as usize, (full_h * dense) as usize);
-    let pixels = scatter(
-        &sheet.density(),
-        (columns, rows),
-        1.0 / dense,
-        sheet.seed as usize % 9_973,
-        sheet.stuff,
-        &inks,
-    );
-    let (across, down) = (columns as u32, rows as u32);
-    canvas.set_width(across);
-    canvas.set_height(down);
-    let pen = canvas
-        .get_context("2d")
-        .ok()??
-        .unchecked_into::<CanvasRenderingContext2d>();
-    let image = ImageData::new_with_u8_clamped_array_and_sh(Clamped(&pixels), across, down).ok()?;
-    pen.put_image_data(&image, 0.0, 0.0).ok()
+    Some((sheet, inks))
 }
 
 /// Where the lines of writing are, and anything marked `data-ink`.
@@ -417,65 +342,17 @@ fn words(sheet: &Element, bounds: Rect, zoom: f32) -> Vec<Rect> {
     found
 }
 
-fn ink(style: &CssStyleDeclaration, name: &str) -> Option<[f32; 3]> {
-    hex(&style.get_property_value(name).ok()?)
-}
-
-/// Reads `#1c1a2e`, the only way `palette.css` writes a colour.
-fn hex(text: &str) -> Option<[f32; 3]> {
-    let digits = text.trim().strip_prefix('#')?;
-    let [_, red, green, blue] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
-    (digits.len() == 6).then(|| [red, green, blue].map(f32::from))
-}
-
 #[component]
 pub fn Ground() -> impl IntoView {
     let node = NodeRef::<html::Canvas>::new();
     let dye = Dye::expect();
-    let watch = StoredValue::new_local(None::<(ResizeObserver, Closure<dyn FnMut()>)>);
-    let waiting = StoredValue::new(None::<TimeoutHandle>);
-    let again = move || {
-        waiting.update_value(|timer| {
-            if let Some(timer) = timer.take() {
-                timer.clear();
-            }
-        });
-        if let Some(canvas) = node.get_untracked() {
-            draw(&canvas);
-        }
-    };
+    let size = measured(node);
     Effect::new(move |_| {
-        let Some(canvas) = node.get() else { return };
-        let mut drawn = false;
-        let resized = Closure::<dyn FnMut()>::new(move || {
-            // The first look must be right. After that, wait until it stops changing.
-            if !std::mem::replace(&mut drawn, true) {
-                return again();
-            }
-            let later = set_timeout_with_handle(again, std::time::Duration::from_millis(140)).ok();
-            waiting.update_value(|timer| {
-                if let Some(timer) = std::mem::replace(timer, later) {
-                    timer.clear();
-                }
-            });
-        });
-        if let Ok(observer) = ResizeObserver::new(resized.as_ref().unchecked_ref()) {
-            observer.observe(&canvas);
-            watch.set_value(Some((observer, resized)));
-        }
-    });
-    Effect::new(move |drawn_before: Option<()>| {
         dye.0.track();
-        if drawn_before.is_some() {
-            again();
-        }
-    });
-    on_cleanup(move || {
-        if let Some(timer) = waiting.try_update_value(Option::take).flatten() {
-            timer.clear();
-        }
-        if let Some((observer, _)) = watch.try_update_value(Option::take).flatten() {
-            observer.disconnect();
+        if size.get().is_some()
+            && let Some(canvas) = node.get_untracked()
+        {
+            draw(&canvas);
         }
     });
     view! { <canvas class="ground" aria-hidden="true" node_ref=node></canvas> }
@@ -547,16 +424,9 @@ mod tests {
             glint: [250.0; 3],
         };
         let density = sheet(lines(), &HAZE).density();
-        let pixels = scatter(&density, (472, 372), 1.0, 3, &HAZE, &inks);
+        let pixels = scatter(&density, 472, 0..372, 1.0, 3, &HAZE, &inks);
         let behind = &pixels[(136 * 472 + 236) * 4..][..4];
         assert!(behind[0] > 190 && (30..=51).contains(&behind[3]));
         assert_eq!(pixels[3], 0);
-    }
-
-    #[test]
-    fn colours_are_read_from_the_palette() {
-        assert_eq!(hex(" #0cc807"), Some([12.0, 200.0, 7.0]));
-        assert_eq!(hex("rgb(12, 200, 7)"), None);
-        assert_eq!(hex("#fff"), None);
     }
 }
