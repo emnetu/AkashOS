@@ -14,6 +14,7 @@ mod words;
 
 use std::{
     collections::BTreeMap,
+    fmt,
     sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
@@ -24,14 +25,28 @@ use index::{Entry, Index};
 use sample::Today;
 use store::Store;
 
-#[derive(Debug, thiserror::Error)]
+/// Errors end up in the log. The parser quotes what it was reading, so none of these
+/// passes on its words, only the kind of damage and where it is.
+#[derive(thiserror::Error)]
 pub enum FsError {
     #[error(transparent)]
     Kernel(#[from] akash_kernel::KernelError),
     #[error("store: {0}")]
     Store(String),
-    #[error("damaged record: {0}")]
-    Damaged(#[from] serde_json::Error),
+    #[error("damaged record: {:?} error at line {}, column {}", .0.classify(), .0.line(), .0.column())]
+    Damaged(serde_json::Error),
+}
+
+impl From<serde_json::Error> for FsError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Damaged(error)
+    }
+}
+
+impl fmt::Debug for FsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "FsError({self})")
+    }
 }
 
 pub type Result<T> = std::result::Result<T, FsError>;
@@ -84,7 +99,10 @@ impl AkashFs {
                 items.push(item);
             }
             // One unreadable item must not keep the person from everything else.
-            Err(error) => tracing::error!(id, %error, "left out an item that cannot be read"),
+            Err(error) => {
+                let error = FsError::from(error);
+                tracing::error!(id, %error, "left out an item that cannot be read");
+            }
         })?;
         let fs = Self {
             kernel,
