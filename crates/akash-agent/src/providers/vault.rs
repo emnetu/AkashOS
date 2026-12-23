@@ -22,12 +22,32 @@ fn slot(id: ProviderId) -> &'static str {
     }
 }
 
-// Copilot keeps its token in the CLI's keychain. We remember only the choice
-// of account and its display name.
+// Only for a fresh CLI home created by AkashOS in private memory. Desktop
+// accounts have no profile here; their credentials stay in the OS keychain.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Profile {
+    pub config: Zeroizing<String>,
+    pub settings: Option<Zeroizing<String>>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Identity {
     pub id: String,
     pub login: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Profile>,
+}
+
+pub(super) struct Record {
+    id: ProviderId,
+    sealed: Vec<u8>,
+}
+
+impl Record {
+    pub fn save(self, fs: &AkashFs) -> Call<()> {
+        fs.set_record(SPACE, slot(self.id), &self.sealed)
+            .map_err(|_| Problem::Storage)
+    }
 }
 
 // Intentionally neither Debug nor Serialize.
@@ -52,11 +72,12 @@ impl Access {
         }
     }
 
-    pub fn save(&self, fs: &AkashFs, kernel: &dyn Kernel, id: ProviderId) -> Call<()> {
+    pub fn protect(&self, kernel: &dyn Kernel, id: ProviderId) -> Call<Record> {
         let identity;
         let bytes = match (self, id) {
             (Self::Copilot(account), ProviderId::Copilot) => {
-                identity = serde_json::to_vec(account).map_err(|_| Problem::Storage)?;
+                identity =
+                    Zeroizing::new(serde_json::to_vec(account).map_err(|_| Problem::Storage)?);
                 identity.as_slice()
             }
             (Self::ApiKey(key), ProviderId::Claude | ProviderId::Gpt) => key.as_bytes(),
@@ -67,8 +88,7 @@ impl Access {
             .fill_random(&mut nonce)
             .map_err(|_| Problem::Storage)?;
         let sealed = seal(&cipher(kernel)?, id, nonce, bytes)?;
-        fs.set_record(SPACE, slot(id), &sealed)
-            .map_err(|_| Problem::Storage)
+        Ok(Record { id, sealed })
     }
 
     pub fn load(fs: &AkashFs, kernel: &dyn Kernel, id: ProviderId) -> Call<Option<Self>> {

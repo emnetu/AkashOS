@@ -1,1 +1,151 @@
-/* B: the swarm. */
+.swarm {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+[data-swarm-home] {
+  display: block;
+  position: relative;
+  flex: none;
+}
+
+/* Only the visible sheets have a cue. Leave their layout and the paper's
+   own transforms untouched while the ink changes hands. */
+[data-arrival="grain"] :is(.view-head, [data-grain], .colophon) {
+  animation: condense var(--bloom) ease-out var(--due, var(--gather)) backwards;
+}
+
+[data-arrival="grain"] .colophon {
+  --due: calc(var(--gather) + var(--stagger) * 2);
+}
+
+[data-arrival="calm"] {
+  animation: condense var(--calm) ease-out;
+}
+
+[data-releasing] {
+  pointer-events: none;
+  animation: condense var(--release) ease-out reverse both;
+}
+
+@keyframes condense {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.canvas {
+  position: absolute;
+  bottom: 4.8rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  --side: clamp(1rem, 4vw, 4rem);
+}
+
+.hanging {
+  position: relative;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 100%;
+  margin-top: var(--below, 0px);
+  padding: var(--s7) var(--side) var(--s5);
+  outline: none;
+}
+
+.hanging[data-kept] {
+  --size: min(var(--width), 100% - 2 * var(--side));
+  position: absolute;
+  z-index: 10;
+  width: var(--size);
+  left: clamp(var(--side), var(--x), 100% - var(--size) - var(--side));
+  top: var(--y);
+  min-height: 0;
+  margin-top: 0;
+  padding: 0 0 var(--s5);
+}
+
+.hanging[data-kept] .view {
+  width: 100%;
+}
+
+.hanging .view {
+  overflow: clip;
+  overflow-clip-margin: var(--side);
+}
+
+.retrace {
+  position: absolute;
+  left: var(--side);
+  top: var(--s4);
+}
+
+.canvas.awaiting .hanging:not([data-kept]) {
+  z-index: 10;
+  opacity: 0.14;
+  pointer-events: none;
+  transition: opacity var(--calm);
+}
+
+.notice-place {
+  position: fixed;
+  z-index: 32;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: var(--s5) var(--side) var(--s8);
+  animation: condense var(--release) ease-out;
+}
+
+.canvas:has(.view) .notice-place {
+  background: color-mix(in srgb, var(--ground) 94%, transparent);
+}
+
+.canvas-notice {
+  max-width: 28rem;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.canvas-notice p {
+  margin-top: var(--s4);
+  font-size: var(--t-read);
+  color: var(--ink-2);
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s5);
+  margin-top: var(--s5);
+}
+
+.canvas-notice .limit a {
+  margin-left: var(--s2);
+  color: var(--hue);
+}
+
+/* Still engraving for a lost or unavailable graphics context. */
+:root:has(.swarm[data-renderer="still"]) [data-swarm-home]::before,
+:root:has(.swarm[data-renderer="still"]) [data-swarm-home]::after {
+  content: "";
+  position: absolute;
+  inset: 7% 21%;
+  border: 2px dotted var(--swarm-ink);
+  border-radius: 58% 42% 49% 51% / 54% 58% 42% 46%;
+  transform: rotate(11deg);
+}
+
+:root:has(.swarm[data-renderer="still"]) [data-swarm-home]::after {
+  inset: 10% 26%;
+  border-color: var(--swarm-glint);
+  transform: rotate(-9deg);
+}

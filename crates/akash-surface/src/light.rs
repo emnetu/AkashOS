@@ -17,6 +17,16 @@ pub const THEMES: [(&str, &str); 5] = [
 
 const DAY_MS: i64 = 86_400_000;
 
+/// The theme and mode on the wall. Changes once their colours can be read.
+#[derive(Clone, Copy)]
+pub struct Dye(pub RwSignal<(String, bool)>);
+
+impl Dye {
+    pub fn expect() -> Self {
+        expect_context()
+    }
+}
+
 /// Keeps the root element in step with the settings and the hour.
 pub fn follow(shell: Shell) {
     let system_dark = media_query("(prefers-color-scheme: dark)");
@@ -26,13 +36,14 @@ pub fn follow(shell: Shell) {
         Appearance::Dark => true,
     });
 
+    let dye = Dye(RwSignal::new((String::new(), false)));
+    provide_context(dye);
+    let chosen = Memo::new(move |_| (shell.settings.with(|s| s.theme.clone()), dark.get()));
     Effect::new(move |_| {
-        let mode = if dark.get() { "dark" } else { "light" };
-        let _ = root().set_attribute("data-mode", mode);
-    });
-    Effect::new(move |_| {
-        let theme = shell.settings.with(|s| s.theme.clone());
+        let (theme, dark) = chosen.get();
+        let _ = root().set_attribute("data-mode", if dark { "dark" } else { "light" });
         let _ = root().set_attribute("data-theme", &theme);
+        dye.0.set((theme, dark));
     });
     Effect::new(move |_| {
         let _ = root().set_attribute(
