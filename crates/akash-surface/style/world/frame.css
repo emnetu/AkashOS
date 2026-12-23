@@ -482,6 +482,8 @@
   color: var(--w-ink-2);
 }
 
+/* A page gets its own keys. Offer Esc only when the focus is on our side. */
+.w-thing[data-id="page"]:not(:focus, :has(:focus:not(iframe))) .w-out,
 .w-thing:not([data-chosen]) .w-out {
   visibility: hidden;
 }

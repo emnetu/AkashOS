@@ -99,16 +99,16 @@ impl Start {
         }
     }
 
-    /// Whether what changed is known, or about to be.
-    pub fn tells(&self) -> bool {
-        self.now
-            .with(|now| matches!(now.known, Known::Asking | Known::Repository(_)))
-    }
-
     /// Whether there is anything to compare a file with. Nobody may have looked yet.
     pub fn has_commits(&self) -> bool {
         self.now
             .with(|now| !matches!(now.known, Known::Folder | Known::Trouble(_)))
+    }
+
+    /// Whether what changed is known, or about to be.
+    pub fn tells(&self) -> bool {
+        self.now
+            .with(|now| matches!(now.known, Known::Asking | Known::Repository(_)))
     }
 
     async fn read(self, project_id: ProjectId) {
@@ -319,21 +319,16 @@ fn Changed(work: Work, change: Change) -> impl IntoView {
         notes.push("Staged");
     }
     let note = (!notes.is_empty()).then(|| view! { <small>{notes.join(" · ")}</small> });
-    // What is gone can't be opened.
-    if kind == Some(ChangeKind::Deleted) {
-        return view! { <p class="w-work-change"><code>{path}</code>{note}</p> }.into_any();
-    }
     let field = format!("row-{path}");
-    let open = {
+    let compare = {
         let path = path.clone();
-        move |_| work.open(&path, None)
+        move |_| work.compare(Some(path.clone()))
     };
     view! {
-        <button class="w-work-change" data-field=field data-first on:click=open>
+        <button class="w-work-change" data-field=field data-first on:click=compare>
             <Sign icon=Icon::File />
             <code class="link">{path}</code>
             {note}
         </button>
     }
-    .into_any()
 }

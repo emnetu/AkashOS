@@ -22,6 +22,7 @@ use tokio::{
 
 use crate::{
     Agent, Agents, Brief, Desk, Error, Result, called,
+    outlook::Looks,
     practice::Practice,
     question::{Asked, cause, choice_of, same, sentence, told, written},
     store::{Record, Store, Write},
@@ -49,6 +50,7 @@ pub(crate) struct Office {
     pub places: Vec<Place>,
     pub agents: Arc<dyn Agents>,
     pub checkpoints: Arc<Checkpoints>,
+    pub looks: Looks,
     pub runtime: Handle,
     /// One result at a time goes into a project.
     pub applying: Mutex<()>,
@@ -291,6 +293,7 @@ impl Office {
         Ok(Self {
             kernel,
             store,
+            looks: Looks::new(&places),
             places,
             agents,
             checkpoints,
@@ -317,6 +320,12 @@ impl Office {
 
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
+    }
+
+    pub fn asked_for(&self, project: &ProjectId) -> Result<&Place> {
+        let mut places = self.places.iter();
+        let place = places.find(|place| place.id == *project);
+        place.ok_or(Error::Missing("This project isn't there any more."))
     }
 
     pub fn place(&self, identity: &str) -> Option<&Place> {
@@ -546,7 +555,7 @@ impl Office {
         let working = shown.runs.values().filter(|live| live.worker.is_some());
         if working.count() >= AT_ONCE {
             return Err(Error::Full(
-                "16 agents are at work already. Stop one, or wait until one is finished.",
+                "16 agents are at work, the most there can be. Stop one, or wait.",
             ));
         }
         Ok(())

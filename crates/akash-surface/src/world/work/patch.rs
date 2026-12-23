@@ -10,6 +10,7 @@ use web_sys::{Element, HtmlElement, Node};
 
 use super::{
     lines::{BLOCK, Block, Sheet, letter_at, new},
+    syntax::Painter,
     text::{Line, Moved, units},
 };
 
@@ -56,6 +57,7 @@ impl Sheet {
                 let row = block.element.children().item((line - block.first) as u32);
                 if let Some(row) = row {
                     write(&row, &text.lines()[line]);
+                    self.painter.row(&row);
                 }
             }
             self.widen(&text.lines()[moved.line..moved.line + moved.new]);
@@ -78,7 +80,7 @@ impl Sheet {
                 let going = end.min(block.first + block.count) - block.first - start;
                 let coming = std::mem::take(&mut coming);
                 if block.filled.get() {
-                    exchange(&block.element, start, going, coming);
+                    exchange(&self.painter, &block.element, start, going, coming);
                 }
                 block.count = block.count + coming.len() - going;
             }
@@ -90,7 +92,7 @@ impl Sheet {
             }
         }
         blocks.retain(|block| block.count > 0);
-        let more = split(&mut blocks, from);
+        let more = split(&self.painter, &mut blocks, from);
         let mut first = blocks[from].first;
         for block in &mut blocks[from..] {
             if block.first != first {
@@ -200,12 +202,13 @@ pub(super) fn write(row: &Element, line: &Line) {
 }
 
 /// Puts new rows in place of others, and keeps as many as it can.
-fn exchange(block: &HtmlElement, start: usize, going: usize, coming: &[Line]) {
+fn exchange(painter: &Painter, block: &HtmlElement, start: usize, going: usize, coming: &[Line]) {
     let rows = block.children();
     let stays = going.min(coming.len());
     for (at, line) in coming.iter().enumerate().take(stays) {
         if let Some(row) = rows.item((start + at) as u32) {
             write(&row, line);
+            painter.row(&row);
         }
     }
     let next = rows.item((start + stays) as u32);
@@ -214,6 +217,7 @@ fn exchange(block: &HtmlElement, start: usize, going: usize, coming: &[Line]) {
         for _ in stays..going {
             let Some(old) = row else { break };
             row = old.next_element_sibling();
+            painter.forget(&old);
             old.remove();
         }
         return;
@@ -223,23 +227,27 @@ fn exchange(block: &HtmlElement, start: usize, going: usize, coming: &[Line]) {
         let row = new("div", "w-work-line");
         write(&row, line);
         let _ = block.insert_before(&row, before);
+        painter.row(&row);
     }
 }
 
 /// A block that grew too long becomes several. Says how many came.
-fn split(blocks: &mut Vec<Block>, at: usize) -> usize {
+fn split(painter: &Painter, blocks: &mut Vec<Block>, at: usize) -> usize {
     let mut more = 0;
     while let Some(block) = blocks.get_mut(at).filter(|block| block.count > 2 * BLOCK) {
         // From the end, so that what was there keeps its place.
         let count = BLOCK;
         block.count -= count;
         let next = Block::new(block.first + block.count, count);
+        let _ = block.element.after_with_node_1(&next.element);
         if block.filled.get() {
             let rows = block.element.children();
             if let Some(mut row) = rows.item(block.count as u32) {
                 loop {
                     let after = row.next_element_sibling();
                     let _ = next.element.append_child(&row);
+                    // Its colours were lost on the way.
+                    painter.row(&row);
                     match after {
                         Some(after) => row = after,
                         None => break,
@@ -247,8 +255,8 @@ fn split(blocks: &mut Vec<Block>, at: usize) -> usize {
                 }
             }
             next.filled.set(true);
+            painter.block(&next.element);
         }
-        let _ = block.element.after_with_node_1(&next.element);
         blocks.insert(at + 1, next);
         more += 1;
     }

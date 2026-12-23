@@ -4,6 +4,7 @@ use leptos::{either::Either, html, prelude::*};
 
 use super::{
     clash::Choice,
+    draft::Standing,
     find::{FILE, FIND},
     head::{Head, stay},
     lines::Lines,
@@ -87,6 +88,13 @@ fn Opened(work: Work, file: File) -> impl IntoView {
         State::Refused(refusal) => Some(refusal),
         State::Loading | State::Ready => None,
     });
+    let is_blank = Memo::new(move |_| {
+        file.turn.track();
+        file.draft.edits.track();
+        file.state.get() == State::Ready
+            && file.draft.standing.get() == Standing::Saved
+            && file.text.with_value(Text::is_empty)
+    });
     view! {
         <article
             class="w-work-file"
@@ -107,6 +115,9 @@ fn Opened(work: Work, file: File) -> impl IntoView {
                         <Choice work file />
                         <Show when=move || file.state.get() == State::Loading>
                             <p class="w-work-opening w-work-late">"Opening"</p>
+                        </Show>
+                        <Show when=move || is_blank.get()>
+                            <p class="source w-work-blank">"Type to start a draft."</p>
                         </Show>
                     }),
                 }}

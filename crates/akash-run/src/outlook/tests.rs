@@ -1,0 +1,109 @@
+use akash_proto::{MayChange, ProviderId, RunAbout, RunState, RunWith};
+use tokio::time::advance;
+
+use super::*;
+use crate::{
+    hostile::with_secrets,
+    lab::{Lab, finish, shop, start, until_it, wait},
+};
+
+fn plan(may_change: MayChange) -> RunPlan {
+    RunPlan {
+        project_id: shop(),
+        about: None,
+        may_change,
+        with: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_stays_out_is_known_before_anything_starts() {
+    use LeftOutWhy::{Git, HoldsKey, Private, Unsafe};
+    let lab = with_secrets();
+    let runs = lab.open().await;
+    let preview = runs.preview(plan(MayChange::Everything)).unwrap();
+    let left_out = preview
+        .left_out
+        .iter()
+        .map(|left| (&left.path[..], left.why));
+    let expected = [
+        (".env", Private),
+        (".git/", Git),
+        ("same.txt", Unsafe),
+        ("way-out", Unsafe),
+        ("web/backup.txt", HoldsKey),
+        ("web/server.pem", Private),
+    ];
+    assert_eq!(left_out.collect::<Vec<_>>(), expected);
+    assert_eq!((preview.left_out_count, preview.whole), (6, true));
+    assert_eq!(preview.hurdles, []);
+    assert_eq!(runs.since(0).runs, []);
+
+    let run = start(&runs, vec![finish()]);
+    let run = until_it(&runs, &run, RunState::Ready).await;
+    assert_eq!(run.left_out, 6);
+    assert_eq!(runs.get(&run.run_id).unwrap().left_out, preview.left_out);
+}
+
+#[tokio::test]
+async fn every_gap_says_what_is_wrong_with_it() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    for _ in 0..16 {
+        start(&runs, vec![wait(60_000)]);
+    }
+    let names = ["bookings/", "hours.toml", "Hours.toml"];
+    let paths = names.map(String::from).into();
+    let mut plan = plan(MayChange::Only { paths });
+    plan.about = Some(RunAbout {
+        path: "ours.toml".into(),
+        line: 1,
+        lines: vec![],
+        revision: None,
+    });
+    let provider = ProviderId::Gpt;
+    plan.with = Some(RunWith::Model { provider });
+    let hurdles = runs.preview(plan).unwrap().hurdles;
+    let hurdles = hurdles
+        .iter()
+        .map(|h| (h.at, h.path.as_deref(), &h.says[..]));
+    let expected = [
+        (
+            RunGap::About,
+            Some("ours.toml"),
+            "There is no ours.toml in your project as it is saved.",
+        ),
+        (
+            RunGap::MayChange,
+            Some("bookings/"),
+            "There's nothing called “bookings/” in shop.",
+        ),
+        (
+            RunGap::MayChange,
+            Some("Hours.toml"),
+            "There's no “Hours.toml”, but there is “hours.toml”.",
+        ),
+        (RunGap::With, None, "Nobody is signed in."),
+        (
+            RunGap::Room,
+            None,
+            "16 agents are at work, the most there can be. Stop one, or wait.",
+        ),
+    ];
+    assert_eq!(hurdles.collect::<Vec<_>>(), expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_is_used_again_only_for_a_moment() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let left_out = || {
+        let preview = runs.preview(plan(MayChange::Everything));
+        preview.unwrap().left_out_count
+    };
+    let before = left_out();
+    std::fs::write(lab.project().join(".env"), "").unwrap();
+    assert_eq!(left_out(), before);
+    advance(FRESH).await;
+    assert_eq!(left_out(), before + 1);
+}

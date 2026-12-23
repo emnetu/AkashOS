@@ -189,6 +189,10 @@ fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
                 "Open outside"
             </a>
             <button class="link tail" on:click=move |_| page.show(world, thing, None)>"Close preview"</button>
+            <button class="link" hidden=move || state.get() != WebState::Answered
+                on:click=move |_| focus::to_thing(world, thing)>
+                "Back to AkashOS"
+            </button>
         </div>
         <ServerCheck server state />
         <Show when=move || state.get() == WebState::Answered fallback=move || view! {
@@ -203,6 +207,7 @@ fn Preview(server: DevServer, page: Page, thing: Thing) -> impl IntoView {
                 prop:credentialless=true referrerpolicy="no-referrer"
                 style="border:0;flex:1;min-height:0;width:100%;border-radius:var(--inner)"
                 src=server.url()></iframe>
+            <small>"From the first control on the page, " <kbd>"Shift Tab"</kbd> " returns to the bar above."</small>
             <small>"If this page needs storage or blocks previews, open it outside."</small>
         </Show>
     }
