@@ -391,8 +391,32 @@ fn everything(page: Page) -> AnyView {
     .into_any()
 }
 
-/// The bin: a filter that is there as long as anything is deleted.
+/// The way to the versions of the project someone is in, and the bin: a filter that is there
+/// as long as anything is deleted.
 fn filters(page: Page, is_bin: Memo<bool>) -> impl IntoView {
+    let world = page.world;
+    let project = Memo::new(move |_| {
+        world.at.track();
+        let place = world.here().filter(|_| !world.sample)?;
+        place.project.get().map(|_| place)
+    });
+    let versions = move |place: Place| {
+        let show = move |event: MouseEvent| {
+            page.list.wanted.update(|of| of.bin = false);
+            page.versions.begin(Some(place), None);
+            spawn_local(page.versions.look());
+            page.hold(&event);
+        };
+        view! {
+            <button
+                class="secondary"
+                on:mousedown=move |event| page.hold(&event)
+                on:click=show
+            >
+                {move || format!("Earlier versions of {}", place.called())}
+            </button>
+        }
+    };
     let bin = Bin::of(page.world);
     let count = Memo::new(move |_| bin.items.with(|items| items.len()));
     // The caret goes back to the field, so Enter is for the line someone is at.
@@ -401,8 +425,9 @@ fn filters(page: Page, is_bin: Memo<bool>) -> impl IntoView {
         page.hold(&event);
     };
     view! {
-        <Show when=move || is_bin.get() || count.get() != 0>
-            <div class="w-system-filters">
+        <div class="w-system-filters">
+            {move || project.get().map(versions)}
+            <Show when=move || is_bin.get() || count.get() != 0>
                 <button
                     class="secondary"
                     aria-pressed=move || is_bin.get().to_string()
@@ -412,8 +437,8 @@ fn filters(page: Page, is_bin: Memo<bool>) -> impl IntoView {
                     {move || is_bin.get().then(|| view! { <Sign icon=Icon::Check /> })}
                     {move || format!("Deleted: {}", count.get())}
                 </button>
-            </div>
-        </Show>
+            </Show>
+        </div>
     }
 }
 

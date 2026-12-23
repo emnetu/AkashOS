@@ -7,6 +7,7 @@ use crate::{
     intent::Day,
 };
 
+mod about;
 mod answers;
 mod glance;
 mod offers;

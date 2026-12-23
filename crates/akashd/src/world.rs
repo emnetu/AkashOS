@@ -5,6 +5,7 @@
 
 use std::{
     collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -55,9 +56,17 @@ struct Known {
     spot: Option<Spot>,
 }
 
+/// How a place stands, and a number for everything that was read to say so.
+#[derive(Clone, PartialEq)]
+struct Seen {
+    standing: Standing,
+    read: u64,
+}
+
 pub struct Standings {
-    seen: Mutex<HashMap<PlaceId, Standing>>,
-    /// Counts up whenever a place says something else than before.
+    seen: Mutex<HashMap<PlaceId, Seen>>,
+    /// Counts up whenever something else was read in a place than before, also when the
+    /// sentence about it stays the same: one commit follows another.
     changed: watch::Sender<u64>,
     /// Held during a look. When the next one makes sense.
     looking: tokio::sync::Mutex<Option<Instant>>,
@@ -72,13 +81,13 @@ impl Standings {
         }
     }
 
-    fn seen(&self) -> MutexGuard<'_, HashMap<PlaceId, Standing>> {
+    fn seen(&self) -> MutexGuard<'_, HashMap<PlaceId, Seen>> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set(&self, place: PlaceId, standing: Standing) {
-        let before = self.seen().insert(place, standing.clone());
-        if before.as_ref() != Some(&standing) {
+    fn set(&self, place: PlaceId, now: Seen) {
+        let before = self.seen().insert(place, now.clone());
+        if before.as_ref() != Some(&now) {
             self.changed.send_modify(|count| *count += 1);
         }
     }
@@ -102,8 +111,8 @@ pub async fn look(services: &Arc<Services>) {
             return;
         }
         for project in projects {
-            let standing = standing(&services, &project).await;
-            services.standings.set(project.place, standing);
+            let seen = see(&services, &project).await;
+            services.standings.set(project.place, seen);
         }
         *next = Some(Instant::now() + FRESH.max(began.elapsed() * SHARE));
     });
@@ -149,10 +158,14 @@ fn files(services: Arc<Services>) -> impl Stream<Item = ()> {
     })
 }
 
-async fn standing(services: &Services, project: &GrantedProject) -> Standing {
+async fn see(services: &Services, project: &GrantedProject) -> Seen {
     let project_id = project.project_id.clone();
+    let mut read = DefaultHasher::new();
     let (line, pace) = match services.live.repository(ProjectRef { project_id }).await {
-        Ok(repository) => git(&repository),
+        Ok(repository) => {
+            serde_json::to_vec(&repository).ok().hash(&mut read);
+            git(&repository)
+        }
         // Without a repository there is nothing to report, and that is no fault.
         Err(Error::Missing) => (String::new(), Pace::Quiet),
         Err(Error::Busy) => match services.standings.seen().get(&project.place) {
@@ -164,11 +177,15 @@ async fn standing(services: &Services, project: &GrantedProject) -> Standing {
             Pace::Quiet,
         ),
     };
-    Standing {
+    let standing = Standing {
         line,
         since_ms: None,
         pace,
         needs: Vec::new(),
+    };
+    Seen {
+        standing,
+        read: read.finish(),
     }
 }
 
@@ -241,7 +258,7 @@ impl Services {
             let files = self.standings.seen().get(&project.place).cloned();
             let agents = self.runs.standing(&project.project_id);
             places.push(Place {
-                standing: overlay(files.unwrap_or_else(quiet), agents),
+                standing: overlay(files.map_or_else(quiet, |s| s.standing), agents),
                 id: project.place,
                 project: Some(project.project_id),
                 name: place.name,

@@ -203,7 +203,7 @@ pub(super) fn written_in(text: &str) -> bool {
 }
 
 /// Whether this word was written like a name.
-pub(super) fn is_name(word: &str) -> bool {
+pub(crate) fn is_name(word: &str) -> bool {
     written(word)
 }
 
