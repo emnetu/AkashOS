@@ -187,6 +187,10 @@ complete search, not that another page is available.
 
 ## Local repository
 
+Repository status, comparisons, history and branch lists take turns. A request
+waits up to two seconds for the current scan without taking a file worker.
+If its turn does not come or no worker is free, it returns 429.
+
 For two texts outside a repository, use
 `akash_diff::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
 `akash-diff` builds for WebAssembly without the service or kernel.
