@@ -99,13 +99,14 @@ fn Window() -> impl IntoView {
     });
     let error = world.shell.connection.boot_error;
     let size = move |of: fn(&Settings) -> u8| world.shell.settings.with(of).to_string();
-    // In another size everything is laid out anew, also where someone is.
-    Effect::new(move |was: Option<u8>| {
-        let size = world.shell.settings.with(|settings| settings.text_size);
+    // In another size everything is laid out anew, also where someone is. A column of code
+    // is wider with larger letters, and a heading is higher once it has been drawn.
+    let sizes = |settings: &Settings| (settings.text_size, settings.code_size);
+    Effect::new(move |was: Option<(u8, u8)>| {
+        let size = world.shell.settings.with(sizes);
         if was.is_some_and(|was| was != size) {
-            for place in world.drawn.get_untracked() {
-                world.come(place);
-            }
+            world.measure_again();
+            world.fit(world.view.screen());
         }
         size
     });
@@ -115,6 +116,7 @@ fn Window() -> impl IntoView {
             data-testid="world"
             style=("--w-size", move || size(|settings| settings.text_size))
             style=("--w-code-size", move || size(|settings| settings.code_size))
+            style=("--beside", move || format!("{}px", world.room.with(|room| room.margin().w)))
             data-ready=move || world.ready.get()
             data-near=move || world.near.get()
             data-moving=move || world.view.moving.get()
