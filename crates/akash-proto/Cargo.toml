@@ -8,6 +8,7 @@ repository.workspace = true
 [dependencies]
 schemars.workspace = true
 serde.workspace = true
+url = "2"
 
 [dev-dependencies]
 serde_json.workspace = true
