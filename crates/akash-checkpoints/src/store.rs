@@ -35,6 +35,7 @@ const BECAME: TableDefinition<&[u8; 32], u64> = TableDefinition::new("became");
 const KEY: &str = "key";
 const NEXT: &str = "next";
 const GOING: &str = "going";
+const DRAFTS: &str = "drafts";
 
 /// With its seal and its name, a full piece just fits into 1 MiB, one page of the database.
 pub(crate) const PIECE: usize = (1 << 20) - 128;
@@ -217,6 +218,16 @@ impl View<'_> {
         going.transpose().map_err(|_| Error::Damaged)
     }
 
+    /// How the names start of what was perhaps left half done in the project.
+    pub fn drafts(&self) -> Result<Vec<String>> {
+        let drafts = self.about.get(DRAFTS)?;
+        let drafts = drafts.map(|drafts| serde_json::from_slice(drafts.value()));
+        Ok(drafts
+            .transpose()
+            .map_err(|_| Error::Damaged)?
+            .unwrap_or_default())
+    }
+
     pub fn piece(&self, name: &Name) -> Result<Vec<u8>> {
         let sealed = self.pieces.get(&name.0)?.ok_or(Error::Damaged)?;
         self.keys.unseal(name, sealed.value())
@@ -299,6 +310,18 @@ impl Change<'_> {
             }
             None => drop(about.remove(GOING)?),
         }
+        Ok(())
+    }
+
+    /// See [`View::drafts`].
+    pub fn drafts(&self, drafts: &[String]) -> Result<()> {
+        let mut about = self.write.open_table(ABOUT)?;
+        if drafts.is_empty() {
+            about.remove(DRAFTS)?;
+            return Ok(());
+        }
+        let drafts = serde_json::to_vec(drafts).map_err(|_| Error::Damaged)?;
+        about.insert(DRAFTS, drafts.as_slice())?;
         Ok(())
     }
 

@@ -18,7 +18,7 @@ use std::{fmt, slice};
 use akash_proto::{
     Actor, HISTORY_BYTES, HISTORY_DAYS, History, HistoryEntry, HistoryQuery, HistoryTarget,
     HistoryVersion, Item, ItemId, ItemKind, PastChange, Placement, RecordedSetting, Setting,
-    Settings, UndoOutcome,
+    Settings, Since, UndoOutcome,
 };
 use redb::{Key, ReadTransaction, ReadableTable, TableDefinition, Value};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -174,7 +174,7 @@ impl By<'_> {
         if replaced.is_some() && before.is_none() {
             return Ok(None);
         }
-        if !store.past(&row)?.can_undo {
+        if !store.past(&row, now_ms)?.can_undo {
             return Ok(Some(UndoOutcome::ChangedSince { now, before }));
         }
         let undo = fs.record_as(&self.actor, |recording| {
@@ -234,6 +234,11 @@ impl AkashFs {
             limit => limit.min(MOST),
         };
         let now_ms = self.kernel.now_ms();
+        let words = query.words.to_lowercase();
+        let says = |row: &Row| {
+            let sentence = row.sentence.to_lowercase();
+            words.split_whitespace().all(|word| sentence.contains(word))
+        };
         let store = self.store.read()?;
         let (_, _, left_early_ms) = store.totals()?;
         let mut history = History {
@@ -243,10 +248,15 @@ impl AkashFs {
         for row in rows_before(&store, query.before.unwrap_or(u64::MAX), now_ms)? {
             let row = row?;
             let is_someone_else = query.by.is_some_and(|who| who != row.by.who());
-            if is_someone_else || query.bin && row.after.is_some() {
+            let is_told_elsewhere = query.without_undos && !query.bin && row.undoes.is_some();
+            if is_someone_else
+                || is_told_elsewhere
+                || query.bin && row.after.is_some()
+                || !says(&row)
+            {
                 continue;
             }
-            let change = store.past(&row)?;
+            let change = store.past(&row, now_ms)?;
             if query.bin && change.bin_until_ms.is_none() {
                 continue;
             }
@@ -260,17 +270,40 @@ impl AkashFs {
     }
 
     /// The newest change that can be undone, for "undo that". Its sentence says what it was:
-    /// "Deleted Lease draft". An undo is a change too, so asking for this and undoing it
-    /// twice leaves everything as it was. What AkashOS did on its own is passed over, because
-    /// nobody means that.
+    /// "Deleted Lease draft". Undos are passed over, so asking for this and undoing it again
+    /// and again goes further and further back. What AkashOS did on its own is passed over
+    /// too, because nobody means that.
     pub fn newest_undoable(&self) -> Result<Option<PastChange>> {
+        self.newest(|_, row| Ok(row.undoes.is_none()))
+    }
+
+    /// The newest undo that can be undone itself, for "bring that back". Asking for this and
+    /// undoing it again and again brings back one change after the other, beginning with the
+    /// one that was undone last.
+    pub fn newest_undone(&self) -> Result<Option<PastChange>> {
+        let now_ms = self.kernel.now_ms();
+        self.newest(|store, row| {
+            let Some(undone) = row.undoes else {
+                return Ok(false);
+            };
+            // An undo of an undo is what brought something back.
+            let undone = store.row(undone, now_ms)?;
+            Ok(undone.is_none_or(|undone| undone.undoes.is_none()))
+        })
+    }
+
+    fn newest(
+        &self,
+        is_meant: impl Fn(&ReadTransaction, &Row) -> Result<bool>,
+    ) -> Result<Option<PastChange>> {
+        let now_ms = self.kernel.now_ms();
         let store = self.store.read()?;
-        for row in rows_before(&store, u64::MAX, self.kernel.now_ms())? {
+        for row in rows_before(&store, u64::MAX, now_ms)? {
             let row = row?;
-            if row.by == Actor::AkashOs {
+            if row.by == Actor::AkashOs || !is_meant(&store, &row)? {
                 continue;
             }
-            let change = store.past(&row)?;
+            let change = store.past(&row, now_ms)?;
             if change.can_undo {
                 return Ok(Some(change));
             }
@@ -282,9 +315,10 @@ impl AkashFs {
         let Some(seq) = seq else {
             return Ok(None);
         };
+        let now_ms = self.kernel.now_ms();
         let store = self.store.read()?;
-        let row = store.row(seq, self.kernel.now_ms())?;
-        row.map(|row| store.past(&row)).transpose()
+        let row = store.row(seq, now_ms)?;
+        row.map(|row| store.past(&row, now_ms)).transpose()
     }
 
     /// Does `work` as one change with its entries in the history, and returns the number of
@@ -710,10 +744,46 @@ trait Reads {
         Ok(value)
     }
 
+    /// The change that led a thing away from where `row` had led it, for the last time.
+    /// `None` if there is no entry for that, or not any more.
+    fn led_away(&self, row: &Row, now_ms: i64) -> Result<Option<Row>> {
+        let address = address(&row.target);
+        let states = self.table(STATES)?;
+        let since = (address.as_str(), row.seq)..=(address.as_str(), u64::MAX);
+        let mut newer = None;
+        for change in states.range(since).map_err(broken)?.rev() {
+            let (change, state) = change.map_err(broken)?;
+            if state.value() == row.to {
+                break;
+            }
+            newer = Some(change.value().1);
+        }
+        newer.map_or(Ok(None), |seq| self.row(seq, now_ms))
+    }
+
     /// A change as it is shown. Undoing goes by this as well.
-    fn past(&self, row: &Row) -> Result<PastChange> {
+    fn past(&self, row: &Row, now_ms: i64) -> Result<PastChange> {
         let (last, state) = self.last(&address(&row.target))?;
-        let can_undo = state == row.to && hash(self.stored(&row.target)?.as_deref()) == row.after;
+        let stored = hash(self.stored(&row.target)?.as_deref());
+        let is_as_left_by = |row: &Row| state == row.to && stored == row.after;
+        let can_undo = is_as_left_by(row);
+        let since = match can_undo {
+            true => None,
+            false => Some(match self.led_away(row, now_ms)? {
+                // Only an undo leads back to where a thing was before.
+                Some(undo) if undo.to == row.from => Since::Undone {
+                    at_ms: undo.at_ms,
+                    by: is_as_left_by(&undo).then_some(undo.seq),
+                },
+                newer => Since::Changed {
+                    removed: newer
+                        .as_ref()
+                        .map_or(&stored, |newer| &newer.after)
+                        .is_none(),
+                    at_ms: newer.map(|newer| newer.at_ms),
+                },
+            }),
+        };
         let in_bin = can_undo && row.after.is_none() && last == row.seq;
         Ok(PastChange {
             seq: row.seq,
@@ -723,6 +793,8 @@ trait Reads {
             name: row.name.clone(),
             target: row.target.clone(),
             can_undo,
+            since,
+            removed: row.after.is_none(),
             undoes: row.undoes,
             bin_until_ms: in_bin.then_some(row.at_ms + KEPT_MS),
         })

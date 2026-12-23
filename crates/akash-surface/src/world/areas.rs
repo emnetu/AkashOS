@@ -55,7 +55,7 @@ use super::{
     system, work,
 };
 pub use super::{
-    agents::{needs, open_need},
+    agents::{ProjectLine, needs, open_need},
     ask::{
         found::{Found, Row, grouped},
         words::Words,
@@ -87,6 +87,11 @@ impl Body {
         }
     }
 
+    /// Whether someone judges here how large something looks, as in the settings.
+    pub fn shows_sizes(&self) -> bool {
+        matches!(self, Body::System(_))
+    }
+
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
             Body::System(body) => body.draw(world, thing),
@@ -105,6 +110,18 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     let mut things = work::things_in(world, place);
     things.extend(agents::things_in(world, place));
     things
+}
+
+/// What is going on in a project, for the sheet while few projects share it: what has
+/// changed, the latest commits, what runs. `room` is how many rows a list may have there.
+/// Without it a project has its name, its sentence and its question.
+pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
+    world.sample.then(|| sample::brief(world, place, room))
+}
+
+/// The way to any file, at the right end of a heading: of one project, or of all of them.
+pub fn find_file(_world: World, _place: Option<Place>) -> Option<AnyView> {
+    None
 }
 
 /// Carries out a deed that belongs to an area. Gives it back if none of them knows it.

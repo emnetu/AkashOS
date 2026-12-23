@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, named, show, type, use } from "./day-ui.mjs";
+import { action, answer, ask, named, onScreen, show, type, use } from "./day-ui.mjs";
 import { pauseLine } from "./day-work.mjs";
 
 const task = "Add a note to the project.";
@@ -123,6 +123,22 @@ export async function servicePractice(boot) {
   return undone(project_id, run_id);
 }
 
+export async function openReview(page) {
+  const reply = page.getByRole("region", { name: "What became of your answer" });
+  const receipt = action(reply, /^Review the result$/);
+  const flag = action(page, /^\d+ needs? you\b.*F8/i);
+  const place = page.getByRole("region", { name: projectName, exact: true });
+  const heading = action(place, /^Review it$/);
+  await show(receipt.or(flag).or(heading), "a way to review the practice result");
+  for (const [button, label] of [[receipt, "Review the result"], [flag, "F8 flag"], [heading, "Review it"]]) {
+    if (await onScreen(button)) {
+      await button.click();
+      return label;
+    }
+  }
+  assert.fail("No review action is in sight after answering practice.");
+}
+
 async function readChanges(page, changes, photo) {
   const panel = page.getByRole("region", { name: "Review the result", exact: true });
   const fromAgent = action(page.getByRole("region", { name: "Following the agent" }), /^Review the result$/);
@@ -211,15 +227,12 @@ export async function practice({ page, boot, photo, confirm, probe }, whileWorki
   await show(reply.getByText(offer.option.answer), "the answer I gave");
   await show(reply.getByRole("status").filter({ hasText: note }), "where the answer was used");
   await photo("answer");
-  const place = page.getByRole("region", { name: projectName, exact: true });
-  const open = action(place, /^Review it$/).or(action(page, /^Review the result$/));
-  await show(open, "a way to review the practice result");
-  await open.first().click();
+  const opened = await openReview(page);
   const { changes } = await probe(() => review(offer)).catch(async error => {
     if (!(error instanceof NotBuilt)) throw error;
     const unavailable = page.getByText(/there is no work to judge/i);
     await show(unavailable.or(page.getByRole("region", { name: "Following the agent" })), "the review response");
-    throw new NotBuilt('Answered the practice question. "Review it" opened the agent, not the changes.');
+    throw new NotBuilt(`Answered the practice question. "${opened}" opened the agent, not the changes.`);
   });
   const apply = await readChanges(page, changes, photo);
   await probe(() => absent(project_id));

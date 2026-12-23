@@ -13,7 +13,12 @@ use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
 
-use super::{answers, areas, flag, focus::Why, state::World};
+use super::{
+    answers, areas, flag,
+    focus::Why,
+    icon::{Icon, Sign},
+    state::World,
+};
 use found::{Found, PAGE};
 use meant::Meant;
 use words::Words;
@@ -318,49 +323,57 @@ pub fn Field() -> impl IntoView {
     };
     let nothing = move || asking.open.get() && count() == 0 && found.with(Option::is_none);
     let asks = move || found.with(|found| found.as_ref()?.asks);
+    let shows = move || count() > 0 || nothing() || found.with(Option::is_some);
+    // In a text a stroke is one, so there it takes two keys.
+    let key = move || match world.at.get().thing {
+        Some(_) => "Ctrl K",
+        None => "/",
+    };
     view! {
         <div class="w-ask" data-open=move || asking.open.get() on:focusout=left>
-            <found::Line found chosen=row turn=turn />
-            <div
-                class="w-entries"
-                id="w-entries"
-                role="listbox"
-                aria-label=move || match found.with(Option::is_some) {
-                    true => "Files, lines and actions",
-                    false => "What you can do",
-                }
-            >
-                {move || {
-                    entries
-                        .get()
-                        .into_iter()
-                        .enumerate()
-                        .map(|(at, offer)| {
-                            let chosen = Signal::derive(move || chosen.get() == at);
-                            view! { <Entry at offer chosen /> }
-                        })
-                        .collect_view()
-                }}
-                {move || {
-                    let (first, rows) = page.get();
-                    rows.into_iter()
-                        .zip(first..)
-                        .map(|(row, at)| {
-                            let chosen = Signal::derive(move || chosen.get() == at);
-                            view! { <Match at row chosen count=Signal::derive(count) take=take /> }
-                        })
-                        .collect_view()
-                }}
+            <div class="w-ask-more" hidden=move || !asking.open.get() || !shows()>
+                <found::Line found chosen=row turn=turn />
+                <div
+                    class="w-entries"
+                    id="w-entries"
+                    role="listbox"
+                    aria-label=move || match found.with(Option::is_some) {
+                        true => "Files, lines and actions",
+                        false => "What you can do",
+                    }
+                >
+                    {move || {
+                        entries
+                            .get()
+                            .into_iter()
+                            .enumerate()
+                            .map(|(at, offer)| {
+                                let chosen = Signal::derive(move || chosen.get() == at);
+                                view! { <Entry at offer chosen /> }
+                            })
+                            .collect_view()
+                    }}
+                    {move || {
+                        let (first, rows) = page.get();
+                        rows.into_iter()
+                            .zip(first..)
+                            .map(|(row, at)| {
+                                let chosen = Signal::derive(move || chosen.get() == at);
+                                view! { <Match at row chosen count=Signal::derive(count) take=take /> }
+                            })
+                            .collect_view()
+                    }}
+                </div>
+                <p class="w-nothing" role="status">
+                    {move || {
+                        nothing()
+                            .then_some(
+                                "Nothing here has that name. This window can't answer questions yet.",
+                            )
+                    }}
+                </p>
             </div>
-            <p class="w-nothing" role="status">
-                {move || {
-                    nothing()
-                        .then_some(
-                            "Nothing here has that name. This window can't answer questions yet.",
-                        )
-                }}
-            </p>
-            <div class="w-ask-line">
+            <label class="w-ask-line" on:pointerdown=move |_| asking.open(world)>
                 <input
                     node_ref=asking.field
                     type="text"
@@ -371,18 +384,20 @@ pub fn Field() -> impl IntoView {
                     aria-controls="w-entries"
                     aria-expanded=move || (count() > 0).to_string()
                     aria-activedescendant=move || (count() > 0).then(|| format!("w-entry-{}", chosen.get()))
-                    placeholder="Ask, or say what to do"
+                    placeholder=move || {
+                        if asking.open.get() { "A project, or what to do" } else { "Type to ask" }
+                    }
                     autocomplete="off"
                     spellcheck="false"
                     maxlength=akash_cards::MAX_REQUEST
                     prop:value=move || asking.text.get()
-                    on:pointerdown=move |_| asking.open(world)
                     on:focus=move |_| asking.open(world)
                     on:input=move |event| asking.write(event_target_value(&event))
                     on:keydown=press
                 />
-                <kbd>"Ctrl K"</kbd>
-            </div>
+                <kbd>{key}</kbd>
+                <Sign icon=Icon::Return />
+            </label>
         </div>
     }
 }
