@@ -32,6 +32,7 @@ mod layout;
 mod look;
 mod measure;
 mod place;
+mod rail;
 mod sample;
 mod slices;
 mod source;
@@ -115,16 +116,7 @@ fn Window() -> impl IntoView {
             data-near=move || world.near.get()
             data-moving=move || world.view.moving.get()
         >
-            <header class="w-rail">
-                <Whereabouts />
-                <flag::Mark />
-                <div class="w-rail-end">
-                    <areas::Rail />
-                    {world
-                        .sample
-                        .then(|| view! { <span class="w-sample">"Sample projects"</span> })}
-                </div>
-            </header>
+            <rail::Top />
             <div class="w-sky" node_ref=sky>
                 <div
                     class="w-world"
@@ -163,52 +155,8 @@ fn Window() -> impl IntoView {
                         })
                 }}
             </div>
-            <footer class="w-foot">
-                <div class="w-foot-end">
-                    <areas::FootLeft />
-                </div>
-                <div class="w-foot-middle">
-                    <ask::Field />
-                    <deeds::Told />
-                </div>
-                <div class="w-foot-end">
-                    <areas::FootRight />
-                </div>
-            </footer>
+            <rail::Bottom />
         </main>
-    }
-}
-
-/// The left end of the line at the top: where one is, and the way out.
-#[component]
-fn Whereabouts() -> impl IntoView {
-    let world = World::expect();
-    let count = move || {
-        world
-            .places
-            .with(|places| places.iter().filter(|place| !place.desk).count())
-    };
-    let here = move || {
-        let here = world.at.get().place?;
-        let near = world.near.get();
-        world
-            .places
-            .with(|places| places.iter().find(|place| place.key == here).copied())
-            .filter(|_| near)
-    };
-    view! {
-        <nav class="w-where" aria-label="Where you are">
-            <button on:click=move |_| world.look_around()>
-                {move || match count() {
-                    0 => "No projects".to_owned(),
-                    1 => "1 project".to_owned(),
-                    n => format!("{n} projects"),
-                }} <kbd>"0"</kbd>
-            </button>
-            {move || {
-                here().map(|place| view! { <strong class="w-name"><place::Name place /></strong> })
-            }}
-        </nav>
     }
 }
 

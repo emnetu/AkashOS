@@ -936,6 +936,10 @@ impl World {
         )
     }
 
+    pub fn sees_heading(&self, place: Place) -> bool {
+        self.view.eye().holds(&self.heading(place))
+    }
+
     /// The part of a heading that is above the work itself.
     fn heading(&self, place: Place) -> Rect {
         Rect {

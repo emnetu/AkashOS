@@ -193,6 +193,12 @@ impl Trail {
             .update_value(|steps| steps.retain(|step| matches!(step.why, Why::Opened(_))));
     }
 
+    /// Whether `Esc` ends an interruption in a place, instead of leaving the place.
+    pub fn goes_back(&self) -> bool {
+        self.steps
+            .with_value(|steps| steps.iter().any(|step| !matches!(step.why, Why::Opened(_))))
+    }
+
     /// Whether `Esc` leads back to work in this place. The view someone gets back is only
     /// right as long as nothing there has moved.
     pub fn leads_to(&self, place: Key) -> bool {
