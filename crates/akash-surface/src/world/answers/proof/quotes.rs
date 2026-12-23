@@ -6,14 +6,13 @@ use leptos::prelude::*;
 
 use crate::{
     canvas::cards::format::typeset,
-    world::{
-        answers::{
-            Drill, Way,
-            parts::{Head, Heading},
-        },
-        work::diff::{Source, paint},
+    world::answers::{
+        Drill, Way,
+        parts::{Head, Heading, breakable},
     },
 };
+
+use super::lines::lines;
 
 fn find<'a>(evidence: &'a Evidence, id: &RecordId) -> Option<&'a Record> {
     evidence.records.iter().find(|record| record.id == *id)
@@ -106,30 +105,21 @@ pub fn Quotes(head: Head, part: Part, evidence: Evidence) -> impl IntoView {
     }
 }
 
-/// The file and the line, which open there, and what the line says. Or why there is none.
+/// The file and the line, which open there, and what stands around it. Or why there is none.
 fn place(record: &Record, path: &Field) -> AnyView {
     let path = match path {
         Field::Known(Value::Path(path)) => path,
         Field::Missing { why } => return view! { <small>{typeset(why)}</small> }.into_any(),
         Field::Known(_) => return ().into_any(),
     };
-    let at = match record.number(FieldName::Line) {
-        Some(line) => format!("{path}, line {line}"),
-        None => path.clone(),
-    };
-    let at = view! { <bdi>{at}</bdi> };
+    let line = record.number(FieldName::Line);
+    let line = line.map(|line| format!(", line {line}"));
+    let at = view! { <bdi>{breakable(path)} {line}</bdi> };
     let at = match record.opens.as_ref().and_then(Way::there) {
         Some(way) => view! { <Drill way>{at}</Drill> }.into_any(),
         None => view! { <span>{at}</span> }.into_any(),
     };
-    let code = match record.known(FieldName::Code) {
-        Some(Value::Code(code)) => {
-            let source = Source::new(path);
-            Some(view! { <code dir="ltr" use:paint=source>{code.clone()}</code> })
-        }
-        _ => None,
-    };
-    view! { {at} {code} }.into_any()
+    view! { {at} {lines(record, path)} }.into_any()
 }
 
 #[cfg(test)]

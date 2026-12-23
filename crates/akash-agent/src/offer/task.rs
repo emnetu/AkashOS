@@ -280,6 +280,7 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
             Deed::PrepareRun {
                 project: None,
                 task: task.to_owned(),
+                practice: false,
             },
         ),
     }])
@@ -295,6 +296,7 @@ fn one(place: &Place, task: &str) -> Offer {
         Deed::PrepareRun {
             project: Some(project),
             task: task.to_owned(),
+            practice: false,
         },
     )
 }

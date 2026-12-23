@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { address, api, bootPath, enterWindow, origin, send, withWindows } from "./contract.mjs";
+import { address, api, bootPath, enterWindow, origin, ProtocolError, send, withWindows } from "./contract.mjs";
 
 const execute = promisify(execFile);
 export const projectStandIn = "Local test stand-in (no model)";
@@ -96,7 +96,10 @@ export async function withService(executable, dir, run, {
     await ready(child);
     const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       `(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ${port} -State Listen).OwningProcess`],
-    { windowsHide: true, encoding: "utf8", timeout: 15_000 });
+    { windowsHide: true, encoding: "utf8", timeout: 30_000 }).catch(error => {
+      if (!error.killed) throw error;
+      throw new ProtocolError("Windows timed out checking the Quality port's listening PID.");
+    });
     assert.equal(Number(stdout.trim()), child.pid, "Unexpected process listening on the Quality port");
     assert(!servicePids.includes(child.pid), "Expected a new PID after restart");
     servicePids.push(child.pid);

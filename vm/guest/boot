@@ -41,7 +41,6 @@ if [ -f "$cfg/project/raw" ]; then
     fi
     echo "AkashOS: opening Notebook on the state disk"
 fi
-chown 1000:1000 /run/kiosk
 umask 022
 ip link set lo up
 ip link set eth0 up
@@ -71,17 +70,31 @@ until [ -S /run/seatd.sock ] && wget -q -T 2 -O /dev/null "$url/api/health" 2>/d
 done
 echo "AkashOS: service ready, starting kiosk"
 
+# Give Cog a file name, not a ticket that other accounts can read in its arguments.
+ticket=$(/usr/bin/akashd window-ticket 2>/dev/null) || ticket=
+case "$ticket" in
+    ''|*[!A-Za-z0-9_-]*) echo "AkashOS: could not open the kiosk window"; exit 1 ;;
+esac
+page=/run/kiosk/AkashOS.html
+umask 077
+cat >"$page" <<END
+<!doctype html><title>AkashOS</title><script>location.replace("$url/#enter=$ticket")</script>
+END
+unset ticket
+chown 1000:1000 "$page" /run/kiosk
+umask 022
+
 export HOME=/run/kiosk XDG_RUNTIME_DIR=/run/kiosk XDG_SESSION_TYPE=wayland
 export LIBSEAT_BACKEND=seatd WLR_RENDERER=pixman
 export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/kiosk/bus
 /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
-# Cog reports the address it loads, including the one-time window ticket.
+# Cog also reports the address it follows from the private page.
 mkfifo -m 600 /run/kiosk-log
 sed 's/#enter=[^> ]*/#enter=[hidden]/g' </run/kiosk-log &
 /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
-    cage -d -- cog --platform=wl --webprocess-failure=exit "$url/#enter=$(/usr/bin/akashd window-ticket)" \
+    cage -d -- cog --platform=wl --webprocess-failure=exit "file://$page" \
     >/run/kiosk-log 2>&1 &
 echo "$!" >/run/kiosk.pid
 wait -n

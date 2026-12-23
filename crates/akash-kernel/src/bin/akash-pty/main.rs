@@ -46,7 +46,8 @@ mod worker {
         fs::{OFlags, open},
         io::{Errno, retry_on_intr},
         process::{
-            Pid, Signal, WaitId, WaitIdOptions, WaitOptions, WaitStatus, kill_process, wait, waitid,
+            Pid, Signal, WaitId, WaitIdOptions, WaitOptions, WaitStatus, getpgid, getpgrp,
+            kill_process, kill_process_group, wait, waitid,
         },
         termios::{OptionalActions, tcgetattr, tcsetattr},
     };
@@ -194,13 +195,29 @@ mod worker {
             if sessions.contains(&pid) || finished(pid, WaitIdOptions::NOHANG)? {
                 continue;
             }
-            match kill_process(pid, Signal::KILL) {
+            match end_job(pid) {
                 Ok(()) => pending = Some(pid),
                 Err(Errno::SRCH) => {}
                 Err(error) => return Err(error.into()),
             }
         }
         Ok(pending)
+    }
+
+    // A whole job in one step: programs that multiply start new ones faster
+    // than they could be ended one by one. The child itself comes first, so it
+    // ends even if it has just left its group. A group never spans two terminals,
+    // because each shell has its own session; ours holds the supervisors.
+    fn end_job(pid: Pid) -> Result<(), Errno> {
+        kill_process(pid, Signal::KILL)?;
+        let group = getpgid(Some(pid))?;
+        if group == getpgrp() {
+            return Ok(());
+        }
+        match kill_process_group(group, Signal::KILL) {
+            Ok(()) | Err(Errno::SRCH) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     fn collect_exits(sessions: &mut HashSet<Pid>) -> io::Result<bool> {
@@ -439,6 +456,38 @@ mod worker {
             }
             drop(ongoing.stdin.take());
             assert!(ongoing.wait().unwrap().success());
+        }
+
+        #[test]
+        fn end_a_whole_job_whose_first_program_is_gone() {
+            use std::io::Read;
+
+            let mut first = Command::new("/bin/cat")
+                .process_group(0)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut job = Command::new("/bin/sh")
+                .args(["-c", "(sleep 20 & sleep 20) & echo; wait"])
+                .process_group(first.id() as i32)
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut output = job.stdout.take().unwrap();
+            output.read_exact(&mut [0]).unwrap();
+            drop(first.stdin.take());
+            // The other test collects every child that ended.
+            let _ = first.wait();
+            let shell = Pid::from_child(&job);
+            assert_eq!(
+                end_unowned(&format!("{shell} "), &HashSet::new()).unwrap(),
+                Some(shell)
+            );
+            // Open as long as any of them lives.
+            let started = std::time::Instant::now();
+            output.read_to_end(&mut Vec::new()).unwrap();
+            assert!(started.elapsed() < Duration::from_secs(10));
+            let _ = job.wait();
         }
     }
 }

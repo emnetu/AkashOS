@@ -45,9 +45,12 @@ impl Table {
         self.most.min(rest).max(self.least.min(self.width))
     }
 
-    /// Whether one more thing gets a column of its own, and the work stays as wide as it is.
+    /// Whether one more thing gets a column of its own, and those that stand here already
+    /// stay as wide as they are.
     pub fn has_room(&self, things: usize) -> bool {
-        things == 0 || self.lead() >= self.most && self.columns(things + 1, |_| 0.0).len() > things
+        let columns = |things| self.columns(things, |_| 0.0);
+        let more = columns(things + 1);
+        more.len() > things && more[..things] == columns(things)
     }
 
     /// Where each column begins and how wide it is, for so many things that like to be so
@@ -85,26 +88,44 @@ impl Table {
     /// One more than columns shares the last column. More than that stand at its foot as
     /// small sheets, and those it has no room for wait below everything.
     pub fn arrange(&self, sizes: &[Size]) -> Vec<Slot> {
+        self.arrange_with(sizes, sizes.len(), None)
+    }
+
+    /// The same when only so many share what is seen at once, and the others wait below
+    /// everything. `open` is as large as what was opened beside the work: that stands at the
+    /// top of the last column, and everything gives way to it for as long as it is open.
+    pub fn arrange_with(&self, sizes: &[Size], sharing: usize, open: Option<Size>) -> Vec<Slot> {
+        let mut sharing = sharing.max(1).min(sizes.len());
         let below = self.gap.h;
-        let columns = self.columns(sizes.len(), |at| sizes[at].w);
         let high = self.front - self.head;
+        let mut columns = self.columns(sharing, |at| sizes[at].w);
+        let down = open.map_or(0.0, |open| self.give_way(&mut columns, open));
+        if down > 0.0 && high - down < LOWEST {
+            columns.pop();
+            sharing = columns.len();
+        }
         let mut slots: Vec<Slot> = columns
             .iter()
-            .map(|&(from, width)| Slot {
-                rect: Rect::new(from, self.head, width, high),
+            .map(|(from, width)| Slot {
+                rect: Rect::new(*from, self.head, *width, high),
                 scale: 1.0,
             })
             .collect();
-        let rest = &sizes[slots.len()..];
+        let mut near = sharing - slots.len();
         let Some(Slot { rect: last, .. }) = slots.last_mut() else {
             return slots;
         };
+        if high - down >= LOWEST {
+            last.y += down;
+            last.h -= down;
+        }
+        let high = last.h;
         let lower = ((high - below) * LOWER).round();
-        if rest.len() == 1 && lower >= LOWEST {
+        let mut shared = None;
+        if near == 1 && lower >= LOWEST {
             last.h = high - below - lower;
-            let rect = Rect::new(last.x, last.bottom() + below, last.w, lower);
-            slots.push(Slot { rect, scale: 1.0 });
-            return slots;
+            shared = Some(Rect::new(last.x, last.bottom() + below, last.w, lower));
+            near = 0;
         }
 
         let fit = |room: f64, width: f64| ((room + below) / (width + below)).floor().max(1.0);
@@ -114,17 +135,20 @@ impl Table {
             w: wide + below,
             h: self.sheet.h + below,
         };
-        let rows = (rest.len() as f64 / across).ceil();
+        let rows = (near as f64 / across).ceil();
         let rows = rows.min(((high - LOWEST) / step.h).floor()).max(0.0);
-        last.h = high - rows * step.h;
-        let (at_foot, across) = ((last.x, last.bottom() + below), across as usize);
-        let first = rows as usize * across;
-        let small = rest.iter().enumerate().map(|(at, size)| {
-            let (from, at, across) = if at < first {
+        last.h -= rows * step.h;
+        let at_foot = (last.x, last.bottom() + below);
+        slots.extend(shared.map(|rect| Slot { rect, scale: 1.0 }));
+
+        let across = across as usize;
+        let near = near.min(rows as usize * across);
+        let small = sizes[slots.len()..].iter().enumerate().map(|(at, size)| {
+            let (from, at, across) = if at < near {
                 (at_foot, at, across)
             } else {
                 let across = fit(self.width, wide) as usize;
-                ((0.0, self.sheets()), at - first, across)
+                ((0.0, self.sheets()), at - near, across)
             };
             let x = from.0 + (at % across) as f64 * step.w;
             let y = from.1 + (at / across) as f64 * step.h;
@@ -133,8 +157,39 @@ impl Table {
                 scale: (wide / size.w.clamp(1.0, self.most)).min(1.0),
             }
         });
+        let small: Vec<Slot> = small.collect();
         slots.extend(small);
         slots
+    }
+
+    /// Makes room at the right for something of this size, and says how far down what
+    /// stands there has to begin. The work gives up as much width as that takes.
+    fn give_way(&self, columns: &mut [(f64, f64)], open: Size) -> f64 {
+        let Some(&(from, width)) = columns.last() else {
+            return 0.0;
+        };
+        let alone = columns.len() == 1;
+        let clear = self.width - from - width - self.gap.w;
+        if clear >= open.w {
+            return 0.0;
+        }
+        let more = if alone {
+            open.w - clear
+        } else {
+            (open.w - width).max(0.0)
+        };
+        let more = more.min((columns[0].1 - self.least).max(0.0));
+        columns[0].1 -= more;
+        if alone {
+            return 0.0;
+        }
+        for column in &mut columns[1..] {
+            column.0 -= more;
+        }
+        if let Some(last) = columns.last_mut() {
+            last.1 += more;
+        }
+        open.h + self.gap.h
     }
 
     /// Where the small sheets begin that wait below everything.

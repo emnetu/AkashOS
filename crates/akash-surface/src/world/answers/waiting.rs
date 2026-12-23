@@ -5,7 +5,7 @@ use std::time::Duration;
 use akash_proto::{Deed, Notice, NoticeReason, ProviderId, Stage};
 use leptos::prelude::*;
 
-use super::{Asks, Body, Here, State, WHOLE, question::name, said::size, whom};
+use super::{Asks, Body, Composer, Here, State, WHOLE, question::name, said::size, whom};
 use crate::{onboarding::plan, world::state::World};
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.
@@ -30,7 +30,9 @@ pub fn Asking(body: Body) -> impl IntoView {
         let locally = body
             .state
             .with(|state| matches!(state, State::Asking { locally: true, .. }));
-        let provider = world.shell.settings.with(|settings| settings.provider)?;
+        let Composer::Model(provider) = body.composer.get_value() else {
+            return None;
+        };
         (long.get() && !locally).then(|| name(provider))
     });
     let doing = move || match late.get() {
@@ -167,11 +169,13 @@ pub fn is_alone(world: World) -> bool {
     whom::connected(world).is_empty()
 }
 
-/// The way to a first model.
+/// The way to the chosen provider, or to a first model.
 #[component]
-pub fn Connect(class: &'static str) -> impl IntoView {
+pub fn Connect(
+    class: &'static str,
+    #[prop(default = ProviderId::Copilot)] provider: ProviderId,
+) -> impl IntoView {
     let Here { world, .. } = Here::expect();
-    let provider = ProviderId::Copilot;
     view! {
         <button type="button" class=class data-field=WHOLE on:click=move |_| world.run(Deed::Connect { provider })>
             "Connect "

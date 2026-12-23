@@ -6,6 +6,7 @@ use super::{super::*, boot, granted, post, projects};
 
 const LIST: &str = "/api/live/checkpoints";
 const SAVE: &str = "/api/live/checkpoints/save";
+const KEEP: &str = "/api/live/checkpoints/keep";
 const PREVIEW: &str = "/api/live/checkpoints/preview";
 const RESTORE: &str = "/api/live/checkpoints/restore";
 const DISMISS: &str = "/api/live/checkpoints/dismiss";
@@ -87,6 +88,53 @@ async fn a_project_goes_back_and_the_way_there_can_be_undone() {
 }
 
 #[tokio::test]
+async fn what_the_person_saves_stays_until_they_let_it_go() {
+    let (tmp, kernel) = projects();
+    let write = |text: &str| fs::write(tmp.path().join("river/file"), text).unwrap();
+    write("first");
+    let app = granted(kernel, tmp.path()).await;
+    let project = json!({"project_id":boot(&app).await.live.projects[0].project_id});
+    let saved = answer(&app, SAVE, project.clone()).await;
+    assert_eq!(saved["by_hand"], json!(true));
+    let lines = async || {
+        let all = answer(&app, LIST, project.clone()).await;
+        let about = |one: &Value| ["note", "by_hand", "by_look"].map(|what| one[what].clone());
+        all.as_array()
+            .unwrap()
+            .iter()
+            .map(about)
+            .collect::<Vec<_>>()
+    };
+    let by_hand = |yes: bool| {
+        [
+            json!("Saved by you"),
+            yes.then_some(true).into(),
+            json!(null),
+        ]
+    };
+    assert_eq!(lines().await, [by_hand(true)]);
+
+    let mut request = project.clone();
+    request["checkpoint"] = saved["id"].clone();
+    request["keep"] = json!(false);
+    let done = post(&app, KEEP, request).await;
+    assert_eq!(done.status, StatusCode::NO_CONTENT);
+    assert_eq!(lines().await, [by_hand(false)]);
+    // Nothing changed, but they want one that stays.
+    let again = answer(&app, SAVE, project.clone()).await;
+    assert_ne!(again["id"], saved["id"]);
+    assert_eq!(lines().await, [by_hand(true), by_hand(false)]);
+
+    write("second");
+    let mut request = project.clone();
+    request["to"] = saved["id"].clone();
+    request["scope"] = json!("files");
+    answer(&app, PREVIEW, request).await;
+    let look = json!(["When you looked at earlier versions", null, true]);
+    assert_eq!(json!(lines().await[0]), look);
+}
+
+#[tokio::test]
 async fn only_a_checkpoint_of_the_same_project_leads_back() {
     let (tmp, kernel) = projects();
     for name in ["river", "lake"] {
@@ -108,12 +156,19 @@ async fn only_a_checkpoint_of_the_same_project_leads_back() {
         }
         body
     };
+    let keep = |id: &Value| {
+        let mut body = river.clone();
+        body["checkpoint"] = id.clone();
+        body["keep"] = json!(true);
+        body
+    };
     let unknown = json!(own.as_str().unwrap().replace('-', "-9"));
     for wrong in [&other, &unknown, &json!("no such thing"), &json!("")] {
         for (path, body) in [
             (PREVIEW, ask(wrong, None)),
             (RESTORE, ask(wrong, Some(&own))),
             (RESTORE, ask(&own, Some(wrong))),
+            (KEEP, keep(wrong)),
         ] {
             let refused = post(&app, path, body).await;
             assert_eq!(refused.status, StatusCode::NOT_FOUND, "{path} {wrong}");
@@ -122,6 +177,7 @@ async fn only_a_checkpoint_of_the_same_project_leads_back() {
     for (path, mut body) in [
         (LIST, river.clone()),
         (SAVE, river.clone()),
+        (KEEP, keep(&own)),
         (PREVIEW, ask(&own, None)),
         (RESTORE, ask(&own, Some(&own))),
         (DISMISS, river.clone()),

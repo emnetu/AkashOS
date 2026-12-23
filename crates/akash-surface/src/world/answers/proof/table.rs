@@ -110,6 +110,7 @@ fn row(record: &Record, fields: &[FieldName], clock: Clock) -> Row {
     Row {
         id: record.id.0.clone(),
         way: record.opens.as_ref().and_then(Way::there),
+        done: None,
         cells: std::iter::once(named)
             .chain(fields.iter().map(cell))
             .collect(),
@@ -123,6 +124,7 @@ fn cell(value: &Value, clock: Clock) -> Cell {
             .voice(Voice::Said)
             .small(by.clone()),
         Value::Code(code) => Cell::text(code.clone()).voice(Voice::Code),
+        Value::Lines { lines, .. } => Cell::text(lines.join("\n")).voice(Voice::Code),
         Value::Path(path) => Cell::text(path.clone()),
         Value::Number {
             value,

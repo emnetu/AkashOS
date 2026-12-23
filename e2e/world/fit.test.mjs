@@ -15,6 +15,8 @@ after(() => chrome?.close());
 
 const large = { width: 1440, height: 900 };
 const small = { width: 1280, height: 720 };
+const wide = { width: 1920, height: 1080 };
+const widest = { width: 3440, height: 1440 };
 const project = ".w-head .w-name, .w-head .w-line, .w-need, [data-testid=place] [data-testid=thing]";
 const heading = ".w-head .w-name, .w-head .w-line";
 const opened = "[data-testid=thing][data-loose]";
@@ -65,7 +67,7 @@ async function resize(page, size) {
   await still(page);
 }
 
-for (const [was, now, text] of [[large, small, 15], [small, large, 15], [large, small, 22]]) {
+for (const [was, now, text] of [[large, small, 15], [small, large, 15], [large, small, 22], [large, wide, 15], [small, widest, 15], [widest, small, 22]]) {
   const sizes = `${was.width} by ${was.height}, then ${now.width} by ${now.height}`;
   test(`A project is seen as if one had just gone there: ${sizes}, text ${text}`, async () => {
     const kept = memory();
@@ -132,7 +134,7 @@ test("A window that changes its size keeps the project whole, and gives the old 
   // In the work, which is part of the project.
   await page.locator("[data-testid=place] [data-testid=thing]").first().click({ position: { x: 300, y: 200 } });
   await still(page);
-  for (const size of [{ width: 1390, height: 840 }, small]) {
+  for (const size of [{ width: 1390, height: 840 }, small, widest, wide]) {
     await resize(page, size);
     assert.deepEqual(await cutOff(page, project), []);
   }
@@ -141,17 +143,18 @@ test("A window that changes its size keeps the project whole, and gives the old 
   await page.context().close();
 });
 
-test("What is open stays in sight in a smaller window, and Esc leads back to a whole project", async () => {
+test("What is open stays in sight beside the project in every window, and Esc leads back to a whole project", async () => {
   const kept = memory();
   const page = await look(kept, large);
   await enter(page, kept);
   await page.keyboard.press("Control+,");
   await page.locator(opened).waitFor();
   await still(page);
-  assert.deepEqual(await cutOff(page, opened), []);
   const { view } = await where(page);
-  await resize(page, small);
-  assert.deepEqual(await cutOff(page, opened), []);
+  for (const size of [large, small, widest, wide]) {
+    await resize(page, size);
+    assert.deepEqual(await cutOff(page, `${project}, ${opened}`), [], `${size.width} by ${size.height}`);
+  }
   await resize(page, large);
   assert.equal((await where(page)).view, view);
   await resize(page, small);

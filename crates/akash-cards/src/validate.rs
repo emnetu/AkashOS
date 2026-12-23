@@ -243,6 +243,24 @@ pub fn in_one_line(text: &str, most: usize) -> String {
     kept
 }
 
+/// A line of a file with its indentation, at most so many letters of it. What can't be seen in
+/// it stands there as its number, because a computer reads it all the same.
+pub fn as_it_stands(line: &str, most: usize) -> String {
+    let mut kept = String::new();
+    for c in line.trim_end().chars() {
+        match c {
+            '\t' => kept.push(c),
+            c if control(c) => kept.push_str(&format!("U+{:04X}", c as u32)),
+            c => kept.push(c),
+        }
+    }
+    if let Some((end, _)) = kept.char_indices().nth(most) {
+        kept.truncate(end);
+        kept.push('…');
+    }
+    kept
+}
+
 const LONGEST_LINE: usize = 1000;
 const LONGEST_NAME: usize = 200;
 

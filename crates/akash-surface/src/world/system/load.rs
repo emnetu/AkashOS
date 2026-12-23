@@ -23,7 +23,7 @@ const FEW: usize = 4;
 /// Whoever is still busy so many readings after `Ctrl C` took no notice of it.
 const PATIENCE: usize = 5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Group {
     Terminals,
     /// AkashOS and what runs for it.
@@ -230,6 +230,11 @@ impl Order {
             },
             is_made: loads.iter().any(|load| load.share.is_some()),
         }
+    }
+
+    /// Whether anything was known when it was made.
+    pub fn is_made(&self) -> bool {
+        self.is_made
     }
 
     pub fn groups(&self) -> [Group; 2] {

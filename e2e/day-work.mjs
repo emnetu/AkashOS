@@ -304,6 +304,17 @@ async function localPage({ dir, path, initial, updated }, run) {
   }, run);
 }
 
+export async function previewTitleInSight(title) {
+  try {
+    return await textInSight(title);
+  } catch (error) {
+    // The one-second refresh can replace the frame during the visibility check.
+    if (!error.message.startsWith("locator.evaluateAll: Execution context was destroyed")) throw error;
+    await show(title, "the same page heading after refresh");
+    return textInSight(title);
+  }
+}
+
 export async function preview({ page, boot, repo, photo, probe, confirm }) {
   const path = "day-preview.html";
   const before = "Morning departures";
@@ -343,7 +354,7 @@ export async function preview({ page, boot, repo, photo, probe, confirm }) {
       await show(title, `the page saying "${heading}"`);
       await still(page);
       await photo(name);
-      if (!await textInSight(field, `<h1>${heading}</h1>`) || !await onScreen(frame) || !await textInSight(title)) {
+      if (!await textInSight(field, `<h1>${heading}</h1>`) || !await onScreen(frame) || !await previewTitleInSight(title)) {
         if (await onScreen(close)) await close.click();
         assert.fail(`The source line and page saying "${heading}" are not both in sight.`);
       }
