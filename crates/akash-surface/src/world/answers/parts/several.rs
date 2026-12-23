@@ -76,7 +76,9 @@ pub fn Several(head: Head, series: Vec<Series>, shared: Shared) -> impl IntoView
         let place = format!("left:{:.3}%", x * 100.0);
         view! { <span class="at" style=place>{text}</span> }
     });
-    let rows = series.into_iter().map(|one| view! { <Row one height walk x /> });
+    let rows = series
+        .into_iter()
+        .map(|one| view! { <Row one height walk x /> });
     view! {
         <section
             class="part several"
@@ -132,7 +134,9 @@ fn Row(one: Series, height: f64, walk: Walk, x: Signal<Option<f64>>) -> impl Int
     // The column is as wide as its longest value from the start, so nothing moves while
     // somebody goes along the days.
     let texts = days.iter().flatten().map(|(_, text)| text);
-    let longest = texts.chain([&whole]).max_by_key(|text| text.chars().count());
+    let longest = texts
+        .chain([&whole])
+        .max_by_key(|text| text.chars().count());
     let longest = longest.cloned().unwrap_or_default();
     let days = StoredValue::new(days);
     let on = move |at: usize| days.with_value(|days| days.get(at).cloned().flatten());

@@ -102,9 +102,7 @@ fn one(asked: &Asked, variant: &str, whole: bool, name: Option<String>) -> AnyVi
             let figure = Figure::from(&reading.text);
             view! { <Number figure says more main=false /> }.into_any()
         }
-        (None, None) if !whole => {
-            view! { <p class="says">{head.says}</p> }.into_any()
-        }
+        (None, None) if !whole => view! { <p class="says">{head.says}</p> }.into_any(),
         _ => ().into_any(),
     };
     view! {

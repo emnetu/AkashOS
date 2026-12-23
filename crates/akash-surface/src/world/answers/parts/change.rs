@@ -41,7 +41,10 @@ pub enum Form {
     },
     Columns,
     /// The line through all values, and the ground under it if it begins at zero.
-    Line { path: String, area: Option<String> },
+    Line {
+        path: String,
+        area: Option<String>,
+    },
 }
 
 /// Words in a picture of days, at a share of the width.
@@ -141,7 +144,8 @@ pub fn Change(head: Head, picture: Picture) -> impl IntoView {
 /// The closest of some places, in order from left to right.
 pub fn nearest(places: &[f64], x: f64) -> Option<usize> {
     let near = places.iter().map(|place| (place - x).abs()).enumerate();
-    near.min_by(|(_, a), (_, b)| a.total_cmp(b)).map(|(at, _)| at)
+    near.min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(at, _)| at)
 }
 
 fn style(picture: &Picture) -> String {
@@ -278,7 +282,10 @@ fn marks(picture: &Picture, walk: Walk) -> AnyView {
 fn words(picture: &Picture) -> impl IntoView + use<> {
     let under = picture.under;
     // Beside somebody's work a day can be too narrow for its value. It is still read there.
-    let longest = picture.named.iter().filter_map(|named| named.value.as_ref());
+    let longest = picture
+        .named
+        .iter()
+        .filter_map(|named| named.value.as_ref());
     let longest = longest.map(|value| value.chars().count()).max();
     let roomy = longest.is_some_and(|letters| (letters * picture.named.len()) as f64 * 7.8 > 372.0);
     let named = picture.named.iter().map(|named| {
@@ -303,7 +310,12 @@ fn words(picture: &Picture) -> impl IntoView + use<> {
             x if x < 0.04 => "at value from",
             _ => "at value",
         };
-        let x = day.x + if day.x > 0.93 { picture.slot / 2.0 } else { 0.0 };
+        let x = day.x
+            + if day.x > 0.93 {
+                picture.slot / 2.0
+            } else {
+                0.0
+            };
         let place = if *below {
             format!("left:{:.3}%;top:{:.1}px", x * 100.0, day.y + 7.0)
         } else {

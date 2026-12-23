@@ -65,7 +65,11 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     let (form, spots, base, ticks, goal, grounded) = if let Some(form) = form {
         let spots = bars.bars.iter().map(|bar| Spot {
             x: (bar.x + bar.width / 2.0) / WIDE,
-            y: if bar.value < 0.0 { bar.y + bar.height } else { bar.y },
+            y: if bar.value < 0.0 {
+                bar.y + bar.height
+            } else {
+                bar.y
+            },
             from: bar.from_ms,
             to: bar.to_ms,
             value: Some(bar.value),
@@ -89,13 +93,22 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
             met: false,
         });
         let ticks = line.ticks(3);
-        let aim = metric.goal.map(|goal| Written::full(goal, &metric.unit).to_string());
+        let aim = metric
+            .goal
+            .map(|goal| Written::full(goal, &metric.unit).to_string());
         let grounded = line.scale.low <= 0.0;
         let form = Form::Line {
             path: line.path.clone(),
             area: grounded.then(|| line.area.clone()),
         };
-        (form, spots.collect(), line.baseline, ticks, line.goal.zip(aim), grounded)
+        (
+            form,
+            spots.collect(),
+            line.baseline,
+            ticks,
+            line.goal.zip(aim),
+            grounded,
+        )
     };
     let daily = metric.step_ms == DAY && (bars.each_ms == DAY || matches!(form, Form::Line { .. }));
     let spots: Vec<Spot> = if daily { with_gaps(spots, base) } else { spots };
@@ -115,11 +128,19 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
         let name = asked.below(spot.from);
         Named {
             x: spot.x,
-            text: if roomy && spot.open { format!("{name} so far") } else { name },
+            text: if roomy && spot.open {
+                format!("{name} so far")
+            } else {
+                name
+            },
             value: roomy.then(|| spot.text.clone()),
         }
     });
-    let mark = |Tick { value, y, text }: Tick| Mark { value, y, text: text.to_string() };
+    let mark = |Tick { value, y, text }: Tick| Mark {
+        value,
+        y,
+        text: text.to_string(),
+    };
     let scale = ticks.into_iter().filter(|tick| !roomy && tick.value != 0.0);
     let days = spots.iter().enumerate().map(|(at, spot)| Day {
         x: spot.x,
@@ -135,7 +156,11 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
         height: HEIGHT,
         base,
         under,
-        ground: if grounded { stretches(&spots, slot) } else { Vec::new() },
+        ground: if grounded {
+            stretches(&spots, slot)
+        } else {
+            Vec::new()
+        },
         named: named.collect(),
         scale: scale.map(mark).collect(),
         goal: goal.map(|(y, text)| Mark {
@@ -143,7 +168,11 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
             y,
             text: format!("Goal {text}"),
         }),
-        told: if roomy { Vec::new() } else { told(&spots, highest, &form) },
+        told: if roomy {
+            Vec::new()
+        } else {
+            told(&spots, highest, &form)
+        },
         days: days.collect(),
         slot,
         form,
