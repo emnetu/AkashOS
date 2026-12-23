@@ -5,11 +5,7 @@ use akash_proto::{
     ViewPlan, ViewSpec,
 };
 
-use crate::{
-    Fault,
-    evidence::{MAX_SENTENCE, faults},
-    library, variant,
-};
+use crate::{Fault, evidence, library, variant};
 
 pub const MAX_CARDS: usize = 8;
 pub const MAX_TITLE: usize = 80;
@@ -44,7 +40,7 @@ fn invisible(c: char) -> bool {
 
 // Joiners, direction marks and emoji styles are allowed: family emoji, Persian and Arabic
 // need them.
-fn control(c: char) -> bool {
+pub(crate) fn control(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{2028}' | '\u{2029}')
         || invisible(c)
@@ -551,14 +547,13 @@ pub fn check_view(view: &ViewSpec) -> Result<(), Vec<Fault>> {
         check.given("provenance.model", model, 128);
     }
     if let Some(evidence) = &view.evidence {
-        check.given("title", &view.title, MAX_SENTENCE);
-        if !view.cards.is_empty() {
-            check.fault("cards", "An answer has either evidence or cards.");
+        if !view.cards.is_empty() || view.followups.len() > 3 {
+            check.fault(
+                "cards",
+                "Evidence has no cards, and at most three follow-ups.",
+            );
         }
-        for text in view.summary.iter().chain(&view.followups) {
-            check.given("followups", text, MAX_SENTENCE);
-        }
-        check.faults.extend(faults(&view.title, evidence));
+        check.faults.extend(evidence::faults(view, evidence));
         return check.finish();
     }
     let shown: Vec<&Item> = view.cards.iter().flat_map(|card| &card.items).collect();
