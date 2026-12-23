@@ -32,13 +32,14 @@ const FRESH: Duration = Duration::from_secs(10);
 /// What no agent gets from a project. Only for showing it: whoever asks for a file is
 /// checked again.
 pub(crate) struct KeptOut {
+    at: Instant,
     pub listed: Vec<LeftOut>,
     pub count: u32,
     pub whole: bool,
 }
 
 /// The last look at each project, by its identity. Whoever comes during a look waits for it.
-pub(crate) struct Looks(HashMap<String, Mutex<Option<(Instant, Arc<KeptOut>)>>>);
+pub(crate) struct Looks(HashMap<String, Mutex<Option<Arc<KeptOut>>>>);
 
 impl Looks {
     pub fn new(places: &[Place]) -> Self {
@@ -49,8 +50,8 @@ impl Looks {
     pub fn at(&self, project: &dyn Project, stop: &AtomicBool) -> Arc<KeptOut> {
         let last = self.0.get(project.identity());
         let mut last = last.map(|last| last.lock().unwrap_or_else(PoisonError::into_inner));
-        if let Some(Some((at, kept))) = last.as_deref()
-            && at.elapsed() < FRESH
+        if let Some(Some(kept)) = last.as_deref()
+            && kept.at.elapsed() < FRESH
         {
             return kept.clone();
         }
@@ -58,7 +59,7 @@ impl Looks {
         if let Some(last) = last.as_deref_mut()
             && !stop.load(Ordering::Relaxed)
         {
-            *last = Some((Instant::now(), kept.clone()));
+            *last = Some(kept.clone());
         }
         kept
     }
@@ -92,6 +93,7 @@ fn look(project: &dyn Project, stop: &AtomicBool) -> KeptOut {
         ControlFlow::Continue(())
     });
     KeptOut {
+        at: Instant::now(),
         listed,
         count,
         whole: to_the_end && all_read,
