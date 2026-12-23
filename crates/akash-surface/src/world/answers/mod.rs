@@ -53,7 +53,7 @@ use crate::{
 };
 pub use kept::{on_desk, restore};
 pub use project::{follow, needs};
-pub use question::{offer, run};
+pub use question::{found, offer, related, run};
 use way::{Drill, Here, Way};
 
 /// How wide it is when there is no answer.

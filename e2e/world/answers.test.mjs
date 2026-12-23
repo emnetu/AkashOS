@@ -4,7 +4,7 @@
 //   node --test e2e/world/answers.test.mjs
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { browser, clean, open, ready, still, where } from "./window.mjs";
+import { browser, clean, first, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => {
@@ -27,6 +27,11 @@ async function desk(options) {
         for (const { id } of await (await fetch("/api/canvas", { headers })).json()) {
           await fetch(`/api/canvas/${encodeURIComponent(id)}`, { method: "DELETE", headers });
         }
+      });
+      await first(page);
+      page.on("response", async response => {
+        if (response.request().method() !== "PUT" || !response.url().endsWith("/api/world/view")) return;
+        page.noted = (await where(page).catch(() => null))?.view;
       });
     },
     ...options,
@@ -51,10 +56,10 @@ function told(page, address) {
   }, address);
 }
 
-/// Waits until the service has noted that someone is up close, so a reload leads back here.
+/// Waits until the service has noted where someone is now, so a reload leads back here.
 async function noted(page) {
   for (let tries = 0; tries < 40; tries++) {
-    if ((await told(page, "/api/world")).view?.zoom > 0.5) return;
+    if (page.noted === (await where(page)).view) return;
     await page.waitForTimeout(100);
   }
   assert.fail("The service never heard where someone is");
@@ -68,10 +73,12 @@ async function pin(page) {
 }
 
 async function ask(page, words) {
+  const answers = page.locator(`${answer} [data-testid=view]`);
+  const before = await answers.count();
   await page.keyboard.press("Control+k");
   await page.keyboard.type(words);
   await page.keyboard.press("Enter");
-  await page.locator(`${answer} h1`).last().waitFor();
+  await answers.nth(before).waitFor();
   await still(page);
 }
 
@@ -84,14 +91,16 @@ function size(page) {
   });
 }
 
-/// Where everything in sight stands on the screen.
+/// Where everything in sight stands on the screen. How tall a project's card is, and with it
+/// how high it hangs, depends on what happens there: test files run side by side.
 function stands(page) {
   return page.evaluate(() => {
     const all = document.querySelectorAll(".w-head, [data-testid=place-card], [data-testid=thing]");
     const seen = [...all].filter(one => one.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
     return seen.map(one => {
       const { x, y, width } = one.getBoundingClientRect();
-      return `${one.dataset.testid ?? one.className} ${[x, y, width].map(Math.round).join(" ")}`;
+      const card = one.dataset.testid === "place-card";
+      return `${one.dataset.testid ?? one.className} ${[x, width, ...(card ? [] : [y])].map(Math.round).join(" ")}`;
     });
   });
 }
@@ -163,7 +172,7 @@ test("An answer that takes its time is waited for beside where someone is", asyn
   const cancel = page.locator(answer).getByRole("button", { name: "Cancel" });
   await cancel.waitFor();
   assert.match(await page.locator(answer).innerText(), /Show my mail/);
-  await page.locator(`${answer} h1`).waitFor({ timeout: 5000 });
+  await page.locator(`${answer} [data-testid=view]`).waitFor({ timeout: 5000 });
   await still(page);
   assert.equal(await cancel.count(), 0);
   const seen = await look(page);
