@@ -313,7 +313,7 @@ async fn only_the_window_itself_can_direct_an_agent() {
         .insert("sec-fetch-dest", "iframe".parse().unwrap());
     assert_eq!(send(&app, framed).await.status, StatusCode::FORBIDDEN);
     for (provider, why) in [
-        ("copilot", "Nobody is signed in to GitHub Copilot."),
+        ("copilot", "Nobody is signed in to Copilot. Sign in first."),
         ("claude", "Claude can't work on a project yet."),
     ] {
         let mut model = body.clone();
