@@ -3,7 +3,7 @@
 use std::{fs, sync::Arc, time::Duration};
 
 use akash_checkpoints::Checkpoints;
-use akash_kernel::{Kernel, LinuxKernel, SharedKernel};
+use akash_kernel::{LinuxKernel, SharedKernel};
 use akash_proto::{
     MayChange, ProjectId, ProviderId, RunDetail, RunId, RunStart, RunState, RunWith,
 };

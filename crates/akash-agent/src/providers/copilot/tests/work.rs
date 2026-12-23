@@ -3,8 +3,10 @@
 
 use std::fs;
 
+#[cfg(feature = "test-hooks")]
+use akash_proto::MayChange;
 use akash_proto::{
-    MayChange, RunAgent, RunAnswer, RunDetail, RunReply, RunState,
+    RunAgent, RunAnswer, RunDetail, RunReply, RunState,
     RunStepKind::{Changed, Finished, Looked, Read, Refused, Said, Started},
 };
 use akash_run::{REMINDER, tools};
