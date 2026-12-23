@@ -25,7 +25,7 @@ use crate::{
     outlook::Looks,
     practice::Practice,
     question::{Asked, cause, choice_of, same, sentence, told, written},
-    store::{Record, Store, Write},
+    store::{Record, Store, Told, Write},
     tools::{Effect, SAID, said},
 };
 
@@ -36,6 +36,8 @@ const BLOCK: u64 = 1_000_000;
 const CURSOR: &str = "cursor";
 /// Bytes of a sentence in progress. What a model says beyond that isn't shown.
 const SAYING: usize = SAID * 4;
+/// Answers that a new conversation hears again.
+const ANSWERS: usize = 10;
 
 /// A project the person granted.
 #[derive(Clone)]
@@ -192,11 +194,32 @@ impl Draft {
             read_ms: None,
             used: written(&question, effects),
         };
-        self.record.told = Some((sentence(&question), told.clone()));
+        self.keep(Told {
+            question: question.question_id.clone(),
+            asked: sentence(&question),
+            answer: told.clone(),
+            sent: true,
+        });
         self.record.question = Some(question);
         self.record.asking = None;
         self.state(RunState::Working, "It has your answer and goes on.");
         told
+    }
+
+    fn keep(&mut self, told: Told) {
+        let answers = &mut self.record.answers;
+        answers.push(told);
+        answers.drain(..answers.len().saturating_sub(ANSWERS));
+    }
+
+    /// Everything the person decided, for an agent that starts anew.
+    pub fn retell(&mut self) -> Vec<(String, String)> {
+        let answers = self.record.answers.iter_mut();
+        let heard = answers.map(|told| {
+            told.sent = true;
+            (told.asked.clone(), told.answer.clone())
+        });
+        heard.collect()
     }
 
     /// The lines the question shows are gone while the agent waits. It hears the result.

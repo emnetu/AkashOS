@@ -165,7 +165,7 @@ impl Runs {
             question: None,
             earlier: Vec::new(),
             asking: None,
-            told: None,
+            answers: Vec::new(),
             report: None,
             seen: false,
             listed: None,
@@ -311,7 +311,7 @@ impl Runs {
                 if let Some(renewed) = self.renew_rules(&mut draft)? {
                     draft.step(RunStepKind::Resumed, renewed);
                 }
-                Some((agent, self.again(&draft, None)?))
+                Some((agent, self.again(&mut draft, None)?))
             }
             None => None,
         };
@@ -398,7 +398,7 @@ impl Runs {
             draft.record.may_change = may.clone();
         }
         let renewed = self.renew_rules(&mut draft)?;
-        let brief = self.again(&draft, words.clone())?;
+        let brief = self.again(&mut draft, words.clone())?;
         let step = match (draft.record.state, words) {
             (_, None) => "You let it go on.".into(),
             (RunState::Stopped | RunState::Failed, Some(words)) if !closed => {
@@ -435,7 +435,8 @@ impl Runs {
     }
 
     /// What an agent hears that goes on with a run in a new conversation.
-    fn again(&self, draft: &Draft, words: Option<String>) -> Result<Brief> {
+    fn again(&self, draft: &mut Draft, words: Option<String>) -> Result<Brief> {
+        let answered = draft.retell();
         let record = &draft.record;
         Ok(Brief {
             project: record.project_name.clone(),
@@ -447,7 +448,7 @@ impl Runs {
             before: Some(Before {
                 steps: self.0.store.steps(&record.run_id)?,
                 calls: record.calls,
-                answered: record.told.clone(),
+                answered,
                 words,
             }),
         })

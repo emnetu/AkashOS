@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use akash_kernel::Volume;
 use akash_proto::{
-    CheckpointId, LeftOut, LeftOutWhy, MayChange, PracticeStep, RunAbout, RunAgent, RunChangeKind,
-    RunId, RunQuestion, RunState, RunStep, Said,
+    CheckpointId, LeftOut, LeftOutWhy, MayChange, PracticeStep, QuestionId, RunAbout, RunAgent,
+    RunChangeKind, RunId, RunQuestion, RunState, RunStep, Said,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use redb::{ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
@@ -150,6 +150,16 @@ impl Mark {
     }
 }
 
+/// An answer from the person, as the agent hears it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Told {
+    pub question: QuestionId,
+    pub asked: String,
+    pub answer: String,
+    /// The agent has heard it. Until then it comes with the next thing the agent hears.
+    pub sent: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Record {
     pub run_id: RunId,
@@ -189,9 +199,9 @@ pub(crate) struct Record {
     /// Only while the question is open.
     #[serde(default)]
     pub asking: Option<Asking>,
-    /// The latest question that was answered, and what the agent heard.
+    /// What the person decided, the latest last.
     #[serde(default)]
-    pub told: Option<(String, String)>,
+    pub answers: Vec<Told>,
     pub report: Option<Said>,
     /// The person has opened what it handed over.
     #[serde(default)]
