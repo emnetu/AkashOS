@@ -8,6 +8,7 @@ mod bin;
 mod changes;
 pub(super) mod connect;
 mod deletion;
+mod effect;
 mod list;
 mod missing;
 mod page;
