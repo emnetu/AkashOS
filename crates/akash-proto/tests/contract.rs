@@ -279,6 +279,8 @@ fn a_deed_says_exactly_what_it_does() {
         json!({ "do": "open_terminal", "project": "p", "command": "rm -rf ." }),
         json!({ "do": "prepare_run", "task": "tidy up", "start": true }),
         json!({ "do": "run", "command": "ls" }),
+        // Whether the commits go back too has to be said.
+        json!({ "do": "go_back", "project": "p", "to": "v" }),
     ] {
         assert!(from_value::<Deed>(unclear.clone()).is_err(), "{unclear}");
     }

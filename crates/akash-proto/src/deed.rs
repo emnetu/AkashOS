@@ -9,7 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Appearance, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId, ProviderId, SessionId,
+    Appearance, CheckpointId, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId, ProviderId,
+    RestoreScope, SessionId,
 };
 
 /// Something the person can press, with what it will do said beforehand.
@@ -57,6 +58,28 @@ pub enum Deed {
     ShowHistory,
     /// What was deleted and can still come back.
     ShowBin,
+    /// The earlier versions of a whole project, each with what going back to it would change.
+    ShowVersions {
+        project: ProjectId,
+        /// The one to look at first. Without it, that's the newest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<CheckpointId>,
+    },
+    /// Puts a whole project back to one of its versions. What is there now is kept before, so
+    /// going back to that undoes this.
+    GoBack {
+        project: ProjectId,
+        to: CheckpointId,
+        scope: RestoreScope,
+        /// [`RestorePreview::seen`](crate::RestorePreview::seen) of what the person has read.
+        /// What changed since stays. Without it, that's what is there when it begins.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<CheckpointId>,
+    },
+    /// Keeps a version of a whole project as it is now.
+    KeepVersion {
+        project: ProjectId,
+    },
 
     /// Everything, from far away.
     ShowWorld,
