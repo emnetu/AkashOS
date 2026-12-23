@@ -141,6 +141,8 @@ pub(crate) struct When {
     pub vague: bool,
     /// Measured from one of the person's own events.
     pub beside: bool,
+    /// "The week before": before whatever was just asked about.
+    pub earlier: bool,
 }
 
 impl When {
@@ -159,7 +161,21 @@ impl When {
             said: said.into(),
             vague: false,
             beside: false,
+            earlier: false,
         }
+    }
+
+    /// The same number of days just before some others: "and the week before?"
+    pub fn before(&self, day: Day) -> Option<Self> {
+        let (days, ago) = self.window?;
+        let to = -i64::from(ago) - i64::from(days);
+        let span = (to + 1 - i64::from(days), to);
+        let said = if days == 1 {
+            day.name(to)
+        } else {
+            format!("from {}", day.dates(span.0, span.1))
+        };
+        Some(Self::new(span, span, said))
     }
 
     /// "Before the launch", for something `n` days away.
@@ -176,6 +192,25 @@ impl When {
             beside: true,
             ..Self::new(back, ahead, said)
         }
+    }
+
+    /// The stretch as long as this one that ends today, if this one is over. It is what
+    /// "than last week" is held against.
+    pub fn as_baseline(&self) -> Option<Self> {
+        let (days, ago) = self.window?;
+        let round = match days {
+            28..=31 => 30,
+            n => n,
+        };
+        // "Since last week" starts there and ends now.
+        let whole = match self.said.strip_prefix("since ") {
+            Some("last week") => 7,
+            Some("last month") => 30,
+            Some("yesterday") => 1,
+            _ if ago > 0 => round,
+            _ => return None,
+        };
+        Some(Self::last(whole.into()))
     }
 
     fn day(n: i64, day: Day) -> Self {
@@ -520,6 +555,14 @@ impl Reader<'_> {
             ("day", "before") if self.at(i + 2) == "yesterday" => {
                 return parted(i + 3, When::day(-2, day));
             }
+            // "The week before last", and "the week before" what is on show.
+            ("week" | "month", "before" | "prior") => {
+                let last = self.at(i + 2) == "last";
+                let mut when = self.period(-2, word)?;
+                when.said = format!("the {word} before last");
+                when.earlier = !last;
+                return Some((i + 2 + usize::from(last), when));
+            }
             ("last", "night") => {
                 let mut when = When::day(-1, day).rolling(1);
                 when.hours = part("night");
@@ -661,6 +704,23 @@ impl Reader<'_> {
         )
     }
 
+    /// Days that go by a name, as how many words it took, a month and a date.
+    fn holiday(&self, i: usize) -> Option<(usize, i64, i64)> {
+        let (word, next, third) = (self.at(i), self.at(i + 1), self.at(i + 2));
+        Some(match (word, next) {
+            ("christmas" | "xmas", "eve") => (2, 12, 24),
+            ("christmas" | "xmas", "day") => (2, 12, 25),
+            ("christmas" | "xmas", _) => (1, 12, 25),
+            ("boxing", "day") => (2, 12, 26),
+            ("new", "year" | "years") if third == "eve" => (3, 12, 31),
+            ("new", "year" | "years") if third == "day" => (3, 1, 1),
+            ("new", "year" | "years") => (2, 1, 1),
+            ("valentine" | "valentines", "day") => (2, 2, 14),
+            ("halloween", _) => (1, 10, 31),
+            _ => return None,
+        })
+    }
+
     /// "25 December", "Dec 25th", "the 25th", "in December".
     fn date(&self, i: usize) -> Option<(usize, When)> {
         let day_of = |text: &str| {
@@ -669,7 +729,9 @@ impl Reader<'_> {
                 .filter(|d| (1..=31).contains(d))
         };
         let (word, next) = (self.at(i), self.at(i + 1));
-        let (end, month, date) = if let Some(m) = month(word) {
+        let (end, month, date) = if let Some((n, m, d)) = self.holiday(i) {
+            (i + n, Some(m), Some(d))
+        } else if let Some(m) = month(word) {
             match day_of(next) {
                 Some(d) => (i + 2, Some(m), Some(d)),
                 None => (i + 1, Some(m), None),
@@ -747,6 +809,8 @@ mod tests {
             ("the weekend", (4, 5)),
             ("in 3 days", (3, 3)),
             ("on 31 December", (9, 9)),
+            ("New Year's Eve", (9, 9)),
+            ("on Christmas Day", (3, 3)),
             ("Jan 2nd", (11, 11)),
             ("the 3rd", (12, 12)),
             ("until Friday", (0, 3)),
@@ -774,6 +838,7 @@ mod tests {
             ("three days ago", (-3, -3)),
             ("last weekend", (-3, -2)),
             ("last month", (-51, -22)),
+            ("the week before last", (-15, -9)),
             ("older than a week", (-EVER, -8)),
         ] {
             assert_eq!(one(text).back, span, "{text}");

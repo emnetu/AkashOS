@@ -77,18 +77,24 @@ impl<'a> Series<'a> {
         })
     }
 
-    /// When an interval starts.
+    /// When an interval starts: at its recording if it has one, since months differ in
+    /// length.
     pub fn ms(&self, slot: i64) -> i64 {
+        self.at(slot).map_or_else(|| self.even(slot), |c| c.at_ms)
+    }
+
+    /// When an interval starts if all have the same length.
+    fn even(&self, slot: i64) -> i64 {
         narrow(i128::from(self.newest_ms) + i128::from(slot) * i128::from(self.metric.step_ms))
     }
 
     /// The interval a time is in.
-    pub fn during(&self, ms: i64) -> i64 {
+    fn during(&self, ms: i64) -> i64 {
         (ms - self.newest_ms).div_euclid(self.metric.step_ms)
     }
 
     /// The first interval that starts at a time or after it.
-    pub fn from(&self, ms: i64) -> i64 {
+    fn from(&self, ms: i64) -> i64 {
         -(self.newest_ms - ms).div_euclid(self.metric.step_ms)
     }
 
@@ -124,6 +130,18 @@ impl<'a> Series<'a> {
             Rollup::Mean => !matches!(self.metric.unit, Unit::Percent | Unit::Rating { .. }),
         };
         if adds_up { self.running - 1 } else { i64::MAX }
+    }
+
+    /// How long a window has to be to go back to the first recording.
+    pub fn days(&self) -> u16 {
+        let first = self.cells[0].slot;
+        let days = if self.metric.step_ms >= DAY {
+            let count = i128::from(self.running - first + 1);
+            steps(narrow(count * i128::from(self.metric.step_ms)), DAY)
+        } else {
+            self.today - self.now.day(self.even(first)) + 1
+        };
+        days.clamp(1, u16::MAX.into()) as u16
     }
 
     /// The part of the series a window covers. `None` when nothing was recorded in it.

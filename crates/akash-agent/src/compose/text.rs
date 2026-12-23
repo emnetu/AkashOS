@@ -1,20 +1,18 @@
 //! Small pieces of plain English.
 
-pub(super) fn count(n: usize, noun: &str) -> String {
-    format!(
-        "{} {noun}{}",
-        grouped(n as f64),
-        if n == 1 { "" } else { "s" }
-    )
-}
+use crate::gather::facts::split;
 
-pub(super) fn verb(n: usize, one: &'static str, many: &'static str) -> &'static str {
-    if n == 1 { one } else { many }
+/// "three" up to ten, digits from there.
+pub(super) fn number(n: usize) -> String {
+    const WORDS: [&str; 11] = [
+        "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    ];
+    WORDS.get(n).map_or_else(|| grouped(n), |w| (*w).into())
 }
 
 /// 12345 as "12,345".
-pub(super) fn grouped(n: f64) -> String {
-    let digits = format!("{:.0}", n.abs());
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
@@ -22,17 +20,40 @@ pub(super) fn grouped(n: f64) -> String {
         }
         out.push(digit);
     }
-    if n < 0.0 { format!("-{out}") } else { out }
+    out
 }
 
-/// "Kenji, Theo and Saoirse", "Kenji, Theo, Ines and 4 others".
-pub(super) fn list(names: &[String]) -> String {
-    match names {
+/// "three emails". A `*` marks where the s goes: "email* from Kenji".
+pub(super) fn count(n: usize, noun: &str) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    let noun = if noun.contains('*') {
+        noun.replacen('*', s, 1)
+    } else {
+        format!("{noun}{s}")
+    };
+    format!("{} {noun}", number(n))
+}
+
+pub(super) fn verb(n: usize, one: &'static str, many: &'static str) -> &'static str {
+    if n == 1 { one } else { many }
+}
+
+/// "Kenji, Theo and Saoirse"
+pub(super) fn join(parts: &[String]) -> String {
+    match parts {
         [] => String::new(),
         [one] => one.clone(),
-        [rest @ .., last] if names.len() <= 5 => format!("{} and {last}", rest.join(", ")),
-        _ => format!("{} and {} others", names[..3].join(", "), names.len() - 3),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
+}
+
+/// The same for names, and "Kenji, Theo, Ines and four others" when there are many.
+pub(super) fn list(names: &[String]) -> String {
+    if names.len() <= 5 {
+        return join(names);
+    }
+    let others = number(names.len() - 3);
+    format!("{} and {others} others", names[..3].join(", "))
 }
 
 pub(crate) fn capital(text: &str) -> String {
@@ -63,8 +84,22 @@ pub(super) fn stopped(text: &str) -> String {
     format!("{}{end}", capital(text))
 }
 
+/// Without the full stop, unless it belongs to the last word: "3 a.m."
+pub(super) fn unstopped(text: &str) -> &str {
+    let text = text.trim();
+    match text.strip_suffix('.') {
+        Some(rest) if !rest.ends_with('.') && !abbreviated(rest) => rest,
+        _ => text,
+    }
+}
+
+fn abbreviated(text: &str) -> bool {
+    let word = text.rsplit(char::is_whitespace).next().unwrap_or_default();
+    word.contains('.') && word.split('.').all(|part| part.chars().count() < 2)
+}
+
 pub(super) fn quoted(title: &str) -> String {
-    format!("“{}”", title.trim_end_matches('.'))
+    format!("“{}”", title.trim())
 }
 
 /// "in 9 days", "yesterday"
@@ -78,16 +113,6 @@ pub(super) fn away(days: i64) -> String {
     }
 }
 
-pub(super) fn duration(ms: i64) -> String {
-    let minutes = ms / 60_000;
-    match (minutes / 60, minutes % 60) {
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, 30) => format!("{h}.5 h"),
-        (h, m) => format!("{h} h {m} min"),
-    }
-}
-
 pub(super) fn size(bytes: u64) -> String {
     match bytes {
         0..1_000_000 => format!("{} KB", bytes.div_ceil(1000)),
@@ -96,25 +121,111 @@ pub(super) fn size(bytes: u64) -> String {
     }
 }
 
+/// The first sentences that fit in a paragraph.
 pub(super) fn shorten(text: &str) -> String {
-    shorten_to(text, 170)
-}
-
-/// The first sentences that fit on a line this long.
-pub(super) fn shorten_to(text: &str, line: usize) -> String {
-    if text.chars().count() <= line {
+    const PARAGRAPH: usize = 170;
+    if text.chars().count() <= PARAGRAPH {
         return text.into();
     }
     let mut kept = String::new();
-    for sentence in text.split_inclusive(['.', '?', '!']) {
-        if kept.chars().count() + sentence.chars().count() > line {
+    for sentence in split(text) {
+        if kept.chars().count() + sentence.chars().count() > PARAGRAPH {
             break;
+        }
+        if !kept.is_empty() {
+            kept.push(' ');
         }
         kept.push_str(sentence);
     }
-    if kept.trim().is_empty() {
-        let cut: String = text.chars().take(line - 1).collect();
-        kept = format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |(a, _)| a));
+    if kept.is_empty() {
+        return cut(text, PARAGRAPH);
     }
-    kept.trim_end().into()
+    kept
+}
+
+/// What reads at a glance in large type, and the most that still fits.
+const LARGE: usize = 64;
+const LARGEST: usize = 84;
+
+/// The point of a text, short enough to set large. Whole sentences come first, then
+/// what stands before "or", "and" or "but", then as many words as fit.
+pub(super) fn short(text: &str) -> String {
+    let text = text.trim();
+    let long = |text: &str| text.chars().count();
+    if long(text) <= LARGE {
+        return capital(unstopped(text));
+    }
+    let sentences = split(text);
+    let first = sentences.first().copied().unwrap_or(text);
+    // "Climbing." alone says too little.
+    let first = if long(first) < 12 && sentences.len() > 1 {
+        let start = text.find(sentences[1]).unwrap_or(0);
+        &text[..start + sentences[1].len()]
+    } else {
+        first
+    };
+    if long(first) <= LARGE {
+        return capital(unstopped(first));
+    }
+    let ends = |marks: &[&str], most: usize| {
+        let at = marks.iter().flat_map(|m| first.match_indices(m));
+        at.map(|(at, _)| at)
+            .filter(|at| (18..=most).contains(&long(&first[..*at])))
+            .max()
+    };
+    let end = ends(&[", or ", ", and ", ", but ", "; "], LARGE)
+        .or_else(|| (long(first) <= LARGEST).then_some(first.len()))
+        .or_else(|| ends(&[", ", ": "], LARGEST));
+    capital(&match end {
+        Some(end) => unstopped(&first[..end]).to_owned(),
+        None => cut(first, LARGEST),
+    })
+}
+
+fn cut(text: &str, most: usize) -> String {
+    let start: String = text.chars().take(most - 1).collect();
+    let whole = start.rsplit_once(' ').map_or(start.as_str(), |(a, _)| a);
+    format!("{}…", whole.trim_end_matches([',', ';', ':']))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_sentence_gives_up_its_point() {
+        for (long, point) in [
+            (
+                "Kenji needs the headcount by tomorrow evening, or you lose the second room.",
+                "Kenji needs the headcount by tomorrow evening",
+            ),
+            (
+                "Theo's brass hinges are four days late. Fly the 40 finished lamps, or wait?",
+                "Theo's brass hinges are four days late",
+            ),
+            (
+                "Priya loved the numbers and will introduce you to a shop in Kyoto next year.",
+                "Priya loved the numbers and will introduce you to a shop in Kyoto next year",
+            ),
+            (
+                "Climbing. The best day was 55 orders, when Slow Objects linked to it.",
+                "Climbing. The best day was 55 orders, when Slow Objects linked to it",
+            ),
+            (
+                "coffee for the studio, $34.50.",
+                "Coffee for the studio, $34.50",
+            ),
+            ("Worse at 3 a.m.", "Worse at 3 a.m."),
+        ] {
+            assert_eq!(short(long), point);
+        }
+        assert!(short(&"word ".repeat(40)).chars().count() <= LARGEST);
+    }
+
+    #[test]
+    fn counts_read_like_speech() {
+        assert_eq!(count(1, "email* from Kenji"), "one email from Kenji");
+        assert_eq!(count(3, "email* from Kenji"), "three emails from Kenji");
+        assert_eq!(count(1240, "file"), "1,240 files");
+    }
 }

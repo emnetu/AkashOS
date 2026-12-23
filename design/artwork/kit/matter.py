@@ -23,12 +23,16 @@ def washi(
     band_body=0.55,
     relief=1.0,
     offset=(0.0, 0.0),
+    torn=False,
+    weather=0.0,
 ):
     """Mulberry paper as one thin sheet: some light bounces off, some comes through warmer.
 
     `body` is how thick it is. UVs are the flat sheet in metres. Two kinds of point value
     add to it: `fold`, the distance to the nearest crease, where fibres are packed, and
     `band0`, `band1`..., the distance inside the torn edge of a second sheet behind.
+    A `torn` sheet reads its own edge from `rim`, the distance to it, and thins out there.
+    `weather` is how unevenly the pulp settled, in clouds a hand wide.
     """
     made, g = material(name)
     uv = g.coords().outputs["UV"]
@@ -44,12 +48,23 @@ def washi(
     height = here
     for i in range(bands):
         # A torn edge follows the fibres it was pulled along.
-        torn = g.noise(Vector=uv, Scale=210, Detail=4, Roughness=0.7).outputs["Factor"]
-        reach = g.plus(g.value(f"band{i}"), g.plus(g.fit(here, 0.2, 0.9, -0.0016, 0.0022), g.fit(torn, 0.3, 0.7, -0.0011, 0.0011)))
+        pulled = g.noise(Vector=uv, Scale=210, Detail=4, Roughness=0.7).outputs["Factor"]
+        reach = g.plus(g.value(f"band{i}"), g.plus(g.fit(here, 0.2, 0.9, -0.0016, 0.0022), g.fit(pulled, 0.3, 0.7, -0.0011, 0.0011)))
         second = g.picture(TEXTURES / f"washi-{fibres}.png", g.mapping(Vector=uv, Location=(0.37 + i, 0.61, 0), Rotation=(0, 0, 1.1), Scale=(1 / size, 1 / size, 1)), interpolation="Cubic")
         inside = g.fit(reach, -0.0009, 0.0012, 0, 1, smooth=True)
         density = g.plus(density, g.times(inside, g.fit(second, 0, 1, band_body * 0.4, band_body * 1.6)))
         height = g.plus(height, g.times(inside, 0.9))
+    if weather:
+        drift = g.mapping(Vector=uv, Location=(*offset, 0), Rotation=(0, 0, 0.12), Scale=(9, 21, 1))
+        cloud = g.noise(Vector=drift, Scale=1.0, Detail=7, Roughness=0.56, Distortion=0.9).outputs["Factor"]
+        density = g.plus(density, g.times(g.fit(cloud, 0.30, 0.72, -0.62, 1.15, smooth=True), weather))
+    edge = None
+    if torn:
+        tuft = g.noise(Vector=uv, Scale=520, Detail=3, Roughness=0.65).outputs["Factor"]
+        pull = g.noise(Vector=uv, Scale=75, Detail=3, Roughness=0.6).outputs["Factor"]
+        fray = g.plus(g.value("rim"), g.plus(g.plus(g.fit(here, 0.1, 0.9, -0.0016, 0.0016), g.fit(tuft, 0.3, 0.7, -0.0005, 0.0005)), g.fit(pull, 0.3, 0.7, -0.0008, 0.0008)))
+        edge = g.fit(fray, 0.0, 0.0007, 0, 1, smooth=True)
+        density = g.times(density, g.fit(fray, 0.0, 0.0100, 0.14, 1.0, smooth=True))
     density = g.times(g.math("MAXIMUM", density, 0.05), body)
     passed = g.add("ShaderNodeGamma", Color=through, Gamma=density).outputs[0]
     # Now and then a crumb of bark stays in the pulp.
@@ -67,6 +82,10 @@ def washi(
     finish = g.blend(Factor=g.times(g.fresnel(IOR=1.38, Normal=bump).outputs[0], 0.42))
     g.feed(finish.inputs[1], sheet)
     g.feed(finish.inputs[2], g.gloss(Color=(1, 1, 1), Roughness=0.5, Normal=bump))
+    if torn:
+        whole, finish = finish, g.blend(Factor=edge)
+        g.feed(finish.inputs[1], g.clear())
+        g.feed(finish.inputs[2], whole)
     g.surface(finish)
     return made
 
@@ -125,6 +144,7 @@ def plaster(name="Plaster", colour=(0.58, 0.565, 0.59), relief=1.0, scale=1.0, c
     tone = g.mix(tuple(c * (1 - clouds) for c in colour), tuple(c * (1 + clouds) for c in colour), g.fit(g.plus(g.times(wash, 0.7), g.times(sweep, 0.3)), 0.32, 0.68))
     g.surface(g.diffuse(Color=tone, Roughness=0.8, Normal=bump))
     return made
+
 
 def timber(
     name="Timber",

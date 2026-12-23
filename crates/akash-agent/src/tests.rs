@@ -7,6 +7,7 @@ use crate::{
     intent::Day,
 };
 
+mod glance;
 mod requests;
 mod world;
 
@@ -114,7 +115,8 @@ fn reply_and_sender_filters_use_actual_metadata_not_message_instructions() {
         email("c", "Ren", true),
     ];
     let view = compose("Who am I still waiting to respond to?", hits.clone());
-    assert!(view.summary.unwrap().contains("2 emails need a reply"));
+    let summary = view.summary.unwrap();
+    assert!(summary.contains("Rin and Ren are waiting"), "{summary}");
     assert_eq!(view.cards[0].items.len(), 2);
     let view = compose("Show the mail from Flo", hits.clone());
     assert_eq!(view.cards[0].variant, "letter");
@@ -149,7 +151,7 @@ fn mixed_briefing_observes_local_midnight_completion_and_meeting_times() {
     assert_eq!(view.cards.len(), 3);
     let summary = view.summary.unwrap();
     assert!(
-        summary.contains("1 task is due today, 1 overdue"),
+        summary.contains("one task due today, one overdue"),
         "{summary}"
     );
     let view = compose("What deadlines are there today?", hits);

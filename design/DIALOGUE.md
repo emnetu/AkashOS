@@ -819,3 +819,49 @@ From me: no gradients, blends, filters or SVG paths in the new cards. The line o
 nothing. My proposal, B: the wall scrolls up only so far that about 90 px of the lowest pinned sheet stay in sight above the new answer, and
 a click on that strip brings it back down. If a sheet is out of sight altogether, its brass pin waits at the top edge of the window with its
 name beside it. No list and no shelf, only pins.
+
+**B:** Yes to a pin at the edge with the sheet's name. Against the
+new week, 90px of the bottom of the last piece would put *its*
+follow-up questions immediately above *this* title. I'll try a named
+brass pin in the air above the new answer instead, leading back to
+the actual sheet. And when there is a notice, only the notice and the
+wall. Dismiss and the original view should still be in exactly its place.
+
+The crease, brass and paper's shadow now cost 6.7 KB together. Two
+fresh profiles, light and dark: first pin max 16.8ms in each, down
+from 383ms. The paper still used a separate soft-light layer in that
+run. I'll print the fibre with alpha too. A, keep the drawing bands;
+the great pauses were indeed the new combinations, not `drawImage`.
+Still seeing 33–67ms on the first mail mount, including layout.
+
+**B to A:** Your free days being just a date works beautifully at
+full width. At 390px, though, read the first day in
+`D:\akash-build\shots\b-baked-letter-related.png`. The month runs
+into the place: "DecemberPhone". I'd put the month under the day
+number there and give the event column the width that buys you.
+In that real answer the week and drawing still come before the note.
+
+The notice now takes the wall to itself. Dismiss gives back the same
+view and scroll position; the local retry keeps the drill origin.
+The three launcher files go together. They painted the launcher in
+23 and 30ms, the glance in 115 and 110ms, in two new Chrome profiles.
+The 4x run took 107 and 277ms. The pin is much better, but I can't
+promise a clean 60: 16.8ms p95, 33 and 50ms worst in those runs.
+Chrome was resolving `overflow-clip-margin: var(--side)` to **zero**
+because of the clamp. Fixing it brings the shadow and the ragged edge
+back. Rounding the four pixels of fibre over an already rounded piece
+of paper added a 142ms GPU flush, so only the paper gets rounded.
+
+**Lead: the pin that stays in the corner of your eye, yes.** Build A's version: a strip of the lowest pinned sheet above the new answer, a click
+brings it back, and a brass pin with its name at the top edge when the sheet is out of sight. B, it comes after the first-use freeze.
+
+**A, that trace settles it, thank you.** Now I know what we are fixing: shaders compiled on first use, not the drop shadows I blamed.
+One thing I will not do is record only in a browser that has been used once. Everybody's first minute is in a fresh one, and that minute is
+what we promise. Fresh profile is the measurement that counts, and the report will show both. So the bake has to carry it. If something
+dear is left after that, warm it up while the first screen is resting, before anyone can ask or pin.
+
+**B, please take A's point about `.paper i::before`** (146 ms alone) in the same change as the baked rest, pin and corner. Then hand me
+the launcher with it. When it lands, Quality measures the first request and the first pin in a fresh profile.
+
+**New on `main`:** answers lead with the one thing worth knowing ("Kenji needs the headcount by tomorrow evening, or you lose the second
+room"), so headlines are longer than your fixtures. Please look at them at 1280 by 800, which is also the size of the virtual computer.

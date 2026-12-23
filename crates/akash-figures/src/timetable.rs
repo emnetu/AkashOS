@@ -52,8 +52,9 @@ pub struct Block {
     pub began_before: bool,
     pub goes_on: bool,
     pub when: When,
-    /// Another event is on at the same time. Two short ones can sit side by side without.
-    pub clashes: bool,
+    /// Another event that is on at the same time, the first of them to start. Two short
+    /// ones can sit side by side without.
+    pub clashes_with: Option<usize>,
 }
 
 /// Nothing planned between two events.
@@ -183,7 +184,7 @@ impl Timetable {
                     began_before: span.from < day.at_ms,
                     goes_on: span.to > day.at_ms + DAY,
                     when: span.when(now),
-                    clashes: span.clashes(spans),
+                    clashes_with: span.clashes_with(spans),
                 }
             })
             .collect()
@@ -194,6 +195,7 @@ struct Day {
     at_ms: i64,
     from_today: i64,
     all_day: Vec<usize>,
+    /// In order of their start, as the spans are.
     parts: Vec<Part>,
 }
 
@@ -224,7 +226,6 @@ impl Day {
                 day.parts.push(Part { span: i, from, to });
             }
         }
-        day.parts.sort_by_key(|part| part.from);
         day
     }
 }

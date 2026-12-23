@@ -2,10 +2,31 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
+host=$(uname -s)
+
+check_windows() {
+    powershell.exe -NoProfile -NonInteractive -File '.\start.ps1' -CheckOnly
+}
+
+check_host() {
+    case "$host" in
+        MSYS*|MINGW*|CYGWIN*) check_windows; return ;;
+    esac
+    # WSL's ps cannot see Windows processes.
+    if [ -n "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ]; then check_windows; fi
+    # Linux truncates the process name to 15 characters.
+    names=$(ps -A -o comm=)
+    if printf '%s\n' "$names" | grep -Eq '(^|/)qemu-system-x86(_64)?$'; then
+        echo 'Wait for the other qemu-system-x86_64 process to exit before starting AkashOS.' >&2
+        exit 1
+    fi
+}
+
+check_host
 qemu=${QEMU:-qemu-system-x86_64}
 available=$("$qemu" -accel help)
-set -- -accel tcg,thread=multi
-case "$(uname -s):$(uname -m)" in
+set -- -accel tcg,thread=multi,tb-size=512
+case "$host:$(uname -m)" in
     Linux:x86_64)
         if [ -w /dev/kvm ] && printf '%s\n' "$available" | grep -qx kvm; then
             set -- -accel kvm "$@"
@@ -24,7 +45,8 @@ case "$("$qemu" -display help)" in
     *) echo 'AkashOS needs a QEMU build with a graphical display.' >&2; exit 1 ;;
 esac
 if [ ! -e state.qcow2 ]; then (set -C; cat empty.qcow2 >state.qcow2); fi
-echo 'To shut down, leave fullscreen (Ctrl+Alt+F in SDL), type system_powerdown here and press Enter.'
+check_host
+echo 'To shut down AkashOS safely, switch back to this terminal and press Enter.'
 "$qemu" "$@" -display "$display"
 if ! grep -q 'AkashOS: service ready' boot.log || grep -q 'AkashOS: session ended' boot.log; then
     echo 'AkashOS could not keep the session running. See boot.log.' >&2

@@ -10,7 +10,7 @@ use akash_proto::{Hit, Item, ItemBody, ItemId, ItemKind, Person, Relation, Unit}
 
 use crate::intent::{
     lexicon::{Sense, lexicon},
-    words::{Gap, Word, kin, read, slip, stem},
+    words::{Gap, Word, kin, read, slip, slipping, stem},
 };
 
 pub(crate) struct World {
@@ -374,7 +374,10 @@ impl World {
         for other in lexicon().alike(word) {
             near(other, likeness);
         }
-        found.into_iter().map(|(w, s)| (w.to_owned(), s)).collect()
+        let mut found: Vec<_> = found.into_iter().map(|(w, s)| (w.to_owned(), s)).collect();
+        // A map has no order of its own, and two readings of a word are compared.
+        found.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        found
     }
 
     /// How strongly an item uses any of these words.
@@ -477,8 +480,26 @@ impl World {
         best.map(|(_, word)| word.to_owned())
     }
 
-    pub fn wrote(&self, word: &str) -> bool {
-        self.written.contains_key(word)
+    /// Whether this is a word that is used here, in this form or another.
+    pub fn writes(&self, word: &str) -> bool {
+        let form = ["s", "ed", "ing"].iter().any(|end| word.ends_with(end));
+        self.written.contains_key(word) || form && self.knows(&stem(word))
+    }
+
+    /// Whether any word here starts like this, or this is one with an ending on its way.
+    pub fn begins(&self, typed: &str) -> bool {
+        let grown = |word: &str| {
+            let rest = typed.strip_prefix(word);
+            word.len() > 3 && rest.is_some_and(|r| "ing".starts_with(r) || "ed".starts_with(r))
+        };
+        let mut words = self.written.keys();
+        words.any(|word| word.starts_with(typed) || grown(word))
+    }
+
+    /// Whether this looks like a slip on the way to a word that matters here.
+    pub fn slipping(&self, typed: &str) -> bool {
+        let mut words = self.written.iter().filter(|(_, best)| **best >= GIST);
+        words.any(|(word, _)| slipping(typed, word))
     }
 
     /// Whether a word is a name, going by how it is written mid-sentence.

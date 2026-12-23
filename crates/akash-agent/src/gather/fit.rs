@@ -164,13 +164,7 @@ impl Finder<'_> {
         }
     }
 
-    fn fit(
-        &self,
-        clause: &Clause,
-        intent: &Intent,
-        i: usize,
-        said: &HashSet<String>,
-    ) -> Option<Fit> {
+    fn fit(&self, clause: &Clause, i: usize, said: &HashSet<String>) -> Option<Fit> {
         let mut fit = Fit {
             item: i,
             each: vec![],
@@ -204,7 +198,7 @@ impl Finder<'_> {
             return None;
         }
         fit.edge += 0.2 * self.world.named(i, said);
-        if intent.asks(Asks::Who) {
+        if clause.asks(Asks::Who) {
             // Several people make a list.
             fit.edge += 0.15 * self.world.uses(i, &[("list".into(), 1.0)]);
         }
@@ -212,7 +206,7 @@ impl Finder<'_> {
             // A message about the contract is not the contract.
             ItemKind::Email => 0.1,
             // A photo is rarely the answer to a question.
-            ItemKind::Media if !intent.asks.is_empty() => 0.2,
+            ItemKind::Media if !clause.asks.is_empty() => 0.2,
             _ => 0.0,
         };
         Some(fit)
@@ -238,10 +232,10 @@ impl Finder<'_> {
     pub fn pick(&self, clause: &Clause, intent: &Intent) -> Result<(Vec<usize>, Option<Gap>), Gap> {
         let mut clause = clause.clone();
         self.lean(&mut clause, intent);
-        self.relax(&mut clause, intent);
+        self.relax(&mut clause);
         let topics: Vec<Part> = clause.topics().cloned().collect();
         if topics.is_empty() {
-            let found = self.settle(&clause, intent, self.framed(&clause, intent));
+            let found = self.settle(&clause, self.framed(&clause));
             return if found.is_empty() {
                 self.another_time(&clause, intent)
             } else {
@@ -278,7 +272,16 @@ impl Finder<'_> {
         let lost = weight(&unmatched) / weight(&all).max(0.01);
         if lost > 0.49 {
             let meant = near.values().any(|sure| *sure >= MEANT);
-            if !meant && clause.who().is_none() {
+            // Half of it is still worth an answer, if something here is called that.
+            let known = topics
+                .iter()
+                .filter(|p| !unmatched.iter().any(|u| u.said == p.said));
+            let called = |p: &Part| {
+                let mut words = p.echoes.iter();
+                words.any(|(w, sure)| *sure > 0.7 && self.world.labelled(w))
+            };
+            let half = lost < 0.67 && known.clone().next().is_some() && known.clone().all(called);
+            if !meant && !half && clause.who().is_none() {
                 return Err(missing());
             }
             // Someone's mail is still worth showing when its subject is worded differently.
@@ -289,7 +292,7 @@ impl Finder<'_> {
                 return Ok((items, Some(missing())));
             }
         }
-        let found = self.settle(&clause, intent, self.cluster(&clause, intent, &near));
+        let found = self.settle(&clause, self.cluster(&clause, intent, &near));
         match found.first() {
             None => self.another_time(&clause, intent),
             Some(first) => {
@@ -331,16 +334,16 @@ impl Finder<'_> {
     /// Question words say which kinds are likely, on top of what the verbs said.
     fn lean(&self, clause: &mut Clause, intent: &Intent) {
         // "What time do I need to be there" is about being there, not about a task.
-        if intent.asks(Asks::When) {
+        if clause.asks(Asks::When) {
             for (_, weight) in &mut clause.leans {
                 *weight = weight.min(INSISTS);
             }
         }
-        if intent.asks(Asks::Contact) {
+        if clause.asks(Asks::Contact) {
             clause.leans = vec![(ItemKind::Email, INSISTS)];
         }
         let mut add = |kind: ItemKind| clause.leans.push((kind, INSISTS));
-        for ask in &intent.asks {
+        for ask in clause.asks.clone() {
             match ask {
                 Asks::When | Asks::HowLong | Asks::Until | Asks::Where | Asks::Free => {
                     add(ItemKind::Event);
@@ -367,13 +370,13 @@ impl Finder<'_> {
         // the question is who.
         let head = |i: usize| clause.topics().any(|p| self.world.counts(i, &p.echoes));
         let counted = self.all().any(head);
-        if counted && !intent.asks(Asks::Who) && !intent.asks(Asks::Where) {
+        if counted && !clause.asks(Asks::Who) && !clause.asks(Asks::Where) {
             clause.leans.push((ItemKind::Metric, 0.9));
         }
     }
 
     /// Lets go of words that turn out not to be constraints.
-    fn relax(&self, clause: &mut Clause, intent: &Intent) {
+    fn relax(&self, clause: &mut Clause) {
         // "Anything planned for the weekend": the time says it all, unless something then
         // really is called a plan.
         let framed: Vec<usize> = self
@@ -393,7 +396,7 @@ impl Finder<'_> {
             Asks::Goal,
             Asks::Doing,
         ];
-        let counting = clause.kinds().next().is_none() && amounts.iter().any(|a| intent.asks(*a));
+        let counting = clause.kinds().next().is_none() && amounts.iter().any(|a| clause.asks(*a));
         let tracked: Vec<usize> = self
             .all()
             .filter(|&i| counting && clause.topics().any(|p| self.world.counts(i, &p.echoes)))
@@ -415,11 +418,9 @@ impl Finder<'_> {
     }
 
     /// The items a clause without a subject is about.
-    fn framed(&self, clause: &Clause, intent: &Intent) -> Vec<Fit> {
+    fn framed(&self, clause: &Clause) -> Vec<Fit> {
         let none = HashSet::new();
-        let fits = self
-            .all()
-            .filter_map(|i| self.fit(clause, intent, i, &none));
+        let fits = self.all().filter_map(|i| self.fit(clause, i, &none));
         let mut fits = self.closest(clause, fits.collect());
         let timed = clause.when().is_some() || clause.states().any(|s| s == State::Done);
         if !timed {
@@ -440,7 +441,7 @@ impl Finder<'_> {
         let quantity = self.quantity(clause, intent);
         let gains: Vec<f32> = clause.topics().map(|p| p.gain).collect();
         let fits = self.all().filter_map(|i| {
-            let mut fit = self.fit(clause, intent, i, &said)?;
+            let mut fit = self.fit(clause, i, &said)?;
             let meant = near.get(&i).copied().unwrap_or_default();
             if fit.topic == 0.0 && meant < 0.5 {
                 return None;
@@ -466,8 +467,8 @@ impl Finder<'_> {
         if !named {
             // A number cannot say who, and only some of them are lengths of time.
             let tells = |f: &Fit| match &self.item(f.item).body {
-                ItemBody::Metric(_) if intent.asks(Asks::Who) => false,
-                ItemBody::Metric(m) if intent.asks(Asks::HowLong) => {
+                ItemBody::Metric(_) if clause.asks(Asks::Who) => false,
+                ItemBody::Metric(m) if clause.asks(Asks::HowLong) => {
                     matches!(m.unit, Unit::Hours | Unit::Minutes)
                 }
                 _ => true,
@@ -514,7 +515,7 @@ impl Finder<'_> {
         let mail = |f: &Fit| self.item(f.item).kind() == ItemKind::Email;
         let itself = |f: &Fit| match self.item(f.item).kind() {
             ItemKind::Email => false,
-            ItemKind::Media => intent.asks.is_empty(),
+            ItemKind::Media => clause.asks.is_empty(),
             _ => f.topic >= 0.9 * top,
         };
         if self.closely(clause) && fits.iter().any(itself) {
@@ -524,11 +525,19 @@ impl Finder<'_> {
         if clause.count == Count::One && fits.iter().any(|f| self.item(f.item).kind() == kind) {
             fits.retain(|f| self.item(f.item).kind() == kind);
         }
-        // How something is going shows in what is planned, due and waiting.
-        if intent.asks(Asks::Doing) || intent.asks(Asks::Goal) {
-            let moves = |f: &Fit| {
-                let kind = self.item(f.item).kind();
-                matches!(kind, ItemKind::Todo | ItemKind::Event | ItemKind::Email)
+        // How something is going shows in what is still to do, who is waiting and what it all
+        // leads up to.
+        if clause.asks(Asks::Doing) || clause.asks(Asks::Goal) {
+            let start = |f: &Fit| match &self.item(f.item).body {
+                ItemBody::Event(e) if e.start_ms > self.day.now => Some(e.start_ms),
+                _ => None,
+            };
+            let next = fits.iter().filter_map(start).min();
+            let moves = |f: &Fit| match &self.item(f.item).body {
+                ItemBody::Todo(t) => !t.done,
+                ItemBody::Event(_) => next.is_some() && start(f) == next,
+                ItemBody::Email(m) => m.needs_reply,
+                _ => false,
             };
             if fits.iter().any(moves) {
                 fits.retain(moves);
@@ -542,13 +551,13 @@ impl Finder<'_> {
         if clause.kinds().next().is_some() {
             return None;
         }
-        if intent.asks(Asks::HowMany) {
+        if clause.asks(Asks::HowMany) {
             return intent.counted.clone().map(Quantity::Of);
         }
-        if intent.asks(Asks::HowMuch) {
+        if clause.asks(Asks::HowMuch) {
             return Some(Quantity::Money);
         }
-        intent.asks(Asks::HowLong).then_some(Quantity::Time)
+        clause.asks(Asks::HowLong).then_some(Quantity::Time)
     }
 
     /// A thing of the named kind comes before a thing merely named like it.
@@ -559,6 +568,16 @@ impl Finder<'_> {
             fits.retain(|f| f.loose > least);
         } else {
             fits = real;
+        }
+        // The last one is the last that has been, if anything has.
+        if clause.order == Some(Order::Newest) {
+            let been = |f: &Fit| match &self.item(f.item).body {
+                ItemBody::Event(e) => e.start_ms <= self.day.now,
+                _ => true,
+            };
+            if fits.iter().any(been) {
+                fits.retain(been);
+            }
         }
         // What comes next is not what should have been done already.
         if clause.order == Some(Order::Soonest) {
@@ -632,12 +651,12 @@ impl Finder<'_> {
     }
 
     /// Puts what was found in order and keeps as many as were asked for.
-    fn settle(&self, clause: &Clause, intent: &Intent, mut fits: Vec<Fit>) -> Vec<usize> {
+    fn settle(&self, clause: &Clause, mut fits: Vec<Fit>) -> Vec<usize> {
         let subject = clause.topics().next().is_some();
         // Questions with one answer.
         let moment = [Asks::When, Asks::Until, Asks::HowLong];
         let factual = [Asks::Who, Asks::Where, Asks::HowBig, Asks::HowMuch];
-        let asks = |any: &[Asks]| any.iter().any(|a| intent.asks(*a));
+        let asks = |any: &[Asks]| any.iter().any(|a| clause.asks(*a));
         let single = clause.count == Count::One
             || clause.count == Count::Unsaid
                 && (asks(&moment) && (subject || clause.who().is_some())
@@ -739,7 +758,8 @@ impl Finder<'_> {
                     + i64::from(m.importance != Importance::Low);
                 (-rank, -at, 0)
             }
-            ItemBody::Todo(t) => (i64::from(t.done), at, -(t.priority as i64)),
+            ItemBody::Todo(t) if t.done => (1, -item.updated_ms, 0),
+            ItemBody::Todo(t) => (0, at, -(t.priority as i64)),
             ItemBody::Event(_) => (i64::from(self.stale(i)), at, 0),
             // An album stays together, in the order it was taken.
             ItemBody::Media(m) => {

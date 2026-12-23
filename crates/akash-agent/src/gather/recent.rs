@@ -183,6 +183,16 @@ impl Recent {
             Need::Who(_, tie) => Some(tie),
             _ => None,
         });
+        // "And the week before?"
+        let mut new = new;
+        for part in &mut new {
+            if let (Need::When(when), Some(last)) = (&mut part.need, self.clause.when())
+                && when.earlier
+                && let Some(before) = last.before(finder.day)
+            {
+                *when = before;
+            }
+        }
         let replaced: Vec<_> = new.iter().map(|p| discriminant(&p.need)).collect();
         merged
             .parts
@@ -196,6 +206,9 @@ impl Recent {
         }));
         if clause.count != Count::Unsaid {
             merged.count = clause.count;
+        }
+        if !clause.asks.is_empty() {
+            merged.asks.clone_from(&clause.asks);
         }
         let mut whole = intent.clone();
         if whole.asks.is_empty() {

@@ -45,6 +45,8 @@ pub(crate) struct Part {
     pub must: bool,
     /// Said by a word that already hints at a kind, as "planned" does at events.
     pub spare: bool,
+    /// Said after "from" or "by".
+    pub from: bool,
 }
 
 impl Part {
@@ -64,6 +66,7 @@ impl Part {
             not: false,
             must: false,
             spare: false,
+            from: false,
         }
     }
 }
@@ -86,6 +89,8 @@ pub(crate) struct Clause {
     pub order: Option<Order>,
     /// "the second one"
     pub nth: Option<usize>,
+    /// What is asked about these things, and not about the others in the same request.
+    pub asks: Vec<Asks>,
 }
 
 /// What sort of answer a request gets.
@@ -127,6 +132,8 @@ pub(crate) struct Intent {
     pub busy: bool,
     /// Asks whether something is going up, or down.
     pub rising: Option<bool>,
+    /// Asks whether something is getting better, or worse, whichever way that points.
+    pub better: Option<bool>,
     /// "More than 7": above or below, and how much.
     pub bound: Option<(bool, f64)>,
     /// What "how many" counts, by the words that would name it.
@@ -164,6 +171,14 @@ impl Clause {
             Need::State(state) if !p.not => Some(state),
             _ => None,
         })
+    }
+
+    pub fn asks(&self, what: Asks) -> bool {
+        self.asks.contains(&what)
+    }
+
+    pub fn has(&self, state: State) -> bool {
+        self.states().any(|s| s == state)
     }
 
     pub fn when(&self) -> Option<&When> {
@@ -395,6 +410,8 @@ struct Reading<'a> {
     negating: bool,
     /// This clause asks for what matters most.
     pressed: bool,
+    /// Something is held against an earlier time.
+    compared: bool,
 }
 
 /// Words that open a question answered with yes or no.
@@ -463,6 +480,7 @@ impl<'a> Reading<'a> {
             clause: Clause::default(),
             negating: false,
             pressed: false,
+            compared: false,
         }
     }
 
@@ -552,7 +570,12 @@ impl<'a> Reading<'a> {
             let less = matches!(next, "less" | "fewer");
             if matches!(word, "is" | "are" | "am") && (less || next == "more") {
                 intent.asks.push(Asks::Trend);
+                self.clause.asks.push(Asks::Trend);
                 intent.rising = Some(!less);
+            }
+            // "Am I sleeping less than I should?"
+            if intent.yes_no && self.says(&["less", "fewer"]) {
+                self.intent.rising = Some(false);
             }
         }
         for t in 0..self.tokens.len() {
@@ -560,6 +583,9 @@ impl<'a> Reading<'a> {
         }
         self.close(false);
         let mut intent = self.intent;
+        if self.compared && !intent.asks.contains(&Asks::Trend) {
+            intent.shape.get_or_insert(Shape::Compare);
+        }
         if intent.clauses.is_empty() {
             intent.clauses.push(self.clause);
         }
@@ -584,6 +610,7 @@ impl<'a> Reading<'a> {
             match self.intent.clauses.last_mut() {
                 Some(last) if last.when().is_none() => {
                     last.parts.append(&mut self.clause.parts);
+                    last.asks.append(&mut self.clause.asks);
                 }
                 None => return,
                 _ => {}
@@ -601,6 +628,7 @@ impl<'a> Reading<'a> {
         let target = self.intent.clauses.last_mut().unwrap_or(&mut self.clause);
         target.parts.extend(clause.parts);
         target.leans.extend(clause.leans);
+        target.asks.extend(clause.asks);
     }
 
     fn part(&mut self, need: Need, at: Range<usize>, gain: f32, cost: f32) -> &mut Part {
@@ -622,6 +650,7 @@ impl<'a> Reading<'a> {
             not: self.negating,
             must: false,
             spare: false,
+            from: false,
         });
         self.clause.parts.last_mut().unwrap()
     }
@@ -638,6 +667,7 @@ impl<'a> Reading<'a> {
             let from = matches!(self.before(i), "from" | "by" | "called" | "named");
             let part = self.part(Need::Topic, i..i + 1, gain * rarity, cost * rarity);
             part.must = cost > WEAK && part.echoes.is_empty() && (proper || from);
+            part.from = from;
         }
     }
 
@@ -680,7 +710,19 @@ impl<'a> Reading<'a> {
         }
         match &self.tokens[t].mark {
             Mark::Time(when) => {
-                let when = when.clone();
+                let mut when = when.clone();
+                // "Better than last week" is about this week, held against the last.
+                let since = self.text(i) == "since" && self.intent.asks(Asks::Trend);
+                let held = matches!(self.before(i), "than" | "against" | "to" | "vs" | "versus");
+                if held || since {
+                    self.compared = true;
+                    let timed = self.clause.when().is_some();
+                    match when.as_baseline() {
+                        Some(_) if timed => return,
+                        Some(now) => when = now,
+                        None => {}
+                    }
+                }
                 // What was written after a visit is usually about the visit.
                 let about = when.beside && when.back.0 < 0;
                 self.part(Need::When(when), at.clone(), 1.0, 1.0);
@@ -848,7 +890,18 @@ impl<'a> Reading<'a> {
                 Sense::Asks(what) => {
                     self.intent.busy |= word == "busy";
                     if what == Asks::Trend {
-                        self.intent.rising = rising(&self.words[at.end - 1].stem);
+                        let stem = self.words[at.end - 1].stem.as_str();
+                        // "Up or down?" is not answered with a yes.
+                        let other = self.intent.rising.is_some() || self.intent.better.is_some();
+                        if other && self.says(&["or"]) || self.words[at.clone()].len() > 2 {
+                            self.intent.yes_no = false;
+                        }
+                        self.intent.rising = rising(stem);
+                        self.intent.better = match stem {
+                            "improv" | "better" => Some(true),
+                            "worse" => Some(false),
+                            _ => None,
+                        };
                     }
                     if self.asked(t, what) {
                         spent = true;
@@ -857,6 +910,9 @@ impl<'a> Reading<'a> {
                         }
                         if !self.intent.asks.contains(&what) {
                             self.intent.asks.push(what);
+                        }
+                        if !self.clause.asks.contains(&what) {
+                            self.clause.asks.push(what);
                         }
                     }
                 }
@@ -934,6 +990,8 @@ impl<'a> Reading<'a> {
                     if matches!(self.words[i].stem.as_str(), "worry" | "concern")
                         && self.world.labelled(&self.words[i].stem)
                         && !self.any(|s| *s == Sense::Ought) => {}
+                // A greeting opens a request. It is not one in the middle.
+                Sense::Pressing if t > 0 && matches!(word, "hi" | "hello" | "good") => {}
                 Sense::Pressing => {
                     self.intent.pressing = true;
                     self.pressed = true;
@@ -957,7 +1015,10 @@ impl<'a> Reading<'a> {
         // Small words still count a little when an item uses them too. Several of them make
         // a thing: "the name" is part of something, "names" may be what a list is called.
         let last = &self.words[at.end - 1];
-        let several = has(Sense::Vague) && last.text.ends_with('s') && last.text != last.stem;
+        let several = has(Sense::Vague)
+            && last.text.ends_with('s')
+            && !matches!(last.stem.as_str(), "thing" | "bit" | "item")
+            && last.text != last.stem;
         let title = several && self.world.labelled(&last.stem);
         let leans = title || senses.iter().any(|s| matches!(s, Sense::Leans(_)));
         let small = has(Sense::Quiet) || has(Sense::Vague) && !title;
@@ -1262,9 +1323,8 @@ fn beside_events(
 
 fn rising(stem: &str) -> Option<bool> {
     match stem {
-        "grow" | "growth" | "improv" | "better" | "rise" | "climb" | "increas" | "up" | "jump"
-        | "spike" => Some(true),
-        "worse" | "fall" | "drop" | "decreas" | "declin" | "down" | "dip" => Some(false),
+        "grow" | "growth" | "rise" | "climb" | "increas" | "up" | "jump" | "spike" => Some(true),
+        "fall" | "drop" | "decreas" | "declin" | "down" | "dip" => Some(false),
         _ => None,
     }
 }
