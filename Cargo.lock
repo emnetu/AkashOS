@@ -137,6 +137,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-space"
+version = "0.1.0"
+
+[[package]]
 name = "akash-surface"
 version = "0.1.0"
 dependencies = [
