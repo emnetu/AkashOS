@@ -1,6 +1,6 @@
 # AkashOS, built entirely from source. `./akash` or `akash.cmd` runs this for you.
 
-FROM rust:1.100.1-slim-trixie AS base
+FROM rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS base
 # The image already holds this toolchain. Without this, rust-toolchain.toml would
 # make rustup download a second one.
 ENV RUSTUP_TOOLCHAIN=1.100.1
