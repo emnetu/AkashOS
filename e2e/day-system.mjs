@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { api, bootPath, ProtocolError, send, windowTimeout } from "./contract.mjs";
 import { currentStanding, file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, crowdedPanels, enterNext, onScreen, show, textInSight, undoKey, use } from "./day-ui.mjs";
+import {
+  action, answer, ask, crowdedPanels, enterNext, escapeWorld, onScreen, reloadWorld, requireContent, show, textInSight,
+  undoKey, use,
+} from "./day-ui.mjs";
 import { still } from "./world/window.mjs";
 
 const notePath = "/api/item/note-packing";
@@ -66,6 +69,50 @@ async function savedWork(boot) {
   };
 }
 
+async function reloadUnkept(page, photo, probe, projectZoom) {
+  // Reload only after the service has saved the camera move, not just after the animation.
+  async function savedZoom(matches, description) {
+    const deadline = performance.now() + windowTimeout(5_000);
+    for (;;) {
+      const { view } = await probe(() => route("/api/world"));
+      if (view && matches(view.zoom)) return view.zoom;
+      assert(performance.now() < deadline, `The service did not save ${description}.`);
+      await delay(100);
+    }
+  }
+
+  await escapeWorld(page);
+  const overview = page.getByRole("list", { name: "Projects" });
+  if (!await overview.isVisible()) {
+    const everything = page.getByRole("navigation", { name: "Where you are" })
+      .getByRole("button", { name: /^Everything\b/ });
+    assert(await onScreen(everything), "No way back to Everything after leaving the editor.");
+    await everything.click();
+  }
+  await show(overview, "Everything before asking away from the project");
+  await still(page);
+  await photo("overview");
+  // Esc leaves the project selected. Asking there would test a project answer instead.
+  const far = await savedZoom(zoom => zoom < projectZoom, "the overview");
+  await reloadWorld(page, "reloading Everything");
+  assert(await onScreen(overview.getByRole("button", { name: projectName, exact: true })),
+    "The overview did not return before asking.");
+  const words = "What needs a reply?";
+  await ask(page, words);
+  const answer = page.getByRole("article", { name: words, exact: true });
+  const keep = answer.getByRole("button", { name: "Keep", exact: true });
+  await show(keep, "a temporary answer that can be kept");
+  await still(page);
+  assert(await onScreen(keep) && await textInSight(answer.getByRole("heading", { level: 1 })),
+    "The temporary answer or its Keep button is out of sight.");
+  await photo("unkept");
+  await savedZoom(zoom => zoom > far, "the view of the unkept answer");
+  assert.equal((await probe(() => route("/api/canvas"))).length, 0, "The temporary answer was kept.");
+  await reloadWorld(page, "reloading with an unkept answer open");
+  assert(!await answer.isVisible(), "The temporary answer survived reload without being kept.");
+  await photo("reloaded");
+}
+
 export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids, containers }) {
   const opened = page.getByRole("region", { name: projectName, exact: true });
   const location = opened.getByRole("heading", { name: projectName, exact: true });
@@ -104,13 +151,18 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   const standing = opened.getByText(line);
   await show(standing, "the restored project's current standing");
   // Let the camera finish returning without scrolling or moving it ourselves.
+  await still(page);
+  await requireContent(page, "restart");
   const deadline = performance.now() + windowTimeout(5_000);
-  while (!await textInSight(location, projectName) || !await textInSight(standing, line)) {
-    assert(performance.now() < deadline, "The restored project name or standing is outside the window.");
+  const inSight = async () => await textInSight(location, projectName) && await textInSight(standing, line);
+  while (!await inSight() && performance.now() < deadline) {
     await delay(50);
   }
-  await photo("returned");
-  return `Reopened at ${projectName} without choosing it again: ${line}`;
+  const returned = await inSight();
+  await photo(returned ? "returned" : "standing-hidden");
+  await reloadUnkept(page, photo, probe, saved.view.zoom);
+  assert(returned, "The restored project name or standing was outside the window. Esc and reload kept work in sight.");
+  return `Reopened at ${projectName} without choosing it again: ${line} Work remained in sight after Esc and reload.`;
 }
 
 async function changedAppearance(value) {

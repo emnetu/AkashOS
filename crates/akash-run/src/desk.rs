@@ -143,7 +143,9 @@ impl Desk {
                 count => format!("Set up its copy. {count} entries stay out of it."),
             };
             if !kept.whole {
-                text.push_str(" The project is so large that AkashOS didn't look at all of it.");
+                text.push_str(
+                    " AkashOS hasn't looked at every file yet, so more can still stay out.",
+                );
             }
             draft.step(RunStepKind::Looked, text);
             draft.record.left_out = kept.count;

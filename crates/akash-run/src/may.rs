@@ -178,7 +178,8 @@ pub(crate) fn heard(may: &MayChange) -> Option<String> {
         ),
         MayChange::Nothing => {
             "It is a question. You can't change any file. Find the answer in the project and use \
-             finish: the answer itself is the report. Under found, give what shows it, each with \
+             finish: the answer itself is the report. The first sentence of the report answers \
+             the question itself, in at most 15 words. Under found, give what shows it, each with \
              its file and line. Under not_done, say what you could not find out."
                 .into()
         }

@@ -46,7 +46,7 @@
   cursor: text;
 }
 
-.w-ask[data-open] kbd {
+.w-ask[data-open] .w-ask-line kbd {
   display: none;
 }
 
@@ -105,6 +105,8 @@
 
 .w-entry[aria-selected="true"] {
   background: var(--action-wash);
+  outline: var(--outline);
+  outline-offset: calc(-1 * var(--focus-width));
 }
 
 /* Found files and lines. The folder gives way before the name does. */
@@ -134,6 +136,7 @@
 
 .w-found {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--w-3);
   padding: var(--w-2) var(--w-4) 0;
@@ -147,6 +150,11 @@
 
 .w-found [role="status"] {
   flex: 1;
+}
+
+.w-found button {
+  min-height: var(--height-quiet);
+  padding-inline: var(--w-2);
 }
 
 .w-entry[data-sure] span {

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { enterWindow, windowOrigin, windowTimeout } from "./contract.mjs";
-import { NotBuilt } from "./day-project.mjs";
+import { NotBuilt, projectName } from "./day-project.mjs";
+import { ready, still } from "./world/window.mjs";
 
 export async function enterNext(page) {
   // The ticket and #next both use the fragment. The hash change starts its own reload.
@@ -63,6 +64,42 @@ function textEdges(locator, sentence) {
 export async function textInSight(locator, sentence) {
   const edges = await textEdges(locator, sentence);
   return edges.length === 1 && edges[0].start && edges[0].end;
+}
+
+// The breadcrumbs, clock and Ask field stay visible even when the camera shows nothing.
+export async function requireContent(page, after) {
+  const name = new RegExp(`^(?:Desk|${RegExp.escape(projectName)})\\b`);
+  const places = page.getByRole("list", { name: /^(Projects|What needs you)$/ }).getByRole("button", { name })
+    .or(page.getByRole("heading", { name }));
+  const visible = await places.or(page.getByRole("article")).evaluateAll(elements => elements.some(el => {
+    const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = new Range();
+    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+      const parent = node.parentElement;
+      if (!node.data.trim() || !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      range.selectNodeContents(node);
+      for (const row of range.getClientRects()) {
+        const left = Math.max(0, row.left), right = Math.min(innerWidth, row.right);
+        if (right - left > 1 && row.height > 1 &&
+          parent.contains(document.elementFromPoint((left + right) / 2, (row.top + row.bottom) / 2))) return true;
+      }
+    }
+    return false;
+  }));
+  assert(visible, `No thing or place is in sight after ${after}.`);
+}
+
+export async function escapeWorld(page) {
+  await page.keyboard.press("Escape");
+  await still(page);
+  await requireContent(page, "Esc");
+}
+
+export async function reloadWorld(page, after = "reload") {
+  await page.reload();
+  await ready(page);
+  await still(page);
+  await requireContent(page, after);
 }
 
 // A large gap only costs the person space if another panel in that column is cut off.

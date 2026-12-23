@@ -120,7 +120,7 @@ function Find-Limits {
     [long]$has, [int]$all = (Invoke-Docker info --format '{{.MemTotal}} {{.NCPU}}') -split ' '
     $has = [math]::Floor($has / 1MB)
     $most = if ($env:AKASH_MEMORY) { [int]$env:AKASH_MEMORY * 1024 } else { $has }
-    $script:memory = '{0}m' -f [math]::Max(1024, [math]::Min($most, $has - 2048))
+    $script:memory = [math]::Max(1024, [math]::Min($most, $has - 2048))
     $script:cpus = if ($env:AKASH_CPUS) { [int]$env:AKASH_CPUS } else { $all - 1 }
     if ($cpus -lt 1 -or $cpus -gt $all) { $script:cpus = $all }
 }
@@ -285,16 +285,18 @@ function Confirm-Network([string]$Name) {
 }
 
 # The folder's tools get a container and a network of their own, and a home that stays.
-# They meet AkashOS only in the folder and at a socket.
+# They meet AkashOS only in the folder and at a socket. Installers start programs in /tmp and
+# builds unpack there, so it may hold half as much as all of them may use.
 function Start-Tools {
     Confirm-Network akashos-tools
     $problem = Invoke-Docker volume create --label "akashos.folder=$folder" "akashos-home-$id"
     if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
     $problem = Invoke-Docker run --detach --name akashos-tools --pull never `
         --network akashos-tools --volume "${folder}:/work" --volume "akashos-home-${id}:/home/workspace" `
-        --volume "akashos-bridge-${id}:/bridge" --tmpfs '/tmp:rw,nosuid,nodev,mode=1777,size=128m' `
+        --volume "akashos-bridge-${id}:/bridge" `
+        --tmpfs "/tmp:rw,exec,nosuid,nodev,mode=1777,size=$([math]::Floor($memory / 2))m" `
         --read-only --cap-drop ALL --security-opt no-new-privileges `
-        --memory $memory --memory-swap $memory --pids-limit 256 --cpus $cpus akashos-tools
+        --memory "${memory}m" --memory-swap "${memory}m" --pids-limit 2048 --cpus $cpus akashos-tools
     if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
     Wait-UntilReady akashos-tools "AkashOS can't work in that folder. To start it without, run akash.cmd." {
         Invoke-Docker exec akashos-tools test -S /bridge/pty.sock
@@ -304,7 +306,7 @@ function Start-Tools {
 # Gives the running tools other limits, if somebody asked for that. Nothing in there ends.
 function Set-Limits {
     if (-not $folder -or -not "$env:AKASH_MEMORY$env:AKASH_CPUS") { return }
-    $problem = Invoke-Docker update --memory $memory --memory-swap $memory --cpus $cpus akashos-tools
+    $problem = Invoke-Docker update --memory "${memory}m" --memory-swap "${memory}m" --cpus $cpus akashos-tools
     if ($LASTEXITCODE -ne 0) {
         Stop-Because @"
 AkashOS is running, but Docker couldn't change what programs in the folder may use. It said:
