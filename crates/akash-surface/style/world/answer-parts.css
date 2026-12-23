@@ -342,6 +342,15 @@
   /* Beside your work: 420 px and less. Measured in text, so larger text gets this form earlier. */
   @container (max-width:22em) { .at.near { display:none; } }
   @container (max-width:44em) { .daily .long { font-size:var(--size-meta); } }
+  /* Pictures need more room than words. */
+  @container (max-width:36em) {
+    .albums[data-named] .album { display:block; }
+    .albums[data-named] { gap:var(--space-5); }
+    .album .named { margin-bottom:var(--space-2); }
+    .pictures:not([data-open]) .shots { flex-wrap:wrap; max-width:none !important; }
+    .pictures:not([data-open]) .shot { flex-basis:calc(var(--ratio) * 130px); max-width:calc(var(--ratio) * 320px); }
+    .large[data-beside] { grid-template-columns:minmax(0,1fr); }
+  }
   @container (max-width:29em) {
     .compare li { grid-template-columns:minmax(0,1fr) auto; row-gap:var(--space-1); }
     .compare ul { display:block; }
@@ -368,12 +377,7 @@
     .stands ul { display:block; }
     .stands li { grid-template-columns:minmax(0,1fr) auto; row-gap:var(--space-2); }
     .stands ul svg { grid-column:1/-1; }
-    .albums[data-named] .album { display:block; }
-    .albums[data-named] { gap:var(--space-5); }
-    .album .named { margin-bottom:var(--space-2); }
-    .pictures:not([data-open]) .shots { flex-wrap:wrap; max-width:none !important; }
-    .pictures:not([data-open]) .shot { flex-basis:calc(var(--ratio) * 130px); max-width:calc(var(--ratio) * 320px); }
-    .large[data-beside] { grid-template-columns:minmax(0,1fr); }  }
+  }
 }
 
 /* What the frame and the styles of the old window would otherwise change in here. */
