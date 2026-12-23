@@ -82,6 +82,16 @@ impl<'a> Series<'a> {
         narrow(i128::from(self.newest_ms) + i128::from(slot) * i128::from(self.metric.step_ms))
     }
 
+    /// The interval a time is in.
+    pub fn during(&self, ms: i64) -> i64 {
+        (ms - self.newest_ms).div_euclid(self.metric.step_ms)
+    }
+
+    /// The first interval that starts at a time or after it.
+    pub fn from(&self, ms: i64) -> i64 {
+        -(self.newest_ms - ms).div_euclid(self.metric.step_ms)
+    }
+
     pub fn at(&self, slot: i64) -> Option<&Cell> {
         let i = self.cells.partition_point(|c| c.slot < slot);
         self.cells.get(i).filter(|c| c.slot == slot)
@@ -121,16 +131,15 @@ impl<'a> Series<'a> {
         let step = self.metric.step_ms;
         let days = i64::from(window.days.max(1)) * DAY;
         let ended = self.today - i64::from(window.ended_days_ago);
-        let last_day = self.now.midnight(ended) - self.newest_ms;
+        let last_day = self.now.midnight(ended);
         let (first, end, length) = if step >= DAY {
-            let end = last_day.div_euclid(step);
+            let end = self.during(last_day);
             let length = (days / step).max(1);
             (end - length + 1, end, length)
         } else {
-            let from = |ms: i64| -(-ms).div_euclid(step);
             let until = last_day + DAY;
             let length = nearest(days, step).max(1);
-            (from(until - days), from(until) - 1, length)
+            (self.from(until - days), self.from(until) - 1, length)
         };
         let last = end.min(self.running);
         let cells = self.between(first, last);

@@ -68,6 +68,7 @@
 mod across;
 mod agenda;
 mod bars;
+mod compare;
 mod curve;
 mod frame;
 mod line;
@@ -82,6 +83,7 @@ mod window;
 pub use across::TimeTick;
 pub use agenda::{Agenda, Entry, Row, When};
 pub use bars::{Bar, Bars};
+pub use compare::{Compare, Stop};
 pub use frame::Frame;
 pub use line::{Line, Spot};
 pub use moment::{Moment, MomentKind};
