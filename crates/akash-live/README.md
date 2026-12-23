@@ -97,8 +97,8 @@ and local repository all use the same files. There is no export or copy step.
 
 | Endpoint under `/api/live/` | Additional fields | Response |
 |---|---|---|
-| `list` | None; `path: ""` for root | Array of `{name, directory}` |
-| `read` | None | `{text, revision}` |
+| `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked, link, reason, size, changed}` |
+| `read` | `allow_private` (default false) | `{text, revision}` |
 | `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
 | `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
 
@@ -109,13 +109,65 @@ editor buffer on conflicts. Saves recheck the current bytes after flushing
 the draft, then atomically replace the original. An external editor is not
 locked out between the final check and the rename.
 
-Only existing regular UTF-8 text files up to 256 KiB can be edited. No NULs,
-absolute paths, traversal, links, private filenames, `.git`, alternate data
-streams, or hidden paths except `.gitignore` and `.gitattributes`. Linux
-also requires `openat2` without symlinks or mount crossings. Limit: 4,096
-directory entries, three concurrent blocking jobs and eight file watches.
+`size` counts bytes. `changed` includes staged, unstaged and untracked changes,
+also below a folder; null means unknown, **not** clean. Decorations yield to
+an active repository request and skip scans over 1,024 entries.
+Names, including dotfiles, are untrusted display text. Do not turn them into
+markup or commands. `blocked` entries (including `.git` and unsupported names)
+cannot be opened. Private-looking names such as `.env.example`, private keys
+and descendants of `.ssh` require an explicit choice **for that path**. A
+name is a hint, not proof that a file contains no secrets. No editor action
+sends files to a model. No absolute paths, traversal, links or alternate data
+streams. Linux also requires `openat2` without symlinks or mount crossings.
+Limit: 32,768 names or 2 MiB of names per directory. A regular file over
+256 KiB returns 413; binary (NUL) and non-UTF-8 data return distinct 422s.
+
+## Find
+
+`POST /api/live/search` with `{project_id, kind, query, case_sensitive?,
+include_ignored?}`. Both switches default to false. `name` matches basenames
+and path fragments, allowing a missing or wrong letter or transposition.
+Sort by descending `score` across pages; `positions` are zero-based Unicode
+scalar offsets in the full path. `text` is literal, `regex` is a
+Rust regex, both line by line. `line` and `column` are one-based Unicode
+scalar positions. `length` is the full match; `highlight` is a zero-based,
+half-open scalar range inside the clipped `snippet`. Only names, never
+contents, are searched for private files. No descent into private folders
+or Git metadata. Default ignores include nested `.gitignore` and the local
+repository's `info/exclude`.
+
+Responses have `{matches, partial, cursor}`. Append pages with
+`POST /api/live/search/more {project_id, cursor}` until the cursor is null,
+even if a page is empty. No connection stays open. A newer search cancels
+the old scan for that grant (409); each cursor is good once. Work yields at
+file boundaries after 35 ms (15 ms with hits) or 64 hits. Limits: two search workers, 256
+query bytes, 512 hits, 100,000 entries, 128 MiB of editable files, 1 MiB
+of ignore rules. `partial` means a limit or inaccessible entry prevented a
+complete search, not that another page is available.
 
 ## Local repository
+
+For two texts outside a repository, use
+`akash_live::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+Each hunk has three lines of context per side. `old_line` and `new_line`
+are one-based; `changed` marks half-open Unicode scalar ranges within a
+line's `text`. `ending` records `lf`, `cr_lf` or `none` separately. Limits:
+2 MiB and 65,536 lines on either side, 16,384 output lines and spans
+combined, and 16,384 word tokens per paired line.
+
+`POST /api/live/diff` takes `{project_id, path?, comparison, allow_private?}`.
+`comparison.kind` selects `unstaged` (index to working copy), `staged`
+(HEAD to index), `working` (HEAD to working copy), or `commits` with
+`from` and `to` (full local commit IDs). No path means the whole project.
+Private content requires an exact path and `allow_private: true`.
+
+Each of `files` has `path`, `old_path` for moves, `kind`, executable flags,
+`hunks` in the format above and an optional `issue`. The comparison pairs
+identical moves by object ID. For at most eight unmatched additions and
+eight deletions it also compares word sequences in short text files.
+`partial` comes with `reasons`: do not present omitted lines as unchanged.
+The whole-project preview caps hunks at 64 files and about 1 MiB in total;
+request a path separately for `file_required`. At most 4,096 changed paths.
 
 `POST /api/live/repository` with `{project_id}` returns `branch` (null for a
 detached HEAD), `changes` (path, staged and unstaged states), `commits` (up
@@ -128,7 +180,8 @@ the kernel, never runs Git, never discovers parents or follows a gitdir
 pointer, and does not load config, hooks, alternates, remotes or accounts.
 This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
 local ignore files. Working bytes are compared literally: no filters or
-line-ending conversion. Renames appear as delete/add. Only editor-visible
+line-ending conversion. The compact status reports both paths of a rename
+as delete/add; `diff` pairs them. Only editor-visible
 untracked files are listed. No linked worktrees, split or sparse indexes,
 submodule inspection, network requests, issues or pull requests.
 
