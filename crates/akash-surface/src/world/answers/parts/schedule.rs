@@ -47,18 +47,17 @@ pub struct Stretch {
     pub before: Option<(f64, String)>,
 }
 
-/// So many days are shown at first that the whole answer is seen at its reading size, in a
-/// window of this height. `rows` is what is on each of them.
-fn at_first(window: f64, rows: &[usize]) -> usize {
-    /// What an answer has above and below its days, and the air around it.
-    const AROUND: f64 = 400.0;
-    // They are closer together in a low window, as in the styles.
-    let (row, day) = if window <= 865.0 {
-        (59.0, 10.0)
+/// So many days are shown at first that the whole answer is seen at its reading size, where
+/// there is this much height between the bars. `rows` is what is on each of them.
+fn at_first(height: f64, rows: &[usize]) -> usize {
+    // What the answer has above and below its days, one of their rows, and what is between
+    // two days. The styles bring them closer together in a window up to 865 pixels high.
+    let (around, row, day) = if height <= 719.0 {
+        (276.0, 57.0, 8.0)
     } else {
-        (63.0, 20.0)
+        (298.0, 61.0, 16.0)
     };
-    let room = (window - AROUND).clamp(4.0 * row, 12.0 * row);
+    let room = (height - around).clamp(4.0 * row, 12.0 * row);
     let mut high = -day;
     let fitting = rows.iter().take_while(|more| {
         high += day + **more as f64 * row;
@@ -78,12 +77,13 @@ fn share(of: f64) -> String {
 }
 
 /// How much room its words want, in letters. Long ones break before they leave their stroke.
+/// The only words of an opened appointment stay in one line.
 fn least(one: &Stretch) -> usize {
     let length = |text: &str| text.chars().count();
     let place = one.place.as_deref().map_or(0, |place| length(place) + 1);
     let lines = one.name.iter().chain(&one.more).map(|line| length(line));
     let widest = lines.max().unwrap_or(0).max(length(&one.when) + place);
-    widest.min(32)
+    widest.min(if one.name.is_some() { 32 } else { 60 })
 }
 
 /// Closer to the present than this an hour is not named, in a wide answer and in a narrow one.
@@ -314,27 +314,28 @@ mod tests {
 
     #[test]
     fn as_many_whole_days_are_shown_as_fit_the_window() {
-        assert_eq!(at_first(900.0, &[2, 3, 2, 1, 4]), 3);
-        assert_eq!(at_first(768.0, &[2, 3, 2, 1, 4]), 2);
-        assert_eq!(at_first(1440.0, &[2, 3, 2, 1, 4]), 4);
+        assert_eq!(at_first(736.0, &[2, 3, 2, 1, 4]), 2);
+        assert_eq!(at_first(1276.0, &[2, 3, 2, 1, 4]), 4);
+        // Six events on five days are seen whole at 1280 by 800, and at 1440 by 900.
+        assert_eq!(at_first(654.0, &[2, 1, 1, 1, 1]), 5);
+        assert_eq!(at_first(736.0, &[2, 1, 1, 1, 1]), 5);
         // A day is never shown in part.
-        assert_eq!(at_first(900.0, &[9, 4]), 1);
-        assert_eq!(at_first(900.0, &[6, 3, 1]), 1);
+        assert_eq!(at_first(736.0, &[9, 4]), 1);
+        assert_eq!(at_first(736.0, &[6, 3, 1]), 1);
     }
 
     #[test]
     fn many_days_need_more_room_than_one() {
-        assert_eq!(at_first(800.0, &[1; 9]), 5);
-        assert_eq!(at_first(800.0, &[2, 1, 1, 1, 1]), 5);
-        assert_eq!(at_first(900.0, &[1; 9]), 6);
-        assert_eq!(at_first(900.0, &[1; 8]), 8);
+        assert_eq!(at_first(654.0, &[1; 9]), 5);
+        assert_eq!(at_first(736.0, &[1; 9]), 5);
+        assert_eq!(at_first(736.0, &[7]), 1);
     }
 
     #[test]
     fn two_rows_more_need_no_button() {
-        assert_eq!(at_first(900.0, &[6, 1, 1]), 3);
-        assert_eq!(at_first(900.0, &[6, 1, 1, 1, 1]), 2);
-        assert_eq!(at_first(900.0, &[1]), 1);
-        assert_eq!(at_first(900.0, &[]), 0);
+        assert_eq!(at_first(736.0, &[1; 7]), 7);
+        assert_eq!(at_first(736.0, &[6, 1, 1]), 3);
+        assert_eq!(at_first(736.0, &[6, 1, 1, 1, 1]), 1);
+        assert_eq!(at_first(736.0, &[]), 0);
     }
 }

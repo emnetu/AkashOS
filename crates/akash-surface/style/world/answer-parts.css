@@ -121,7 +121,7 @@
   .hours-of { position:relative; height:calc(var(--size-body) * 1.6); margin-left:var(--beside); }
   .hours-of .at { left:calc(var(--at) * 100%); bottom:0; }
   .day-of { position:relative; padding-left:var(--beside); }
-  .day-of + .day-of { margin-top:var(--space-5); }
+  .day-of + .day-of { margin-top:var(--space-4); }
   /* What is at the first line of the day stands beside its name. */
   .date-of { position:absolute; left:0; top:calc(var(--above) - .12em); margin:0; font:inherit; color:var(--quiet); font-size:var(--size-control); line-height:var(--leading-rail); }
   .date-of b { display:block; color:var(--ink); font:var(--weight-name) var(--size-project)/var(--leading-name) var(--voice); }
@@ -148,7 +148,7 @@
   .schedule[data-plain] li::after { display:none; }
   @media (max-height:865px) {
     .schedule:not([data-plain]) { --above:var(--space-2); }
-    .day-of + .day-of { margin-top:var(--space-2-half); }
+    .day-of + .day-of { margin-top:var(--space-2); }
     .day-of li { padding-bottom:6px; }
   }
 
@@ -159,6 +159,10 @@
   .invited b { color:var(--ink); font-weight:var(--weight-action); }
   .invited span { color:var(--body); }
   .invited small { color:var(--quiet); font-size:var(--size-control); overflow-wrap:anywhere; }
+  @container window (width < 40em) {
+    .invited { grid-template-columns:auto minmax(0,1fr); }
+    .invited small { grid-column:1/-1; }
+  }
   .w-answer-letter > .schedule { margin-top:var(--space-5); }
   .w-answer-letter > .schedule + .line { margin-top:var(--space-6); }
   .w-answer-letter .day-of .words b { color:var(--ink); font-size:var(--size-body); }
@@ -440,8 +444,6 @@
   @container (max-width:29em) {
     .compare li { grid-template-columns:minmax(0,1fr) auto; row-gap:var(--space-1); }
     .compare ul { display:block; }
-    .invited { grid-template-columns:auto minmax(0,1fr); }
-    .invited small { grid-column:1/-1; }
     .compare .name, .compare .why { grid-column:1/-1; }
     /* The name and what the rows are sorted by share a line. The rest stands below. A number brings its column's name. */
     .table :is(table,thead,tbody) { display:block; }
