@@ -275,9 +275,8 @@ impl Desk {
         }
         let (may, about) = (&record.may_change, record.about.as_ref());
         let copy = Copy::open(&*self.project, &self.office.store, &self.run, may, about)?;
-        let listed = record.listed.is_some();
         let now_ms = self.office.kernel.now_ms();
-        call(&copy, name, input, listed, now_ms, &self.stop)
+        call(&copy, name, input, record, now_ms, &self.stop)
     }
 
     /// Everything a call did becomes true at once, unless the run ended meanwhile.
@@ -319,6 +318,7 @@ impl Desk {
                 asked = true;
                 draft.ask((**question).clone());
             }
+            Then::Found(answer, place) => draft.found(answer, place),
             Then::Listed(listed) => draft.record.listed = Some(listed.clone()),
             Then::Finish(done) => {
                 over = true;

@@ -579,7 +579,7 @@ async fn look_after_questions(office: Weak<Office>) {
 impl Office {
     /// Whether the project still has what open questions show. Without `all`, only those
     /// that an agent waits with.
-    fn check_questions(&self, all: bool) {
+    pub(crate) fn check_questions(&self, all: bool) {
         for record in self.records(|record| record.asking.is_some()) {
             let run = &record.run_id;
             let (Some(place), true) = (self.place(&record.project), all || self.works(run)) else {

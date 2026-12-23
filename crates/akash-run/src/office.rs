@@ -91,7 +91,7 @@ struct Worker {
 pub(crate) struct Draft {
     pub record: Record,
     steps: Vec<RunStep>,
-    now_ms: i64,
+    pub now_ms: i64,
     /// How much of what it was saying became a step.
     taken: usize,
 }
@@ -135,6 +135,7 @@ impl Draft {
         };
         if again.is_none() {
             self.settle();
+            self.put_aside();
         }
         question.cause = cause(&self.record.project, &question);
         self.record.question = Some(question);
@@ -237,7 +238,8 @@ impl Draft {
         }
         format!(
             "There is no answer yet. The project has changed in what you asked about: {}. Look \
-             again. Ask again if you still need the answer, and otherwise go on.",
+             again. If the project answers your question now, say so with found_answer. Ask \
+             again if you still need the answer, and otherwise go on.",
             gone.join(", ")
         )
     }
