@@ -44,7 +44,7 @@ pub fn router(services: Arc<Services>, surface: Surface) -> Router {
         .route("/api/providers", get(providers))
         .route("/api/providers/{id}", delete(disconnect))
         .route("/api/providers/{id}/connect", post(connect))
-        .route("/media/{blob}", get(media))
+        .route("/media/{*blob}", get(media))
         .with_state(services)
         .fallback_service(surface::router(surface))
         .layer(middleware::from_fn(guard))

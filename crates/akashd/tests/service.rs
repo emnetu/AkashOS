@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
-use akash_kernel::MemoryKernel;
-use akash_proto::{AgentEvent, ApiError, Boot};
+use akash_fs::AkashFs;
+use akash_kernel::{MemoryKernel, SharedKernel};
+use akash_proto::{AgentEvent, ApiError, Boot, ItemBody, ItemDetail, Settings};
 use akashd::{Surface, app};
 use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
+use serde_json::json;
 use tower::ServiceExt;
 
 const NOW: i64 = 1_798_000_000_000;
@@ -20,7 +22,10 @@ static SURFACE: &[(&str, &[u8])] = &[
 ];
 
 fn service() -> Router {
-    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    service_on(Arc::new(MemoryKernel::new(NOW).unwrap()))
+}
+
+fn service_on(kernel: SharedKernel) -> Router {
     app(kernel, Surface::Bundled(SURFACE)).unwrap()
 }
 
@@ -189,4 +194,71 @@ async fn an_answer_arrives_as_lines_and_ends_with_done() {
         AgentEvent::View { .. } | AgentEvent::Notice { .. }
     ));
     assert!(matches!(done, AgentEvent::Done { .. }));
+}
+
+#[tokio::test]
+async fn settings_pins_and_finished_todos_survive_a_power_cut() {
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let todo = json!({
+        "id": "todo-tickets",
+        "title": "Book the tickets",
+        "created_ms": NOW - 1000,
+        "updated_ms": NOW - 1000,
+        "body": { "kind": "todo", "done": false, "priority": "normal" },
+    });
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    fs.put(serde_json::from_value(todo.clone()).unwrap())
+        .unwrap();
+    drop(fs);
+
+    let settings = json!({ "onboarded": true, "name": "Mira", "motion": "calm" });
+    let pin = |id: &str, z: i32| {
+        let card = json!({ "id": "c1", "kind": "todo", "variant": "checklist", "items": [todo] });
+        let view = json!({
+            "version": 1, "id": format!("view-{id}"), "request": "what is left to do",
+            "title": "Left to do", "layout": "focus", "cards": [card],
+            "provenance": { "by": "local" }, "created_ms": NOW,
+        });
+        json!({ "id": id, "x": 40.5, "y": 64.0, "width": 420.0, "z": z, "view": view })
+    };
+    let app = service_on(kernel.clone());
+    for (method, path, body) in [
+        (Method::PUT, "/api/settings", settings.clone()),
+        (Method::PUT, "/api/canvas/front", pin("front", 2)),
+        (Method::PUT, "/api/canvas/back", pin("back", 1)),
+        (Method::PUT, "/api/canvas/gone", pin("gone", 3)),
+        (Method::DELETE, "/api/canvas/gone", json!(null)),
+        (
+            Method::POST,
+            "/api/item/todo-tickets/act",
+            json!({ "action": "set_done", "done": true }),
+        ),
+    ] {
+        let answer = call(&app, method.clone(), path, &body.to_string()).await;
+        assert!(
+            answer.status.is_success(),
+            "{method} {path}: {:?}",
+            answer.body
+        );
+    }
+
+    let app = service_on(Arc::new(kernel.after_power_cut(7)));
+    let boot = call(&app, Method::GET, "/api/boot", "")
+        .await
+        .json::<Boot>();
+    assert_eq!(
+        boot.settings,
+        serde_json::from_value::<Settings>(settings).unwrap()
+    );
+    let canvas = boot.canvas.iter().map(|p| (p.id.as_str(), p.x, p.z));
+    assert_eq!(
+        canvas.collect::<Vec<_>>(),
+        [("back", 40.5, 1), ("front", 40.5, 2)]
+    );
+    let todo = call(&app, Method::GET, "/api/item/todo-tickets", "")
+        .await
+        .json::<ItemDetail>()
+        .item;
+    assert!(matches!(todo.body, ItemBody::Todo(body) if body.done));
+    assert_eq!(todo.updated_ms, NOW);
 }
