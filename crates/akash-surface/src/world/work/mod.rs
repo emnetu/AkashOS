@@ -5,6 +5,7 @@
 //! [`find`] searches from the asking field, and [`lines`] draws the text.
 
 mod code;
+pub(crate) mod diff;
 mod find;
 mod hits;
 mod lines;
