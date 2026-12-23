@@ -119,6 +119,7 @@ dependencies = [
 name = "akash-kernel"
 version = "0.1.0"
 dependencies = [
+ "akash-proto",
  "async-trait",
  "cap-fs-ext",
  "cap-std",
