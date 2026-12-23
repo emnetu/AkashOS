@@ -44,7 +44,8 @@ pub struct Bars {
     /// Where zero is.
     pub baseline: f64,
     pub scale: Scale,
-    /// How high the goal is, for as many days as a bar has.
+    /// How high the goal is, for as many days as a bar has. A total that is `unfinished` or
+    /// `partial` covers less time, so being below it says nothing yet.
     pub goal: Option<f64>,
     /// Which bars to point at. With a bar for each day they are the days a
     /// [`Reading`](crate::Reading) names. With longer ones they are the best and the worst
@@ -140,7 +141,7 @@ impl Bars {
                 let height = if value == 0.0 {
                     0.0
                 } else {
-                    (scale.y(value) - baseline).abs().max(pixel).min(room)
+                    (scale.y(value) - baseline).abs().max(pixel.min(room))
                 };
                 Bar {
                     x: middle(oldest.slot) - width / 2.0,

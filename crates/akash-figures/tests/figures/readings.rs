@@ -1,7 +1,9 @@
 use akash_figures::{Direction, MomentKind, NoChange, Now, Reading, Tally, Window};
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::support::{DAY, HOUR, NOW, awkward, chance, daily, day, last, monthly, sales, sample};
+use crate::support::{
+    DAY, FIRSTS, HOUR, NOW, awkward, chance, daily, day, last, monthly, sales, sample,
+};
 
 const NAN: f64 = f64::NAN;
 
@@ -198,6 +200,10 @@ fn a_change_is_said_in_the_way_that_means_something() {
     assert_eq!(two_days(Unit::Hours, 7.5, 7.0), "down 30 min");
     assert_eq!(two_days(usd(), -100.0, 50.0), "up $150");
     assert_eq!(two_days(usd(), 0.0, 50.0), "up $50");
+    // It is as precise as the finer of the two numbers is written.
+    assert_eq!(two_days(usd(), 9.8, 10.0), "up 2%");
+    assert_eq!(two_days(Unit::Percent, 99.8, 100.0), "up 0.2 points");
+    assert_eq!(two_days(Unit::Minutes, 7.0, 10.4), "up 3 min");
 }
 
 #[test]
@@ -230,6 +236,9 @@ fn losses_keep_their_sign() {
     assert_eq!(reading.text.to_string(), "\u{2212}$30");
     assert_eq!(reading.best.unwrap().text.to_string(), "$30");
     assert_eq!(reading.worst.unwrap().text.to_string(), "\u{2212}$50");
+    // As floating-point numbers these leave 0.00000000000000006.
+    let even = daily(usd(), Rollup::Sum, [0.1, 0.2, -0.3]);
+    assert_eq!(read(&even, last(3)).text.to_string(), "$0");
 }
 
 #[test]
@@ -246,6 +255,76 @@ fn a_goal_for_each_day_is_held_against_the_same_days_as_a_total() {
     metric.rollup = Rollup::Mean;
     let goal = read(&metric, last(5)).goal.unwrap();
     assert_eq!(goal.target, 4.0);
+}
+
+#[test]
+fn review_a_month_is_current_on_its_first_recorded_day() {
+    let metric = monthly();
+    for point in &metric.points {
+        let ago = ((day(0) - point.at_ms) / DAY) as u16;
+        let on_that_day = read(&metric, last(1).ending(ago));
+        assert_eq!(on_that_day.value, point.value, "{ago} days ago");
+    }
+}
+
+#[test]
+fn review_a_missing_day_counts_toward_neither_total_nor_goal() {
+    let mut metric = sales([10.0, NAN, 10.0, 10.0]);
+    metric.goal = Some(10.0);
+    let goal = read(&metric, last(3).ending(1)).goal.unwrap();
+    assert_eq!((goal.target, goal.met), (20.0, true));
+}
+
+#[test]
+fn review_a_whole_dollar_goal_still_counts_cents() {
+    let mut metric = daily(usd(), Rollup::Last, [9.80]);
+    metric.goal = Some(10.0);
+    let goal = read(&metric, last(1)).goal.unwrap();
+    assert_eq!((goal.met, goal.days_met), (false, 0));
+}
+
+#[test]
+fn a_total_is_held_against_the_days_that_were_recorded() {
+    let goal = |values: [f64; 3], higher_is_better| {
+        let mut metric = sales(values);
+        metric.goal = Some(10.0);
+        metric.higher_is_better = higher_is_better;
+        let goal = read(&metric, last(3)).goal.unwrap();
+        (goal.target, goal.met)
+    };
+    // Nothing yet today.
+    assert_eq!(goal([10.0, 10.0, NAN], true), (20.0, true));
+    // As a limit, a day nobody recorded leaves no more room for the others.
+    assert_eq!(goal([12.0, NAN, 12.0], false), (20.0, false));
+}
+
+#[test]
+fn a_goal_is_judged_on_the_exact_numbers() {
+    let short_of = |unit, value, goal| {
+        let mut metric = daily(unit, Rollup::Mean, [value]);
+        metric.goal = Some(goal);
+        let goal = read(&metric, last(1)).goal.unwrap();
+        assert_eq!((goal.met, goal.days_met), (false, 0), "{value}");
+        goal.apart.unwrap().to_string()
+    };
+    assert_eq!(short_of(usd(), 9.8, 10.0), "$0.20");
+    // These are written in the same way as the goal.
+    assert_eq!(short_of(usd(), 9.996, 10.0), "$0.004");
+    assert_eq!(short_of(Unit::Hours, 7.495, 7.5), "0.3 min");
+    assert_eq!(short_of(Unit::Percent, 99.96, 100.0), "0.04 points");
+
+    // Adding up tenths ends a hair below 1 here, and a hair above 0.3 and 0.
+    for (values, goal, higher_is_better) in [
+        ([0.1; 10].to_vec(), 0.1, true),
+        (vec![0.1, 0.2], 0.15, false),
+        (vec![0.1, 0.2, -0.3], 0.0, false),
+    ] {
+        let mut metric = sales(values);
+        metric.goal = Some(goal);
+        metric.higher_is_better = higher_is_better;
+        let goal = read(&metric, last(10)).goal.unwrap();
+        assert_eq!((goal.met, goal.apart), (true, None));
+    }
 }
 
 fn tally(tally: Option<Tally>) -> Option<(usize, usize)> {
@@ -272,8 +351,9 @@ fn a_day_counts_against_a_line_once_it_is_known_on_which_side_it_ends() {
     metric.points[3].value = -3.0;
     assert_eq!(sides(&metric, last(5), 4.0), (Some((3, 4)), Some((1, 4))));
 
+    // 7.004 h is written as 7 h as well.
     let sleep = daily(Unit::Hours, Rollup::Mean, [7.0, 7.004, 8.0, 6.0]);
-    assert_eq!(sides(&sleep, last(4), 7.0), (Some((1, 4)), Some((1, 4))));
+    assert_eq!(sides(&sleep, last(4), 7.0), (Some((2, 4)), Some((1, 4))));
     let line = Tally::above(&sleep, last(4), 7.5).unwrap().line;
     assert_eq!(line.to_string(), "7 h 30 min");
 }
@@ -360,6 +440,12 @@ fn a_value_says_how_much_time_it_covers_when_days_are_missing() {
     months.step_ms = 30 * DAY;
     months.points.remove(4);
     assert_eq!(covers(&months, 90).as_deref(), Some("60 days"));
+
+    // February and April, without March.
+    let mut months = monthly();
+    months.points.remove(2);
+    let spring = read(&months, last(90).ending(50));
+    assert_eq!(spring.over.unwrap().to_string(), "59 days");
 }
 
 #[test]
@@ -379,6 +465,16 @@ fn midnight_is_still_the_right_day_after_the_clocks_change() {
 }
 
 #[test]
+fn a_number_written_just_before_midnight_is_for_the_day_that_ends() {
+    let mut metric = sales([3.0, 4.0, NAN]);
+    for point in &mut metric.points {
+        point.at_ms += DAY - 60_000;
+    }
+    assert_eq!(read(&metric, last(1).ending(1)).value, 4.0);
+    assert_eq!(Reading::of(&metric, last(1)), None);
+}
+
+#[test]
 fn hours_weeks_and_months_are_counted_as_what_they_are() {
     let mut hourly = sales([1.0; 48]);
     hourly.step_ms = HOUR;
@@ -391,6 +487,16 @@ fn hours_weeks_and_months_are_counted_as_what_they_are() {
     let yesterday = read(&hourly, last(1).ending(1));
     assert_eq!((yesterday.value, yesterday.recorded), (24.0, 24));
 
+    // Every two hours up to now. The first was due at 23:20 and came five past midnight.
+    let mut late = sales([1.0; 9]);
+    late.step_ms = 2 * HOUR;
+    for (point, back) in late.points.iter_mut().zip((0..9).rev()) {
+        point.at_ms = NOW.ms - back * 2 * HOUR;
+    }
+    late.points[0].at_ms += 45 * 60_000;
+    assert_eq!(read(&late, last(1)).value, 9.0);
+    assert_eq!(Reading::of(&late, last(1).ending(1)), None);
+
     let mut weekly = sales([1.0, 2.0, 3.0, 4.0]);
     weekly.step_ms = 7 * DAY;
     for (i, point) in weekly.points.iter_mut().enumerate() {
@@ -402,6 +508,67 @@ fn hours_weeks_and_months_are_counted_as_what_they_are() {
     // Three months are a day longer than this.
     let quarter = read(&monthly(), last(90));
     assert_eq!((quarter.value, quarter.asked), (210.0, 3));
+}
+
+#[test]
+fn every_day_is_in_the_month_or_year_the_calendar_says() {
+    let mut firsts = vec![-1626]; // 1 January 2020
+    for month in 0usize..53 {
+        let days = match month % 12 {
+            1 if (month / 12).is_multiple_of(4) => 29,
+            1 => 28,
+            3 | 5 | 8 | 10 => 30,
+            _ => 31,
+        };
+        firsts.push(firsts[month] + days);
+    }
+    assert_eq!(firsts[48..], FIRSTS);
+
+    let steps = [
+        (1, 30 * DAY),
+        (1, 31 * DAY),
+        (1, 365 * DAY / 12),
+        (3, 91 * DAY),
+        (12, 365 * DAY),
+    ];
+    // Recorded on the first, on the last day of the month before and on the fifth.
+    for (every, step_ms, after) in steps
+        .into_iter()
+        .flat_map(|(every, step_ms)| [0, -1, 4].map(|after| (every, step_ms, after)))
+    {
+        let starts = firsts.iter().step_by(every).map(|first| first + after);
+        let starts: Vec<i64> = starts.collect();
+        let mut metric = sales((0..).map(f64::from).take(starts.len()));
+        metric.step_ms = step_ms;
+        for (point, start) in metric.points.iter_mut().zip(&starts) {
+            point.at_ms = day(*start);
+        }
+        metric.points.remove(1);
+        for from_today in starts[0]..=0 {
+            let i = starts.iter().rposition(|start| *start <= from_today);
+            let value = i.filter(|i| *i != 1).map(|i| i as f64);
+            let window = last(1).ending(-from_today as u16);
+            let read = Reading::of(&metric, window).map(|reading| reading.value);
+            assert_eq!(read, value, "{from_today}, {every} of {step_ms}, {after}");
+        }
+        let three_years = read(&metric, last(3 * 365 + 1));
+        assert_eq!(three_years.recorded, 36 / every);
+        assert_eq!(three_years.asked, 36 / every);
+    }
+}
+
+#[test]
+fn a_month_is_over_when_the_next_one_begins() {
+    let two_months = |from_today| {
+        let ms = day(from_today);
+        read(&monthly(), Window::last(60, Now { ms, ..NOW }))
+    };
+    let june = two_months(16);
+    assert_eq!((june.value, june.unfinished), (130.0, true));
+    // Nothing is recorded for July yet.
+    let july = two_months(17);
+    assert_eq!((july.value, july.unfinished), (40.0, false));
+    assert_eq!((july.recorded, july.asked), (1, 2));
 }
 
 #[test]
