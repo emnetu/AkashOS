@@ -159,7 +159,8 @@ and re-enters with new tickets. Check the new listener PID, a fresh grant
 for the same place, its spot and viewpoint, the saved file, settings,
 history, note and practice runs with their questions. The window must
 return to the project and show its current standing without picking the
-project again. This does not assert that unsaved text survived a restart.
+project again. Check the whole sentence even when a button ends before
+the final period. This does not assert that unsaved text survived a restart.
 
 Only visible results reached by clicks and keys **and** confirmed by the
 service count as **works**. A successful probe without a working window is

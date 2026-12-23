@@ -32,22 +32,25 @@ export function onScreen(locator) {
   });
 }
 
-// The standing shares a wide paragraph with a timestamp and sometimes an action.
+// A standing can span a button and its punctuation beside an unrelated timestamp.
 function textEdges(locator, sentence) {
   return locator.evaluateAll((elements, sentence) => elements.map(el => {
     const text = new Range();
     text.selectNodeContents(el);
     if (sentence) {
+      let start = el.textContent.indexOf(sentence);
+      if (start < 0) return { start: false, end: false };
+      let end = start + sentence.length;
       const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let node;
-      while ((node = nodes.nextNode())) {
-        const start = node.data.indexOf(sentence);
-        if (start < 0) continue;
-        text.setStart(node, start);
-        text.setEnd(node, start + sentence.length);
-        break;
+      for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+        if (start >= 0 && start < node.length) text.setStart(node, start);
+        if (end <= node.length) {
+          text.setEnd(node, end);
+          break;
+        }
+        start -= node.length;
+        end -= node.length;
       }
-      if (!node) return { start: false, end: false };
     }
     const { left, right, top, bottom } = text.getBoundingClientRect();
     const visible = x => right > left && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
