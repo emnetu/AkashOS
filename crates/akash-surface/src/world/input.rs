@@ -79,7 +79,7 @@ pub fn listen(world: World, sky: HtmlElement) {
         let Some(element) = target(&event) else {
             return;
         };
-        world.trail.left(None);
+        world.trail.left(world, None);
         if world.trail.is_own() {
             return;
         }
@@ -110,7 +110,7 @@ pub fn listen(world: World, sky: HtmlElement) {
             .and_then(|next| next.dyn_into::<Element>().ok())
             .is_some_and(|next| next.closest(".w-world").ok().flatten().is_some());
         if !stays {
-            world.trail.left(Some(element));
+            world.trail.left(world, Some(element));
         }
     });
 }

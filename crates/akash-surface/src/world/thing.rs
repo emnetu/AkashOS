@@ -19,12 +19,21 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
     let size = thing.body.with_value(Body::size);
     let measured = size.h == 0.0;
     let full = NodeRef::<html::Div>::new();
-    if measured {
-        measure::size(full, move |size| {
-            if thing.filled.get_untracked() {
-                world.stand(thing, size.h);
-            }
+    let (body, inside) = (NodeRef::<html::Div>::new(), NodeRef::<html::Div>::new());
+    let stand = move |height| {
+        if thing.filled.get_untracked() {
+            world.stand(thing, height);
+        }
+    };
+    if measured && thing.aside {
+        // Beside the work it may be too low for its contents. They tell their own height.
+        measure::size(inside, move |size| {
+            let around = full.get_untracked().zip(body.get_untracked());
+            let around = around.map(|(full, body)| full.offset_height() - body.offset_height());
+            stand(size.h.ceil() + f64::from(around.unwrap_or_default()));
         });
+    } else if measured {
+        measure::size(full, move |size| stand(size.h));
     } else if thing.loose {
         world.stand(thing, size.h);
     }
@@ -84,6 +93,7 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
             data-near=near
             data-loose=thing.loose
             data-measured=measured
+            data-aside=measured && thing.aside
             data-placed=move || thing.placed.get()
             data-chosen=chosen
             aria-label=move || thing.title.get()
@@ -95,7 +105,13 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
                     <span class="w-line">{move || thing.line.get()}</span>
                     {bar}
                 </header>
-                <div class="w-body">{contents}</div>
+                <div class="w-body" node_ref=body>
+                    {if measured && thing.aside {
+                        Either::Left(view! { <div node_ref=inside>{contents}</div> })
+                    } else {
+                        Either::Right(contents)
+                    }}
+                </div>
             </div>
             <button
                 class="w-short"
@@ -125,9 +141,6 @@ pub fn is_ground(element: &web_sys::Element) -> bool {
 pub fn scrolls(element: &web_sys::Element, across: f64, down: f64) -> bool {
     let mut next = Some(element.clone());
     while let Some(at) = next {
-        if at.class_list().contains("w-body") {
-            return false;
-        }
         let html = at.unchecked_ref::<web_sys::HtmlElement>();
         let style = window().get_computed_style(html).ok().flatten();
         let allows = |name: &str| {
@@ -143,6 +156,9 @@ pub fn scrolls(element: &web_sys::Element, across: f64, down: f64) -> bool {
             || (across != 0.0 && wide && allows("overflow-x"))
         {
             return true;
+        }
+        if at.class_list().contains("w-body") {
+            return false;
         }
         next = at.parent_element();
     }

@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 
 /// `change` may give the project another name, sentence or question before the window reads
 /// it. `runs` are agents that seem to work in it: they arrive over the shared stream, and
-/// nothing really runs.
-export function memory({ text = 15, change = () => {}, runs = () => [] } = {}) {
+/// nothing really runs. `appear(page, runs)` brings others later. Every file has the `lines`
+/// that are given.
+export function memory({ text = 15, change = () => {}, runs = () => [], lines = null } = {}) {
   const kept = { view: null, answers: [], text, project: null };
   const keep = (path, request) => {
     if (path === "/api/world/view") kept.view = request.postDataJSON();
@@ -26,6 +27,7 @@ export function memory({ text = 15, change = () => {}, runs = () => [] } = {}) {
       if (!response) return route.abort();
       if (!response.headers()["content-type"]?.includes("json")) return route.fulfill({ response });
       let body = await response.text();
+      if (lines && pathname === "/api/live/read") body = JSON.stringify({ ...JSON.parse(body), text: `${lines.join("\n")}\n` });
       if (body.includes('"text_size"')) body = body.replace(/"text_size":\d+/g, `"text_size":${kept.text}`);
       if (pathname === "/api/world") {
         const projects = JSON.parse(body).places.filter(place => place.project);
@@ -39,7 +41,41 @@ export function memory({ text = 15, change = () => {}, runs = () => [] } = {}) {
       return route.fulfill({ response, body });
     });
   };
+  kept.appear = (page, runs) => page.evaluate(runs => window.appear(runs), runs);
   return kept;
+}
+
+export const minute = 60_000;
+
+/// An agent as the service would tell about it, ready with its work or still at it.
+export function agent(place, name, state, said) {
+  const now = Date.now();
+  return {
+    run_id: `run-${name}`,
+    name,
+    project_id: place.project,
+    project: place.name,
+    task: "Find out why the last night's tide is missing",
+    about: null,
+    may_change: { is: "everything" },
+    by: { agent: "model", provider: "copilot", model: "a-model" },
+    state,
+    cut_off: false,
+    since_ms: now - 4 * minute,
+    because: state === "ready" ? "It is done, and nobody has looked at it yet." : "It is working.",
+    started_ms: now - 20 * minute,
+    question: null,
+    earlier: [],
+    saying: state === "working" ? said : null,
+    report: state === "ready" ? said : null,
+    seen: false,
+    last: { seq: 7, at_ms: now - minute, kind: "said", text: "Said something", path: null, said },
+    steps: 7,
+    read: 5,
+    changed: 2,
+    left_out: 0,
+    can_undo: false,
+  };
 }
 
 /// Runs in the page. The stream stays the service's own, but its agents are the test's.
@@ -51,8 +87,12 @@ function join() {
     if (address.pathname !== "/api/stream" || !answer.ok) return answer;
     const runs = await window.runsOfThisTest();
     let rest = "";
+    let cursor = 0;
     const lines = new TransformStream({
-      start: out => out.enqueue(`${JSON.stringify({ source: "runs", cursor: 1, runs, present: null })}\n`),
+      start: out => {
+        window.appear = runs => out.enqueue(`${JSON.stringify({ source: "runs", cursor: ++cursor, runs, present: null })}\n`);
+        window.appear(runs);
+      },
       transform: (text, out) => {
         const all = (rest + text).split("\n");
         rest = all.pop();
