@@ -114,6 +114,10 @@ pub async fn post<A: DeserializeOwned>(
     read(reach(Request::post(path).abort_signal(signal).json(question)).await?).await
 }
 
+pub async fn delete<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {
+    read(reach(Request::delete(path).build()).await?).await
+}
+
 /// A reply without a body says that something is done, or that there is nothing.
 #[allow(dead_code)]
 async fn read<A: DeserializeOwned>(response: Response) -> Result<A, Refused> {

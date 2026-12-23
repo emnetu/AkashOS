@@ -144,7 +144,7 @@ pub(crate) fn not_now(record: &Record) -> Option<&'static str> {
         }
         RunState::NeedsYou => Some("It waits for an answer from you. Give it, or stop the agent."),
         _ if record.state == RunState::Applied || record.applied.is_some() => {
-            Some("It is in the project already.")
+            Some("It is in your project already.")
         }
         _ => None,
     }
