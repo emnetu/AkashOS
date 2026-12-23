@@ -91,7 +91,7 @@ pub(super) fn draw(work: Work, thing: Thing, wanted: RwSignal<Option<String>>) -
             style="contain:inline-size" aria-label="Changes since the last commit"
             on:keydown=press>
             <article class="w-work-file" data-current>{read}</article>
-            <footer class="change">
+            <footer class="change" style="column-gap:var(--space-2);padding-block:var(--space-2)">
                 {move || current.get().map(Files::nav)}
                 <button class="link tail" on:click=again>"Compare again"</button>
             </footer>
@@ -147,7 +147,7 @@ impl Files {
             }
         });
         view! {
-            <nav class="change" aria-label="Changed files">
+            <nav class="change" style="column-gap:var(--space-2)" aria-label="Changed files">
                 <small>"Comparison with the last commit"</small>
                 {many}
             </nav>

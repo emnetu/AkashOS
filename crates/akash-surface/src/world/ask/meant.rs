@@ -5,7 +5,8 @@
 //! 1. Something that can be done, when every word belongs to it.
 //! 2. The question itself. One or two words are rarely a question, so there it comes after 3.
 //! 3. A file that is called that, or any file when somebody asked for files.
-//! 4. The words inside files. That is only offered, below everything else.
+//! 4. The words inside files. That is only offered, below everything else, and not at all when
+//!    the words were understood as something to do.
 //!
 //! Lines that an area offers by its own names are there at once. What the service understood
 //! comes a moment later and takes their place where both mean the same.
@@ -181,7 +182,7 @@ pub fn ordered(
         .into_iter()
         .partition(|offer| !words.is_empty() && words.begin(&offer.label));
     let inside = rest.extract_if(.., |offer| looks_in_files(&offer.deed));
-    let inside: Vec<Offer> = inside.collect();
+    let inside: Vec<Offer> = inside.filter(|_| understood.is_empty()).collect();
     let asks = is_sentence(&words.text) || found.is_some_and(|found| !is_called(words, found));
     let (asked, asked_later) = match asks {
         true => (question, None),
@@ -314,7 +315,7 @@ mod tests {
             "Slow Harbor",
         ];
         assert_eq!(labels(&lines.above), above);
-        assert_eq!(labels(&lines.below), ["Find it in files"]);
+        assert!(lines.below.is_empty(), "Nobody asked for files");
         // "HourTick" could be a file, so what was found stands before the question.
         let inside = vec![offer("Find it in files", find("find HourTick"))];
         let lines = ordered(&Words::new("HourTick"), vec![], inside, question, None);
@@ -386,13 +387,16 @@ mod tests {
 
     #[test]
     fn what_this_window_cannot_do_says_so_unless_something_else_is_left() {
-        let history = || offer("Show everything that changed", Deed::ShowHistory);
+        let terminal = || {
+            let project = ProjectId("crossing".into());
+            offer("Open a terminal", Deed::OpenTerminal { project })
+        };
         assert_eq!(
-            labels(&possible(vec![offer("Help", Deed::Help), history()])),
+            labels(&possible(vec![offer("Help", Deed::Help), terminal()])),
             ["Help"]
         );
-        let alone = possible(vec![history()]);
-        let effect = "This window can't show everything that changed yet";
+        let alone = possible(vec![terminal()]);
+        let effect = "This window can't open a terminal yet";
         assert_eq!(alone[0].effect, effect);
         assert!(matches!(alone[0].deed, Deed::NotPossible { .. }));
         assert!(possible(Vec::new()).is_empty());

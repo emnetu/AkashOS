@@ -125,6 +125,7 @@ async fn what_the_person_chose_goes_in_and_comes_out_again() {
     );
     assert_eq!(all(&lab), before);
     assert_eq!(checkpoints(&lab, &runs), 0);
+    assert!(runs.standing(&shop()).is_none());
     let twice = conflict(runs.undo(&run.run_id));
     assert_eq!(twice, "There is nothing to undo.");
     let shown = now(&runs, &run.run_id);
@@ -270,6 +271,7 @@ async fn one_file_that_can_not_be_changed_keeps_all_the_others_out() {
     let shown = now(&runs, &run.run_id);
     assert_eq!((shown.state, &*shown.because), (RunState::Ready, refused));
     assert!(!shown.can_undo);
+    assert_eq!(runs.standing(&shop()).unwrap().needs.len(), 1);
 
     read_only(&b, false);
     runs.apply(&accept(&runs, &run, &every, &[])).unwrap();

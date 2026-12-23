@@ -113,12 +113,18 @@ does not count.
 
 Step 7 starts **practice only**, not a provider. The reply must be read and
 used. Open the review from its receipt, the visible flag or the project,
-never from a control outside the camera. The warning must lead to the
-unrequested note's lines. Scroll to read and photograph the ends of long
-lines. Press Enter on
-**Put it all into AkashOS-day**. Both files must be absent before apply,
-match the reviewed text on disk afterwards, and disappear on undo. Require
-both filenames in sight with **Put in** and then **Taken out**. A summary
+never from a control outside the camera. Enter on **each** sentence row
+must focus its lines without deciding anything. Read and photograph both
+changes, including the ends of long lines. The warning and the unchecked
+choice must name `practice-run.unmentioned.md`.
+
+Use **Put in what you asked for**. Require `practice-run.md` **Put in**,
+the extra file **Left out** and only the requested note on disk. Undo,
+then **Review again** and explicitly include the extra file by name. Only
+now may **Put it all into AkashOS-day** be available. Require both files
+**Put in** this time. Check the actual file contents against the review
+and **Taken out** for exactly the files removed by each undo. No practice
+file may exist before either apply or after either undo. A summary
 listing the files is not a review or a pass, even for the service. A picture
 of a missing interaction is taken before a service-only check can change
 the screen.

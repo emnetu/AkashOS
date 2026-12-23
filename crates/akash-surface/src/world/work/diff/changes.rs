@@ -16,7 +16,7 @@ fn header(work: Work, path: Option<&str>, places: usize) -> AnyView {
     let count = (places > 0).then(|| quantity(places, "place"));
     view! {
         <header class="line">
-            <h3 aria-live="polite"><code title=name>{name.clone()}</code></h3>
+            <h3 class="w-work-path" aria-live="polite"><code title=name>{name.clone()}</code></h3>
             <small>{count}</small>
             <span class="line tail">
                 <button class="link" on:click=move |_| work.area.world.escape()>
