@@ -173,6 +173,34 @@ fn a_period_goes_by_when_things_matter() {
 }
 
 #[test]
+fn review_a_meeting_ending_at_midnight_is_not_on_the_new_day() {
+    let fs = empty();
+    let midnight = NOW - 11 * HOUR - HOUR / 2;
+    let meeting = Event {
+        start_ms: midnight - HOUR,
+        end_ms: midnight,
+        place: None,
+        people: vec![],
+        detail: None,
+    };
+    let mut memo = note("memo", "Minutes", "Agreed.");
+    memo.updated_ms = midnight;
+    fs.put_all(vec![
+        item("meeting", "Budget", ItemBody::Event(meeting)),
+        memo,
+    ])
+    .unwrap();
+    let hits = fs
+        .find(&Query {
+            since_ms: Some(midnight),
+            until_ms: Some(midnight + 24 * HOUR),
+            ..Query::default()
+        })
+        .unwrap();
+    assert_eq!(ids(&hits), ["memo"]);
+}
+
+#[test]
 fn links_reach_what_the_words_do_not() {
     let hits = ask(&world(), "photos for Saoirse", &[ItemKind::Media]);
     let linked = hits
