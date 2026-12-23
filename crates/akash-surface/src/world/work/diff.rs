@@ -7,7 +7,7 @@ mod sheet;
 use akash_proto::{Deed, DiffHunk, DiffLine, DiffLineKind, LineEnding, Offer, ProjectId, TextSpan};
 use leptos::prelude::*;
 
-use super::{super::areas::grouped, Area, Thing, Words, World, state::Work, text};
+use super::{super::areas::grouped, Area, Thing, Words, World, state::Work, syntax, text};
 
 pub(super) const FIELD: &str = "comparison";
 
@@ -79,18 +79,47 @@ pub(super) fn offer(words: &Words, project: &ProjectId) -> Option<Offer> {
     })
 }
 
-/// A file, with a break wherever the comparison left out unchanged lines.
+/// The rows in a comparison or a review share one observer for this path.
+#[derive(Clone, Copy)]
+pub(crate) struct Source(StoredValue<syntax::Painter, LocalStorage>);
+
+impl Source {
+    pub(crate) fn new(path: &str) -> Self {
+        Self(StoredValue::new_local(syntax::paint(path)))
+    }
+}
+
+pub(crate) fn paint(row: web_sys::Element, source: Source) {
+    source.0.with_value(|painter| painter.row(&row));
+    let row = StoredValue::new_local(row);
+    on_cleanup(move || {
+        source.0.try_with_value(|painter| {
+            row.try_with_value(|row| painter.forget(row));
+        });
+    });
+}
+
 pub(crate) fn lines(hunks: Vec<DiffHunk>) -> AnyView {
-    read(rows(hunks))
+    lines_for("", hunks)
+}
+
+/// A file, with a break wherever the comparison left out unchanged lines.
+pub(crate) fn lines_for(path: &str, hunks: Vec<DiffHunk>) -> AnyView {
+    read(path, rows(hunks))
+}
+
+pub(crate) fn excerpt(lines: Vec<DiffLine>) -> AnyView {
+    excerpt_for("", lines)
 }
 
 /// A single block from a review. Its numbers are already absolute.
-pub(crate) fn excerpt(lines: Vec<DiffLine>) -> AnyView {
-    read(rows(vec![DiffHunk {
+pub(crate) fn excerpt_for(path: &str, lines: Vec<DiffLine>) -> AnyView {
+    let hunk = DiffHunk {
         old_start: lines.iter().find_map(|l| l.old_line).unwrap_or(1),
         new_start: lines.iter().find_map(|l| l.new_line).unwrap_or(1),
         lines,
-    }]))
+    };
+    lines_for(path, vec![hunk])
 }
 
 enum Row {
@@ -209,26 +238,29 @@ fn word_note(rows: &[Row]) -> Option<impl IntoView + use<>> {
         .then(|| view! { <small>"Some changes are too large to mark individual words."</small> })
 }
 
-fn read(rows: Vec<Row>) -> AnyView {
+fn read(path: &str, rows: Vec<Row>) -> AnyView {
     const PAGE: usize = 100;
     let count = rows.len();
     if count == 0 {
         return view! { <p class="notice">"No lines changed."</p> }.into_any();
     }
+    let source = Source::new(path);
     let rows = StoredValue::new(rows);
     let page = RwSignal::new(0_usize);
     let last = (count - 1) / PAGE;
-    let body =
-        move || {
-            let start = page.get() * PAGE;
-            let end = count.min(start + PAGE);
-            let (note, lines) =
-                rows.with_value(|rows| {
-                    let page = &rows[start..end];
-                    let lines = page
+    let body = move || {
+        let start = page.get() * PAGE;
+        let end = count.min(start + PAGE);
+        let (note, lines) = rows.with_value(|rows| {
+            let page = &rows[start..end];
+            let lines = page
                 .iter()
                 .map(|item| match item {
-                    Row::Line { line, changed_ending, .. } => numbered(line, *changed_ending),
+                    Row::Line {
+                        line,
+                        changed_ending,
+                        ..
+                    } => painted(source, line, *changed_ending),
                     Row::Between { count, .. } => {
                         let words = super::spot::quantity(*count as usize, "unchanged line");
                         view! { <div class="evidence" style="padding-left:2ch">{words}</div> }
@@ -236,16 +268,16 @@ fn read(rows: Vec<Row>) -> AnyView {
                     }
                 })
                 .collect_view();
-                    (word_note(page), lines)
-                });
-            view! {
-                {note}
-                <div class="source" tabindex="0" aria-label="Changed lines"
-                    style="overflow:auto;max-width:100%;tab-size:4;user-select:text">
-                    <div style="width:max-content;min-width:100%">{lines}</div>
-                </div>
-            }
-        };
+            (word_note(page), lines)
+        });
+        view! {
+            {note}
+            <div class="source" tabindex="0" aria-label="Changed lines"
+                style="overflow:auto;max-width:100%;tab-size:4;user-select:text">
+                <div style="width:max-content;min-width:100%">{lines}</div>
+            </div>
+        }
+    };
     let controls = (last > 0).then(|| {
         let range = move || {
             let from = page.get() * PAGE;
@@ -271,6 +303,10 @@ fn row(line: &DiffLine) -> AnyView {
 }
 
 fn numbered(line: &DiffLine, changed_ending: bool) -> AnyView {
+    painted(Source::new(""), line, changed_ending)
+}
+
+fn painted(source: Source, line: &DiffLine, changed_ending: bool) -> AnyView {
     let (class, sign) = match line.kind {
         DiffLineKind::Context => ("hunk", " "),
         DiffLineKind::Removal => ("hunk cut", "-"),
@@ -294,7 +330,7 @@ fn numbered(line: &DiffLine, changed_ending: bool) -> AnyView {
             <span title="After" style="user-select:none">{line.new_line}</span>
             <b style="user-select:none">{sign}</b>
             <code style="color:var(--body);padding-right:2ch">
-                {words}
+                <span use:paint=source>{words}</span>
                 {end.map(|end| view! { <small style="margin-left:2ch">{end}</small> })}
             </code>
         </span>
