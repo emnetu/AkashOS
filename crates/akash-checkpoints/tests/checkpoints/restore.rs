@@ -557,6 +557,53 @@ fn what_somebody_changes_meanwhile_stays() {
     }
 }
 
+/// Files get their names many at a time, so someone else can take one of them before.
+#[test]
+fn a_name_that_somebody_takes_meanwhile_stays_theirs() {
+    let folder = Folder::new();
+    let (checkpoints, _) = folder.whole();
+    for at in 0..600 {
+        folder.write(&format!("many/{at:03}"), format!("{at} back then"));
+    }
+    folder.write("many/001", noise(4 << 20));
+    let mut then = folder.everything();
+    let first = folder.save_all(&checkpoints);
+    fs::remove_dir_all(folder.at("many")).unwrap();
+    let seen = folder.look(&checkpoints, &first.id, &Files).seen;
+    let restore = || checkpoints.restore(&*folder.project, &first.id, &seen, &Files);
+    let done = thread::scope(|threads| {
+        let restore = threads.spawn(restore);
+        while fs::read_dir(folder.at("many")).map_or(0, Iterator::count) < 2 {
+            assert!(!restore.is_finished());
+        }
+        folder.write("many/000", "meanwhile");
+        restore.join().unwrap().unwrap()
+    });
+    assert_eq!(skipped(&done.skipped), [("many/000", Changed)]);
+    assert_eq!(done.files, 599);
+    then.get_mut("many/000").unwrap().1 = b"meanwhile".to_vec();
+    assert_same(&folder.everything(), &then);
+}
+
+/// Replacing one name of a file is a change to the file under its other names.
+#[test]
+fn a_file_with_several_names_comes_back_under_each() {
+    let folder = Folder::new();
+    let (checkpoints, _) = folder.whole();
+    folder.write("one", "back then");
+    fs::hard_link(folder.at("one"), folder.at("two")).unwrap();
+    fs::hard_link(folder.at("one"), folder.at("zero")).unwrap();
+    let then = folder.everything();
+    let first = folder.save_all(&checkpoints);
+    folder.write("one", "now");
+    let now = folder.everything();
+    assert_eq!(now["zero"].1, b"now");
+    let back = folder.go_back(&checkpoints, &first.id, &Files);
+    assert_same(&folder.everything(), &then);
+    folder.go_back(&checkpoints, &back.undo, &Files);
+    assert_same(&folder.everything(), &now);
+}
+
 const UNTIL_KILLED: &str = "AKASH_TEST_GO_BACK_UNTIL_KILLED";
 
 /// The same with a real process, real files and a real disk.
@@ -579,18 +626,26 @@ fn going_back_can_be_finished_and_undone_after_an_abrupt_kill() {
     let now = folder.everything();
 
     let mut halves = 0;
-    // The first of each pair is missing until it is back, the other is there until it goes away.
-    for (finish, watched, back) in [
-        (true, 0, true),
-        (false, 45, true),
-        (true, 87, true),
-        (false, 102, false),
-        (true, 147, false),
-        (false, 189, false),
+    // Some are missing until they are back, and those above 100 are there until they go away.
+    // Before any of that, the first one is written under a name of ours.
+    for (finish, watched) in [
+        (true, None),
+        (false, None),
+        (true, Some(0)),
+        (false, Some(45)),
+        (true, Some(87)),
+        (false, Some(102)),
+        (true, Some(147)),
+        (false, Some(189)),
     ] {
         folder.put_all(&now);
-        let watched = folder.at(&path(watched));
-        assert_ne!(watched.exists(), back);
+        let there = || match watched {
+            Some(at) => folder.at(&path(at)).exists() == (at < 100),
+            None => fs::read_dir(folder.at("0"))
+                .unwrap()
+                .any(|it| is_half_done(&it.unwrap().file_name().to_string_lossy())),
+        };
+        assert!(!there());
         let mut child = Command::new(env::current_exe().unwrap())
             .args(["--exact", "restore::go_back_until_killed", "--ignored"])
             .env(UNTIL_KILLED, folder.dir.path())
@@ -598,7 +653,7 @@ fn going_back_can_be_finished_and_undone_after_an_abrupt_kill() {
             .spawn()
             .unwrap();
         let started = Instant::now();
-        while watched.exists() != back {
+        while !there() {
             assert!(started.elapsed() < Duration::from_secs(60));
             thread::sleep(Duration::from_millis(1));
         }
