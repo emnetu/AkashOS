@@ -14,7 +14,8 @@ mount -t ext4 -o nodev,nosuid,noexec /dev/vdb /state
 echo "AkashOS: system and state mounted"
 
 umask 077
-mkdir -p /state/data /state/keys /run/kiosk
+mkdir -p /state/data /state/keys /run/kiosk /run/akash
+mount -t tmpfs -o size=64m,mode=0700,uid=65532,gid=65532,nosuid,nodev,noexec tmpfs /run/akash
 chown 65532:65532 /state/data /state/keys
 chown 1000:1000 /run/kiosk
 umask 022
@@ -31,7 +32,7 @@ SEATD_VTBOUND=0 seatd -g kiosk &
 seat=$!
 
 export AKASH_ADDR=127.0.0.1:7804 AKASH_VESSEL=vm
-export AKASH_DATA=/state/data AKASH_KEYS=/state/keys
+export AKASH_DATA=/state/data AKASH_KEYS=/state/keys AKASH_SCRATCH=/run/akash
 /usr/bin/setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/akashd &
 service=$!
 echo "$service" >/run/akashd.pid

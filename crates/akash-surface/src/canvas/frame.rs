@@ -137,6 +137,10 @@ fn width(spec: &ViewSpec) -> f32 {
             ("digest", 2) => 56.0,
             ("digest", _) => 60.0,
             ("inbox", 15..) => 78.0,
+            ("page", _) => 47.0,
+            ("stack", 1) => 24.0,
+            ("stack", 2 | 4) => 44.0,
+            ("stack", _) => 62.0,
             _ => 48.0,
         });
     widest.fold(0.0, f32::max)
