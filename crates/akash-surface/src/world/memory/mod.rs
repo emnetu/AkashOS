@@ -1,12 +1,15 @@
 //! The person's own list. Only the service keeps memories and decides which can be used.
 
 mod citation;
+mod files;
 mod input;
 mod page;
 
 pub(super) use citation::{came, cited};
 pub(super) use input::{Edit, context, listen};
 pub use page::SettingLine;
+
+use std::sync::Arc;
 
 use akash_proto::{
     ConfirmForget, Deed, Forget, MemoryConsent, MemoryId, MemoryScope, MemoryStatus, Offer,
@@ -24,6 +27,13 @@ use crate::live;
 
 const TITLE: &str = "What do you remember?";
 const PAGE: &str = "memories";
+
+fn count(n: usize) -> String {
+    match n {
+        1 => "1 memory".into(),
+        _ => format!("{n} memories"),
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Body;
@@ -44,10 +54,21 @@ struct Filter {
     cited: Vec<MemoryId>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Transfer {
+    Export,
+    Import,
+}
+
 #[derive(Clone)]
-struct Pending {
-    fact: Remember,
-    resume: Option<bool>,
+enum Pending {
+    Focus(Transfer),
+    Consent {
+        /// Import asks before the window even opens a file.
+        fact: Option<Remember>,
+        resume: Option<bool>,
+    },
+    Preview(Arc<files::Preview>),
 }
 
 fn paused(status: &MemoryStatus) -> bool {
@@ -159,7 +180,13 @@ impl Book {
             return self.save(fact).await;
         }
         let resume = paused(&status).then_some(status.automatic);
-        self.open(Filter::default(), Some(Pending { fact, resume }));
+        self.open(
+            Filter::default(),
+            Some(Pending::Consent {
+                fact: Some(fact),
+                resume,
+            }),
+        );
         Ok(())
     }
 
@@ -170,8 +197,8 @@ impl Book {
     }
 
     fn enable(self, automatic: bool) {
-        if let Some(draft) = self.pending.get_untracked() {
-            self.consent(true, draft.resume.unwrap_or(automatic), Some(draft.fact));
+        if let Some(Pending::Consent { fact, resume }) = self.pending.get_untracked() {
+            self.consent(true, resume.unwrap_or(automatic), fact);
         } else {
             self.world.trouble("Say what you want to remember first.");
         }
@@ -181,7 +208,11 @@ impl Book {
         self.write(async move {
             let choice = MemoryConsent { enabled, automatic };
             let status: MemoryStatus = live::post("/api/memory/consent", &choice, None).await?;
-            self.pending.set(None);
+            let importing = self
+                .pending
+                .with_untracked(|at| matches!(at, Some(Pending::Consent { fact: None, .. })));
+            self.pending
+                .set(importing.then_some(Pending::Focus(Transfer::Import)));
             self.changed();
             self.world.say(status.message, None);
             if let Some(fact) = pending {
@@ -252,6 +283,12 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
                 },
                 None,
             );
+        }
+        Deed::ShowMemoryExport => {
+            Book::of(world).open(Filter::default(), Some(Pending::Focus(Transfer::Export)));
+        }
+        Deed::ShowMemoryImport => {
+            Book::of(world).open(Filter::default(), Some(Pending::Focus(Transfer::Import)));
         }
         Deed::Remember { sentence } => input::remember(world, sentence),
         Deed::EnableMemory => Book::of(world).enable(false),

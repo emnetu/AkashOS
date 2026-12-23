@@ -14,6 +14,12 @@ a sentence, undo a save or correction, or permanently forget a memory after
 confirmation. Pausing discards pending lines and stops saving and recall.
 Inspection, export and forgetting remain available while paused.
 
+**Export** downloads all memories, even when the list is filtered, as a
+dated JSON file. It is **not encrypted**. **Import** asks for memory to be
+on before opening the file picker. Review the new entries, duplicates and
+possible conflicts, then choose whether to add just the new ones. Cancel
+or close the page to discard the preview.
+
 ## Service
 
 All paths below are JSON `POST`s under `/api/memory/`, directly from the
@@ -41,7 +47,8 @@ optional `related` item ids (up to eight), and optional `expires_ms`.
 The next read after expiry removes every revision. There is room for 4,096
 memories including those still recoverable in history. Import keeps ids,
 dates, scope, connections and expiry, but marks the source as a file. A
-guess stays a guess. It never treats a file as a typed submission.
+guess stays a guess until confirmed, and confirmation keeps the file
+origin. Import never treats a file as a typed submission.
 Preview compares ids, normalized sentences and recognizable subjects in
 the same scope, using the same English rules as noticing. It can miss
 contradictions. Import checks again before saving and never overwrites.

@@ -75,10 +75,7 @@ pub(crate) fn cited(world: World, question: Question) -> Option<AnyView> {
     let Citation { ids, shared } = book
         .citations
         .try_update_value(|waiting| waiting.remove(&question))??;
-    let count = match ids.len() {
-        1 => "1 memory".to_owned(),
-        n => format!("{n} memories"),
-    };
+    let count = super::count(ids.len());
     let label = if shared {
         format!("{count} shared")
     } else {

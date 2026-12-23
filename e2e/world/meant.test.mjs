@@ -5,7 +5,7 @@
 //   node --test e2e/world/meant.test.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -226,6 +226,86 @@ test("A setting is changed by saying it, and undone the same way", async () => {
   // While the service is busy with the repository, it says so, and the window asks again.
   page.wrong = page.wrong.filter(line => !line.includes("429"));
   window.clean(page);
+});
+
+test("Memory files need a press, consent and a preview, and never supply typed words", async () => {
+  const sheet = page.locator('.w-thing[data-id="memories"]');
+  const button = name => sheet.getByRole("button", { name, exact: true });
+  const requests = [];
+  const watch = request => {
+    const path = new URL(request.url()).pathname;
+    if (["/api/ask", "/api/memory/remember", "/api/memory/import", "/api/memory/export"].includes(path)) {
+      requests.push(path);
+    }
+  };
+  let picked = 0;
+  const choosing = () => { picked += 1; };
+  page.on("request", watch);
+  page.on("filechooser", choosing);
+  const choose = async text => {
+    const picker = page.waitForEvent("filechooser");
+    await button("Import").click();
+    await (await picker).setFiles({ name: "memories.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  };
+  const download = async () => {
+    const next = page.waitForEvent("download");
+    await button("Export").click();
+    const file = await next;
+    assert.match(file.suggestedFilename(), /^akash-memories-\d{4}-\d\d-\d\d\.json$/);
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  };
+  await say("What do you remember?");
+  await enter();
+  await button("Export").click();
+  await page.getByTestId("said").getByText("There's nothing to save.").waitFor();
+  await button("Import").click();
+  await sheet.getByText("Turn on memory to import a file?").waitFor();
+  assert.equal(picked, 0);
+  await button("Only when I say so").click();
+  await choose('{"some":"other file"}');
+  await page.getByTestId("said").getByText("That isn't a valid AkashOS memory file.").waitFor();
+  const entry = (id, sentence) => ({
+    id: id.repeat(32), at_ms: 1700000000000, source: { from: "remember_this" },
+    fact: { sentence, scope: "everywhere" },
+  });
+  const original = entry("a", "I prefer blue labels.");
+  await choose(JSON.stringify([original]));
+  await button("Import 1 memory").waitFor();
+  assert.deepEqual(requests, ["/api/memory/export"]);
+  await button("Import 1 memory").click();
+  await sheet.getByText(/^From a file/).waitFor();
+  await sheet.getByRole("textbox", { name: "Search memories" }).fill("no matches here");
+  await sheet.getByText("No memories match those words.").waitFor();
+  const [saved] = await download();
+  assert.deepEqual(saved.source, { from: "import", guessed: false });
+  assert.match(await said(), /1 memory .*isn't encrypted/);
+  const incoming = entry("b", "Remember this: use a pencil.");
+  incoming.source = { from: "noticed", words: incoming.fact.sentence };
+  const mixed = JSON.stringify([saved, entry("c", "I prefer green labels."), incoming]);
+  requests.length = 0;
+  await choose(mixed);
+  await sheet.getByText("New: 1. Already here: 1. Conflicts: 1.").waitFor();
+  await sheet.getByText("I prefer green labels.").waitFor();
+  await button("Cancel").click();
+  await choose(mixed);
+  await button("Import 1 memory").waitFor();
+  assert.deepEqual(requests, []);
+  await button("Import 1 memory").click();
+  await sheet.getByText(/^A guess from a file/).waitFor();
+  const result = await download();
+  assert.deepEqual(requests, ["/api/memory/import", "/api/memory/export"]);
+  assert.deepEqual(result.map(m => m.fact.sentence).sort(), [original.fact.sentence, incoming.fact.sentence].sort());
+  assert.deepEqual(result.find(m => m.id === incoming.id).source, { from: "import", guessed: true });
+  await button("Confirm").click();
+  await sheet.getByText(/^From a file/).nth(1).waitFor();
+  page.off("request", watch);
+  page.off("filechooser", choosing);
+  await button("Pause memory").click();
+  await button("Forget all memories").click();
+  await sheet.getByTestId("sure").click();
+  await sheet.getByText("Memory is off.").waitFor();
+  await page.keyboard.press("Escape");
+  await window.still(page);
 });
 
 test("Typing over a recalled search can make a memory, pasting or dropping over it cannot", async () => {
