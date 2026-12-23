@@ -244,3 +244,25 @@ fn keystrokes() {
         at(1.0)
     );
 }
+
+/// A window shows these as matches, so what matters today must not pass for one.
+#[test]
+fn only_what_fits_the_words_has_a_score() {
+    let world = world(TODAY);
+    for (typed, fits) in [
+        ("kenji", true),
+        ("theo", true),
+        ("keni", true),
+        ("packing for tokyo", true),
+        ("what needs a reply?", true),
+        ("zeb", false),
+        ("wha", false),
+        ("zebra", false),
+        ("How does the board decide which ferries to show?", false),
+    ] {
+        let glance = Answer::glance(&world, typed, TODAY, None, 0);
+        assert!(!glance.hits.is_empty(), "{typed}");
+        let scored = glance.hits.iter().filter(|hit| hit.score > 0.0).count();
+        assert_eq!(scored, if fits { glance.hits.len() } else { 0 }, "{typed}");
+    }
+}
