@@ -61,7 +61,7 @@ enum Problem {
         "Disconnected here. Revocation was not confirmed. Disconnect AkashOS in ChatGPT settings too."
     )]
     Revocation,
-    #[error("The provider's reply was interrupted. Try again or use the local composer.")]
+    #[error("The answer was cut off on its way here. Try again, or ask without a model.")]
     Interrupted,
     #[error("Enter an API key without spaces or line breaks.")]
     InvalidKey,
@@ -79,17 +79,19 @@ enum Problem {
     SignIn,
     #[error("Check your connection and try again.")]
     Offline,
-    #[error("The provider is temporarily unavailable. Try again later or use the local composer.")]
+    #[error("The AI service is down for the moment. Try again later, or ask without a model.")]
     Outage,
-    #[error("The provider took too long. Try again or use the local composer.")]
+    #[error("The model took too long to answer. Try again, or ask without a model.")]
     Timeout,
-    #[error("The provider's rate limit was reached. Please try again later.")]
+    #[error("Your AI account won't take more questions right now. Try again in a while.")]
     RateLimit,
     #[error("Check your credentials and access to this model.")]
     Rejected,
     #[error("The matching items could not be sent safely.")]
     InvalidInput,
-    #[error("The provider returned an invalid view twice. Try the local composer.")]
+    #[error(
+        "The model answered twice with something AkashOS can't show. Try asking without a model."
+    )]
     InvalidOutput,
 }
 

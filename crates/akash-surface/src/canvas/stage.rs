@@ -142,12 +142,8 @@ pub(super) fn NoticeSheet(notice: Notice, retry: Option<live::Retry>) -> impl In
                 data-testid="notice" data-reason=reason>
                 <h2 class="say" data-size="head">{notice.title}</h2>
                 <p>{notice.detail}</p>
-                {move || (notice.reason == NoticeReason::UsageLimit).then(|| {
-                    if plan::using(shell) {
-                        view! { <p class="limit">"ChatGPT " <plan::ManageUsage /></p> }.into_any()
-                    } else {
-                        view! { <p>"Try again later."</p> }.into_any()
-                    }
+                {move || (notice.reason == NoticeReason::UsageLimit && plan::using(shell)).then(|| view! {
+                    <p class="limit">"ChatGPT " <plan::ManageUsage /></p>
                 })}
                 <div class="notice-actions">
                     {retry.map(|request| view! {

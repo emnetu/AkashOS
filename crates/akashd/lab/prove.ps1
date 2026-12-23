@@ -29,6 +29,7 @@ function Send([string]$Method, [string]$Path, [string]$Body, [string[]]$Headers)
 
 $run = "docker run -d --name akashos-proof --pull never -p 127.0.0.1:${port}:7777 " +
     '-v akashos-proof-data:/data -v akashos-proof-keys:/keys ' +
+    '--tmpfs /run/akash:noexec,nosuid,nodev,size=64m,mode=0700,uid=65532,gid=65532 ' +
     '--read-only --cap-drop ALL --security-opt no-new-privileges akashos'
 $ready = "until wget -q -O /dev/null $url/api/health 2>/dev/null; do :; done"
 $clean = 'docker rm -f akashos-proof; docker volume rm akashos-proof-data akashos-proof-keys'
@@ -44,9 +45,14 @@ try {
     Check 'built and present' ($id -like 'sha256:*') $id.Substring(0, 19)
     Check 'not root' ($user -eq '65532:65532') $user
     # Measured here, because what docker calls the size depends on how it stores images.
+    # Copilot is everything in /usr and /lib, and by far the biggest layer.
     There 'docker create --name akashos-proof akashos >/dev/null'
-    $files, $download = There 'docker export akashos-proof | wc -c; docker save akashos | wc -c; docker rm -v akashos-proof >/dev/null'
-    Check 'small' ([long]$files -lt 60MB) ('{0:n1} MB unpacked, {1:n1} MB compressed' -f ([long]$files / 1e6), ([long]$download / 1e6))
+    $sizes = There ('docker export akashos-proof | tar -tv | awk ''{ all += $3 } $6 ~ /^(usr|lib)/ { cli += $3 } END { print all; print cli + 0 }'';' +
+        'docker save akashos | tar -tv | awk ''{ all += $3 } $3 + 0 > cli { cli = $3 } END { print all; print cli }'';' +
+        'docker rm -v akashos-proof >/dev/null')
+    $all, $cli, $packed, $packedCli = $sizes | ForEach-Object { [long]$_ / 1e6 }
+    Check 'small, apart from Copilot' ($all - $cli -lt 60) ('{0:n1} MB unpacked, {1:n1} MB compressed' -f ($all - $cli), ($packed - $packedCli))
+    Check 'and Copilot is in it' ($cli -gt 100) ('{0:n1} MB unpacked, {1:n1} MB compressed in all' -f $all, $packed)
 
     'The first start'
     # Timed inside the emulated computer, from asking docker to the first answer.
@@ -60,6 +66,10 @@ try {
     Check 'has no shell inside' ("$shell" -match 'no such file')
     $until = (Get-Date).AddSeconds(15)
     while ((& curl.exe -s -m 2 "$url/api/health") -ne 'ok' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+
+    # An end-to-end test build can plant items. The one people get must not.
+    $plant = Send PUT '/api/test/item' '{}'
+    Check 'has no way to plant items' ($plant.Status -eq 404) $plant.Status
 
     'The surface'
     $page = Send GET '/'
@@ -134,9 +144,15 @@ try {
     $returned = Send GET "/auth/callback?state=$state&error=access_denied"
     Check 'and saying no there is understood' ($state -and $returned.Head -match '(?m)^location: /#connection-failed$') $returned.Status
 
+    # Up to the code a person would type on GitHub, and no further.
+    $started = (Send POST '/api/providers/copilot/connect' '{"method":"sign_in"}').Body
+    $code = [regex]::Match($started, '"code":"([^"]+)"').Groups[1].Value
+    Check 'Copilot answers with a code to type at GitHub' ($code -and $started -match 'https://github\.com/login/device') $(if (-not $code) { $started })
+
     'Saying goodbye'
     # The log covers everything above, and goes away with the container.
-    $said = There "docker logs akashos-proof >/tmp/proof.log 2>&1; cat /tmp/proof.log; grep -c -e $word -e '$state' /tmp/proof.log"
+    $private = ($word, $state, $code | Where-Object { $_ } | ForEach-Object { "-e '$_'" }) -join ' '
+    $said = There "docker logs akashos-proof >/tmp/proof.log 2>&1; cat /tmp/proof.log; grep -c $private /tmp/proof.log"
     Check 'the log never repeats what a person wrote' ($said.Count -gt 3 -and $said[-1] -eq '0') "$($said.Count - 1) lines"
     $code = There "docker stop akashos-proof >/dev/null; docker inspect -f '{{.State.ExitCode}}' akashos-proof"
     Check 'stops cleanly when asked' ($code -eq '0') "exit $code"

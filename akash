@@ -106,6 +106,7 @@ start() {
     problem=$(docker run --detach --name akashos --pull never \
       --publish "127.0.0.1:$port:7777" \
       --volume akashos-data:/data --volume akashos-keys:/keys \
+      --tmpfs /run/akash:noexec,nosuid,nodev,size=64m,mode=0700,uid=65532,gid=65532 \
       --read-only --cap-drop ALL --security-opt no-new-privileges \
       akashos 2>&1 >/dev/null) && return
     docker rm --force akashos >/dev/null 2>&1
