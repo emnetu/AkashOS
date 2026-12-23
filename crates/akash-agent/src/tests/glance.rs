@@ -40,6 +40,20 @@ fn typed(world: &Arc<World>, request: &str) -> Vec<(usize, String)> {
 }
 
 #[test]
+fn the_same_words_get_the_same_answer_every_time() {
+    let world = world(TODAY);
+    let answer = || {
+        let glance = Answer::glance(&world, "How many people", TODAY, None, 0);
+        let ids: Vec<_> = glance.hits.into_iter().map(|hit| hit.item.id).collect();
+        (glance.headline, ids)
+    };
+    let first = answer();
+    for _ in 0..60 {
+        assert_eq!(answer(), first);
+    }
+}
+
+#[test]
 fn a_finished_request_reads_the_same_in_the_launcher_and_on_the_wall() {
     let world = world(TODAY);
     let mut apart = vec![];

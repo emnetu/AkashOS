@@ -374,7 +374,10 @@ impl World {
         for other in lexicon().alike(word) {
             near(other, likeness);
         }
-        found.into_iter().map(|(w, s)| (w.to_owned(), s)).collect()
+        let mut found: Vec<_> = found.into_iter().map(|(w, s)| (w.to_owned(), s)).collect();
+        // A map has no order of its own, and two readings of a word are compared.
+        found.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        found
     }
 
     /// How strongly an item uses any of these words.

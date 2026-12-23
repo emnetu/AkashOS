@@ -30,8 +30,19 @@ def link(thing):
 def mesh(name, points, faces, material=None, smooth=True, uv=None, values=None, sharp=None):
     """A mesh from arrays. `values` are per-point numbers a material can read by name."""
     data = bpy.data.meshes.new(name)
-    data.from_pydata(np.asarray(points, float).tolist(), [], [tuple(int(i) for i in f) for f in faces])
-    data.update()
+    if isinstance(faces, np.ndarray) and len(faces) > 20000:
+        # The usual way takes minutes for a million points.
+        points, corners = np.asarray(points, np.float32), faces.shape[1]
+        data.vertices.add(len(points))
+        data.vertices.foreach_set("co", points.ravel())
+        data.loops.add(faces.size)
+        data.loops.foreach_set("vertex_index", faces.astype(np.int32).ravel())
+        data.polygons.add(len(faces))
+        data.polygons.foreach_set("loop_start", np.arange(0, faces.size, corners, dtype=np.int32))
+        data.update(calc_edges=True)
+    else:
+        data.from_pydata(np.asarray(points, float).tolist(), [], [tuple(int(i) for i in f) for f in faces])
+        data.update()
     if smooth:
         data.shade_smooth()
     if uv is not None:
@@ -155,6 +166,19 @@ def smooth_path(points, count=200, closed=False):
     length = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(dense, axis=0), axis=1))])
     even = np.linspace(0, length[-1], count)
     return np.stack([np.interp(even, length, dense[:, i]) for i in range(points.shape[1])], -1)
+
+
+def ripples(x, y, size, seed=1, waves=40, rough=0.5):
+    """Smooth random relief about 1 high, its broadest swells `size` across."""
+    rng = np.random.default_rng(seed)
+    total, weight = np.zeros(np.broadcast(x, y).shape), 0.0
+    for _ in range(waves):
+        octave = rng.uniform(0, 3.2)
+        turn, strength = rng.uniform(0, 2 * math.pi), rough**octave
+        k = 2 * math.pi / size * 2**octave
+        total += strength * np.cos(k * (x * math.cos(turn) + y * math.sin(turn)) + rng.uniform(0, 2 * math.pi))
+        weight += strength**2
+    return total / math.sqrt(weight / 2) / 2
 
 
 def strands(name, paths, radius, material):
@@ -335,16 +359,6 @@ def glow(name, colour, strength, unseen=False):
     return made
 
 
-def kelvin(temperature):
-    """Linear Rec. 709 colour of a black body, brightest channel at 1 (Tanner Helland's fit)."""
-    t = temperature / 100
-    r = 255 if t <= 66 else 329.698727446 * (t - 60) ** -0.1332047592
-    g = 99.4708025861 * math.log(t) - 161.1195681661 if t <= 66 else 288.1221695283 * (t - 60) ** -0.0755148492
-    b = 255 if t >= 66 else 0 if t <= 19 else 138.5177312231 * math.log(t - 10) - 305.0447927307
-    values = [min(max(c, 0), 255) / 255 for c in (r, g, b)]
-    return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in values)
-
-
 # Light
 
 
@@ -361,7 +375,7 @@ def area(name, at, towards, size, power, colour=(1, 1, 1), spread=180, shape="RE
     return thing
 
 
-def card(name, at, towards, size, bright, dim=0.0, colour=(1, 1, 1), roll=0.0, turn=0.0):
+def card(name, at, towards, size, bright, dim=0.0, colour=(1, 1, 1), roll=0.0):
     """A softbox for metal to look at: bright at its top edge, falling away to `dim` at its foot."""
     made, g = material(name)
     height = g.split(Vector=g.coords().outputs["UV"]).outputs["Y"]
@@ -458,7 +472,6 @@ def shoot(name, size, samples=1024, bounces=12, haze=False, clamp=12.0, blur=0.6
     cycles.caustics_refractive = False
     cycles.filter_width = 1.4
     render.use_persistent_data = False
-    scene.view_settings.view_transform = "Raw" if "Raw" in _transforms(scene) else "Standard"
     settings = render.image_settings
     settings.file_format, settings.color_mode, settings.color_depth = "OPEN_EXR", "RGB", "16"
     settings.exr_codec = "ZIP"
@@ -467,14 +480,6 @@ def shoot(name, size, samples=1024, bounces=12, haze=False, clamp=12.0, blur=0.6
     render.filepath = str(target)
     bpy.ops.render.render(write_still=True)
     _flatten(target)
-
-
-def _transforms(scene):
-    try:
-        scene.view_settings.view_transform = "Raw"
-        return {"Raw"}
-    except TypeError:
-        return set()
 
 
 def _flatten(target):
