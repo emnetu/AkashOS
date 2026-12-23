@@ -41,10 +41,10 @@ export class NotBuilt extends Error {}
 
 export async function route(path, body, method = body ? "POST" : "GET") {
   const response = await send(path, method, body);
-  if (response.status === 404 && ["/api/world", "/api/live/search", "/api/live/diff",
-    "/api/history", "/api/run/updates", "/api/run/start"].includes(path)) {
+  if (response.status === 404 && (path.startsWith("/api/run/") ||
+      ["/api/world", "/api/live/search", "/api/live/diff", "/api/history"].includes(path))) {
     await response.body?.cancel();
-    throw new NotBuilt(`${path} is not available in this build.`);
+    throw new NotBuilt(`${path} is not available in this build (404).`);
   }
   if (!response.ok) {
     await response.body?.cancel();

@@ -23,6 +23,7 @@ fn main() -> std::io::Result<()> {
 #[cfg(target_os = "linux")]
 mod worker {
     use std::{
+        collections::HashSet,
         fs::{self, File},
         io::{self, ErrorKind},
         os::{
@@ -34,29 +35,28 @@ mod worker {
             },
         },
         process::Command,
-        sync::Arc,
         time::Duration,
     };
 
     use akash_kernel::{WorkerPty, WorkspaceIds};
-    use nix::{
-        sys::{
-            signal::{Signal, kill},
-            stat::{Mode, umask},
-            wait::{WaitPidFlag, WaitStatus, waitpid},
+    use nix::sys::stat::{Mode, umask};
+    use rustix::{
+        io::{Errno, retry_on_intr},
+        process::{
+            Pid, Signal, WaitId, WaitIdOptions, WaitOptions, WaitStatus, kill_process, wait, waitid,
         },
-        unistd::Pid,
     };
     use tokio::{
         net::UnixListener,
         signal::unix::{SignalKind, signal},
-        sync::Semaphore,
         time::{sleep, timeout},
     };
 
     use super::sandbox::{HOME, PROJECT};
 
     const SOCKET: &str = "/bridge/pty.sock";
+    const MAX_SESSIONS: usize = 16;
+    const ALL_CHILDREN: u32 = nix::libc::__WALL as u32;
 
     #[tokio::main(flavor = "current_thread")]
     pub async fn serve(ids: WorkspaceIds) -> io::Result<()> {
@@ -70,32 +70,98 @@ mod worker {
         }
         let listener = UnixListener::bind(SOCKET)?;
         fs::set_permissions(SOCKET, fs::Permissions::from_mode(0o660))?;
-        let slots = Arc::new(Semaphore::new(16));
+        let mut sessions = HashSet::new();
+        let mut exited = signal(SignalKind::child())?;
         let mut stop = signal(SignalKind::terminate())?;
         loop {
+            let retry = match collect_children(&mut sessions)? {
+                Some(_) => Duration::from_millis(25),
+                None => Duration::from_secs(1),
+            };
             let (socket, _) = tokio::select! {
                 _ = stop.recv() => return Ok(()),
+                _ = exited.recv() => continue,
+                _ = sleep(retry) => continue,
                 incoming = listener.accept() => incoming?,
             };
-            if !ids.peer(socket.peer_cred()?, ids.service) {
+            if sessions.len() >= MAX_SESSIONS || !ids.peer(socket.peer_cred()?, ids.service) {
                 continue;
             }
-            let Ok(slot) = slots.clone().try_acquire_owned() else {
-                continue;
-            };
-            let socket = socket.into_std()?;
-            std::thread::Builder::new().spawn(move || {
-                let _slot = slot;
-                let status = Command::new("/akash-pty")
-                    .arg("--session")
-                    .env_clear()
-                    .envs(ids.session_env())
-                    .stdin(OwnedFd::from(socket))
-                    .status();
-                if !status.is_ok_and(|s| s.success()) {
-                    eprintln!("The workspace terminal disconnected unexpectedly.");
+            match Command::new("/akash-pty")
+                .arg("--session")
+                .env_clear()
+                .envs(ids.session_env())
+                .stdin(OwnedFd::from(socket.into_std()?))
+                .spawn()
+            {
+                Ok(child) => {
+                    sessions.insert(Pid::from_child(&child));
                 }
-            })?;
+                Err(error) => eprintln!("The workspace could not start a terminal: {error}"),
+            }
+        }
+    }
+
+    fn next_exit() -> io::Result<Option<(Pid, WaitStatus)>> {
+        let options = WaitOptions::NOHANG | WaitOptions::from_bits_retain(ALL_CHILDREN);
+        match retry_on_intr(|| wait(options)) {
+            Ok(status) => Ok(status),
+            Err(Errno::CHILD) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn finished(pid: Pid, options: WaitIdOptions) -> io::Result<bool> {
+        let flags = WaitIdOptions::EXITED
+            | WaitIdOptions::NOWAIT
+            | WaitIdOptions::from_bits_retain(ALL_CHILDREN)
+            | options;
+        match retry_on_intr(|| waitid(WaitId::Pid(pid), flags)) {
+            Ok(status) => Ok(status.is_some()),
+            Err(Errno::CHILD) => Ok(true),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn end_unowned(children: &str, sessions: &HashSet<Pid>) -> io::Result<Option<Pid>> {
+        let mut pending = None;
+        for child in children.split_ascii_whitespace() {
+            let pid = child
+                .parse::<i32>()
+                .ok()
+                .filter(|&id| id > 0)
+                .and_then(Pid::from_raw)
+                .ok_or(ErrorKind::InvalidData)?;
+            if sessions.contains(&pid) || finished(pid, WaitIdOptions::NOHANG)? {
+                continue;
+            }
+            match kill_process(pid, Signal::KILL) {
+                Ok(()) => pending = Some(pid),
+                Err(Errno::SRCH) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(pending)
+    }
+
+    fn collect_exits(sessions: &mut HashSet<Pid>) -> io::Result<bool> {
+        let mut collected = false;
+        while let Some((pid, status)) = next_exit()? {
+            if sessions.remove(&pid) && status.exit_status() != Some(0) {
+                eprintln!("The workspace terminal disconnected unexpectedly.");
+            }
+            collected = true;
+        }
+        Ok(collected)
+    }
+
+    fn collect_children(sessions: &mut HashSet<Pid>) -> io::Result<Option<Pid>> {
+        loop {
+            let children = fs::read_to_string("/proc/thread-self/children")?;
+            let pending = end_unowned(&children, sessions)?;
+            if pending.is_some() || !collect_exits(sessions)? {
+                return Ok(pending);
+            }
         }
     }
 
@@ -115,21 +181,11 @@ mod worker {
     // One subreaper per lease: even a job which starts a new session
     // is our child when its parent exits, never another terminal's job.
     fn stop_children() -> io::Result<()> {
-        loop {
-            let pids = fs::read_to_string("/proc/thread-self/children")?;
-            if pids.trim().is_empty() {
-                return Ok(());
-            }
-            for child in pids.split_whitespace() {
-                let pid = child.parse::<i32>().map_err(|_| ErrorKind::InvalidData)?;
-                if pid <= 0 {
-                    return Err(ErrorKind::InvalidData.into());
-                }
-                let pid = Pid::from_raw(pid);
-                kill(pid, Signal::SIGKILL)?;
-                waitpid(pid, None)?;
-            }
+        let mut sessions = HashSet::new();
+        while let Some(pid) = collect_children(&mut sessions)? {
+            finished(pid, WaitIdOptions::empty())?;
         }
+        Ok(())
     }
 
     #[tokio::main(flavor = "current_thread")]
@@ -158,12 +214,8 @@ mod worker {
     async fn reap(shell_pid: Pid) -> io::Result<()> {
         loop {
             // Collect orphans as they exit, not just at the end of a long session.
-            loop {
-                let status = waitpid(None, Some(WaitPidFlag::WNOHANG))?;
-                if status == WaitStatus::StillAlive {
-                    break;
-                }
-                if status.pid() == Some(shell_pid) {
+            while let Some((pid, _)) = next_exit()? {
+                if pid == shell_pid {
                     return Ok(());
                 }
             }
@@ -200,6 +252,48 @@ mod worker {
                 Ok(())
             });
         }
-        Ok(Pid::from_raw(command.spawn()?.id() as i32))
+        Ok(Pid::from_child(&command.spawn()?))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::process::Stdio;
+
+        use super::*;
+
+        #[test]
+        fn collect_finished_work_and_keep_the_other_terminal_running() {
+            let start = || {
+                Command::new("/bin/cat")
+                    .stdin(Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            };
+            let mut ongoing = start();
+            let mut closing = start();
+            let mut job = start();
+            let live = Pid::from_child(&ongoing);
+            let done = Pid::from_child(&closing);
+            let extra = Pid::from_child(&job);
+            let mut sessions = HashSet::from([live, done]);
+            drop(closing.stdin.take());
+            assert!(finished(done, WaitIdOptions::empty()).unwrap());
+
+            let children = format!("{live} {done} {extra} ");
+            assert_eq!(end_unowned(&children, &sessions).unwrap(), Some(extra));
+            assert!(finished(extra, WaitIdOptions::empty()).unwrap());
+            assert_eq!(end_unowned(&children, &sessions).unwrap(), None);
+            assert!(collect_exits(&mut sessions).unwrap());
+            assert_eq!(sessions, HashSet::from([live]));
+            for child in [&mut closing, &mut job] {
+                assert_eq!(
+                    child.wait().unwrap_err().raw_os_error(),
+                    Some(nix::libc::ECHILD)
+                );
+            }
+            assert!(ongoing.try_wait().unwrap().is_none());
+            drop(ongoing.stdin.take());
+            assert!(ongoing.wait().unwrap().success());
+        }
     }
 }
