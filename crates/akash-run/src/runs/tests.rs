@@ -75,7 +75,8 @@ impl Agents for StandIn {
     fn find(&self, provider: ProviderId) -> Result<Arc<dyn Agent>, String> {
         match provider {
             ProviderId::Claude => Ok(Arc::new(StandIn(self.0.clone()))),
-            _ => Err("Nobody is signed in.".into()),
+            ProviderId::Copilot => Ok(Arc::new(Hasty)),
+            ProviderId::Gpt => Err("Nobody is signed in.".into()),
         }
     }
 }
@@ -92,6 +93,31 @@ impl Agent for StandIn {
     async fn work(&self, brief: Brief, desk: Desk) -> Result<(), String> {
         self.0.lock().unwrap().push(brief);
         desk.call("finish", json!({ "report": "Done." })).await;
+        Ok(())
+    }
+}
+
+/// Changes something after it got the list, and takes the next list for the end.
+struct Hasty;
+
+#[async_trait::async_trait]
+impl Agent for Hasty {
+    fn by(&self) -> RunAgent {
+        RunAgent::Model {
+            provider: ProviderId::Copilot,
+            model: "stand-in".into(),
+        }
+    }
+
+    async fn work(&self, _: Brief, desk: Desk) -> Result<(), String> {
+        for path in ["one.md", "two.md"] {
+            let new = json!({ "path": path, "text": "New.\n" });
+            desk.call("write_file", new).await;
+            let sentence = json!({ "says": "It is new.", "places": [1] });
+            let end = json!({ "report": "Done.", "sentences": [sentence] });
+            let list = desk.call("finish", end).await;
+            assert!(!list.over && list.text.contains(path), "{}", list.text);
+        }
         Ok(())
     }
 }
@@ -297,7 +323,7 @@ async fn an_answer_brings_its_lines_and_is_seen_to_be_read() {
     };
     assert!(read_ms.is_some());
     use RunStepKind::*;
-    let steps = [Started, Looked, Asked, Answered, Changed, Finished];
+    let steps = [Started, Looked, Asked, Answered, Changed, Looked, Finished];
     assert_eq!(kinds(&runs, &done), steps);
     assert_eq!(done.changed, 1);
     let hours = fs::read_to_string(lab.project().join("hours.toml")).unwrap();
@@ -533,8 +559,33 @@ async fn the_demonstration_works_without_a_script_and_is_always_called_practice(
     assert_eq!(writes[0].path, "practice-run-2.md");
     answer(&runs, &asking, RunReply::Agent).unwrap();
     let done = until_it(&runs, &run, RunState::Ready).await;
-    assert_eq!(done.changed, 1);
+    assert_eq!(done.changed, 2);
+    let quiet = "It doesn't mention 1 of the places it changed. It says that 1 thing isn't done.";
+    assert!(done.because.ends_with(quiet), "{}", done.because);
     assert!(done.report.unwrap().0.contains("No model took part"));
     let detail = runs.get(&run.run_id).unwrap();
     assert!(detail.steps[0].text.contains("No model takes part"));
+
+    let back = runs.resume(RunResume {
+        run_id: run.run_id.clone(),
+        words: Some("Another colour, please.".into()),
+    });
+    back.unwrap();
+    let again = until_it(&runs, &run, RunState::Ready).await;
+    assert_eq!((again.changed, again.because), (2, done.because));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_gets_its_places_again_after_it_changed_something() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let provider = ProviderId::Copilot;
+    let run = start_with(&runs, RunWith::Model { provider }).unwrap();
+    let done = until_it(&runs, &run, RunState::Ready).await;
+    use RunStepKind::*;
+    let steps = [Started, Looked, Changed, Looked, Changed, Looked, Finished];
+    assert_eq!(kinds(&runs, &done), steps);
+    assert_eq!(done.report.unwrap().0, "Done.");
+    let quiet = "It doesn't say what each change is for.";
+    assert!(done.because.ends_with(quiet), "{}", done.because);
 }

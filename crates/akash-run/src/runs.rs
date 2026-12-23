@@ -131,6 +131,8 @@ impl Runs {
             asking: None,
             told: None,
             report: None,
+            listed: None,
+            handed: None,
             last: RunStep {
                 seq: 0,
                 at_ms: now_ms,
@@ -248,7 +250,10 @@ impl Runs {
                 effect.store(write, record)?;
             }
             match next {
-                Some(_) => write.forget_known(run),
+                Some(_) => {
+                    record.listed = None;
+                    write.forget_known(run)
+                }
                 None => Ok(()),
             }
         })?;
@@ -320,7 +325,8 @@ impl Runs {
             (_, Some(words)) => format!("You sent it back: {words}"),
         };
         draft.step(RunStepKind::Resumed, step);
-        draft.record.report = None;
+        (draft.record.report, draft.record.handed) = (None, None);
+        draft.record.listed = None;
         draft.state(RunState::Working, "It goes on from where it was.");
         let shown = office.save(draft, |write, _| write.forget_known(run))?;
         office.employ(run, project, agent, brief);
