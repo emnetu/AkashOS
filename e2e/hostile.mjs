@@ -212,7 +212,7 @@ export async function hostile(executable, dir) {
           await skipOnboarding(boot);
           if (provider === "claude") await surfaceCases(browser, dir, check);
           return adapterCases(browser, dir, check, boot, fixture);
-        }, fixture.url));
+        }, { providerUrl: fixture.url }));
     }
     return { cases, providerCasesRun, pass: cases.every(c => c.pass) };
   });

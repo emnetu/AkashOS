@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -22,10 +22,16 @@ async function ready(child) {
 }
 
 // Never attach to an existing instance or issue writes against someone's store.
-export async function withService(executable, dir, run, providerUrl) {
-  assert(process.env.AKASH_SURFACE, "Set AKASH_SURFACE to the integrated surface directory");
-  const surface = resolve(process.env.AKASH_SURFACE);
-  await access(join(surface, "index.html"));
+export async function withService(executable, dir, run, { providerUrl, apiOnly = false } = {}) {
+  let surface;
+  if (apiOnly) {
+    surface = join(dir, "surface");
+    await mkdir(surface);
+  } else {
+    assert(process.env.AKASH_SURFACE, "Set AKASH_SURFACE to the integrated surface directory");
+    surface = resolve(process.env.AKASH_SURFACE);
+    await access(join(surface, "index.html"));
+  }
   if (providerUrl) assert.match(providerUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
   const data = join(dir, "data");
   const keys = join(dir, "keys");
@@ -39,8 +45,9 @@ export async function withService(executable, dir, run, providerUrl) {
     await exited;
   }
   async function start() {
+    const port = Number(new URL(origin).port);
     const probe = createServer();
-    probe.listen(Number(new URL(origin).port), "127.0.0.1");
+    probe.listen(port, "127.0.0.1");
     await once(probe, "listening");
     probe.close();
     await once(probe, "close");
@@ -55,7 +62,13 @@ export async function withService(executable, dir, run, providerUrl) {
       },
     });
     await once(child, "spawn");
-    return ready(child);
+    const boot = await ready(child);
+    const owner = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      `(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ${port} -State Listen).OwningProcess`],
+    { windowsHide: true, encoding: "utf8", timeout: 15_000 });
+    assert.equal(Number(owner.trim()), child.pid, "Unexpected process listening on the Quality port");
+    console.log(`Verified akashd PID ${child.pid} on ${address}`);
+    return boot;
   }
   try {
     const boot = await start();

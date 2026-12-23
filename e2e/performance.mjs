@@ -6,7 +6,8 @@ import { summary } from "./stats.mjs";
 import { generated, launch, swarmTimes, watchSwarm, workspace } from "./surface.mjs";
 import { analyze, trace } from "./trace.mjs";
 
-async function lookups() {
+export async function lookups({ boot }) {
+  await skipOnboarding(boot);
   const serviceUs = [];
   const roundTripMs = [];
   for (let i = 0; i < 3 * scripted.length; i++) {
@@ -78,9 +79,8 @@ export async function trial(page, cdp, query) {
   return analyze(data);
 }
 
-export async function measure(browser, { boot }) {
-  await skipOnboarding(boot);
-  const lookup = await lookups();
+export async function measure(browser, state) {
+  const lookup = await lookups(state);
   const runs = [];
   for (const rate of [1, 4]) {
     const trials = [];

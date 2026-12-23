@@ -1,39 +1,64 @@
 # AkashOS quality measurements
 
 Run from the checkout root in PowerShell with Node 26. No browser download.
-Use an integrated release executable and surface, not the contract-only scaffold.
+`score` and `lookup` use only the service; they need no compiled surface.
 
 ```powershell
 $env:CARGO_TARGET_DIR = 'D:\akash-build\target-quality'
+$env:CARGO_BUILD_JOBS = '4'
 $env:npm_config_cache = 'D:\akash-build\npm-quality'
 $env:TEMP = $env:TMP = 'D:\akash-build'
 npm ci --prefix e2e --no-audit --no-fund
 npm test --prefix e2e
-node e2e\run.mjs proof
-
-# After integration: point to the Quality copy of the compiled surface.
-$env:AKASH_SURFACE = 'D:\akash-build\quality\surface'
+New-Item -ItemType Directory -Force 'D:\akash-build\quality' | Out-Null
 $exe = 'D:\akash-build\quality\akashd-release.exe'
-$testExe = 'D:\akash-build\quality\akashd-hooks.exe'
-cargo build --release -p akashd
+cargo build --locked --release -p akashd
 Copy-Item "$env:CARGO_TARGET_DIR\release\akashd.exe" $exe
-cargo build --release -p akashd --features test-hooks
-Copy-Item "$env:CARGO_TARGET_DIR\release\akashd.exe" $testExe
 node e2e\run.mjs score $exe
+node e2e\run.mjs lookup $exe
+
+# Browser runs: point to the Quality copy of the compiled surface.
+$env:AKASH_SURFACE = 'D:\akash-build\quality\surface'
+node e2e\run.mjs proof
 node e2e\run.mjs measure $exe
 node e2e\run.mjs persistence $exe
 node e2e\run.mjs demo $exe
+
+# Only after test-hooks is available.
+$testExe = 'D:\akash-build\quality\akashd-hooks.exe'
+cargo build --locked --release -p akashd --features test-hooks
+Copy-Item "$env:CARGO_TARGET_DIR\release\akashd.exe" $testExe
 node e2e\run.mjs hostile $testExe
 ```
 
 Each invocation creates a new directory under `D:\akash-build\quality` for
 its report, data and keys. Service runs start only the named executable, bound to
 `127.0.0.1:7805`, and stop that child by PID. Leave that port free. The runner
-starts the compiled binary directly so it can restart it on the same store.
-`score`, `measure`, `persistence` and `demo` require a shipping build: the
+starts the compiled binary directly and verifies the listening PID with
+`Get-NetTCPConnection`, including after a restart.
+`score`, `lookup`, `measure`, `persistence` and `demo` require a shipping build: the
 test item route must return 404/405. Only `hostile` uses `test-hooks`. Runs
 fail on protocol/infrastructure errors and return nonzero on missed gates.
 Do not publish stores, provider exchanges or raw request logs.
+
+## Pre-rewrite baseline, 2026-12-22
+
+`main` at `1e8cd55`, release without `test-hooks`, Windows 11, Node 26.15.0.
+The scoring oracle and both sets are unchanged from `8d3f781`. Separate new
+processes and fresh sample worlds for accuracy and lookup. No browser.
+
+| Set | Passed | Rate | Failure categories (one per miss) |
+| --- | ---: | ---: | --- |
+| Public | 29/40 | 72.50% | 5 extra items, 2 card kinds, 2 missing items, 2 notices |
+| Held-out | 10/26 | 38.46% | 7 notices, 5 extra items, 4 card kinds |
+
+The separate Tokyo deck glance ranked the right file first. Both sets missed
+the all-correct gate; the run completed without protocol or transport failures.
+
+| `/api/glance` (120 requests, ms) | p50 | p95 | Max |
+| --- | ---: | ---: | ---: |
+| Service `took_us` converted to ms | 0.558 | 1.111 | 1.223 |
+| Loopback including JSON parsing | 1.177 | 1.865 | 2.758 |
 
 ## Request accuracy
 
@@ -102,7 +127,8 @@ of layout or contrast. A missing stand-in control fails the run and leaves
 
 ## Latency and frame pacing
 
-`measure` issues three serial passes over the public requests to `/api/glance`.
+`lookup` runs just the lookup part of `measure`, without launching Chrome.
+Both issue three serial passes over the public requests to `/api/glance`.
 Report nearest-rank p50/p95/max for service `took_us` and, separately, the
 loopback round trip including JSON parsing (ms). These are end-to-end lookups,
 not isolated embedding times. No provider, external network or recording.
