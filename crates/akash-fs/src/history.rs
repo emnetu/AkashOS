@@ -40,12 +40,6 @@ const TOTALS: TableDefinition<(), (u64, u64, Option<i64>)> = TableDefinition::ne
 
 const CANVAS: &str = "canvas";
 const SETTINGS: (&str, &str) = ("settings", "person");
-const RECORDED: [RecordedSetting; 4] = [
-    RecordedSetting::Name,
-    RecordedSetting::Appearance,
-    RecordedSetting::Theme,
-    RecordedSetting::Motion,
-];
 
 const KEPT_MS: i64 = HISTORY_DAYS * 24 * 60 * 60 * 1_000;
 /// A pinned view holds everything it shows, and moving it changes a few bytes. From this
@@ -133,7 +127,7 @@ impl By<'_> {
     /// Saves all settings. Each recorded one that is different gets an entry of its own.
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
         let bytes = serde_json::to_vec(settings)?;
-        let targets = RECORDED.map(|setting| HistoryTarget::Setting { setting });
+        let targets = recorded(settings)?.map(|(setting, _)| HistoryTarget::Setting { setting });
         self.watch(&targets, |change| {
             change.set_record(SETTINGS.0, SETTINGS.1, &bytes)
         })
@@ -529,7 +523,11 @@ trait Reads {
                 let pin = records.get((CANVAS, id.as_str())).map_err(broken)?;
                 Ok(pin.map(|bytes| bytes.value().to_vec()))
             }
-            HistoryTarget::Setting { setting } => Ok(Some(get(&self.settings()?, *setting)?)),
+            HistoryTarget::Setting { setting } => {
+                let mut settings = recorded(&self.settings()?)?.into_iter();
+                let stored = settings.find(|(recorded, _)| recorded == setting);
+                Ok(stored.map(|(_, value)| value))
+            }
         }
     }
 
@@ -708,19 +706,39 @@ fn address(target: &HistoryTarget) -> String {
                 RecordedSetting::Appearance => "appearance",
                 RecordedSetting::Theme => "theme",
                 RecordedSetting::Motion => "motion",
+                RecordedSetting::TextSize => "text_size",
+                RecordedSetting::CodeSize => "code_size",
+                RecordedSetting::WrapLines => "wrap_lines",
             };
             format!("setting/{setting}")
         }
     }
 }
 
-fn get(settings: &Settings, setting: RecordedSetting) -> serde_json::Result<Vec<u8>> {
-    match setting {
-        RecordedSetting::Name => serde_json::to_vec(&settings.name),
-        RecordedSetting::Appearance => serde_json::to_vec(&settings.appearance),
-        RecordedSetting::Theme => serde_json::to_vec(&settings.theme),
-        RecordedSetting::Motion => serde_json::to_vec(&settings.motion),
-    }
+/// The settings with a history, and their values. All others are named here too, so that
+/// whoever adds a setting decides whether it gets one.
+fn recorded(settings: &Settings) -> serde_json::Result<[(RecordedSetting, Vec<u8>); 7]> {
+    let Settings {
+        name,
+        appearance,
+        theme,
+        motion,
+        text_size,
+        code_size,
+        wrap_lines,
+        onboarded: _,
+        provider: _,
+        chatgpt_plan_seen: _,
+    } = settings;
+    Ok([
+        (RecordedSetting::Name, serde_json::to_vec(name)?),
+        (RecordedSetting::Appearance, serde_json::to_vec(appearance)?),
+        (RecordedSetting::Theme, serde_json::to_vec(theme)?),
+        (RecordedSetting::Motion, serde_json::to_vec(motion)?),
+        (RecordedSetting::TextSize, serde_json::to_vec(text_size)?),
+        (RecordedSetting::CodeSize, serde_json::to_vec(code_size)?),
+        (RecordedSetting::WrapLines, serde_json::to_vec(wrap_lines)?),
+    ])
 }
 
 fn set(settings: &mut Settings, setting: RecordedSetting, value: &[u8]) -> serde_json::Result<()> {
@@ -729,6 +747,9 @@ fn set(settings: &mut Settings, setting: RecordedSetting, value: &[u8]) -> serde
         RecordedSetting::Appearance => settings.appearance = serde_json::from_slice(value)?,
         RecordedSetting::Theme => settings.theme = serde_json::from_slice(value)?,
         RecordedSetting::Motion => settings.motion = serde_json::from_slice(value)?,
+        RecordedSetting::TextSize => settings.text_size = serde_json::from_slice(value)?,
+        RecordedSetting::CodeSize => settings.code_size = serde_json::from_slice(value)?,
+        RecordedSetting::WrapLines => settings.wrap_lines = serde_json::from_slice(value)?,
     }
     Ok(())
 }

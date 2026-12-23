@@ -57,6 +57,9 @@ pub enum RecordedSetting {
     Appearance,
     Theme,
     Motion,
+    TextSize,
+    CodeSize,
+    WrapLines,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

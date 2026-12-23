@@ -254,41 +254,63 @@ fn undoing_one_setting_leaves_the_others_alone() {
         ..Settings::default()
     };
     me.save_settings(&first).unwrap();
-    let second = Settings {
+    let all = Settings {
         onboarded: true,
         name: Some("Mika".into()),
         theme: "moss".into(),
+        motion: MotionPreference::Calm,
+        text_size: 18,
+        code_size: 16,
+        wrap_lines: false,
         provider: Some(ProviderId::Claude),
+        chatgpt_plan_seen: true,
         ..first
     };
-    me.save_settings(&second).unwrap();
-    let sentences = changes(&fs, HistoryQuery::default());
-    let sentences: Vec<_> = sentences.iter().map(|c| c.sentence.as_str()).collect();
-    let expected = [
-        "Changed the theme",
-        "Changed your name",
-        "Changed the appearance",
+    me.save_settings(&all).unwrap();
+
+    let but = |change: fn(&mut Settings, Settings)| {
+        let mut settings = all.clone();
+        change(&mut settings, Settings::default());
+        settings
+    };
+    let undone_alone = [
+        (
+            "the appearance",
+            but(|now, usual| now.appearance = usual.appearance),
+        ),
+        ("your name", but(|now, usual| now.name = usual.name)),
+        ("the theme", but(|now, usual| now.theme = usual.theme)),
+        (
+            "the motion setting",
+            but(|now, usual| now.motion = usual.motion),
+        ),
+        (
+            "the text size",
+            but(|now, usual| now.text_size = usual.text_size),
+        ),
+        (
+            "the text size for code",
+            but(|now, usual| now.code_size = usual.code_size),
+        ),
+        (
+            "line wrapping",
+            but(|now, usual| now.wrap_lines = usual.wrap_lines),
+        ),
     ];
-    assert_eq!(sentences, expected);
-
-    let lighter = Settings {
-        appearance: Appearance::Auto,
-        ..second.clone()
-    };
-    let now = Some(HistoryVersion::Settings {
-        settings: lighter.clone(),
-    });
-    let outcome = me.undo(1).unwrap();
-    assert!(matches!(outcome, Some(UndoOutcome::Done { now: shown, .. }) if shown == now));
-    assert_eq!(fs.settings().unwrap(), lighter);
-
-    let calm = Settings {
-        motion: MotionPreference::Calm,
-        ..lighter
-    };
-    me.save_settings(&calm).unwrap();
-    undone(&me, 2);
-    assert_eq!(fs.settings().unwrap(), Settings { name: None, ..calm });
+    let mut entries = changes(&fs, HistoryQuery::default());
+    entries.reverse();
+    assert_eq!(entries.len(), undone_alone.len());
+    for (entry, (what, settings)) in entries.iter().zip(undone_alone) {
+        assert_eq!(entry.sentence, format!("Changed {what}"));
+        let Some(UndoOutcome::Done { change, now }) = me.undo(entry.seq).unwrap() else {
+            panic!("{what} can be undone");
+        };
+        assert_eq!(change.sentence, format!("Changed {what} back"));
+        assert_eq!(fs.settings().unwrap(), settings);
+        assert_eq!(now, Some(HistoryVersion::Settings { settings }));
+        undone(&me, change.seq);
+        assert_eq!(fs.settings().unwrap(), all);
+    }
 }
 
 #[test]

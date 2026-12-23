@@ -73,6 +73,9 @@ fn setting(target: &HistoryTarget) -> &'static str {
             RecordedSetting::Appearance => "the appearance",
             RecordedSetting::Theme => "the theme",
             RecordedSetting::Motion => "the motion setting",
+            RecordedSetting::TextSize => "the text size",
+            RecordedSetting::CodeSize => "the text size for code",
+            RecordedSetting::WrapLines => "line wrapping",
         },
         _ => "a setting",
     }
