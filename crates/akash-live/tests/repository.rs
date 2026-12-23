@@ -368,6 +368,67 @@ async fn a_real_checkout_before_and_after_packing() {
 }
 
 #[tokio::test]
+async fn packed_trees_share_one_work_allowance_per_inspection() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "main"]);
+
+    // Git can store either timetable as a delta of the other. Reuse both
+    // trees, without creating thousands of files in the test checkout.
+    let mut trees = Vec::new();
+    for name in ["early-departures", "evening-departures", "last-crossing"] {
+        fs::write(work.join(name), "Every hour\n").unwrap();
+    }
+    for time in ["09:00", "09:30, 10:00"] {
+        fs::write(work.join("first-crossing"), time).unwrap();
+        git(&["add", "."]);
+        let tree = git(&["write-tree"]);
+        trees.push(gix_hash::ObjectId::from_hex(tree.trim().as_bytes()).unwrap());
+    }
+    let mut routes = Vec::new();
+    let count = 3_000;
+    for n in 0..count {
+        routes.extend_from_slice(format!("40000 route-{n:04}\0").as_bytes());
+        routes.extend_from_slice(trees[n % 2].as_slice());
+    }
+    fs::write(root.path().join("routes"), routes).unwrap();
+    let tree = git(&["hash-object", "-wt", "tree", "../routes"]);
+    let commit = git(&["commit-tree", tree.trim(), "-m", "Routes"]);
+    git(&["update-ref", "HEAD", commit.trim()]);
+    git(&["repack", "-adq"]);
+    git(&["prune-packed", "-q"]);
+    let start = std::time::Instant::now();
+    let status = workspace.repository(project.clone()).await.unwrap();
+    let took = start.elapsed();
+    let diff = workspace
+        .diff(CompareProject {
+            project_id: project.project_id.clone(),
+            path: None,
+            comparison: Comparison::Working,
+            allow_private: false,
+        })
+        .await
+        .unwrap();
+    eprintln!(
+        "packed routes: status {took:?}, comparison {:?}",
+        start.elapsed() - took
+    );
+    assert!(status.partial && status.changes.is_empty());
+    assert_eq!(status.branch.as_deref(), Some("main"));
+    assert_eq!(status.commits[0].subject, "Routes");
+    assert!(diff.partial && diff.files.is_empty());
+    assert_eq!(diff.reasons, [DiffIssue::ScanLimit]);
+
+    // The same checkout fits without the repeated delta work. Only now
+    // can we truthfully report the staged replacement of all the routes.
+    git(&["repack", "-adqf", "--window=0"]);
+    let status = workspace.repository(project).await.unwrap();
+    assert!(!status.partial);
+    assert_eq!(status.changes.len(), count * 4 + 4);
+}
+
+#[tokio::test]
 async fn compare_index_head_worktree_and_commits_with_renames() {
     let (root, workspace, project) = workspace();
     let work = root.path().join("work");
