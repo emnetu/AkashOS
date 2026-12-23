@@ -65,9 +65,14 @@ impl Turns {
         }
     }
 
-    fn add(&self, project: ProjectId, start: Start) {
+    /// A look at a large project can take seconds, so the one that is known to have changed,
+    /// or that someone is in, comes `first`.
+    fn add(&self, project: ProjectId, start: Start, first: bool) {
         self.waiting.update_value(|waiting| {
-            if waiting.iter().all(|(other, _)| *other != project) {
+            if first {
+                waiting.retain(|(other, _)| *other != project);
+                waiting.push_front((project, start));
+            } else if waiting.iter().all(|(other, _)| *other != project) {
                 waiting.push_back((project, start));
             }
         });
@@ -77,6 +82,8 @@ impl Turns {
         }
         let turns = *self;
         spawn_local(async move {
+            // All that ask at the same moment, so that the first is among them.
+            service::wait(0).await;
             let next = |waiting: &mut VecDeque<_>| waiting.pop_front();
             while let Some((project, start)) = turns.waiting.try_update_value(next).flatten() {
                 start.read(project.clone()).await;
@@ -96,7 +103,7 @@ impl Work {
     /// Something in this project is different, and it may be another file.
     pub fn look_again(&self) {
         if let Some(project) = self.project() {
-            self.area.turns.add(project, self.start);
+            self.area.turns.add(project, self.start, true);
         }
     }
 }
@@ -210,7 +217,8 @@ pub fn Brief(
     Effect::new(move |_| {
         news.track();
         if let Some(project) = project.get() {
-            work.area.turns.add(project, start);
+            let is_here = work.area.world.here() == Some(work.place);
+            work.area.turns.add(project, start, is_here);
         }
     });
     let shell = work.area.world.shell;
