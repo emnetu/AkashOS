@@ -1,12 +1,26 @@
-use std::{panic, sync::Arc};
+use std::{io::Write, panic, sync::Arc};
 
 use akash_kernel::LinuxKernel;
 use akashd::Surface;
 
 static BUNDLED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/surface.rs"));
 
+fn main() -> anyhow::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if let Some(command) = args.next() {
+        if command != "window-ticket" || args.next().is_some() {
+            anyhow::bail!("Usage: akashd [window-ticket]");
+        }
+        let ticket = LinuxKernel::window_ticket()
+            .map_err(|_| anyhow::anyhow!("Run AkashOS before opening its window."))?;
+        writeln!(std::io::stdout().lock(), "{ticket}")?;
+        return Ok(());
+    }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),

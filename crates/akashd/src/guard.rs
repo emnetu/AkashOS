@@ -1,7 +1,7 @@
 //! Decides who may talk to the service, and what a browser may do with the answers.
 //!
-//! There is no password: being on this machine is the proof. That makes every website
-//! open in the same browser a possible caller, so each request passes three checks.
+//! The window proves it was opened by the launcher. Separately, the browser must pass
+//! three checks, even on routes that do not need the window proof.
 //!
 //! 1. We were reached by a loopback name. A hostile site can point its own name at
 //!    127.0.0.1, but it cannot change the name the browser reports.
@@ -11,18 +11,24 @@
 //!
 //! Nothing here allows another origin, so cross-origin preflights fail on their own.
 
-use std::num::NonZeroU16;
+use std::{num::NonZeroU16, sync::Arc};
 
+use akash_proto::WINDOW_HEADER;
 use axum::{
-    extract::Request,
+    extract::{MatchedPath, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header, uri::Authority},
     middleware::Next,
     response::{IntoResponse, Response},
 };
 
-use crate::reply::{Fault, explained};
+use crate::{
+    Window,
+    reply::{Fault, explained},
+};
 
 pub const CALLBACK: &str = "/auth/callback";
+pub const HEALTH: &str = "/api/health";
+pub const ENTER: &str = "/api/enter";
 
 const FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
@@ -46,18 +52,40 @@ const ALWAYS: [(HeaderName, &str); 5] = [
     ),
 ];
 
-pub async fn guard(request: Request, next: Next) -> Response {
-    let (method, path) = (request.method().clone(), request.uri().path().to_owned());
-    let mut response = if is_ours(&method, &path, request.headers()) {
-        explained(next.run(request).await)
-    } else {
+pub fn reopen() -> Fault {
+    Fault::new(
+        StatusCode::UNAUTHORIZED,
+        "Run AkashOS again to open its window.",
+    )
+}
+
+pub async fn guard(
+    State(window): State<Arc<Window>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path();
+    let route = request.extensions().get::<MatchedPath>().cloned();
+    let protected = (path == "/api" || path.starts_with("/api/"))
+        && !(path == HEALTH && matches!(method, Method::GET | Method::HEAD))
+        && !(path == ENTER && method == Method::POST);
+    let mut response = if !is_ours(&method, path, request.headers()) {
         Fault::new(
             StatusCode::FORBIDDEN,
             "AkashOS only answers its own window on this computer.",
         )
         .into_response()
+    } else if protected
+        && !single(request.headers(), &HeaderName::from_static(WINDOW_HEADER))
+            .is_some_and(|proof| window.admits(proof))
+    {
+        reopen().into_response()
+    } else {
+        request.headers_mut().remove(WINDOW_HEADER);
+        explained(next.run(request).await)
     };
-    tracing::debug!(%method, path, status = response.status().as_u16());
+    tracing::debug!(%method, path = route.as_ref().map(MatchedPath::as_str), status = response.status().as_u16());
 
     let headers = response.headers_mut();
     for (name, value) in ALWAYS {
