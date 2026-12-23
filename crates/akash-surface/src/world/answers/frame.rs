@@ -12,6 +12,7 @@ use super::{
     room::{columns, height},
     rows::{Days, Rows},
     said::{Top, around, facts, invented, is_opened, maker, only, read, size, title},
+    tasks,
     waiting::{Connect, is_alone},
 };
 use crate::{
@@ -94,9 +95,20 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool, children: Children) -> impl IntoV
     });
     let next = next.collect_view();
     let more = evidence.map(proof::more);
+    // It was made before somebody ticked something off in it.
+    let listed = StoredValue::new(tasks::of(&view));
+    let still = move |said: String| {
+        move || {
+            let since = listed.with_value(|tasks| tasks::since(&said, tasks, here));
+            since.unwrap_or_else(|| said.clone())
+        }
+    };
     let heading = heading.map(|text| match evidence {
         Some(evidence) => proof::sentence(&view.title, evidence),
-        None => view! { <h1 data-size=size(&text)>{text.clone()}</h1> }.into_any(),
+        None => {
+            let size = size(&text);
+            view! { <h1 data-size=size>{still(text)}</h1> }.into_any()
+        }
     });
     let proof = match evidence {
         Some(evidence) => proof::parts(evidence).into_any(),
@@ -123,7 +135,7 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool, children: Children) -> impl IntoV
                 {heading}
                 <kept::Keep view=view.clone() />
                 {more}
-                {rest.map(|text| view! { <p class="w-answer-says">{text}</p> })}
+                {rest.map(|text| view! { <p class="w-answer-says">{still(text)}</p> })}
             </header>
             {proof}
             <footer class="w-answer-foot line">
@@ -216,6 +228,7 @@ fn piece(card: Card, around: &Around, offset_min: i32, main: bool) -> AnyView {
         _ if formed.is_some() => formed.into_any(),
         "letter" => mail::letter(items),
         "page" => note::page(items),
+        "task" => tasks::page(items),
         "headline" | "brief" => {
             let said = note.unwrap_or_default();
             let said = each(&said).map(typeset).collect::<Vec<_>>().join(" ");

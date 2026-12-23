@@ -96,7 +96,9 @@ fn first(within: &Element, what: &str) -> Option<HtmlElement> {
 
 fn all(within: &Element, what: &str) -> Vec<HtmlElement> {
     let found = within.query_selector_all(what).ok();
-    let each = found.iter().flat_map(|all| (0..all.length()).map(|at| all.item(at)));
+    let each = found
+        .iter()
+        .flat_map(|all| (0..all.length()).map(|at| all.item(at)));
     each.filter_map(|one| one?.dyn_into().ok()).collect()
 }
 

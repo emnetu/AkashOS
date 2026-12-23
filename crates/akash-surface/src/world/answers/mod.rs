@@ -8,7 +8,7 @@
 //! | `said`, `room` | what stands above and below the pieces, and how much room it all takes |
 //! | `way` | what leads on from it |
 //! | `proof` | an answer from what AkashOS keeps itself: its sentence and its records |
-//! | `mail`, `note`, `numbers`, `pictures` | the pieces, one file for each kind of thing |
+//! | `mail`, `note`, `numbers`, `pictures`, `tasks` | the pieces, one file for each kind of thing |
 //! | `rows` | anything as a table, for what has no piece of its own |
 //! | `parts` | what the pieces are drawn with |
 //! | `waiting` | before there is an answer, and when there is none |
@@ -33,6 +33,7 @@ mod reading;
 mod room;
 mod rows;
 mod said;
+mod tasks;
 mod waiting;
 mod way;
 mod whom;
@@ -308,7 +309,10 @@ impl Body {
                 data-first
                 data-field=WHOLE
                 tabindex="-1"
-                on:keydown=move |event| along.key(&event)
+                on:keydown=move |event| {
+                    parts::enter(&event);
+                    along.key(&event);
+                }
                 on:wheel=move |event| along.wheel(&event)
                 on:focusin=move |event| along.focus(&event)
             >

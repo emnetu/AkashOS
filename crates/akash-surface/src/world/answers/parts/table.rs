@@ -42,7 +42,8 @@ pub fn Table(
     let root = NodeRef::<html::Section>::new();
     // Every row reads from it, and it is made once.
     let rows = Memo::new(move |_| rows.get());
-    let ticks = turn.is_some() && rows.with_untracked(|rows| rows.iter().any(|row| row.done.is_some()));
+    let ticks =
+        turn.is_some() && rows.with_untracked(|rows| rows.iter().any(|row| row.done.is_some()));
     let words = RwSignal::new(String::new());
     let sorted = RwSignal::new(None::<(usize, bool)>);
     let count = rows.with_untracked(Vec::len);
@@ -142,9 +143,8 @@ pub fn Table(
             return ().into_any();
         };
         let (id, way) = (first.id, first.way);
-        let is_done = Memo::new(move |_| {
-            row.with(|row| row.as_ref().and_then(|row| row.done) == Some(true))
-        });
+        let is_done =
+            Memo::new(move |_| row.with(|row| row.as_ref().and_then(|row| row.done) == Some(true)));
         let tab = move || if stop.get() == Some(at) { "0" } else { "-1" };
         let turn = turn.filter(|_| first.done.is_some());
         let mut tick = turn.map(|turn| {

@@ -178,14 +178,7 @@ fn columns(kind: Option<ItemKind>, days: Days, told: &Told) -> Vec<Column> {
 
 /// A row has a cell for every column. What isn't known says so. `then` is the item as it was
 /// when it was asked for: a task that gets done stays where it stands.
-fn cells(
-    item: &Item,
-    then: &Item,
-    same: bool,
-    clock: Clock,
-    told: &Told,
-    days: Days,
-) -> Vec<Cell> {
+fn cells(item: &Item, then: &Item, same: bool, clock: Clock, told: &Told, days: Days) -> Vec<Cell> {
     let title = typeset(&item.title);
     let stamp = |ms: i64| Cell::sorted(clock.stamp(ms), ms as f64);
     if !same {
@@ -236,9 +229,7 @@ fn cells(
                     Cell::sorted(clock.stamp(item.updated_ms), then.updated_ms as f64)
                 }
                 _ if told.done => Cell::sorted("Open again", then.updated_ms as f64),
-                due if todo.done => {
-                    Cell::sorted("Done", due.map_or(f64::MAX, |due| due as f64))
-                }
+                due if todo.done => Cell::sorted("Done", due.map_or(f64::MAX, |due| due as f64)),
                 Some(due) => {
                     let (words, late) = clock.due(due);
                     Cell::sorted(words, due as f64).strong(late)
@@ -247,7 +238,10 @@ fn cells(
             };
             let project = (!told.together).then(|| said(todo.project.as_deref(), "none"));
             let name = Cell::text(title).small(todo.detail.as_deref().map(typeset));
-            [Some(name), project, Some(when)].into_iter().flatten().collect()
+            [Some(name), project, Some(when)]
+                .into_iter()
+                .flatten()
+                .collect()
         }
         ItemBody::File(file) => vec![
             Cell::text(title).small(file.pages.map(pages)),
