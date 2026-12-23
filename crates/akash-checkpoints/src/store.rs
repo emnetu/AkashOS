@@ -2,25 +2,27 @@
 //! terminal and no agent can reach.
 
 use std::{
-    collections::HashSet,
+    cell::Cell,
+    collections::{HashMap, HashSet},
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering::SeqCst},
+        Arc, Mutex, MutexGuard, PoisonError, TryLockError,
+        atomic::{AtomicBool, AtomicI64, Ordering::SeqCst},
     },
 };
 
 use akash_kernel::{Kernel, OnVolume};
 use redb::{
-    Builder, Database, Durability, ReadOnlyTable, ReadableDatabase, ReadableTable, TableDefinition,
-    WriteTransaction,
+    Builder, Database, Durability, ReadOnlyTable, ReadableDatabase, ReadableTable,
+    ReadableTableMetadata, TableDefinition, WriteTransaction,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
     marks::Marks,
+    room::{Next, room_for},
     seal::{Keys, Name},
-    tree::{Listing, Node, Whole},
+    tree::{Listing, Whole},
 };
 
 const ABOUT: TableDefinition<&str, &[u8]> = TableDefinition::new("about");
@@ -37,6 +39,7 @@ const KEY: &str = "key";
 const NEXT: &str = "next";
 const GOING: &str = "going";
 const DRAFTS: &str = "drafts";
+const GONE: &str = "gone";
 
 /// With its seal and its name, a full piece just fits into 1 MiB, one page of the database.
 pub(crate) const PIECE: usize = (1 << 20) - 128;
@@ -60,9 +63,20 @@ pub(crate) struct Row {
     pub files: Vec<(String, Option<File>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub became: Option<Name>,
+    /// The person made or kept it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
     /// All of the project, instead of some of its files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole: Option<Whole>,
+}
+
+impl Row {
+    /// Those of its single files.
+    pub fn pieces(&self) -> impl Iterator<Item = &Name> {
+        let files = self.files.iter().filter_map(|(_, file)| file.as_ref());
+        files.flat_map(|file| &file.pieces)
+    }
 }
 
 /// The way from one checkpoint to another. While this is stored, the project can be a mixture
@@ -76,11 +90,18 @@ pub(crate) struct Going {
 
 pub(crate) struct Store {
     db: Database,
+    failed: Arc<AtomicBool>,
     pub keys: Keys,
     /// Held while a whole project is saved or goes back. What is saved belongs to no
     /// checkpoint until the end, so nobody may tidy up meanwhile.
     pub saving: Mutex<Marks>,
     going_back: AtomicBool,
+    /// How much room all pieces take, also those that no checkpoint needs any more.
+    used: AtomicI64,
+    /// The checkpoints that somebody looks at or went back to last.
+    pub in_use: Mutex<Vec<u64>>,
+    /// When there can be too much again.
+    pub next: Mutex<Option<Next>>,
 }
 
 /// While this lives, the project goes back, so a marker that is there says nothing about an
@@ -100,12 +121,17 @@ impl Store {
         if !create && volume.is_empty()? {
             return Ok(None);
         }
+        let volume = OnVolume::new(Arc::from(volume))?;
+        let failed = volume.failed();
         let db = Builder::new()
             .set_cache_size(CACHE_BYTES)
-            .create_with_backend(OnVolume::new(Arc::from(volume))?)?;
+            .create_with_backend(volume)?;
         let write = db.begin_write()?;
         write.open_table(PIECES)?;
-        write.open_table(SIZES)?;
+        let mut used = 0;
+        for entry in write.open_table(SIZES)?.iter()? {
+            used += room_for(entry?.1.value());
+        }
         write.open_table(CHECKPOINTS)?;
         write.open_table(BECAME)?;
         let keys = {
@@ -123,10 +149,19 @@ impl Store {
         write.commit()?;
         Ok(Some(Self {
             db,
+            failed,
             keys,
             saving: Mutex::default(),
             going_back: AtomicBool::default(),
+            used: AtomicI64::new(used as i64),
+            in_use: Mutex::default(),
+            next: Mutex::default(),
         }))
+    }
+
+    /// After a disk error it does nothing any more until it is opened again.
+    pub fn has_failed(&self) -> bool {
+        self.failed.load(SeqCst)
     }
 
     /// The caller holds [`Self::saving`] all the while.
@@ -139,28 +174,57 @@ impl Store {
         self.going_back.load(SeqCst)
     }
 
+    /// `None` while someone saves the project or brings it back.
+    pub fn try_saving(&self) -> Option<MutexGuard<'_, Marks>> {
+        match self.saving.try_lock() {
+            Ok(saving) => Some(saving),
+            Err(TryLockError::Poisoned(saving)) => Some(saving.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+    /// These stay until somebody looks at others.
+    pub fn use_now(&self, checkpoints: [u64; 2]) {
+        let mut in_use = self.in_use.lock().unwrap_or_else(PoisonError::into_inner);
+        *in_use = checkpoints.into();
+    }
+
+    pub fn used(&self) -> u64 {
+        self.used.load(SeqCst).try_into().unwrap_or(0)
+    }
+
+    /// How many checkpoints there are.
+    pub fn count(&self) -> Result<u64> {
+        let rows = self.db.begin_read()?.open_table(CHECKPOINTS)?;
+        Ok(rows.len()?)
+    }
+
     /// Runs `work` as one change: afterwards all of it is on disk, or none of it.
     pub fn write<T>(&self, work: impl FnOnce(&Change) -> Result<T>) -> Result<T> {
+        self.change(Durability::Immediate, work)
+    }
+
+    fn change<T>(
+        &self,
+        durability: Durability,
+        work: impl FnOnce(&Change) -> Result<T>,
+    ) -> Result<T> {
+        let mut write = self.db.begin_write()?;
+        write.set_durability(durability)?;
         let change = Change {
-            write: self.db.begin_write()?,
+            write,
             keys: &self.keys,
+            grown: Cell::default(),
         };
         let done = work(&change)?;
+        let grown = change.grown.get();
         change.write.commit()?;
+        self.used.fetch_add(grown, SeqCst);
         Ok(done)
     }
 
     /// Stores pieces ahead of the checkpoint that will need them. It makes them last.
     pub fn add(&self, pieces: &[(Name, Vec<u8>)]) -> Result<()> {
-        let mut write = self.db.begin_write()?;
-        write.set_durability(Durability::None)?;
-        let change = Change {
-            write,
-            keys: &self.keys,
-        };
-        change.pieces(pieces)?;
-        change.write.commit()?;
-        Ok(())
+        self.change(Durability::None, |change| change.pieces(pieces))
     }
 
     /// The names of all pieces that are stored.
@@ -177,6 +241,7 @@ impl Store {
             about: read.open_table(ABOUT)?,
             rows: read.open_table(CHECKPOINTS)?,
             pieces: read.open_table(PIECES)?,
+            sizes: read.open_table(SIZES)?,
         })
     }
 
@@ -194,6 +259,7 @@ pub(crate) struct View<'a> {
     about: ReadOnlyTable<&'static str, &'static [u8]>,
     rows: ReadOnlyTable<u64, &'static [u8]>,
     pieces: ReadOnlyTable<&'static [u8; 32], &'static [u8]>,
+    sizes: ReadOnlyTable<&'static [u8; 32], u32>,
 }
 
 impl View<'_> {
@@ -229,6 +295,23 @@ impl View<'_> {
             .unwrap_or_default())
     }
 
+    /// The newest checkpoint that had to make room for others.
+    pub fn gone(&self) -> Result<Option<u64>> {
+        Ok(self
+            .about
+            .get(GONE)?
+            .and_then(|gone| to_number(gone.value())))
+    }
+
+    /// How much room each piece takes.
+    pub fn sizes(&self) -> Result<HashMap<Name, u64>> {
+        let sizes = self.sizes.iter()?.map(|entry| {
+            let (name, sealed) = entry?;
+            Ok((Name(*name.value()), room_for(sealed.value())))
+        });
+        sizes.collect()
+    }
+
     pub fn piece(&self, name: &Name) -> Result<Vec<u8>> {
         let sealed = self.pieces.get(&name.0)?.ok_or(Error::Damaged)?;
         self.keys.unseal(name, sealed.value())
@@ -251,6 +334,8 @@ impl View<'_> {
 pub(crate) struct Change<'a> {
     write: WriteTransaction,
     keys: &'a Keys,
+    /// By how much [`Store::used`] will be more.
+    grown: Cell<i64>,
 }
 
 impl Change<'_> {
@@ -276,7 +361,10 @@ impl Change<'_> {
         let mut sizes = self.write.open_table(SIZES)?;
         for (name, sealed) in pieces {
             stored.insert(&name.0, sealed.as_slice())?;
-            sizes.insert(&name.0, sealed.len() as u32)?;
+            let size = sealed.len() as u32;
+            if sizes.insert(&name.0, size)?.is_none() {
+                self.grown.set(self.grown.get() + room_for(size) as i64);
+            }
         }
         Ok(())
     }
@@ -284,10 +372,8 @@ impl Change<'_> {
     /// Returns its number, which is never used again.
     pub fn checkpoint(&self, kernel: &dyn Kernel, row: &Row) -> Result<u64> {
         let mut about = self.write.open_table(ABOUT)?;
-        let next = about
-            .get(NEXT)?
-            .and_then(|next| next.value().try_into().ok())
-            .map_or(0, u64::from_le_bytes);
+        let next = about.get(NEXT)?.and_then(|next| to_number(next.value()));
+        let next = next.unwrap_or(0);
         // Starting from the time also keeps it unique when someone deletes the volume.
         let number = next.max(row.at_ms.try_into().unwrap_or(0));
         about.insert(NEXT, (number + 1).to_le_bytes().as_slice())?;
@@ -296,6 +382,18 @@ impl Change<'_> {
             self.write.open_table(BECAME)?.insert(&name.0, number)?;
         }
         Ok(number)
+    }
+
+    pub fn row(&self, number: u64) -> Result<Row> {
+        let rows = self.write.open_table(CHECKPOINTS)?;
+        let sealed = rows.get(number)?.ok_or(Error::Gone)?;
+        unseal_row(self.keys, number, sealed.value())
+    }
+
+    /// The number of the newest one.
+    pub fn newest(&self) -> Result<Option<u64>> {
+        let rows = self.write.open_table(CHECKPOINTS)?;
+        Ok(rows.last()?.map(|(number, _)| number.value()))
     }
 
     /// Also instead of what stood there about this checkpoint.
@@ -336,7 +434,7 @@ impl Change<'_> {
         self.keys.name(&became_as(path, next))
     }
 
-    /// What only this checkpoint needed stays until [`Self::tidy`].
+    /// What only this checkpoint needed stays until [`Self::clear`].
     pub fn remove(&self, number: u64) -> Result<()> {
         let mut rows = self.write.open_table(CHECKPOINTS)?;
         let Some(sealed) = rows.remove(number)?.map(|sealed| sealed.value().to_vec()) else {
@@ -355,61 +453,38 @@ impl Change<'_> {
         Ok(())
     }
 
-    /// Removes the pieces that no checkpoint needs. Not while [`Store::saving`] is held by
-    /// anyone else.
-    pub fn tidy(&self) -> Result<()> {
-        let mut needed = HashSet::new();
-        let mut listings = HashSet::new();
-        for entry in self.write.open_table(CHECKPOINTS)?.iter()? {
-            let (number, sealed) = entry?;
-            let row = unseal_row(self.keys, number.value(), sealed.value())?;
-            for file in row.files.iter().filter_map(|(_, file)| file.as_ref()) {
-                needed.extend(&file.pieces);
-            }
-            if let Some(whole) = row.whole {
-                self.need(whole.root, &mut listings, &mut needed)?;
-            }
-        }
-        let mut sizes = self.write.open_table(SIZES)?;
-        let mut stored = self.write.open_table(PIECES)?;
-        let unused = |name: &[u8; 32]| {
-            let name = Name(*name);
-            !needed.contains(&name) && !listings.contains(&name)
-        };
-        for entry in sizes.extract_if(.., |name, _| unused(name))? {
-            stored.remove(entry?.0.value())?;
-        }
+    /// See [`View::gone`].
+    pub fn gone(&self, number: u64) -> Result<()> {
+        let mut about = self.write.open_table(ABOUT)?;
+        about.insert(GONE, number.to_le_bytes().as_slice())?;
         Ok(())
     }
 
-    /// Everything below this listing. What was looked at before is skipped.
-    fn need(
-        &self,
-        root: Name,
-        listings: &mut HashSet<Name>,
-        needed: &mut HashSet<Name>,
-    ) -> Result<()> {
-        let stored = self.write.open_table(PIECES)?;
-        let mut left = vec![root];
-        while let Some(name) = left.pop() {
-            if !listings.insert(name) {
-                continue;
-            }
-            let sealed = stored.get(&name.0)?.ok_or(Error::Damaged)?;
-            let bytes = self.keys.unseal(&name, sealed.value())?;
-            let listing: Listing = serde_json::from_slice(&bytes).map_err(|_| Error::Damaged)?;
-            for (_, node) in listing.0 {
-                match node {
-                    Node::File(file) => needed.extend(file.pieces),
-                    Node::Folder(folder) => left.push(folder.listing),
-                    Node::Link(_) | Node::NotSaved(_) => {}
-                }
+    /// Removes these pieces, except for what a checkpoint from `since` on needs. The caller
+    /// holds [`Store::saving`], so those are only of single files.
+    pub fn clear(&self, pieces: &[Name], since: u64) -> Result<()> {
+        let mut needed = HashSet::new();
+        for entry in self.write.open_table(CHECKPOINTS)?.range(since..)? {
+            let (number, sealed) = entry?;
+            let row = unseal_row(self.keys, number.value(), sealed.value())?;
+            needed.extend(row.pieces().copied());
+        }
+        let mut stored = self.write.open_table(PIECES)?;
+        let mut sizes = self.write.open_table(SIZES)?;
+        for name in pieces.iter().filter(|name| !needed.contains(name)) {
+            stored.remove(&name.0)?;
+            if let Some(size) = sizes.remove(&name.0)? {
+                self.grown
+                    .set(self.grown.get() - room_for(size.value()) as i64);
             }
         }
         Ok(())
     }
 }
 
+fn to_number(bytes: &[u8]) -> Option<u64> {
+    Some(u64::from_le_bytes(bytes.try_into().ok()?))
+}
 fn unseal_row(keys: &Keys, number: u64, sealed: &[u8]) -> Result<Row> {
     serde_json::from_slice(&keys.unseal_row(number, sealed)?).map_err(|_| Error::Damaged)
 }

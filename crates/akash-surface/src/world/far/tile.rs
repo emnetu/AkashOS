@@ -9,7 +9,7 @@ use super::super::{
     place::Name,
     state::{Key, Place, World},
 };
-use super::activity::Activity;
+use super::{activity::Activity, share::Share};
 
 /// What every card looks at, worked out once for the whole sheet.
 #[derive(Clone, Copy)]
@@ -42,17 +42,17 @@ impl Looks {
     }
 }
 
-/// When few share the window, there is `room` for so many lines about what goes on in this
-/// one. With room for more than three, all answers are there. Elsewhere it is the suggested
-/// one, and the others stand in the project itself.
+/// When few share the window, each has a `share` of it for what goes on there. Among many it
+/// is only the project itself, with the suggested answer if it has a question.
 #[component]
 pub fn Card(
     place: Place,
     shared: Shared,
-    #[prop(optional, into)] room: Option<Signal<usize>>,
+    #[prop(optional, into)] share: Option<Signal<Share>>,
 ) -> impl IntoView {
     let world = World::expect();
-    let all = move || room.is_some_and(|room| room.get() > 3);
+    let all = move || share.is_some_and(|share| share.get().answers);
+    let lines = share.map(|share| Signal::derive(move || share.get().lines));
     let need = Memo::new(move |_| {
         shared.needs.with(|needs| {
             let own = needs.iter().find(|(_, at)| *at == place.key);
@@ -72,7 +72,7 @@ pub fn Card(
     // The check mark can outlast a question. A quiet repository is still described
     // below it; a run with a time of its own isn't.
     let is_told = Memo::new(move |_| {
-        room.is_some()
+        share.is_some()
             && place
                 .standing
                 .with(|s| s.pace == Pace::Quiet && s.since_ms.is_none())
@@ -119,6 +119,8 @@ pub fn Card(
             data-looks=move || looks.get().name()
             data-chosen=move || world.at.get().place == Some(place.key)
             data-missed=missed
+            data-plain=move || share.is_some_and(|share| share.get().plain)
+            style=("--span", move || share.map_or(1, |share| share.get().span).to_string())
             inert=missed
             hidden=bare
         >
@@ -149,8 +151,8 @@ pub fn Card(
                         })
                 }}
             </div>
-            {room
-                .and_then(|room| areas::brief(world, place, room))
+            {lines
+                .and_then(|lines| areas::brief(world, place, lines))
                 .map(|facts| view! { <div class="w-nearby">{facts}</div> })}
         </article>
     }

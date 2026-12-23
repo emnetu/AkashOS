@@ -413,8 +413,13 @@
   transform-origin: 0 0;
 }
 
-.w-thing[data-measured] .w-full {
+.w-thing[data-measured]:not([data-aside][data-placed]) .w-full {
   height: auto;
+}
+
+/* No taller than the work beside it. The rest of it scrolls below its title. */
+.w-thing[data-aside] .w-body {
+  overflow-y: auto;
 }
 
 .w-thing[data-loose] .w-full {

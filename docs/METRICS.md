@@ -32,7 +32,7 @@ node e2e\run.mjs measure $exe
 node e2e\run.mjs persistence $exe
 node e2e\run.mjs demo $exe
 
-# Separate test build, for hostile only.
+# Separate test build for hostile (see below for the embedded step 12 build).
 $testExe = 'D:\akash-build\quality\akashd-hooks.exe'
 cargo build --locked --release -p akashd --features test-hooks
 Copy-Item "$env:CARGO_TARGET_DIR\release\akashd.exe" $testExe
@@ -44,6 +44,7 @@ its report, data and keys. Service runs start only the named executable, bound t
 `127.0.0.1:7805`, and stop that child by PID. Leave that port free. The runner
 waits for the public `/api/health` and verifies the listening PID with
 `Get-NetTCPConnection` before requesting a ticket, including after a restart.
+Each startup check has a 30-second limit.
 
 Use a ticket-aware service and matching surface (`b5b3042` or later).
 `enterWindow` gets a fresh single-use ticket from the named executable's
@@ -55,8 +56,8 @@ debug logs out of reports. The standalone `proof` animation needs no service.
 
 `score`, `learn`, `daily`, `lookup`, `measure`, `measure-next`, `persistence`, `demo` and `day`
 require a shipping build: the test item route must return 404. Only `hostile`
-uses `test-hooks`. Runs fail on protocol/infrastructure errors and return
-nonzero on missed gates.
+and the separate step 12 service use `test-hooks`. Runs fail on protocol
+or infrastructure errors and return nonzero on missed gates.
 Do not publish stores, provider exchanges or raw request logs.
 
 `measure`, `measure-next`, `persistence` and `demo` also write `load.json`. One `nvidia-smi`
@@ -130,9 +131,10 @@ cache. Use **Show a page** when offered, **Local address or port**
 and **Open page**, or ask `open page`
 with the port. Once the camera stops, the heading on the real page and
 its full source line in the named editor must be in sight side by side
-both before and after the edit. An empty edge of the editor does not count. The project service
-must read back the new source. A link, a screenshot or a saved file alone
-does not count.
+both before and after the edit. An empty edge of the editor does not count.
+If a refresh interrupts the heading check, recheck that same heading once
+without repeating the edit. The project service must read back the new
+source. A link, a screenshot or a saved file alone does not count.
 
 Step 7 starts **practice only**, not a provider. Pick **Start a practice
 agent** in Ask even if a different suggestion is selected, then enter

@@ -175,6 +175,9 @@ pub(crate) struct Intent {
     pub then: Option<bool>,
     /// "How are we doing?"
     pub faring: bool,
+    /// "How does the board decide": a question about how something is, and not about anything
+    /// that happened or that the person has to do with.
+    pub general: bool,
     /// "Which books", "what goes in the bag": after a thing, not after something to do.
     pub thing: bool,
     /// The first word that is not only polite.
@@ -337,8 +340,15 @@ impl Intent {
                 }
             }
         }
-        // "Care cards printed?" asks whether they are.
         const OPEN: &[&str] = &["what", "which", "who", "when", "where", "how", "why"];
+        const PERSONAL: &[&str] = &[
+            "i", "we", "me", "us", "my", "our", "did", "was", "were", "has", "have", "had", "many",
+            "much",
+        ];
+        let first = words.first().map_or("", |word| word.text.as_str());
+        let asks = OPEN.contains(&first) || matches!(first, "is" | "are" | "does" | "do" | "can");
+        intent.general = asks && !words.iter().any(|w| PERSONAL.contains(&w.text.as_str()));
+        // "Care cards printed?" asks whether they are.
         if request.trim_end().ends_with('?')
             && !OPEN.contains(&intent.opening.as_str())
             && !intent.yes_no

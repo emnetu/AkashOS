@@ -17,7 +17,7 @@ mod words;
 pub use agents::{Worked, agents};
 pub use clock::{Clock, Day};
 pub use computer::computer;
-pub use question::{Question, Subject, read};
+pub use question::{Question, Subject};
 pub use reply::reply;
 pub use stopped::{Looked, Project, Spot, Trace, What, pick, spot, stopped};
 pub use unseen::{unseen, uses};
