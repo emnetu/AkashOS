@@ -8,11 +8,13 @@ mod clock;
 mod computer;
 mod question;
 mod stopped;
+mod unseen;
 
 pub use clock::{Clock, Day};
 pub use computer::computer;
 pub use question::{Question, Subject, read};
 pub use stopped::{Project, Spot, Trace, What, pick, spot, stopped};
+pub use unseen::unseen;
 
 use akash_proto::{
     Evidence, Layout, MAX_NAME, MAX_VALUE, Provenance, Source, VIEW_VERSION, ViewSpec,
@@ -42,6 +44,15 @@ impl Answer {
         Self {
             says: says.into(),
             evidence,
+            next: Vec::new(),
+        }
+    }
+
+    /// Nothing was read for it, so it doesn't say when.
+    fn unread(says: &str) -> Self {
+        Self {
+            says: says.into(),
+            evidence: Evidence::default(),
             next: Vec::new(),
         }
     }

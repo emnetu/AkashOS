@@ -197,8 +197,8 @@ pub(crate) fn faults(view: &ViewSpec, evidence: &Evidence) -> Vec<Fault> {
             fault(format!("{:?}", mention.words), "No such words or record.");
         }
     }
-    if evidence.from.is_empty() {
-        fault("evidence.from".into(), "An answer says what was read.");
+    if evidence.from.is_empty() && !records.is_empty() {
+        fault("evidence.from".into(), "Records say where they were read.");
     }
     found
 }

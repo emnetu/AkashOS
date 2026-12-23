@@ -169,11 +169,13 @@ impl Trace {
 /// `spot` belongs to what [`pick`] picks. Without `open` projects nothing could be read.
 pub fn stopped(day: Day, traces: &[Trace], spot: Option<Spot>, open: bool, clock: Clock) -> Answer {
     let Some((trace, is_of_the_day)) = pick(traces, day, clock) else {
-        let says = match open {
-            true => "I can't know that. No edit was recorded yet.",
-            false => "I can't know that. No project is open.",
+        return match open {
+            true => {
+                let says = "I can't know that. No edit was recorded yet.";
+                Answer::new(says, "your projects", clock)
+            }
+            false => Answer::unread("I can't know that. No project is open."),
         };
-        return Answer::new(says, "your projects", clock);
     };
     let project = akash_cards::in_one_line(&name(&trace.project.name, "a project"), ROOM);
     let missed = format!("I know of no edit {}.", day.said());

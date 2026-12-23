@@ -37,7 +37,8 @@ pub struct Evidence {
     /// Words of the sentence that lead to a record.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<Mention>,
-    /// What was read for it, and when. There is always something.
+    /// What was read for it, and when. Nothing only when there are no records either.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub from: Vec<Source>,
 }
 
