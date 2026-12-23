@@ -7,6 +7,8 @@ use serde_json::json;
 use super::*;
 use crate::lab::*;
 
+mod restart;
+
 fn read(path: &str) -> PracticeStep {
     using("read_file", json!({ "path": path }))
 }

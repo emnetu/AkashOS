@@ -52,12 +52,15 @@ impl Lab {
             id: shop(),
             project: akash_kernel::Kernel::projects(&*self.kernel)[0].clone(),
         };
+        self.open_with(vec![place]).await
+    }
+
+    pub async fn open_with(&self, places: Vec<Place>) -> Runs {
         // What the runs before were doing lets go of the volume a moment after they end.
         for _ in 0..100 {
             let agents = Arc::new(StandIn(self.briefs.clone()));
             let checkpoints = Arc::new(Checkpoints::new(self.kernel.clone()));
-            let places = vec![place.clone()];
-            match Runs::open(self.kernel.clone(), places, agents, checkpoints) {
+            match Runs::open(self.kernel.clone(), places.clone(), agents, checkpoints) {
                 Ok(runs) => return runs,
                 Err(_) => sleep(Duration::from_millis(50)).await,
             }
