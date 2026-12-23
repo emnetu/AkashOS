@@ -38,7 +38,7 @@ impl Edit {
 }
 
 /// What changed between two versions of a file, from top to bottom.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Edits {
     all: Vec<Edit>,
     /// Whether each can go in without the others.
@@ -99,6 +99,8 @@ pub(crate) struct Compared<'a> {
     mine: Edits,
     yours: Edits,
     pub stands: Vec<Stands>,
+    /// The project has changes in this file that aren't the agent's.
+    pub others: bool,
 }
 
 /// What a block looks like.
@@ -135,6 +137,7 @@ impl<'a> Compared<'a> {
             agent,
             sides: [start, agent, now].map(lines),
             stands: vec![whole; mine.blocks().len()],
+            others: whole == Stands::ChangedMeanwhile,
             mine,
             yours: Edits::between(start, now),
         };
@@ -147,6 +150,7 @@ impl<'a> Compared<'a> {
     fn stand(&mut self) {
         let [start, agent, now] = &self.sides;
         let (mine, yours) = (&self.mine.all, &self.yours.all);
+        self.others = false;
         let (mut i, mut j) = (0, 0);
         while i < mine.len() {
             // Everything that meets, directly or through others, stands or falls together.
@@ -174,8 +178,10 @@ impl<'a> Compared<'a> {
             } else {
                 Stands::ChangedMeanwhile
             };
+            self.others |= stands == Stands::ChangedMeanwhile;
             self.stands[own..i].fill(stands);
         }
+        self.others |= j < yours.len();
     }
 
     /// The file as it is in the project now, with these blocks in it. A block takes the

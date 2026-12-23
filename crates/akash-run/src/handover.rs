@@ -14,7 +14,7 @@ use crate::{
     Result,
     blocks::{BLOCKS, Edits, lines},
     copy::{Copy, No, Tried, below},
-    store::{Store, Versions, digest},
+    store::{Store, Versions, digest_of},
     tools::{Effect, SAID, Then, lines_of, said},
 };
 
@@ -241,7 +241,7 @@ impl Places {
                 (&file.path, sides, &file.edits)
             })
             .collect();
-        let digest = digest(&serde_json::to_vec(&places).unwrap_or_default());
+        let digest = digest_of(&places);
         Self { files, digest }
     }
 

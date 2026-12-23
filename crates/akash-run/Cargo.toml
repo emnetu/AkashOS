@@ -9,7 +9,6 @@ repository.workspace = true
 akash-checkpoints.workspace = true
 akash-diff.workspace = true
 akash-kernel = { workspace = true, features = ["redb"] }
-akash-live.workspace = true
 akash-proto.workspace = true
 async-trait = "0.1"
 base64.workspace = true

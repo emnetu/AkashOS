@@ -76,6 +76,11 @@ pub(crate) fn digest(data: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(data))
 }
 
+/// The same for equal values.
+pub(crate) fn digest_of(value: &impl Serialize) -> String {
+    digest(&serde_json::to_vec(value).unwrap_or_default())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Change {
     /// What the project had when the agent first changed this file.
