@@ -38,16 +38,19 @@ fn stand_in() -> RunAgent {
     }
 }
 
-fn let_loose(lab: &Lab, agent: impl Agent) -> (Runs, Run) {
+fn anywhere() -> RunStart {
     let provider = ProviderId::Claude;
-    let start = RunStart {
+    RunStart {
         project_id: shop(),
         task: "Correct the opening hours.".into(),
         about: None,
         may_change: MayChange::Everything,
         with: RunWith::Model { provider },
-    };
-    let_loose_on(lab, agent, start)
+    }
+}
+
+fn let_loose(lab: &Lab, agent: impl Agent) -> (Runs, Run) {
+    let_loose_on(lab, agent, anywhere())
 }
 
 fn let_loose_on(lab: &Lab, agent: impl Agent, start: RunStart) -> (Runs, Run) {
@@ -382,14 +385,12 @@ async fn what_git_ignores_is_given_only_where_the_person_named_it() {
     ];
     assert_eq!(ignored, expected);
 
-    let provider = ProviderId::Claude;
     let start = RunStart {
-        project_id: shop(),
         // Words can name a file to keep an agent away from it, too.
         task: "Leave web/settings.local.json alone.".into(),
         about: Some(about),
         may_change,
-        with: RunWith::Model { provider },
+        ..anywhere()
     };
     let paths = [
         "settings.local.json",
@@ -399,6 +400,42 @@ async fn what_git_ignores_is_given_only_where_the_person_named_it() {
         "build/out.js",
     ];
     assert_eq!(given(&lab, start, &paths).await, paths[..2]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rules_that_cant_be_read_let_nothing_through() {
+    let endless = "# Nothing.\n".repeat(30_000);
+    let files = ["hours.toml", "web/page.html"];
+    let web = ("web/".to_owned(), LeftOutWhy::Unsafe);
+    for (rules, expected, left_out, whole) in [
+        (".gitignore", &files[..0], vec![], false),
+        ("web/.gitignore", &files[..1], vec![web], true),
+    ] {
+        let lab = Lab::new();
+        put(&lab, &[(rules, &endless), ("web/page.html", "Open.\n")]);
+        let preview = lab.open().await.preview(RunPlan {
+            project_id: shop(),
+            about: None,
+            may_change: MayChange::Everything,
+            with: None,
+        });
+        let preview = preview.unwrap();
+        let listed = preview
+            .left_out
+            .into_iter()
+            .map(|left| (left.path, left.why));
+        assert_eq!((listed.collect(), preview.whole), (left_out, whole));
+        assert_eq!(given(&lab, anywhere(), &files).await, expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rules_count_in_any_case_where_the_filesystem_takes_any() {
+    let lab = Lab::new();
+    put(&lab, &[(".gitignore", "*.LOG\n"), ("today.log", SECRET)]);
+    let any_case = lab.project().join("TODAY.LOG").exists();
+    let given = given(&lab, anywhere(), &["today.log"]).await;
+    assert_eq!(given.is_empty(), any_case);
 }
 
 #[tokio::test(flavor = "multi_thread")]
