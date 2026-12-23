@@ -577,7 +577,7 @@ impl Agent {
 
     pub(super) async fn disconnect_gpt(&self) -> Call<()> {
         let mut login = self.providers.gpt.lock().await;
-        self.providers.gpt_signed_out.notify_waiters();
+        self.providers.signed_out.of(GPT).notify_waiters();
         *login = Login::default();
         let result = match Access::load(&self.fs, self.kernel.as_ref(), GPT) {
             Ok(Some(Access::ChatGpt(session))) => {

@@ -814,6 +814,38 @@ async fn dropping_the_response_stream_cancels_a_stalled_provider() {
     assert_eq!(server.calls.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test]
+async fn disconnecting_stops_a_running_request_to_that_provider_only() {
+    let ids = [ProviderId::Claude, ProviderId::Gpt];
+    for (id, other) in [(ids[0], ids[1]), (ids[1], ids[0])] {
+        let server = stand_in(id, Script::Stall).await;
+        let agent = open(Arc::new(MemoryKernel::new(0).unwrap()), &server);
+        agent.fs.put(mail().hits.remove(0).item).unwrap();
+        let key = server.input.clone();
+        agent.connect(id, Connect::ApiKey { key }).await.unwrap();
+        let (tx, mut rx) = mpsc::channel(12);
+        let ask = agent.ask(drill(false), Some(id), tx);
+        tokio::pin!(ask);
+        tokio::select! {
+            _ = server.started.notified() => {}
+            _ = &mut ask => panic!("Stalled provider unexpectedly returned"),
+        }
+        agent.disconnect(other).await.unwrap();
+        assert!(timeout(Duration::from_millis(50), &mut ask).await.is_err());
+        agent.disconnect(id).await.unwrap();
+        timeout(Duration::from_secs(3), ask).await.unwrap();
+        let mut reason = None;
+        while let Some(event) = rx.recv().await {
+            match event {
+                AgentEvent::Notice { notice } => reason = Some(notice.reason),
+                AgentEvent::View { .. } => panic!("Answered after disconnecting"),
+                _ => {}
+            }
+        }
+        assert_eq!(reason, Some(NoticeReason::ProviderRejected));
+    }
+}
+
 fn sample_agent() -> Agent {
     let kernel = Arc::new(MemoryKernel::new(1_797_984_000_000).unwrap());
     let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
