@@ -63,7 +63,8 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     match deed {
         Deed::Set { to, .. } => Saving::of(world).wish(to),
         Deed::ShowSettings { about } => settings::open(world, about),
-        Deed::ShowHistory => changes::open(world),
+        Deed::ShowHistory => changes::open(world, false),
+        Deed::ShowBin => changes::open(world, true),
         Deed::Connect { provider } => connect::open(world, provider),
         Deed::Disconnect { provider } => connect::remove(world, provider),
         Deed::Undo { change } => {
