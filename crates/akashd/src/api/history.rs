@@ -1,8 +1,8 @@
 //! Changing one setting, deleting an item, what changed, and taking a change back.
 
 use akash_proto::{
-    Actor, ChangeSetting, History, HistoryQuery, HistoryVersion, ItemId, PastChange, Placement,
-    UndoOutcome,
+    Actor, ChangeSetting, History, HistoryQuery, HistoryTarget, HistoryVersion, ItemId, PastChange,
+    Placement, UndoOutcome,
 };
 use axum::{
     Json,
@@ -82,7 +82,13 @@ async fn undo(State(services): Shared, Path(seq): Path<u64>) -> Reply<Json<UndoO
     wait(services, move |services| {
         let outcome = {
             let _alone = services.alone();
-            services.memories.undo(seq)?
+            let outcome = services.memories.undo(seq)?;
+            if let Some(UndoOutcome::Done { change, .. }) = &outcome
+                && matches!(change.target, HistoryTarget::Memory { .. })
+            {
+                services.conversation.cancel();
+            }
+            outcome
         };
         let mut outcome = outcome.ok_or_else(|| {
             let words = "This change can no longer be undone.";

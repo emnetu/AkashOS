@@ -1,11 +1,11 @@
-//! Only explicit requests from the authenticated window. Never a model tool.
+//! Memory management and automatic receipts for the authenticated window.
 
 use std::sync::Arc;
 
 use akash_memory::{Error, Memories};
 use akash_proto::{
     ConfirmForget, ConfirmGuess, Forget, Memory, MemoryConsent, MemoryId, MemoryQuery, Remember,
-    StreamEvent,
+    Remembered, StreamEvent,
 };
 use axum::{
     Json,
@@ -14,7 +14,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-
 use futures_util::stream::{self, BoxStream, StreamExt};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -82,7 +81,7 @@ async fn status(State(s): Shared, _: Body<Empty>) -> Reply<Response> {
     access(s, |m| m.status().map(Json)).await
 }
 
-async fn leave(State(s): Shared, _: Body<Empty>) -> Reply<Json<Vec<akash_proto::Remembered>>> {
+async fn leave(State(s): Shared, _: Body<Empty>) -> Reply<Json<Vec<Remembered>>> {
     crate::conversation::finish(s, None).await.map(Json)
 }
 
@@ -102,7 +101,12 @@ async fn remember(State(s): Shared, Body(fact): Body<Remember>) -> Reply<Respons
 }
 
 async fn guess(State(s): Shared, Body(yes): Body<ConfirmGuess>) -> Reply<Response> {
-    access(s, move |m| m.confirm_guess(&yes.id).map(Json)).await
+    access(s.clone(), move |m| {
+        let saved = m.confirm_guess(&yes.id)?;
+        s.conversation.cancel();
+        Ok(Json(saved))
+    })
+    .await
 }
 
 async fn correct(
@@ -110,7 +114,12 @@ async fn correct(
     Path(id): Path<MemoryId>,
     Body(fact): Body<Remember>,
 ) -> Reply<Response> {
-    access(s, move |m| m.correct(id, fact).map(Json)).await
+    access(s.clone(), move |m| {
+        let saved = m.correct(id, fact)?;
+        s.conversation.cancel();
+        Ok(Json(saved))
+    })
+    .await
 }
 
 async fn search(State(s): Shared, Body(query): Body<MemoryQuery>) -> Reply<Response> {
