@@ -2,7 +2,10 @@
 // fresh browser profile and comes in with a ticket of its own, like a person does.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rmdir, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 
@@ -23,7 +26,24 @@ async function ticket() {
   return stdout.trim();
 }
 
-/// A ticket works once, and test files run side by side: another one may have been faster.
+/// There is one ticket at a time and it works once, but test files run side by side. So each
+/// waits for its turn.
+async function inTurn(work) {
+  const turn = join(tmpdir(), `akash-enter-${new URL(origin).port}`);
+  while (!await mkdir(turn).then(() => true, () => false)) {
+    // One that was stopped halfway can't give its turn back.
+    const since = await stat(turn).then(({ mtimeMs }) => Date.now() - mtimeMs, () => 0);
+    if (since > 60_000) await rmdir(turn).catch(() => {});
+    await wait(50);
+  }
+  try {
+    return await work();
+  } finally {
+    await rmdir(turn).catch(() => {});
+  }
+}
+
+/// Something else may still have been faster with the ticket.
 async function enter(page) {
   for (let left = 8; left > 0; left -= 1) {
     const answer = page.waitForResponse(response => new URL(response.url()).pathname === "/api/enter");
@@ -61,6 +81,13 @@ export async function browser() {
   });
 }
 
+/// The service is busy, or another window searches the same project. The window asks again by
+/// itself, so only what it does after that counts.
+function isAskedAgain(message) {
+  const status = /status of (\d+)/.exec(message.text())?.[1];
+  return status === "429" || (status === "409" && message.location().url.includes("/api/live/search"));
+}
+
 /// Opens the new surface. `cpu` is how many times slower the processor is.
 export async function open(chrome, { hash = "#next/fixture", search = "", width = 1440, height = 900, cpu = 1, calm = false, before } = {}) {
   const context = await chrome.newContext({
@@ -71,9 +98,9 @@ export async function open(chrome, { hash = "#next/fixture", search = "", width 
   page.wrong = [];
   page.on("pageerror", error => page.wrong.push(error.message));
   page.on("console", message => {
-    if (message.type() === "error") page.wrong.push(message.text());
+    if (message.type() === "error" && !isAskedAgain(message)) page.wrong.push(message.text());
   });
-  await enter(page);
+  await inTurn(() => enter(page));
   const cdp = await context.newCDPSession(page);
   if (process.env.STYLES) await ownStyles(page);
   if (before) await before(page, cdp);
@@ -121,6 +148,16 @@ export async function where(page) {
       view: near ? layer.style.transform : [sheet?.left, sheet?.top, sheet?.width].map(Math.round).join(" "),
     };
   });
+}
+
+/// For `afterEach`: closes what a failed test has left open. With SHOTS=<folder> there is a
+/// picture of it.
+export async function leave(chrome, test) {
+  for (const [at, page] of chrome.contexts().flatMap(context => context.pages()).entries()) {
+    const name = `failed-${test.name.replace(/[^\w]+/g, "-")}-${at}.png`;
+    if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, name) }).catch(() => {});
+    await page.context().close();
+  }
 }
 
 export function clean(page) {

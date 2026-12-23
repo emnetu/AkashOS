@@ -4,14 +4,15 @@
 //
 //   node --test e2e/world/beside.test.mjs
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { agent, memory, minute } from "./memory.mjs";
-import { browser, clean, open, ready, still } from "./window.mjs";
+import { browser, clean, leave, open, ready, still } from "./window.mjs";
 
 let chrome;
 before(async () => {
   chrome = await browser();
 });
+afterEach(test => leave(chrome, test));
 after(() => chrome?.close());
 
 const things = "[data-testid=thing]";
@@ -30,7 +31,8 @@ async function working(width, height, more = {}) {
   const name = await page.locator("[data-testid=place] button.w-work-change code").last().textContent();
   await page.keyboard.press("Control+p");
   await page.keyboard.type(name);
-  await page.locator('[data-testid="entry"]', { hasText: name.split("/").pop() }).first().waitFor();
+  // The list already shows what was found while it still looks, and `Enter` takes the chosen one.
+  await page.locator('[data-testid="entry"][aria-selected="true"]', { hasText: name.split("/").pop() }).waitFor();
   await page.keyboard.press("Enter");
   await page.locator(code).getByText("hour_12 ").first().waitFor();
   await still(page);

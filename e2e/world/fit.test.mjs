@@ -3,14 +3,15 @@
 //
 //   node --test e2e/world/fit.test.mjs
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { memory } from "./memory.mjs";
-import { browser, open, ready, still, where } from "./window.mjs";
+import { browser, leave, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => {
   chrome = await browser();
 });
+afterEach(test => leave(chrome, test));
 after(() => chrome?.close());
 
 const large = { width: 1440, height: 900 };

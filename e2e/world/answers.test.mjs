@@ -3,13 +3,14 @@
 //
 //   node --test e2e/world/answers.test.mjs
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { browser, clean, first, open, ready, still, where } from "./window.mjs";
+import { after, afterEach, before, test } from "node:test";
+import { browser, clean, first, leave, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => {
   chrome = await browser();
 });
+afterEach(test => leave(chrome, test));
 after(() => chrome?.close());
 
 const answer = ".w-answer-body";
