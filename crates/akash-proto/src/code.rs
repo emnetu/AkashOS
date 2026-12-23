@@ -79,3 +79,38 @@ pub struct TextSpan {
     pub start: u32,
     pub end: u32,
 }
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffHunk {
+    /// One-based first lines, including context.
+    pub old_start: u32,
+    pub new_start: u32,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffLine {
+    pub kind: DiffLineKind,
+    pub old_line: Option<u32>,
+    pub new_line: Option<u32>,
+    /// The terminator is represented separately, including a missing final LF.
+    pub text: String,
+    pub ending: LineEnding,
+    pub changed: Vec<TextSpan>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffLineKind {
+    Context,
+    Removal,
+    Addition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineEnding {
+    Lf,
+    CrLf,
+    None,
+}

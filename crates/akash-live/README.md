@@ -125,6 +125,14 @@ complete search, not that another page is available.
 
 ## Local repository
 
+For two texts outside a repository, use
+`akash_live::diff_text(before, after) -> Result<Vec<akash_proto::DiffHunk>>`.
+Each hunk has three lines of context per side. `old_line` and `new_line`
+are one-based; `changed` marks half-open Unicode scalar ranges within a
+line's `text`. `ending` records `lf`, `cr_lf` or `none` separately. Limits:
+2 MiB and 65,536 lines on either side, 16,384 output lines and spans
+combined, and 16,384 word tokens per paired line.
+
 `POST /api/live/repository` with `{project_id}` returns `branch` (null for a
 detached HEAD), `changes` (path, staged and unstaged states), `commits` (up
 to ten first-parent IDs and subjects, newest first) and `partial`. Display

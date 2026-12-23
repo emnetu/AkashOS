@@ -1,11 +1,13 @@
 //! The person's tools, not agent tools. A grant lasts for the life of the
 //! service. Neither opening a page nor restoring a placement creates a session.
 
+mod diff;
 mod files;
 mod repository;
 mod search;
 mod terminal;
 
+pub use diff::diff_text;
 pub use terminal::Listener;
 
 use std::sync::Arc;

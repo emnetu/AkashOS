@@ -1,0 +1,202 @@
+//! Pure text comparison shared by local Git, saved versions and run reviews.
+
+use akash_proto::{DiffHunk, DiffLine, DiffLineKind, LineEnding, TextSpan};
+use imara_diff::{Algorithm, Diff, InternedInput, Token};
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::{Error, Result};
+
+const CONTEXT: u32 = 3;
+const MAX_LINES: usize = 65_536;
+const MAX_OUTPUT: usize = 16_384;
+
+pub(crate) fn line_diff(before: &str, after: &str) -> Result<Diff> {
+    for text in [before, after] {
+        if text.len() > 2 << 20 || text.lines().take(MAX_LINES + 1).count() > MAX_LINES {
+            return Err(Error::Limit);
+        }
+        if text.contains('\0') {
+            return Err(Error::Binary);
+        }
+    }
+    let mut input = InternedInput::default();
+    input.update_before(before.split_inclusive('\n'));
+    input.update_after(after.split_inclusive('\n'));
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    diff.postprocess_lines(&input);
+    Ok(diff)
+}
+
+/// Three lines of context per side. Text is untrusted, not markup.
+pub fn diff_text(before: &str, after: &str) -> Result<Vec<DiffHunk>> {
+    let diff = line_diff(before, after)?;
+    let old = before.split_inclusive('\n').collect::<Vec<_>>();
+    let new = after.split_inclusive('\n').collect::<Vec<_>>();
+    let mut changes = diff.hunks().peekable();
+    let mut output: Vec<DiffHunk> = Vec::new();
+    let mut last = 0;
+    let mut remaining = MAX_OUTPUT;
+    while let Some(edit) = changes.next() {
+        let gap = edit.before.start - last;
+        let separate = output.is_empty() || gap > CONTEXT * 2;
+        let prefix = if separate { gap.min(CONTEXT) } else { gap };
+        let suffix = if changes
+            .peek()
+            .is_some_and(|next| next.before.start - edit.before.end <= CONTEXT * 2)
+        {
+            0
+        } else {
+            CONTEXT.min(old.len() as u32 - edit.before.end)
+        };
+        remaining = remaining
+            .checked_sub((prefix + suffix) as usize + edit.before.len() + edit.after.len())
+            .ok_or(Error::Limit)?;
+        if separate {
+            output.push(DiffHunk {
+                old_start: edit.before.start - prefix + 1,
+                new_start: edit.after.start - prefix + 1,
+                lines: Vec::new(),
+            });
+        }
+        let lines = &mut output.last_mut().expect("opened a hunk").lines;
+        for i in (1..=prefix).rev() {
+            let pos = edit.before.start - i;
+            lines.push(line(
+                old[pos as usize],
+                Some(pos),
+                Some(edit.after.start - i),
+            ));
+        }
+        let start = lines.len();
+        for i in edit.before.clone() {
+            lines.push(line(old[i as usize], Some(i), None));
+        }
+        for i in edit.after.clone() {
+            lines.push(line(new[i as usize], None, Some(i)));
+        }
+        let (removed, added) = lines[start..].split_at_mut(edit.before.len());
+        for (a, b) in removed.iter_mut().zip(added) {
+            words(a, b)?;
+            remaining = remaining
+                .checked_sub(a.changed.len() + b.changed.len())
+                .ok_or(Error::Limit)?;
+        }
+        for i in 0..suffix {
+            let pos = edit.before.end + i;
+            lines.push(line(old[pos as usize], Some(pos), Some(edit.after.end + i)));
+        }
+        last = edit.before.end;
+    }
+    Ok(output)
+}
+
+fn line(raw: &str, old: Option<u32>, new: Option<u32>) -> DiffLine {
+    let (text, ending) = if let Some(text) = raw.strip_suffix("\r\n") {
+        (text, LineEnding::CrLf)
+    } else if let Some(text) = raw.strip_suffix('\n') {
+        (text, LineEnding::Lf)
+    } else {
+        (raw, LineEnding::None)
+    };
+    DiffLine {
+        kind: match (old, new) {
+            (Some(_), Some(_)) => DiffLineKind::Context,
+            (Some(_), None) => DiffLineKind::Removal,
+            _ => DiffLineKind::Addition,
+        },
+        old_line: old.map(|n| n + 1),
+        new_line: new.map(|n| n + 1),
+        text: text.to_owned(),
+        ending,
+        changed: Vec::new(),
+    }
+}
+
+fn words(old: &mut DiffLine, new: &mut DiffLine) -> Result<()> {
+    let mut input = InternedInput::default();
+    input.update_before(old.text.split_word_bounds().take(MAX_OUTPUT + 1));
+    input.update_after(new.text.split_word_bounds().take(MAX_OUTPUT + 1));
+    if input.before.len() + input.after.len() > MAX_OUTPUT {
+        return Err(Error::Limit);
+    }
+    let offsets = |tokens: &[Token]| {
+        let mut pos = 0;
+        std::iter::once(0)
+            .chain(tokens.iter().map(|&token| {
+                pos += input.interner[token].chars().count() as u32;
+                pos
+            }))
+            .collect::<Vec<_>>()
+    };
+    let a = offsets(&input.before);
+    let b = offsets(&input.after);
+    let diff = Diff::compute(Algorithm::Histogram, &input);
+    for edit in diff.hunks() {
+        if !edit.before.is_empty() {
+            old.changed.push(TextSpan {
+                start: a[edit.before.start as usize],
+                end: a[edit.before.end as usize],
+            });
+        }
+        if !edit.after.is_empty() {
+            new.changed.push(TextSpan {
+                start: b[edit.after.start as usize],
+                end: b[edit.after.end as usize],
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearby_edits_share_context_and_unicode_word_offsets() {
+        let hunks = diff_text(
+            "before\n\u{1f34a} red and blue.\r\nstable\nlast",
+            "before\n\u{1f34a} green and pink.\r\nstable\nlast\n",
+        )
+        .unwrap();
+        assert_eq!(hunks.len(), 1);
+        let lines = &hunks[0].lines;
+        assert_eq!(lines.len(), 6);
+        assert_eq!(lines[0].kind, DiffLineKind::Context);
+        assert_eq!(
+            lines[1].changed,
+            [
+                TextSpan { start: 2, end: 5 },
+                TextSpan { start: 10, end: 14 }
+            ]
+        );
+        assert_eq!(
+            lines[2].changed,
+            [
+                TextSpan { start: 2, end: 7 },
+                TextSpan { start: 12, end: 16 }
+            ]
+        );
+        assert_eq!(lines[2].ending, LineEnding::CrLf);
+        assert_eq!(lines[3].old_line, Some(3));
+        assert_eq!(lines[4].ending, LineEnding::None);
+        assert_eq!(lines[5].ending, LineEnding::Lf);
+    }
+
+    #[test]
+    fn distant_edits_split_hunks_and_keep_both_line_numbers() {
+        let text = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+        let hunks = diff_text(text, &format!("new\n{text}tail")).unwrap();
+        assert_eq!(hunks.len(), 2);
+        assert_eq!(hunks[0].lines.len(), 4);
+        assert_eq!((hunks[1].old_start, hunks[1].new_start), (6, 7));
+        assert_eq!(hunks[1].lines[3].new_line, Some(10));
+        assert_eq!(hunks[1].lines[3].old_line, None);
+        assert!(diff_text(text, text).unwrap().is_empty());
+        assert!(matches!(diff_text("a\0b", ""), Err(Error::Binary)));
+        assert!(matches!(
+            diff_text("", &"\n".repeat(70_000)),
+            Err(Error::Limit)
+        ));
+    }
+}
