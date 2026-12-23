@@ -146,7 +146,7 @@ fn Window() -> impl IntoView {
                                 <div class="w-trouble" role="alert">
                                     <p>{error}</p>
                                     <button
-                                        class="w-offer"
+                                        class="primary"
                                         on:click=move |_| live::boot(world.shell)
                                     >
                                         "Try again"
