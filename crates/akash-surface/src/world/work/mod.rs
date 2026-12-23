@@ -10,6 +10,7 @@ mod find;
 mod hits;
 mod lines;
 mod query;
+mod service;
 mod spot;
 mod start;
 mod state;
@@ -26,31 +27,37 @@ use super::{
     stream::{StreamEvent, StreamRequest},
 };
 use find::{FILE, FIND};
-use state::{Area, THING};
+use state::{Area, THING, TITLE};
 use text::Target;
 
 #[derive(Clone)]
 pub enum Body {
     /// The files of the project with this key.
     Code(Key),
+    Diff(diff::Reading),
 }
 
 impl Body {
     pub fn size(&self) -> Size {
         match self {
-            Self::Code(_) => Size {
-                w: FRAME.w,
-                h: FRAME.h - table(Takes::GUESS, 1).head,
-            },
+            Self::Code(_) => {
+                let table = table(Takes::GUESS, 1);
+                Size {
+                    w: FRAME.w,
+                    h: table.front - table.head,
+                }
+            }
+            Self::Diff(_) => Size { w: 960.0, h: 600.0 },
         }
     }
 
-    pub fn draw(self, world: World, _thing: Thing) -> AnyView {
+    pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
             Self::Code(place) => {
                 let work = world.place(place).map(|place| Area::of(world).work(place));
                 work.map(|work| view! { <code::Code work /> }).into_any()
             }
+            Self::Diff(reading) => reading.draw(world, thing),
         }
     }
 }
@@ -62,7 +69,7 @@ pub fn things_in(_world: World, place: Place) -> Vec<New> {
     }
     vec![New {
         id: THING.to_owned(),
-        title: "Code".to_owned(),
+        title: TITLE.to_owned(),
         line: "No files open".to_owned(),
         body: areas::Body::Work(Body::Code(place.key)),
     }]
@@ -91,6 +98,21 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             });
             if let Some(work) = work(&project) {
                 work.open(&path, target);
+            }
+            None
+        }
+        Deed::Compare { project, path } => {
+            if let Some(work) = work(&project) {
+                let comparison = New {
+                    id: format!("changes/{}", work.place.key),
+                    title: "Changes since the last commit".into(),
+                    line: work.place.name.get_untracked(),
+                    body: areas::Body::Work(Body::Diff(diff::Reading::new())),
+                };
+                let thing = world.open_in(work.place, comparison, work.thing().map(|t| t.key));
+                if let areas::Body::Work(Body::Diff(reading)) = thing.body.get_value() {
+                    reading.start(path);
+                }
             }
             None
         }
@@ -127,6 +149,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl Shift F", "Find in files"),
     ("Ctrl G", "Go to a line"),
     ("F6  Shift F6", "Go through the open files"),
+    ("Alt Up  Alt Down", "Go through files in a comparison"),
 ];
 
 /// Whether this area took the key.
@@ -173,6 +196,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
                 words: kind.to_owned(),
             },
         })
+        .chain(diff::offer(words, &project))
         .collect()
 }
 

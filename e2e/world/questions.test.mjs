@@ -59,6 +59,21 @@ function inSight(page) {
   });
 }
 
+/// More questions than the sample has, some of them in one project.
+function ask(told) {
+  const asked = {
+    kite: ["Should both files keep their old names, so that every link to them still works?"],
+    ferry: ["Which time zone counts: the station's or the reader's?", "May the tables be printed on both sides?"],
+    ledger: ["Round each line, or only the total?"],
+  };
+  const [{ offers, holds_up }] = told.places.flatMap(place => place.standing.needs);
+  for (const place of told.places) {
+    for (const [at, asks] of (asked[place.id] ?? []).entries()) {
+      place.standing.needs.push({ id: `${place.id}-${at}`, asks, since_ms: told.now_ms - 6e5 * at, by_ms: null, holds_up, from: { from: "akash_os" }, offers });
+    }
+  }
+}
+
 for (const size of [12, 15, 22]) {
   test(`Every question can be read and answered with text of size ${size}`, async () => {
     const page = await open(chrome, {
@@ -66,6 +81,7 @@ for (const size of [12, 15, 22]) {
       height: 720,
       before: answers(told => {
         if (told.settings?.text_size) told.settings.text_size = size;
+        if (told.places?.some(place => place.id === "ferry")) ask(told);
       }),
     });
     await ready(page);

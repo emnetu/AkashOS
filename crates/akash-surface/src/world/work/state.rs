@@ -20,7 +20,8 @@ use super::{
         stream::{StreamEvent, StreamRequest},
     },
     find::{FILE, Find},
-    spot::Refusal,
+    service,
+    spot::{Refusal, quantity},
     start::Start,
     text::{Span, Spot, Target, Text, moved, split},
 };
@@ -28,6 +29,8 @@ use crate::live;
 
 /// The thing in a place that shows its files.
 pub const THING: &str = "code";
+/// Its name while no file is open.
+pub const TITLE: &str = "Code";
 /// What the first thing to press is called while no file is open.
 pub const FIRST: &str = "find";
 /// The service watches this many files for one window.
@@ -275,13 +278,13 @@ impl Work {
         };
         Effect::new(move |_| work.fit());
         Effect::new(move |_| {
-            let line = match work.files.with(Vec::len) {
-                0 => "No files open".to_owned(),
-                1 => "1 file open".to_owned(),
-                count => format!("{count} files open"),
-            };
             work.place.things.track();
+            let (title, line) = match work.current.get() {
+                Some(file) => (file.path.get_value(), file.long().unwrap_or_default()),
+                None => (TITLE.to_owned(), "No file open".to_owned()),
+            };
             if let Some(thing) = work.thing() {
+                thing.title.set(title);
                 thing.line.set(line);
             }
         });
@@ -471,18 +474,36 @@ impl Work {
     /// long, and all the height of the window while someone works in it.
     fn rect(&self, tall: bool) -> Rect {
         let table = self.place.table.get_untracked();
-        let head = table.head;
         let room = self.area.room.get_untracked();
-        let least = table.front - head;
-        // Below the frame there is as much room as before the next place begins.
-        let most = least + CELL.h - FRAME.h - GAP;
+        let least = table.front - table.head;
+        let width = (room.w - 2.0 * GAP).clamp(FRAME.w / 2.0, FRAME.w);
         let height = if tall {
-            (room.h - 2.0 * GAP).clamp(least, most)
+            (room.h - 2.0 * GAP).clamp(least, self.below(width).max(least))
         } else {
             least
         };
-        let width = (room.w - 2.0 * GAP).clamp(FRAME.w / 2.0, FRAME.w);
-        Rect::new(0.0, head, width, height)
+        Rect::new(0.0, table.head, width, height)
+    }
+
+    /// How tall the code can be before it covers what stands below it: a question, something
+    /// that was opened there, or the next place.
+    fn below(&self, width: f64) -> f64 {
+        let table = self.place.table.get_untracked();
+        let least = table.front - table.head;
+        if table.foot > 0.0 {
+            return least;
+        }
+        let world = self.area.world;
+        let corner = layout::corner(self.place.spot.get_untracked());
+        let (left, top) = (corner.x, corner.y + table.head);
+        let open = world.loose.get_untracked();
+        open.into_iter()
+            .filter(|thing| thing.placed.get_untracked())
+            .map(|thing| world.rect(thing))
+            .filter(|rect| rect.x < left + width && rect.right() > left)
+            .filter(|rect| rect.y >= top + least)
+            .map(|rect| rect.y - top - GAP)
+            .fold(least + CELL.h - FRAME.h - GAP, f64::min)
     }
 
     fn stand(&self) {
@@ -557,7 +578,7 @@ impl Work {
                 path: file.path.get_value(),
                 allow_private: file.private.get_value(),
             };
-            let answer = live::post::<ProjectFile>("/api/live/read", &question, None).await;
+            let answer = service::ask::<ProjectFile>("/api/live/read", &question, None).await;
             // A later question has taken over.
             if file.asked.get_value() != turn {
                 return;
@@ -597,6 +618,17 @@ impl File {
     /// What the focus finds it by, even when it was drawn anew.
     pub fn field(&self) -> String {
         format!("file-{}", self.key)
+    }
+
+    /// "41 lines", once the text is there.
+    pub fn long(&self) -> Option<String> {
+        self.turn.track();
+        (self.state.get() == State::Ready).then(|| {
+            self.text.with_value(|text| match text.is_empty() {
+                true => "Empty file".to_owned(),
+                false => quantity(text.count(), "line"),
+            })
+        })
     }
 
     /// Selects what is meant, and brings it to the middle.

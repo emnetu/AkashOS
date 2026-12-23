@@ -118,7 +118,7 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
             data-wrap=move || wraps.get().then_some("")
             on:scroll=move |_| with(&|sheet| sheet.scrolled())
             on:wheel=move |_| with(&|sheet| sheet.holding.set(false))
-            on:pointerdown=move |_| with(&|sheet| sheet.holding.set(false))
+            on:pointerdown=move |_| with(&|sheet| sheet.touched())
             on:focus=move |_| with(&|sheet| sheet.show_selection())
             on:keydown=move |event| with(&|sheet| sheet.press(&event))
             on:copy=move |event| copy(file, &event)
@@ -296,8 +296,11 @@ impl Sheet {
     }
 
     fn mark(&self) {
-        let head = self.file.span.get_untracked().head;
-        let row = self.row(head.line);
+        let span = self.file.span.get_untracked();
+        if self.is_all() && span != self.everything() {
+            let _ = self.scroller.remove_attribute("data-all");
+        }
+        let row = self.row(span.head.line);
         let mut here = self.here.borrow_mut();
         if *here != row {
             if let Some(row) = here.take() {
@@ -545,10 +548,33 @@ impl Sheet {
         }
     }
 
+    fn everything(&self) -> Span {
+        Span {
+            anchor: Spot::default(),
+            head: self.file.text.with_value(Text::end),
+        }
+    }
+
     /// Everything is selected. That shows by itself, because a selection makes the browser
     /// lay out every block, which takes seconds for a long file.
     fn is_all(&self) -> bool {
         self.scroller.has_attribute("data-all")
+    }
+
+    fn select_all(&self) {
+        let _ = self.scroller.set_attribute("data-all", "");
+        if let Ok(Some(selection)) = document().get_selection() {
+            let _ = selection.collapse(Some(&self.scroller));
+        }
+        self.file.span.set(self.everything());
+    }
+
+    fn touched(&self) {
+        self.holding.set(false);
+        if self.is_all() {
+            self.file.span.set(Span::default());
+            self.mark();
+        }
     }
 
     fn show_selection(&self) {
@@ -577,6 +603,10 @@ impl Sheet {
         let (first, last) = (Spot::default(), text.with_value(Text::end));
         let head = self.file.span.get_untracked().head;
         let to = match (event.key().as_str(), ctrl, event.alt_key()) {
+            ("a" | "A", true, false) => {
+                event.prevent_default();
+                return self.select_all();
+            }
             ("Home", _, false) => first,
             ("End", _, false) => last,
             ("PageDown", false, true) => stride(head, STRIDE, last),

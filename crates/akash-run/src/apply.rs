@@ -117,7 +117,6 @@ impl Part {
         let (now, then) = (now.as_deref(), then.as_deref());
         match put(project, &self.file.path, now, then, executable) {
             Ok(()) => FileOutcome::Restored,
-            Err(error) if just_changed(&error) => FileOutcome::KeptYours,
             Err(error) => FileOutcome::Blocked {
                 why: why(&error).into(),
             },
@@ -463,13 +462,6 @@ impl Runs {
         };
         let parts = self.parts(&record, &applied)?;
         let outs: Vec<Out> = parts.iter().map(|part| part.out(project)).collect();
-        if let (Some(part), Some(Out::Blocked(why))) = (parts.first(), outs.first())
-            && outs.iter().all(|out| matches!(out, Out::Blocked(_)))
-        {
-            let path = &part.file.path;
-            let why = format!("Nothing was undone, because of {path}. {why}");
-            return Err(Error::Conflict(why));
-        }
         applied.complete = false;
         self.store_applied(run, &applied)?;
 
@@ -484,6 +476,15 @@ impl Runs {
                 _ => {}
             }
             files.push(FileResult { path, result });
+        }
+        let (path, result) = (&files[0].path, &files[0].result);
+        if let FileOutcome::Blocked { why } = result
+            && applied.files.len() == files.len()
+        {
+            let why = format!("Nothing was undone, because of {path}. {why}");
+            applied.complete = true;
+            self.done(run, |draft| draft.record.applied = Some(applied))?;
+            return Err(Error::Conflict(why));
         }
         remove_folders(project, &applied.folders);
         let because = match (applied.files.len(), kept) {

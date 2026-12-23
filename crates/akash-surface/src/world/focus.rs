@@ -161,6 +161,16 @@ impl Trail {
         step.flatten().is_some_and(|step| step.take_back(world))
     }
 
+    /// The same, but only if it leads back into this place and was the last thing to happen.
+    pub fn back_into(&self, world: World, why: Why, place: Key) -> bool {
+        let leads_there = self.steps.with_value(|steps| {
+            steps
+                .last()
+                .is_some_and(|step| step.why == why && step.moment.at.place == Some(place))
+        });
+        leads_there && self.back_to(world, why)
+    }
+
     pub fn is(&self, why: Why) -> bool {
         self.steps
             .with_value(|steps| steps.last().is_some_and(|step| step.why == why))
@@ -553,6 +563,15 @@ pub fn was_in(world: World, element: HtmlElement) {
         && element.closest(".w-body").ok().flatten().is_some()
     {
         thing.last.set_value(Some(Field::of(element)));
+    }
+}
+
+/// Whoever reached for the lines around the world goes on where they were. What they
+/// pressed there may be gone in a moment.
+pub fn go_on(world: World) {
+    if let Some(field) = world.trail.left.get_value() {
+        let thing = world.at.get_untracked().thing;
+        world.trail.focus_soon(move || field.restore(thing));
     }
 }
 

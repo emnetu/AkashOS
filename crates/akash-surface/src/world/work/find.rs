@@ -10,7 +10,6 @@ use akash_proto::{
     OpenFile, ProjectFile, ProjectSearch, SearchHit, SearchKind, SearchMore, SearchPage,
 };
 use leptos::{prelude::*, task::spawn_local};
-use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, AbortSignal};
 
 use super::{
@@ -20,6 +19,7 @@ use super::{
     },
     hits::{Goal, Hit, Hunt, Name, row},
     query::{self, Query, Words},
+    service::{self, TRIES, pause},
     spot::{Known, Refusal, Verdict, judge, judge_file, quantity},
     state::{Area, State, Work},
     text::Text,
@@ -29,11 +29,6 @@ use crate::live;
 /// What a question begins with that is only about names, or only about lines.
 pub const FILE: &str = "file ";
 pub const FIND: &str = "find ";
-
-/// How often to ask again when the service had to put a question aside, and how long to
-/// wait before that.
-const TRIES: u8 = 20;
-const PAUSE_MS: i32 = 80;
 
 #[derive(Clone, Copy)]
 pub struct Find {
@@ -325,7 +320,7 @@ impl Find {
                 Err(refused) if matches!(refused.status, Some(409 | 429)) && tries < TRIES => {
                     tries += 1;
                     cursor = None;
-                    pause(PAUSE_MS).await;
+                    pause(tries).await;
                     if self.turn.get_value() != turn {
                         return Err(End::Replaced);
                     }
@@ -352,7 +347,7 @@ impl Find {
                 path: path.clone(),
                 allow_private: known.is_some_and(|file| file.private.get_value()),
             };
-            let answer = live::post::<ProjectFile>("/api/live/read", &question, signal.as_ref());
+            let answer = service::ask::<ProjectFile>("/api/live/read", &question, signal.as_ref());
             let answer = answer.await;
             if find.turn.get_value() != turn {
                 return;
@@ -520,11 +515,4 @@ fn literal(text: &str) -> String {
         pattern.push(c);
     }
     pattern
-}
-
-async fn pause(ms: i32) {
-    let wait = js_sys::Promise::new(&mut |done, _| {
-        let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(&done, ms);
-    });
-    let _ = JsFuture::from(wait).await;
 }
