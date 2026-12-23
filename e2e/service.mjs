@@ -81,7 +81,7 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
     if (!providerUrl) {
       const probe = await send("/api/test/item", "PUT", {});
       await probe.body?.cancel();
-      assert([404, 405].includes(probe.status), "Headline runs require akashd without test-hooks");
+      assert.equal(probe.status, 404, "Shipping builds must return 404 for PUT /api/test/item");
     }
     const restart = async () => {
       assert(child.exitCode === null && child.signalCode === null, "Service crashed before restart");

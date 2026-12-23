@@ -28,7 +28,7 @@ node e2e\run.mjs measure $exe
 node e2e\run.mjs persistence $exe
 node e2e\run.mjs demo $exe
 
-# Only after test-hooks is available.
+# Separate test build, for hostile only.
 $testExe = 'D:\akash-build\quality\akashd-hooks.exe'
 cargo build --locked --release -p akashd --features test-hooks
 Copy-Item "$env:CARGO_TARGET_DIR\release\akashd.exe" $testExe
@@ -41,7 +41,7 @@ its report, data and keys. Service runs start only the named executable, bound t
 starts the compiled binary directly and verifies the listening PID with
 `Get-NetTCPConnection`, including after a restart.
 `score`, `lookup`, `measure`, `persistence` and `demo` require a shipping build: the
-test item route must return 404/405. Only `hostile` uses `test-hooks`. Runs
+test item route must return 404. Only `hostile` uses `test-hooks`. Runs
 fail on protocol/infrastructure errors and return nonzero on missed gates.
 Do not publish stores, provider exchanges or raw request logs.
 
@@ -170,6 +170,20 @@ Local per-keystroke export: `prefixes-ZqChx3\prefixes.csv`. Source runs
 `K4bMpN` (22.2%/0%) and `4VvRCl` (22.7%/20%), respectively. Shared host;
 these are service responses, not frames seen by someone typing.
 
+### Preview stability after `0d40d13`, 2026-12-22
+
+On `3234982` without `test-hooks`, all eight inputs gave one headline,
+hit count and ordered list of item ids per input, including across restarts.
+Two fresh processes and stores, 20 rounds each, 320 `/api/glance` calls
+(`diagnostic-prefix-U7P2OV` and `diagnostic-prefix-ME6Rn7`).
+
+The five previously variable prefixes (`How many peopl`, `How many people`,
+the same with a trailing space, then `r` and `re`) each returned "One file
+and one email" with two hits 40/40 times. `what`, `what needs` and
+`what needs a reply?` kept Kenji's headcount with five, five and three hits
+respectively. This measures repeatability, not relevance. Neither request
+set was rescored.
+
 ## First surface run, 2026-12-22 (diagnostic)
 
 `main` at `41bdfff`, release service and surface without `test-hooks`.
@@ -270,6 +284,16 @@ in the public glance probe. A notice, malformed stream, missing/duplicate
 not summary quality, numeric rollups, visual quality or live provider behavior.
 
 ## Hostile inputs
+
+### Test route, 2026-12-22
+
+Sent the same valid new todo to two release builds of `3234982` in fresh
+worlds. Without `test-hooks`, `PUT /api/test/item` returned **404** and
+`GET /api/item/{id}` returned 404 both before and after. With `test-hooks`,
+the item went from absent (404) to stored (PUT 200, GET 200 with matching
+id and title). Local report: `test-item-xuMztV`.
+
+### Method
 
 `hostile` uses the integrated **test build** only, never the Docker image.
 Quality starts a fresh child and store for each adapter with its own
