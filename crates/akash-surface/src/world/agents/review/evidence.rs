@@ -11,7 +11,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlElement, KeyboardEvent};
 
-use super::{Controls, Crew, Desk, Reading, decision::Part, question};
+use super::{Crew, Desk, Reading, decision::Part, question};
 use crate::{live, world::work::diff};
 
 fn answered(crew: Crew, run: &Run) -> Option<AnyView> {
@@ -76,7 +76,7 @@ pub(super) fn show(
     desk: Desk,
     run: &Run,
     read: &Arc<Reading>,
-    controls: Controls,
+    writing: NodeRef<html::Input>,
 ) -> (AnyView, AnyView) {
     let crew = desk.crew;
     let selected = RwSignal::new(0_usize);
@@ -110,20 +110,12 @@ pub(super) fn show(
         }
         let at = selected.get_untracked();
         match event.key().as_str() {
-            " " if controls.accept && !event.shift_key() => {
-                if !event.repeat() {
-                    controls.all.update(|all| *all = !*all);
-                }
-            }
-            "Enter" if controls.accept && !event.shift_key() => {
-                if !event.repeat() {
-                    controls.decide.run(controls.all.get_untracked());
-                }
-            }
             "ArrowDown" if count > 0 => go((at + 1).min(count - 1)),
             "ArrowUp" => go(at.saturating_sub(1)),
-            "ArrowRight" => {
-                if let Some(lines) = lines.get_untracked() {
+            "Enter" | "ArrowRight" if count > 0 && !event.shift_key() => {
+                if !event.repeat()
+                    && let Some(lines) = lines.get_untracked()
+                {
                     let _ = lines.focus();
                 }
             }
@@ -131,7 +123,7 @@ pub(super) fn show(
                 go(usize::from(digit.as_bytes()[0] - b'1'))
             }
             letter if letter != " " && letter.chars().count() == 1 => {
-                if let Some(input) = controls.writing.get_untracked() {
+                if let Some(input) = writing.get_untracked() {
                     let _ = input.focus();
                 }
                 return;

@@ -1,6 +1,15 @@
 //! The sentences point into the review, not into a later copy of the project.
 
-use akash_proto::{BlockStanding, RunApply, RunId, RunReview, RunSentence};
+use std::collections::BTreeSet;
+
+use akash_proto::{BlockStanding, RunApply, RunBlock, RunId, RunReview, RunSentence};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Take {
+    Asked,
+    All,
+    Nothing,
+}
 
 pub(super) struct Part {
     pub sentence: Option<RunSentence>,
@@ -10,6 +19,8 @@ pub(super) struct Part {
 pub(super) struct Reading {
     pub review: RunReview,
     pub parts: Vec<Part>,
+    pub unasked: BTreeSet<u32>,
+    pub together: bool,
 }
 
 impl Reading {
@@ -58,53 +69,84 @@ impl Reading {
                 });
             }
         }
-        Ok(Self { review, parts })
-    }
-
-    pub fn why_not(&self) -> Option<&str> {
-        let review = &self.review;
-        review.why_not.as_deref().or_else(|| {
-            review
-                .blocks
-                .iter()
-                .find_map(|block| match &block.standing {
-                    BlockStanding::Blocked { why } => Some(why.as_str()),
-                    _ => None,
-                })
+        let asked = |part: &Part| part.sentence.as_ref().is_some_and(|s| s.unasked.is_none());
+        let unasked: BTreeSet<u32> = parts
+            .iter()
+            .filter(|part| !asked(part))
+            .flat_map(|part| part.blocks.iter().copied())
+            .collect();
+        // Apply knows only block numbers. Never complete a requested sentence
+        // by silently including an unrequested dependency or shared block.
+        let together = parts.iter().filter(|part| asked(part)).any(|part| {
+            part.blocks.iter().any(|at| unasked.contains(at))
+                || part
+                    .sentence
+                    .as_ref()
+                    .is_some_and(|s| s.needs.iter().any(|&at| !asked(&parts[at as usize])))
+        });
+        Ok(Self {
+            review,
+            parts,
+            unasked,
+            together,
         })
     }
 
-    pub fn conflicts(&self) -> Vec<u32> {
-        self.review
-            .blocks
-            .iter()
-            .enumerate()
+    pub fn initial(&self) -> Take {
+        if self.together || self.unasked.len() == self.review.blocks.len() {
+            Take::Nothing
+        } else if self.unasked.is_empty() {
+            Take::All
+        } else {
+            Take::Asked
+        }
+    }
+
+    fn selected(&self, take: Take) -> impl Iterator<Item = (u32, &RunBlock)> {
+        (0..)
+            .zip(&self.review.blocks)
+            .filter(move |(at, _)| match take {
+                Take::Asked => !self.unasked.contains(at),
+                Take::All => true,
+                Take::Nothing => false,
+            })
+    }
+
+    pub fn blocked(&self, take: Take) -> Option<&str> {
+        self.selected(take)
+            .find_map(|(_, block)| match &block.standing {
+                BlockStanding::Blocked { why } => Some(why.as_str()),
+                _ => None,
+            })
+    }
+
+    pub fn conflicts(&self, take: Take) -> Vec<u32> {
+        self.selected(take)
             .filter_map(|(at, block)| {
-                matches!(&block.standing, BlockStanding::ChangedMeanwhile { .. })
-                    .then_some(at as u32)
+                matches!(&block.standing, BlockStanding::ChangedMeanwhile { .. }).then_some(at)
             })
             .collect()
     }
 
-    pub fn decision(&self, all: bool, replace: bool) -> Option<RunApply> {
-        let review = &self.review;
-        let mut request = RunApply {
-            run_id: review.run_id.clone(),
-            revision: review.revision.clone(),
-            blocks: vec![],
-            replace: vec![],
-        };
-        if all {
-            if self.why_not().is_some() || review.blocks.is_empty() {
-                return None;
-            }
-            request.replace = self.conflicts();
-            if !request.replace.is_empty() && !replace {
-                return None;
-            }
-            request.blocks = (0..review.blocks.len() as u32).collect();
+    pub fn decision(&self, take: Take, replace: bool) -> Option<RunApply> {
+        if take != Take::Nothing
+            && (self.review.why_not.is_some()
+                || self.blocked(take).is_some()
+                || self.review.blocks.is_empty()
+                || (take == Take::Asked && self.initial() != Take::Asked))
+        {
+            return None;
         }
-        Some(request)
+        let conflicts = self.conflicts(take);
+        if !conflicts.is_empty() && !replace {
+            return None;
+        }
+        Some(RunApply {
+            run_id: self.review.run_id.clone(),
+            revision: self.review.revision.clone(),
+            blocks: self.selected(take).map(|(at, _)| at).collect(),
+            replace: conflicts,
+        })
     }
 }
 
@@ -152,13 +194,44 @@ mod tests {
         assert_eq!(read.parts[0].blocks, [2, 0]);
         assert!(read.parts[1].sentence.is_none());
         assert_eq!(read.parts[1].blocks, [1]);
-        assert_eq!(read.decision(true, false).unwrap().blocks, [0, 1, 2]);
+        assert_eq!(read.initial(), Take::Asked);
+        assert_eq!(read.decision(read.initial(), false).unwrap().blocks, [0, 2]);
+        assert_eq!(read.decision(Take::All, false).unwrap().blocks, [0, 1, 2]);
         review.handed.as_mut().unwrap().sentences[0].blocks.push(9);
         assert!(Reading::new(&id, review.clone()).is_err());
         review.handed = None;
         let stopped = Reading::new(&id, review).unwrap();
         assert_eq!(stopped.parts.len(), 3);
         assert!(stopped.parts.iter().all(|part| part.sentence.is_none()));
+        assert_eq!(stopped.initial(), Take::Nothing);
+        assert!(stopped.decision(Take::Asked, false).is_none());
+    }
+
+    #[test]
+    fn unasked_sentences_stay_out_even_when_they_need_an_asked_sentence() {
+        let mut review = result();
+        let id = review.run_id.clone();
+        let handed = review.handed.as_mut().unwrap();
+        let mut extra = handed.sentences[0].clone();
+        extra.unasked = Some(Said("I changed this too.".into()));
+        extra.blocks = handed.unsaid.split_off(0);
+        extra.needs = vec![0];
+        handed.sentences.push(extra);
+        let read = Reading::new(&id, review.clone()).unwrap();
+        assert_eq!(read.decision(read.initial(), false).unwrap().blocks, [0, 2]);
+
+        review.handed.as_mut().unwrap().sentences[0].needs.push(1);
+        let read = Reading::new(&id, review.clone()).unwrap();
+        assert_eq!(read.initial(), Take::Nothing);
+        assert!(read.decision(Take::Asked, true).is_none());
+        assert_eq!(read.decision(Take::All, false).unwrap().blocks, [0, 1, 2]);
+
+        let first = &mut review.handed.as_mut().unwrap().sentences[0];
+        first.needs.clear();
+        first.blocks.push(1);
+        let read = Reading::new(&id, review).unwrap();
+        assert_eq!(read.initial(), Take::Nothing);
+        assert!(read.decision(Take::Asked, false).is_none());
     }
 
     #[test]
@@ -166,8 +239,9 @@ mod tests {
         let mut review = result();
         review.why_not = Some("There is no checkpoint.".into());
         let read = Reading::new(&review.run_id.clone(), review).unwrap();
-        assert!(read.decision(true, true).is_none());
-        let none = read.decision(false, true).unwrap();
+        assert!(read.decision(Take::Asked, true).is_none());
+        assert!(read.decision(Take::All, true).is_none());
+        let none = read.decision(Take::Nothing, true).unwrap();
         assert_eq!(none.revision, "shown");
         assert!(none.blocks.is_empty() && none.replace.is_empty());
     }
@@ -182,7 +256,7 @@ mod tests {
         review.handed = None;
         review.blocks.clear();
         let empty = Reading::new(&id, review.clone()).unwrap();
-        assert!(empty.decision(true, false).is_none());
+        assert!(empty.decision(Take::All, false).is_none());
         review.revision.clear();
         assert!(Reading::new(&id, review).is_err());
     }
@@ -195,13 +269,17 @@ mod tests {
             more: 0,
         };
         let mut read = Reading::new(&review.run_id.clone(), review).unwrap();
-        assert!(read.decision(true, false).is_none());
-        let all = read.decision(true, true).unwrap();
+        let asked = read.decision(Take::Asked, false).unwrap();
+        assert_eq!(asked.blocks, [0, 2]);
+        assert!(asked.replace.is_empty());
+        assert!(read.decision(Take::All, false).is_none());
+        let all = read.decision(Take::All, true).unwrap();
         assert_eq!(all.replace, [1]);
         assert_eq!(all.blocks, [0, 1, 2]);
         read.review.blocks[0].standing = BlockStanding::Blocked {
             why: "Not text.".into(),
         };
-        assert!(read.decision(true, true).is_none());
+        assert!(read.decision(Take::All, true).is_none());
+        assert!(read.decision(Take::Asked, true).is_none());
     }
 }

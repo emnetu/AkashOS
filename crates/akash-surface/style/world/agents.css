@@ -185,6 +185,20 @@
   border-top: 1px solid var(--w-line);
 }
 
+.w-agents-review .source > div {
+  max-width: 100%;
+}
+
+.w-agents-review .hunk {
+  align-items: baseline;
+}
+
+.w-agents-review .hunk code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .w-agents-block summary {
   margin-top: var(--w-2);
   cursor: pointer;
@@ -254,6 +268,13 @@
   border-color: currentColor;
 }
 
+.w-thing:not([data-chosen]) :is(.w-agents-pair, .w-agents-follow) kbd,
+.w :is(.w-agents-project-line, .w-agents-follow) button:not([aria-keyshortcuts]) > kbd:not(.w-agents-enter),
+.w :is(.w-agents-pair, .w-agents-follow):not(:has(input[type="text"]:focus)) button:not(:focus) .w-agents-enter,
+.w .w-agents-actions :is(:disabled, [aria-disabled="true"]) kbd {
+  visibility: hidden;
+}
+
 .w .w-agents-actions .primary {
   color: var(--on-action);
 }
@@ -300,6 +321,22 @@
   flex-basis: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.w label.w-agents-reason {
+  max-height: 4lh;
+  overflow: auto;
+  cursor: pointer;
+}
+
+.w .w-agents-reason input[type="checkbox"] {
+  accent-color: var(--action);
+  cursor: pointer;
+}
+
+.w .w-agents-reason input:focus-visible {
+  outline: var(--outline);
+  outline-offset: var(--focus-offset);
 }
 
 .w-agents-return {
