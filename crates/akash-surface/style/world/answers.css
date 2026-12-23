@@ -82,6 +82,7 @@
     display: inline;
     min-height: 0;
     padding: 0;
+    color: var(--pressable);
     font: inherit;
     letter-spacing: inherit;
     text-align: left;
@@ -148,6 +149,13 @@
 .w-answer-foot {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-5);
+}
+
+.w-answer-foot .tail .link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  font: inherit;
 }
 
 /* What is small follows its words where there is room for both. */
