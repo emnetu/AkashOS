@@ -265,9 +265,11 @@ impl Area {
         }
         files.sort_by_key(|(rank, ..)| *rank);
         let files = files.into_iter().filter_map(|(_, work, file)| {
-            let is_ready = file.state.get_untracked() == State::Ready;
+            // One that was deleted while the window was closed has nothing to begin from.
+            let is_there = file.state.get_untracked() == State::Ready
+                && !file.revision.with_value(String::is_empty);
             Some(WatchFile {
-                project_id: work.project().filter(|_| is_ready)?,
+                project_id: work.project().filter(|_| is_there)?,
                 path: file.path.get_value(),
                 revision: file.revision.get_value(),
                 allow_private: file.private.get_value(),
@@ -517,7 +519,7 @@ impl Work {
     }
 
     /// Brings the view and the caret to what shows now.
-    fn go_in(&self) {
+    pub fn go_in(&self) {
         let world = self.area.world;
         if world.here() != Some(self.place) || !world.inside.get_untracked() {
             world.visit(self.place);

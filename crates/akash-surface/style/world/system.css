@@ -99,6 +99,24 @@
   margin: var(--w-2) var(--w-3) var(--w-1);
 }
 
+.w-system-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--w-2);
+  margin: var(--w-1) var(--w-3);
+}
+
+.w .w-system-filters button {
+  gap: var(--w-1);
+  min-height: var(--height-quiet);
+  padding: 0 var(--w-2);
+}
+
+.w .w-system-filters [aria-pressed="true"] {
+  background: var(--action-wash);
+  box-shadow: inset 0 0 0 1px var(--pressable);
+}
+
 .w-system-lines {
   position: relative;
   flex: 1;

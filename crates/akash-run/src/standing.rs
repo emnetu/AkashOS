@@ -2,7 +2,7 @@
 
 use akash_proto::{
     AskedBy, Deed, MayChange, Need, NeedFrom, Offer, Pace, ProjectId, QuestionState, RunAgent,
-    RunQuestion, RunState, Standing,
+    RunQuestion, RunState, RunStepKind, Standing,
 };
 
 use crate::{Runs, question::sentence, store::Record};
@@ -25,8 +25,7 @@ impl Runs {
     /// One sentence about the agents in a project, and everything they wait for. `None`
     /// when there is nothing to say about them.
     pub fn standing(&self, project: &ProjectId) -> Option<Standing> {
-        let mut places = self.0.places.iter();
-        let place = places.find(|place| place.id == *project)?;
+        let place = self.0.asked_for(project).ok()?;
         let identity = place.project.identity();
         let mut runs = self.0.records(|record| record.project == identity);
         // Practice comes last, whatever it wants.
@@ -40,13 +39,13 @@ impl Runs {
         if let Some((more, _)) = lines.next() {
             line = format!("{line} {more}");
         }
-        let has = |state| runs.iter().any(|run| run.state == state);
+        let has = |what| runs.iter().any(|run| stands(run) == Some(what));
         Some(Standing {
             line,
             since_ms: Some(since_ms),
-            pace: if has(RunState::Failed) {
+            pace: if has(Stands::Failed) {
                 Pace::Broken
-            } else if has(RunState::Working) {
+            } else if has(Stands::Works) {
                 Pace::Working
             } else {
                 Pace::Quiet
@@ -60,6 +59,10 @@ impl Runs {
 }
 
 fn stands(run: &Record) -> Option<Stands> {
+    // Whoever undid it knows it. They can still open it themselves.
+    if run.last.kind == RunStepKind::Undone {
+        return None;
+    }
     match run.state {
         RunState::NeedsYou => Some(Stands::Asks),
         RunState::Ready if run.changed > 0 => Some(Stands::Finished),

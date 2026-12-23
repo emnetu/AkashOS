@@ -1,14 +1,14 @@
 //! What a run keeps, and how it stays kept: one `redb` database on a volume of its own.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
-use akash_kernel::{OnVolume, Volume};
+use akash_kernel::Volume;
 use akash_proto::{
     CheckpointId, LeftOut, LeftOutWhy, MayChange, PracticeStep, RunAbout, RunAgent, RunChangeKind,
     RunId, RunQuestion, RunState, RunStep, Said,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
+use redb::{ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
@@ -17,6 +17,7 @@ use crate::{
     copy::Changed,
     handover::{Handed, Listed},
     question::Asking,
+    reopening::Reopening,
 };
 
 const RUNS: TableDefinition<&str, &[u8]> = TableDefinition::new("runs");
@@ -27,8 +28,8 @@ const LEFT_OUT: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("lef
 /// Whole versions of files. `true` is the one the agent started from, `false` its own.
 const TEXTS: TableDefinition<(&str, &str, bool), &[u8]> = TableDefinition::new("texts");
 const NUMBERS: TableDefinition<&str, u64> = TableDefinition::new("numbers");
-
-const CACHE_BYTES: usize = 16 << 20;
+/// By the project's own lasting name.
+const RULES: TableDefinition<&str, &[u8]> = TableDefinition::new("rules");
 
 /// One version of a file, by its contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +145,9 @@ pub(crate) struct Record {
     pub unsaved: bool,
     #[serde(default)]
     pub may_change: MayChange,
+    /// The person's rules for every agent in the project, as this one got them.
+    #[serde(default)]
+    pub rules: Vec<String>,
     /// Files it wanted to change and may not.
     #[serde(default)]
     pub wanted: Vec<String>,
@@ -215,17 +219,14 @@ pub(crate) struct AppliedFile {
 }
 
 pub(crate) struct Store {
-    db: Database,
+    db: Reopening,
 }
 
 impl Store {
     pub fn open(volume: Box<dyn Volume>) -> Result<Self> {
-        let volume = OnVolume::new(Arc::from(volume)).map_err(broken)?;
-        let db = Builder::new()
-            .set_cache_size(CACHE_BYTES)
-            .create_with_backend(volume)
-            .map_err(broken)?;
-        let store = Self { db };
+        let store = Self {
+            db: Reopening::new(volume)?,
+        };
         store.write(|write| {
             write.0.open_table(RUNS).map_err(broken)?;
             write.0.open_table(STEPS).map_err(broken)?;
@@ -234,22 +235,29 @@ impl Store {
             write.0.open_table(LEFT_OUT).map_err(broken)?;
             write.0.open_table(TEXTS).map_err(broken)?;
             write.0.open_table(NUMBERS).map_err(broken)?;
+            write.0.open_table(RULES).map_err(broken)?;
             Ok(())
         })?;
         Ok(store)
     }
 
-    /// Runs `work` as one change: afterwards all of it is on disk, or none of it.
+    /// Runs `work` as one change: afterwards all of it is on disk, or none of it. `work` must
+    /// not come back to the store.
     pub fn write<T>(&self, work: impl FnOnce(&Write) -> Result<T>) -> Result<T> {
-        let write = Write(self.db.begin_write().map_err(broken)?);
+        let db = self.db.get()?;
+        let write = Write(db.begin_write().map_err(broken)?);
         let done = work(&write)?;
         write.0.commit().map_err(broken)?;
         Ok(done)
     }
 
+    fn read(&self) -> Result<ReadTransaction> {
+        self.db.get()?.begin_read().map_err(broken)
+    }
+
     /// One run that can't be read must not keep the others from the person.
     pub fn runs(&self) -> Result<Vec<Record>> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let runs = read.open_table(RUNS).map_err(broken)?;
         let mut found = Vec::new();
         for entry in runs.iter().map_err(broken)? {
@@ -263,14 +271,21 @@ impl Store {
     }
 
     pub fn number(&self, name: &str) -> Result<u64> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let numbers = read.open_table(NUMBERS).map_err(broken)?;
         let found = numbers.get(name).map_err(broken)?;
         Ok(found.map_or(0, |number| number.value()))
     }
 
+    pub fn rules(&self, project: &str) -> Result<Vec<String>> {
+        let read = self.read()?;
+        let rules = read.open_table(RULES).map_err(broken)?;
+        let found = rules.get(project).map_err(broken)?;
+        found.map_or(Ok(Vec::new()), |rules| parse(rules.value()))
+    }
+
     pub fn steps(&self, run: &RunId) -> Result<Vec<RunStep>> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let steps = read.open_table(STEPS).map_err(broken)?;
         steps
             .range((run.0.as_str(), 0)..=(run.0.as_str(), u32::MAX))
@@ -294,7 +309,7 @@ impl Store {
     }
 
     pub fn mark(&self, run: &RunId, path: &str) -> Result<Mark> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let marks = read.open_table(READS).map_err(broken)?;
         let found = marks.get((run.0.as_str(), path)).map_err(broken)?;
         found.map_or(Ok(Mark::default()), |mark| parse(mark.value()))
@@ -302,7 +317,7 @@ impl Store {
 
     /// The version the agent started from, or its own.
     pub fn text(&self, run: &RunId, path: &str, start: bool) -> Result<Vec<u8>> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let texts = read.open_table(TEXTS).map_err(broken)?;
         let found = texts.get((run.0.as_str(), path, start)).map_err(broken)?;
         let found = found.ok_or_else(|| broken("a stored version of a file is missing"))?;
@@ -311,7 +326,7 @@ impl Store {
 
     /// `None` when the agent didn't change this file.
     pub fn versions(&self, run: &RunId, path: &str) -> Result<Option<Versions>> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let changes = read.open_table(CHANGES).map_err(broken)?;
         let Some(change) = changes.get((run.0.as_str(), path)).map_err(broken)? else {
             return Ok(None);
@@ -333,7 +348,7 @@ impl Store {
         table: TableDefinition<(&str, &str), &[u8]>,
         run: &RunId,
     ) -> Result<BTreeMap<String, T>> {
-        let read = self.db.begin_read().map_err(broken)?;
+        let read = self.read()?;
         let table = read.open_table(table).map_err(broken)?;
         let mut found = BTreeMap::new();
         for entry in table.range((run.0.as_str(), "")..).map_err(broken)? {
@@ -362,6 +377,13 @@ impl Write {
     pub fn number(&self, name: &str, value: u64) -> Result<()> {
         let mut numbers = self.0.open_table(NUMBERS).map_err(broken)?;
         numbers.insert(name, value).map_err(broken)?;
+        Ok(())
+    }
+
+    pub fn rules(&self, project: &str, rules: &[String]) -> Result<()> {
+        let mut table = self.0.open_table(RULES).map_err(broken)?;
+        let rules = bytes(&rules)?;
+        table.insert(project, rules.as_slice()).map_err(broken)?;
         Ok(())
     }
 

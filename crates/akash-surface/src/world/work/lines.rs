@@ -17,6 +17,7 @@ use super::{
     super::measure,
     patch::write,
     state::{File, State, Top, Work},
+    syntax::{self, Painter},
     text::{Span, Spot, Text, units},
 };
 
@@ -61,6 +62,7 @@ pub(super) struct Sheet {
     high: Cell<f64>,
     digits: Cell<usize>,
     pub widest: Cell<usize>,
+    pub painter: Painter,
 }
 
 impl Block {
@@ -181,6 +183,7 @@ impl Sheet {
     fn new(file: File, scroller: HtmlElement) -> Self {
         Self {
             file,
+            painter: syntax::paint(&file.path.get_value()),
             scroller,
             blocks: RefCell::new(Vec::new()),
             here: RefCell::new(None),
@@ -205,6 +208,7 @@ impl Sheet {
         self.drawing.set(drawing);
         self.drawn.set(self.file.turn.get_untracked());
         self.file.take_moves();
+        self.painter.reset();
         self.scroller.set_text_content(None);
         *self.here.borrow_mut() = None;
         if self.file.state.get_untracked() != State::Ready {
@@ -304,6 +308,7 @@ impl Sheet {
             }
         });
         let _ = block.element.append_child(&rows);
+        self.painter.block(&block.element);
     }
 
     /// Blocks out of sight are filled too, so that the browser's own search and screen

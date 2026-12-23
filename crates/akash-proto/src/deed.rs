@@ -56,6 +56,8 @@ pub enum Deed {
         change: Option<u64>,
     },
     ShowHistory,
+    /// What was deleted and can still come back.
+    ShowBin,
     EnableMemory,
     /// Only after showing the effect and getting a yes.
     ForgetMemories {

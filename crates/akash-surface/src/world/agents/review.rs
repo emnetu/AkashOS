@@ -1,9 +1,9 @@
-//! Review a snapshot. Only the two explicit decisions send its revision back.
+//! Review a snapshot. Only an explicit decision sends its revision back.
 
 mod decision;
 mod evidence;
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use akash_proto::{
     FileOutcome, Run, RunAgent, RunApply, RunId, RunRef, RunResult, RunResume, RunReview, RunState,
@@ -15,7 +15,7 @@ use web_sys::KeyboardEvent;
 
 use super::{Body, Crew, New, Thing, areas, question, sample};
 use crate::live;
-use decision::Reading;
+use decision::{Reading, Take};
 
 pub(super) fn available(run: &Run) -> bool {
     match run.state {
@@ -45,11 +45,11 @@ enum Page {
     Loading,
     Unavailable(String),
     Reading(Box<Run>, Arc<Reading>),
-    Receipt(Box<RunResult>),
+    Receipt(Box<RunResult>, Option<Take>),
 }
 
 enum Action {
-    Decide(RunApply),
+    Decide(Take, RunApply),
     SendBack(String),
     Undo,
 }
@@ -110,11 +110,14 @@ impl Desk {
         if crew.sample.is_some() || !crew.begin(&id) {
             return;
         }
-        let close = matches!(&action, Action::Decide(request) if request.blocks.is_empty());
+        let decision = match &action {
+            Action::Decide(take, _) => Some(*take),
+            _ => None,
+        };
         spawn_local(async move {
             let run_id = id.clone();
             let result = match action {
-                Action::Decide(request) => live::post("/api/run/apply", &request, None).await,
+                Action::Decide(_, request) => live::post("/api/run/apply", &request, None).await,
                 Action::Undo => live::post("/api/run/undo", &RunRef { run_id }, None).await,
                 Action::SendBack(words) => {
                     let request = RunResume {
@@ -140,9 +143,9 @@ impl Desk {
                     crew.send_back.update_value(|drafts| {
                         drafts.remove(&id);
                     });
-                    if here && !close {
+                    if here && decision != Some(Take::Nothing) {
                         self.refusal.set(None);
-                        self.show(Page::Receipt(Box::new(reply)));
+                        self.show(Page::Receipt(Box::new(reply), decision));
                     } else {
                         if here {
                             crew.world.close(self.thing);
@@ -188,7 +191,7 @@ impl Desk {
                 <button class="primary" aria-keyshortcuts="Alt+Z" aria-label="Undo: Take it out again"
                     disabled=move || self.pending()
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { self.send(Action::Undo); }>
-                    <kbd aria-hidden="true">"Alt Z"</kbd> "Take it out again"
+                    <kbd aria-hidden="true">"Alt Z"</kbd> "Undo: Take it out again"
                 </button>
             </Show>
         }
@@ -217,7 +220,7 @@ pub(super) fn Review(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     };
     desk.load();
     let key = move |event: KeyboardEvent| {
-        if crew.shift_f9(&event) {
+        if super::held_enter(&event) || crew.shift_f9(&event) {
             event.prevent_default();
         } else if question::plain(&event) && event.key() == "Escape" {
             event.prevent_default();
@@ -242,7 +245,7 @@ pub(super) fn Review(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
             }.into_any(),
             Page::Unavailable(message) => unavailable(desk, message.clone()),
             Page::Reading(run, read) => ready(desk, run, read.clone()),
-            Page::Receipt(result) => receipt(desk, result),
+            Page::Receipt(result, decision) => receipt(desk, result, *decision),
         })
     };
     view! {
@@ -260,7 +263,25 @@ fn unavailable(desk: Desk, message: String) -> AnyView {
     .into_any()
 }
 
-fn receipt(desk: Desk, result: &RunResult) -> AnyView {
+fn receipt(desk: Desk, result: &RunResult, decision: Option<Take>) -> AnyView {
+    let applied = result
+        .files
+        .iter()
+        .any(|file| file.result == FileOutcome::Applied)
+        && result.files.iter().all(|file| {
+            matches!(
+                file.result,
+                FileOutcome::Applied | FileOutcome::AlreadyThere | FileOutcome::LeftOut
+            )
+        });
+    let message = match decision {
+        Some(Take::Asked) if applied => {
+            "You put in what you asked for. What you didn’t ask for stayed out."
+        }
+        Some(Take::All) if applied => "You put it all in. Nothing was left out.",
+        _ => &result.run.because,
+    }
+    .to_owned();
     let sent = (result.run.last.kind == RunStepKind::Resumed).then(|| {
         view! { <p>{result.run.last.text.clone()}</p> }
     });
@@ -281,7 +302,7 @@ fn receipt(desk: Desk, result: &RunResult) -> AnyView {
         .collect_view();
     view! {
         <div class="w-agents-roll w-agents-stack" tabindex="0" data-first>
-            <p role="status"><strong>{result.run.because.clone()}</strong></p>
+            <p role="status"><strong>{message}</strong></p>
             {sent}
             {(!result.files.is_empty()).then(|| view! { <ul aria-label="What changed">{rows}</ul> })}
         </div>
@@ -294,15 +315,6 @@ fn receipt(desk: Desk, result: &RunResult) -> AnyView {
         </footer>
     }
     .into_any()
-}
-
-#[derive(Clone, Copy)]
-struct Controls {
-    writing: NodeRef<html::Input>,
-    accept: bool,
-    all: RwSignal<bool>,
-    replace: RwSignal<bool>,
-    decide: Callback<bool>,
 }
 
 fn ready(desk: Desk, run: &Run, read: Arc<Reading>) -> AnyView {
@@ -318,27 +330,9 @@ fn ready(desk: Desk, run: &Run, read: Arc<Reading>) -> AnyView {
         run.state,
         RunState::Ready | RunState::Stopped | RunState::Failed
     ) && desk.crew.sample.is_none();
-    let reason = read.why_not().map(str::to_owned);
-    let replace = RwSignal::new(false);
-    let controls = Controls {
-        writing: NodeRef::new(),
-        accept: choose && reason.is_none() && !read.review.blocks.is_empty(),
-        all: RwSignal::new(true),
-        replace,
-        decide: Callback::new({
-            let read = read.clone();
-            move |all| {
-                if choose
-                    && !changed.get_untracked()
-                    && desk.refusal.with_untracked(Option::is_none)
-                    && let Some(request) = read.decision(all, replace.get_untracked())
-                {
-                    desk.send(Action::Decide(request));
-                }
-            }
-        }),
-    };
-    let (sentences, proof) = evidence::show(desk, run, &read, controls);
+    let reason = read.review.why_not.clone();
+    let writing = NodeRef::new();
+    let (sentences, proof) = evidence::show(desk, run, &read, writing);
     let practice = run.by == RunAgent::Practice;
     let label = format!("Put it all into {}", run.project);
     view! {
@@ -347,7 +341,7 @@ fn ready(desk: Desk, run: &Run, read: Arc<Reading>) -> AnyView {
         <footer class="w-agents-actions">
             {reason.map(|message| view! { <p class="w-agents-reason" role="status">{message}</p> })}
             <Show when=move || choose && !changed.get() && desk.refusal.with(Option::is_none)>
-                {decisions(desk, controls, &read, practice, label.clone())}
+                {decisions(desk, writing, read.clone(), changed, practice, label.clone())}
             </Show>
             <Show when=move || changed.get() && !desk.pending() && desk.refusal.with(Option::is_none)>
                 <p role="status">"The run changed. Look again."</p> {desk.again()}
@@ -360,41 +354,82 @@ fn ready(desk: Desk, run: &Run, read: Arc<Reading>) -> AnyView {
 
 fn decisions(
     desk: Desk,
-    controls: Controls,
-    read: &Reading,
+    writing: NodeRef<html::Input>,
+    read: Arc<Reading>,
+    changed: Memo<bool>,
     practice: bool,
     label: String,
-) -> impl IntoView + use<> {
-    let Controls {
-        writing,
-        accept,
-        all,
-        replace,
-        decide,
-    } = controls;
-    let conflicts = !read.conflicts().is_empty();
-    let unasked = read
-        .parts
-        .iter()
-        .any(|part| part.sentence.as_ref().is_none_or(|s| s.unasked.is_some()));
+) -> impl IntoView {
+    let initial = read.initial();
+    let take = RwSignal::new(initial);
+    let replace = RwSignal::new(false);
+    let accept = read.review.why_not.is_none() && !read.review.blocks.is_empty();
+    let read_for_decision = read.clone();
+    let decide = move |choice| {
+        if !changed.get_untracked()
+            && !desk.pending()
+            && desk.refusal.with_untracked(Option::is_none)
+            && let Some(request) = read_for_decision.decision(choice, replace.get_untracked())
+        {
+            desk.send(Action::Decide(choice, request));
+        }
+    };
+    let decide = Callback::new(decide);
     let apply = accept.then(|| {
-        let accessible = format!("Apply: {label}");
-        view! {
-            {unasked.then(|| view! {
-                <p class="w-agents-reason"><strong>"Putting it all in includes what you didn’t ask for."</strong></p>
-            })}
-            {conflicts.then(|| view! {
+        let extra = (!read.unasked.is_empty()).then(|| {
+            let paths = read.unasked.iter()
+                .map(|&at| read.review.blocks[at as usize].path.as_str())
+                .collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ");
+            let reason = if read.together {
+                Some("These changes depend on one another. You can put in all of them or nothing.")
+            } else if initial == Take::Nothing {
+                Some("None of these changes was asked for.")
+            } else {
+                None
+            };
+            view! {
+                {reason.map(|text| view! { <p class="w-agents-reason">{text}</p> })}
                 <label class="w-agents-reason">
-                    <input type="checkbox" disabled=move || desk.pending()
+                    <input type="checkbox" autocomplete="off" disabled=move || desk.pending()
+                        prop:checked=move || take.get() == Take::All
+                        on:change=move |e| {
+                            replace.set(false);
+                            take.set(if event_target_checked(&e) { Take::All } else { initial });
+                        } />
+                    " Include what you didn’t ask for: " <bdi>{paths}</bdi>
+                </label>
+            }
+        });
+        let conflicts = Memo::new({
+            let read = read.clone();
+            move |_| !read.conflicts(take.get()).is_empty()
+        });
+        let blocked = Memo::new({
+            let read = read.clone();
+            move |_| read.blocked(take.get()).map(str::to_owned)
+        });
+        let accessible = format!("Apply: {label}");
+        let asked = "Put in what you asked for";
+        view! {
+            {extra}
+            <Show when=move || conflicts.get()>
+                <label class="w-agents-reason">
+                    <input type="checkbox" autocomplete="off" disabled=move || desk.pending() prop:checked=replace
                         on:change=move |e| replace.set(event_target_checked(&e)) />
                     " Replace the project’s lines where both changed the same place."
                 </label>
+            </Show>
+            {move || blocked.get().map(|why| view! {
+                <p class="w-agents-reason" role="status">{why}</p> {desk.again()}
             })}
-            <button class=move || if all.get() { "primary" } else { "secondary" }
-                aria-label=accessible
-                disabled=move || desk.pending() || (conflicts && !replace.get())
-                on:click=move |e| if e.is_trusted() && e.detail() < 2 { decide.run(true); }>
-                <kbd aria-hidden="true">{move || if all.get() { "Enter" } else { "Space" }}</kbd>{label}
+            <button class=move || if take.get() == Take::Nothing { "secondary" } else { "primary" }
+                aria-label=move || if take.get() == Take::Asked { asked.to_owned() } else { accessible.clone() }
+                disabled=move || desk.pending() || take.get() == Take::Nothing
+                    || blocked.with(Option::is_some) || (conflicts.get() && !replace.get())
+                on:click=move |e| if e.is_trusted() && e.detail() < 2 && take.get_untracked() != Take::Nothing {
+                    decide.run(take.get_untracked());
+                }>
+                {move || if take.get() == Take::Asked { asked.to_owned() } else { label.clone() }}
             </button>
         }
     });
@@ -415,9 +450,9 @@ fn decisions(
         }
     };
     let key = move |e: KeyboardEvent| {
-        if question::plain(&e) && e.key() == "Enter" {
+        if question::plain(&e) && !e.shift_key() && e.key() == "Enter" {
             e.prevent_default();
-            if !e.repeat() {
+            if !e.repeat() && !desk.pending() {
                 send();
             }
         }
@@ -435,18 +470,15 @@ fn decisions(
                 } />
             <button class="secondary" disabled=move || desk.pending() || words.with(|s| s.trim().is_empty())
                 on:click=move |e| if e.is_trusted() && e.detail() < 2 { send(); }>
-                <kbd aria-hidden="true">"Enter"</kbd> "Send it back"
+                <kbd class="w-agents-enter" aria-hidden="true">"Enter"</kbd> "Send it back"
             </button>
             {practice.then(|| view! { <small>"Practice only. It follows its script, not your words."</small> })}
             <span role="status">{ask}</span>
         </div>
         {apply}
-        <button class=move || if all.get() { "secondary" } else { "primary" }
+        <button class=move || if take.get() == Take::Nothing { "primary" } else { "secondary" }
             disabled=move || desk.pending()
-            on:click=move |e| if e.is_trusted() && e.detail() < 2 { decide.run(false); }>
-            {accept.then(|| view! {
-                <kbd aria-hidden="true">{move || if all.get() { "Space" } else { "Enter" }}</kbd>
-            })}
+            on:click=move |e| if e.is_trusted() && e.detail() < 2 { decide.run(Take::Nothing); }>
             "Put nothing in, and close it"
         </button>
         {(!accept && !read.review.blocks.is_empty()).then(|| desk.again())}
