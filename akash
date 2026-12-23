@@ -386,7 +386,9 @@ END
 }
 
 # AkashOS only answers windows opened from here. This ticket lets one in. It works once and
-# not for long, so it is asked for at the last moment and never shown.
+# not for long, so it is asked for at the last moment and never shown. The browser isn't
+# started with it either, because every account can read what a program was started with.
+# It opens a page that only this person can read, and the page goes on to AkashOS.
 get_entry() {
   ticket=$(docker exec akashos /akashd window-ticket 2>/dev/null) || ticket=
   case $ticket in
@@ -395,7 +397,20 @@ AkashOS is running, but it didn't let this window in.
 Run ./akash stop, then ./akash again. Everything you pinned is kept.
 END
   esac
-  entry="$url/#enter=$ticket"
+  page="$1/AkashOS.html"
+  (umask 077 && mkdir -p "$1" && rm -f "$page" && cat >"$page") <<END || give_up <<OTHER
+<!doctype html><title>AkashOS</title><script>location.replace("$url/#enter=$ticket")</script>
+END
+AkashOS is running, but its window needs this file, and it couldn't be saved:
+$page
+Check that there is room and that you may write there. Then run ./akash again.
+OTHER
+}
+
+# A path as an address. Every byte but the slashes goes in by its number.
+address() {
+  printf 'file://'
+  printf %s "$1" | od -An -v -tx1 | tr -d ' \n' | sed 's/../%&/g; s/%2f/\//g'
 }
 
 # A window without tabs or an address bar. Chrome and its relatives can do that. It gets
@@ -403,7 +418,7 @@ END
 # it that way: Edge would sign in by itself and bring them back, and all of them would
 # download things that this window never uses.
 as_window() {
-  "$@" --app="$entry" --start-maximized --user-data-dir="$profile" \
+  "$@" --app="$(address "$page")" --start-maximized --user-data-dir="$profile" \
     --no-first-run --no-default-browser-check \
     --disable-extensions --disable-sync --disable-background-networking \
     --disable-component-update --disable-features=msImplicitSignin,OptimizationHints
@@ -412,28 +427,33 @@ as_window() {
 open_window() {
   case $(uname) in
     Darwin)
-      get_entry
       profile="$HOME/Library/Application Support/AkashOS/Window"
+      get_entry "$profile"
       for app in "Google Chrome" "Microsoft Edge" "Brave Browser" Chromium; do
         [ -d "/Applications/$app.app" ] || [ -d "$HOME/Applications/$app.app" ] || continue
         as_window open -na "$app" --args
         return
       done
-      open "$entry"
+      open "$page"
       ;;
     *)
       [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return
-      get_entry
+      profile="${XDG_DATA_HOME:-$HOME/.local/share}/akashos/window"
+      # A browser installed as a snap may only use a folder of its own.
       for app in google-chrome google-chrome-stable chromium chromium-browser \
         microsoft-edge microsoft-edge-stable brave-browser; do
         at=$(command -v "$app" 2>/dev/null) || continue
-        profile="${XDG_DATA_HOME:-$HOME/.local/share}/akashos/window"
-        # A browser installed as a snap may only write to a folder of its own.
         case $at in /snap/*) profile="$HOME/snap/$app/common/akashos" ;; esac
+        get_entry "$profile"
         as_window nohup "$app" >/dev/null 2>&1 &
         return
       done
-      command -v xdg-open >/dev/null 2>&1 && xdg-open "$entry" >/dev/null 2>&1
+      command -v xdg-open >/dev/null 2>&1 || return
+      app=$(xdg-settings get default-web-browser 2>/dev/null)
+      snap=${app%%_*}
+      [ "$snap" = "$app" ] || [ ! -d "/snap/$snap" ] || profile="$HOME/snap/$snap/common/akashos"
+      get_entry "$profile"
+      xdg-open "$page" >/dev/null 2>&1
       ;;
   esac
 }

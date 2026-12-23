@@ -338,22 +338,39 @@ $(Invoke-Docker logs --tail 5 $Container)
 "@
 }
 
+$windowData = "$env:LOCALAPPDATA\AkashOS\Window"
+
 # AkashOS only answers windows opened from here. This ticket lets one in. It works once and
-# not for long, so it is asked for at the last moment and never shown.
+# not for long, so it is asked for at the last moment and never shown. The browser isn't
+# started with it either. It opens a page that only this person can read, and the page goes
+# on to AkashOS.
 function Get-Entry([string]$Url) {
     $ticket = Invoke-Docker exec akashos /akashd window-ticket
-    if ($LASTEXITCODE -eq 0 -and $ticket -match '^[A-Za-z0-9_-]+$') { return "$Url/#enter=$ticket" }
-    Stop-Because @"
+    if ($LASTEXITCODE -ne 0 -or $ticket -notmatch '^[A-Za-z0-9_-]+$') {
+        Stop-Because @"
 AkashOS is running, but it didn't let this window in.
 Run akash.cmd stop, then akash.cmd again. Everything you pinned is kept.
 "@
+    }
+    $page = "$windowData\AkashOS.html"
+    try {
+        $null = [IO.Directory]::CreateDirectory($windowData)
+        [IO.File]::WriteAllText($page, "<!doctype html><title>AkashOS</title><script>location.replace(`"$Url/#enter=$ticket`")</script>")
+    } catch {
+        Stop-Because @"
+AkashOS is running, but its window needs this file, and it couldn't be saved:
+$page
+Check that there is room and that you may write there. Then run akash.cmd again.
+"@
+    }
+    ([Uri]$page).AbsoluteUri
 }
 
 # A window without tabs or an address bar. Chrome and its relatives can do that. It gets
 # a profile of its own, so browser extensions can't read along. The other settings keep
 # it that way: Edge would sign in by itself and bring them back, and all of them would
 # download things that this window never uses.
-$window = '--start-maximized', "--user-data-dir=`"$env:LOCALAPPDATA\AkashOS\Window`"",
+$window = '--start-maximized', "--user-data-dir=`"$windowData`"",
     '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-sync', '--disable-background-networking',
     '--disable-component-update', '--disable-features=msImplicitSignin,OptimizationHints'
