@@ -124,6 +124,35 @@ for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [3440, 14
   });
 }
 
+for (const [width, height, isSeen] of [[1280, 720, false], [1440, 900, false], [1920, 1080, true], [3440, 1440, true]]) {
+  test(`Finished agents stand small at the foot and take nothing from the file: ${width} by ${height}`, async () => {
+    const { page, kept, at } = await working(width, height);
+    const done = ["Juniper", "Maple"].map(name => agent(kept.place, name, "applied", "The station counts from the night before."));
+    await kept.appear(page, done);
+    await page.locator(things).nth(2).waitFor();
+    await isBack(page, at, "With two finished agents");
+    const [file, ...agents] = await page.locator(things).evaluateAll(all => all.map(one => {
+      const { left, top, right, bottom, height } = one.getBoundingClientRect();
+      return { left, top, right, bottom, height, text: one.innerText };
+    }));
+    for (const one of agents) {
+      assert.ok(one.height < 140, `It is small: ${Math.round(one.height)}`);
+      assert.match(one.text, /Juniper|Maple/, "It says whose work it is");
+      assert.ok(one.left >= file.right || one.top >= file.bottom, "It doesn't lie on the file");
+    }
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/finished-${width}.png` });
+    if (isSeen) {
+      await isAllInSight(page);
+      // Going to one gives it a column, and the file keeps its line.
+      await page.locator(things).nth(1).click();
+      await isSameLine(page, at, "At a finished one");
+      await isAllInSight(page);
+    }
+    clean(page);
+    await page.context().close();
+  });
+}
+
 /// Something waits for an answer below the work, which leaves less room above it.
 function waits(place) {
   place.standing.needs = [{

@@ -647,7 +647,8 @@ impl World {
         place.resting.set_value(resting);
     }
 
-    /// What came by itself gets its share as soon as nobody has to give any for it.
+    /// What came by itself gets its share as soon as nobody has to give any for it. What has
+    /// done its part stands at the foot at once, unless that is where someone is.
     fn let_in_what_fits(&self, place: Place) {
         let table = place.table.get_untracked();
         let frame = self.frame(place);
@@ -657,7 +658,8 @@ impl World {
             !loose.iter().any(stands)
         });
         let things = place.things.get_untracked();
-        let resting = self.at_rest(place);
+        let mut resting = self.at_rest(place);
+        let in_hand = self.at.get_untracked().thing;
         place.sharing.update_value(|sharing| {
             sharing.retain(|key| things.iter().any(|thing| thing.key == *key));
             for thing in things {
@@ -665,6 +667,10 @@ impl World {
                 if waits && is_free && table.has_room(sharing.len()) {
                     sharing.push(thing.key);
                 }
+            }
+            resting.retain(|key| !sharing.contains(key));
+            if sharing.len() < 2 || sharing.last().copied() != in_hand {
+                place.resting.set_value(resting);
             }
         });
     }
