@@ -8,12 +8,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { address, api, bootPath, origin, send } from "./contract.mjs";
 
-async function ready(child) {
+async function ready(child, utcOffsetMin) {
   const deadline = performance.now() + 30_000;
   while (performance.now() < deadline) {
     assert(child.exitCode === null && child.signalCode === null, "akashd exited during startup");
     try {
-      return await (await api(bootPath())).json();
+      return await (await api(bootPath(utcOffsetMin))).json();
     } catch (error) {
       if (error.cause?.code !== "ECONNREFUSED") throw error;
       await delay(100);
@@ -23,7 +23,7 @@ async function ready(child) {
 }
 
 // Never attach to an existing instance or issue writes against someone's store.
-export async function withService(executable, dir, run, { providerUrl, apiOnly = false } = {}) {
+export async function withService(executable, dir, run, { providerUrl, apiOnly = false, utcOffsetMin } = {}) {
   let surface;
   if (apiOnly) {
     surface = join(dir, "surface");
@@ -64,7 +64,7 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
       },
     });
     await once(child, "spawn");
-    const boot = await ready(child);
+    const boot = await ready(child, utcOffsetMin);
     const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       `(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ${port} -State Listen).OwningProcess`],
     { windowsHide: true, encoding: "utf8", timeout: 15_000 });
@@ -88,7 +88,7 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
       await stop();
       return start();
     };
-    const result = await run({ boot, restart, servicePids });
+    const result = await run({ boot, restart, servicePids, utcOffsetMin });
     assert(child.exitCode === null && child.signalCode === null, "Service crashed");
     return result;
   } finally {

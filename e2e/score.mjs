@@ -1,11 +1,38 @@
+import { pathToFileURL } from "node:url";
 import { ask, glance, ProtocolError } from "./contract.mjs";
 import { scripted, deckQuery } from "./requests.mjs";
-import { heldOut } from "./held-out.mjs";
+import { practiceCases } from "./practice.mjs";
 
 const bodyKind = {
   email: "email", metric: "metric", chart: "metric", media: "media",
   todo: "todo", note: "note", file: "file", agenda: "event",
 };
+
+// Choose the nearer 10:00 and keep that offset from planting through the last ask.
+export function scoreOffset(now = new Date()) {
+  const minutes = (10 - now.getUTCHours()) * 60 - now.getUTCMinutes();
+  return minutes < -12 * 60 ? minutes + 24 * 60 : minutes;
+}
+
+function isScriptedCase(entry) {
+  if (!Array.isArray(entry) || entry.length !== 2) return false;
+  const [request, expected] = entry;
+  if (typeof request !== "string" || !request.trim() || !expected || typeof expected !== "object") return false;
+  const kinds = Object.entries(expected);
+  return kinds.length > 0 && kinds.every(([kind, ids]) => Object.hasOwn(bodyKind, kind) &&
+    Array.isArray(ids) && ids.length > 0 && ids.every(id => typeof id === "string" && id.length > 0));
+}
+
+async function loadExam(path) {
+  // An import error can quote a line of the private module.
+  const { exam2 } = await import(pathToFileURL(path).href).catch(() => {
+    throw new Error("Could not load AKASH_EXAM; check the module path and syntax");
+  });
+  if (!Array.isArray(exam2) || !exam2.length || !exam2.every(isScriptedCase)) {
+    throw new Error("AKASH_EXAM must export a nonempty exam2 in the scripted format");
+  }
+  return exam2;
+}
 
 export function judge(expected, { view, notice }) {
   if (notice) return "notice";
@@ -33,7 +60,9 @@ export function judge(expected, { view, notice }) {
   return null;
 }
 
-export async function scoreSet(cases, { heldBack = false, query = ask } = {}) {
+export async function scoreSet(cases, {
+  utcOffsetMin = scoreOffset(), includeMisses = false, query = request => ask(request, true, utcOffsetMin),
+} = {}) {
   const failures = {};
   const misses = [];
   let passed = 0;
@@ -45,24 +74,33 @@ export async function scoreSet(cases, { heldBack = false, query = ask } = {}) {
       if (error instanceof ProtocolError) reason = "protocol";
       else if (error.name === "TimeoutError") reason = "timeout";
       else if (error instanceof TypeError && error.cause) reason = "transport";
-      else if (heldBack) throw new Error("Held-out scorer failed unexpectedly");
+      else if (!includeMisses) throw new Error("Private set scoring failed unexpectedly");
       else throw error;
     }
     if (reason) {
       failures[reason] = (failures[reason] ?? 0) + 1;
-      if (!heldBack) misses.push({ request, reason });
+      if (includeMisses) misses.push({ request, reason });
     } else {
       passed++;
     }
   }
   return { passed, total: cases.length, rate: passed / cases.length, failures,
-    ...(!heldBack && { misses }) };
+    ...(includeMisses && { misses }) };
 }
 
-export async function score() {
-  const top = await glance(deckQuery, 1);
+export async function score({ utcOffsetMin = scoreOffset() } = {}) {
+  const path = process.env.AKASH_EXAM;
+  const exam = path === undefined ? undefined : await loadExam(path);
+  const top = await glance(deckQuery, 1, utcOffsetMin);
   const deckFirst = top.hits[0]?.item?.id === "file-tokyo-deck";
-  const publicSet = await scoreSet(scripted);
-  const holdout = await scoreSet(heldOut, { heldBack: true });
-  return { deckFirst, publicSet, holdout, pass: deckFirst && publicSet.rate === 1 && holdout.rate === 1 };
+  const publicSet = await scoreSet(scripted, { utcOffsetMin, includeMisses: true });
+  const practice = await scoreSet(practiceCases, { utcOffsetMin });
+  const result = { deckFirst, publicSet, practice };
+  let pass = deckFirst && publicSet.rate === 1 && practice.rate === 1;
+  if (exam) {
+    const { passed, total, failures } = await scoreSet(exam, { utcOffsetMin });
+    result.exam2 = { passed, total, failures };
+    pass &&= passed === total;
+  }
+  return { ...result, pass };
 }

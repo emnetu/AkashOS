@@ -1,7 +1,7 @@
 export const address = "127.0.0.1:7805";
 export const origin = `http://${address}`;
 export const offset = () => -new Date().getTimezoneOffset();
-export const bootPath = () => `/api/boot?utc_offset_min=${offset()}`;
+export const bootPath = (utcOffsetMin = offset()) => `/api/boot?utc_offset_min=${utcOffsetMin}`;
 
 export class ProtocolError extends Error {}
 
@@ -21,8 +21,8 @@ export async function api(path, method, body) {
   return response;
 }
 
-export async function glance(query, seq) {
-  const response = await api("/api/glance", "POST", { query, seq, utc_offset_min: offset() });
+export async function glance(query, seq, utcOffsetMin = offset()) {
+  const response = await api("/api/glance", "POST", { query, seq, utc_offset_min: utcOffsetMin });
   const result = await response.json();
   if (result.seq !== seq || !Array.isArray(result.hits) ||
       !Number.isSafeInteger(result.took_us) || result.took_us < 0) {
@@ -31,10 +31,10 @@ export async function glance(query, seq) {
   return result;
 }
 
-export async function ask(request, composeLocally = true) {
+export async function ask(request, composeLocally = true, utcOffsetMin = offset()) {
   const response = await api("/api/ask", "POST", {
     ask: { type: "request", request },
-    utc_offset_min: offset(),
+    utc_offset_min: utcOffsetMin,
     compose_locally: composeLocally,
   });
   return events(await response.text());

@@ -1,7 +1,7 @@
-// Quality only. Do not put these prompts, ids or per-case results in reports.
+// The first exam is open for practice. Keep individual cases out of reports.
 import { important, replies, overdue, today, kura, weekend, moth } from "./requests.mjs";
 
-export const heldOut = [
+export const practiceCases = [
   ["Is there anything high priority in my inbox?", { email: important }],
   ["Who is still waiting for me to write back?", { email: replies }],
   ["Dig out the message from Slow Objects asking for a quote.", { email: ["email-press-embargo"] }],

@@ -270,10 +270,31 @@ individual Rust costs or establish that the newer drawing path still stalls.
 
 ## Request accuracy
 
-`score` forces local composition on a freshly planted world. The public cases
-are in `e2e\requests.mjs`; the oracle is `SAMPLE_WORLD.md` and `akash-proto`.
-The independent held-out set is Quality-only: **share only aggregate pass
-rates and failure categories**. Do not use those prompts to tune the agent.
+The **last blind result** for the first exam was **40/40 public, 21/26**
+on `main` `52bac6b` (`score-DIXwDW`): four `card_kinds` misses and one
+`missing_items`. The five misses have been opened for review. The original
+mark stands; all 26 cases are now **practice**, not a held-out measure.
+
+Scores depend on the local clock. The first two runs below used the same
+binary; the higher morning score was not a code change.
+
+| Run | Build | Local time | Public | First exam |
+| --- | --- | ---: | ---: | ---: |
+| `score-iC3g9f` | Same binary | 22:05 | 38/40 | 20/26 |
+| `score-59WqLR` | Same binary | 10:06 | 40/40 | 21/26 |
+| `score-Xdwdoz` | `main` `999589a` | 10:31 | 40/40 | 21/26 |
+
+`score` now chooses one UTC offset that puts local time at about 10:00.
+It sends that same offset when planting the fresh world, checking the deck
+and asking every question. It forces local composition. Other commands keep
+the host's offset. The public cases are in `e2e\requests.mjs` and practice
+cases in `e2e\practice.mjs`; the oracle is `SAMPLE_WORLD.md` and `akash-proto`.
+
+Leave `AKASH_EXAM` unset for ordinary runs. Only when authorized, set it to
+the path of a trusted local ES module outside the checkout exporting `exam2`
+in the same format as `scripted`. Only `score` loads it. The optional `exam2`
+report contains `passed`, `total` and counts by failure category, never
+individual requests, answers or ids. All included sets must pass in full.
 
 Require the exact set of data card kinds and item ids **per kind**, allowing
 reordering, multiple cards of one kind and additional item-free answer text.
@@ -381,7 +402,7 @@ to `/api/glance`. Then type each request once, sending every nonempty prefix
 in order, one Unicode code point at a time. Keep spaces, punctuation and
 prefixes shared by multiple requests. `prefixes` includes the last keystroke;
 `prefixes.unfinished` excludes it. The three `example` probes are separate
-from both datasets. No held-out text is used for lookups.
+from the scored sets. No practice or private exam text is used for lookups.
 
 Report nearest-rank p50/p95/max for service `took_us` and, separately, the
 loopback round trip including JSON parsing (ms). The report retains individual

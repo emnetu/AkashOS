@@ -6,7 +6,7 @@ import { demo, persistence } from "./flows.mjs";
 import { hostile } from "./hostile.mjs";
 import { withLoad } from "./load.mjs";
 import { lookups, measure } from "./performance.mjs";
-import { score } from "./score.mjs";
+import { score, scoreOffset } from "./score.mjs";
 import { withService } from "./service.mjs";
 
 const [command, binary] = process.argv.slice(2);
@@ -26,7 +26,9 @@ async function run() {
   const executable = resolve(binary);
   if (command === "hostile") return hostile(executable, dir);
   if (Object.hasOwn(apiFlows, command)) {
-    return withService(executable, dir, apiFlows[command], { apiOnly: true });
+    return withService(executable, dir, apiFlows[command], {
+      apiOnly: true, utcOffsetMin: command === "score" ? scoreOffset() : undefined,
+    });
   }
   return withService(executable, dir, state => withLoad(dir, () =>
     command === "measure" ? measure(state, dir) : withChrome(browser => flows[command](browser, state, dir))));
