@@ -6,7 +6,10 @@ use leptos::prelude::*;
 use super::question::{Question, act};
 use crate::{
     canvas::cards::format::{Clock, capital, typeset},
-    world::state::{Thing, World},
+    world::{
+        areas,
+        state::{Thing, World},
+    },
 };
 
 /// Where something in an answer leads.
@@ -50,11 +53,12 @@ impl Way {
         }
     }
 
-    pub fn there(deed: Deed) -> Self {
-        Self {
-            to: To::There(deed),
+    /// To what a record opens. There is none where this window can't show it yet.
+    pub fn there(deed: &Deed) -> Option<Self> {
+        areas::missing(deed).is_none().then(|| Self {
+            to: To::There(deed.clone()),
             title: String::new(),
-        }
+        })
     }
 
     /// What kind of way it is, and to which item, for whoever tests the window.

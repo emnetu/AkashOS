@@ -4,7 +4,7 @@
 use leptos::{either::Either, html, prelude::*};
 
 use super::{
-    flag, layout,
+    answers, flag, layout,
     layout::{FRAME, GAP},
     measure,
     state::{Place, World},
@@ -65,13 +65,18 @@ pub fn Ground(place: Place) -> impl IntoView {
             aria-label=move || place.called()
             style=style
         >
-            <div class="w-head" node_ref=head>
+            <div
+                class="w-head"
+                node_ref=head
+                style:visibility=move || if world.has_heading(place) { "visible" } else { "hidden" }
+            >
                 <h2 class="w-name">
                     <Name place />
                 </h2>
                 {move || {
                     if place.desk {
-                        Either::Left(view! { <p class="w-line">"Answers you keep stand here."</p> })
+                        let kept = move || answers::on_desk(world, place);
+                        Either::Left(view! { <p class="w-line">{kept}</p> })
                     } else {
                         Either::Right(view! { <flag::Standing place /> })
                     }
