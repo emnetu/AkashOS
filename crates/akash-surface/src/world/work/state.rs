@@ -20,6 +20,7 @@ use super::{
         stream::{StreamEvent, StreamRequest},
     },
     find::{FILE, Find},
+    service,
     spot::Refusal,
     start::Start,
     text::{Span, Spot, Target, Text, moved, split},
@@ -557,7 +558,7 @@ impl Work {
                 path: file.path.get_value(),
                 allow_private: file.private.get_value(),
             };
-            let answer = live::post::<ProjectFile>("/api/live/read", &question, None).await;
+            let answer = service::ask::<ProjectFile>("/api/live/read", &question, None).await;
             // A later question has taken over.
             if file.asked.get_value() != turn {
                 return;

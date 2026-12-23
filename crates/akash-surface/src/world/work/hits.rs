@@ -65,6 +65,8 @@ const IN_PATH: u8 = 85;
 const SIMILAR: u8 = 65;
 /// Similar names only help when there is little else.
 const FEW: usize = 5;
+/// Among names alone, one that fits far worse than the best is only in the way.
+const FAR: u8 = 10;
 
 /// How many characters of a line show before a match, and after it.
 const BEFORE: usize = 24;
@@ -155,7 +157,7 @@ impl Hunt {
 
     /// The rows for these words. `known` says something about a file by its path.
     pub fn listed(&self, words: &Words, known: impl Fn(&Name) -> Option<String>) -> Listed {
-        let names = self.names_for(words);
+        let mut names = self.names_for(words);
         let named = |name: &Name| {
             let about = known(name).map(|about| (about, false));
             let row = row(&name.path, "", about.into_iter().collect());
@@ -166,6 +168,8 @@ impl Hunt {
             (row, goal)
         };
         if !words.lines {
+            let best = names.first().map_or(0, |name| name.score);
+            names.retain(|name| name.score + FAR >= best);
             return Listed {
                 rows: names.iter().map(named).collect(),
                 names: names.len(),
@@ -427,6 +431,24 @@ mod tests {
             ..hunt
         };
         assert_eq!(titles(&hunt, &only_names), ["board.rs"]);
+    }
+
+    #[test]
+    fn among_names_alone_only_the_good_ones_show() {
+        let only_names = Words {
+            lines: false,
+            ..words("timeta")
+        };
+        let names = vec![
+            name("src/terminal.rs", 55),
+            name("src/timetable.rs", 95),
+            name("timetables/readme.md", 85),
+        ];
+        let hunt = Hunt {
+            words: Some(only_names.clone()),
+            ..found("timeta", names, Vec::new())
+        };
+        assert_eq!(titles(&hunt, &only_names), ["timetable.rs", "readme.md"]);
     }
 
     #[test]
