@@ -93,7 +93,7 @@ impl Services {
 }
 
 /// One damaged record must not keep the rest from the person.
-fn readable<T: DeserializeOwned>(space: &str, bytes: &[u8]) -> Option<T> {
+pub fn readable<T: DeserializeOwned>(space: &str, bytes: &[u8]) -> Option<T> {
     serde_json::from_slice(bytes)
         .inspect_err(|_| tracing::warn!(space, "skipped a record that could not be read"))
         .ok()

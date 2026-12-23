@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Video, WebPage};
+use crate::{PlaceId, Video, WebPage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -36,6 +36,8 @@ pub struct LiveCatalog {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrantedProject {
     pub project_id: ProjectId,
+    /// The same project after a restart, when it has a new `project_id`.
+    pub place: PlaceId,
     pub name: String,
 }
 
