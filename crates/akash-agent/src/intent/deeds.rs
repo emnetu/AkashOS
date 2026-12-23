@@ -305,6 +305,16 @@ fn has(row: &str, word: &str) -> bool {
     row.split_whitespace().any(|w| w == word)
 }
 
+/// Whether this could be an instruction with a slip in it. Most requests start with a word that
+/// rules it out, and correcting the rest takes time.
+pub(crate) fn could_slip(words: &[Word]) -> bool {
+    let first = plain(words).first();
+    first.is_some_and(|w| {
+        let known = lexicon().knows(&w.text) || lexicon().english(&w.text);
+        has("open launch start close go", &w.text) || !known && verb_meant(&w.text).is_some()
+    })
+}
+
 /// The verb somebody meant when they mistyped one.
 pub(crate) fn verb_meant(typed: &str) -> Option<&'static str> {
     let verbs = DEEDS

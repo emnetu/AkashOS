@@ -301,7 +301,10 @@ impl Intent {
 
     pub fn read(request: &str, world: &World, day: Day) -> Self {
         let typed = words::request(request);
-        let deed = deeds::read(request, &spelled(&typed, world), world);
+        let deed = deeds::read(request, &typed, world).or_else(|| {
+            let slips = deeds::could_slip(&typed);
+            slips.then(|| deeds::read(request, &spelled(&typed, world), world))?
+        });
         let words = repair(typed, world);
         let mut intent = Reading::new(&words, world, day).finish();
         intent.deed = deed;
@@ -2285,12 +2288,13 @@ impl<'a> Reading<'a> {
         // "Small" says little, but "Small Hours" is a name.
         let beside = |a: usize| {
             let pair = self.words.get(a..a + 2)?;
+            // Looking through every name comes last, as this is asked of every small word.
             let proper = pair.iter().all(|w| w.proper || self.world.proper(&w.text));
-            let known = self.world.phrase(&[&pair[0].stem, &pair[1].stem]);
-            Some(pair[1].gap == Gap::Space && proper && known)
+            let together = pair[1].gap == Gap::Space && proper;
+            Some(together && self.world.phrase(&[&pair[0].stem, &pair[1].stem]))
         };
-        let name = beside(i) == Some(true) || i > 0 && beside(i - 1) == Some(true);
-        if small && at.len() == 1 && name {
+        let name = || beside(i) == Some(true) || i > 0 && beside(i - 1) == Some(true);
+        if small && at.len() == 1 && name() {
             return self.topic(at, 1.0, 1.0);
         }
         if spent || at.len() > 1 && !leans || small {
