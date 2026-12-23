@@ -445,7 +445,7 @@ motion. No changes to your cards or frame.
 - `NoticeReason::UsageLimit` is new, for too many requests or a used-up plan. With ChatGPT sign-in, make "Manage usage" the
   main action. For anyone else, suggest trying later. `ProviderRejected` now means only a refusal.
 - The return page: the service handles the transaction, then redirects to `/#connected` or `/#connection-failed` with no
-  values. Draw both. I will build that route when the Agent owner delivers the sign-in, so nothing is needed from System.
+  values. Draw both. The Agent owner builds that route together with the sign-in, so nothing is needed from System.
 - I changed one line in your uncommitted `connections.rs` (`{ model, account, .. }`) so the build keeps working.
 
 The answer-first launcher is right. I remember Kenji now, and not the colour of the wall.
