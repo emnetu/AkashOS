@@ -73,6 +73,33 @@ fn a_new_day_moves_only_what_the_person_left_alone() {
 }
 
 #[test]
+fn the_revision_tells_when_an_item_changed() {
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    let mut last = fs.revision();
+    let mut went_up = || {
+        let before = std::mem::replace(&mut last, fs.revision());
+        before < last
+    };
+    fs.prepare_sample_world(OFFSET_MIN).unwrap();
+    assert!(went_up());
+    fs.put(own_note()).unwrap();
+    assert!(went_up());
+
+    fs.prepare_sample_world(OFFSET_MIN).unwrap();
+    fs.put(own_note()).unwrap();
+    fs.remove(&"note-missing".into()).unwrap();
+    fs.set_record("canvas", "a", b"pinned").unwrap();
+    assert!(!went_up());
+
+    fs.remove(&own_note().id).unwrap();
+    assert!(went_up());
+    kernel.set_now_ms(NOW + DAY);
+    fs.prepare_sample_world(OFFSET_MIN).unwrap();
+    assert!(went_up());
+}
+
+#[test]
 fn a_store_in_use_is_left_without_a_sample_world() {
     let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
     let fs = AkashFs::open(kernel).unwrap();
