@@ -3,11 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{SessionId, TerminalCursor, TerminalEvent};
+use crate::{MachineReading, SessionId, TerminalCursor, TerminalEvent};
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StreamRequest {
+    /// Opt in to the latest reading and, on the first update, the preceding hour.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub machine: bool,
     #[serde(default)]
     pub terminals: Vec<TerminalCursor>,
 }
@@ -16,6 +19,10 @@ pub struct StreamRequest {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum StreamEvent {
+    Machine {
+        #[serde(flatten)]
+        reading: MachineReading,
+    },
     Terminal {
         session_id: SessionId,
         #[serde(flatten)]

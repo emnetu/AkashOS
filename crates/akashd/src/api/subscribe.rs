@@ -23,6 +23,22 @@ pub(super) async fn subscribe(
 ) -> Reply<Response> {
     let mut sources = Sources::new();
     terminals(&s.live, request.terminals, &mut sources)?;
+    if request.machine {
+        let readings = super::wait(s, |services| {
+            services.kernel.subscribe_machine().map_err(|error| {
+                tracing::error!(%error, "could not start machine readings");
+                Fault::internal()
+            })
+        })
+        .await?;
+        sources.push(
+            stream::unfold(readings, |mut readings| async move {
+                let reading = readings.next().await?;
+                Some((StreamEvent::Machine { reading }, readings))
+            })
+            .boxed(),
+        );
+    }
     if sources.is_empty() {
         return Err(Fault::new(
             StatusCode::UNPROCESSABLE_ENTITY,

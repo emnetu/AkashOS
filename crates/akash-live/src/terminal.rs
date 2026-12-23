@@ -13,8 +13,8 @@ use std::{
 
 use akash_kernel::Terminal;
 use akash_proto::{
-    SessionId, TerminalClose, TerminalCursor, TerminalEvent, TerminalInput, TerminalOpen,
-    TerminalOutput, TerminalResize, TerminalSession, TerminalSize,
+    MachineOwner, SessionId, TerminalClose, TerminalCursor, TerminalEvent, TerminalInput,
+    TerminalOpen, TerminalOutput, TerminalResize, TerminalSession, TerminalSize,
 };
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
@@ -68,9 +68,17 @@ impl Workspace {
             session_id: SessionId(random_id(self.kernel.as_ref())?),
             size,
         };
-        self.terminals
-            .start(session, grant.terminal(size.cols, size.rows))
-            .await
+        let owner = MachineOwner::Terminal {
+            session_id: session.session_id.clone(),
+        };
+        let connect = async {
+            let mut pty = grant.terminal(size.cols, size.rows).await?;
+            if !pty.report_usage(&self.kernel.workloads(), owner) {
+                tracing::warn!("workspace usage is unavailable for a terminal");
+            }
+            Ok(pty)
+        };
+        self.terminals.start(session, connect).await
     }
 
     pub async fn input(&self, request: TerminalInput) -> Result<()> {

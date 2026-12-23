@@ -413,6 +413,8 @@ async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_indepen
     assert_eq!(ids, ["gone", "other"]);
     for invalid in [
         json!({}),
+        json!({"machine":false}),
+        json!({"machine":"yes"}),
         json!({"terminals":[{"session_id":"a"},{"session_id":"a"}]}),
         json!({"terminals":[{"session_id":"a","command":"no"}]}),
     ] {
@@ -421,6 +423,43 @@ async fn the_window_stream_requires_a_direct_post_and_ends_stale_cursors_indepen
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }
+}
+
+#[tokio::test]
+async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
+    let app = service().await;
+    let path = "/api/stream";
+    let only = post(&app, path, json!({"machine":true})).await;
+    assert_eq!(only.status, StatusCode::OK);
+    assert_eq!(only.header("content-type"), "application/x-ndjson");
+    assert_eq!(only.header("cache-control"), "no-store");
+    let event = only.json::<Value>();
+    assert_eq!(event["source"], "machine");
+    assert_eq!(event["current"], json!({"scope":"unavailable","at_ms":NOW}));
+    assert_eq!(event["workloads"], json!([]));
+    assert!(
+        event["why_slow"]
+            .as_str()
+            .unwrap()
+            .contains("not available")
+    );
+
+    let mixed = post(
+        &app,
+        path,
+        json!({"machine":true,"terminals":[{"session_id":"gone"}]}),
+    )
+    .await;
+    let lines = std::str::from_utf8(&mixed.body)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(lines.len(), 2);
+    assert!(lines.contains(&event));
+    assert!(lines.iter().any(|line| line["source"] == "terminal"
+        && line["session_id"] == "gone"
+        && line["type"] == "ended"));
 }
 
 #[tokio::test]
