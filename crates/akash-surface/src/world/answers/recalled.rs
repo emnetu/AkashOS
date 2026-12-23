@@ -9,6 +9,7 @@ use super::{
     said::size,
     waiting::{Asked, Nothing},
 };
+use crate::canvas::cards::format::typeset;
 
 /// How the service marks what nobody has confirmed yet.
 const GUESS: &str = "My guess: ";
@@ -19,7 +20,7 @@ const GUESS: &str = "My guess: ";
 pub fn Recalled(body: Body, notice: Notice, from: Option<AnyView>) -> impl IntoView {
     let Some(from) = from else {
         let notice = Notice {
-            title: notice.detail,
+            title: typeset(&notice.detail),
             detail: String::new(),
             ..notice
         };

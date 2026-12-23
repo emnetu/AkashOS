@@ -69,9 +69,10 @@ test("A guess says that it is one, outside the quotation", async () => {
 });
 
 test("What AkashOS asks back is no quotation, and can be asked again", async () => {
-  const back = "Which person, project or detail should I look for?";
+  const back = 'Did you mean "my trains leave from platform 4" or "my trains run on Sundays too"?';
   const page = await asked(back, { kind: "clarify", confidence: "ambiguous" });
-  assert.equal(await page.locator(`${answer} h1`).innerText(), back);
+  const typeset = "Did you mean \u201cmy trains leave from platform 4\u201d or \u201cmy trains run on Sundays too\u201d?";
+  assert.equal(await page.locator(`${answer} h1`).innerText(), typeset);
   assert.equal(await page.locator(`${answer} q`).count(), 0);
   await page.locator(answer).getByRole("button", { name: "Ask again" }).waitFor();
   await page.context().close();
