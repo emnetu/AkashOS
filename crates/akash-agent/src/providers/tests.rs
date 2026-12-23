@@ -1176,6 +1176,7 @@ async fn signed_in_copilot_answers_from_the_seeded_store() {
                 },
                 crate::Here::default(),
                 &|_| None,
+                &|| None,
             )
             .unwrap();
         longest = longest.max(glance.took_us);

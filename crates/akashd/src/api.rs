@@ -8,12 +8,13 @@ mod subscribe;
 
 use std::sync::Arc;
 
-use akash_agent::Here;
+use akash_agent::{Here, Workers};
 use akash_proto::{
     Actor, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody,
     ItemDetail, ItemId, PlaceId, Placement, ProjectId, ProviderId, ProviderStatus, Settings, Spot,
     Viewpoint, WindowProof, WindowTicket, World,
 };
+use akash_run::Agents;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, RawQuery, State},
@@ -223,7 +224,11 @@ async fn glance(
             ..Here::default()
         };
         let files = |project: &ProjectId| services.live.names(project);
-        Ok(Json(services.agent.glance(&request, here, &files)?))
+        let workers = Workers::new(services.agent.clone());
+        // Only Copilot can work on a project so far, and says itself whether it can now.
+        let reader = || Some(ProviderId::Copilot).filter(|id| workers.find(*id).is_ok());
+        let glance = services.agent.glance(&request, here, &files, &reader);
+        Ok(Json(glance?))
     })
     .await
 }
