@@ -235,6 +235,7 @@ dependencies = [
  "akash-kernel",
  "akash-live",
  "akash-proto",
+ "akash-run",
  "anyhow",
  "axum",
  "base64 0.22.1",

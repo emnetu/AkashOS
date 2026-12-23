@@ -21,6 +21,7 @@ use tokio::{sync::watch, time::timeout};
 use crate::{
     Services,
     reply::{Fault, Reply},
+    runs::overlay,
     store::readable,
 };
 
@@ -174,9 +175,10 @@ impl Services {
             if renamed {
                 self.keep(&project.place, &place)?;
             }
-            let standing = self.standings.seen().get(&project.place).cloned();
+            let files = self.standings.seen().get(&project.place).cloned();
+            let agents = self.runs.standing(&project.project_id);
             places.push(Place {
-                standing: standing.unwrap_or_else(quiet),
+                standing: overlay(files.unwrap_or_else(quiet), agents),
                 id: project.place,
                 project: Some(project.project_id),
                 name: place.name,

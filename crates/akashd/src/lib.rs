@@ -3,6 +3,7 @@
 mod api;
 mod guard;
 mod reply;
+mod runs;
 mod store;
 mod stream;
 mod surface;
@@ -20,6 +21,7 @@ use akash_agent::Agent;
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_live::Workspace;
+use akash_run::Runs;
 use axum::{Router, serve::ListenerExt};
 use tokio::{net::TcpListener, sync::oneshot, time::sleep};
 
@@ -34,6 +36,7 @@ struct Services {
     kernel: SharedKernel,
     agent: Agent,
     live: Workspace,
+    runs: Runs,
     standings: world::Standings,
     window: Arc<Window>,
     changing: Mutex<()>,
@@ -58,6 +61,7 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
     let agent = Agent::new(fs.clone(), kernel.clone())?;
     let services = Services {
         window: Window::open(kernel.clone())?,
+        runs: runs::open(&kernel, &live)?,
         fs,
         kernel,
         agent,

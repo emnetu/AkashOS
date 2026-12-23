@@ -12,7 +12,7 @@ use axum::{
 };
 use futures_util::stream::{self, BoxStream, SelectAll, StreamExt};
 
-use super::Shared;
+use super::{Shared, run};
 use crate::reply::{Body, Fault, Reply};
 
 type Sources = SelectAll<BoxStream<'static, StreamEvent>>;
@@ -23,6 +23,9 @@ pub(super) async fn subscribe(
 ) -> Reply<Response> {
     let mut sources = Sources::new();
     terminals(&s.live, request.terminals, &mut sources)?;
+    if let Some(cursor) = request.runs {
+        sources.push(run::follow(s, cursor));
+    }
     if sources.is_empty() {
         return Err(Fault::new(
             StatusCode::UNPROCESSABLE_ENTITY,

@@ -7,7 +7,7 @@
 //! The conversation with a model isn't here: whoever has the sign-in implements [`Agent`]
 //! and gets nothing but a [`Brief`] and a [`Desk`]. See the README for what is guaranteed.
 
-// Until the runs themselves use it, in the next commits.
+// Until results can be applied, in the next commits.
 #![allow(dead_code)]
 
 mod agent;

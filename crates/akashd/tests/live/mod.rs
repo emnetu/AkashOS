@@ -12,7 +12,7 @@ mod isolated;
 const ORIGIN: &str = "http://127.0.0.1:7777";
 const OPEN: &str = "/api/live/terminal/open";
 
-fn request(path: &str, body: Value) -> Request<Body> {
+pub(super) fn request(path: &str, body: Value) -> Request<Body> {
     Request::post(path)
         .header("host", "127.0.0.1:7777")
         .header("origin", ORIGIN)
@@ -23,20 +23,20 @@ fn request(path: &str, body: Value) -> Request<Body> {
         .unwrap()
 }
 
-async fn post(app: &Router, path: &str, body: Value) -> Answer {
+pub(super) async fn post(app: &Router, path: &str, body: Value) -> Answer {
     send(app, request(path, body)).await
 }
 
-async fn boot(app: &Router) -> Boot {
+pub(super) async fn boot(app: &Router) -> Boot {
     call(app, Method::GET, "/api/boot", "").await.json()
 }
 
-async fn granted(kernel: SharedKernel, root: &Path) -> Router {
+pub(super) async fn granted(kernel: SharedKernel, root: &Path) -> Router {
     let router = app(kernel, Surface::Bundled(SURFACE)).unwrap();
     window::opened(router, &window::launcher(&root.join("keys"))).await
 }
 
-fn projects() -> (tempfile::TempDir, SharedKernel) {
+pub(super) fn projects() -> (tempfile::TempDir, SharedKernel) {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = tmp.path();
     let mut kernel = LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0").unwrap();

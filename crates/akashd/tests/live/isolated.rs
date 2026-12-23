@@ -48,7 +48,9 @@ async fn until(stream: &mut BodyDataStream, marker: &str) -> TerminalEvent {
         while let Some(chunk) = stream.next().await {
             let line = chunk.unwrap();
             assert!(line.ends_with(b"\n"));
-            let StreamEvent::Terminal { event, .. } = serde_json::from_slice(&line).unwrap();
+            let StreamEvent::Terminal { event, .. } = serde_json::from_slice(&line).unwrap() else {
+                panic!("only terminals were asked for")
+            };
             match &event.event {
                 TerminalOutput::Screen(screen) if !marker.is_empty() => {
                     if screen
@@ -105,7 +107,10 @@ async fn twelve_terminals(app: &Router, body: &Value, shell: &SessionId) {
         while !pending.is_empty() {
             let line = window.next().await.unwrap().unwrap();
             let StreamEvent::Terminal { session_id, event } =
-                serde_json::from_slice(&line).unwrap();
+                serde_json::from_slice(&line).unwrap()
+            else {
+                panic!("only terminals were asked for")
+            };
             if pending.contains(&session_id) {
                 assert!(matches!(event.event, TerminalOutput::Screen(screen) if screen.full));
                 pending.retain(|id| *id != session_id);
