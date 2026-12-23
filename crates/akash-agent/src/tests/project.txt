@@ -43,6 +43,7 @@
 ## the same without anybody who could read it
 [harbor, nobody] How does the board decide which ferries to show? => find harbor find board; connect copilot
 [harbor, nobody] what does checkout.rs do => find harbor find checkout.rs; connect copilot
+[harbor, nobody] In this project, what does the checkout do when nothing is planned? => find harbor find checkout; connect copilot
 [harbor, nobody] how is the total calculated => find harbor find total; connect copilot
 
 ## from further away
@@ -91,3 +92,9 @@ How does the board decide which ferries to show? => nothing
 [harbor] can you order me a pizza => can't order things yet
 [harbor] explain the state machine => ask harbor; ask
 [harbor] can you explain how the total is worked out => ask harbor; ask
+
+## answered from what AkashOS keeps itself, so nobody has to read the project for it
+[harbor] where did I stop yesterday => ask
+[harbor] What did the agents do last night? => ask
+[harbor] what is using my computer => ask
+[harbor] where is pay_now used => find harbor find pay_now

@@ -25,6 +25,30 @@ its own and removes them. It needs the internet: it fetches busybox to play the 
 container, asks Anthropic about a made-up key and GitHub for a sign-in code that nobody
 will use.
 
+## With a folder to work in
+
+While `AKASH_FOLDERS=1` is set, the start scripts take a folder: `./akash FOLDER`. That
+folder has to be on the computer that runs Docker, so here it is one in the emulated
+computer. These scripts are started like `prove.ps1`, also while AkashOS runs. They make an
+ordinary account there, give it the source of the last commit, and start AkashOS from there
+with a folder of its own:
+
+- `folder.ps1` checks that everything in the folder still belongs to the person, that Git
+  works for them outside AkashOS, and what is still there after a restart and a sudden end.
+  It makes a mistake in a terminal, then deletes everything there, and goes back each time.
+  It also opens another folder of the same name and a linked worktree, and ends without a
+  folder.
+- `workspace.ps1` tries to get out of the workspace. Afterwards AkashOS still works in that
+  folder, which is full of odd things by then.
+
+`worker.sh` starts the container of the tools with one protection missing at a time. It has
+to refuse every time. This uses the one that a folder was started with:
+
+```powershell
+Get-Content -Raw crates\akashd\lab\worker.sh |
+    ssh -F D:\akash-build\lab\ssh_config akash-lab "tr -d '\r' | sh -s akashos-tools"
+```
+
 ## Opening it in another browser
 
 A window gets in with a ticket, which works once, for a minute or two. `lab.ps1` gives
@@ -45,7 +69,12 @@ do. After a restart of AkashOS, both need a new ticket.
 | Linux, Docker Engine, the build, `akashd` in its container | Emulated, many times slower than this PC |
 | Docker's command line, the ssh tunnel, the browser | Directly on Windows |
 
-A time measured inside says what this lab does, not what an ordinary computer does.
+A time measured inside says what this lab does, not what an ordinary computer does. One
+measured from Windows also includes the ssh tunnel, which can stand still for a while: with
+the workspace checks running, one answer took 13.8 s to reach Windows, but none took more
+than 0.92 s when the same was measured inside. And it depends on what else this PC does:
+with its processors 94 % busy, the slowest answer inside took 13.6 s, and starting an empty
+program there up to 5.3 s.
 
 ## Setting it up again
 

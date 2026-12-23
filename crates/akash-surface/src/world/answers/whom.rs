@@ -1,5 +1,5 @@
-//! Who reads a project for a question. What they read goes to their provider, so it's the
-//! model that was chosen, or one that the person lets read for this question.
+//! Who reads a project for a question. The line that was pressed says who it is. But whoever
+//! works without a model was promised that nothing leaves this computer, and is asked first.
 
 use akash_proto::{ProviderId, ProviderState};
 use leptos::prelude::*;
@@ -7,7 +7,7 @@ use leptos::prelude::*;
 use super::{Asks, Body, Here, question::name, waiting::Connect};
 use crate::world::state::World;
 
-/// Whom one can let read, if the chosen model can't.
+/// Who reads if the chosen model can't.
 const OTHER: ProviderId = ProviderId::Copilot;
 
 pub fn connected(world: World) -> Vec<ProviderId> {
@@ -33,7 +33,7 @@ fn who(
     connected: &[ProviderId],
 ) -> Option<ProviderId> {
     let can = |id: &ProviderId| id.works_on_projects() && connected.contains(id);
-    allowed.or(chosen).filter(can)
+    [allowed.or(chosen)?, OTHER].into_iter().find(can)
 }
 
 /// Why nobody reads yet, and where it goes if somebody does.
@@ -49,9 +49,9 @@ fn missing(chosen: Option<ProviderId>, connected: &[ProviderId]) -> Option<Strin
     Some(match chosen {
         _ if connected.is_empty() => "None is connected.".into(),
         None => "You work without one.".into(),
-        Some(id) if !connected.contains(&id) => format!("{} isn’t connected.", name(id)),
-        Some(id) if !id.works_on_projects() => format!("{} can’t read a project yet.", name(id)),
-        Some(_) => return None,
+        Some(_) if connected.contains(&OTHER) => return None,
+        Some(id) if id.works_on_projects() => format!("{} isn’t connected.", name(id)),
+        Some(id) => format!("{} can’t read a project yet.", name(id)),
     })
 }
 
@@ -85,11 +85,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nothing_goes_to_a_model_that_nobody_chose() {
+    fn whoever_works_without_a_model_is_asked_first() {
         let both = [Claude, Copilot];
         assert_eq!(who(None, Some(Copilot), &both), Some(Copilot));
+        assert_eq!(who(None, Some(Claude), &both), Some(Copilot));
+        assert_eq!(who(None, Some(Claude), &[Claude]), None);
         assert_eq!(who(None, None, &both), None);
-        assert_eq!(who(None, Some(Claude), &both), None);
         assert_eq!(who(Some(Copilot), None, &both), Some(Copilot));
         assert_eq!(who(Some(Copilot), None, &[Claude]), None);
     }
@@ -100,10 +101,10 @@ mod tests {
         assert_eq!(said(None, &[]).as_deref(), Some("None is connected."));
         let without = said(None, &[Copilot]);
         assert_eq!(without.as_deref(), Some("You work without one."));
-        let claude = said(Some(Claude), &[Claude, Copilot]);
+        let claude = said(Some(Claude), &[Claude]);
         assert_eq!(claude.as_deref(), Some("Claude can’t read a project yet."));
-        let gone = said(Some(Gpt), &[Claude]);
-        assert_eq!(gone.as_deref(), Some("GPT isn’t connected."));
-        assert_eq!(said(Some(Copilot), &[Copilot]), None);
+        let gone = said(Some(Copilot), &[Claude]);
+        assert_eq!(gone.as_deref(), Some("Copilot isn’t connected."));
+        assert_eq!(said(Some(Gpt), &[Gpt, Copilot]), None);
     }
 }

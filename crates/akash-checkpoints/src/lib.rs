@@ -41,6 +41,8 @@ use tree::{DEEPEST, Node, Walk, Whole};
 /// A larger file isn't kept.
 const MOST_FILE_BYTES: usize = 100 << 20;
 const BEFORE_RESTORE: &str = "Before going back";
+/// What [`Checkpoints::preview`] saves, until something is done with it.
+const LOOKED: &str = "When you looked at earlier versions";
 
 /// A sentence for the person. It can hold the name of a file, so it doesn't belong in a log.
 #[derive(Debug, thiserror::Error)]
@@ -192,7 +194,7 @@ impl Checkpoints {
     ) -> Result<RestorePreview> {
         let (to, history) = (number(project, to)?, history(scope)?);
         self.on_whole(project, |store, marks, folder, meter| {
-            let (seen, now) = self.save_in(store, marks, folder, BEFORE_RESTORE, meter)?;
+            let (seen, now) = self.save_in(store, marks, folder, LOOKED, meter)?;
             let view = store.view()?;
             let (now, then) = (whole(now)?, whole(view.row(to)?)?);
             let plan = Plan {
@@ -327,7 +329,8 @@ impl Checkpoints {
         recovery.ok_or(Error::Unsupported)
     }
 
-    /// The caller holds [`Store::saving`].
+    /// The caller holds [`Store::saving`]. For going back it only matters what is there and
+    /// not when, so then any checkpoint of it is the answer.
     fn save_in(
         &self,
         store: &Store,
@@ -336,23 +339,40 @@ impl Checkpoints {
         note: &str,
         meter: &Meter,
     ) -> Result<(u64, Row)> {
-        let mut rows = store.view()?.rows()?.into_iter();
-        let newest = rows.find_map(|(number, row)| Some((number, row.whole.clone()?, row)));
-        let old = newest.as_ref().map(|(_, whole, _)| whole.root);
+        let rows = store.view()?.rows()?;
+        let wholes = |(number, row): &(u64, Row)| Some((*number, row.whole.clone()?));
+        let newest = rows.iter().find_map(wholes);
         let at_ms = self.kernel.now_ms();
         let walk = Walk::new(store, marks, at_ms, meter)?;
         meter.all(match &newest {
-            Some((_, whole, _)) => whole.inside.amount(),
+            Some((_, whole)) => whole.inside.amount(),
             None => tree::count(folder)?,
         });
-        let saved = walk.save(folder, old)?;
+        let saved = walk.save(folder, newest.as_ref().map(|(_, whole)| whole.root))?;
         let (whole, rest) = saved.ok_or(Error::NoFolder)?;
-        if let Some((number, newest, row)) = newest
-            && newest.root == whole.root
-        {
+        let newest = newest.map(|(number, _)| number);
+        let last = rows.first().map(|(number, _)| *number);
+        let found = rows.into_iter().find(|(number, row)| {
+            // One from a look only gets another name and time while nothing follows it.
+            let named = note == LOOKED || row.note != LOOKED || Some(*number) == last;
+            named
+                && (matches!(note, LOOKED | BEFORE_RESTORE) || Some(*number) == newest)
+                && row.whole.as_ref().is_some_and(|it| it.root == whole.root)
+        });
+        if let Some((number, mut row)) = found {
+            let renamed = row.note == LOOKED && note != LOOKED;
+            if renamed {
+                (row.at_ms, row.note) = (at_ms, note.into());
+            }
             // Repairs what was damaged of it. Usually, nothing is left.
-            if !rest.is_empty() {
-                store.write(|change| change.pieces(&rest))?;
+            if renamed || !rest.is_empty() {
+                store.write(|change| {
+                    change.pieces(&rest)?;
+                    match renamed {
+                        true => change.describe(&*self.kernel, number, &row),
+                        false => Ok(()),
+                    }
+                })?;
             }
             return Ok((number, row));
         }

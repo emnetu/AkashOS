@@ -105,7 +105,10 @@ impl World {
     /// Begins where someone left off, in whatever window is open now: in front of the place
     /// they were in, together with what they keep there if they were looking at it.
     pub fn arrive(&self, left: Camera) {
-        let place = self.place_at(left).filter(|_| left.zoom > NEAR);
+        // An answer nobody kept is gone by now, and the desk without one is an empty screen.
+        let place = self
+            .place_at(left)
+            .filter(|place| left.zoom > NEAR && self.has_heading(*place));
         let at = At {
             place: place.map(|place| place.key),
             thing: None,
