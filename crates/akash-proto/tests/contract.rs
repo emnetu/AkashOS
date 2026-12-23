@@ -57,6 +57,22 @@ fn unknown_cards_layouts_and_drills_are_refused() {
 }
 
 #[test]
+fn a_live_pin_is_only_a_position_and_a_kind() {
+    let pin = json!({"id":"term","x":0.0,"y":8.0,"width":360.0,"z":2,"live":"terminal"});
+    let placed: CanvasPlacement = from_value(pin.clone()).unwrap();
+    assert!(matches!(&placed, CanvasPlacement::Live(_)));
+    assert_eq!(to_value(placed).unwrap(), pin);
+    for field in ["input", "command", "path", "session", "view"] {
+        let mut extra = pin.clone();
+        extra[field] = json!("echo hello");
+        assert!(from_value::<CanvasPlacement>(extra).is_err(), "{field}");
+    }
+    let mut proposal = plan();
+    proposal["live"] = pin;
+    assert!(from_value::<ViewPlan>(proposal).is_err());
+}
+
+#[test]
 fn items_and_events_survive_the_wire() {
     let item = json!({
         "id": "metric-revenue",

@@ -7,10 +7,10 @@ use crate::{DrillTarget, Item, ItemId, ViewSpec};
 /// The offset is the person's local time zone. The first boot plants the sample
 /// world around their local day.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Boot {
+pub struct Boot<P = Placement> {
     pub settings: Settings,
     pub providers: Vec<ProviderStatus>,
-    pub canvas: Vec<Placement>,
+    pub canvas: Vec<P>,
     pub now_ms: i64,
     pub vessel: String,
 }
