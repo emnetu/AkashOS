@@ -749,19 +749,129 @@ async fn dropping_the_response_stream_cancels_a_stalled_provider() {
     assert_eq!(server.calls.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
-#[ignore = "uses a signed-in Copilot CLI and a real model turn"]
-async fn signed_in_copilot_answers_from_the_seeded_store() {
+fn sample_agent() -> Agent {
     let kernel = Arc::new(MemoryKernel::new(1_797_984_000_000).unwrap());
     let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
     fs.prepare_sample_world(0).unwrap();
-    let agent = Agent::new(fs, kernel.clone()).unwrap();
+    Agent::new(fs, kernel).unwrap()
+}
+
+#[test]
+fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
+    let agent = sample_agent();
+    let day = Day {
+        now: agent.kernel.now_ms(),
+        offset: 0,
+    };
+    let ask = Ask::Request {
+        request: "How are preorders going this week?".into(),
+    };
+    let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
+    let input = prompt::input(&mut selection).unwrap();
+    let facts = &input["items"][0]["facts"];
+    let current = &facts["windows"][0];
+    assert_eq!(current["value"], 211.0);
+    assert_eq!(current["best"], json!({"day": 0, "value": 45.0}));
+    assert_eq!(current["worst"], json!({"day": -6, "value": 7.0}));
+    assert_eq!(current["like_for_like"]["change"], "down 7%");
+    assert_eq!(facts["windows"][1]["value"], 205.0);
+    assert!(
+        facts["history"]["whole_series_story"]
+            .as_str()
+            .unwrap()
+            .contains("55")
+    );
+    let plan = serde_json::from_value(json!({
+        "title": "Weekly preorders", "layout": "focus",
+        "summary": "211 so far versus 205 last week. The best day brought 55 orders. Today had 45.",
+        "cards": [{"kind":"metric","items":["metric-preorders"],"window_days":7,
+                   "note":"Down 7% over six comparable days."}]
+    }))
+    .unwrap();
+    let view = selection
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider: ProviderId::Copilot,
+                model: model(ProviderId::Copilot).into(),
+            },
+        )
+        .unwrap();
+    let faults = numbers::check(view.clone(), &selection, &input, false).unwrap_err();
+    assert_eq!(faults.len(), 1);
+    assert!(faults[0].problem.contains("55"));
+    let mut view = numbers::check(view, &selection, &input, true).unwrap();
+    assert_eq!(
+        view.summary.as_deref(),
+        Some("211 so far versus 205 last week. Today had 45.")
+    );
+    assert!(view.cards[0].note.is_some());
+    view.summary = Some("Last week peaked at 55 orders.".into());
+    view.cards[0].note = None;
+    view.cards[0].window_ended_days_ago = Some(7);
+    numbers::check(view, &selection, &input, false).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "uses a signed-in Copilot CLI and one real model turn, without correction"]
+async fn signed_in_copilot_weekly_preorders_pass_the_first_check() {
+    let agent = sample_agent();
+    let ask = Ask::Request {
+        request: "how are preorders going this week?".into(),
+    };
+    let day = Day {
+        now: agent.kernel.now_ms(),
+        offset: 0,
+    };
+    let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
+    let input = prompt::input(&mut selection).unwrap();
+    let provider = ProviderId::Copilot;
+    let live = Model {
+        provider,
+        api: &agent.providers.api,
+        access: timeout(CONNECT_TIMEOUT, copilot::existing_account())
+            .await
+            .unwrap()
+            .unwrap(),
+        kernel: agent.kernel.as_ref(),
+    };
+    let start = agent.kernel.uptime_us();
+    let plan = timeout(
+        TURN_TIMEOUT,
+        live.request(&prompt::system(), &input.to_string()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    eprintln!("Copilot turn: {:.0} ms", agent.elapsed(start));
+    let view = selection
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider,
+                model: model(provider).into(),
+            },
+        )
+        .unwrap();
+    let view = numbers::check(view, &selection, &input, false).unwrap();
+    assert!(
+        view.cards.iter().any(|c| c.window_days == Some(7)
+            && c.items.iter().any(|i| i.id.as_str() == "metric-preorders"))
+    );
+}
+
+#[tokio::test]
+#[ignore = "uses a signed-in Copilot CLI and a real model turn"]
+async fn signed_in_copilot_answers_from_the_seeded_store() {
+    let agent = sample_agent();
     let provider = ProviderId::Copilot;
     timeout(CONNECT_TIMEOUT, copilot::existing_account())
         .await
         .unwrap()
         .unwrap()
-        .protect(kernel.as_ref(), provider)
+        .protect(agent.kernel.as_ref(), provider)
         .unwrap()
         .save(&agent.fs)
         .unwrap();

@@ -52,7 +52,10 @@ wording or choice of items; the view identifies the provider and model.
 
 Generated copy is checked for unsupported numbers (including English number
 words), dates and times against the request, shown items (including the exact
-excerpts sent), counts and metric windows. After one correction, sentences
+excerpts sent), counts and metric windows. The provider gets the current
+and previous window's totals or averages, best and worst readings and
+like-for-like comparisons from `akash-figures`. Whole-history stories are
+background, not evidence for a number in the selected period. After one correction, sentences
 with unsupported figures are dropped and the remaining view is validated
 again. This checks values, not what the model says about them. Other invalid
 output after one correction is a notice.
