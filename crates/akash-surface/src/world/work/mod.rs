@@ -11,6 +11,7 @@ mod draft;
 mod find;
 mod head;
 mod hits;
+mod kept;
 mod lines;
 mod merge;
 mod page;
@@ -23,6 +24,7 @@ mod start;
 mod state;
 mod syntax;
 mod text;
+mod told;
 mod typing;
 
 use akash_proto::{Deed, Offer, ProjectId};

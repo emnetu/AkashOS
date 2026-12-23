@@ -26,7 +26,6 @@ impl Sheet {
             return;
         }
         self.holding.set(false);
-        // The browser tells about a new selection only later.
         self.read_selection();
         let span = self.file.span.get_untracked();
         let kind = event.input_type();
@@ -155,6 +154,7 @@ impl Sheet {
     // The clipboard. Only text without any looks goes in and out.
 
     pub(super) fn copy(&self, event: &ClipboardEvent) -> bool {
+        self.read_selection();
         let span = self.file.span.get_untracked();
         if span.is_caret() {
             return false;
@@ -174,7 +174,6 @@ impl Sheet {
 
     pub(super) fn cut(self: &Rc<Self>, event: &ClipboardEvent) {
         event.prevent_default();
-        self.read_selection();
         if self.copy(event) {
             let span = self.file.span.get_untracked();
             self.write(span.start(), span.end(), "", How::Whole);
