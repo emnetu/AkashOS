@@ -27,6 +27,7 @@ mod service;
 mod spot;
 mod start;
 mod state;
+mod stops;
 mod syntax;
 mod text;
 mod told;
@@ -229,7 +230,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl Shift F", "Find in files"),
     ("Ctrl G", "Go to a line"),
     ("Ctrl S", "Save the file you are in"),
-    ("F6  Shift F6", "Go through the open files"),
+    ("F6  Shift F6", "Go through the open files and their page"),
     ("Alt Up  Alt Down", "Go through files in a comparison"),
 ];
 
