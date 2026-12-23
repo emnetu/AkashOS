@@ -13,13 +13,14 @@ mod deletion;
 mod earlier;
 mod effect;
 mod list;
-#[allow(dead_code)]
 mod load;
+mod machine;
 mod missing;
 mod page;
 mod past;
 mod recall;
 mod row;
+mod running;
 mod saving;
 mod sentences;
 mod settings;
@@ -28,7 +29,9 @@ mod versions;
 
 use std::collections::HashMap;
 
-use akash_proto::{Deed, Item, ItemId, Offer, PastChange, ProviderId, RestoreProject};
+use akash_proto::{
+    Deed, Item, ItemId, MachineQuestion, Offer, PastChange, ProviderId, RestoreProject,
+};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -42,6 +45,7 @@ use super::{
 use back::Back;
 use bin::Bin;
 pub use deletion::Deletion;
+use machine::Machine;
 use saving::Saving;
 pub use settings::is_at_code;
 use undo::Which;
@@ -51,13 +55,14 @@ use versions::Versions;
 pub enum Body {
     Settings,
     Changes,
+    Running,
     Connect(ProviderId),
 }
 
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
-            Self::Settings => Size { w: 440.0, h: 0.0 },
+            Self::Settings | Self::Running => Size { w: 440.0, h: 0.0 },
             Self::Changes => Size { w: 440.0, h: 560.0 },
             Self::Connect(_) => Size { w: 410.0, h: 0.0 },
         }
@@ -67,6 +72,7 @@ impl Body {
         match self {
             Self::Settings => settings::draw(world, thing),
             Self::Changes => changes::draw(world, thing),
+            Self::Running => running::draw(world, thing),
             Self::Connect(id) => connect::draw(world, id),
         }
     }
@@ -79,6 +85,9 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         Deed::ShowSettings { about } => settings::open(world, about),
         Deed::ShowHistory => changes::open(world, false),
         Deed::ShowBin => changes::open(world, true),
+        Deed::ShowMachine {
+            about: MachineQuestion::WhySlow | MachineQuestion::Processor | MachineQuestion::Memory,
+        } => running::open(world),
         Deed::Connect { provider } => connect::open(world, provider),
         Deed::Disconnect { provider } => connect::remove(world, provider),
         // Which one is the newest is only certain once a project is back.
@@ -141,8 +150,10 @@ pub fn wants(world: World, request: &mut StreamRequest) {
 }
 
 pub fn hears(world: World, event: &StreamEvent) {
-    if let StreamEvent::Checkpoints { works, trouble } = event {
-        Versions::of(world).hears(works, trouble);
+    match event {
+        StreamEvent::Checkpoints { works, trouble } => Versions::of(world).hears(works, trouble),
+        StreamEvent::Machine { reading } => Machine::of(world).hears(world, reading),
+        _ => {}
     }
 }
 
@@ -182,6 +193,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
         .map(|meant| asked::offer(meant, &now, &providers))
         .chain(recall::offers(world, words))
         .chain(missing::offers(world, words))
+        .chain(running::offers(world, words))
         .chain(connect::offers(words, &providers))
         .collect()
 }

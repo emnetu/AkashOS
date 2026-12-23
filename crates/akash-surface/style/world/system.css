@@ -116,6 +116,19 @@
   padding: 0 var(--w-2);
 }
 
+/* The name of a project can be longer than the page is wide. */
+.w :is(.w-system-filters, .w-system-answers, .w-system-change) :is(.primary, .secondary) {
+  max-width: 100%;
+  padding-block: var(--w-1);
+  line-height: var(--w-tight);
+  text-align: left;
+  white-space: normal;
+}
+
+.w :is(.w-system-filters, .w-system-answers, .w-system-change) kbd {
+  flex: none;
+}
+
 .w .w-system-filters [aria-pressed="true"] {
   background: var(--action-wash);
   box-shadow: inset 0 0 0 1px var(--pressable);
@@ -211,6 +224,55 @@
   flex-wrap: wrap;
   gap: var(--w-2);
   margin-top: var(--w-2);
+}
+
+.w-system-answers .primary {
+  margin: 0;
+}
+
+/* What is running: its share, who it is, its memory. What someone can do stands below. */
+.w-system-running .w-system-lines {
+  max-height: 26em;
+}
+
+/* The page's frame shows who has the caret already. */
+.w .w-system-running .w-system-lines:focus-visible {
+  outline: none;
+}
+
+/* Below the words of the headings. */
+.w-system-running > .w-system-note {
+  padding: var(--w-2) calc(var(--w-3) + var(--w-2));
+}
+
+.w-system-lines + .w-system-note {
+  padding-top: 0;
+}
+
+.w-system-load {
+  grid-template-columns: 2.9em 1fr auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.w-system-load > :first-child {
+  text-align: right;
+}
+
+.w-system-load > :nth-child(3) {
+  color: var(--w-ink-2);
+}
+
+.w-system-rest {
+  grid-column: 2 / -1;
+}
+
+/* As tall with a sentence as with buttons, so that the page doesn't change from line to line. */
+.w-system-rest:has(> p, > .w-system-answers) {
+  min-height: calc(var(--height-control) + var(--w-2));
+}
+
+.w .w-system-rest p {
+  margin: var(--w-1) 0 0;
 }
 
 .w-system-note {
