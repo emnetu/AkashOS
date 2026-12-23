@@ -1,4 +1,4 @@
-use akash_proto::{Actor, MemorySource, Remember, Remembered, UndoOutcome};
+use akash_proto::{Actor, AskRequest, MemorySource, Remember, Remembered, UndoOutcome};
 use sha2::{Digest, Sha256};
 
 use crate::{Candidate, Error, Memories, Result, candidate::normalized};
@@ -10,6 +10,20 @@ fn fingerprint(fact: &Remember) -> Result<String> {
 }
 
 impl Memories {
+    pub fn candidate(&self, request: &AskRequest) -> Result<Option<Candidate>> {
+        let Some(context) = &request.memory else {
+            return Ok(None);
+        };
+        let book = self.lock()?;
+        if book.consent.enabled
+            && let Some(line) = Candidate::submitted(&request.ask, context)
+            && !book.declined.contains_key(&fingerprint(&line.fact)?)
+        {
+            return Ok(Some(line));
+        }
+        Ok(None)
+    }
+
     /// Persist the veto before the undo. If interrupted, replaying the undo
     /// is safe and cannot leave a removed sentence eligible for noticing.
     pub fn undo(&self, seq: u64) -> Result<Option<UndoOutcome>> {

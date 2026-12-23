@@ -62,7 +62,7 @@ pub fn reopen() -> Fault {
     )
 }
 
-fn forbidden() -> Response {
+pub(crate) fn forbidden() -> Response {
     Fault::new(
         StatusCode::FORBIDDEN,
         "AkashOS only answers its own window on this computer.",
@@ -77,7 +77,7 @@ pub async fn guard(
 ) -> Response {
     let method = request.method().clone();
     let path = request.uri().path();
-    let memory = path.starts_with("/api/memory/");
+    let memory = path.starts_with("/api/memory/") || path == "/api/ask";
     let route = request.extensions().get::<MatchedPath>().cloned();
     let protected = (path == "/api" || path.starts_with("/api/"))
         && !(path == HEALTH && matches!(method, Method::GET | Method::HEAD))
@@ -117,7 +117,7 @@ pub async fn guard(
 
 // Live actions must come directly from the authenticated page, never a
 // navigation, development proxy, or client which omitted its origin.
-fn direct_post(method: &Method, headers: &HeaderMap) -> bool {
+pub(crate) fn direct_post(method: &Method, headers: &HeaderMap) -> bool {
     method == Method::POST
         && headers.contains_key(header::ORIGIN)
         && !headers.contains_key(FORWARDED_HOST)

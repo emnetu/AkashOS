@@ -3,7 +3,7 @@
 
 use std::{collections::HashSet, sync::LazyLock};
 
-use akash_proto::{Ask, AskMemory, MemoryInput, Remember};
+use akash_proto::{Ask, AskMemory, MemoryInput, MemoryScope, Remember};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::records::validate_fact;
@@ -15,7 +15,7 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    pub fn submitted(ask: &Ask, context: &AskMemory) -> Option<Self> {
+    pub(super) fn submitted(ask: &Ask, context: &AskMemory) -> Option<Self> {
         let Ask::Request { request } = ask else {
             return None;
         };
@@ -35,6 +35,10 @@ impl Candidate {
 
     pub fn words(&self) -> &str {
         &self.fact.sentence
+    }
+
+    pub fn scope(&self) -> &MemoryScope {
+        &self.fact.scope
     }
 
     /// Without a provider only the clearest forms count.

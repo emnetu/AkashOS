@@ -105,7 +105,7 @@ async fn enter(
 
 /// The filesystem and the launcher's search are synchronous, so they run where waiting
 /// is allowed.
-async fn wait<T: Send + 'static>(
+pub(super) async fn wait<T: Send + 'static>(
     services: Arc<Services>,
     work: impl FnOnce(&Services) -> Reply<T> + Send + 'static,
 ) -> Reply<T> {
@@ -228,9 +228,22 @@ async fn glance(
     .await
 }
 
-async fn ask(State(services): Shared, Body(request): Body<AskRequest>) -> Reply<Response> {
-    let provider = wait(services.clone(), |services| {
-        Ok(services.settings()?.provider)
+async fn ask(
+    State(services): Shared,
+    headers: HeaderMap,
+    Body(request): Body<AskRequest>,
+) -> Reply<Response> {
+    if request.memory.is_some() && !crate::guard::direct_post(&axum::http::Method::POST, &headers) {
+        return Ok(crate::guard::forbidden());
+    }
+    let weak = Arc::downgrade(&services);
+    let (request, provider) = wait(services.clone(), move |s| {
+        let _alone = s.alone();
+        let provider = s.settings()?.provider;
+        let line = s.memories.candidate(&request)?;
+        s.conversation
+            .submit(weak, line, provider.filter(|_| !request.compose_locally));
+        Ok((request, provider))
     })
     .await?;
     let kernel = services.kernel.clone();

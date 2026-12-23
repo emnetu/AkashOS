@@ -6,6 +6,42 @@ use super::{
 const SAVE: &str = "/api/memory/remember";
 const CONSENT: &str = "/api/memory/consent";
 const EXPORT: &str = "/api/memory/export";
+const LEAVE: &str = "/api/memory/leave";
+
+fn typed(line: &str) -> Value {
+    json!({"ask":{"type":"request","request":line},
+        "memory":{"input":"typed","scope":{"project":"lake"}}})
+}
+
+#[tokio::test]
+async fn leaving_checks_only_submissions_since_consent() {
+    let app = service().await;
+    let ask = async |line| post(&app, "/api/ask", typed(line)).await;
+    let leave = async || post(&app, LEAVE, json!({})).await.json::<Value>();
+    ask("I always draw maps.").await;
+    enable(&app).await;
+    assert_eq!(leave().await, json!([]));
+    ask("We decided to print in blue.").await;
+    post(&app, CONSENT, json!({"enabled":false})).await;
+    enable(&app).await;
+    assert_eq!(leave().await, json!([]));
+    let words = "I prefer  green labels.";
+    assert_eq!(ask(words).await.status, StatusCode::OK);
+    assert_eq!(
+        post(&app, EXPORT, json!({})).await.json::<Value>(),
+        json!([])
+    );
+    let saves = leave().await;
+    assert_eq!(
+        saves[0]["memory"]["source"],
+        json!({"from":"noticed","words":words})
+    );
+    assert_eq!(
+        saves[0]["memory"]["fact"]["scope"],
+        json!({"project":"lake"})
+    );
+    assert_eq!(leave().await, json!([]));
+}
 
 fn fact(text: &str) -> Value {
     json!({"sentence":text,"scope":"everywhere"})

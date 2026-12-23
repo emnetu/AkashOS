@@ -26,6 +26,7 @@ use crate::{
 
 pub(super) fn routes(api: Routes) -> Routes {
     api.route("/api/memory/status", post(status).layer(SMALL))
+        .route("/api/memory/leave", post(leave).layer(SMALL))
         .route("/api/memory/consent", post(consent).layer(SMALL))
         .route("/api/memory/remember", post(remember).layer(SMALL))
         .route("/api/memory/confirm-guess", post(guess).layer(SMALL))
@@ -81,8 +82,15 @@ async fn status(State(s): Shared, _: Body<Empty>) -> Reply<Response> {
     access(s, |m| m.status().map(Json)).await
 }
 
+async fn leave(State(s): Shared, _: Body<Empty>) -> Reply<Json<Vec<akash_proto::Remembered>>> {
+    crate::conversation::finish(s, None).await.map(Json)
+}
+
 async fn consent(State(s): Shared, Body(choice): Body<MemoryConsent>) -> Reply<Response> {
-    access(s, move |m| {
+    access(s.clone(), move |m| {
+        if !choice.enabled {
+            s.conversation.cancel();
+        }
         m.set_consent(choice)?;
         m.status().map(Json)
     })
@@ -129,8 +137,9 @@ async fn preview(State(s): Shared, Body(target): Body<Forget>) -> Reply<Response
 }
 
 async fn forget(State(s): Shared, Body(yes): Body<ConfirmForget>) -> Reply<Response> {
-    access(s, move |m| {
+    access(s.clone(), move |m| {
         m.forget(&yes.target, &yes.seen)?;
+        s.conversation.cancel();
         Ok(StatusCode::NO_CONTENT)
     })
     .await
