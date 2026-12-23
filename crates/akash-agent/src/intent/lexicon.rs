@@ -32,6 +32,8 @@ pub(crate) enum Sense {
     Missed,
     /// Wants what is connected as well: "prep me for".
     Around,
+    /// Wants what is connected and not the thing itself: "what goes with".
+    Company,
     Not,
     Only,
     All,
@@ -124,7 +126,7 @@ const WORDS: &[(Sense, &str)] = &[
     (
         Sense::Kind(Event),
         "event meeting appointment calendar schedule agenda appt mtg diary itinerary cal
-         what_is_on",
+         what_is_on be_at",
     ),
     (
         Sense::Kind(Media),
@@ -153,7 +155,7 @@ const WORDS: &[(Sense, &str)] = &[
     ),
     (
         Sense::Leans(Todo),
-        "buy pay renew book promise finish",
+        "buy pay renew book promise finish owe",
     ),
     (Sense::Ought, "need_to have_to got_to should must ought supposed_to remember_to"),
     (
@@ -166,7 +168,7 @@ const WORDS: &[(Sense, &str)] = &[
     (Sense::Leans(Metric), "rate percentage percent average total"),
     (
         Sense::State(State::Reply),
-        "reply respond response answer unanswered owe waiting write_back get_back get_back_to
+        "reply respond response answer unanswered waiting write_back get_back get_back_to
          hear_back rsvp ignore wait_for_me wait_on_me",
     ),
     (
@@ -248,7 +250,7 @@ const WORDS: &[(Sense, &str)] = &[
     ),
     (
         Sense::Shape(Shape::Bars),
-        "bar histogram day_by_day each_day every_day daily nightly every_night",
+        "bar histogram day_by_day by_day by_the_day each_day every_day daily nightly every_night",
     ),
     (
         Sense::Shape(Shape::Compare),
@@ -284,7 +286,12 @@ const WORDS: &[(Sense, &str)] = &[
         Sense::Missed,
         "miss catch_up catch_me_up up_to_speed forget while_i_was_away what_is_new",
     ),
-    (Sense::Around, "prep prepare ready background context connected related"),
+    (Sense::Around, "prep prepare ready background context"),
+    (
+        Sense::Company,
+        "go_with goes_with going_with belong_with belongs_with related_to related connected_to
+         connected linked_to linked",
+    ),
     (
         Sense::Not,
         "not no without except excluding exclude other_than apart_from aside_from besides minus
@@ -318,7 +325,7 @@ const WORDS: &[(Sense, &str)] = &[
         "thing stuff item info information detail situation status update issue topic matter
          data bit piece something nothing someone anyone somebody anybody everyone everybody
          person place way kind sort type lot list set group number time version question name
-         part amount minute hour matching corresponding relevant word",
+         part amount minute hour matching corresponding relevant word date",
     ),
     (
         Sense::Quiet,
@@ -547,7 +554,7 @@ const ALIKE: &str = "
     investor advisor
     engineer electronics
     photographer photography
-    photo picture image shot snap
+    photo picture image shot snap photographer
     expensive costly
     water plant
     study studies
@@ -563,7 +570,8 @@ const WIDER: &str = "
     trip flight pack hotel
     travel flight pack hotel
     family dad mum
-    people headcount guest
+    people headcount guest yes
+    guest yes
     party launch opening
     personal home
     private home

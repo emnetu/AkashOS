@@ -184,6 +184,7 @@ impl Answer {
             },
             groups: vec![],
             gap: None,
+            about: None,
             world: self.world.clone(),
         }
     }
@@ -437,7 +438,15 @@ impl Answer {
         }
         if clause.asks(Asks::Free) {
             let free = if self.intent.busy { "No" } else { "Yes" };
-            return format!("{free}, nothing on your calendar{when}");
+            let today = clause
+                .when()
+                .is_some_and(|w| w.back.1 == 0 && w.ahead.1 == 0);
+            let more = if today && self.day.minute(self.day.now) > 12 * 60 {
+                "nothing more"
+            } else {
+                "nothing"
+            };
+            return format!("{free}, {more} on your calendar{when}");
         }
         let who = clause.who().map(|w| {
             let name = self.called(&self.world.people[w].person.name);

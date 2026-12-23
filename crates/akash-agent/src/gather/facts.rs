@@ -113,7 +113,7 @@ impl Quantity {
                 w.gap == Gap::Space
                     && match self {
                         Self::Of(named) => {
-                            named.iter().any(|(n, sure)| *sure > 0.7 && *n == w.stem)
+                            named.iter().any(|(n, sure)| *sure > 0.5 && *n == w.stem)
                         }
                         _ => UNITS.split_whitespace().any(|unit| unit == w.text),
                     }

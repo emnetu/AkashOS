@@ -96,6 +96,12 @@ pub(crate) struct Clause {
     pub asks: Vec<Asks>,
     /// "The flight": one event, the next of its kind.
     pub definite: bool,
+    /// Points back at something earlier in the same request: "the photos from it".
+    pub points: Option<Points>,
+    /// How these numbers should be drawn, and whether that was said after naming them:
+    /// "sleep and focus on one chart".
+    pub shape: Option<Shape>,
+    pub shaped: bool,
 }
 
 /// What sort of answer a request gets.
@@ -129,6 +135,8 @@ pub(crate) struct Intent {
     pub overall: bool,
     /// Wants what is connected as well.
     pub around: bool,
+    /// Wants what is connected, and not the thing itself.
+    pub company: bool,
     /// Wants a yes or a no.
     pub yes_no: bool,
     /// Asks whether something is over and done with: "have I replied".
@@ -233,6 +241,7 @@ impl Clause {
         let costly = |p: &&Part| p.weighs();
         self.order.is_none()
             && self.nth.is_none()
+            && !self.written()
             && self.when().is_some()
             && self
                 .parts
@@ -241,10 +250,17 @@ impl Clause {
                 .all(|p| matches!(p.need, Need::When(_)))
     }
 
+    /// "What did I write", "what am I saying": in the person's own notes.
+    pub fn written(&self) -> bool {
+        self.leans.contains(&(ItemKind::Note, 1.5))
+    }
+
     /// Only small words, or only what to leave out.
     fn dependent(&self) -> bool {
         self.order.is_none()
             && self.nth.is_none()
+            && self.points.is_none()
+            && !self.written()
             && self.parts.iter().all(|p| !p.weighs() || p.not)
     }
 }
@@ -382,8 +398,17 @@ fn plainly(typed: Vec<Word>) -> Vec<Word> {
         let crowd = CROWD.contains(&typed[i].text.as_str()) && JUDGE.contains(&next);
         // "Hear back from" someone is about a reply, not a return.
         let hearing = typed[..i].iter().any(|w| w.stem == "hear");
+        // "How many people are coming" asks for guests.
+        let coming = ["coming", "attending", "invited", "joining"];
+        let guests = CROWD.contains(&typed[i].text.as_str())
+            && typed[i + 1..]
+                .iter()
+                .take(3)
+                .any(|w| coming.contains(&w.text.as_str()));
         let (n, plain) = if crowd {
             (2, "rating")
+        } else if guests {
+            (1, "guests")
         } else if hearing {
             (1, "")
         } else {
@@ -612,6 +637,26 @@ impl<'a> Reading<'a> {
         }
         self.close(false);
         let single = self.single(first);
+        // What is drawn is what came before "on one chart", and what follows "chart".
+        for i in 0..self.intent.clauses.len() {
+            let clause = &self.intent.clauses[i];
+            let shape = clause.shape;
+            if shape.is_none() {
+                continue;
+            }
+            let reach = if clause.shaped {
+                0..i
+            } else {
+                i + 1..self.intent.clauses.len()
+            };
+            let whole = clause.shaped || i == 0;
+            for other in self.intent.clauses[reach].iter_mut().filter(|_| whole) {
+                let together = shape == Some(Shape::Compare);
+                if other.shape.is_none() && (together || other.when().is_none()) {
+                    other.shape = shape;
+                }
+            }
+        }
         let mut intent = self.intent;
         if self.compared && !intent.asks.contains(&Asks::Trend) {
             intent.shape.get_or_insert(Shape::Compare);
@@ -622,8 +667,18 @@ impl<'a> Reading<'a> {
         // "Everyone who" says nothing. "Window seat" does.
         let small = |w: &Word| {
             let senses = lexicon().exact(&w.text).unwrap_or_default();
-            let light =
-                |s: &Sense| matches!(s, Sense::Quiet | Sense::Vague | Sense::Asks(_) | Sense::All);
+            // Nobody writes "photo" on a photo, so "dusk photo" would only find what is about one.
+            let light = |s: &Sense| {
+                matches!(
+                    s,
+                    Sense::Quiet
+                        | Sense::Vague
+                        | Sense::Asks(_)
+                        | Sense::All
+                        | Sense::Kind(_)
+                        | Sense::Format
+                )
+            };
             little(&w.text) || senses.iter().any(light)
         };
         intent.pairs = (self.words.windows(2))
@@ -634,6 +689,7 @@ impl<'a> Reading<'a> {
             if single && clause.count == Count::Unsaid {
                 clause.count = Count::One;
             }
+
             // "Noor's latest" is what she wrote last.
             let bare = clause.kinds().next().is_none() && clause.topics().next().is_none();
             if clause.order == Some(Order::Newest) && clause.who().is_some() && bare {
@@ -684,6 +740,7 @@ impl<'a> Reading<'a> {
                 Some(last) if last.when().is_none() => {
                     last.parts.append(&mut self.clause.parts);
                     last.asks.append(&mut self.clause.asks);
+                    last.shape = last.shape.or(self.clause.shape);
                 }
                 None => return,
                 _ => {}
@@ -703,6 +760,7 @@ impl<'a> Reading<'a> {
         target.leans.extend(clause.leans);
         target.asks.extend(clause.asks);
         target.definite |= clause.definite;
+        target.shape = target.shape.or(clause.shape);
     }
 
     fn part(&mut self, need: Need, at: Range<usize>, gain: f32, cost: f32) -> &mut Part {
@@ -785,6 +843,15 @@ impl<'a> Reading<'a> {
             self.joint(t, None);
         }
         match &self.tokens[t].mark {
+            // "The note about 3am" is about that hour, not from it.
+            Mark::Time(_)
+                if self.before(i) == "about"
+                    && self.words[at.clone()]
+                        .iter()
+                        .any(|w| when::could_name(&w.text) && self.world.knows(&w.stem)) =>
+            {
+                self.topic(at, 1.0, 1.0);
+            }
             Mark::Time(when) => {
                 let mut when = when.clone();
                 // "Better than last week" is about this week, held against the last.
@@ -867,6 +934,18 @@ impl<'a> Reading<'a> {
         let rest = &rest[..until];
         let ones = |t: &Token| matches!(self.text(t.at.start), "one" | "ones");
         let kind = |t: &Token| Self::does(Some(t), Self::is_kind);
+        // "The email, not the task, about the headcount" is all about the email.
+        let goes_on = matches!(
+            self.text(right),
+            "about" | "from" | "for" | "of" | "regarding" | "with" | "to"
+        );
+        if and.is_none() && goes_on {
+            self.close(false);
+            if let Some(last) = self.intent.clauses.pop() {
+                self.clause = last;
+            }
+            return;
+        }
         // "Better or worse", "up or down lately": the right side says nothing of its own.
         let stands = |t: &Token| match &t.mark {
             Mark::Plain => number(self.text(t.at.start)).is_none(),
@@ -1014,6 +1093,10 @@ impl<'a> Reading<'a> {
                     }
                 }
                 Sense::Shape(shape) => {
+                    if self.clause.shape.is_none() {
+                        self.clause.shape = Some(shape);
+                        self.clause.shaped = self.clause.anchored();
+                    }
                     if self.intent.shape != Some(Shape::Compare) {
                         self.intent.shape = Some(shape);
                     }
@@ -1053,6 +1136,12 @@ impl<'a> Reading<'a> {
                     self.intent.around = true;
                     spent = true;
                 }
+                // "The task that goes with it" is about the task.
+                Sense::Company => {
+                    let next = self.tokens.get(t + 1);
+                    self.intent.company |= !Self::does(next, |s| matches!(s, Sense::Points(_)));
+                    spent = true;
+                }
                 // Only if something here goes by that name.
                 Sense::Elsewhere => {
                     let known = self.world.labelled(&self.words[i].stem);
@@ -1074,6 +1163,16 @@ impl<'a> Reading<'a> {
                     }
                     self.intent.missed = true;
                     self.pressed = true;
+                    return;
+                }
+                // "What's on the packing list" is not about the calendar.
+                Sense::Kind(ItemKind::Event)
+                    if self.text(at.end - 1) == "on"
+                        && matches!(self.text(at.end), "the" | "my" | "our" | "that")
+                        && !self.tokens[t + 1..].iter().any(|t| {
+                            Self::does(Some(t), |s| *s == Sense::Kind(ItemKind::Event))
+                        }) =>
+                {
                     return;
                 }
                 Sense::Kind(kind) => {
@@ -1123,6 +1222,28 @@ impl<'a> Reading<'a> {
                     return;
                 }
                 Sense::Only => return,
+                _ => {}
+            }
+        }
+        // "The packing list" is one, "launch day" is when it happens.
+        let after = t.checked_sub(1).and_then(|t| self.tokens.get(t));
+        let named = after.is_some_and(|t| match &t.mark {
+            Mark::Plain => true,
+            Mark::Known(senses) => senses.iter().any(|s| matches!(s, Sense::Leans(_))),
+            _ => false,
+        });
+        if named && self.words[i].gap == Gap::Space {
+            match word {
+                "list" => {
+                    self.clause.leans.push((ItemKind::Note, 1.5));
+                    self.clause.leans.push((ItemKind::File, 1.5));
+                    return self.topic(at, 0.5, 0.0);
+                }
+                "day" | "date" | "night" => {
+                    self.clause.leans.push((ItemKind::Event, 1.5));
+                    self.clause.definite = true;
+                    return;
+                }
                 _ => {}
             }
         }
@@ -1250,6 +1371,8 @@ impl<'a> Reading<'a> {
         self.part(Need::Kind(kind), at, 1.0, 1.0);
         self.clause.count = match self.clause.count {
             Count::Exactly(n) => Count::Exactly(n),
+            // "Theo's last mail" is one message, though "mail" is usually many.
+            Count::One if !last.text.ends_with('s') => Count::One,
             _ if many => Count::Many,
             Count::Unsaid if pointed || opens || self.clause.order.is_some() => Count::One,
             said => said,
@@ -1310,6 +1433,15 @@ impl<'a> Reading<'a> {
         let clauses = || self.intent.clauses.iter().chain([&self.clause]);
         // "How many pages is it" has only named the pages.
         let counting = self.clause.asks(Asks::HowMany) && self.clause.topics().count() < 2;
+        // "Kenji's mail and what I owe him". "That" is more often "that I should know".
+        let last = next.is_none() || self.tokens[t + 1..].len() == 1;
+        let clear = !matches!(word, "that" | "this" | "those" | "these" | "one" | "ones");
+        if self.intent.clauses.iter().any(Clause::anchored) {
+            if clear || last && matches!(self.before(i), "for" | "about" | "with" | "of" | "to") {
+                self.clause.points.get_or_insert(points);
+            }
+            return;
+        }
         let within = match word {
             "it" | "they" | "them" if counting && self.intent.clauses.is_empty() => false,
             "it" | "they" | "them" => clauses().any(Clause::anchored),

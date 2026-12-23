@@ -146,7 +146,8 @@ fn push(token: &str, words: &mut Vec<Word>) {
                     return add(&[head, "not"]);
                 }
                 match token.strip_suffix('s') {
-                    Some(head) if ASKING.contains(&head) => (head, "s"),
+                    // "Its" is a word of its own.
+                    Some(head) if ASKING.contains(&head) && head != "it" => (head, "s"),
                     _ => return add(&[token]),
                 }
             }

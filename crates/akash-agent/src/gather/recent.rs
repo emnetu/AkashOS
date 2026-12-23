@@ -4,7 +4,10 @@ use std::mem::discriminant;
 
 use akash_proto::{ItemBody, ItemId, ItemKind, ViewSpec};
 
-use super::{Answer, Finder, Found, Gap, by_kind, world::Tie};
+use super::{
+    Answer, Finder, Found, Gap, Group, by_kind,
+    world::{Tie, World},
+};
 use crate::intent::{Asks, Clause, Count, Intent, Need, Part, Points, Scope, Shape, State};
 
 #[derive(Debug, Clone)]
@@ -28,6 +31,24 @@ impl Recent {
         })
     }
 
+    /// What one part of a request found, for the parts after it.
+    pub(super) fn of_groups(world: &World, groups: &[Group]) -> Option<Self> {
+        let first = groups.first()?;
+        let shown = groups.iter().flat_map(|g| &g.items);
+        Some(Self {
+            clause: first.clause.clone(),
+            asks: first.clause.asks.clone(),
+            shape: None,
+            scope: Scope::Search,
+            shown: shown.map(|&i| world.items[i].id.clone()).collect(),
+        })
+    }
+
+    /// What it was about.
+    pub(super) fn topics(&self) -> impl Iterator<Item = &Part> {
+        self.clause.topics()
+    }
+
     /// The same request, answered with whatever this view shows.
     pub fn showing(self, view: &ViewSpec) -> Self {
         let items = view.cards.iter().flat_map(|card| &card.items);
@@ -38,7 +59,13 @@ impl Recent {
     }
 
     /// Reads a request that leans on the last answer. `None` when it stands on its own.
-    pub(super) fn carry_on(&self, finder: &Finder<'_>, intent: &mut Intent) -> Option<Found> {
+    /// `within` is for the second half of a request, which leans on the first.
+    pub(super) fn carry_on(
+        &self,
+        finder: &Finder<'_>,
+        intent: &mut Intent,
+        within: bool,
+    ) -> Option<Found> {
         let world = finder.world;
         let shown: Vec<usize> = self.shown.iter().filter_map(|id| world.find(id)).collect();
         let lead = *shown.first()?;
@@ -56,7 +83,7 @@ impl Recent {
         let show = |items: Vec<usize>, clause: &Clause| Found {
             groups: by_kind(world, items, clause),
             scope: Scope::Search,
-            gap: None,
+            ..Found::default()
         };
 
         // "And after that?"
@@ -97,7 +124,9 @@ impl Recent {
             .iter()
             .any(|(kind, _)| *kind == ItemKind::Email);
         let person = intent.points == Some(Points::Person);
-        if person && (anchored || said || intent.asks(Asks::Else)) {
+        let asked = [Asks::Else, Asks::When, Asks::Until];
+        let meant = within || said || asked.iter().any(|a| intent.asks(*a));
+        if person && (anchored || meant) {
             return self.theirs(finder, intent, &clause, &shown);
         }
 
@@ -121,6 +150,10 @@ impl Recent {
             if kinds.is_empty() && clause.who().is_none() && !intent.asks.is_empty() {
                 return Some(show(vec![lead], &clause));
             }
+        }
+
+        if within {
+            return None;
         }
 
         // "Just the unread ones": some of what is already here.
@@ -174,6 +207,13 @@ impl Recent {
         let who = world.by(lead).or(self.clause.who()).or(taking_part)?;
         let mut theirs = clause.clone();
         theirs.count = Count::Unsaid;
+        // "What I owe him" need not say "owe".
+        let doing = |kind: &ItemKind| matches!(kind, ItemKind::Todo | ItemKind::Event);
+        if theirs.leans.iter().any(|(kind, _)| doing(kind)) {
+            for part in theirs.parts.iter_mut().filter(|p| p.spare) {
+                part.cost = 0.0;
+            }
+        }
         theirs.parts.push(Part {
             need: Need::Who(who, Tie::Any),
             gain: 1.2,
@@ -181,16 +221,33 @@ impl Recent {
             ..Part::kind(ItemKind::Email)
         });
         if theirs.kinds().next().is_none() {
-            theirs.parts.push(Part::kind(ItemKind::Email));
+            // "When do I see her", "what do I owe him"
+            let coming = [Asks::When, Asks::Where, Asks::Until];
+            let kind = if coming.iter().any(|a| clause.asks(*a)) {
+                ItemKind::Event
+            } else {
+                let mut leans = clause.leans.clone();
+                leans.sort_by(|a, b| b.1.total_cmp(&a.1));
+                leans.first().map_or(ItemKind::Email, |(kind, _)| *kind)
+            };
+            theirs.parts.push(Part::kind(kind));
         }
         let (mut items, _) = finder.pick(&theirs, intent).ok()?;
         if intent.asks(Asks::Else) {
             items.retain(|i| !shown.contains(i));
         }
+        // "The numbers she liked" are numbers, not a letter that mentions them.
+        let kinds: Vec<ItemKind> = theirs.kinds().collect();
+        if !items
+            .iter()
+            .all(|&i| kinds.contains(&world.items[i].kind()))
+        {
+            return None;
+        }
         Some(Found {
             gap: items.is_empty().then_some(Gap::Nothing),
             groups: by_kind(world, items, &theirs),
-            scope: Scope::Search,
+            ..Found::default()
         })
     }
 
@@ -252,7 +309,12 @@ impl Recent {
         } else {
             Scope::Search
         };
-        Some(Found { groups, scope, gap })
+        Some(Found {
+            groups,
+            scope,
+            gap,
+            about: None,
+        })
     }
 }
 
