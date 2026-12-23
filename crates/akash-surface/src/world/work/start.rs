@@ -105,6 +105,12 @@ impl Start {
             .with(|now| !matches!(now.known, Known::Folder | Known::Trouble(_)))
     }
 
+    /// Whether what changed is known, or about to be.
+    pub fn tells(&self) -> bool {
+        self.now
+            .with(|now| matches!(now.known, Known::Asking | Known::Repository(_)))
+    }
+
     async fn read(self, project_id: ProjectId) {
         let project = ProjectRef {
             project_id: project_id.clone(),
@@ -242,6 +248,8 @@ pub fn Brief(
         let (said, is_late) = start.now.with(|now| match &now.known {
             Known::Repository(_) => None,
             Known::Asking => Some(("Looking at what changed".to_owned(), true)),
+            // Among others, a project with nothing to say only has its name.
+            Known::Folder if !alone.get() => None,
             Known::Folder => Some(("This folder has no Git repository.".to_owned(), false)),
             Known::Trouble(message) => Some((message.clone(), false)),
         })?;
@@ -262,7 +270,7 @@ pub fn Brief(
             now_ms: shell.now_ms.get(),
             offset_min: shell.offset_min,
         };
-        clock.stamp(ms)
+        clock.listed(ms)
     };
     view! {
         <section class="w-work-brief" aria-label="What changed">

@@ -29,7 +29,7 @@ use crate::providers::worker::Halt;
 const SILENCE: Duration = Duration::from_secs(300);
 
 /// What the handlers tell the conversation. They run in tasks of the SDK.
-enum News {
+pub(super) enum News {
     /// A call. It waits until all that the model said before it was heard.
     Began(oneshot::Sender<()>),
     Ended,
@@ -54,7 +54,7 @@ pub(in crate::providers) async fn work(
     converse(kernel, account, config, run, talk).await
 }
 
-async fn talk(
+pub(super) async fn talk(
     session: Arc<Session>,
     desk: Desk,
     news: mpsc::UnboundedReceiver<News>,
@@ -81,7 +81,9 @@ fn ours() -> HashSet<&'static str> {
 
 /// The settings of a conversation that can use the tools of one run, and what its handlers
 /// will have to say.
-fn equipped(desk: &Desk) -> Result<(CreateSessionOptions, mpsc::UnboundedReceiver<News>), Problem> {
+pub(super) fn equipped(
+    desk: &Desk,
+) -> Result<(CreateSessionOptions, mpsc::UnboundedReceiver<News>), Problem> {
     let (news, heard) = mpsc::unbounded_channel();
     let hands = Arc::new(Hands {
         desk: desk.clone(),

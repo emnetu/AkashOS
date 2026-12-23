@@ -1,0 +1,80 @@
+//! How much room an answer takes. The world has to know before anything is drawn.
+
+use akash_proto::{Card, Item, ItemBody, Layout, ViewSpec};
+
+use super::NARROW;
+
+/// As wide as anything gets beside a project.
+pub const WIDE: f64 = 1136.0;
+pub fn width(view: &ViewSpec) -> f64 {
+    let widest = view.cards.iter().map(room).fold(0.0, f64::max);
+    match (view.cards.len(), view.layout) {
+        (0 | 1, _) | (_, Layout::Column) => widest.max(NARROW),
+        (_, Layout::Focus) => widest.max(832.0),
+        _ => WIDE,
+    }
+}
+
+/// The width at which a card is easy to read when it stands alone.
+fn room(card: &Card) -> f64 {
+    let items = card.items.len();
+    match card.variant.as_str() {
+        "digest" if items == 1 => 576.0,
+        "digest" if items == 2 => 900.0,
+        "digest" => WIDE,
+        "inbox" | "list" if items >= 15 => WIDE,
+        "letter" | "lightbox" => 868.0,
+        "timeline" => 608.0,
+        "week" if items > 3 => 1056.0,
+        "event" | "stat" | "goal" => 640.0,
+        "stack" if items == 1 => 440.0,
+        "stack" if items > 4 || items == 3 => 992.0,
+        "stack" | "task" | "preview" | "headline" | "brief" => 704.0,
+        "line" | "compare" | "grid" | "filmstrip" | "covers" => 992.0,
+        "bars" => 832.0,
+        _ => 832.0,
+    }
+}
+
+/// How high a card will be, roughly. It decides where there is room for it.
+pub fn height(card: &Card) -> f64 {
+    let items = card.items.len() as f64;
+    let rows = |of: f64| (items / of).ceil();
+    let text = |item: Option<&Item>| match item.map(|item| &item.body) {
+        Some(ItemBody::Email(mail)) => mail.text.len() as f64,
+        Some(ItemBody::Note(note)) => note.text.len() as f64,
+        _ => 0.0,
+    };
+    match card.variant.as_str() {
+        "digest" => 60.0 + 180.0 * items,
+        "letter" | "page" => (120.0 + text(card.items.first()) / 75.0 * 30.0).min(720.0),
+        "grid" => 220.0 * rows(3.0),
+        "covers" => 240.0 * rows(4.0),
+        "stack" => 200.0 * rows(3.0),
+        "lightbox" => 560.0,
+        "line" | "bars" | "compare" => 320.0,
+        "stat" | "goal" => 160.0,
+        "filmstrip" | "week" | "preview" => 260.0,
+        "headline" | "brief" => 80.0 + card.note.as_ref().map_or(0.0, |it| it.len() as f64 / 3.0),
+        "timeline" => 60.0 + 72.0 * items,
+        "grouped" => 180.0 + 44.0 * items,
+        _ => 100.0 + 48.0 * items.min(12.0),
+    }
+}
+
+pub fn tall(view: &ViewSpec) -> f64 {
+    let all = view.cards.iter().map(height);
+    let pieces = if columns(view) == 1 {
+        all.sum()
+    } else {
+        all.clone().fold(0.0, f64::max).max(all.sum::<f64>() * 0.6)
+    };
+    220.0 + pieces
+}
+
+pub fn columns(view: &ViewSpec) -> usize {
+    match view.layout {
+        Layout::Split | Layout::Board | Layout::Gallery if view.cards.len() > 1 => 2,
+        _ => 1,
+    }
+}

@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use super::{
     merge::{Clash, Hunk, Merge, hunks, merge, rebase, waiting},
     state::File,
-    text::{How, Line, Moved, Span, Spot, Text, behind, same},
+    text::{How, Line, Moved, Span, Spot, Text, behind, join, same},
 };
 use crate::canvas::cards::format::capital;
 
@@ -28,9 +28,10 @@ pub enum Standing {
     Two,
 }
 
-/// One sentence about what just happened to a file, and what takes it back.
+/// What just happened to a file, and what takes it back.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
+    /// Empty when the header says enough.
     pub text: String,
     pub undo: Option<Undo>,
     /// When the next letter may take it away.
@@ -93,6 +94,11 @@ impl Draft {
 
     pub fn is_open(&self) -> bool {
         self.standing.get_untracked() != Standing::Saved
+    }
+
+    /// The text that the typing began from.
+    pub fn base(&self) -> String {
+        self.disk.with_value(|disk| join(&disk.base, false))
     }
 
     /// Something new can come while someone types, so it stays long enough to be read. What
@@ -175,6 +181,17 @@ impl File {
         });
         self.text.update_value(Text::settle);
         self.compare();
+    }
+
+    /// The service ends a file the way it ended before.
+    pub fn end_like(&self, lines: &[Line]) {
+        let before = self.span.get_untracked();
+        let end = |text: &mut Text| text.end_like(lines, before);
+        if self.text.try_update_value(end) == Some(true) {
+            self.span
+                .set(self.text.with_value(|text| text.clamp_span(before)));
+            self.turn.update(|turn| *turn += 1);
+        }
     }
 
     /// A text that was typed before the window closed.

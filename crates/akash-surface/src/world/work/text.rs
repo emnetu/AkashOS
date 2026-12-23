@@ -226,6 +226,13 @@ impl Text {
         }
     }
 
+    pub fn of(lines: Vec<Line>) -> Self {
+        Self {
+            lines,
+            ..Self::default()
+        }
+    }
+
     pub fn lines(&self) -> &[Line] {
         &self.lines
     }
@@ -356,6 +363,28 @@ impl Text {
             old,
             new: self.lines.len() + old - before,
         }
+    }
+
+    /// Ends the text with a line break, or without one, as those lines do. This is a step like
+    /// one that was typed, so that the way back through the typing stays. True if it changed.
+    pub fn end_like(&mut self, lines: &[Line], before: Span) -> bool {
+        let is_broken = |lines: &[Line]| {
+            let last = lines.last().is_some_and(|last| last.text.is_empty());
+            last && lines.len() > 1
+        };
+        let is_wanted = is_broken(lines);
+        if is_broken(&self.lines) == is_wanted {
+            return false;
+        }
+        let end = self.end();
+        if is_wanted {
+            self.replace(end, end, "\n", How::Whole, before);
+        } else {
+            let line = end.line - 1;
+            let from = Spot::new(line, units(self.line(line)));
+            self.replace(from, end, "", How::Whole, before);
+        }
+        true
     }
 
     /// Puts another version of the whole file here. There is no way back through typing.
@@ -623,6 +652,26 @@ mod tests {
         let mut alone = Text::new("one");
         write(&mut alone, 0, 3, "\n");
         assert_eq!(alone.whole(), "one\n");
+    }
+
+    #[test]
+    fn a_line_break_at_the_end_comes_and_goes_as_a_step() {
+        for (typed, saved) in [("one\r\ntwo", "one\r\ntwo\r\n"), ("one\ntwo\n", "one\ntwo")] {
+            let mut text = Text::new("");
+            let start = Spot::default();
+            text.replace(start, start, typed, How::Whole, Span::caret(start));
+            text = Text {
+                past: text.past,
+                ..Text::new(typed)
+            };
+            assert!(text.end_like(&split(saved).0, caret(1, 1)));
+            assert_eq!(text.whole(), saved);
+            assert!(!text.end_like(&split(saved).0, caret(1, 1)));
+            let (_, span) = text.undo().unwrap();
+            assert_eq!((text.whole().as_str(), span), (typed, caret(1, 1)));
+            text.undo().unwrap();
+            assert_eq!(text.whole(), "");
+        }
     }
 
     #[test]

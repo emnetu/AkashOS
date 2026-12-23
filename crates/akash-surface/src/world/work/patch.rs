@@ -149,13 +149,19 @@ impl Sheet {
                     _ => letter.right(),
                 };
                 let edge = 3.0 * EDGE * scale;
-                past(
+                let past = past(
                     caret,
                     caret,
                     view.left() + numbers,
                     view.left() + wide,
                     edge,
-                )
+                );
+                let start = row.get_bounding_client_rect().left();
+                match past < 0.0 && caret - start < wide - edge {
+                    // All of it from the first letter on, if there is room for that.
+                    true => -self.left() * scale,
+                    false => past,
+                }
             }
         };
         if down != 0.0 || across != 0.0 {

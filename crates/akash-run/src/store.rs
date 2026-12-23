@@ -4,8 +4,8 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use akash_kernel::{OnVolume, Volume};
 use akash_proto::{
-    CheckpointId, LeftOut, LeftOutWhy, PracticeStep, RunAgent, RunChangeKind, RunId, RunQuestion,
-    RunState, RunStep, Said,
+    CheckpointId, LeftOut, LeftOutWhy, PracticeStep, RunAbout, RunAgent, RunChangeKind, RunId,
+    RunQuestion, RunState, RunStep, Said,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
@@ -131,10 +131,17 @@ impl Mark {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Record {
     pub run_id: RunId,
+    #[serde(default)]
+    pub name: String,
     /// The project's own lasting name. Its [`ProjectId`](akash_proto::ProjectId) is new after every start.
     pub project: String,
     pub project_name: String,
     pub task: String,
+    #[serde(default)]
+    pub about: Option<RunAbout>,
+    /// The project had other lines there when it started.
+    #[serde(default)]
+    pub unsaved: bool,
     pub by: RunAgent,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub script: Vec<PracticeStep>,

@@ -11,6 +11,7 @@ mod draft;
 mod find;
 mod head;
 mod hits;
+mod kept;
 mod lines;
 mod merge;
 mod page;
@@ -23,6 +24,7 @@ mod start;
 mod state;
 mod syntax;
 mod text;
+mod told;
 mod typing;
 
 use akash_proto::{Deed, Offer, ProjectId};
@@ -98,6 +100,11 @@ pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView>
         });
         view! { <start::Brief work room alone /> }.into_any()
     })
+}
+
+/// Whether that says all there is to say about a project nobody works in.
+pub fn tells(world: World, place: Place) -> bool {
+    place.project.with(Option::is_some) && Area::of(world).work(place).start.tells()
 }
 
 /// The way to any file from further away. In a project its code says so itself.
