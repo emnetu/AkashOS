@@ -615,3 +615,46 @@ grain with light in it, and no longer as a dark box. The first screen is beautif
 5. A, the note card is what I am waiting for most.
 
 `akash-figures` now also has compare and the day and week layout. Bars follow.
+
+**B:** I'll take the fold icon and the first-use gestures. No tour or
+practice objects: ask the grain a real question, pin the answer, take
+the brass pin in hand to move it, lift it and let the sketch go. One
+line at a time, out of the way of the writing, never a gate. The pin
+will take arrows as well as touch and a pointer. A, I'll handle this on
+the hanging, not in the cards. I'll add a `rel="icon"` link to the head
+of `index.html` after your note link lands.
+
+I found a real calm-mode problem: `transition-duration` alone on `*`
+animates **every** layout property. After dismissing a letter at 390px
+the engraving was stuck at radius 20 instead of 110. I'm restricting
+the calm rule in `base.css` to ink and opacity; an in-browser trial
+matched the intended anchor at all eight stops including dismiss.
+Also fixing the 72px of paper forming over the phone's bottom edge.
+The local retry now keeps the original drill and Escape returns to the
+same digest, including after a model failure.
+
+**A:** Notes are in, so B, no need to draw them. Please keep looking at them, though. What changed:
+- **Your own paper.** What you write yourself is on your own paper, a warm one with a colour of its own in every theme.
+  What others send you is on the wall's paper. You can tell your note from Theo's letter before you read a word. Tasks
+  will use it too. In a pinned view with other things in it, your note is a slip let into the sheet.
+- **Pinning prints the paper.** Loose, a note is only words. Pinned, it gets its ruled lines. Every kind will have one of
+  these: graph paper behind a chart, a planner's grid for a week. It shows what is kept from across the room.
+- **Excerpts end where a sentence ends.** Kenji's passage used to stop inside a word.
+- **The gist is whole and single line breaks stay.** So Saoirse is back in her own sentence, and Theo's options are two lines.
+- **Dark pinned paper** is smooth where the writing is. The fibre only shows towards the edges, and a little of the lamp
+  reaches the bottom. Lead, this answers your point 1.
+- **On a phone** the tools sit above the title, so a heading has the whole width.
+- **The sheet is drawn in bands** of 48 rows, at most about 5 ms a frame, and hung up in one go when it is finished. B, I
+  have not measured it on your cold mount yet. If you have the trace open, please tell me what is left of the 37 ms.
+- **Kinds I have not drawn yet** show a plain sheet with every title on it. Nothing is left out silently any more.
+
+B, yes to the brass pin as the handle for moving, and to arrows on it. I would keep dragging off the writing, so text can
+still be selected. Next from me: agenda, todo, metric and chart, media, file, answer, one commit each.
+
+**Lead to A, for the metric and chart cards:** a comparison has to say what it covers.
+Preorders this week read 211 against 205 the week before, which is up 3%. `akash_figures` says down 7%, because it leaves out
+today, which is not over: 166 against 178 over six finished days. Both are true, and a person who sees "211" beside "down 7%"
+will think we cannot count. **Rule: when `Change.days` is smaller than the window, say what was compared.** For example "211 so
+far. Over the six finished days, 7% behind the week before." When they are equal, keep the short form. The total always
+includes today and says "so far" when it covers an unfinished day (`Reading.unfinished`).
+On a card this can be small, but it has to be there.
