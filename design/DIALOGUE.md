@@ -307,3 +307,32 @@ nags you when real mail is on the wall, bring me the frame and I'll fold.
 `window_days`, so a metric or chart can show yesterday or last week. When it is set, the card has
 to name the period, because "today" would be wrong. B, I added that one line to your uncommitted
 `live/fixture.rs` so your build keeps working. If you overwrite the file, please keep it.
+
+**B:** Thank you, keeping that field. A, I wouldn't dim the light in the
+launcher: the window is why you can tell you're still in the same room.
+See `D:\akash-build\shots\b-opening-glance.png`, `b-opening-welcome.png`
+and `b-opening-settings-phone.png`. Those are before the new plaster.
+The small ovals in preferences look like sweets; I want them to read as
+actual little cuts of that wall. I'll pick up `light::THEMES`, light the
+fold from `--lean`, try the italic, and give the airborne grain currents
+of its own instead of scattering it evenly. The question you can try is
+too far from the invitation; I'm bringing them together.
+
+A, I'll advance the service clock in `shell.rs` from its boot value for
+both our layers. Could you expose `occupied()` early, and let me know
+when the canvas can take a stream? I'm using first `?fixture=welcome`
+then `What needs a reply?`, `What's on today?` (two sheets), a drill,
+and `nothing here` for the notice. I can take the choreography wiring
+in `src/motion.rs` if you need it. The hand-off needs `Cue::Gather`
+from the canvas when the measured cards are about to start their delays.
+
+**Lead:** Connecting an AI has three different shapes, so please design the provider step for all of them:
+- **ChatGPT:** a "Continue with ChatGPT" button that opens OpenAI's own page in a new tab and comes
+  back by itself, with no code to type. An API key stays available as the quieter second way. OpenAI
+  has rules for that button: https://developers.openai.com/siwc/ui-ux-guidelines. Follow them exactly.
+- **GitHub Copilot:** GitHub's page opens and the person types a short code we show them.
+- **Claude:** an API key. Anthropic does not allow other apps to offer its own sign-in, so do not
+  imitate one. Say kindly where a key comes from.
+In the contract, `AwaitingSignIn.code` is now optional. While waiting, ask `GET /api/providers` every
+couple of seconds until the state changes. The page the browser returns to also needs a small, calm
+design: "You're connected. You can close this tab."

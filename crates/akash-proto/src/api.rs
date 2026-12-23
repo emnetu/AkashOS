@@ -219,7 +219,8 @@ pub struct ProviderStatus {
 #[serde(rename_all = "snake_case")]
 pub enum ConnectMethod {
     ApiKey,
-    /// The provider's own sign-in page, confirmed with a short code.
+    /// The provider's own sign-in page. Some show a short code to type, others return
+    /// to `GET /auth/callback` when the person is done.
     SignIn,
 }
 
@@ -227,10 +228,11 @@ pub enum ConnectMethod {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ProviderState {
     Disconnected,
-    /// Waiting for the person to finish on the provider's page.
+    /// Waiting for the person to finish on the provider's page, opened from `url`.
     AwaitingSignIn {
         url: String,
-        code: String,
+        /// Shown for the person to type there. `None` when the page comes back by itself.
+        code: Option<String>,
         expires_ms: i64,
     },
     Connected {
