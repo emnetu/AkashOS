@@ -61,7 +61,7 @@ pub struct Draft {
     pub marked: RwSignal<Option<Found>>,
     /// Changes that aren't drawn yet.
     moves: StoredValue<Vec<Moved>>,
-    disk: StoredValue<Disk, LocalStorage>,
+    disk: RwSignal<Disk, LocalStorage>,
     before: StoredValue<Option<Before>, LocalStorage>,
 }
 
@@ -93,7 +93,7 @@ impl Draft {
             last: StoredValue::new(None),
             marked: RwSignal::new(None),
             moves: StoredValue::new(Vec::new()),
-            disk: StoredValue::new_local(Disk::default()),
+            disk: RwSignal::new_local(Disk::default()),
             before: StoredValue::new_local(None),
         }
     }
@@ -104,12 +104,12 @@ impl Draft {
 
     /// The text that the typing began from.
     pub fn base(&self) -> String {
-        self.disk.with_value(|disk| join(&disk.base, false))
+        self.disk.with_untracked(|disk| join(&disk.base, false))
     }
 
     /// The file on disk, as far as this window knows.
     pub fn on_disk(&self) -> Vec<Line> {
-        self.disk.with_value(|disk| disk.saved.clone())
+        self.disk.with(|disk| disk.saved.clone())
     }
 
     /// Something new can come while someone types, so it stays long enough to be read.
@@ -200,7 +200,7 @@ impl File {
             self.text
                 .with_value(|text| stopped(&disk.base, text.lines()))
         };
-        self.draft.disk.with_value(find)
+        self.draft.disk.with_untracked(find)
     }
 
     /// Marks what was changed here last, until someone types again.
@@ -214,7 +214,7 @@ impl File {
     pub fn changes(&self, text: &[Line], at_ms: i64) -> Option<Last> {
         self.draft
             .disk
-            .with_value(|disk| Last::between(&disk.base, text, at_ms))
+            .with_untracked(|disk| Last::between(&disk.base, text, at_ms))
     }
 
     // The file on disk.
@@ -244,7 +244,7 @@ impl File {
 
     /// This is on disk now, and what stands here goes on from it.
     pub fn saved(&self, lines: Vec<Line>) {
-        self.draft.disk.set_value(Disk {
+        self.draft.disk.set(Disk {
             base: lines.clone(),
             saved: lines,
         });
@@ -290,7 +290,7 @@ impl File {
     pub fn meet(&self, theirs: Vec<Line>) -> Option<String> {
         let is_draft = self.draft.is_open();
         let found = self.text.with_value(|text| {
-            self.draft.disk.with_value(|disk| match is_draft {
+            self.draft.disk.with_untracked(|disk| match is_draft {
                 true => merge(&disk.base, text.lines(), &theirs),
                 false => Merge {
                     bring: hunks(text.lines(), &theirs),
@@ -322,7 +322,7 @@ impl File {
                 marked.update(|marked| marked.iter_mut().for_each(|it| it.follow(follow)));
             }
         }
-        self.draft.disk.update_value(|disk| {
+        self.draft.disk.update(|disk| {
             disk.base = rebase(&disk.base, &theirs, &found.clashes);
             disk.saved = theirs;
         });
@@ -349,7 +349,7 @@ impl File {
         };
         let disk = self.draft.disk;
         (
-            disk.with_value(|disk| some(&disk.saved, &place.theirs)),
+            disk.with_untracked(|disk| some(&disk.saved, &place.theirs)),
             self.text.with_value(|text| some(text.lines(), &place.mine)),
         )
     }
@@ -400,12 +400,12 @@ impl File {
     fn choose(&self, choice: impl FnOnce(&mut Disk, &mut Text)) {
         let span = self.span.get_untracked();
         let mine = self.text.with_value(|text| text.lines().to_vec());
-        let base = self.draft.disk.with_value(|disk| disk.base.clone());
+        let base = self.draft.disk.with_untracked(|disk| disk.base.clone());
         self.draft
             .before
             .set_value(Some(Before { mine, base, span }));
         self.text.update_value(|text| {
-            self.draft.disk.update_value(|disk| choice(disk, text));
+            self.draft.disk.update(|disk| choice(disk, text));
         });
         self.span
             .set(self.text.with_value(|text| text.clamp_span(span)));
@@ -418,7 +418,7 @@ impl File {
         let draft = self.draft;
         let mut is_same = false;
         let clashes = self.text.with_value(|text| {
-            draft.disk.with_value(|disk| {
+            draft.disk.with_untracked(|disk| {
                 is_same = same(text.lines(), &disk.saved);
                 match is_same || same(&disk.base, &disk.saved) {
                     true => Vec::new(),
@@ -426,12 +426,9 @@ impl File {
                 }
             })
         });
-        if is_same {
-            draft.disk.update_value(|disk| {
-                if !same(&disk.base, &disk.saved) {
-                    disk.base = disk.saved.clone();
-                }
-            });
+        let is_older = |disk: &Disk| !same(&disk.base, &disk.saved);
+        if is_same && draft.disk.with_untracked(is_older) {
+            draft.disk.update(|disk| disk.base = disk.saved.clone());
         }
         let standing = match (is_same, clashes.is_empty()) {
             (true, _) => Standing::Saved,

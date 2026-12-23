@@ -75,7 +75,7 @@ impl File {
     /// text takes that back. Nothing happens if something else stands there by now.
     pub fn take_back(&self, hunk: &DiffHunk) {
         let before = self.span.get_untracked();
-        let saved = self.draft.on_disk();
+        let saved = untrack(|| self.draft.on_disk());
         let put = |text: &mut Text| {
             let place = place(hunk, &saved, text.lines())?;
             Some(text.put_back(place.new, &saved[place.old], before))
@@ -123,6 +123,7 @@ fn place(hunk: &DiffHunk, saved: &[Line], mine: &[Line]) -> Option<Hunk> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::text::How;
     use super::*;
 
     /// The text after one part of the comparison was taken back.
@@ -149,6 +150,31 @@ mod tests {
         assert_eq!(without("gone\r\nstays\n", "stays\n", 0), "gone\r\nstays\n");
         assert_eq!(without("a\r\nb\n", "ab\n", 0), "a\r\nb\n");
         assert_eq!(without("a", "a\n", 0), "a");
+    }
+
+    #[test]
+    fn the_comparison_follows_whatever_happens() {
+        let owner = Owner::new();
+        owner.set();
+        let file = File::new(1, "src/board.rs");
+        let parts = Memo::new(move |_| file.differences().unwrap().len());
+        file.begin(Text::new("1\n2\n3\n4\n5\n6\n7\n8\n9\n"));
+        assert_eq!(parts.get_untracked(), 0);
+        for (line, letter) in [(0, "a"), (8, "b")] {
+            let spot = Spot::new(line, 1);
+            file.write(spot, spot, letter, How::Typed);
+        }
+        assert_eq!((parts.get_untracked(), file.stopped()), (2, Some(8)));
+
+        // Someone else saves one of the two changes.
+        file.meet(split("1a\n2\n3\n4\n5\n6\n7\n8\n9\n").0);
+        assert_eq!(parts.get_untracked(), 1);
+        file.take_back(&file.differences().unwrap()[0]);
+        assert_eq!((parts.get_untracked(), file.draft.is_open()), (0, false));
+        file.undo();
+        assert_eq!((parts.get_untracked(), file.draft.is_open()), (1, true));
+        file.saved(file.text.with_value(|text| text.lines().to_vec()));
+        assert_eq!(parts.get_untracked(), 0);
     }
 
     #[test]
