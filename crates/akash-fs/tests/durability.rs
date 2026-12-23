@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use akash_fs::{AkashFs, FsError, Query};
+use akash_fs::{AkashFs, FsError, LOGINS, Query};
 use akash_kernel::{Kernel, LinuxKernel, MemoryKernel};
 use akash_proto::{Item, ItemBody, ItemId, Metric, Note, Point, Rollup, Unit};
 
@@ -104,6 +104,41 @@ fn records_are_kept_apart_by_space() {
     assert!(!fs.remove_record("canvas", "b").unwrap());
     assert_eq!(fs.records("canvas").unwrap().len(), 1);
     assert_eq!(fs.record("canvas-old", "a").unwrap().unwrap(), b"other");
+}
+
+/// Looks at the data folder as someone would who copied it.
+#[test]
+fn a_changed_or_removed_login_is_in_none_of_the_data_files() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("logins");
+    let _ = fs::remove_dir_all(&folder);
+    let on_disk = |login: &[u8]| {
+        let mut files = fs::read_dir(folder.join("volumes")).unwrap();
+        files.any(|file| {
+            let bytes = fs::read(file.unwrap().path()).unwrap();
+            bytes.windows(10).any(|part| part == &login[..10])
+        })
+    };
+    let (first, second) = (b"first seal".repeat(900), b"other seal".repeat(90));
+
+    let store = open(&folder);
+    store.set_record(LOGINS, "claude", &first).unwrap();
+    drop(store);
+    assert!(on_disk(&first));
+
+    let store = open(&folder);
+    assert_eq!(store.record(LOGINS, "claude").unwrap().unwrap(), first);
+    store.set_record(LOGINS, "claude", &second).unwrap();
+    drop(store);
+    assert!(on_disk(&second) && !on_disk(&first));
+
+    let store = open(&folder);
+    let kept = [("claude".to_owned(), second.clone())];
+    assert_eq!(store.records(LOGINS).unwrap(), kept);
+    assert!(store.remove_record(LOGINS, "claude").unwrap());
+    assert!(!store.remove_record(LOGINS, "claude").unwrap());
+    drop(store);
+    assert!(!on_disk(&second));
+    fs::remove_dir_all(folder).unwrap();
 }
 
 /// Changes what is on the disk while no store is open.
