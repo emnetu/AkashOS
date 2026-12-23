@@ -4,21 +4,23 @@ use akash_proto::{
     Change, ChangeKind, HistoryPage, ProjectHistory, ProjectId, ProjectRef, Repository,
 };
 use leptos::{prelude::*, task::spawn_local};
-use web_sys::{AbortController, AbortSignal};
 
 use super::{service, state::Work};
 use crate::canvas::cards::format::Clock;
 
 /// As many commits as tell what was done last.
 const COMMITS: usize = 3;
+/// What happens within this time leads to one more look, not to many.
+const GATHER_MS: i32 = 400;
 
 /// The project as the service last told it. It stays while other things show, so the view
 /// is there at once when someone comes back to it.
 #[derive(Clone, Copy)]
 pub struct Start {
     now: RwSignal<Now>,
-    /// Ends the question that is under way.
-    stop: StoredValue<Option<AbortController>, LocalStorage>,
+    /// The project to look at, and how often something happened in it.
+    asked: StoredValue<(u32, Option<ProjectId>)>,
+    looking: StoredValue<bool>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -48,101 +50,105 @@ impl Start {
     pub fn new() -> Self {
         Self {
             now: RwSignal::new(Now::default()),
-            stop: StoredValue::new_local(None),
+            asked: StoredValue::new((0, None)),
+            looking: StoredValue::new(false),
         }
     }
 
+    /// Looks at the project, or once more when the look that goes on is done. The service
+    /// looks into one repository at a time, so nothing here asks twice at once.
     fn read(&self, project_id: ProjectId) {
-        let stop = AbortController::new().ok();
-        let signal = stop.as_ref().map(AbortController::signal);
-        let last = self
-            .stop
-            .try_update_value(|last| std::mem::replace(last, stop));
-        if let Some(last) = last.flatten() {
-            last.abort();
+        self.asked
+            .update_value(|asked| *asked = (asked.0.wrapping_add(1), Some(project_id)));
+        if self.looking.get_value() {
+            return;
         }
+        self.looking.set_value(true);
         let start = *self;
-        let set = move |change: &dyn Fn(&mut Now)| {
-            let mut now = start.now.get_untracked();
-            change(&mut now);
-            if start.now.with_untracked(|was| *was != now) {
-                start.now.set(now);
-            }
-        };
         spawn_local(async move {
-            let signal = signal.as_ref();
-            let is_old = || signal.is_some_and(AbortSignal::aborted);
-            let project = ProjectRef {
-                project_id: project_id.clone(),
-            };
-            let answer = loop {
-                let path = "/api/live/repository";
-                let answer = service::ask::<Repository>(path, &project, signal).await;
-                if is_old() {
-                    return;
+            while let Some((turn, Some(project_id))) = start.asked.try_get_value() {
+                start.look(project_id).await;
+                let is_done = start.asked.try_with_value(|asked| asked.0 == turn);
+                if is_done != Some(false) {
+                    break;
                 }
+                service::wait(GATHER_MS).await;
+            }
+            start.looking.try_set_value(false);
+        });
+    }
+
+    async fn look(&self, project_id: ProjectId) {
+        let project = ProjectRef {
+            project_id: project_id.clone(),
+        };
+        let repository = loop {
+            let path = "/api/live/repository";
+            match service::ask::<Repository>(path, &project, None).await {
+                Ok(repository) => break repository,
                 // A look at a very large project makes everybody else wait.
-                if !matches!(&answer, Err(refused) if refused.status == Some(429)) {
-                    break answer;
-                }
-            };
-            let repository = match answer {
-                Ok(repository) => repository,
+                Err(refused) if refused.status == Some(429) => {}
                 Err(refused) if refused.status == Some(404) => {
-                    return set(&|now| {
+                    return self.set(|now| {
                         now.known = Known::Folder;
                         now.commits.clear();
                     });
                 }
                 // What was known is still better than nothing.
                 Err(refused) => {
-                    return set(&|now| {
+                    return self.set(|now| {
                         if !matches!(now.known, Known::Repository(_)) {
-                            now.known = Known::Trouble(refused.message.clone());
+                            now.known = Known::Trouble(refused.message);
                         }
                     });
                 }
-            };
-            set(&|now| {
-                let commits = repository.commits.iter().take(COMMITS);
-                now.commits = commits
-                    .map(|commit| Commit {
-                        id: commit.id.clone(),
-                        subject: commit.subject.clone(),
-                        authored_ms: now
-                            .commits
-                            .iter()
-                            .find(|known| known.id == commit.id)
-                            .and_then(|known| known.authored_ms),
-                    })
-                    .collect();
-                now.known = Known::Repository(repository.clone());
-            });
-            let has_times = start
-                .now
-                .with_untracked(|now| now.commits.iter().all(|one| one.authored_ms.is_some()));
-            if has_times {
-                return;
             }
-            let question = ProjectHistory {
-                project_id,
-                start: None,
-                path: None,
-                line: None,
-                allow_private: false,
-            };
-            let page = service::ask::<HistoryPage>("/api/live/history", &question, signal).await;
-            if let Ok(page) = page
-                && !is_old()
-            {
-                set(&|now| {
-                    for commit in &mut now.commits {
-                        let known = page.commits.iter().find(|known| known.id == commit.id);
-                        commit.authored_ms = known.map(|known| known.authored_ms);
-                    }
-                });
-            }
+        };
+        self.set(|now| {
+            let commits = repository.commits.iter().take(COMMITS);
+            now.commits = commits
+                .map(|commit| Commit {
+                    id: commit.id.clone(),
+                    subject: commit.subject.clone(),
+                    authored_ms: now
+                        .commits
+                        .iter()
+                        .find(|known| known.id == commit.id)
+                        .and_then(|known| known.authored_ms),
+                })
+                .collect();
+            now.known = Known::Repository(repository);
         });
+        let is_dated = |now: &Now| now.commits.iter().all(|one| one.authored_ms.is_some());
+        if self.now.try_with_untracked(is_dated) != Some(false) {
+            return;
+        }
+        let question = ProjectHistory {
+            project_id,
+            start: None,
+            path: None,
+            line: None,
+            allow_private: false,
+        };
+        let page = service::ask::<HistoryPage>("/api/live/history", &question, None).await;
+        if let Ok(page) = page {
+            self.set(|now| {
+                for commit in &mut now.commits {
+                    let known = page.commits.iter().find(|known| known.id == commit.id);
+                    commit.authored_ms = known.map(|known| known.authored_ms);
+                }
+            });
+        }
+    }
+
+    fn set(&self, change: impl FnOnce(&mut Now)) {
+        let Some(mut now) = self.now.try_get_untracked() else {
+            return;
+        };
+        change(&mut now);
+        if self.now.with_untracked(|was| *was != now) {
+            self.now.set(now);
+        }
     }
 }
 
