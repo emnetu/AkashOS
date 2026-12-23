@@ -1,5 +1,5 @@
-// A question, its answer, and the way back. Needs a service with the sample world. What is
-// kept there is let go.
+// A question, its answer, and the way back. Needs a service with the sample world, with or
+// without a project. What is kept there is let go.
 //
 //   node --test e2e/world/answers.test.mjs
 import assert from "node:assert/strict";
@@ -51,11 +51,12 @@ async function ask(page, words) {
   await still(page);
 }
 
-/// How large text is drawn from where someone stands.
+/// How large text is drawn from where someone stands. From far away there are only names, and
+/// an answer is read up close.
 function size(page) {
   return page.evaluate(() => {
     const head = document.querySelector(".w-head");
-    return head.getBoundingClientRect().width / head.offsetWidth;
+    return head ? head.getBoundingClientRect().width / head.offsetWidth : 1;
   });
 }
 
@@ -141,6 +142,36 @@ test("Whoever goes on typing asks the next question", async () => {
   await ask(page, "show my mail");
   await page.keyboard.type("tasks");
   assert.equal(await page.evaluate(() => document.activeElement.value), "tasks");
+  await page.context().close();
+});
+
+/// The lines above the field for some words, and which of them Enter takes.
+async function lines(page, words) {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type(words);
+  // What is looked for in a project takes a moment, and says so.
+  await page.waitForTimeout(100);
+  await page.waitForFunction(() => !/^Looking in/.test(document.querySelector(".w-found:not([hidden]) span")?.textContent ?? ""));
+  const all = page.getByTestId("entry");
+  return {
+    all: await all.locator("strong").allInnerTexts(),
+    taken: await all.and(page.locator('[aria-selected="true"]')).locator("strong").allInnerTexts(),
+  };
+}
+
+test("What can be done comes before the question, and the question before what was found", async () => {
+  const page = await desk();
+  for (const words of ["make it darker", "can you make it darker?"]) {
+    const { all, taken } = await lines(page, words);
+    assert.deepEqual(taken, ["AkashOS is dark"], words);
+    assert.equal(all.at(-1), "Ask", `“${words}” can be asked too`);
+  }
+  for (const words of ["zebra", "zebra?", "show my mail"]) {
+    assert.deepEqual((await lines(page, words)).taken, ["Ask"], words);
+  }
+  assert.ok(!(await lines(page, "find zebra")).all.includes("Ask"), "Whoever says find isn't asking");
+  clean(page);
   await page.context().close();
 });
 
