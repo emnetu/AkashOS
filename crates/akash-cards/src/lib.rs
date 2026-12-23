@@ -4,7 +4,13 @@
 //! surface, on what arrived. Must stay free of I/O so it compiles to WebAssembly.
 
 use akash_proto::{CardKind, ItemKind, ViewPlan, ViewSpec};
+use serde::Serialize;
 
+mod library;
+
+pub use library::library;
+
+#[derive(Serialize)]
 pub struct CardDef {
     pub kind: CardKind,
     pub name: &'static str,
@@ -17,12 +23,20 @@ pub struct CardDef {
     pub drill: &'static str,
 }
 
+#[derive(Clone, Copy, Serialize)]
 pub struct Accepts {
     pub kinds: &'static [ItemKind],
     pub min: usize,
     pub max: usize,
 }
 
+impl Accepts {
+    pub fn count(&self, count: usize) -> bool {
+        (self.min..=self.max).contains(&count)
+    }
+}
+
+#[derive(Serialize)]
 pub struct Variant {
     pub id: &'static str,
     pub purpose: &'static str,
@@ -36,8 +50,14 @@ pub struct Fault {
     pub problem: String,
 }
 
-pub fn library() -> &'static [CardDef] {
-    &[]
+/// An omitted variant means the first one that fits, never an unknown name.
+pub fn variant(kind: CardKind, id: Option<&str>, count: usize) -> Option<&'static Variant> {
+    library()
+        .iter()
+        .find(|card| card.kind == kind)?
+        .variants
+        .iter()
+        .find(|v| id.is_none_or(|id| v.id == id) && v.accepts.count(count))
 }
 
 /// Fuzzy search over tags, names and purposes, best first.
