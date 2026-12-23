@@ -67,6 +67,8 @@ enum Problem {
     InvalidKey,
     #[error("Could not read or protect the saved connection. Reconnect this provider.")]
     Storage,
+    #[error("The saved connection can no longer be opened. Connect this provider again.")]
+    Unreadable,
     #[error("Connect this provider before asking.")]
     Missing,
     #[error("Install a compatible GitHub Copilot CLI and make it available on PATH.")]
@@ -110,7 +112,7 @@ impl From<Problem> for Notice {
             | Problem::Cli
             | Problem::Interrupted => NoticeReason::ProviderUnreachable,
             Problem::InvalidInput | Problem::InvalidOutput => NoticeReason::InvalidView,
-            Problem::Storage => NoticeReason::Internal,
+            Problem::Storage | Problem::Unreadable => NoticeReason::Internal,
             Problem::RateLimit => NoticeReason::UsageLimit,
             _ => NoticeReason::ProviderRejected,
         };
@@ -235,7 +237,7 @@ impl Agent {
             }
             if matches!(login.status(self.kernel.as_ref()), Ok(Some(_)))
                 || matches!(
-                    Access::load(&self.fs, self.kernel.as_ref(), id)?,
+                    vault::readable(Access::load(&self.fs, self.kernel.as_ref(), id))?,
                     Some(Access::ChatGpt(_))
                 )
             {

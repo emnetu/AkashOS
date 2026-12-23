@@ -585,6 +585,53 @@ async fn sign_out_keeps_only_the_sealed_identifiers_and_a_new_account_requires_a
 }
 
 #[tokio::test]
+async fn records_from_a_backup_without_their_key_need_only_a_new_sign_in() {
+    let server = Server::new().await;
+    let old = server.agent(Arc::new(MemoryKernel::new(NOW).unwrap()));
+    let old_host = start(&old).await["ext_agent_host_id"].clone();
+    let query = server.prepare(&old, json!({})).await;
+    old.finish_sign_in(PORT, &query).await.unwrap();
+    let records = old.fs.records("provider-credentials").unwrap();
+    assert_eq!(records.len(), 2);
+
+    for disconnect_first in [false, true] {
+        let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+        let agent = server.agent(kernel.clone());
+        for (name, sealed) in &records {
+            agent
+                .fs
+                .set_record("provider-credentials", name, sealed)
+                .unwrap();
+        }
+        assert!(matches!(
+            status(&agent).await.state,
+            ProviderState::Failed { .. }
+        ));
+        if disconnect_first {
+            // Nobody can revoke a token that cannot be read.
+            let error = agent.disconnect(GPT).await.unwrap_err();
+            assert_eq!(error.to_string(), Problem::Revocation.to_string());
+            start(&agent).await;
+            agent.disconnect(GPT).await.unwrap();
+        }
+        let host = start(&agent).await["ext_agent_host_id"].clone();
+        assert_ne!(host, old_host);
+        let query = server.prepare(&agent, json!({})).await;
+        assert!(query.contains("client_id="));
+        agent.finish_sign_in(PORT, &query).await.unwrap();
+        drop(agent);
+
+        let agent = server.agent(kernel);
+        assert!(matches!(
+            status(&agent).await.state,
+            ProviderState::Connected { .. }
+        ));
+        agent.disconnect(GPT).await.unwrap();
+        assert_eq!(start(&agent).await["ext_agent_host_id"], host);
+    }
+}
+
+#[tokio::test]
 async fn partial_text_cannot_override_a_limit_outage_or_truncated_stream() {
     let server = Server::new().await;
     let agent = server.agent(Arc::new(MemoryKernel::new(NOW).unwrap()));

@@ -97,8 +97,10 @@ Connection and turn deadlines are 12 and 35 seconds respectively. Dropping
 the response cancels the operation.
 
 Provider records are sealed with XChaCha20-Poly1305, a fresh kernel nonce,
-`Kernel::sealing_key` and the provider as authenticated context. Never include
-credentials, prompts or provider response bodies in diagnostics.
+`Kernel::sealing_key` and the provider as authenticated context. A record
+restored without its key cannot be opened. Its provider says so, and the next
+sign-in or API key replaces it. Never include credentials, prompts or provider
+response bodies in diagnostics.
 
 ## Verification
 
