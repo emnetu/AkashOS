@@ -289,6 +289,68 @@ async fn developer_round() {
     assert_eq!(comparison["partial"], false);
     assert_eq!(comparison["files"], json!([]));
 
+    let path = "crates/akash-kernel/src/project.rs";
+    let start = Instant::now();
+    let before = window
+        .post("read", json!({"project_id":project,"path":path}))
+        .await;
+    let read_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let original = before["text"].as_str().unwrap();
+    let proposed = original.replacen("host paths", "outside paths", 1);
+    assert!(proposed != original);
+    let start = Instant::now();
+    let saved = window
+        .post(
+            "save",
+            json!({
+                "project_id":project,"path":path,"revision":before["revision"],"text":proposed
+            }),
+        )
+        .await;
+    let save_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(fs::read_to_string(copy.join(path)).unwrap() == proposed);
+    let start = Instant::now();
+    let diff = window
+        .post(
+            "diff",
+            json!({
+                "project_id":project,"path":path,"comparison":{"kind":"working"}
+            }),
+        )
+        .await;
+    let diff_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(diff["partial"], false);
+    let lines = diff["files"][0]["hunks"][0]["lines"].as_array().unwrap();
+    assert!(lines.iter().any(|line| line["kind"] == "context"));
+    for (kind, word) in [("removal", "host"), ("addition", "outside")] {
+        let line = lines.iter().find(|line| line["kind"] == kind).unwrap();
+        let span = &line["changed"][0];
+        let start = span["start"].as_u64().unwrap() as usize;
+        let end = span["end"].as_u64().unwrap() as usize;
+        let changed: String = line["text"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .skip(start)
+            .take(end - start)
+            .collect();
+        assert_eq!(changed, word);
+    }
+    let start = Instant::now();
+    let restored = window
+        .post(
+            "undo",
+            json!({
+                "project_id":project,"path":path,"revision":saved["revision"]
+            }),
+        )
+        .await;
+    let undo_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(restored == before && fs::read_to_string(copy.join(path)).unwrap() == original);
+    println!(
+        "round (ms): read={read_ms:.1}, save={save_ms:.1}, diff={diff_ms:.1}, undo={undo_ms:.1}"
+    );
+
     let entries = window
         .post("list", json!({"project_id":hostile,"path":""}))
         .await;

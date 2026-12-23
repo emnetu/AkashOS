@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ProjectId;
+use crate::{ProjectFile, ProjectId};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -10,6 +10,52 @@ pub struct OpenFile {
     pub project_id: ProjectId,
     pub path: String,
     /// Set only after the person chooses to open this private path.
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+/// A 409 from save. Do not discard the proposed editor buffer.
+#[derive(Serialize, Deserialize)]
+pub struct SaveConflict {
+    pub message: String,
+    pub current: ProjectFile,
+    pub proposed: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreatePath {
+    pub project_id: ProjectId,
+    pub path: String,
+    #[serde(default)]
+    pub directory: bool,
+    pub text: Option<String>,
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenamePath {
+    pub project_id: ProjectId,
+    pub path: String,
+    pub to: String,
+    #[serde(default)]
+    pub directory: bool,
+    /// Required for files and forbidden for folders.
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeletePath {
+    pub project_id: ProjectId,
+    pub path: String,
+    #[serde(default)]
+    pub directory: bool,
+    pub revision: Option<String>,
     #[serde(default)]
     pub allow_private: bool,
 }

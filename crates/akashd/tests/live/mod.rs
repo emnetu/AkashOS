@@ -177,12 +177,119 @@ async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
     assert_eq!(changed.text, "other");
     let stale = post(&app, "/api/live/save", save(river, &first.revision)).await;
     assert_eq!(stale.status, StatusCode::CONFLICT);
+    let conflict = stale.json::<akash_proto::SaveConflict>();
+    assert_eq!(conflict.current.text, "other");
+    assert_eq!(conflict.current.revision, changed.revision);
+    assert_eq!(conflict.proposed, "saved");
     assert_eq!(fs::read(&path).unwrap(), b"other");
     let saved = post(&app, "/api/live/save", save(river, &changed.revision)).await;
     let read = post(&app, "/api/live/read", file).await;
     assert_eq!(saved.body, read.body);
     assert_eq!(fs::read(&path).unwrap(), b"saved");
     assert_eq!(fs::read(&other).unwrap(), b"first");
+}
+
+#[tokio::test]
+async fn saves_keep_terminators_and_undo_only_the_revision_the_person_saw() {
+    let (tmp, kernel) = projects();
+    let root = tmp.path().join("river");
+    let app = granted(kernel, tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    for (path, before, proposed, after) in [
+        ("no-final", "one\r\ntwo", "one\nchange\n", "one\r\nchange"),
+        ("lf", "first\n", "two\r\nthree", "two\nthree\n"),
+        (
+            "mixed",
+            "a\r\nb\nc\r\n",
+            "a\nnew\nb\nc\n",
+            "a\r\nnew\r\nb\nc\r\n",
+        ),
+        (".env.example", "example", "sample", "sample"),
+    ] {
+        fs::write(root.join(path), before).unwrap();
+        let mut request =
+            json!({"project_id":id, "path":path,"allow_private":path.starts_with('.')});
+        let read = post(&app, "/api/live/read", request.clone())
+            .await
+            .json::<Value>();
+        request["revision"] = read["revision"].clone();
+        let mut save = request.clone();
+        save["text"] = json!(proposed);
+        let saved = post(&app, "/api/live/save", save).await.json::<Value>();
+        assert_eq!(saved["text"], after);
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), after);
+        assert_eq!(
+            post(&app, "/api/live/undo", request.clone()).await.status,
+            StatusCode::CONFLICT
+        );
+        request["revision"] = saved["revision"].clone();
+        if path.starts_with('.') {
+            let mut denied = request.clone();
+            denied["allow_private"] = json!(false);
+            assert_eq!(
+                post(&app, "/api/live/undo", denied).await.status,
+                StatusCode::FORBIDDEN
+            );
+        }
+        let restored = post(&app, "/api/live/undo", request).await.json::<Value>();
+        assert_eq!(restored, read);
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
+    let (tmp, kernel) = projects();
+    let root = tmp.path().join("river");
+    let app = granted(kernel, tmp.path()).await;
+    let id = &boot(&app).await.live.projects[0].project_id;
+    let folder = json!({"project_id":id,"path":"src","directory":true});
+    assert_eq!(
+        post(&app, "/api/live/create", folder.clone()).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let make = json!({"project_id":id,"path":"src/new","text":"first"});
+    let created = post(&app, "/api/live/create", make.clone())
+        .await
+        .json::<Value>();
+    assert_eq!(
+        post(&app, "/api/live/create", make).await.status,
+        StatusCode::CONFLICT
+    );
+    let nonempty = post(&app, "/api/live/delete", folder.clone()).await;
+    assert_eq!(nonempty.status, StatusCode::CONFLICT);
+    assert!(nonempty.json::<ApiError>().message.contains("empty"));
+    let mut rename = json!({"project_id":id,"path":"src/new","to":"src/moved"});
+    assert_eq!(
+        post(&app, "/api/live/rename", rename.clone()).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    rename["revision"] = created["revision"].clone();
+    let moved = post(&app, "/api/live/rename", rename).await.json::<Value>();
+    assert_ne!(created["revision"], moved["revision"]);
+    let mut delete = json!({"project_id":id,"path":"src/moved","revision":created["revision"]});
+    assert_eq!(
+        post(&app, "/api/live/delete", delete.clone()).await.status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(fs::read(root.join("src/moved")).unwrap(), b"first");
+    delete["revision"] = moved["revision"].clone();
+    assert_eq!(
+        post(&app, "/api/live/delete", delete).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let mut rename = folder;
+    rename["to"] = json!("renamed");
+    assert_eq!(
+        post(&app, "/api/live/rename", rename).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let delete = json!({"project_id":id,"path":"renamed","directory":true});
+    assert_eq!(
+        post(&app, "/api/live/delete", delete).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert!(fs::read_dir(root).unwrap().next().is_none());
 }
 
 #[tokio::test]

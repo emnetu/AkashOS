@@ -78,12 +78,29 @@ and local repository all use the same files. There is no export or copy step.
 | `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked, link, reason, size, changed}` |
 | `read` | `allow_private` (default false) | `{text, revision}` |
 | `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
+| `undo` | Current `revision` | Restored `{text, revision}` |
+| `create` | Optional `text` or `directory: true` | New file, or 204 for a folder |
+| `rename` | `to`, plus `revision` or `directory: true` | File with a new revision, or 204 |
+| `delete` | `revision` or `directory: true` | 204 |
 | `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
+
+Revisions are bound to the grant, path and bytes. No create or rename
+replaces an existing entry. File mutations require editable text and its
+current revision. Only empty folders can be deleted until there is a
+whole-project checkpoint. All edits to private names require the same
+explicit `allow_private: true` as `read`.
+
+Saves preserve LF/CRLF, the final-newline convention and execute bits.
+On 409 `{message, current: {text, revision}, proposed}` keep the editor
+buffer and compare it to `current`; never retry automatically. Undo also
+checks the current revision. `Workspace::with_checkpoints` accepts a
+`SaveCheckpoints` implementation; a failed checkpoint blocks the save.
+By default the last 64 versions are kept in service memory only, lost
+when the service closes.
 
 Long-poll while a file is open. Polling reads at one-second intervals; a
 change to the bytes counts even if the timestamp and size stay the same.
-A deleted file returns 404. A stale save returns 409: do not overwrite the
-editor buffer on conflicts. Saves recheck the current bytes after flushing
+A deleted file returns 404. Saves recheck the current bytes after flushing
 the draft, then atomically replace the original. An external editor is not
 locked out between the final check and the rename.
 

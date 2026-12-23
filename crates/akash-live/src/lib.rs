@@ -8,6 +8,7 @@ mod search;
 mod terminal;
 
 pub use diff::diff_text;
+pub use files::{SaveCheckpoints, SaveOutcome};
 pub use terminal::Listener;
 
 use std::sync::Arc;
@@ -39,6 +40,14 @@ pub enum Error {
     Missing,
     #[error("This file changed elsewhere. Read it again before saving.")]
     Conflict,
+    #[error("Something is already at that destination. Choose another name.")]
+    NameTaken,
+    #[error("Only empty folders can be deleted until project checkpoints are available.")]
+    NotEmpty,
+    #[error("Supply the current revision for a file. Folders take neither revisions nor text.")]
+    InvalidEdit,
+    #[error("There is no earlier save for this revision.")]
+    NoUndo,
     #[error("This is a binary file, not editable text.")]
     Binary,
     #[error("This text is not encoded as UTF-8.")]
@@ -64,6 +73,7 @@ pub struct Workspace {
     projects: Vec<(GrantedProject, Arc<dyn Project>)>,
     terminals: terminal::Sessions,
     workers: Arc<Semaphore>,
+    checkpoints: Arc<dyn SaveCheckpoints>,
     watches: Semaphore,
     inspecting: Arc<Semaphore>,
     searches: search::Searches,
@@ -91,6 +101,7 @@ impl Workspace {
             projects,
             terminals: terminal::Sessions::new(),
             workers: Arc::new(Semaphore::new(3)),
+            checkpoints: Arc::new(files::RecentSaves::default()),
             watches: Semaphore::new(8),
             inspecting: Arc::new(Semaphore::new(1)),
             searches: search::Searches::new(),
