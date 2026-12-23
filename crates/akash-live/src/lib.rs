@@ -8,11 +8,12 @@ mod search;
 mod terminal;
 
 pub use diff::diff_text;
-pub use files::{FileListener, SaveCheckpoints, SaveOutcome};
+pub use files::{FileListener, SaveOutcome};
 pub use terminal::Listener;
 
 use std::sync::Arc;
 
+use akash_checkpoints::Checkpoints;
 use akash_kernel::{Kernel, Project, SharedKernel};
 use akash_proto::{GrantedProject, LiveCatalog, PlaceId, ProjectId};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -50,6 +51,8 @@ pub enum Error {
     InvalidEdit,
     #[error("There is no earlier save for this revision.")]
     NoUndo,
+    #[error(transparent)]
+    Checkpoint(#[from] akash_checkpoints::Error),
     #[error("Choose up to 32 different files and their current revisions.")]
     InvalidWatch,
     #[error("This is a binary file, not editable text.")]
@@ -79,7 +82,7 @@ pub struct Workspace {
     projects: Vec<(GrantedProject, Arc<dyn Project>)>,
     terminals: terminal::Sessions,
     workers: Arc<Semaphore>,
-    checkpoints: Arc<dyn SaveCheckpoints>,
+    checkpoints: Arc<Checkpoints>,
     watches: Arc<Semaphore>,
     inspecting: Arc<Semaphore>,
     searches: search::Searches,
@@ -103,15 +106,20 @@ impl Workspace {
             ));
         }
         Ok(Self {
+            checkpoints: Arc::new(Checkpoints::new(kernel.clone())),
             kernel,
             projects,
             terminals: terminal::Sessions::new(),
             workers: Arc::new(Semaphore::new(3)),
-            checkpoints: Arc::new(files::RecentSaves::default()),
             watches: Arc::new(Semaphore::new(8)),
             inspecting: Arc::new(Semaphore::new(1)),
             searches: search::Searches::new(),
         })
+    }
+
+    /// Share one holder of each project's checkpoint volume with runs and reviews.
+    pub fn checkpoints(&self) -> Arc<Checkpoints> {
+        self.checkpoints.clone()
     }
 
     pub fn catalog(&self) -> LiveCatalog {

@@ -45,7 +45,7 @@ impl From<Error> for Fault {
             | Error::Query => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
             Error::Terminal => StatusCode::SERVICE_UNAVAILABLE,
-            Error::Id | Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+            Error::Id | Error::Storage | Error::Checkpoint(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Error::Denied | Error::Private => StatusCode::FORBIDDEN,
             Error::Missing | Error::NoUndo => StatusCode::NOT_FOUND,
             Error::Conflict | Error::Superseded | Error::NameTaken | Error::NotEmpty => {

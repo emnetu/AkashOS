@@ -114,10 +114,10 @@ explicit `allow_private: true` as `read`.
 Saves preserve LF/CRLF, the final-newline convention and execute bits.
 On 409 `{message, current: {text, revision}, proposed}` keep the editor
 buffer and compare it to `current`; never retry automatically. Undo also
-checks the current revision. `Workspace::with_checkpoints` accepts a
-`SaveCheckpoints` implementation; a failed checkpoint blocks the save.
-By default the last 64 versions are kept in service memory only, lost
-when the service closes.
+checks the current revision. Before a save or undo the previous bytes are
+kept in a sealed project checkpoint. A failed checkpoint blocks the save.
+Undo survives a restart: read again for the new grant's revision. Use
+`Workspace::checkpoints()` to share the same store with other operations.
 
 Saves recheck the current bytes and permissions after flushing
 the draft, then atomically replace the original. An external editor is not
