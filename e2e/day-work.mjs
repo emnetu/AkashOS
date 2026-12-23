@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { origin, send } from "./contract.mjs";
 import { file, findInProject, grant, halfName, NotBuilt, route, word } from "./day-project.mjs";
-import { action, answer, ask, named, onScreen, readLines, show, textInSight, type, use } from "./day-ui.mjs";
+import { action, answer, ask, escapeWorld, named, onScreen, readLines, show, textInSight, type, use } from "./day-ui.mjs";
 import { loopback } from "./faults.mjs";
 import { still } from "./world/window.mjs";
 
@@ -74,7 +74,7 @@ export async function find({ page, boot, repo, photo, confirm, probe }) {
       `No visible "${word}" result at ${[...remaining][0]}.`);
     await next.click();
   }
-  await page.keyboard.press("Escape");
+  await escapeWorld(page);
   return `Opened ${filename} from "${halfName}" and saw "${word}" on all ${total} lines.` +
     (result.textPartial ? " The window warned there may be more." : "");
 }
@@ -180,7 +180,7 @@ export async function edit({ page, boot, repo, photo, confirm, probe }) {
   return `Saved ${filename}. A competing edit raised a warning and my draft was still there.`;
 }
 
-function position(field) {
+export function position(field) {
   return field.evaluate(el => {
     const view = { focused: el === document.activeElement, top: el.scrollTop, left: el.scrollLeft };
     if ("value" in el) return { ...view, text: el.value, start: el.selectionStart, end: el.selectionEnd };

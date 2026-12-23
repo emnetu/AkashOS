@@ -84,6 +84,6 @@ async fn fetched(path: &str) -> Option<Address> {
     if preview() {
         return None;
     }
-    let blob = http::blob(path).await.ok()?;
+    let blob = http::image(path).await.ok()?;
     Url::create_object_url_with_blob(&blob).ok().map(Address)
 }

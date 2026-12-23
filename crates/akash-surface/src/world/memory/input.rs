@@ -7,8 +7,16 @@ use leptos::{ev, prelude::*, task::spawn_local};
 use super::{Book, World};
 use crate::live;
 
-pub(crate) fn edited(was: MemoryInput, trusted: bool, kind: Option<&str>) -> MemoryInput {
+/// `whole` when nothing else is in the field, because the typing took the place of all that
+/// stood there. `Ctrl K` brings the last words back marked, so that one can write over them.
+pub(crate) fn edited(
+    was: MemoryInput,
+    trusted: bool,
+    kind: Option<&str>,
+    whole: bool,
+) -> MemoryInput {
     match kind {
+        Some("insertText" | "insertCompositionText") if trusted && whole => MemoryInput::Typed,
         Some("insertText" | "insertCompositionText" | "insertFromComposition") if trusted => was,
         Some(kind) if trusted && kind.starts_with("delete") => was,
         _ => MemoryInput::Pasted,
@@ -158,12 +166,28 @@ mod tests {
             Some("historyUndo"),
             None,
         ] {
-            let line = edited(Typed, true, kind);
-            assert_eq!(edited(line, true, Some("insertText")), Pasted);
-            assert_eq!(edited(line, true, Some("deleteContentBackward")), Pasted);
+            for whole in [false, true] {
+                let line = edited(Typed, true, kind, whole);
+                assert_eq!(edited(line, true, Some("insertText"), false), Pasted);
+                assert_eq!(
+                    edited(line, true, Some("deleteContentBackward"), false),
+                    Pasted
+                );
+            }
         }
-        assert_eq!(edited(Typed, false, Some("insertText")), Pasted);
-        assert_eq!(edited(Typed, true, Some("insertCompositionText")), Typed);
+        assert_eq!(edited(Typed, false, Some("insertText"), false), Pasted);
+        assert_eq!(edited(Pasted, false, Some("insertText"), true), Pasted);
+        assert_eq!(
+            edited(Typed, true, Some("insertCompositionText"), false),
+            Typed
+        );
+    }
+
+    #[test]
+    fn writing_over_all_that_stood_there_makes_it_ones_own_words() {
+        let first = edited(Pasted, true, Some("insertText"), true);
+        assert_eq!(first, Typed);
+        assert_eq!(edited(first, true, Some("insertText"), false), Typed);
     }
 
     #[test]

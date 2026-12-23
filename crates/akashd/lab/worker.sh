@@ -36,7 +36,7 @@ one() { # starts|refuses NAME OPTIONS...
 all="--read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=256
   --memory=1g --memory-swap=1g --network=$n --volume=$n-bridge:/bridge
   --volume=$n-home:/home/workspace --volume=$n-work:/work
-  --tmpfs=/tmp:rw,nosuid,nodev,mode=1777,size=128m"
+  --tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777,size=512m"
 without() {
   for option in $all; do
     case $option in "$1"*) ;; *) echo "$option" ;; esac

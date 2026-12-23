@@ -130,12 +130,16 @@ pub async fn post<A: DeserializeOwned>(
     read(reach(Request::post(path).abort_signal(signal).json(question)).await?).await
 }
 
-/// What isn't text, as the browser keeps it: the bytes of a picture and what kind it is.
-pub async fn blob(path: &str) -> Result<Blob, Refused> {
+/// A picture as the browser keeps it. Whatever else the service sends is none.
+pub async fn image(path: &str) -> Result<Blob, Refused> {
     let response: web_sys::Response = reach(Request::get(path).build()).await?.into();
     let blob = response.blob().map_err(|_| UNREADABLE)?;
     let blob = JsFuture::from(blob).await.map_err(|_| OFFLINE)?;
-    blob.dyn_into().map_err(|_| UNREADABLE.into())
+    let blob: Blob = blob.dyn_into().map_err(|_| UNREADABLE)?;
+    if !blob.type_().starts_with("image/") {
+        return Err(UNREADABLE.into());
+    }
+    Ok(blob)
 }
 
 pub async fn delete<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {

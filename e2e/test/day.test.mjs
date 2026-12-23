@@ -5,10 +5,12 @@ import { enterWindow, origin, ProtocolError, withWindows } from "../contract.mjs
 import { checkLabCopy, labContainers, terminalScreen } from "../day-lab.mjs";
 import { servicePractice } from "../day-practice.mjs";
 import { currentStanding, file, findInProject, NotBuilt, projectName, standing, word } from "../day-project.mjs";
+import { checkProjectAnswer } from "../day-question.mjs";
 import { serviceExplanation, serviceHistory, terminalRefusal } from "../day-system.mjs";
 import { checkStep, dayHtml } from "../day.mjs";
 import { checkDiff, edits, serviceConflict } from "../day-work.mjs";
 import { use } from "../day-ui.mjs";
+import { projectStandIn } from "../service.mjs";
 
 const project = { name: projectName, place: "the-place", project_id: "the-project" };
 const boot = { live: { projects: [project] } };
@@ -117,6 +119,35 @@ test("a missing review after a real answer does not start another agent as a fal
   assert.equal(row.status, "not built yet");
   assert.equal(row.service, "No review route.");
   assert(!replayed);
+});
+
+test("a project answer must read the cited file and quote the declaration at its real line", () => {
+  const source = "const WORKDAY: (i64, i64) = (9, 17);";
+  const run = {
+    project_id: project.project_id, run_id: "timetable", state: "ready", read: 1, changed: 0,
+    task: "In this project, what hours does the timetable show even when nothing is planned?",
+    report: "The timetable always includes 09:00 to 17:00.", may_change: { is: "nothing" },
+    by: { agent: "model", provider: "copilot", model: projectStandIn },
+  };
+  const detail = { run, read: [{ path: file }], changed: [] };
+  const place = { path: file, first_line: 2, line: 3, lines: ["", source] };
+  const review = {
+    run_id: run.run_id, files: [], blocks: [], outdated: [], wanted: [],
+    handed: { found: [{ says: "WORKDAY fixes the minimum range.", place }] },
+  };
+  const check = () => checkProjectAnswer(project.project_id, `// Timetable\r\n\r\n${source}\r\n`, detail, review);
+  assert.equal(check(), 3);
+  place.line = 2;
+  assert.throws(check, /does not cite/);
+  place.line = 3;
+  place.lines[1] = source.replace("17", "18");
+  assert.throws(check, /does not cite/);
+  place.lines[1] = source;
+  detail.read[0].path = "other.rs";
+  assert.throws(check, /one file read/);
+  detail.read[0].path = file;
+  run.may_change.is = "everything";
+  assert.throws(check, /read-only/);
 });
 
 test("no hidden save shortcut substitutes for a missing control", async () => {
