@@ -133,6 +133,8 @@ impl Find {
             Some("Find a file")
         } else if begins(FIND) {
             Some("Find in files")
+        } else if query::is_place(&asked) {
+            Some("Go to a line")
         } else {
             None
         };

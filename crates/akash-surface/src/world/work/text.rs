@@ -52,30 +52,23 @@ impl Span {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
     pub line: u32,
-    /// Without one, the whole line is meant.
+    /// Without one, the start of the line is meant.
     pub column: Option<u32>,
     /// How many characters are meant, from the column on.
     pub length: u32,
 }
 
 impl Target {
-    /// The caret stands before what is meant, so that the start is what one sees.
+    /// The caret stands before what is meant, so that the start is what one sees. A line is
+    /// never selected as a whole, because the next letter would take its place.
     pub fn span(&self, text: &Text) -> Span {
         let line = (self.line.max(1) as usize).min(text.lines.len()) - 1;
         let own = text.line(line);
         let spot = |character: u32| Spot::new(line, unit(own, character as usize));
-        match self.column {
-            Some(column) => {
-                let from = column.saturating_sub(1);
-                Span {
-                    anchor: spot(from.saturating_add(self.length)),
-                    head: spot(from),
-                }
-            }
-            None => Span {
-                anchor: Spot::new(line, units(own)),
-                head: Spot::new(line, 0),
-            },
+        let from = self.column.unwrap_or_default().saturating_sub(1);
+        Span {
+            anchor: spot(from.saturating_add(self.length)),
+            head: spot(from),
         }
     }
 }
@@ -605,6 +598,27 @@ mod tests {
             lines.splice(both.line..both.line + both.old, new);
             assert_eq!(lines, text.lines());
         }
+    }
+
+    #[test]
+    fn a_line_someone_goes_to_is_not_selected() {
+        let text = Text::new("one\n    é😀 two\n");
+        let span = |line, column, length| {
+            let target = Target {
+                line,
+                column,
+                length,
+            };
+            target.span(&text)
+        };
+        assert_eq!(span(2, None, 0), Span::caret(Spot::new(1, 0)));
+        assert_eq!(span(2, Some(8), 0), Span::caret(Spot::new(1, 8)));
+        let words = Span {
+            anchor: Spot::new(1, 11),
+            head: Spot::new(1, 8),
+        };
+        assert_eq!(span(2, Some(8), 3), words);
+        assert_eq!(span(99, None, 0), Span::caret(Spot::new(2, 0)));
     }
 
     #[test]
