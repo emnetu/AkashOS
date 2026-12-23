@@ -46,6 +46,10 @@ pub(super) use work::work;
 // For each step of ending a conversation.
 const END_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// For the program and then for the conversation of an agent. Nobody sits in front of it,
+/// and on a busy computer each of them can take minutes.
+const START_TIMEOUT: Duration = Duration::from_secs(180);
+
 impl Profile {
     fn collect(home: PrivateScratch) -> Call<Self> {
         let read = |name| {
@@ -467,6 +471,13 @@ struct Turn {
 }
 
 impl Turn {
+    fn patience(&self) -> Duration {
+        match self.run {
+            Some(_) => START_TIMEOUT,
+            None => TURN_TIMEOUT,
+        }
+    }
+
     async fn run<T, E: From<Problem>, F: Future<Output = Result<T, E>>>(
         self,
         home: Option<PrivateScratch>,
@@ -478,7 +489,9 @@ impl Turn {
         let runtime = tokio::select! {
             biased;
             _ = &mut dropped => return Err(Problem::Timeout.into()),
-            runtime = Runtime::start(home, jobs) => runtime?,
+            runtime = timeout(self.patience(), Runtime::start(home, jobs)) => {
+                runtime.map_err(|_| Problem::Timeout)??
+            }
         };
         let (id, run) = (self.id.clone(), self.run.clone());
         let answer = self.talk(&runtime.client, dropped, talk).await;
@@ -502,8 +515,9 @@ impl Turn {
         talk: impl FnOnce(Arc<Session>) -> F,
     ) -> Result<T, E> {
         // Not cut short: a conversation must exist before it can be deleted.
+        let patience = self.patience();
         let create = client.create_session(self.config.with_session_id(self.id));
-        let session = timeout(TURN_TIMEOUT, create)
+        let session = timeout(patience, create)
             .await
             .map_err(|_| Problem::Timeout)?
             .map_err(failure)?;

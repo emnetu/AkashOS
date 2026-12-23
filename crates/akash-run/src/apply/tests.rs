@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 use akash_kernel::Kernel;
-use akash_proto::{PracticeStep, RunPath, RunReview};
+use akash_proto::{BlockStanding, PracticeStep, RunPath, RunReview, Version};
 use serde_json::json;
 
 use super::*;
@@ -89,23 +89,49 @@ async fn an_agent_works_on_code_about_secrets_but_not_on_what_git_leaves_out() {
     let runs = lab.open().await;
     let change = |file: &&str| [read(file), edit(file, "wrong", "right")];
     let mut script: Vec<_> = files.iter().flat_map(change).collect();
-    // It can make one, because then it knows what is in it.
-    script.push(write("auth/local_secrets.py", "demo\n"));
+    let more = "local_secrets.py\napi_key.rs";
+    script.extend([
+        // It can make one, because then it knows what is in it.
+        write("auth/local_secrets.py", "demo\n"),
+        read(".gitignore"),
+        edit(".gitignore", "local_secrets.py", more),
+    ]);
     let run = finished(&runs, script).await;
-    let accept = accept(&runs, &run, &[0, 1, 2, 3], &[]);
+    let accept = accept(&runs, &run, &[0, 1, 2, 3, 4], &[]);
     let applied = outcomes(runs.apply(&accept).unwrap());
     assert!(applied.iter().all(|(_, is)| *is == FileOutcome::Applied));
     for file in files {
         assert_eq!(all(&lab)[file], "right\n");
     }
 
-    // In the project it may have something else in it by now.
+    // Git leaves out two of them now. They are the agent's all the same.
     let undone = outcomes(runs.undo(&run.run_id).unwrap());
-    let why = "It looks private now, so AkashOS leaves it alone.".into();
-    assert_eq!(undone[1].1, FileOutcome::Blocked { why });
-    let mut expected = before;
-    expected.insert("auth/local_secrets.py".into(), "demo\n".into());
-    assert_eq!(all(&lab), expected);
+    let restored = |(_, is): &(String, FileOutcome)| *is == FileOutcome::Restored;
+    assert!(undone.iter().all(restored), "{undone:?}");
+    assert_eq!(all(&lab), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_person_put_into_such_a_file_since_stays_and_is_never_shown() {
+    let lab = Lab::new();
+    let file = lab.project().join("local_secrets.py");
+    fs::write(lab.project().join(".gitignore"), "local_secrets.py\n").unwrap();
+    let runs = lab.open().await;
+    let run = finished(&runs, vec![write("local_secrets.py", "demo\n")]).await;
+    runs.apply(&accept(&runs, &run, &[0], &[])).unwrap();
+    fs::write(&file, "mine\n").unwrap();
+
+    let undone = outcomes(runs.undo(&run.run_id).unwrap());
+    assert_eq!(undone[0].1, FileOutcome::KeptYours);
+    assert_eq!(fs::read_to_string(file).unwrap(), "mine\n");
+    let BlockStanding::Blocked { why } = &look_at(&runs, &run).blocks[0].standing else {
+        panic!("Its lines are in the review");
+    };
+    assert_eq!(why, "It looks private now, so AkashOS leaves it alone.");
+    let path = "local_secrets.py".into();
+    let run_id = run.run_id;
+    let shown = runs.file(&RunPath { run_id, path }).ok().unwrap();
+    assert!(matches!(shown.now, Version::Other { .. }));
 }
 
 #[tokio::test(flavor = "multi_thread")]

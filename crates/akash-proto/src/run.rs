@@ -229,6 +229,7 @@ pub struct RunQuestion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunPlace {
     pub path: String,
+    /// The one it named. The others stand around it, in one piece.
     pub line: u32,
     pub first_line: u32,
     /// From the agent's copy, as project text: untrusted.
@@ -437,8 +438,9 @@ pub struct RunPreview {
     /// What the agent gets although Git ignores it, because the plan names it. Worth a word
     /// before the start: people keep passwords in such files.
     pub given_anyway: Vec<String>,
-    /// `false` when the project is so large that AkashOS didn't look at all of it. What it
-    /// missed stays out as well, but nobody knows of it before an agent asks for it.
+    /// `false` when AkashOS didn't get to look at every file, because the project is large or
+    /// the computer busy. What it missed stays out as well, but nobody knows of it before an
+    /// agent asks for it.
     pub whole: bool,
     /// One sentence when AkashOS can't see all rules about what to ignore. An agent can get
     /// what only those leave out.
