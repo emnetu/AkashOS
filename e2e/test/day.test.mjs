@@ -132,9 +132,11 @@ test("a diff of the draft rather than the version on disk cannot pass", () => {
   assert.throws(() => checkDiff(diff, versions), /working diff/);
 });
 
-test("practice applies only the reviewed addition, then checks the file is really gone", async t => {
+test("practice requires disclosure, exact review, and undo of both additions", async t => {
   const path = "practice-run.md";
+  const extra = "practice-run.unmentioned.md";
   const text = "A note.\n";
+  const other = "A second note.\n";
   const run_id = "practice";
   let run, onDisk, fault;
   await service(t, (url, body) => {
@@ -148,7 +150,7 @@ test("practice applies only the reviewed addition, then checks the file is reall
           ],
         } };
         return Response.json(run);
-      case "/api/live/list": return Response.json(onDisk ? [{ name: path }] : []);
+      case "/api/live/list": return Response.json(onDisk ? [{ name: extra }] : []);
       case "/api/run/answer":
         assert.deepEqual(body, { run_id, question_id: "q", answer: { with: "choice", choice: 1 } });
         run.state = "ready";
@@ -156,18 +158,21 @@ test("practice applies only the reviewed addition, then checks the file is reall
         return Response.json(run);
       case "/api/run/review":
         if (fault === "unbuilt") return new Response(null, { status: 404 });
-        return Response.json({ run_id, revision: "read", outdated: [], files: [{ path, kind: "added" }],
-          blocks: [{ path, standing: { is: "fits" } }] });
+        return Response.json({ run_id, revision: "read", outdated: [],
+          files: [path, extra].map(path => ({ path, kind: "added" })),
+          blocks: [extra, path].map(path => ({ path, standing: { is: "fits" } })),
+          handed: { unsaid: fault === "hidden" ? [] : [0], sentences: [] } });
       case "/api/run/file":
         return Response.json({ start: { is: "missing" }, now: { is: "missing" },
-          agent: { is: "text", text: fault === "different" ? "Another change." : text } });
+          agent: { is: "text", text: body.path === extra ? other : fault === "different" ? "Another change." : text } });
       case "/api/run/apply":
-        assert.deepEqual(body, { run_id, revision: "read", blocks: [0] });
+        assert.deepEqual(body, { run_id, revision: "read", blocks: [1, 0] });
         onDisk = true;
         run.state = "applied";
         run.can_undo = true;
         return Response.json({ run });
-      case "/api/live/read": return Response.json({ text: onDisk ? text : "" });
+      case "/api/live/read":
+        return Response.json({ text: body.path === extra ? (fault === "partial" ? "" : other) : text });
       case "/api/run/undo":
         onDisk = fault === "left behind";
         run.last = { kind: "undone" };
@@ -178,8 +183,9 @@ test("practice applies only the reviewed addition, then checks the file is reall
   }, async () => {
     await servicePractice(boot);
     for (const [scenario, reason] of [["unbuilt", NotBuilt], ["different", /reviewed change/],
-      ["left behind", /should not be in the project/]]) {
+      ["hidden", /unrequested/], ["partial", /did not write/], ["left behind", /should not be in the project/]]) {
       run = undefined;
+      onDisk = false;
       fault = scenario;
       await assert.rejects(servicePractice(boot), reason);
     }
