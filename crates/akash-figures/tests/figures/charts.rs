@@ -1,7 +1,9 @@
-use akash_figures::{Frame, Line, Reading};
+use akash_figures::{Bars, Compare, Frame, Line, Reading, TimeTick};
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::support::{DAY, awkward, chance, daily, day, frames, inside, last, sales, sample};
+use crate::support::{
+    DAY, FIRSTS, HOUR, awkward, chance, daily, day, frames, inside, last, monthly, sales, sample,
+};
 
 const NAN: f64 = f64::NAN;
 
@@ -217,6 +219,41 @@ fn days_are_named_at_midnight_with_today_among_them() {
     assert_eq!(days(30, 5), [-25, -18, -11, -4]);
     assert_eq!(days(90, 4), [-74, -44, -13]);
     assert_eq!(days(30, 1), [0]);
+}
+
+#[test]
+fn a_month_is_named_by_the_day_it_was_recorded_on() {
+    let (metric, frame) = (monthly(), Frame::new(400.0, 160.0));
+    let line = line(&metric, 180);
+    let bars = Bars::of(&metric, last(180), frame, 2.0).unwrap();
+    let both = Compare::of(&[&metric, &metric], last(180), frame).unwrap();
+    let days = |ticks: Vec<TimeTick>| -> Vec<i64> {
+        ticks.iter().map(|t| (t.at_ms - day(0)) / DAY).collect()
+    };
+    for ticks in [line.days(6), bars.days(6), both.days(6)] {
+        assert_eq!(days(ticks), FIRSTS);
+    }
+    assert_eq!(days(line.days(3)), [FIRSTS[1], FIRSTS[3], FIRSTS[5]]);
+    let stops = both.stops.iter().map(|stop| (stop.x, stop.at_ms));
+    assert!(stops.eq(line.spots.iter().map(|spot| (spot.x, spot.at_ms))));
+}
+
+#[test]
+fn a_recording_that_starts_at_noon_is_named_too() {
+    let mut metric = sales([1.0, 2.0]);
+    metric.step_ms = 36 * HOUR;
+    metric.points[0].at_ms = day(-2) + 12 * HOUR;
+    let line = Line::of(&metric, last(1).ending(1), Frame::new(400.0, 160.0)).unwrap();
+    assert_eq!(line.days(5).len(), 1);
+}
+
+#[test]
+fn a_stray_date_does_not_make_work_of_billions_of_days() {
+    let mut stray = sales([1.0, 2.0]);
+    stray.points[1].at_ms = i64::MAX / 10;
+    let metrics = [&sales([1.0, 2.0]), &stray];
+    let both = Compare::of(&metrics, last(30), Frame::new(400.0, 160.0)).unwrap();
+    assert_eq!(both.days(5).len(), 2);
 }
 
 #[test]

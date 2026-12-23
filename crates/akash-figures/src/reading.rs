@@ -68,7 +68,7 @@ impl Reading {
             from_ms: view.cells[0].at_ms,
             to_ms: view.cells[view.cells.len() - 1].at_ms,
             recorded: view.cells.len(),
-            asked: (view.last - view.first + 1) as usize,
+            asked: view.asked(),
         })
     }
 }
@@ -125,6 +125,10 @@ pub struct Change {
     pub before: f64,
     /// How many days were compared.
     pub days: usize,
+    /// How long that is, such as "6 days", when it is not all of the window: today is
+    /// not over, or days are missing. The value beside it can cover more, so say this
+    /// with the change.
+    pub over: Option<Written>,
     pub direction: Direction,
     /// Whether it is good news. `None` when level.
     pub better: Option<bool>,
@@ -172,6 +176,7 @@ impl Change {
         if last < view.first {
             return Err(NoChange::TooEarly);
         }
+        let asked = view.asked();
         let (now, before, days) = if metric.rollup == Rollup::Last {
             let newest = view.cells[view.cells.len() - 1];
             let then = newest.slot - view.length;
@@ -179,7 +184,7 @@ impl Change {
                 return Err(NoChange::TooShort);
             }
             let before = series.between(view.first - view.length, then).last();
-            (newest.value, before.ok_or(NoChange::Gaps)?.value, 1)
+            (newest.value, before.ok_or(NoChange::Gaps)?.value, asked)
         } else {
             if oldest > view.first - view.length {
                 return Err(NoChange::TooShort);
@@ -198,6 +203,7 @@ impl Change {
                 pairs.len(),
             )
         };
+        let compared_ms = (days as i64).saturating_mul(metric.step_ms);
         let text = size(now, before, &metric.unit);
         let direction = match &text {
             None => Direction::Level,
@@ -208,6 +214,7 @@ impl Change {
             now,
             before,
             days,
+            over: (days < asked).then(|| Written::length(compared_ms)),
             direction,
             better: (direction != Direction::Level)
                 .then_some((direction == Direction::Up) == metric.higher_is_better),

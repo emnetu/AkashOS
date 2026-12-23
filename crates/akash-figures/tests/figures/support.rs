@@ -44,6 +44,19 @@ pub fn sales(values: impl IntoIterator<Item = f64>) -> Metric {
     daily(Unit::Count, Rollup::Sum, values)
 }
 
+/// The first of each month from January to June, counted from today.
+pub const FIRSTS: [i64; 6] = [-165, -134, -105, -74, -44, -13];
+
+/// Recorded on those days, as if a month were a twelfth of a year.
+pub fn monthly() -> Metric {
+    let mut metric = sales([50.0, 70.0, 60.0, 80.0, 90.0, 40.0]);
+    metric.step_ms = 365 * DAY / 12;
+    for (point, from_today) in metric.points.iter_mut().zip(FIRSTS) {
+        point.at_ms = day(from_today);
+    }
+    metric
+}
+
 /// Numbers that look random and are the same on every run, from 0 up to 1.
 pub fn chance(seed: u64) -> impl Iterator<Item = f64> {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
