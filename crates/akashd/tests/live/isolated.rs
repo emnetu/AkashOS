@@ -87,6 +87,37 @@ async fn launch(app: &Router, body: &Value, command: &str, marker: &str) -> Sess
     id
 }
 
+async fn shell_home(app: &Router, body: &Value) {
+    let first = launch(
+        app,
+        body,
+        "(set -C; printf 'workspace_test=river\\n' > ~/.bashrc) && printf 'rc-%s\\n' saved\r",
+        "rc-saved",
+    )
+    .await;
+    let mut output = stream(app, &first, 0).await;
+    input(
+        app,
+        &first,
+        "grep -q 'workspace_test=[r]iver' ~/.bash_history && printf 'history-%s\\n' saved\r",
+    )
+    .await;
+    until(&mut output, "history-saved").await;
+    assert_eq!(close(app, &first).await, StatusCode::NO_CONTENT);
+
+    let next = launch(
+        app,
+        body,
+        concat!(
+            "test \"$workspace_test\" = river && history | grep -q 'workspace_test=[r]iver' && ",
+            "printf 'home-%s\\n' restored\r",
+        ),
+        "home-restored",
+    )
+    .await;
+    assert_eq!(close(app, &next).await, StatusCode::NO_CONTENT);
+}
+
 async fn twelve_terminals(app: &Router, body: &Value, shell: &SessionId) {
     let mut ids = vec![shell.clone()];
     for _ in 1..12 {
@@ -313,6 +344,7 @@ async fn real_pty_through_the_service() {
     .await;
     until(&mut second, "seen:editor").await;
     drop(second);
+    shell_home(&app, &body).await;
     twelve_terminals(&app, &body, id).await;
     interactive_tools(&app, &body, id).await;
     let saved = post(&app, "/api/live/read", file.clone())

@@ -144,8 +144,12 @@ Build the optional Debian image only when a person enables a workspace.
 The normal scratch image still has no shell, Docker access or worker binary.
 Each terminal-enabled project gets **its own worker, network, home and socket volume**.
 Up to 16 terminals in one project share its files, processes and home.
-Bash starts in `/work` without inherited environment, startup scripts or
-saved history. Git trusts `/work` in this image only. Git, curl, Vim, less,
+Bash starts in `/work` with a clean environment. Its `~/.bashrc` and
+`~/.bash_history` live in `/home/workspace`, not the checkout or the
+person's home. By default Bash appends history at each prompt so concurrent
+shells keep their commands even after **End session**. A leading space
+keeps a command out of history. The project's `.bashrc` can change these
+defaults. Git trusts `/work` in this image only. Git, curl, Vim, less,
 htop, Python 3 and the SSH client are installed. Put additional tools in
 `~/.local/bin` or `~/.cargo/bin`. Keep the home private to this project:
 tools and their own sign-ins survive container replacement. Never copy in
@@ -211,7 +215,9 @@ docker run --rm --read-only --cap-drop ALL \
 
 Require **one passed test**, not just exit code zero. It exchanges a ticket,
 starts Bash through the real router, checks isolation, `git status`, editor
-filters, bidirectional edits and styled terminal output. It opens 12 shells
+filters, bidirectional edits and styled terminal output. It checks that a
+new shell reads the project's `.bashrc` and the preceding shell's commands
+even after closing its lease instead of typing `exit`. It opens 12 shells
 on one window stream and requires a launcher answer in under 100 ms. It leaves Vim
 with an unsaved edit, htop and `python3 -m http.server` running, disconnects
 every reader, resizes, boots again and reattaches. It then saves from Vim,

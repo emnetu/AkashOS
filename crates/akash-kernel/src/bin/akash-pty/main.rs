@@ -191,13 +191,16 @@ mod worker {
     fn shell(slave: OwnedFd) -> io::Result<Pid> {
         let mut command = Command::new("/bin/bash");
         command
-            .args(["--noprofile", "--norc", "-i"])
+            .args(["--noprofile", "-O", "histappend", "-i"])
             .current_dir(PROJECT)
             .env_clear()
             .env("HOME", HOME)
             .env("SHELL", "/bin/bash")
             .env("USER", "workspace")
-            .env("HISTFILE", "/dev/null")
+            .env("HISTCONTROL", "ignoreboth")
+            // A lease can end without an orderly Bash exit. Append at the
+            // prompt so concurrent shells don't replace each other's history.
+            .env("PROMPT_COMMAND", "history -a")
             .env("PATH", "/home/workspace/.local/bin:/home/workspace/.cargo/bin:/usr/local/bin:/usr/bin:/bin")
             .env("TERM", "xterm-256color")
             .env("LANG", "C.UTF-8")
