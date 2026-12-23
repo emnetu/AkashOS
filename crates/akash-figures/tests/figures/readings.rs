@@ -1,7 +1,7 @@
 use akash_figures::{Direction, MomentKind, NoChange, Now, Reading, Window};
 use akash_proto::{Metric, Rollup, Unit};
 
-use crate::support::{DAY, HOUR, NOW, awkward, chance, daily, day, last, sales, sample};
+use crate::support::{DAY, HOUR, NOW, awkward, chance, daily, day, last, monthly, sales, sample};
 
 const NAN: f64 = f64::NAN;
 
@@ -238,7 +238,7 @@ fn midnight_is_still_the_right_day_after_the_clocks_change() {
 }
 
 #[test]
-fn hours_and_weeks_are_counted_as_what_they_are() {
+fn hours_weeks_and_months_are_counted_as_what_they_are() {
     let mut hourly = sales([1.0; 48]);
     hourly.step_ms = HOUR;
     for (i, point) in hourly.points.iter_mut().enumerate() {
@@ -257,6 +257,10 @@ fn hours_and_weeks_are_counted_as_what_they_are() {
     }
     let two_weeks = read(&weekly, last(14));
     assert_eq!((two_weeks.value, two_weeks.asked), (7.0, 2));
+
+    // Three months are a day longer than this.
+    let quarter = read(&monthly(), last(90));
+    assert_eq!((quarter.value, quarter.asked), (210.0, 3));
 }
 
 #[test]
