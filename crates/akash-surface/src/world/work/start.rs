@@ -233,11 +233,9 @@ pub fn Brief(
                 };
                 let what = match (repository.changes.is_empty(), repository.partial) {
                     (false, _) => "Changed".to_owned(),
-                    (true, false) => match git_skipped(repository.skipped) {
-                        Some(skipped) => skipped,
-                        None if already_said() => return None,
-                        None => "All committed".to_owned(),
-                    },
+                    (true, false) if repository.skipped == 0 && already_said() => return None,
+                    (true, false) => git_skipped(repository.skipped)
+                        .unwrap_or_else(|| "All committed".to_owned()),
                     (true, true) => "Some files couldn't be compared".to_owned(),
                 };
                 Some(view! { <h3>{what} " on " <code>{branch.to_owned()}</code></h3> })
