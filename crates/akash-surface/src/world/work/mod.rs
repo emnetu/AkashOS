@@ -21,6 +21,7 @@ mod moving;
 mod needed;
 mod page;
 mod patch;
+mod pull;
 mod query;
 mod save;
 mod selected;

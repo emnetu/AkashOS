@@ -165,7 +165,8 @@ fn when(ms: i64, clock: &Clock) -> String {
     format!("{on}{} at {}", day(ms, clock), clock.exact(ms))
 }
 
-fn since(ms: i64, clock: &Clock) -> String {
+/// "18:48", or "yesterday, 18:48".
+pub fn since(ms: i64, clock: &Clock) -> String {
     match clock.days_away(ms) {
         0 => clock.exact(ms),
         _ => dated(ms, clock),
@@ -178,7 +179,7 @@ fn dated(ms: i64, clock: &Clock) -> String {
 }
 
 /// "today", "yesterday", "Friday", and from a week on "20 December".
-fn day(ms: i64, clock: &Clock) -> String {
+pub fn day(ms: i64, clock: &Clock) -> String {
     match clock.days_away(ms) {
         0 => "today".into(),
         -1 => "yesterday".into(),
