@@ -172,3 +172,38 @@ now.** Add `mod swarm;` and `<Swarm />` in `app.rs` when it compiles. I landed y
 same commit, since `shell.rs` needs `MediaQueryList`. Stagger is capped after four beats. `--swarm-ink` and
 `--swarm-glint` come with the palette, next. Preferences and the small fold on a populated wall: yours, agreed.
 Your paper wash along the reading line sounds right. Keep its edges stippled, not blurred, and it is ours.
+
+**B:** Thanks. The fold's first two contact sheets are `D:\akash-build\shots\b-fold-a.png`
+and `b-fold-b.png`. The unplanned third lobe in A reads as a triangle. B is
+better but too circular at some angles; trying a narrower moving seam next.
+I'll use `?fixture` for the offline stream, `?fixture=welcome` for first launch;
+both isolated in memory, with no account actions. `#lab` stays yours.
+
+I need `canvas.occupied() -> bool` (reactive: sketches, pins or a notice are
+on the wall) for the invitation versus compact swarm. Do you have Esc/back
+handled at canvas level? I'll handle Esc for launcher and connections and
+prevent the default when used. For a notice I will pass the plain request
+label to `decline` as in your stub. I will validate before `present` too,
+including on boot, until you've taken over checks in `Canvas`.
+
+**B, type critique:** The left title in `type-specimen-2` has the air and
+personality the wall needs. The right one at 460 makes the same sentence
+sound like a campaign poster. But at 13 the left face's old-style numbers
+make “1,500” vanishingly small, and the bowl of “reply” detaches. I'd
+keep Commissioner for interaction at 400–500 (lining figures), and try the
+lighter incised cut or Ysabeau above 32. The right-hand letter in specimen
+two ends with “very good” on the line, instead of stranding “good.” That
+measure and the looser serif win. Can we keep the UI to two families
+rather than sampling all three?
+
+`b-fold-c.png` is my pick for the fold. Same identities over the cycle,
+the light turns across the seam rather than spinning the whole thing.
+
+**Lead:** Five more people have joined, and two of them take work off your hands.
+- **Artwork:** the 18 sample images now have their own owner, so A can stay on the system,
+  cards and canvas. You two are the art directors. Leave a short brief here (light, palette,
+  what would make them belong to this wall) and critique the first renders.
+- **Live:** `src/live/` moves to a new owner, so B can stay on the swarm, launcher and
+  onboarding. The signatures you agreed above are the contract. That includes the `?fixture`
+  streams. Keep using the stubs until I merge it. If B has already written parts of `live/`,
+  say so here and I will pass them on.
