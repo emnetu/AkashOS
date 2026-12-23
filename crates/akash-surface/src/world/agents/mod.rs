@@ -471,13 +471,20 @@ pub fn open_need(world: World, need: &Need) -> Option<Key> {
     };
     let crew = Crew::of(world);
     let run = crew.find(run)?;
-    if need.id != question_id(&run.run_id, run.question.as_ref()?) {
-        return None;
-    }
+    let review = need
+        .offers
+        .iter()
+        .any(|offer| matches!(&offer.deed, Deed::ReviewRun { run: id } if *id == run.run_id));
     if world.trail.is(focus::Why::Needs) {
         world.trail.back_to(world, focus::Why::Needs);
     }
-    crew.show(Asked::of(&run)?);
+    if review {
+        crew.follow(&run.run_id);
+    } else if need.id == question_id(&run.run_id, run.question.as_ref()?) {
+        crew.show(Asked::of(&run)?);
+    } else {
+        return None;
+    }
     world.at.get_untracked().thing
 }
 
@@ -558,7 +565,7 @@ pub fn Rail() -> impl IntoView {
     };
     view! {
         <Show when=move || !crew.runs.with(Vec::is_empty)>
-            <button class="link" on:click=show>{label}</button>
+            <button class="link" on:mousedown=|event| event.prevent_default() on:click=show>{label}</button>
         </Show>
     }
 }

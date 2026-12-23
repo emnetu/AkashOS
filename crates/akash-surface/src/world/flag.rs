@@ -5,7 +5,7 @@
 
 use std::cmp::Reverse;
 
-use akash_proto::{Need, Pace};
+use akash_proto::{Deed, Need, NeedFrom, Pace};
 use leptos::prelude::*;
 
 use super::{
@@ -116,6 +116,10 @@ fn show(world: World, place: Place, need: &Need) {
             .set_value(Some((need.id.clone(), Why::Opened(key))));
         return;
     }
+    if matches!(need.from, NeedFrom::Run { .. }) {
+        world.trouble("That agent’s question or result isn’t here any more.");
+        return;
+    }
     world.trail.interrupt(world, Why::Needs);
     world.flag.at.set_value(Some((need.id.clone(), Why::Needs)));
     world.visit(place);
@@ -133,6 +137,7 @@ pub fn Mark() -> impl IntoView {
                 class="w-flag"
                 data-testid="flag"
                 data-count=move || all.with(Vec::len)
+                on:mousedown=|event| event.prevent_default()
                 on:click=move |_| next(world, false)
             >
                 <strong>
@@ -147,6 +152,22 @@ pub fn Mark() -> impl IntoView {
     }
 }
 
+// A project's line already counts the agents. Open the whole decision rather
+// than offering a shortcut that would only answer the first of several runs.
+fn run_action(need: &Need) -> Option<&'static str> {
+    matches!(need.from, NeedFrom::Run { .. }).then(|| {
+        if need
+            .offers
+            .iter()
+            .any(|offer| matches!(offer.deed, Deed::ReviewRun { .. }))
+        {
+            "Review it"
+        } else {
+            "See the question"
+        }
+    })
+}
+
 /// How a place stands, and what it needs, with the answers beside it.
 #[component]
 pub fn Standing(place: Place) -> impl IntoView {
@@ -159,15 +180,34 @@ pub fn Standing(place: Place) -> impl IntoView {
         let since = place.standing.with(|standing| standing.since_ms)?;
         Some(capital(&format!("since {}", clock().stamp(since))))
     };
+    let first_run = Memo::new(move |_| {
+        place.standing.with(|standing| {
+            standing
+                .needs
+                .iter()
+                .find(|need| run_action(need).is_some())
+                .cloned()
+        })
+    });
     view! {
         <p class="w-line">
             {move || place.standing.with(|standing| standing.line.clone())} " "
-            <span class="w-since">{since}</span>
+            <span class="w-since">{since}</span> " "
+            {move || {
+                let need = first_run.get()?;
+                let label = run_action(&need)?;
+                Some(view! {
+                    <button class="link" title=need.asks.clone()
+                        on:mousedown=|event| event.prevent_default()
+                        on:click=move |_| show(world, place, &need)>{label}</button>
+                })
+            }}
         </p>
         // Only a need that itself has changed is drawn again, so nobody loses a button they
         // are about to press.
         <For
-            each=move || place.standing.with(|standing| standing.needs.clone())
+            each=move || place.standing.with(|standing| standing.needs.iter()
+                .filter(|need| run_action(need).is_none()).cloned().collect::<Vec<_>>())
             key=|need| format!("{need:?}")
             children=move |need| {
                 let told = {
@@ -232,6 +272,15 @@ pub fn ShortNeeds(place: Place) -> impl IntoView {
     };
     move || {
         first().and_then(|need| {
+            if let Some(label) = run_action(&need) {
+                return Some(
+                    view! {
+                        <button class="w-offer" data-testid="short-offer" title=need.asks.clone()
+                            on:click=move |_| show(world, place, &need)>{label}</button>
+                    }
+                    .into_any(),
+                );
+            }
             let offer = need.offers.first()?.clone();
             let (label, asks) = (offer.label.clone(), need.asks.clone());
             let press = move |_| {
@@ -242,11 +291,14 @@ pub fn ShortNeeds(place: Place) -> impl IntoView {
                     show(world, place, &need);
                 }
             };
-            Some(view! {
-                <button class="w-offer" data-testid="short-offer" title=asks on:click=press>
-                    {label}
-                </button>
-            })
+            Some(
+                view! {
+                    <button class="w-offer" data-testid="short-offer" title=asks on:click=press>
+                        {label}
+                    </button>
+                }
+                .into_any(),
+            )
         })
     }
 }

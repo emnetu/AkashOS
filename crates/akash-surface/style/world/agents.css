@@ -196,6 +196,10 @@
   border-color: currentColor;
 }
 
+.w .w-agents-actions .primary {
+  color: var(--on-action);
+}
+
 .w-agents-back {
   margin-inline-start: auto;
 }
