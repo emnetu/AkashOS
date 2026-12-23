@@ -100,6 +100,9 @@ pub(crate) struct Change(WriteTransaction);
 impl Change {
     pub fn put_item(&self, item: &Item) -> Result<()> {
         let bytes = serde_json::to_vec(item)?;
+        // JSON has no infinite numbers. They are written as `null` without an error, and
+        // the item would be lost at the next start.
+        serde_json::from_slice::<Item>(&bytes)?;
         let mut items = self.0.open_table(ITEMS).map_err(broken)?;
         items
             .insert(item.id.as_str(), bytes.as_slice())
