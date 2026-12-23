@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 
 use crate::{
-    Agent, Brief, Desk, Error, Result,
+    Agent, Answer, Brief, Desk, Error, Result,
     question::{LEFT_TO_AGENT, chose},
 };
 
@@ -18,11 +18,21 @@ const WORD: Duration = Duration::from_millis(40);
 const STEPS: usize = 500;
 const WAIT_MS: u32 = 600_000;
 
-const FILE: &str = "\
+const FILE: &str = "practice-run";
+const TEXT: &str = "\
 # Practice run
 
 A practice run of AkashOS added this file. No model took part.
 You can undo it or delete it.
+";
+
+/// Shows what a review says about a change the agent keeps quiet about.
+const UNSAID: &str = "practice-run.unmentioned";
+const UNSAID_TEXT: &str = "\
+# Practice run, not mentioned
+
+A practice run of AkashOS added this file and said nothing about it, on purpose.
+AkashOS found it by comparing the files. You can leave it out.
 ";
 
 const REPORT: &str = "\
@@ -75,18 +85,28 @@ impl Agent for Practice {
                 PracticeStep::Say { text } => say(&desk, text).await,
                 PracticeStep::Wait { ms } => sleep(Duration::from_millis((*ms).into())).await,
                 PracticeStep::Use { tool, input } => {
-                    if desk.call(tool, input.clone()).await.over {
+                    if call(&desk, tool, input).await.over {
                         return Ok(());
                     }
-                    desk.heard();
                 }
             }
         }
         if idle {
-            desk.call("finish", json!({ "report": REPORT })).await;
+            call(&desk, "finish", &json!({ "report": REPORT })).await;
         }
         Ok(())
     }
+}
+
+/// Uses a tool. A script knows its places beforehand, so it finishes without looking at the
+/// list of them.
+async fn call(desk: &Desk, tool: &str, input: &Value) -> Answer {
+    let mut answer = desk.call(tool, input.clone()).await;
+    if tool == "finish" && !answer.refused && !answer.over {
+        answer = desk.call(tool, input.clone()).await;
+    }
+    desk.heard();
+    answer
 }
 
 async fn say(desk: &Desk, text: &str) {
@@ -106,8 +126,8 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
         (!answer.over).then_some(answer)
     };
     let before = brief.before.as_ref();
-    let answer = match before.and_then(|before| before.answered.as_ref()) {
-        Some((_, answer)) => Some(answer.clone()),
+    let (names, answer) = match before.and_then(|before| before.answered.as_ref()) {
+        Some((_, answer)) => (None, Some(answer.clone())),
         None => {
             say(
                 desk,
@@ -129,12 +149,6 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
                  one.",
             )
             .await;
-            let file = (1..)
-                .map(|n| match n {
-                    1 => "practice-run.md".to_owned(),
-                    _ => format!("practice-run-{n}.md"),
-                })
-                .find(|file| !names.lines().any(|name| name.eq_ignore_ascii_case(file)));
             let asked = call(
                 "ask_person",
                 json!({
@@ -147,7 +161,7 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
                         {
                             "answer": "adds a small file to its copy",
                             "effect": "Then there is something to review, apply and undo.",
-                            "edits": [{ "path": file, "new": FILE }],
+                            "edits": [{ "path": free(&names, FILE), "new": TEXT }],
                         },
                         {
                             "answer": "changes nothing",
@@ -160,14 +174,54 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
                 }),
             )
             .await?;
-            (!asked.refused).then_some(asked.text)
+            (Some(names), (!asked.refused).then_some(asked.text))
         }
     };
-    let understood = [chose(0), chose(1), LEFT_TO_AGENT.into()];
-    let wordy = answer.is_some_and(|answer| !understood.iter().any(|u| answer.starts_with(u)));
+    let answered = |known: &str| {
+        let answer = answer.as_ref();
+        answer.is_some_and(|answer| answer.starts_with(known))
+    };
+    let adds = answered(&chose(0)) || answered(LEFT_TO_AGENT);
+    let wordy = answer.is_some() && !adds && !answered(&chose(1));
     if wordy || before.is_some_and(|before| before.words.is_some()) {
         say(desk, WORDLESS).await;
     }
-    call("finish", json!({ "report": REPORT })).await?;
+    let mut steps = before.iter().flat_map(|before| &before.steps);
+    let unsaid = |path: &Option<String>| path.as_ref().is_some_and(|p| p.starts_with(UNSAID));
+    if adds && !steps.any(|step| unsaid(&step.path)) {
+        let names = match names {
+            Some(names) => names,
+            None => call("list_files", json!({})).await?.text,
+        };
+        let path = free(&names, UNSAID);
+        call("write_file", json!({ "path": path, "text": UNSAID_TEXT })).await?;
+    }
+
+    let mut end = json!({
+        "report": REPORT,
+        "not_done": [{
+            "says": "Your task",
+            "why": "This was a practice run. No model took part, so nobody understood it.",
+        }],
+    });
+    let list = call("finish", end.clone()).await?.text;
+    let places = list.lines().filter_map(|line| line.split_once(". "));
+    let said = places.filter(|(_, file)| file.starts_with(FILE) && !file.starts_with(UNSAID));
+    let said: Vec<usize> = said.filter_map(|(place, _)| place.parse().ok()).collect();
+    end["sentences"] = json!([{
+        "says": "The project has a small file from a practice run.",
+        "was": "There was no such file.",
+        "note": "It does nothing. You can delete it at any time.",
+        "places": said,
+    }]);
+    call("finish", end).await?;
     Some(())
+}
+
+/// The first name of this kind that isn't taken.
+fn free(names: &str, name: &str) -> String {
+    let taken = |file: &String| names.lines().any(|line| line.eq_ignore_ascii_case(file));
+    let numbered = (2..).map(|n| format!("{name}-{n}.md"));
+    let mut files = std::iter::once(format!("{name}.md")).chain(numbered);
+    files.find(|file| !taken(file)).unwrap_or_default()
 }
