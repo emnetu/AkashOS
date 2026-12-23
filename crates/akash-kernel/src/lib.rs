@@ -16,6 +16,8 @@ pub use memory::MemoryKernel;
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
 pub use project::seed_workspace;
 pub use project::{Entry, Project, Terminal};
+#[cfg(all(target_os = "linux", feature = "pty-worker"))]
+pub use pty::open_pty;
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 

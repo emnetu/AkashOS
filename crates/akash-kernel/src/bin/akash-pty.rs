@@ -43,12 +43,8 @@ mod worker {
         },
         unistd::{Gid, Pid, Uid, chdir, chroot, setgid, setgroups, setuid},
     };
-    use rustix::{
-        net::{
-            SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg, sockopt::socket_peercred,
-        },
-        pty::{OpenptFlags, grantpt, ioctl_tiocgptpeer, openpt, unlockpt},
-        termios::{Winsize, tcsetwinsize},
+    use rustix::net::{
+        SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg, sockopt::socket_peercred,
     };
 
     const SOCKET: &str = "/bridge/pty.sock";
@@ -160,20 +156,7 @@ mod worker {
         if !(1..=512).contains(&cols) || !(1..=512).contains(&rows) {
             return Err(ErrorKind::InvalidInput.into());
         }
-        let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
-        let master = openpt(flags)?;
-        grantpt(&master)?;
-        unlockpt(&master)?;
-        let slave = ioctl_tiocgptpeer(&master, flags)?;
-        tcsetwinsize(
-            &master,
-            Winsize {
-                ws_col: cols,
-                ws_row: rows,
-                ws_xpixel: 0,
-                ws_ypixel: 0,
-            },
-        )?;
+        let (master, slave) = akash_kernel::open_pty(cols, rows)?;
         let mut child = Command::new("/akash-pty")
             .arg("--shell")
             .env_clear()

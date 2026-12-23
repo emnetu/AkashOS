@@ -20,6 +20,25 @@ use tokio::{
 
 use crate::{KernelError, Terminal};
 
+#[cfg(any(test, feature = "pty-worker"))]
+pub fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
+    use nix::pty::{Winsize, openpty};
+    use rustix::io::{FdFlags, fcntl_setfd};
+
+    let size = Winsize {
+        ws_col: cols,
+        ws_row: rows,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // The session supervisor is single-threaded. Only its standard streams
+    // may reach the shell, not the master or a second copy of the slave.
+    let pair = openpty(&size, None)?;
+    fcntl_setfd(&pair.master, FdFlags::CLOEXEC)?;
+    fcntl_setfd(&pair.slave, FdFlags::CLOEXEC)?;
+    Ok((pair.master, pair.slave))
+}
+
 pub(super) fn check_bridge(path: &Path) -> crate::Result<PathBuf> {
     let meta = path.symlink_metadata()?;
     if !path.is_absolute()
@@ -139,7 +158,6 @@ mod tests {
 
     use rustix::{
         net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg},
-        pty::{OpenptFlags, grantpt, ioctl_tiocgptpeer, openpt, unlockpt},
         termios::{OptionalActions, tcgetattr, tcgetwinsize, tcsetattr},
     };
     use tokio::time::timeout;
@@ -149,11 +167,9 @@ mod tests {
     #[tokio::test]
     async fn transfer_a_real_pty_resize_and_round_trip_raw_bytes() {
         let (service, worker) = UnixStream::pair().unwrap();
-        let flags = OpenptFlags::RDWR | OpenptFlags::CLOEXEC | OpenptFlags::NOCTTY;
-        let master = openpt(flags).unwrap();
-        grantpt(&master).unwrap();
-        unlockpt(&master).unwrap();
-        let slave = ioctl_tiocgptpeer(&master, flags).unwrap();
+        let (master, slave) = open_pty(80, 24).unwrap();
+        let size = tcgetwinsize(&slave).unwrap();
+        assert_eq!((size.ws_col, size.ws_row), (80, 24));
         let mut mode = tcgetattr(&slave).unwrap();
         mode.make_raw();
         tcsetattr(&slave, OptionalActions::Now, &mode).unwrap();
