@@ -10,7 +10,10 @@ use akash_proto::WindowProof;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use subtle::ConstantTimeEq;
 
-const LIFETIME: Duration = Duration::from_secs(60);
+/// How long the launcher's file keeps one ticket.
+const SHOWN: Duration = Duration::from_secs(60);
+/// A ticket read just before it is replaced still has to survive a slow browser start.
+const LIFETIME: Duration = Duration::from_secs(120);
 
 fn secret(kernel: &dyn Kernel) -> Result<String> {
     let mut bytes = [0; 32];
@@ -37,11 +40,23 @@ impl Ticket {
         self.expires
             .saturating_sub(Duration::from_micros(kernel.uptime_us()))
     }
+
+    fn admits(&self, ticket: &str, kernel: &dyn Kernel) -> bool {
+        bool::from(self.value.as_bytes().ct_eq(ticket.as_bytes()))
+            && !self.remaining(kernel).is_zero()
+    }
+}
+
+struct Tickets {
+    /// In the launcher's file.
+    shown: Ticket,
+    /// The one before, if nobody used it.
+    last: Option<Ticket>,
 }
 
 pub(crate) struct Window {
     kernel: SharedKernel,
-    ticket: Mutex<Ticket>,
+    tickets: Mutex<Tickets>,
     proof: String,
 }
 
@@ -49,7 +64,10 @@ impl Window {
     pub fn open(kernel: SharedKernel) -> Result<Arc<Self>> {
         let window = Arc::new(Self {
             proof: secret(&*kernel)?,
-            ticket: Mutex::new(Ticket::issue(&*kernel)?),
+            tickets: Mutex::new(Tickets {
+                shown: Ticket::issue(&*kernel)?,
+                last: None,
+            }),
             kernel,
         });
         tokio::spawn(Self::renew(Arc::downgrade(&window)));
@@ -61,38 +79,50 @@ impl Window {
     }
 
     pub fn enter(&self, ticket: &str) -> Result<Option<WindowProof>> {
-        let mut current = self.current()?;
-        if !bool::from(current.value.as_bytes().ct_eq(ticket.as_bytes())) {
+        let mut tickets = self.current()?;
+        if tickets.shown.admits(ticket, &*self.kernel) {
+            // Don't release the lock or issue the proof until the replacement is in place.
+            tickets.shown = Ticket::issue(&*self.kernel)?;
+        } else if tickets
+            .last
+            .take_if(|last| last.admits(ticket, &*self.kernel))
+            .is_none()
+        {
             return Ok(None);
         }
-        // Don't release the lock or issue the proof until the replacement is in place.
-        *current = Ticket::issue(&*self.kernel)?;
         Ok(Some(WindowProof {
             proof: self.proof.clone(),
         }))
     }
 
-    // The timer keeps the file fresh for the next launch. Check the deadline under
-    // the same lock on every exchange, even if the timer hasn't run yet.
-    fn current(&self) -> Result<MutexGuard<'_, Ticket>> {
-        let mut current = self.ticket.lock().unwrap_or_else(PoisonError::into_inner);
-        if current.remaining(&*self.kernel).is_zero() {
-            *current = Ticket::issue(&*self.kernel)?;
+    // The timer keeps the file fresh for the next launch. Check the time under the same
+    // lock on every exchange, even if the timer hasn't run yet.
+    fn current(&self) -> Result<MutexGuard<'_, Tickets>> {
+        let mut tickets = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.shown_for(&tickets).is_zero() {
+            let next = Ticket::issue(&*self.kernel)?;
+            tickets.last = Some(std::mem::replace(&mut tickets.shown, next));
         }
-        Ok(current)
+        Ok(tickets)
+    }
+
+    /// How much longer the file keeps its ticket.
+    fn shown_for(&self, tickets: &Tickets) -> Duration {
+        tickets
+            .shown
+            .remaining(&*self.kernel)
+            .saturating_sub(LIFETIME - SHOWN)
     }
 
     async fn renew(window: Weak<Self>) {
-        let mut delay = LIFETIME;
+        let mut delay = SHOWN;
         loop {
             tokio::time::sleep(delay).await;
             let Some(active) = window.upgrade() else {
                 return;
             };
             let next = tokio::task::spawn_blocking(move || {
-                active
-                    .current()
-                    .map(|ticket| ticket.remaining(&*active.kernel))
+                active.current().map(|tickets| active.shown_for(&tickets))
             })
             .await;
             delay = match next {
@@ -105,7 +135,6 @@ impl Window {
         }
     }
 }
-
 impl Drop for Window {
     fn drop(&mut self) {
         if self.kernel.set_window_ticket(None).is_err() {
@@ -119,15 +148,40 @@ mod tests {
     use super::*;
     use akash_kernel::MemoryKernel;
 
+    /// As if this much time had gone by, without the timer noticing.
+    fn wait(window: &Window, time: Duration) {
+        let mut tickets = window.tickets.lock().unwrap();
+        tickets.shown.expires -= time;
+        if let Some(last) = &mut tickets.last {
+            last.expires -= time;
+        }
+    }
+
     #[tokio::test]
-    async fn a_minute_old_ticket_is_replaced_even_if_the_timer_has_not_run() {
+    async fn a_ticket_read_just_before_it_is_replaced_still_opens_a_window_once() {
+        let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+        let window = Window::open(kernel.clone()).unwrap();
+        let read = kernel.window_ticket().unwrap();
+        wait(&window, SHOWN + Duration::from_secs(30));
+        assert!(window.enter(&read).unwrap().is_some());
+        assert!(window.enter(&read).unwrap().is_none());
+        let shown = kernel.window_ticket().unwrap();
+        assert!(read != shown);
+        assert!(window.enter(&shown).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn an_old_ticket_opens_nothing_even_if_the_timer_has_not_run() {
         let kernel = Arc::new(MemoryKernel::new(0).unwrap());
         let window = Window::open(kernel.clone()).unwrap();
         let old = kernel.window_ticket().unwrap();
-        window.ticket.lock().unwrap().expires -= Duration::from_secs(60);
+        wait(&window, LIFETIME);
         assert!(window.enter(&old).unwrap().is_none());
-        let fresh = kernel.window_ticket().unwrap();
-        assert!(old != fresh);
-        assert!(window.enter(&fresh).unwrap().is_some());
+        assert!(
+            window
+                .enter(&kernel.window_ticket().unwrap())
+                .unwrap()
+                .is_some()
+        );
     }
 }
