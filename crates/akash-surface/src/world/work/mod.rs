@@ -39,10 +39,13 @@ pub enum Body {
 impl Body {
     pub fn size(&self) -> Size {
         match self {
-            Self::Code(_) => Size {
-                w: FRAME.w,
-                h: FRAME.h - table(Takes::GUESS, 1).head,
-            },
+            Self::Code(_) => {
+                let table = table(Takes::GUESS, 1);
+                Size {
+                    w: FRAME.w,
+                    h: table.front - table.head,
+                }
+            }
         }
     }
 
