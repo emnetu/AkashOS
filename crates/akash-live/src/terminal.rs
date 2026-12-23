@@ -182,10 +182,13 @@ impl Sessions {
             .map_err(|_| Error::Busy)?;
         let project = self.project(&info.project_id);
         let project = project.try_read_owned().map_err(|_| Error::Busy)?;
-        let pty = timeout(IO_TIMEOUT, connect)
-            .await
-            .map_err(|_| Error::Terminal)?
-            .map_err(|_| Error::Terminal)?;
+        let pty = match timeout(IO_TIMEOUT, connect).await {
+            Ok(Ok(pty)) => pty,
+            Ok(Err(error)) if error.kind() == io::ErrorKind::Unsupported => {
+                return Err(Error::Terminal);
+            }
+            Ok(Err(_)) | Err(_) => return Err(Error::TerminalBlocked),
+        };
         let id = info.session_id.clone();
         let mut display = Display::new(info.size);
         let (output, tail) = watch::channel(Tail {

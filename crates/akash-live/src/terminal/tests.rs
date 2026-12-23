@@ -428,6 +428,25 @@ async fn an_invalid_open_never_contacts_the_worker() {
     assert!(workspace.catalog().terminals.is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn opening_distinguishes_a_files_only_project_from_an_unresponsive_worker() {
+    let sessions = Sessions::new();
+    let failed = |kind: io::ErrorKind| sessions.start(info("one"), async move { Err(kind.into()) });
+    assert!(matches!(
+        failed(io::ErrorKind::Unsupported).await,
+        Err(Error::Terminal)
+    ));
+    assert!(matches!(
+        failed(io::ErrorKind::ConnectionRefused).await,
+        Err(Error::TerminalBlocked)
+    ));
+    assert!(matches!(
+        sessions.start(info("one"), std::future::pending()).await,
+        Err(Error::TerminalBlocked)
+    ));
+    assert!(sessions.catalog().is_empty());
+}
+
 #[test]
 fn coalesce_rows_append_history_and_recover_from_a_gap_without_a_redraw() {
     let mut display = Display::new(TerminalSize { cols: 10, rows: 3 });
