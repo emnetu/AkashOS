@@ -2,11 +2,12 @@ mod watch;
 
 pub use watch::FileListener;
 
-use std::io;
+use std::{io, path::Path};
 
-use akash_kernel::{Project, private_project_path};
+use akash_checkpoints::Checkpoints;
+use akash_kernel::{FolderRemoval, Project, private_project_path};
 use akash_proto::{
-    CreatePath, DeletePath, FileRevision, OpenFile, ProjectEntry, ProjectFile, ProjectId,
+    Covers, CreatePath, DeletePath, FileRevision, OpenFile, ProjectEntry, ProjectFile, ProjectId,
     ProjectPath, RenamePath, SaveConflict, SaveFile,
 };
 use sha2::{Digest, Sha256};
@@ -220,7 +221,12 @@ impl Workspace {
     }
 
     pub async fn delete(&self, request: DeletePath) -> Result<()> {
+        let checkpoints = self.checkpoints();
+        let inspecting = self.inspecting.clone();
         self.work(request.project_id, move |project, id| {
+            if request.recursive && !request.directory {
+                return Err(Error::InvalidEdit);
+            }
             let text = source(
                 project,
                 id,
@@ -231,7 +237,29 @@ impl Workspace {
             )?;
             let editor = project.editor(request.allow_private);
             if let Some(text) = text {
+                let kept = checkpoints.keep(
+                    project,
+                    std::slice::from_ref(&request.path),
+                    "Before deleting a file",
+                )?;
+                if checkpoints
+                    .version(&kept, &request.path)?
+                    .is_none_or(|old| old.data != text.as_bytes())
+                {
+                    return Err(Error::Conflict);
+                }
                 editor.remove(&request.path, text.as_bytes())?;
+            } else if request.recursive {
+                let _scan = inspecting.try_acquire().map_err(|_| Error::Busy)?;
+                let plan = editor.plan_folder_removal(&request.path).map_err(|e| {
+                    if e.kind() == io::ErrorKind::PermissionDenied {
+                        Error::FolderBlocked
+                    } else {
+                        e.into()
+                    }
+                })?;
+                checkpoint_folder(&checkpoints, project, &request.path, &plan)?;
+                plan.remove().map_err(Error::FolderInterrupted)?;
             } else {
                 editor.remove_folder(&request.path)?;
             }
@@ -239,6 +267,41 @@ impl Workspace {
         })
         .await
     }
+}
+
+fn checkpoint_folder(
+    checkpoints: &Checkpoints,
+    project: &dyn Project,
+    path: &str,
+    plan: &FolderRemoval<'_>,
+) -> Result<()> {
+    let kept = checkpoints.save(project, "Before deleting a folder")?;
+    let Covers::Project {
+        not_saved,
+        not_saved_count,
+        ..
+    } = kept.covers
+    else {
+        return Err(Error::FolderNotKept);
+    };
+    // Omitted ancestors matter too. A truncated list cannot prove coverage.
+    let folder = Path::new(path);
+    if not_saved_count != not_saved.len() as u64
+        || not_saved.iter().any(|entry| {
+            let omitted = Path::new(&entry.path);
+            omitted.starts_with(folder) || folder.starts_with(omitted)
+        })
+    {
+        return Err(Error::FolderNotKept);
+    }
+    for (name, bytes, executable) in plan.files() {
+        match checkpoints.version(&kept.id, name) {
+            Ok(Some(old)) if old.data == bytes && old.executable == executable => {}
+            Ok(_) | Err(akash_checkpoints::Error::NotKept(_)) => return Err(Error::FolderNotKept),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 fn conflict(current: ProjectFile, proposed: String) -> SaveOutcome {

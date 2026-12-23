@@ -8,7 +8,7 @@ use std::{
 
 use akash_kernel::{Kernel, OnVolume};
 use redb::{
-    Builder, Database, Durability, ReadableDatabase, ReadableTable, TableDefinition,
+    Builder, Database, Durability, ReadOnlyTable, ReadableDatabase, ReadableTable, TableDefinition,
     WriteTransaction,
 };
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,7 @@ const BECAME: TableDefinition<&[u8; 32], u64> = TableDefinition::new("became");
 
 const KEY: &str = "key";
 const NEXT: &str = "next";
+const GOING: &str = "going";
 
 /// With its seal and its name, a full piece just fits into 1 MiB, one page of the database.
 pub(crate) const PIECE: usize = (1 << 20) - 128;
@@ -59,11 +60,20 @@ pub(crate) struct Row {
     pub whole: Option<Whole>,
 }
 
+/// The way from one checkpoint to another. While this is stored, the project can be a mixture
+/// of both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Going {
+    pub from: u64,
+    pub to: u64,
+    pub history: bool,
+}
+
 pub(crate) struct Store {
     db: Database,
     pub keys: Keys,
-    /// Held while a whole project is saved. Its pieces belong to no checkpoint until the
-    /// end, so nobody may tidy up meanwhile.
+    /// Held while a whole project is saved or goes back. What is saved belongs to no
+    /// checkpoint until the end, so nobody may tidy up meanwhile.
     pub saving: Mutex<()>,
 }
 
@@ -133,27 +143,57 @@ impl Store {
         names.map(|entry| Ok(Name(*entry?.0.value()))).collect()
     }
 
+    pub fn view(&self) -> Result<View<'_>> {
+        let read = self.db.begin_read()?;
+        Ok(View {
+            keys: &self.keys,
+            about: read.open_table(ABOUT)?,
+            rows: read.open_table(CHECKPOINTS)?,
+            pieces: read.open_table(PIECES)?,
+        })
+    }
+
+    /// The newest checkpoint of what `path` was before it became `now`.
+    pub fn before(&self, path: &str, now: &[u8]) -> Result<Option<u64>> {
+        let became = self.db.begin_read()?.open_table(BECAME)?;
+        let found = became.get(&self.keys.name(&became_as(path, now)).0)?;
+        Ok(found.map(|number| number.value()))
+    }
+}
+
+/// All of it as it was at one moment, whatever is written or forgotten meanwhile.
+pub(crate) struct View<'a> {
+    keys: &'a Keys,
+    about: ReadOnlyTable<&'static str, &'static [u8]>,
+    rows: ReadOnlyTable<u64, &'static [u8]>,
+    pieces: ReadOnlyTable<&'static [u8; 32], &'static [u8]>,
+}
+
+impl View<'_> {
     pub fn row(&self, number: u64) -> Result<Row> {
-        let rows = self.db.begin_read()?.open_table(CHECKPOINTS)?;
-        let sealed = rows.get(number)?.ok_or(Error::Gone)?;
-        unseal_row(&self.keys, number, sealed.value())
+        let sealed = self.rows.get(number)?.ok_or(Error::Gone)?;
+        unseal_row(self.keys, number, sealed.value())
     }
 
     /// The newest first.
     pub fn rows(&self) -> Result<Vec<(u64, Row)>> {
-        let rows = self.db.begin_read()?.open_table(CHECKPOINTS)?;
-        let rows = rows.iter()?.rev();
+        let rows = self.rows.iter()?.rev();
         rows.map(|entry| {
             let (number, sealed) = entry?;
             let number = number.value();
-            Ok((number, unseal_row(&self.keys, number, sealed.value())?))
+            Ok((number, unseal_row(self.keys, number, sealed.value())?))
         })
         .collect()
     }
 
+    pub fn going(&self) -> Result<Option<Going>> {
+        let going = self.about.get(GOING)?;
+        let going = going.map(|going| serde_json::from_slice(going.value()));
+        going.transpose().map_err(|_| Error::Damaged)
+    }
+
     pub fn piece(&self, name: &Name) -> Result<Vec<u8>> {
-        let pieces = self.db.begin_read()?.open_table(PIECES)?;
-        let sealed = pieces.get(&name.0)?.ok_or(Error::Damaged)?;
+        let sealed = self.pieces.get(&name.0)?.ok_or(Error::Damaged)?;
         self.keys.unseal(name, sealed.value())
     }
 
@@ -167,13 +207,6 @@ impl Store {
             contents.extend(self.piece(name)?);
         }
         Ok(contents)
-    }
-
-    /// The newest checkpoint of what `path` was before it became `now`.
-    pub fn before(&self, path: &str, now: &[u8]) -> Result<Option<u64>> {
-        let became = self.db.begin_read()?.open_table(BECAME)?;
-        let found = became.get(&self.keys.name(&became_as(path, now)).0)?;
-        Ok(found.map(|number| number.value()))
     }
 }
 
@@ -229,6 +262,19 @@ impl Change<'_> {
             self.write.open_table(BECAME)?.insert(&name.0, number)?;
         }
         Ok(number)
+    }
+
+    /// Notes that a project is on its way back, or with `None` that it isn't any more.
+    pub fn going(&self, going: Option<&Going>) -> Result<()> {
+        let mut about = self.write.open_table(ABOUT)?;
+        match going {
+            Some(going) => {
+                let going = serde_json::to_vec(going).map_err(|_| Error::Damaged)?;
+                about.insert(GOING, going.as_slice())?;
+            }
+            None => drop(about.remove(GOING)?),
+        }
+        Ok(())
     }
 
     pub fn became(&self, path: &str, next: &[u8]) -> Name {
@@ -300,7 +346,7 @@ impl Change<'_> {
             for (_, node) in listing.0 {
                 match node {
                     Node::File(file) => needed.extend(file.pieces),
-                    Node::Folder { listing, .. } => left.push(listing),
+                    Node::Folder(folder) => left.push(folder.listing),
                     Node::Link(_) | Node::NotSaved(_) => {}
                 }
             }

@@ -1,5 +1,5 @@
-//! Worker side of a single terminal lease. Only the pipe's write end
-//! crosses the socket. The master and slave never leave this container.
+//! Worker side of a single terminal lease. Only the two pipe write ends
+//! cross the socket. The master and slave never leave this container.
 
 use std::{
     io::{self, ErrorKind, IoSliceMut},
@@ -26,6 +26,7 @@ use crate::TERMINAL_INPUT_TIMEOUT;
 pub struct WorkerPty {
     socket: UnixStream,
     output: pipe::Sender,
+    reports: pipe::Sender,
     master: AsyncFd<OwnedFd>,
 }
 
@@ -36,10 +37,11 @@ impl WorkerPty {
         device: u64,
         inode: u64,
     ) -> io::Result<(Self, OwnedFd)> {
-        let fd = socket
-            .async_io(Interest::READABLE, || receive_output(&socket))
+        let [output, reports] = socket
+            .async_io(Interest::READABLE, || receive_pipes(&socket))
             .await?;
-        let output = pipe::Sender::from_owned_fd(fd)?;
+        let output = pipe::Sender::from_owned_fd(output)?;
+        let reports = pipe::Sender::from_owned_fd(reports)?;
         if socket.read_u64().await? != device || socket.read_u64().await? != inode {
             return Err(ErrorKind::PermissionDenied.into());
         }
@@ -55,6 +57,7 @@ impl WorkerPty {
             Self {
                 socket,
                 output,
+                reports,
                 master,
             },
             pair.slave,
@@ -64,9 +67,22 @@ impl WorkerPty {
     /// Called after the shell has acquired the slave as its controlling TTY.
     pub async fn relay(mut self) -> io::Result<()> {
         self.socket.write_u8(VERSION).await?;
+        let relay = async {
+            tokio::select! {
+                result = output(&self.master, self.output) => result,
+                result = commands(&self.master, self.socket) => result,
+            }
+        };
+        tokio::pin!(relay);
         let result = tokio::select! {
-            result = output(&self.master, self.output) => result,
-            result = commands(&self.master, self.socket) => result,
+            result = &mut relay => result,
+            // Lost readings never cancel an in-flight command or end the shell.
+            result = crate::machine::report_session(self.reports) => {
+                if let Err(error) = result && error.kind() != ErrorKind::BrokenPipe {
+                    eprintln!("Workspace usage readings stopped: {}", error.kind());
+                }
+                relay.await
+            }
         };
         match result {
             Err(e) if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset) => {
@@ -77,8 +93,8 @@ impl WorkerPty {
     }
 }
 
-pub(super) fn receive_output(socket: &UnixStream) -> io::Result<OwnedFd> {
-    let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+pub(super) fn receive_pipes(socket: &UnixStream) -> io::Result<[OwnedFd; 2]> {
+    let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut control = RecvAncillaryBuffer::new(&mut storage);
     let mut byte = [0];
     let message = recvmsg(
@@ -94,9 +110,10 @@ pub(super) fn receive_output(socket: &UnixStream) -> io::Result<OwnedFd> {
         && byte == [VERSION]
         && let Some(RecvAncillaryMessage::ScmRights(mut fds)) = control.drain().next()
         && let Some(output) = fds.next()
+        && let Some(reports) = fds.next()
         && fds.next().is_none()
     {
-        return Ok(output);
+        return Ok([output, reports]);
     }
     Err(ErrorKind::InvalidData.into())
 }

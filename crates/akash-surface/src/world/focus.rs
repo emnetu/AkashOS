@@ -11,6 +11,7 @@ use web_sys::{Element, FocusOptions, HtmlElement, HtmlInputElement, HtmlTextArea
 
 use super::{
     camera::Corner,
+    layout::NEAR,
     state::{At, Key, Place, Thing, World},
 };
 
@@ -182,6 +183,16 @@ impl Trail {
             .update_value(|steps| steps.retain(|step| matches!(step.why, Why::Opened(_))));
     }
 
+    /// Whether `Esc` leads back to work in this place. The view someone gets back is only
+    /// right as long as nothing there has moved.
+    pub fn leads_to(&self, place: Key) -> bool {
+        self.steps.with_value(|steps| {
+            steps.iter().any(|Step { moment, .. }| {
+                moment.at.place == Some(place) && moment.view.zoom > NEAR
+            })
+        })
+    }
+
     pub fn is_own(&self) -> bool {
         self.own.get_value()
     }
@@ -302,6 +313,7 @@ pub fn came_near(world: World) {
     };
     if world.asking.is_open() {
         world.draw_place(place);
+        world.come(place);
         world.at.set(At {
             place: Some(place.key),
             thing: None,
@@ -312,10 +324,14 @@ pub fn came_near(world: World) {
         steps.pop_if(|step| step.why == Why::Around && step.moment.at.place == Some(place.key))
     });
     match was.flatten() {
-        Some(step) => step.moment.restore_focus(world),
+        Some(step) => {
+            world.come(place);
+            step.moment.restore_focus(world);
+        }
         None => {
             world.trail.moved_on();
             world.draw_place(place);
+            world.come(place);
             world.at.set(At {
                 place: Some(place.key),
                 thing: None,
