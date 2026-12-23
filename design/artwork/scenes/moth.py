@@ -40,7 +40,7 @@ def moth_02():
     stage.card("Over", spot + (-0.05, -0.42, 0.62), spot, (0.9, 0.62), 3.4, 0.10, (1.0, 0.95, 0.90), roll=180)
     stage.card("Beside", spot + (0.80, 0.22, 0.30), spot, (0.6, 0.55), 3.0, 0.08, (1.0, 0.96, 0.92))
     stage.card("Behind", spot + (0.30, 1.30, 0.55), spot, (2.2, 1.6), 0.26, 0.12, (1.0, 0.90, 0.84))
-    stage.camera(spot + (0.100, 0.165, 0.128), spot + (0.004, 0.006, -0.005), 88, stop=20, focus=spot + (0.004, 0.034, 0.0), size=(4, 5), roll=16)
+    stage.camera(spot + (0.100, 0.165, 0.128), spot + (0.008, 0.014, -0.005), 116, stop=22, focus=spot + (0.004, 0.034, 0.0), size=(4, 5), roll=22)
 
 
 def moth_03():
