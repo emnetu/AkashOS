@@ -230,8 +230,7 @@ impl Saving {
                 self.take_over(&change.target, now);
                 Said {
                     text: format!("{}.", change.sentence),
-                    undo: None,
-                    wrong: false,
+                    ..Said::default()
                 }
             }
             Ok(UndoOutcome::ChangedSince { now, before }) => {
@@ -241,8 +240,8 @@ impl Saving {
                         true => "Nothing is left of this change.".into(),
                         false => "That was changed again later, so it stays.".into(),
                     },
-                    undo: None,
                     wrong: !same,
+                    ..Said::default()
                 }
             }
             Err(refused) => Said {
@@ -251,6 +250,7 @@ impl Saving {
                 }),
                 text: refused.message,
                 wrong: true,
+                ..Said::default()
             },
         };
         self.world.said.set(Some(said));
