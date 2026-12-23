@@ -57,6 +57,7 @@ impl Shop {
             may_change,
             project_id: ProjectId("shop".into()),
             task: task.into(),
+            others: 0,
             with: RunWith::Model {
                 provider: self.provider,
             },

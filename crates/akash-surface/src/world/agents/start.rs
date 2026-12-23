@@ -346,6 +346,7 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             task,
             about,
             may_change,
+            others: 0,
             with,
         };
         pending.set(true);

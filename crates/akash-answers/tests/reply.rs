@@ -14,6 +14,7 @@ fn step(seq: u32, at_ms: i64, kind: RunStepKind, text: &str) -> RunStep {
         text: text.into(),
         path: None,
         said: None,
+        run: None,
     }
 }
 
@@ -29,7 +30,13 @@ fn told(report: &str) -> RunDetail {
         project_id: Some(ProjectId("p1".into())),
         project: "crossing".into(),
         task: "How does the board decide which ferries to show?".into(),
+        under: None,
+        shares: None,
         about: None,
+        others: 0,
+        messages: Vec::new(),
+        made: 0,
+        newest: None,
         may_change: MayChange::Nothing,
         by: RunAgent::Model {
             provider: ProviderId::Copilot,

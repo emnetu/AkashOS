@@ -25,6 +25,7 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
             text: "Did something.".into(),
             path: None,
             said: None,
+            run: None,
         })
         .collect();
     let last = steps.last().unwrap().clone();
@@ -34,7 +35,13 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
         project_id: None,
         project: "crossing".into(),
         task: format!("Paint the {name} boat."),
+        under: None,
+        shares: None,
         about: None,
+        others: 0,
+        messages: Vec::new(),
+        made: 0,
+        newest: None,
         may_change: MayChange::Everything,
         by: RunAgent::Model {
             provider: ProviderId::Claude,

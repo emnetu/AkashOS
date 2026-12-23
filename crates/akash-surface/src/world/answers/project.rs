@@ -167,6 +167,7 @@ impl Asked {
             task: self.question.clone(),
             about: None,
             may_change: MayChange::Nothing,
+            others: 0,
             with: RunWith::Model { provider },
         };
         live::post("/api/run/start", &start, None).await

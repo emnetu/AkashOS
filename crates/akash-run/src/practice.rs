@@ -57,6 +57,12 @@ impl Practice {
                 "A practice script has at most 500 steps, and no step waits longer than ten minutes.",
             ));
         }
+        if script
+            .iter()
+            .any(|step| matches!(step, PracticeStep::Start { .. }))
+        {
+            return Err(Error::Invalid("An agent can't start others yet."));
+        }
         Ok(Self { script })
     }
 }
@@ -95,6 +101,7 @@ impl Agent for Practice {
                         return Ok(());
                     }
                 }
+                PracticeStep::Start { .. } => {}
             }
         }
         if idle {

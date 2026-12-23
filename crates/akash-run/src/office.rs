@@ -106,6 +106,7 @@ impl Draft {
             text: text.into(),
             path: None,
             said: None,
+            run: None,
         })
     }
 
@@ -391,9 +392,12 @@ impl Office {
             name: record.name.clone(),
             project_id: place.map(|place| place.id.clone()),
             project: record.project_name.clone(),
+            under: None,
+            shares: None,
             task: record.task.clone(),
             about: record.about.clone(),
             may_change: record.may_change.clone(),
+            others: 0,
             seen: record.seen,
             by: record.by.clone(),
             state: record.state,
@@ -403,6 +407,7 @@ impl Office {
             started_ms: record.started_ms,
             question: record.question.clone(),
             earlier: record.earlier.clone(),
+            messages: Vec::new(),
             saying: (!saying.0.is_empty()).then_some(saying),
             report: record.report.clone(),
             last: record.last.clone(),
@@ -410,6 +415,8 @@ impl Office {
             read: record.read,
             changed: record.changed,
             left_out: record.left_out,
+            made: 0,
+            newest: None,
             can_undo: record.state == RunState::Applied
                 && place.is_some()
                 && record.applied.as_ref().is_some_and(|a| a.complete),

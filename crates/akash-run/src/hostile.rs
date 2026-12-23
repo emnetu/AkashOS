@@ -45,6 +45,7 @@ fn anywhere() -> RunStart {
         task: "Correct the opening hours.".into(),
         about: None,
         may_change: MayChange::Everything,
+        others: 0,
         with: RunWith::Model { provider },
     }
 }
