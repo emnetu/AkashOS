@@ -151,7 +151,7 @@ fn Row(one: Series, height: f64, walk: Walk, x: Signal<Option<f64>>) -> impl Int
             view! { <i class="chosen" style=format!("{left};top:{y:.1}px")></i> }
         });
         Some(view! {
-            <i class="here" style=left></i>
+            <i class="upright" style=left></i>
             {dot}
         })
     };

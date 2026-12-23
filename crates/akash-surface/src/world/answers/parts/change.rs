@@ -109,10 +109,10 @@ pub fn Change(head: Head, picture: Picture) -> impl IntoView {
         move |x: f64| nearest(&places, x)
     };
     view! {
-        <section class="part change" class:reading=move || walk.at.get().is_some()>
+        <section class="part by-day" class:reading=move || walk.at.get().is_some()>
             <Heading head read=Some(read) />
             <div
-                class="plot days"
+                class="plot daily"
                 style=style(&picture)
                 node_ref=walk.node
                 role="slider"
@@ -185,10 +185,10 @@ fn ground(picture: &Picture) -> impl IntoView + use<> {
     let stretches = picture.ground.iter().map(|(from, to)| {
         let (from, wide) = (from * 100.0, (to - from) * 100.0);
         let place = format!("left:{from:.3}%;width:{wide:.3}%;bottom:var(--foot)");
-        view! { <i class="scale" style=place></i> }
+        view! { <i class="rung" style=place></i> }
     });
-    let scale = picture.scale.iter().map(|mark| line(mark, "scale"));
-    let goal = picture.goal.as_ref().map(|mark| line(mark, "scale goal"));
+    let scale = picture.scale.iter().map(|mark| line(mark, "rung"));
+    let goal = picture.goal.as_ref().map(|mark| line(mark, "rung goal"));
     view! {
         <div class="ground" aria-hidden="true">
             {stretches.collect_view()} {scale.collect_view()} {goal}
@@ -258,7 +258,7 @@ fn marks(picture: &Picture, walk: Walk) -> AnyView {
                 let place = format!("left:{:.3}%;top:{y:.1}px", x * 100.0);
                 let down = format!("{place};bottom:var(--foot)");
                 Some(view! {
-                    <i class="here" style=down></i>
+                    <i class="upright" style=down></i>
                     <i class="chosen" style=place></i>
                 })
             };
