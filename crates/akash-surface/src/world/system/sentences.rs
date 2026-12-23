@@ -2,9 +2,10 @@
 //! what people call it. Nothing here knows the window.
 
 use akash_proto::{
-    Appearance, MotionPreference, ProviderId, ProviderState, ProviderStatus, Setting, SettingName,
-    Settings,
+    Appearance, MotionPreference, ProviderId, ProviderStatus, Setting, SettingName, Settings,
 };
+
+use super::connect;
 
 /// What can be changed, below its heading. Only a setting that does something has a
 /// sentence, and the world has one set of colours so far.
@@ -94,12 +95,13 @@ pub fn called(name: SettingName) -> &'static str {
 
 /// Why the one who should answer can't.
 pub fn silent(id: Option<ProviderId>, providers: &[ProviderStatus]) -> Option<String> {
-    let provider = providers.iter().find(|provider| Some(provider.id) == id)?;
-    if let ProviderState::Connected { .. } = provider.state {
+    if connect::model(providers, id?).is_some() {
         return None;
     }
     let name = Setting::Provider(id).value();
-    Some(format!("{name} isn't signed in yet, so it can't answer."))
+    Some(format!(
+        "Connect {name} first. Until then, AkashOS answers on this computer, without a model."
+    ))
 }
 
 #[cfg(test)]

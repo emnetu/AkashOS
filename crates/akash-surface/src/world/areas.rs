@@ -188,9 +188,9 @@ pub fn knows(deed: &Deed) -> bool {
 pub fn missing(deed: &Deed) -> Option<&'static str> {
     Some(match deed {
         Deed::OpenTerminal { .. } | Deed::ShowTerminal { .. } => "open a terminal",
-        Deed::ShowMachine { about } if *about != MachineQuestion::WhySlow => {
-            "show what the computer is doing"
-        }
+        Deed::ShowMachine {
+            about: MachineQuestion::Storage | MachineQuestion::Network,
+        } => "show what the computer is doing",
         _ => return None,
     })
 }
@@ -264,7 +264,6 @@ pub fn wants(world: World, request: &mut StreamRequest) {
 }
 
 pub fn hears(world: World, event: &StreamEvent) {
-    world.asking.meant.hears(event);
     system::hears(world, event);
     memory::hears(world, event);
     agents::hears(world, event);
