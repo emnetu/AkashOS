@@ -78,11 +78,24 @@ fn Heading(count: Memo<usize>) -> impl IntoView {
     }
 }
 
-/// Up to nine: each with its sentence, and below it what is going on there.
+/// Up to nine: each with its sentence, and below it what is going on there. The first row has
+/// more room for that than the ones below it.
 #[component]
 fn Few(needs: Needs, count: Memo<usize>) -> impl IntoView {
     let rows = World::expect().far.rows;
     let places = Memo::new(move |_| rows.with(|rows| rows.all().collect::<Vec<Place>>()));
+    let room = move |place: Place| {
+        Signal::derive(move || match count.get() {
+            0 | 1 => 8,
+            2 => 5,
+            4 => 3,
+            _ => {
+                let first =
+                    places.with(|places| places.iter().take(3).any(|other| *other == place));
+                if first { 3 } else { 2 }
+            }
+        })
+    };
     view! {
         <div
             class="w-few"
@@ -91,7 +104,7 @@ fn Few(needs: Needs, count: Memo<usize>) -> impl IntoView {
             data-count=move || count.get().to_string()
         >
             <For each=move || places.get() key=|place| place.key let:place>
-                <Card place needs among=count />
+                <Card place needs room=room(place) />
             </For>
         </div>
     }

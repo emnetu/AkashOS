@@ -37,22 +37,17 @@ impl Looks {
     }
 }
 
-/// When only so many share the window, `among` says so, and there is room for what goes on
-/// in this one. With one or two of them, all answers are there. Elsewhere it is the suggested
+/// When few share the window, there is `room` for so many lines about what goes on in this
+/// one. With room for more than three, all answers are there. Elsewhere it is the suggested
 /// one, and the others stand in the project itself.
 #[component]
 pub fn Card(
     place: Place,
     needs: Needs,
-    #[prop(optional)] among: Option<Memo<usize>>,
+    #[prop(optional, into)] room: Option<Signal<usize>>,
 ) -> impl IntoView {
     let world = World::expect();
-    let all = move || among.is_some_and(|count| count.get() < 3);
-    let room = Signal::derive(move || match among.map(|count| count.get()) {
-        Some(0 | 1) => 8,
-        Some(2) => 5,
-        _ => 3,
-    });
+    let all = move || room.is_some_and(|room| room.get() > 3);
     let need = Memo::new(move |_| {
         needs.with(|needs| {
             let own = needs.iter().find(|(_, at)| *at == place.key);
@@ -131,8 +126,8 @@ pub fn Card(
                         })
                 }}
             </div>
-            {among
-                .and_then(|_| areas::brief(world, place, room))
+            {room
+                .and_then(|room| areas::brief(world, place, room))
                 .map(|facts| view! { <div class="w-nearby">{facts}</div> })}
         </article>
     }
