@@ -10,7 +10,7 @@ mod surface;
 use std::{
     future::Future,
     net::IpAddr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -29,8 +29,15 @@ struct Services {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
     agent: Agent,
-    /// Held while something is read, changed and written back.
     changing: Mutex<()>,
+}
+
+impl Services {
+    /// Held while something is read, changed and written back, so that nothing saved in
+    /// between is lost.
+    fn alone(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// Opens the person's data and returns everything that answers requests about it.
