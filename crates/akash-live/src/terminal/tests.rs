@@ -112,7 +112,7 @@ async fn page_reconnect_keeps_split_utf8_and_escape_sequences_byte_exact() {
     // drained while no page is attached.
     timeout(Duration::from_secs(2), async {
         for part in [
-            b"\x1b[3".as_slice(),
+            b"start\x1b[3".as_slice(),
             b"2m\xf0\x9f",
             b"\x8c\x8a\x1b[0m",
             b"\xff",
@@ -134,7 +134,7 @@ async fn page_reconnect_keeps_split_utf8_and_escape_sequences_byte_exact() {
         };
         bytes.extend(STANDARD.decode(bytes_b64).unwrap());
     }
-    assert_eq!(bytes, b"\x1b[32m\xf0\x9f\x8c\x8a\x1b[0m\xff");
+    assert_eq!(bytes, b"start\x1b[32m\xf0\x9f\x8c\x8a\x1b[0m\xff");
     drop(peer.output);
     assert!(matches!(
         next(&mut second).await.event,
@@ -149,6 +149,46 @@ async fn page_reconnect_keeps_split_utf8_and_escape_sequences_byte_exact() {
         }),
         Err(Error::Ended)
     ));
+}
+
+#[tokio::test]
+async fn a_replay_carries_screen_updates_but_no_links_clipboard_titles_or_queries() {
+    let workspace = workspace();
+    let peer = start(&workspace, "screen").await;
+    for part in [
+        b"\x1b[?1049h\x1b]8;;https://example.invalid\x1b".as_slice(),
+        b"\\label\x1b]8;;\x07\x1b]5",
+        b"2;c;AAAA\x07\x1b]2;title\x1b\\\x1b[8;90;100t\x1b[6n\x1b[?3h",
+        b"\x1b[999999999b\x1b[2;4H\x1b[?1049l",
+    ] {
+        peer.output.send(part.to_vec()).await.unwrap();
+    }
+    let mut replay = listen(&workspace, &peer.id, 1);
+    drop(peer.output);
+    let mut bytes = Vec::new();
+    while let TerminalOutput::Output { bytes_b64 } = next(&mut replay).await.event {
+        bytes.extend(STANDARD.decode(bytes_b64).unwrap());
+    }
+    assert_eq!(bytes, b"\x1b[?1049hlabel\x1b[2;4H\x1b[?1049l");
+}
+
+#[test]
+fn control_strings_have_no_payload_limit_to_overflow_and_do_not_consume_utf8_text() {
+    let mut screen = screen::Filter::default();
+    let mut text = Vec::new();
+    for chunk in [
+        "\u{9d}0;title\u{9c}\u{dd}\u{1f30a}".as_bytes(),
+        b"\x90pass-through\x1b\\\x9d52;c;",
+        &[b'a'; 32_768],
+        b"\x07\x1b_ignored\x1b\\\x1b[",
+        &[b'1'; 512],
+        b"b\x1b[38;2;255;255;0mOK",
+    ] {
+        for byte in chunk.chunks(1) {
+            screen.push(byte, &mut text);
+        }
+    }
+    assert_eq!(text, "\u{dd}\u{1f30a}\x1b[38;2;255;255;0mOK".as_bytes());
 }
 
 #[tokio::test]

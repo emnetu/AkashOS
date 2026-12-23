@@ -1,6 +1,8 @@
 //! One PTY owner per session. HTTP connections hold only cursors into a
 //! bounded replay buffer, so a slow or absent reader cannot block the shell.
 
+mod screen;
+
 use std::{
     collections::VecDeque,
     io,
@@ -250,6 +252,8 @@ async fn apply(
 
 async fn pump(pty: &dyn Terminal, output: &watch::Sender<Tail>) {
     let mut buffer = [0; 8192];
+    let mut screen = screen::Filter::default();
+    let mut visible = Vec::with_capacity(buffer.len());
     loop {
         let count = match pty.read(&mut buffer).await {
             Ok(0) => return,
@@ -259,8 +263,12 @@ async fn pump(pty: &dyn Terminal, output: &watch::Sender<Tail>) {
                 return;
             }
         };
-        let bytes_b64 = STANDARD.encode(&buffer[..count]);
-        output.send_modify(|tail| tail.push(TerminalOutput::Output { bytes_b64 }));
+        visible.clear();
+        screen.push(&buffer[..count], &mut visible);
+        if !visible.is_empty() {
+            let bytes_b64 = STANDARD.encode(&visible);
+            output.send_modify(|tail| tail.push(TerminalOutput::Output { bytes_b64 }));
+        }
         tokio::task::yield_now().await;
     }
 }
