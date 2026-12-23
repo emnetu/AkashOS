@@ -35,8 +35,9 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         (?P<value>(?:\d{{1,3}}(?:,\d{{3}})+|\d+)(?:\.\d+)?|\.\d+)
         (?:(?P<scale>[kmb]|\s+(?:thousand|million|billion|trillion))\b)?
         (?:[-\s]*(?:
-            (?P<days>(?:(?:finished|completed?|full|comparable|matching|matched)\s+)?days?\b)
-          | (?P<suffix>%|{money}|(?:percent(?:age)?|dollars?|pounds?|euros?|yen|hours?|hrs?|h|minutes?|mins?)\b)
+            (?:(?:finished|completed?|full|comparable|matching|matched)\s+)?
+                (?P<duration>days?|hours?|hrs?|h|minutes?|mins?)\b
+          | (?P<suffix>%|{money}|(?:percent(?:age)?|dollars?|pounds?|euros?|yen)\b)
         ))?
     ")).expect("numeric claim syntax")
 });
@@ -116,6 +117,7 @@ fn parse(c: &Captures<'_>) -> Option<Claim> {
     let unit = match c
         .name("prefix")
         .or_else(|| c.name("suffix"))
+        .or_else(|| c.name("duration"))
         .map(|s| s.as_str())
     {
         Some("$" | "dollar" | "dollars") => "USD",
@@ -125,8 +127,8 @@ fn parse(c: &Captures<'_>) -> Option<Claim> {
         Some("%" | "percent" | "percentage") => "%",
         Some("h" | "hr" | "hrs" | "hour" | "hours") => "h",
         Some("min" | "mins" | "minute" | "minutes") => "min",
+        Some("day" | "days") => "days",
         Some(code) => return Some(Claim::number(n, &code.to_ascii_uppercase())),
-        None if c.name("days").is_some() => "days",
         None => "",
     };
     n.is_finite().then(|| Claim::number(n, unit))
