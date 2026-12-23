@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use akash_proto::{
-    Card, CardKind, Deed, Emphasis, Layout, Provenance, ProviderId, ProviderState, ViewSpec,
+    Card, CardKind, Deed, Emphasis, Evidence, Layout, Provenance, ProviderId, ProviderState,
+    ViewSpec,
 };
 use leptos::prelude::*;
 
@@ -36,7 +37,11 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
         name,
         count,
     } = Top::of(&view);
-    let asked = (!is_opened(&view)).then(|| title(&view));
+    let evidence = view.evidence.as_deref();
+    // An answer that begins with a long text has the question as its heading.
+    let untitled = |all: &Evidence| !all.reply.is_empty() && proof::quoted(all).is_none();
+    let asked = !is_opened(&view) && !evidence.is_some_and(untitled);
+    let asked = asked.then(|| title(&view));
     let item = view.cards.first().and_then(|card| card.items.first());
     let item = item.filter(|_| whole).cloned();
     let about = move || {
@@ -99,11 +104,12 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
         view! { <Drill way=Way::ask(&request)>{typeset(&request)}</Drill> }
     });
     let next = next.collect_view();
-    let heading = heading.map(|text| match &view.evidence {
-        Some(evidence) => proof::sentence(&view.title, evidence).into_any(),
+    let more = evidence.map(proof::more);
+    let heading = heading.map(|text| match evidence {
+        Some(evidence) => proof::sentence(&view.title, evidence),
         None => view! { <h1 data-size=size(&text)>{text.clone()}</h1> }.into_any(),
     });
-    let proof = match &view.evidence {
+    let proof = match evidence {
         Some(evidence) => proof::parts(evidence).into_any(),
         None => pieces(&view).into_any(),
     };
@@ -126,6 +132,7 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
                 <p class="w-answer-about">{about}</p>
                 {heading}
                 <kept::Keep view=view.clone() />
+                {more}
                 {rest.map(|text| view! { <p class="w-answer-says">{text}</p> })}
             </header>
             {proof}

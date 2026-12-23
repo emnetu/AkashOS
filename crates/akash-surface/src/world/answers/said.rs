@@ -23,8 +23,9 @@ pub fn title(view: &ViewSpec) -> String {
 
 /// What it says from far away.
 pub fn line(view: &ViewSpec) -> String {
-    if view.evidence.is_some() {
-        return typeset(&view.title);
+    if let Some(evidence) = &view.evidence {
+        let said = proof::quoted(evidence).map(|said| format!("“{said}”"));
+        return said.unwrap_or_else(|| typeset(&view.title));
     }
     let said = view.summary.as_deref().map(|said| first(said).0);
     typeset(said.unwrap_or(&view.title))
@@ -175,8 +176,22 @@ pub fn lower(day: &str) -> String {
     }
 }
 
-/// Who put it together.
+/// Who put it together, or who answered and how long it took.
 pub fn maker(view: &ViewSpec) -> String {
+    if let Some(took) = view.evidence.as_deref().and_then(proof::took) {
+        let took = took
+            .map(|ms| format!(" in {}", span(ms)))
+            .unwrap_or_default();
+        return match &view.provenance {
+            Provenance::Local => format!("A practice run answered{took}, without a model"),
+            Provenance::Model { provider, model } if model.is_empty() => {
+                format!("{} answered{took}", name(*provider))
+            }
+            Provenance::Model { provider, model } => {
+                format!("{} ({model}) answered{took}", name(*provider))
+            }
+        };
+    }
     match &view.provenance {
         Provenance::Local => "On this computer, without a model".to_owned(),
         Provenance::Model { provider, model } if model.is_empty() => {
@@ -221,6 +236,22 @@ pub fn invented(view: &ViewSpec) -> Option<String> {
             ItemKind::Email => "Sample mail".into(),
             kind => format!("Sample {}", rows::noun(Some(kind), 2)),
         }),
+    }
+}
+
+/// "12 seconds", "3 minutes", "1 hour 20 minutes".
+pub fn span(ms: u64) -> String {
+    let some = |count: u64, unit: &str| {
+        let more = if count == 1 { "" } else { "s" };
+        format!("{count} {unit}{more}")
+    };
+    let seconds = ms.div_ceil(1000);
+    let minutes = (seconds + 30) / 60;
+    match (minutes / 60, minutes % 60) {
+        _ if seconds < 90 => some(seconds, "second"),
+        (0, minutes) => some(minutes, "minute"),
+        (hours, 0) => some(hours, "hour"),
+        (hours, minutes) => format!("{} {}", some(hours, "hour"), some(minutes, "minute")),
     }
 }
 

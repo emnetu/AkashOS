@@ -158,6 +158,89 @@
   font: inherit;
 }
 
+/* Somebody else's words are set like a letter, so nobody takes them for AkashOS's own. */
+
+.w-answer-body q {
+  font-family: var(--letter);
+  overflow-wrap: anywhere;
+  quotes: "\201c" "\201d" "\2018" "\2019";
+}
+
+.w-answer-body :is(q, .w-answer-more) code {
+  font-size: 0.9em;
+}
+
+.w-answer-more {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-3);
+  max-width: var(--measure);
+  color: var(--body);
+  font: var(--weight-text) var(--read-size) / var(--leading-text) var(--letter);
+  overflow-wrap: anywhere;
+}
+
+.w-answer-quotes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  & > li {
+    display: grid;
+    gap: var(--space-1) var(--space-6);
+    padding: var(--space-3) 0;
+    color: var(--ink);
+    font-size: var(--read-size);
+
+    &:first-child {
+      padding-top: 0;
+    }
+
+    &:last-child {
+      padding-bottom: 0;
+    }
+
+    & + li {
+      border-top: var(--hairline) solid var(--rule);
+    }
+  }
+
+  /* Beside what somebody says stands the line that shows it. */
+  @container (min-width: 50em) {
+    & > li {
+      grid-template-columns: minmax(0, 0.46fr) minmax(0, 0.54fr);
+      align-items: baseline;
+    }
+  }
+}
+
+.w-answer-place {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  min-width: 0;
+  color: var(--body);
+  font-size: var(--size-body);
+
+  & small {
+    color: var(--quiet);
+  }
+
+  & .link {
+    min-height: 0;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  & code {
+    font: var(--size-control) / var(--leading-code) var(--code);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* What is small follows its words where there is room for both. */
 
 .w-answer-body .part.table {
@@ -167,13 +250,6 @@
 
   & td small {
     font-weight: var(--weight-body);
-  }
-
-  /* Somebody's own words are set like a letter, so nobody takes them for the answer. */
-  & td q {
-    font-family: var(--letter);
-    overflow-wrap: anywhere;
-    quotes: "\201c" "\201d" "\2018" "\2019";
   }
 
   & td .needs {
