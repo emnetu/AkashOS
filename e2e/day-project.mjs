@@ -24,7 +24,7 @@ export async function copyProject(dir) {
     return stdout.trim();
   };
   // Never share the original's object store, hard links, remotes or uncommitted files.
-  await git("clone", "--quiet", "--no-local", "--depth=1", "--no-tags",
+  await git("clone", "--quiet", "--no-local", "--depth=1", "--branch", "main", "--no-tags",
     "-c", "core.autocrlf=false", "--", resolve(import.meta.dirname, ".."), ".");
   await git("remote", "remove", "origin");
   await git("branch", "-m", "day");

@@ -31,7 +31,7 @@ async function graphics(browser) {
     gpu: { chrome: browser.version(), renderer, compositor, gpu_compositing, webgl, rasterization } };
 }
 
-export async function withChrome(run) {
+export async function withChrome(run, { checkGraphics = true } = {}) {
   const browser = await chromium.launch({
     executablePath: String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
     headless: true,
@@ -40,7 +40,7 @@ export async function withChrome(run) {
   try {
     // The WebGL probe must not warm the profile before its first product frame.
     const result = await run(browser);
-    return { ...await graphics(browser), ...result };
+    return checkGraphics ? { ...await graphics(browser), ...result } : result;
   } finally {
     await browser.close();
   }
