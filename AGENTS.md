@@ -16,7 +16,8 @@ Read `docs/ARCHITECTURE.md` first, then `crates/akash-proto`: it is the contract
 | Surface | `crates/akash-surface`: the frame of the world, except the folders below |
 | Work | `world/work` in `crates/akash-surface`: code, differences, terminal, the person's own page |
 | Crew | `world/agents` in `crates/akash-surface`: following, answering and reviewing agents |
-| Figures | `crates/akash-figures`: readings, scales and shapes for metric, chart and agenda cards. No styling |
+| Answers | `world/answers*` in `crates/akash-surface`: the interface that appears when someone asks |
+| Figures | `crates/akash-figures`: readings, scales and shapes for metric, chart and agenda cards. No styling. Also `world/system` in `crates/akash-surface`: settings, undo and history |
 | Space | `crates/akash-space`, owned by the lead. Its own documentation says what it does |
 | Checkpoints | `crates/akash-checkpoints`: earlier versions of project files. Core owns it |
 | History | `history.rs` in `akash-fs` and `akash-proto`: undo and the bin. Figures owns it |
@@ -58,6 +59,8 @@ restart or a measurement, check that the process on your port is new:
 - Say what you observed. If something was not run, say it was not run.
 - `cargo fmt`, `cargo clippy -- -D warnings` and `cargo test` pass before a commit.
 - Small commits that each work. Commit on your own branch; the lead merges.
+- A branch is ready when current `main` is merged into it and all checks pass. Whoever owns the
+  branch resolves its conflicts.
 - New contract types go into a file of your own in `crates/akash-proto/src`. The lead reviews them at the merge.
 - What changes by itself (a terminal, a run, a reading) reaches the window over the one shared stream. Chrome allows six connections per address, so nothing else may hold one open.
 - Do not leave work in `git stash`. All checkouts share it. Commit before you merge `main`.

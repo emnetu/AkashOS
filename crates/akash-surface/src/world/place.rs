@@ -121,6 +121,7 @@ fn Card(place: Place) -> impl IntoView {
 /// The place itself. It is made when somebody comes near, and then it stays.
 #[component]
 pub fn Ground(place: Place) -> impl IntoView {
+    let world = World::expect();
     let style = move || {
         let corner = layout::corner(place.spot.get());
         let table = layout::table(place.standing.with(|standing| standing.needs.len()));
@@ -134,7 +135,12 @@ pub fn Ground(place: Place) -> impl IntoView {
             table.head - GAP,
         )
     };
-    let empty = move || place.things.with(Vec::is_empty) && !place.desk;
+    let open = move || {
+        world
+            .loose
+            .with(|loose| loose.iter().any(|thing| thing.place == Some(place.key)))
+    };
+    let empty = move || !place.desk && place.things.with(Vec::is_empty) && !open();
     view! {
         <section
             class="w-place"
