@@ -50,8 +50,8 @@ RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     find /surface -type f -exec touch {} +; \
     target="$(uname -m)-unknown-linux-musl"; \
     AKASH_EMBED_SURFACE=/surface cargo build --release --locked -p akashd --target "$target"; \
-    install -D "target/$target/release/akashd" /out/akashd; \
-    mkdir /out/data /out/keys
+    mkdir -p /out/data /out/keys; \
+    strip -o /out/akashd "target/$target/release/akashd"
 
 FROM scratch
 COPY --from=service /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
