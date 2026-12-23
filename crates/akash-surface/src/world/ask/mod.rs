@@ -16,7 +16,7 @@ use super::{
     areas, flag,
     focus::Why,
     icon::{Icon, Sign},
-    state::World,
+    state::{Key, Place, World},
 };
 use found::PAGE;
 use words::Words;
@@ -26,6 +26,8 @@ const MOST: usize = 8;
 /// The same above what was found.
 const FEW: usize = 3;
 const PROJECTS: usize = 4;
+/// Fewer letters than this are in nearly every sentence.
+const SAID_LEAST: usize = 3;
 
 #[derive(Clone, Copy)]
 pub struct Asking {
@@ -56,6 +58,15 @@ impl Asking {
 
     pub fn is_open(&self) -> bool {
         self.open.get_untracked()
+    }
+
+    /// The projects somebody is asking for right now, if the words fit any.
+    pub fn names(&self, world: World) -> Option<Vec<Key>> {
+        if !self.open.get() {
+            return None;
+        }
+        let named = named(world, &Words::new(&self.text.get()));
+        (!named.is_empty()).then(|| named.iter().map(|place| place.key).collect())
     }
 
     /// The caret is in the field when this returns, so the letter that led here goes into
@@ -165,33 +176,47 @@ fn entries(world: World, most: usize) -> Vec<Offer> {
     all
 }
 
-fn projects(world: World, words: &Words) -> Vec<Offer> {
+/// The projects with this name. If there is none, those that say something with these words.
+fn named(world: World, words: &Words) -> Vec<Place> {
     let words = words.after(&["go to", "open", "show"]);
     if words.is_empty() {
         return Vec::new();
     }
+    let says = |place: &Place| {
+        place.standing.with(|standing| {
+            let asks = standing.needs.iter().map(|need| &need.asks);
+            asks.chain([&standing.line]).any(|said| words.fit(said))
+        })
+    };
     world.places.with(|places| {
-        places
-            .iter()
-            .filter(|place| !place.desk && words.fit(&place.called()))
-            .take(PROJECTS)
-            .map(|place| {
-                let line = place.standing.with(|standing| standing.line.clone());
-                Offer {
-                    label: place.called(),
-                    effect: if line.is_empty() {
-                        "Go there".into()
-                    } else {
-                        line
-                    },
-                    way_back: true,
-                    deed: Deed::Go {
-                        place: place.id.get_value(),
-                    },
-                }
-            })
-            .collect()
+        let projects = places.iter().filter(|place| !place.desk).copied();
+        let (mut found, others): (Vec<_>, Vec<_>) =
+            projects.partition(|place| words.fit(&place.called()));
+        if found.is_empty() && words.text.len() >= SAID_LEAST {
+            found = others.into_iter().filter(says).collect();
+        }
+        found
     })
+}
+
+fn projects(world: World, words: &Words) -> Vec<Offer> {
+    let go = |place: Place| {
+        let line = place.standing.with(|standing| standing.line.clone());
+        Offer {
+            label: place.called(),
+            effect: if line.is_empty() {
+                "Go there".into()
+            } else {
+                line
+            },
+            way_back: true,
+            deed: Deed::Go {
+                place: place.id.get_value(),
+            },
+        }
+    };
+    let named = named(world, words);
+    named.into_iter().take(PROJECTS).map(go).collect()
 }
 
 /// What the world itself can do.

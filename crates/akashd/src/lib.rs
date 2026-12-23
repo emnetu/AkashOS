@@ -34,7 +34,7 @@ const PATIENCE: Duration = Duration::from_secs(3);
 struct Services {
     fs: Arc<AkashFs>,
     kernel: SharedKernel,
-    agent: Agent,
+    agent: Arc<Agent>,
     live: Workspace,
     runs: Runs,
     standings: world::Standings,
@@ -58,10 +58,10 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
     }
     let live = Workspace::new(kernel.clone())?;
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
-    let agent = Agent::new(fs.clone(), kernel.clone())?;
+    let agent = Arc::new(Agent::new(fs.clone(), kernel.clone())?);
     let services = Services {
         window: Window::open(kernel.clone())?,
-        runs: runs::open(&kernel, &live, &live.checkpoints())?,
+        runs: runs::open(&kernel, &live, &live.checkpoints(), &agent)?,
         fs,
         kernel,
         agent,

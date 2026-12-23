@@ -8,11 +8,10 @@ use web_sys::KeyboardEvent;
 
 use super::{
     super::{super::focus, Thing, state::Work},
-    changes, grouped,
+    FIELD, changes, grouped,
 };
 
 const PAGE: usize = 8;
-const FIELD: &str = "comparison";
 
 #[derive(Clone, Copy)]
 struct Files {
@@ -25,12 +24,12 @@ struct Files {
 }
 
 pub(super) fn draw(work: Work, thing: Thing, wanted: RwSignal<Option<String>>) -> AnyView {
-    let current = StoredValue::new(None::<Files>);
+    let current = RwSignal::new(None::<Files>);
     let press = move |key: KeyboardEvent| {
         if !key.alt_key() || key.shift_key() || key.meta_key() || key.ctrl_key() {
             return;
         }
-        let Some(files) = current.get_value() else {
+        let Some(files) = current.get_untracked() else {
             return;
         };
         let by = match key.key().as_str() {
@@ -43,20 +42,20 @@ pub(super) fn draw(work: Work, thing: Thing, wanted: RwSignal<Option<String>>) -
     };
     let again = move |_| {
         let path = current
-            .get_value()
+            .get_untracked()
             .map(|files| files.path(files.at.get_untracked()));
         focus::to_field(work.area.world, thing, FIELD.into());
         wanted.set(path);
     };
     let read = move || {
-        current.set_value(None);
+        current.set(None);
         let path = wanted.get();
         changes::load(work, None, move |project| {
             let count = project.files.len();
             let warning = changes::incomplete(&project);
             if count == 0 {
                 let why = warning.unwrap_or("Nothing differs from the last commit.");
-                return view! { <p role="status">{why}</p> }.into_any();
+                return changes::status(work, None, why);
             }
             let index = path.as_deref().and_then(|path| {
                 project
@@ -76,22 +75,25 @@ pub(super) fn draw(work: Work, thing: Thing, wanted: RwSignal<Option<String>>) -
                 count,
                 list: RwSignal::new(None),
             };
-            current.set_value(Some(files));
+            current.set(Some(files));
             view! {
-                {files.nav()}
-                {warning.map(|words| view! { <small>{words}</small> })}
-                {missing.map(|words| view! { <p class="notice">{words}</p> })}
                 <For each=move || [files.at.get()] key=|&index| index
                     children=move |index| files.project.with_value(|p| changes::show(work, &p.files[index])) />
+                {warning.map(|words| view! { <p class="notice"><small>{words}</small></p> })}
+                {missing.map(|words| view! { <p class="notice">{words}</p> })}
+                {move || files.list.get().map(|start| files.page(start))}
             }.into_any()
         })
     };
     view! {
         <div class="w-work w-work-diff" data-first data-field=FIELD tabindex="0"
+            hidden=move || work.current.with(Option::is_some)
+            style="contain:inline-size" aria-label="Changes since the last commit"
             on:keydown=press>
-            {read}
+            <article class="w-work-file" data-current>{read}</article>
             <footer class="change">
-                <button class="link" on:click=again>"Compare again"</button>
+                {move || current.get().map(Files::nav)}
+                <button class="link tail" on:click=again>"Compare again"</button>
             </footer>
         </div>
     }
@@ -121,7 +123,6 @@ impl Files {
     }
 
     fn nav(self) -> AnyView {
-        let name = move || self.path(self.at.get());
         let many = (self.count > 1).then(|| {
             let label = move || match self.list.get() {
                 Some(_) => "Close list".into(),
@@ -147,11 +148,11 @@ impl Files {
         });
         view! {
             <nav class="change" aria-label="Changed files">
-                <code style="overflow-wrap:anywhere;margin-right:auto" aria-live="polite">{name}</code>
+                <small>"Since the last commit"</small>
                 {many}
             </nav>
-            {move || self.list.get().map(|start| self.page(start))}
-        }.into_any()
+        }
+        .into_any()
     }
 
     fn page(self, start: usize) -> AnyView {
@@ -165,7 +166,7 @@ impl Files {
             }
         }).collect_view();
         view! {
-            <div style="max-height:50%;overflow:auto">
+            <div style="max-height:50%;overflow:auto;margin-top:auto;padding:var(--space-2) var(--space-4)">
                 {paths}
                 <div class="change">
                     <button class="link" disabled=start==0 on:click=move |_| self.list.set(Some(0))>"First"</button>
