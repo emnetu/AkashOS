@@ -170,6 +170,7 @@ impl Answer {
         let headline = headline.or_else(|| said.lines.iter().find(|l| fits(l)).map(|l| short(l)));
         // What was named stays beside it: "AkashOS can't print yet", and the floor plan.
         let offers = match self.gap {
+            _ if self.deletes() => self.deletions(query),
             Some(Gap::Cannot(what)) => vec![not_possible(what, WhyNot::Yet)],
             _ => self.opened(query).into_iter().collect(),
         };

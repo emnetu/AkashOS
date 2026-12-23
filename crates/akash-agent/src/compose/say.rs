@@ -17,6 +17,9 @@ use crate::{
 
 const SUMMARY: usize = 260;
 
+/// Where the composer looks. A project's files are not among it, so it never says that there is
+/// nothing at all.
+const LOOKED: &str = "your mail, notes or plans";
 /// For a quantity that nothing gives.
 pub(super) const UNKNOWN: &str = "That number is not written down anywhere here";
 
@@ -653,7 +656,7 @@ impl Answer {
                 return format!("{kind} about {}", list(&self.phrases(words)));
             }
             let from = clause.topics().any(|p| p.must && p.from);
-            let how = if from { "from" } else { "about" };
+
             let phrases = self.phrases(words);
             // "Nothing about poem and autumn" is not how anybody would say it.
             if let ([first, .., last], false) = (phrases.as_slice(), from)
@@ -663,9 +666,14 @@ impl Answer {
                 && end + last.len() - start <= 48
             {
                 let said = &self.request[start..end + last.len()];
-                return format!("Nothing matches {}", quoted(said));
+                return format!("Nothing in {LOOKED} matches {}", quoted(said));
             }
-            return format!("Nothing {how} {}", list(&phrases));
+            let phrases = list(&phrases);
+            // Whoever asks for somebody's letters knows where that was looked for.
+            return match from {
+                true => format!("Nothing from {phrases}"),
+                false => format!("Nothing about {phrases} in {LOOKED}"),
+            };
         }
         if clause.asks(Asks::Free) {
             let free = if self.intent.busy { "No" } else { "Yes" };
