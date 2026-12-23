@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withChrome, withPage } from "./browser.mjs";
 import { api, glance } from "./contract.mjs";
@@ -8,7 +7,7 @@ import { claimsNothing, judge } from "./score.mjs";
 import { skipOnboarding } from "./service.mjs";
 import { pacingSummary, summary } from "./stats.mjs";
 import { canvas, generated, launch, pin, swarmTimes, watchSwarm, workspace } from "./surface.mjs";
-import { analyze, trace } from "./trace.mjs";
+import { analyze, saveTrace, trace } from "./trace.mjs";
 
 function lookupTimes(samples) {
   return {
@@ -163,9 +162,7 @@ export async function trial(page, cdp, query, path) {
     await page.waitForTimeout(200);
   });
   const end = Date.now();
-  const json = JSON.stringify(data);
-  assert(!/#enter=|x-akash-window/i.test(json), "Refusing to save a trace containing window access data");
-  await writeFile(path, json);
+  await saveTrace(path, data);
   const renderer = await page.getByTestId("swarm").getAttribute("data-renderer");
   assert.equal(renderer, "webgl2", "The actual swarm did not use the WebGL renderer");
   assert.equal(answer.ask.request, query);
@@ -180,27 +177,39 @@ export async function trial(page, cdp, query, path) {
     serviceMs: answer.timing.total_ms, ...analyze(data) };
 }
 
-export async function measure(state, dir) {
-  const lookup = await lookups(state);
-  const runs = [];
+export async function timingSeries(dir, sample, afterTrial) {
+  const series = [];
   const profiles = new Set();
   let gpu;
   for (const rate of [1, 4]) {
     const trials = [];
     for (let i = 0; i < 10; i++) {
       const query = i % 2 === 0 ? demoQuery : headcountQuery;
-      const path = join(dir, `trace-${rate}x-${i + 1}.json`);
+      const prefix = join(dir, `trace-${rate}x-${i + 1}`);
       const { gpu: current, ...result } = await withChrome(browser =>
-        withPage(browser, (page, cdp) => trial(page, cdp, query, path), rate));
+        withPage(browser, (page, cdp) => sample(page, cdp, query, prefix), rate));
       gpu ??= current;
       assert.deepEqual(current, gpu, "Chrome or renderer changed between trials");
       assert(!profiles.has(result.profile), "Chrome reused a profile");
       profiles.add(result.profile);
       trials.push(result);
-      // Keep the same service as the original benchmark, but never boot with a pin.
-      await (await api(`/api/canvas/${encodeURIComponent(result.placementId)}`, "DELETE")).arrayBuffer();
-      assert.deepEqual(await canvas(), [], "Trial left a pinned view on the canvas");
+      await afterTrial(result);
     }
+    series.push({ rate, trials });
+  }
+  return { gpu, series };
+}
+
+export async function measure(state, dir) {
+  const lookup = await lookups(state);
+  const sample = (page, cdp, query, prefix) => trial(page, cdp, query, `${prefix}.json`);
+  const { gpu, series } = await timingSeries(dir, sample, async ({ placementId }) => {
+    // Keep the same service as the original benchmark, but never boot with a pin.
+    await (await api(`/api/canvas/${encodeURIComponent(placementId)}`, "DELETE")).arrayBuffer();
+    assert.deepEqual(await canvas(), [], "Trial left a pinned view on the canvas");
+  });
+  const runs = [];
+  for (const { rate, trials } of series) {
     const timingsMs = {};
     for (const key of Object.keys(trials[0].timingsMs)) {
       timingsMs[key] = summary(trials.map(t => t.timingsMs[key]));

@@ -75,7 +75,7 @@ async fn a_restart_while_a_result_goes_in_tells_how_far_it_came() {
 
         let runs = lab.open().await;
         let shown = now(&runs, &run.run_id);
-        let because = format!("AkashOS was restarted while it went into the project. {how_far}");
+        let because = format!("AkashOS was restarted while it went into your project. {how_far}");
         assert_eq!(shown.because, because);
         assert_eq!(shown.can_undo, count > 0);
         if count > 0 {

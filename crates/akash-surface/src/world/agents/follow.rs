@@ -30,7 +30,9 @@ pub(super) fn furnish(crew: Crew) {
         })
     });
     Effect::new(move |_| {
-        members.track();
+        if members.with(Vec::is_empty) {
+            return;
+        }
         for place in world.drawn.get() {
             place.project.track();
             let mut cards = things_in(world, place);

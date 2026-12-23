@@ -16,7 +16,7 @@ use super::{
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 86_400_000;
 
-type Events = Vec<(Event, Item)>;
+pub(crate) type Events = Vec<(Event, Item)>;
 
 pub fn draw(card: Card) -> impl IntoView {
     let events: Events = card
@@ -45,7 +45,7 @@ fn minutes(desk: Desk) -> Memo<Now> {
     })
 }
 
-fn agenda(events: &Events, now: Now) -> Agenda {
+pub(crate) fn agenda(events: &Events, now: Now) -> Agenda {
     let events: Vec<&Event> = events.iter().map(|(event, _)| event).collect();
     Agenda::of(&events, now)
 }
@@ -63,7 +63,7 @@ fn state(when: When) -> &'static str {
 }
 
 /// When it ends, with the day if that is another one.
-fn until(clock: Clock, event: &Event) -> String {
+pub(crate) fn until(clock: Clock, event: &Event) -> String {
     let time = clock.time(event.end_ms);
     if clock.days_away(event.start_ms) == clock.days_away(event.end_ms - 1) {
         time
@@ -301,11 +301,11 @@ fn hour(
 }
 
 /// A day of a week: how far off it is, its midnight, and what is on.
-type Strip = (i64, i64, Vec<usize>);
+pub(crate) type Strip = (i64, i64, Vec<usize>);
 
 /// A whole week when everything fits in one, so that you see what is free. Of a longer
 /// stretch, only the days that have something.
-fn strips(events: &Events, now: Now) -> Vec<Strip> {
+pub(crate) fn strips(events: &Events, now: Now) -> Vec<Strip> {
     let mut busy: Vec<Strip> = Vec::new();
     for row in agenda(events, now).rows {
         match row {

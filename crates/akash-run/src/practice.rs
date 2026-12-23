@@ -136,12 +136,17 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
             )
             .await;
             let names = call("list_files", json!({})).await?.text;
-            let readme = names
-                .lines()
-                .find(|name| name.eq_ignore_ascii_case("readme.md"));
-            if let Some(path) = readme {
+            let about = brief.about.as_ref().map(|about| about.path.as_str());
+            let readme = |name: &&str| name.eq_ignore_ascii_case("readme.md");
+            let first = about.or_else(|| names.lines().find(readme));
+            if let Some(path) = first {
                 call("read_file", json!({ "path": path })).await?;
             }
+            // What isn't saved yet may be on a line that the copy doesn't have.
+            let line = brief.about.as_ref().filter(|about| !about.lines.is_empty());
+            let line = line
+                .filter(|_| !brief.unsaved)
+                .map_or(1, |about| about.line);
             call("search", json!({ "text": "TODO" })).await?;
             say(
                 desk,
@@ -154,8 +159,8 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
                 json!({
                     "doing": "Showing what a run looks like. This is practice, not real work.",
                     "sentence": "This practice run ___.",
-                    "path": readme.unwrap_or_default(),
-                    "line": usize::from(readme.is_some()),
+                    "path": first.unwrap_or_default(),
+                    "line": if first.is_some() { line } else { 0 },
                     "found": [{ "says": "A made-up finding, to show how a guess looks." }],
                     "choices": [
                         {
