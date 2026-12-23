@@ -5,6 +5,8 @@
 //! file, read a clock or ask the system for entropy directly. Swapping Linux for
 //! something else means writing one new implementation of this trait.
 
+#[cfg(feature = "redb")]
+mod database;
 mod linux;
 mod machine;
 mod memory;
@@ -13,15 +15,17 @@ mod project;
 mod pty;
 mod window;
 
+#[cfg(feature = "redb")]
+pub use database::OnVolume;
 pub use linux::{LinuxKernel, PrivateScratch};
 pub use machine::{MachineSubscription, Workload, Workloads};
 pub use memory::MemoryKernel;
 pub use project::{
-    Entry, Project, ProjectEditor, ProjectReader, Terminal, check_project_path,
-    private_project_path,
+    Entry, Project, ProjectEditor, ProjectReader, TERMINAL_INPUT_TIMEOUT, Terminal,
+    check_project_path, private_project_path,
 };
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
-pub use pty::{SERVICE_UID, WORKER_UID, open_pty};
+pub use pty::{identity::WorkspaceIds, worker::WorkerPty};
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 

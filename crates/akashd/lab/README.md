@@ -18,11 +18,25 @@ is ready, `lab.ps1` runs the same `akash.cmd` as everyone else, with only the po
 Docker's address changed.
 
 `prove.ps1`, started the same way while AkashOS runs, checks the image that `lab.ps1`
-built: size, start, privileges, the surface, requests from other websites and from other
-containers, pictures, pins through a restart, a sudden kill and a new container, and what
-ends up in the log. It uses a container, networks and volumes of its own and removes them.
-It needs the internet: it fetches busybox to play the other container, asks Anthropic
-about a made-up key and GitHub for a sign-in code that nobody will use.
+built: size, start, privileges, how a window gets in, the surface, requests from other
+websites and from other containers, pictures, pins through a restart, a sudden kill and a
+new container, and what ends up in the log. It uses a container, networks and volumes of
+its own and removes them. It needs the internet: it fetches busybox to play the other
+container, asks Anthropic about a made-up key and GitHub for a sign-in code that nobody
+will use.
+
+## Opening it in another browser
+
+A window gets in with a ticket, which works once, for a minute or two. `lab.ps1` gives
+one to the window it opens. This prints one for any other browser:
+
+```powershell
+ssh -F D:\akash-build\lab\ssh_config akash-lab docker exec akashos /akashd window-ticket
+```
+
+Open `http://127.0.0.1:7803/#enter=` with the ticket after it. A script trades the ticket
+for a proof and sends that with every request, as `Enter-Window` and `Send` in `prove.ps1`
+do. After a restart of AkashOS, both need a new ticket.
 
 ## What is emulated
 

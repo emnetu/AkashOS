@@ -57,6 +57,9 @@ pub enum RecordedSetting {
     Appearance,
     Theme,
     Motion,
+    TextSize,
+    CodeSize,
+    WrapLines,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -143,10 +146,12 @@ pub enum UndoOutcome {
     Done {
         /// The undo itself. To undo that, use its number.
         change: PastChange,
+        /// `None` also for a pin with nothing left to show. The canvas leaves it out as
+        /// well, until what it shows is back.
         now: Option<HistoryVersion>,
     },
     /// Something newer happened, so everything stayed as it is. When both versions are the
-    /// same, the change had already been undone.
+    /// same, the thing already is what it was before the change.
     ChangedSince {
         now: Option<HistoryVersion>,
         before: Option<HistoryVersion>,

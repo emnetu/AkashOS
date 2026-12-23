@@ -76,6 +76,49 @@ impl Camera {
         }
     }
 
+    /// The nearest view with all of `rect` on the screen, at least `margin` pixels inside.
+    /// It moves no further than it must, and steps back only when `rect` doesn't fit, but
+    /// not past `least`. If it still doesn't fit, its top left corner is in sight, because
+    /// that is where reading starts.
+    pub fn showing(self, rect: Rect, screen: Size, margin: f64, least: f64) -> Self {
+        let room = |length: f64| (length - 2.0 * margin).max(1.0);
+        let fits = (room(screen.w) / rect.w.max(1.0)).min(room(screen.h) / rect.h.max(1.0));
+        let zoom = self.zoom.min(fits.max(least)).max(LEAST_ZOOM);
+        let along = |at: f64, start: f64, length: f64, screen: f64| {
+            let half = room(screen) / 2.0 / zoom;
+            let (first, last) = (start + length - half, start + half);
+            if first > last {
+                last
+            } else {
+                at.clamp(first, last)
+            }
+        };
+        Self {
+            x: along(self.x, rect.x, rect.w, screen.w),
+            y: along(self.y, rect.y, rect.h, screen.h),
+            zoom,
+        }
+    }
+
+    /// The nearest view of something new together with what it is about. When both don't
+    /// fit, the new thing is whole and as much of the other as possible stays in sight.
+    pub fn making_room(
+        self,
+        new: Rect,
+        about: Option<Rect>,
+        screen: Size,
+        margin: f64,
+        least: f64,
+    ) -> Self {
+        let both = Rect::around(about.into_iter().chain([new])).unwrap_or(new);
+        let view = self.showing(both, screen, margin, least);
+        if view.eye(screen).holds(&both) {
+            view
+        } else {
+            self.showing(new, screen, margin, least)
+        }
+    }
+
     /// The same view, nudged by less than a pixel so the world starts on a whole device
     /// pixel. Text is only sharp there. Use it once the camera rests.
     pub fn settled(self, screen: Size, density: f64) -> Self {

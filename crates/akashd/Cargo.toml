@@ -31,5 +31,5 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower = { version = "0.5", features = ["util"] }

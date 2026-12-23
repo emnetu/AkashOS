@@ -10,9 +10,11 @@ mod flight;
 mod ground;
 mod shape;
 mod steer;
+mod table;
 
 pub use camera::{Camera, Distance, Reach};
 pub use flight::Flight;
 pub use ground::{Wanted, clear_spot};
 pub use shape::{Point, Rect, Size};
 pub use steer::{Direction, toward};
+pub use table::{Slot, Table, columns};

@@ -1,31 +1,8 @@
 # Exercises the built image over HTTP and checks what a person relies on. Run lab.ps1
 # first. Uses its own container, volumes and port, and removes them afterwards.
-$lab = 'D:\akash-build\lab'
-$ssh = "$env:SystemRoot\System32\OpenSSH\ssh.exe"
+$container = 'akashos-proof'
 $port = 7804
-$url = "http://127.0.0.1:$port"
-$failed = 0
-
-# No double quotes in here: Windows PowerShell 5.1 loses them on the way out.
-function There([string]$Command) { & $ssh -F "$lab\ssh_config" akash-lab $Command }
-
-function Check([string]$What, [bool]$Holds, [string]$Seen = '') {
-    if (-not $Holds) { $script:failed++ }
-    Write-Host ('{0}  {1}{2}' -f $(if ($Holds) { 'ok  ' } else { 'FAIL' }), $What, $(if ($Seen) { "  [$Seen]" }))
-}
-
-# Status, headers and body of one request.
-function Send([string]$Method, [string]$Path, [string]$Body, [string[]]$Headers) {
-    $more = @()
-    foreach ($header in $Headers) { $more += '-H', $header }
-    if ($Body) {
-        [IO.File]::WriteAllText("$env:TEMP\akash-proof.json", $Body)
-        $more += '-H', 'Content-Type: application/json', '--data-binary', "@$env:TEMP\akash-proof.json"
-    }
-    $text = (& curl.exe -s -i -m 20 -X $Method @more "$url$Path") -join "`n"
-    $head, $rest = $text -split "`n`n", 2
-    [pscustomobject]@{ Status = [int]($head -split ' ')[1]; Head = $head; Body = $rest }
-}
+. "$PSScriptRoot\checks.ps1"
 
 $run = "docker run -d --name akashos-proof --pull never --network akashos-proof -p 127.0.0.1:${port}:7777 " +
     '-v akashos-proof-data:/data -v akashos-proof-keys:/keys ' +
@@ -77,6 +54,15 @@ try {
     $until = (Get-Date).AddSeconds(15)
     while ((& curl.exe -s -m 2 "$url/api/health") -ne 'ok' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
 
+    'The window'
+    $status = (Send GET '/api/boot').Status
+    Check 'without one, nothing is told' ($status -eq 401) $status
+    Enter-Window
+    $status = (Send GET '/api/boot').Status
+    Check 'a ticket opens it' ($proof -and $status -eq 200) $status
+    $status = (Send POST '/api/enter' "{`"ticket`":`"$ticket`"}").Status
+    Check 'and only once' ($status -eq 401) $status
+
     # An end-to-end test build can plant items. The one people get must not.
     $plant = Send PUT '/api/test/item' '{}'
     Check 'has no way to plant items' ($plant.Status -eq 404) $plant.Status
@@ -100,15 +86,22 @@ try {
     'Other containers'
     # A container that joins the network gets an answer, so silence for the others counts.
     $ip = There "docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' akashos-proof"
-    function Read-From([string]$Network, [string]$At) {
+    function Read-From([string]$Network, [string]$Address) {
         "$(There ("docker run --rm --network $Network --add-host host.docker.internal:host-gateway $busybox " +
-            "wget -q -T 4 -O - --header 'Host: 127.0.0.1:7777' http://$At/api/health 2>&1"))"
+            "wget -q -T 4 -O - --header 'Host: 127.0.0.1:7777' http://$Address 2>&1"))"
     }
-    $seen = Read-From 'akashos-proof' "${ip}:7777"
+    $seen = Read-From 'akashos-proof' "${ip}:7777/api/health"
     Check 'one on its own network gets an answer' ($seen -eq 'ok') $seen
+    # It borrows the name a browser would use, but it can't know a window's proof.
+    $paths = '/', '/api/boot', '/api/item/note-three-am', '/api/settings', '/api/live/read', '/api/enter'
+    $said = There ("docker run --rm --network akashos-proof $busybox sh -c 'for p in $paths; do " +
+        "wget -S -T 4 -O /dev/null --header Host:127.0.0.1:7777 http://${ip}:7777`$p 2>&1 | grep -o -m 1 HTTP/.*; done'")
+    $codes = @($said | ForEach-Object { ($_ -split ' ')[1] })
+    Check 'and the empty page' ($codes[0] -eq '200') $codes[0]
+    Check 'but is told nothing without a window' ($codes.Count -eq 6 -and "$($codes[1..5])" -match '^(401 ?)+$') "$($codes[1..5])"
     foreach ($network in 'bridge', 'akashos-neighbour') {
         foreach ($at in "${ip}:7777", "host.docker.internal:$port") {
-            $seen = Read-From $network $at
+            $seen = Read-From $network "$at/api/health"
             Check "one on $network gets none from $at" ($seen -match 'timed out|refused') $seen
         }
     }
@@ -149,10 +142,13 @@ try {
     Check 'both pins are there, back to front' (($before.canvas.id -join ' ') -eq 'back front')
     Check 'and the pinned todo shows as finished' ($before.canvas[1].view.cards[0].items[0].body.done -eq $true)
     function Test-Kept([string]$After) {
+        $status = (Send GET '/api/boot').Status
+        Enter-Window
         $now = (Send GET '/api/boot').Body | ConvertFrom-Json
         $same = ($now.settings, $now.canvas | ConvertTo-Json -Depth 20) -eq
             ($before.settings, $before.canvas | ConvertTo-Json -Depth 20)
         Check "all of it survives $After" ($same -and $now.canvas.Count -eq 2)
+        Check 'but the window has to be opened again' ($status -eq 401) $status
     }
     There "docker restart akashos-proof >/dev/null; $ready"
     Test-Kept 'a restart'
@@ -177,7 +173,7 @@ try {
 
     'Saying goodbye'
     # The log covers everything above, and goes away with the container.
-    $private = ($word, $state, $code | Where-Object { $_ } | ForEach-Object { "-e '$_'" }) -join ' '
+    $private = ($word, $state, $code, $ticket, $proof | Where-Object { $_ } | ForEach-Object { "-e '$_'" }) -join ' '
     $said = There "docker logs akashos-proof >/tmp/proof.log 2>&1; cat /tmp/proof.log; grep -c $private /tmp/proof.log"
     Check 'the log never repeats what a person wrote' ($said.Count -gt 3 -and $said[-1] -eq '0') "$($said.Count - 1) lines"
     $code = There "docker stop akashos-proof >/dev/null; docker inspect -f '{{.State.ExitCode}}' akashos-proof"
@@ -187,7 +183,5 @@ try {
 } finally {
     There "$clean" 2>&1 | Out-Null
     Stop-Process -Id $tunnel.Id -ErrorAction SilentlyContinue
-    Remove-Item "$env:TEMP\akash-proof.json" -ErrorAction SilentlyContinue
 }
-if ($failed) { "`nDid not hold: $failed"; exit 1 }
-"`nEverything held."
+Complete-Checks

@@ -203,6 +203,36 @@ async fn three_agents_work_on_one_project_and_the_window_follows_them_all() {
 }
 
 #[tokio::test]
+async fn a_window_hears_when_agents_change_how_a_place_stands() {
+    let (tmp, kernel) = projects();
+    let app = granted(kernel, tmp.path()).await;
+    let project = boot(&app).await.live.projects[0].project_id.clone();
+    let request = request("/api/stream", json!({"world": true}));
+    let response = app.clone().oneshot(request).await.unwrap();
+    let mut stream = response.into_body().into_data_stream();
+    let mut next = async || {
+        let line = timeout(Duration::from_secs(10), stream.next()).await;
+        let line = line.expect("nothing new").unwrap().unwrap();
+        assert!(matches!(
+            serde_json::from_slice(&line),
+            Ok(StreamEvent::World)
+        ));
+    };
+    next().await;
+
+    let asks = json!([{"do": "use", "tool": "ask_person", "input": {
+        "doing": "I'm naming the boat.",
+        "sentence": "The boat is called ___.",
+        "waiting": "Painting the name.",
+        "choices": []
+    }}]);
+    practise(&app, &project, "Name the boat", asks).await;
+    while standing(&app, &project).await.needs.is_empty() {
+        next().await;
+    }
+}
+
+#[tokio::test]
 async fn only_the_window_itself_can_direct_an_agent() {
     let (tmp, kernel) = projects();
     let app = granted(kernel, tmp.path()).await;

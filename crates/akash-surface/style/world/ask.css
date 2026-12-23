@@ -1,0 +1,54 @@
+/* The asking field, and what was just done. */
+
+.w-ask {
+  display: flex;
+  align-items: center;
+  gap: var(--w-2);
+  min-height: 2.5rem;
+  padding: 0 var(--w-3);
+  border: 1px solid var(--w-edge);
+  border-radius: var(--w-corner-bar);
+  background: var(--w-sheet);
+}
+
+.w-ask input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--w-2) 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  font-size: var(--w-read);
+}
+
+.w-ask input:focus {
+  outline: none;
+}
+
+.w-ask:focus-within {
+  outline: 2px solid var(--w-accent);
+}
+
+.w-ask input::placeholder {
+  color: var(--w-ink-2);
+  opacity: 1;
+}
+
+.w-said {
+  display: flex;
+  align-items: center;
+  gap: var(--w-2);
+}
+
+.w-said:empty {
+  display: none;
+}
+
+.w-said:not(:empty) {
+  padding-top: var(--w-2);
+}
+
+.w-said [data-wrong] {
+  color: var(--w-needs-text);
+}

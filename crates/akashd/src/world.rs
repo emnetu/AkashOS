@@ -6,7 +6,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use akash_live::Error;
@@ -15,8 +15,12 @@ use akash_proto::{
     Viewpoint, World,
 };
 use axum::http::StatusCode;
+use futures_util::stream::{self, Stream};
 use serde::{Deserialize, Serialize};
-use tokio::{sync::watch, time::timeout};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep, timeout},
+};
 
 use crate::{
     Services,
@@ -33,6 +37,12 @@ const VIEW: &str = "view";
 const PATIENCE: Duration = Duration::from_millis(250);
 /// Several windows asking at once are one look.
 const FRESH: Duration = Duration::from_secs(2);
+/// How often a window that follows the world has it looked at.
+const AGAIN: Duration = Duration::from_secs(4);
+/// How soon a window hears that agents changed how a place stands.
+const BREATH: Duration = Duration::from_millis(200);
+/// Looking takes at most one part in this many of the time.
+const SHARE: u32 = 10;
 /// Far beyond any world, and far below where a number loses its precision.
 const EDGE: f64 = 1e9;
 
@@ -47,7 +57,7 @@ pub struct Standings {
     seen: Mutex<HashMap<PlaceId, Standing>>,
     /// Counts up whenever a place says something else than before.
     changed: watch::Sender<u64>,
-    /// Held during a look. When the last one ended.
+    /// Held during a look. When the next one makes sense.
     looking: tokio::sync::Mutex<Option<Instant>>,
 }
 
@@ -70,12 +80,6 @@ impl Standings {
             self.changed.send_modify(|count| *count += 1);
         }
     }
-
-    /// For the window's stream: wakes when the world should be read again.
-    #[allow(dead_code, reason = "the shared stream arrives with the terminals")]
-    pub fn subscribe(&self) -> watch::Receiver<u64> {
-        self.changed.subscribe()
-    }
 }
 
 /// Looks at every granted project, one after the other: only one repository is read at a
@@ -88,22 +92,61 @@ pub async fn look(services: &Arc<Services>) {
     };
     let services = services.clone();
     let all = tokio::spawn(async move {
-        let Ok(mut last) = services.standings.looking.try_lock() else {
+        let Ok(mut next) = services.standings.looking.try_lock() else {
             return;
         };
-        if last.is_some_and(|ended| ended.elapsed() < FRESH) {
+        let began = Instant::now();
+        if next.is_some_and(|next| began < next) {
             return;
         }
         for project in projects {
             let standing = standing(&services, &project).await;
             services.standings.set(project.place, standing);
         }
-        *last = Some(Instant::now());
+        *next = Some(Instant::now() + FRESH.max(began.elapsed() * SHARE));
     });
     if !known {
         let _ = timeout(PATIENCE, all).await;
     }
 }
+
+/// One item for every time the world should be read again, for as long as somebody listens.
+pub fn follow(services: Arc<Services>) -> impl Stream<Item = ()> {
+    stream::select(files(services.clone()), agents(services))
+}
+
+fn agents(services: Arc<Services>) -> impl Stream<Item = ()> {
+    let changed = services.runs.changed();
+    let seen = services.agents();
+    let begin = (services, changed, seen);
+    stream::unfold(begin, |(services, mut changed, seen)| async move {
+        loop {
+            changed.changed().await.ok()?;
+            let now = services.agents();
+            if now != seen {
+                return Some(((), (services, changed, now)));
+            }
+            // An agent that speaks changes many times a second. How a place stands doesn't.
+            sleep(BREATH).await;
+        }
+    })
+}
+
+fn files(services: Arc<Services>) -> impl Stream<Item = ()> {
+    let mut changed = services.standings.changed.subscribe();
+    changed.mark_changed();
+    stream::unfold((services, changed), |(services, mut changed)| async move {
+        loop {
+            tokio::select! {
+                told = changed.changed() => {
+                    return told.ok().map(|()| ((), (services, changed)));
+                }
+                () = sleep(AGAIN) => look(&services).await,
+            }
+        }
+    })
+}
+
 async fn standing(services: &Services, project: &GrantedProject) -> Standing {
     let project_id = project.project_id.clone();
     let (line, pace) = match services.live.repository(ProjectRef { project_id }).await {
@@ -156,6 +199,12 @@ fn git(repository: &Repository) -> (String, Pace) {
 }
 
 impl Services {
+    fn agents(&self) -> Vec<Option<Standing>> {
+        let projects = self.live.catalog().projects.into_iter();
+        let standing = |project: GrantedProject| self.runs.standing(&project.project_id);
+        projects.map(standing).collect()
+    }
+
     pub fn world(&self) -> Reply<World> {
         let _alone = self.alone();
         let mut known: HashMap<PlaceId, Known> = self
