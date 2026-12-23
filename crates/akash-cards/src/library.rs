@@ -113,7 +113,7 @@ const CARDS: &[CardDef] = &[
     CardDef {
         kind: CardKind::Chart,
         name: "Chart",
-        purpose: "Plot changes over time or compare several series.",
+        purpose: "Plot changes over time or compare series like preorders and revenue.",
         tags: &[
             "graph", "plot", "chart", "history", "trend", "growth", "compare", "daily", "bars",
             "line",
