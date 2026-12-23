@@ -57,6 +57,8 @@ pub(super) struct Sheet {
     waiting: Cell<bool>,
     /// How wide a letter is, how high a line and how wide the view, in the view's own pixels.
     size: Cell<(f64, f64, f64)>,
+    /// How high the view is.
+    high: Cell<f64>,
     digits: Cell<usize>,
     pub widest: Cell<usize>,
 }
@@ -190,6 +192,7 @@ impl Sheet {
             late: Cell::new(false),
             waiting: Cell::new(false),
             size: Cell::new((1.0, 1.0, 0.0)),
+            high: Cell::new(0.0),
             digits: Cell::new(0),
             widest: Cell::new(0),
         }
@@ -502,12 +505,27 @@ impl Sheet {
         }
     }
 
+    /// A sentence below the lines takes some of their height, and the caret stays in sight.
     fn resized(self: &Rc<Self>) {
         let width = f64::from(self.scroller.client_width());
+        let was = self.high.replace(f64::from(self.scroller.client_height()));
         if self.size.get().2 != width {
             self.guess();
             self.put();
+        } else if self.has_focus() && self.high.get() < was && self.had_caret(was) {
+            self.reveal();
         }
+    }
+
+    /// Whether the caret was in sight when the view was so high.
+    fn had_caret(&self, high: f64) -> bool {
+        let head = self.file.span.get_untracked().head;
+        let letter = self.row(head.line).map(|row| letter_at(&row, head.at));
+        letter
+            .zip(self.seen())
+            .is_some_and(|(letter, (view, scale))| {
+                letter.bottom() > view.top() && letter.top() < view.top() + high * scale
+            })
     }
 
     /// Fractions of a pixel count too, or a line would creep with every way back.
