@@ -19,7 +19,7 @@ use super::{
         state::{At, Key, Place, Thing, World},
         stream::{StreamEvent, StreamRequest},
     },
-    find::Find,
+    find::{FILE, Find},
     spot::Refusal,
     start::Start,
     text::{Span, Spot, Target, Text, moved, split},
@@ -55,7 +55,7 @@ pub struct Work {
     pub place: Place,
     /// Open, in the order they were opened.
     pub files: RwSignal<Vec<File>>,
-    /// The one that shows all its lines. Without one, the folder shows.
+    /// The one that shows its lines. Without one, the project itself shows.
     pub current: RwSignal<Option<File>>,
     pub start: Start,
     /// Every file that was ever opened here.
@@ -106,7 +106,6 @@ pub struct Top {
 struct Shown {
     files: Vec<File>,
     current: Option<(File, Span, Option<Top>)>,
-    folder: String,
     tall: bool,
 }
 
@@ -185,6 +184,32 @@ impl Area {
                 places.into_iter().find(open)
             })?;
         Some(self.work(place))
+    }
+
+    // Questions in the one asking field.
+
+    pub fn ask(&self, words: &str) {
+        let world = self.world;
+        if self.searched().is_none() {
+            world.say("No project is open in this window.", None);
+            return;
+        }
+        world.asking.begin_with(world, words);
+    }
+
+    /// Asks for a line in the file someone is in.
+    pub fn ask_line(&self) {
+        match self.searched().and_then(|work| work.current_path()) {
+            Some(path) => self.ask(&format!("{path}:")),
+            None => self.ask(FILE),
+        }
+    }
+
+    pub fn turn(&self, by: isize) {
+        match self.searched() {
+            Some(work) if work.files.with_untracked(|files| !files.is_empty()) => work.turn(by),
+            _ => self.ask(FILE),
+        }
     }
 
     pub fn wants(&self, request: &mut StreamRequest) {
@@ -285,6 +310,17 @@ impl Work {
         Some(file.path.get_value())
     }
 
+    /// Asks something about this project, wherever someone is.
+    pub fn ask(&self, words: &str) {
+        self.area.meant.set(Some(self.place.key));
+        self.area.ask(words);
+    }
+
+    pub fn ask_line(&self) {
+        self.area.meant.set(Some(self.place.key));
+        self.area.ask_line();
+    }
+
     // Steps. Each of them can be taken back.
 
     /// Opens a file, and goes to a line if one is meant.
@@ -361,14 +397,6 @@ impl Work {
         self.go_in();
     }
 
-    /// Shows a folder in place of the file. `""` is the top one.
-    pub fn show_folder(&self, folder: &str) {
-        self.step();
-        self.current.set(None);
-        self.start.folder.set(folder.to_owned());
-        self.go_in();
-    }
-
     fn step(&self) {
         let world = self.area.world;
         let work = *self;
@@ -376,7 +404,6 @@ impl Work {
         let was = Shown {
             files: self.files.get_untracked(),
             current: current.map(|file| (file, file.span.get_untracked(), file.top.get_value())),
-            folder: self.start.folder.get_untracked(),
             tall: self.tall.get_untracked(),
         };
         focus::remember(world);
@@ -385,7 +412,6 @@ impl Work {
 
     fn put_back(&self, was: Shown) {
         self.files.set(was.files);
-        self.start.folder.set(was.folder);
         self.current.set(was.current.map(|(file, ..)| file));
         if let Some((file, span, top)) = was.current {
             let span = file.text.with_value(|text| text.clamp_span(span));
