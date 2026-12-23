@@ -197,7 +197,9 @@ pub struct Thing {
     /// Stands on its own, outside the table of a place.
     pub loose: bool,
     /// Narrow enough to stand beside the work, which gives way to it as long as it is open.
-    aside: bool,
+    pub aside: bool,
+    /// How tall its contents are, also where only a part of them is in sight.
+    tall: StoredValue<f64>,
     /// The last thing somebody opened or came back to has the highest.
     opened: StoredValue<Key>,
     pub about: Option<Key>,
@@ -420,6 +422,7 @@ impl World {
             key,
             aside: loose && new.body.size().w <= ASIDE,
             opened: StoredValue::new(key),
+            tall: StoredValue::new(0.0),
             id: StoredValue::new(new.id),
             place,
             title: RwSignal::new(new.title),
@@ -629,11 +632,6 @@ impl World {
         for place in &places {
             self.lay_anew(*place);
             place.laid.set_value(now());
-            for thing in self.aside(*place) {
-                let high = thing.slot.get_untracked().rect.h;
-                let high = self.height_beside(*place, thing, high);
-                thing.slot.update(|slot| slot.rect.h = high);
-            }
             self.fill_table(*place);
         }
         let grounds = self.taken(|_| false);
@@ -689,10 +687,8 @@ impl World {
             .iter()
             .map(|thing| thing.body.with_value(Body::size))
             .collect();
-        let open = self.aside(place).first().map(|thing| {
-            let Rect { w, h, .. } = self.rect(*thing);
-            Size { w, h }
-        });
+        let open = self.aside(place).first().copied();
+        let open = open.map(|thing| self.size_beside(place, thing));
         let slots = place
             .table
             .get_untracked()
@@ -718,28 +714,27 @@ impl World {
         let eye = self.own_view(place);
         for (at, thing) in aside.iter().enumerate() {
             let taken = self.taken(|other| !aside[at..].contains(other));
-            let was = self.rect(*thing);
-            let size = Size { w: was.w, h: was.h };
+            let size = self.size_beside(place, *thing);
             let rect = self.clear(&taken, size, thing.about, thing.place, eye);
-            if rect != was {
+            if rect != self.rect(*thing) {
                 thing.slot.update(|slot| slot.rect = rect);
             }
         }
     }
 
-    /// What scrolls gets no taller beside the work than the work is.
-    fn height_beside(&self, place: Place, thing: Thing, high: f64) -> f64 {
-        let own = thing.body.with_value(Body::size).h;
-        if own == 0.0 {
-            return high;
-        }
+    /// How large something stands beside the work: no taller than the work, so what is left
+    /// of it scrolls.
+    fn size_beside(&self, place: Place, thing: Thing) -> Size {
         let Table { head, front, .. } = place.table.get_untracked();
-        let front = if front > head {
+        let low = if front > head {
             front
         } else {
             self.frame(place).h
         };
-        own.min(front - head)
+        Size {
+            w: thing.body.with_value(Body::size).w.min(ASIDE),
+            h: thing.tall.get_value().min(low - head),
+        }
     }
 
     fn go_along(&self, x: f64, y: f64) {
@@ -1205,12 +1200,16 @@ impl World {
     /// Gives an open thing its place once its contents have a height, and moves the view
     /// just enough to have it in sight together with what it is about.
     pub fn stand(&self, thing: Thing, height: f64) {
-        let mut size = thing.body.with_value(Body::size);
         let place = thing.place.and_then(|key| self.place(key));
-        let beside = place.filter(|_| thing.aside && !thing.kept.get_untracked());
-        size.h = beside.map_or(height, |place| self.height_beside(place, thing, height));
         let was = thing.slot.get_untracked().rect;
         let first = !thing.placed.get_untracked();
+        let mut size = thing.body.with_value(Body::size);
+        size.h = height;
+        thing.tall.set_value(height);
+        let beside = place.filter(|_| thing.aside && !thing.kept.get_untracked());
+        if let Some(place) = beside {
+            size = self.size_beside(place, thing);
+        }
         if !first && (was.h - size.h).abs() < 1.0 {
             return;
         }
