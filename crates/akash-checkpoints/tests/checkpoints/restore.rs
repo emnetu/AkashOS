@@ -997,9 +997,17 @@ fn links_and_modes_come_back() {
     set("private", 0o700);
     set("closed/in", 0o500);
     set("closed", 0o555);
+    folder.write("team/x", "x");
+    folder.write("group/x", "x");
+    set("team", 0o2775);
+    set("group", 0o2750);
+    folder.write("team/made/in/it", "x");
     let then = folder.everything();
+    assert_eq!(then["team/made/in/"].0 & 0o7000, 0o2000);
     let first = folder.save_all(&checkpoints);
 
+    fs::remove_dir_all(folder.at("team")).unwrap();
+    set("group", 0o750);
     set("run", 0o644);
     set("private", 0o755);
     set("closed", 0o755);
@@ -1016,8 +1024,26 @@ fn links_and_modes_come_back() {
     let back = folder.go_back(&checkpoints, &first.id, &Files);
     assert_same(&folder.everything(), &then);
     folder.go_back(&checkpoints, &back.undo, &Files);
+    // What the group has is only ever added.
+    set("group", 0o750);
     assert_same(&folder.everything(), &now);
     for path in ["closed", "closed/in"] {
         set(path, 0o755);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_belongs_to_its_group_by_now_is_no_difference() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new();
+    let (checkpoints, _) = folder.whole();
+    folder.write("team/x", "one");
+    let first = folder.save_all(&checkpoints);
+    fs::set_permissions(folder.at("team"), fs::Permissions::from_mode(0o2755)).unwrap();
+    folder.write("team/x", "two");
+    let look = folder.look(&checkpoints, &first.id, &Files);
+    assert_eq!(entries(&look.changes_back), [("team/x", 1)]);
+    folder.go_back(&checkpoints, &first.id, &Files);
+    assert_eq!(folder.everything()["team/"].0, 0o2755);
 }

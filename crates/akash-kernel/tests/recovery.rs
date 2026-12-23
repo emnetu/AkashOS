@@ -369,6 +369,25 @@ mod unix {
     }
 
     #[test]
+    fn a_folder_keeps_that_what_is_made_in_it_belongs_to_its_group() {
+        let folder = Folder::new();
+        let root = folder.root();
+        let mode =
+            |path: &str| fs::metadata(folder.at(path)).unwrap().permissions().mode() & 0o7777;
+        let own = root.make_folder(name("own")).unwrap();
+        own.set_mode(0o2770).unwrap();
+        assert_eq!((mode("own"), own.mode().unwrap()), (0o2770, 0o2770));
+        let inner = own.make_folder(name("inner")).unwrap();
+        for bits in [0o700, 0o755] {
+            inner.set_mode(bits).unwrap();
+            assert_eq!(mode("own/inner"), 0o2000 | bits);
+        }
+        let mut fill = |out: &mut dyn Write| out.write_all(b"#!/bin/sh");
+        own.put(name("run"), None, 0o6755, &mut fill).unwrap();
+        assert_eq!(mode("own/run"), 0o755);
+    }
+
+    #[test]
     fn any_name_and_any_link_can_be_there() {
         let folder = Folder::new();
         let root = folder.root();
