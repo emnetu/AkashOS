@@ -1,0 +1,175 @@
+[
+  {
+    "id": "file-preorder-list",
+    "title": "Moth preorders, full list",
+    "created": { "day": -89, "time": "09:00" },
+    "updated": { "day": 0, "time": "00:05" },
+    "tags": ["preorders", "orders", "moth"],
+    "links": [{ "to": "metric-preorders", "relation": "about" }],
+    "body": {
+      "kind": "file",
+      "format": "Spreadsheet",
+      "extension": "csv",
+      "size_bytes": 151866,
+      "summary": "Every order with country and delivery note. 1,069 rows as of midnight."
+    }
+  },
+  {
+    "id": "file-tokyo-deck",
+    "title": "Moth, Tokyo launch",
+    "created": { "day": -19, "time": "10:00" },
+    "updated": { "day": -2, "time": "23:31" },
+    "tags": ["launch", "tokyo", "moth"],
+    "links": [{ "to": "event-moth-launch", "relation": "about" }, { "to": "note-launch-talk", "relation": "about" }],
+    "body": {
+      "kind": "file",
+      "format": "Slide deck",
+      "extension": "odp",
+      "size_bytes": 48362118,
+      "summary": "The deck for launch night. 24 slides, mostly pictures, and slide 17 still needs the dusk photo.",
+      "pages": 24,
+      "author": { "name": "You" },
+      "cover": "media-moth-01.webp"
+    }
+  },
+  {
+    "id": "file-care-card",
+    "title": "Moth care card",
+    "created": { "day": -16, "time": "14:10" },
+    "updated": { "day": -4, "time": "15:05" },
+    "tags": ["moth", "print"],
+    "links": [],
+    "body": {
+      "kind": "file",
+      "format": "PDF",
+      "extension": "pdf",
+      "size_bytes": 3905211,
+      "summary": "Goes in every box. Dust with a dry brush, keep it away from steam, let the brass go dark.",
+      "pages": 2,
+      "author": { "name": "You" },
+      "cover": "media-moth-03.webp"
+    }
+  },
+  {
+    "id": "file-launch-budget",
+    "title": "Tokyo launch budget",
+    "created": { "day": -32, "time": "09:40" },
+    "updated": { "day": -5, "time": "18:10" },
+    "tags": ["money", "launch", "tokyo"],
+    "links": [
+      { "to": "event-moth-launch", "relation": "about" },
+      { "to": "file-kura-contract", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "file",
+      "format": "Spreadsheet",
+      "extension": "ods",
+      "size_bytes": 38912,
+      "summary": "Every cost for Tokyo on one sheet. $17,600 planned, and a $2,000 reserve nobody has touched.",
+      "author": { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }
+    }
+  },
+  {
+    "id": "file-press-kit",
+    "title": "Moth press kit",
+    "created": { "day": -10, "time": "11:00" },
+    "updated": { "day": -8, "time": "18:05" },
+    "tags": ["press", "photos", "moth", "launch"],
+    "links": [],
+    "body": {
+      "kind": "file",
+      "format": "Zip archive",
+      "extension": "zip",
+      "size_bytes": 318767104,
+      "summary": "The six final shots at full size, a fact sheet and credits. Ines Duarte goes on every image.",
+      "author": { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" },
+      "cover": "media-moth-06.webp"
+    }
+  },
+  {
+    "id": "file-kura-floorplan",
+    "title": "Kura Hall floor plan",
+    "created": { "day": -15, "time": "02:30" },
+    "updated": { "day": -15, "time": "02:30" },
+    "tags": ["kura hall", "launch", "setup"],
+    "links": [{ "to": "event-moth-launch", "relation": "about" }],
+    "body": {
+      "kind": "file",
+      "format": "PDF",
+      "extension": "pdf",
+      "size_bytes": 2410551,
+      "summary": "Both rooms to scale. 80 people standing in the main hall, 45 more in the second room.",
+      "pages": 2,
+      "author": { "name": "Kenji Mori", "address": "kenji@kurahall.example", "role": "Events at Kura Hall" }
+    }
+  },
+  {
+    "id": "file-hinge-drawing",
+    "title": "Hinge drawing, rev F",
+    "created": { "day": -58, "time": "13:20" },
+    "updated": { "day": -21, "time": "19:58" },
+    "tags": ["hinge", "brass", "moth"],
+    "links": [],
+    "body": {
+      "kind": "file",
+      "format": "Technical drawing",
+      "extension": "dxf",
+      "size_bytes": 742118,
+      "summary": "The brass hinge at four times life size. Rev F, 2.5 mm pin, stays where you leave it.",
+      "pages": 1,
+      "author": { "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" }
+    }
+  },
+  {
+    "id": "file-kura-contract",
+    "title": "Kura Hall contract",
+    "created": { "day": -34, "time": "03:12" },
+    "updated": { "day": -33, "time": "10:50" },
+    "tags": ["kura hall", "launch", "venue"],
+    "links": [{ "to": "event-moth-launch", "relation": "about" }],
+    "body": {
+      "kind": "file",
+      "format": "PDF",
+      "extension": "pdf",
+      "size_bytes": 1284406,
+      "summary": "Both rooms for two days, signed. Clause 6: no final headcount, no second room.",
+      "pages": 9,
+      "author": { "name": "Kenji Mori", "address": "kenji@kurahall.example", "role": "Events at Kura Hall" }
+    }
+  },
+  {
+    "id": "file-brand-notes",
+    "title": "Small Hours brand notes",
+    "created": { "day": -210, "time": "15:00" },
+    "updated": { "day": -61, "time": "11:25" },
+    "tags": ["studio", "brand", "writing"],
+    "links": [],
+    "body": {
+      "kind": "file",
+      "format": "Document",
+      "extension": "odt",
+      "size_bytes": 4180240,
+      "summary": "How Small Hours sounds. Short sentences, warm greys, no exclamation marks, and never the word smart.",
+      "pages": 6,
+      "author": { "name": "You" }
+    }
+  },
+  {
+    "id": "file-studio-deck",
+    "title": "Small Hours, studio deck",
+    "created": { "day": -104, "time": "10:30" },
+    "updated": { "day": -70, "time": "16:20" },
+    "tags": ["studio", "credentials"],
+    "links": [{ "to": "file-brand-notes", "relation": "mentions" }],
+    "body": {
+      "kind": "file",
+      "format": "Slide deck",
+      "extension": "pdf",
+      "size_bytes": 61204733,
+      "summary": "Who we are, for people who haven't met us. 31 slides, with Moth near the end in its old photos.",
+      "pages": 31,
+      "author": { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" },
+      "cover": "media-study-02.webp"
+    }
+  }
+]

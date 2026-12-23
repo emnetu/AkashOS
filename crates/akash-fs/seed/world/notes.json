@@ -1,0 +1,128 @@
+[
+  {
+    "id": "note-launch-talk",
+    "title": "Opening words for the night",
+    "created": { "day": -14, "time": "23:05" },
+    "updated": { "day": -1, "time": "23:40" },
+    "tags": ["launch", "talk", "moth"],
+    "links": [{ "to": "event-moth-launch", "relation": "about" }, { "to": "note-moth-names", "relation": "mentions" }],
+    "body": {
+      "kind": "note",
+      "text": "Good evening. Thank you for coming, and for leaving your shoes so neatly.\n\nBefore I say anything, please look at the lamp nearest to you. Ten seconds. I'll wait.\n\n(Count all ten. You always stop at six.)\n\nThat was the talk, really. The rest is me being nervous.\n\nWe named this lamp Moth. Everybody knows that moths love the light, so it seemed like a kind name. Then we looked it up. A moth doesn't love your lamp. It has mistaken your lamp for the sky. All its life, light has meant up, so it turns its back to the light and tries to fly level. And round it goes, all night, because somebody has put a small sky next to the toaster.\n\nWe felt bad about that for about a week. Then one of us said, what if the moth was right? So we tried to make a lamp it would be right about.\n\nThis one watches the window all day, so that you don't have to. When a cloud goes over your street, the room goes quiet for a minute. When evening comes, it comes in here too.\n\nOur studio is called Small Hours because that is when we worked, for years. I'd look up and it was dark, and if you had asked me whether the sun had been out that day, I'd have had to guess. That's all this lamp is for. It's so you don't have to guess.\n\nNoor got every one of these through customs. Theo taught a piece of paper what a cloud is. Ines photographed it switched off, and she was right. And Kenji, the first time we came here, turned off every light in the building so that we could see the room.\n\nHe's going to do it again now. Please don't clap yet. Look at the windows, and then look at the lamps.\n\n(Kenji. Lights. Then say nothing.)"
+    }
+  },
+  {
+    "id": "note-press-quote",
+    "title": "Quote for Slow Objects",
+    "created": { "day": -1, "time": "17:10" },
+    "updated": { "day": -1, "time": "23:52" },
+    "tags": ["press", "slow objects", "draft"],
+    "links": [{ "to": "email-press-embargo", "relation": "about" }],
+    "body": {
+      "kind": "note",
+      "text": "Two sentences. No \"journey\".\n\n1. We wanted a lamp that tells you the truth about what time it is.\n2. Most lamps argue with the evening. This one goes along with it.\n3. It looks out of the window so that you remember to.\n\nNoor likes 2. Theo says it doesn't go along with anything, it takes a reading every second.\n\n2, then."
+    }
+  },
+  {
+    "id": "note-packing",
+    "title": "Packing for Tokyo",
+    "created": { "day": -6, "time": "12:15" },
+    "updated": { "day": -2, "time": "22:05" },
+    "tags": ["travel", "tokyo", "list"],
+    "links": [{ "to": "event-flight-tokyo", "relation": "about" }],
+    "body": {
+      "kind": "note",
+      "text": "- Talk, printed, twice\n- Two spare lamps, hand luggage. If anyone asks, they're lamps\n- Adapter. Last time I bought one at the airport for the price of dinner\n- Socks without holes. Shoes come off at Kura Hall\n- Small screwdriver, in the hold this time\n- Something for Kenji that isn't a lamp"
+    }
+  },
+  {
+    "id": "note-reading",
+    "title": "Reading",
+    "created": { "day": -26, "time": "22:30" },
+    "updated": { "day": -2, "time": "07:30" },
+    "tags": ["books"],
+    "links": [{ "to": "email-library-loans", "relation": "mentions" }],
+    "body": {
+      "kind": "note",
+      "text": "- How to Fold a River. Sags in the middle, but the chapter on creases is the best thing I've read about paper. Library copy\n- A Short History of Waiting Rooms. Started it in a waiting room and felt very clever. Also the library's\n- Nine Kinds of Grey. Noor's. She has underlined it in pen\n- The Patience of Glue. Ran out of patience on page 40"
+    }
+  },
+  {
+    "id": "note-three-am",
+    "title": "Things that are worse at 3 a.m.",
+    "created": { "day": -3, "time": "03:14" },
+    "updated": { "day": -3, "time": "08:20" },
+    "tags": ["sleep", "worry"],
+    "links": [{ "to": "metric-sleep", "relation": "about" }, { "to": "note-launch-talk", "relation": "mentions" }],
+    "body": {
+      "kind": "note",
+      "text": "- The talk\n- Whether anybody will come\n- Number 4. What if it's just a picture of a lamp that's off\n- My passport photo\n- Money\n\nAll of these were fine by breakfast. Write that down. This is me writing it down."
+    }
+  },
+  {
+    "id": "note-dad-birthday",
+    "title": "Dad, seventy",
+    "created": { "day": -17, "time": "20:10" },
+    "updated": { "day": -4, "time": "11:20" },
+    "tags": ["family", "birthday", "presents"],
+    "links": [
+      { "to": "event-dad-birthday", "relation": "about" },
+      { "to": "email-dad-garden-again", "relation": "mentions" }
+    ],
+    "body": {
+      "kind": "note",
+      "text": "He says he wants nothing. He said that last year and then asked twice if the post had been.\n\n- Gloves. He's been using two left ones\n- Cake from the place where the woman is rude. No candles, he counts them\n- A lamp with his name inside the base. His is still a trial one\n- Get the garden photos off the camera while I'm there\n\nLunch at his. In restaurants he worries about the parking."
+    }
+  },
+  {
+    "id": "note-hinge-ideas",
+    "title": "Hinge ideas",
+    "created": { "day": -47, "time": "22:10" },
+    "updated": { "day": -21, "time": "20:40" },
+    "tags": ["hinge", "brass", "moth"],
+    "links": [
+      { "to": "file-hinge-drawing", "relation": "about" },
+      { "to": "email-hinge-samples", "relation": "follows_up" }
+    ],
+    "body": {
+      "kind": "note",
+      "text": "Wanted: a hinge that stays where you leave it, like a book that's been read too often.\n\n- Friction washer. Theo's idea. Boring and correct\n- Waxed paper, no metal at all. Lovely for about 500 openings, then it's a flag\n- Leather. Smells like a saddle\n- Ask the piano man downstairs how the lid stays up\n\nHe showed me. It's a 2.5 mm pin and a lot of patience. That became rev F.\n\n22 old rev E hinges in the blue tin. Too stiff to sell, fine to look at. Keep them."
+    }
+  },
+  {
+    "id": "note-kura-visit",
+    "title": "Kura Hall, first visit",
+    "created": { "day": -38, "time": "19:20" },
+    "updated": { "day": -38, "time": "19:55" },
+    "tags": ["kura hall", "tokyo", "venue"],
+    "links": [{ "to": "event-kura-visit", "relation": "about" }],
+    "body": {
+      "kind": "note",
+      "text": "Cedar, and old umbrellas. By half past four the shadows went right across the floor.\n\nKenji turned off every light without being asked, and we stood there. Noor whispered \"book it\" while he was still looking for the switch.\n\n- Floor creaks by the third beam. Don't give the talk there\n- Second room is colder but has the better window. Lamps in, coats out\n- Two circuits. 60 lamps at 6 watts is 360, so fine. Tell Theo before he asks\n- Shoes come off at the door. Check socks"
+    }
+  },
+  {
+    "id": "note-pricing",
+    "title": "Pricing Moth",
+    "created": { "day": -96, "time": "16:30" },
+    "updated": { "day": -92, "time": "10:05" },
+    "tags": ["money", "price", "moth"],
+    "links": [{ "to": "metric-revenue", "relation": "about" }],
+    "body": {
+      "kind": "note",
+      "text": "240. Done. Stop changing it.\n\nTo make one: 97\nTo post one: 22\nCard fees: 7\nLeft over: 114\n\n220 felt like an apology. 260 felt like a gallery. Noor asked what I'd pay and I said 240 before I'd thought about it.\n\nNo launch discount. If it's worth less in the first week, it was never 240."
+    }
+  },
+  {
+    "id": "note-moth-names",
+    "title": "Names we didn't use",
+    "created": { "day": -131, "time": "23:40" },
+    "updated": { "day": -124, "time": "01:15" },
+    "tags": ["moth", "names"],
+    "links": [],
+    "body": {
+      "kind": "note",
+      "text": "- Dusk. There are already nine lamps called Dusk\n- Second Window\n- Gloaming. Nobody can spell it, including me\n- Lampo. Noor, at one in the morning\n- Moth. Noor said it as a joke and nobody laughed, so we looked at each other\n\nLooked it up. Moths don't love lamps, they mistake them for the sky. Keep the name. Use that somewhere."
+    }
+  }
+]

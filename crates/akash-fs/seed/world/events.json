@@ -5,15 +5,13 @@
     "created": { "day": -7, "time": "10:35" },
     "updated": { "day": -1, "time": "21:50" },
     "tags": ["studio", "planning"],
-    "links": [],
+    "links": [{ "to": "todo-headcount", "relation": "about" }],
     "body": {
       "kind": "event",
       "start": { "day": 0, "time": "10:00" },
       "end": { "day": 0, "time": "10:30" },
       "place": "Studio, the big table",
-      "people": [
-        { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }
-      ],
+      "people": [{ "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }],
       "detail": "Kenji's number, the hinges, Ines's invoice. She's bringing the good bread."
     }
   },
@@ -23,15 +21,13 @@
     "created": { "day": -1, "time": "20:15" },
     "updated": { "day": -1, "time": "20:15" },
     "tags": ["hinge", "freight", "lamp"],
-    "links": [],
+    "links": [{ "to": "email-brass-delay", "relation": "about" }],
     "body": {
       "kind": "event",
       "start": { "day": 0, "time": "14:30" },
       "end": { "day": 0, "time": "15:00" },
       "place": "Phone",
-      "people": [
-        { "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" }
-      ],
+      "people": [{ "name": "Theo Lindqvist", "address": "theo@lindqvist.example", "role": "Lamp electronics engineer" }],
       "detail": "Fly the 40 or wait for all 60. He wants a yes or a no, not a chat."
     }
   },
@@ -41,7 +37,7 @@
     "created": { "day": -4, "time": "15:20" },
     "updated": { "day": -4, "time": "15:20" },
     "tags": ["print", "moth"],
-    "links": [],
+    "links": [{ "to": "file-care-card", "relation": "about" }],
     "body": {
       "kind": "event",
       "start": { "day": 1, "time": "11:00" },
@@ -73,15 +69,13 @@
     "created": { "day": -5, "time": "17:45" },
     "updated": { "day": -5, "time": "17:45" },
     "tags": ["launch", "talk"],
-    "links": [{ "to": "event-moth-launch", "relation": "part_of" }],
+    "links": [{ "to": "note-launch-talk", "relation": "about" }, { "to": "event-moth-launch", "relation": "part_of" }],
     "body": {
       "kind": "event",
       "start": { "day": 4, "time": "16:00" },
       "end": { "day": 4, "time": "16:30" },
       "place": "Studio",
-      "people": [
-        { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }
-      ],
+      "people": [{ "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }],
       "detail": "Standing up, out loud, no phone. She has promised not to do the face."
     }
   },
@@ -97,9 +91,7 @@
       "start": { "day": 6, "time": "10:55" },
       "end": { "day": 6, "time": "23:20" },
       "place": "Terminal 2",
-      "people": [
-        { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }
-      ],
+      "people": [{ "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }],
       "detail": "Plover Air. The two spare lamps go in hand luggage, not in the hold."
     }
   },
@@ -109,7 +101,10 @@
     "created": { "day": -33, "time": "11:10" },
     "updated": { "day": -15, "time": "09:20" },
     "tags": ["launch", "tokyo", "venue"],
-    "links": [{ "to": "event-moth-launch", "relation": "part_of" }],
+    "links": [
+      { "to": "event-moth-launch", "relation": "part_of" },
+      { "to": "file-kura-floorplan", "relation": "attachment" }
+    ],
     "body": {
       "kind": "event",
       "start": { "day": 8, "time": "09:00" },
@@ -129,7 +124,10 @@
     "created": { "day": -33, "time": "11:05" },
     "updated": { "day": -2, "time": "23:35" },
     "tags": ["launch", "moth", "tokyo"],
-    "links": [],
+    "links": [
+      { "to": "file-tokyo-deck", "relation": "attachment" },
+      { "to": "note-launch-talk", "relation": "mentions" }
+    ],
     "body": {
       "kind": "event",
       "start": { "day": 9, "time": "18:30" },
@@ -157,9 +155,7 @@
       "start": { "day": 11, "time": "11:10" },
       "end": { "day": 11, "time": "23:50" },
       "place": "Tokyo",
-      "people": [
-        { "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }
-      ],
+      "people": [{ "name": "Noor Haddad", "address": "noor@smallhours.example", "role": "Co-founder" }],
       "detail": "Plover Air. Noor has the window seat. This was negotiated."
     }
   },
@@ -169,15 +165,13 @@
     "created": { "day": -17, "time": "20:05" },
     "updated": { "day": -17, "time": "20:05" },
     "tags": ["family", "birthday"],
-    "links": [],
+    "links": [{ "to": "note-dad-birthday", "relation": "about" }],
     "body": {
       "kind": "event",
       "start": { "day": 13, "time": "13:00" },
       "end": { "day": 13, "time": "16:00" },
       "place": "Dad's",
-      "people": [
-        { "name": "Dad", "address": "dad@family.example", "role": "Family" }
-      ],
+      "people": [{ "name": "Dad", "address": "dad@family.example", "role": "Family" }],
       "detail": "Seventy. He says no fuss, which means some fuss."
     }
   },

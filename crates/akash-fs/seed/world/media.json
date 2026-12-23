@@ -1,0 +1,294 @@
+[
+  {
+    "id": "media-moth-01",
+    "title": "Moth, lit",
+    "created": { "day": -24, "time": "15:42" },
+    "updated": { "day": -8, "time": "17:50" },
+    "tags": ["moth", "lamp", "launch"],
+    "links": [{ "to": "file-press-kit", "relation": "part_of" }, { "to": "event-moth-shoot", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-moth-01.webp",
+      "mime": "image/webp",
+      "caption": "Lit, on the table. The one everybody will use.",
+      "album": "Moth, final shots",
+      "place": "Small Hours, the studio"
+    }
+  },
+  {
+    "id": "media-moth-02",
+    "title": "Moth, the hinge",
+    "created": { "day": -24, "time": "11:18" },
+    "updated": { "day": -8, "time": "17:50" },
+    "tags": ["moth", "lamp", "launch"],
+    "links": [
+      { "to": "file-press-kit", "relation": "part_of" },
+      { "to": "event-moth-shoot", "relation": "part_of" },
+      { "to": "file-hinge-drawing", "relation": "about" }
+    ],
+    "body": {
+      "kind": "media",
+      "blob": "media-moth-02.webp",
+      "mime": "image/webp",
+      "caption": "The brass hinge, close. It stays wherever you leave it.",
+      "album": "Moth, final shots",
+      "place": "Small Hours, the studio"
+    }
+  },
+  {
+    "id": "media-moth-03",
+    "title": "Moth, the paper",
+    "created": { "day": -24, "time": "11:51" },
+    "updated": { "day": -8, "time": "17:50" },
+    "tags": ["moth", "lamp", "launch"],
+    "links": [{ "to": "file-press-kit", "relation": "part_of" }, { "to": "event-moth-shoot", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-moth-03.webp",
+      "mime": "image/webp",
+      "caption": "The paper, so close it stops being a lamp.",
+      "album": "Moth, final shots",
+      "place": "Small Hours, the studio"
+    }
+  },
+  {
+    "id": "media-moth-04",
+    "title": "Moth, off",
+    "created": { "day": -24, "time": "14:06" },
+    "updated": { "day": -8, "time": "17:50" },
+    "tags": ["moth", "lamp", "launch"],
+    "links": [{ "to": "file-press-kit", "relation": "part_of" }, { "to": "event-moth-shoot", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-moth-04.webp",
+      "mime": "image/webp",
+      "caption": "Switched off. Ines says it isn't off, it's waiting.",
+      "album": "Moth, final shots",
+      "place": "Small Hours, the studio"
+    }
+  },
+  {
+    "id": "media-moth-05",
+    "title": "Moth in the window at dusk",
+    "created": { "day": -24, "time": "17:02" },
+    "updated": { "day": -8, "time": "17:50" },
+    "tags": ["moth", "lamp", "launch"],
+    "links": [{ "to": "file-press-kit", "relation": "part_of" }, { "to": "event-moth-shoot", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-moth-05.webp",
+      "mime": "image/webp",
+      "caption": "In the window at dusk, doing what the sky does.",
+      "album": "Moth, final shots",
+      "place": "Small Hours, the studio"
+    }
+  },
+  {
+    "id": "media-moth-06",
+    "title": "Moth from above",
+    "created": { "day": -24, "time": "16:20" },
+    "updated": { "day": -8, "time": "17:50" },
+    "tags": ["moth", "lamp", "launch"],
+    "links": [{ "to": "file-press-kit", "relation": "part_of" }, { "to": "event-moth-shoot", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-moth-06.webp",
+      "mime": "image/webp",
+      "caption": "From the top of the ladder, looking straight down.",
+      "album": "Moth, final shots",
+      "place": "Small Hours, the studio"
+    }
+  },
+  {
+    "id": "media-kura-01",
+    "title": "Kura Hall, the main hall",
+    "created": { "day": -38, "time": "15:12" },
+    "updated": { "day": -38, "time": "15:12" },
+    "tags": ["kura hall", "tokyo", "venue"],
+    "links": [{ "to": "event-kura-visit", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-kura-01.webp",
+      "mime": "image/webp",
+      "caption": "The main hall with nothing in it. I'd have left it like that.",
+      "album": "Kura Hall visit",
+      "place": "Kura Hall, Tokyo"
+    }
+  },
+  {
+    "id": "media-kura-02",
+    "title": "Kura Hall, long shadows",
+    "created": { "day": -38, "time": "16:28" },
+    "updated": { "day": -38, "time": "16:28" },
+    "tags": ["kura hall", "tokyo", "venue"],
+    "links": [{ "to": "event-kura-visit", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-kura-02.webp",
+      "mime": "image/webp",
+      "caption": "Half past four. The shadows reached the far wall before we did.",
+      "album": "Kura Hall visit",
+      "place": "Kura Hall, Tokyo"
+    }
+  },
+  {
+    "id": "media-kura-03",
+    "title": "Kura Hall, the doorway",
+    "created": { "day": -38, "time": "15:03" },
+    "updated": { "day": -38, "time": "15:03" },
+    "tags": ["kura hall", "tokyo", "venue"],
+    "links": [{ "to": "event-kura-visit", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-kura-03.webp",
+      "mime": "image/webp",
+      "caption": "Where the shoes come off.",
+      "album": "Kura Hall visit",
+      "place": "Kura Hall, Tokyo"
+    }
+  },
+  {
+    "id": "media-kura-04",
+    "title": "Kura Hall, the second room",
+    "created": { "day": -38, "time": "15:47" },
+    "updated": { "day": -38, "time": "15:47" },
+    "tags": ["kura hall", "tokyo", "venue"],
+    "links": [{ "to": "event-kura-visit", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-kura-04.webp",
+      "mime": "image/webp",
+      "caption": "The second room. Colder, with the better window.",
+      "album": "Kura Hall visit",
+      "place": "Kura Hall, Tokyo"
+    }
+  },
+  {
+    "id": "media-study-01",
+    "title": "Light through paper, first try",
+    "created": { "day": -152, "time": "10:20" },
+    "updated": { "day": -152, "time": "10:20" },
+    "tags": ["paper", "light", "studies"],
+    "links": [{ "to": "file-studio-deck", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-study-01.webp",
+      "mime": "image/webp",
+      "caption": "First try. Too much light, not enough paper.",
+      "album": "Paper and light",
+      "place": "The studio"
+    }
+  },
+  {
+    "id": "media-study-02",
+    "title": "Light through paper, second try",
+    "created": { "day": -152, "time": "11:05" },
+    "updated": { "day": -152, "time": "11:05" },
+    "tags": ["paper", "light", "studies"],
+    "links": [{ "to": "file-studio-deck", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-study-02.webp",
+      "mime": "image/webp",
+      "caption": "Same paper, light a hand further back. Now it looks like weather.",
+      "album": "Paper and light",
+      "place": "The studio"
+    }
+  },
+  {
+    "id": "media-study-03",
+    "title": "Light through paper, third try",
+    "created": { "day": -149, "time": "16:40" },
+    "updated": { "day": -149, "time": "16:40" },
+    "tags": ["paper", "light", "studies"],
+    "links": [{ "to": "file-studio-deck", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-study-03.webp",
+      "mime": "image/webp",
+      "caption": "Noor says this one is fog. I said good.",
+      "album": "Paper and light",
+      "place": "The studio"
+    }
+  },
+  {
+    "id": "media-study-04",
+    "title": "Light through paper, nearly",
+    "created": { "day": -141, "time": "17:15" },
+    "updated": { "day": -141, "time": "17:15" },
+    "tags": ["paper", "light", "studies"],
+    "links": [{ "to": "file-studio-deck", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-study-04.webp",
+      "mime": "image/webp",
+      "caption": "Nearly. This is the paper we ended up using.",
+      "album": "Paper and light",
+      "place": "The studio"
+    }
+  },
+  {
+    "id": "media-study-05",
+    "title": "Light through paper, the last one",
+    "created": { "day": -140, "time": "21:30" },
+    "updated": { "day": -140, "time": "21:30" },
+    "tags": ["paper", "light", "studies"],
+    "links": [{ "to": "file-studio-deck", "relation": "part_of" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-study-05.webp",
+      "mime": "image/webp",
+      "caption": "The last one before we stopped testing and made a lamp.",
+      "album": "Paper and light",
+      "place": "The studio"
+    }
+  },
+  {
+    "id": "media-kamakura-01",
+    "title": "The sea at Kamakura",
+    "created": { "day": -37, "time": "10:35" },
+    "updated": { "day": -37, "time": "10:35" },
+    "tags": ["kamakura", "travel", "sea"],
+    "links": [{ "to": "event-kura-visit", "relation": "follows_up" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-kamakura-01.webp",
+      "mime": "image/webp",
+      "caption": "Shoes off again. Cold, and worth it.",
+      "album": "Kamakura weekend",
+      "place": "Kamakura"
+    }
+  },
+  {
+    "id": "media-kamakura-02",
+    "title": "Hillside path, Kamakura",
+    "created": { "day": -37, "time": "13:50" },
+    "updated": { "day": -37, "time": "13:50" },
+    "tags": ["kamakura", "travel", "sea"],
+    "links": [{ "to": "event-kura-visit", "relation": "follows_up" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-kamakura-02.webp",
+      "mime": "image/webp",
+      "caption": "The long way up. Noor had called it the short way.",
+      "album": "Kamakura weekend",
+      "place": "Kamakura"
+    }
+  },
+  {
+    "id": "media-kamakura-03",
+    "title": "Evening train from Kamakura",
+    "created": { "day": -36, "time": "17:25" },
+    "updated": { "day": -36, "time": "17:25" },
+    "tags": ["kamakura", "travel", "sea"],
+    "links": [{ "to": "event-kura-visit", "relation": "follows_up" }],
+    "body": {
+      "kind": "media",
+      "blob": "media-kamakura-03.webp",
+      "mime": "image/webp",
+      "caption": "The train back. A year spent trying to make this light, and there it was for nothing.",
+      "album": "Kamakura weekend",
+      "place": "Kamakura"
+    }
+  }
+]
