@@ -27,6 +27,7 @@ fn a_plan_has_no_room_for_anything_else() {
         ("/", "provenance", json!({ "by": "local" })),
         ("/cards/0", "data", json!({ "value": 9000 })),
         ("/cards/0/drill", "url", json!("https://example.com")),
+        ("/cards/0", "offer", json!({ "deed": { "do": "help" } })),
     ];
     for (at, field, value) in smuggled {
         let mut plan = plan();
@@ -257,4 +258,28 @@ fn a_key_never_shows_up_in_debug_output() {
         key: "sk-not-a-real-key".into(),
     };
     assert!(!format!("{connect:?}").contains("sk-"));
+}
+
+#[test]
+fn a_deed_says_exactly_what_it_does() {
+    let dark: Deed = from_value(json!({
+        "do": "set",
+        "to": { "setting": "appearance", "value": "dark" },
+        "was": { "setting": "appearance", "value": "auto" },
+    }))
+    .unwrap();
+    assert_eq!(
+        dark,
+        Deed::Set {
+            to: Setting::Appearance(Appearance::Dark),
+            was: Setting::Appearance(Appearance::Auto),
+        }
+    );
+    for unclear in [
+        json!({ "do": "open_terminal", "project": "p", "command": "rm -rf ." }),
+        json!({ "do": "prepare_run", "task": "tidy up", "start": true }),
+        json!({ "do": "run", "command": "ls" }),
+    ] {
+        assert!(from_value::<Deed>(unclear.clone()).is_err(), "{unclear}");
+    }
 }
