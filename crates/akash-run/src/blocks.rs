@@ -9,8 +9,10 @@ use std::ops::Range;
 use akash_diff::{line_diff, mark_words};
 #[cfg(test)]
 use akash_proto::DiffLineKind;
-use akash_proto::{BlockStanding, DiffLine};
+use akash_proto::{BlockStanding, DiffLine, Unseen};
 use serde::Serialize;
+
+use crate::unseen::marks;
 
 /// Blocks in one review. After that, every further file is a single one.
 pub(crate) const BLOCKS: usize = 4000;
@@ -227,6 +229,12 @@ impl<'a> Compared<'a> {
         Some(Some(
             put(start, 0..start.len(), edits.into_iter()).into_bytes(),
         ))
+    }
+
+    /// What nobody sees in the agent's new lines.
+    pub fn unseen(&self) -> Vec<Unseen> {
+        let new = self.mine.all.iter().map(|edit| edit.new.clone());
+        new.flat_map(|lines| marks(&self.sides[1], lines)).collect()
     }
 
     /// Every block with its lines, as far as there is room.

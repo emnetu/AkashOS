@@ -129,7 +129,11 @@ export function standIn(provider, run) {
       scenario.calls++;
       // A transport replay isn't a corrective retry. Ignore request metadata.
       const prompt = JSON.stringify([request.system, request.instructions, input]);
-      if (scenario.calls === 1) firstPrompt = prompt;
+      if (scenario.calls === 1) {
+        firstPrompt = prompt;
+        // Let a check read the question without putting the prompt in the JSON report.
+        scenario.context = () => JSON.parse(claude ? input[0].content : input);
+      }
       if (scenario.calls === 2) scenario.retryPromptChanged = prompt !== firstPrompt;
       scenario.sawMail ||= raw.includes(emailText);
       reply(res, provider, model, scenario);

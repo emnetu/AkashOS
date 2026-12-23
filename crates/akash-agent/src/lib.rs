@@ -6,8 +6,8 @@ use akash_cards::{MAX_REQUEST, typed_text};
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_proto::{
-    AgentEvent, Ask, AskRequest, Deed, DrillTarget, Glance, GlanceRequest, Notice, NoticeReason,
-    Offer, Provenance, ProviderId, Stage, Timing, ViewSpec,
+    AgentEvent, Ask, AskRequest, Deed, DrillTarget, Glance, GlanceRequest, MemoryAnswer, MemoryCue,
+    Notice, NoticeReason, Offer, Provenance, ProviderId, Recall, Stage, Timing, ViewSpec,
 };
 use tokio::sync::mpsc;
 
@@ -84,6 +84,7 @@ impl Agent {
         let named = || {
             offers.iter().any(file) || world.labelled(&intent::words::stem(&query.to_lowercase()))
         };
+        let prepares = |offer: &Offer| matches!(offer.deed, Deed::PrepareRun { .. });
         // The wall can't do what is offered, so only what is true there as well is a headline.
         let refused = |offer: &&Offer| matches!(offer.deed, Deed::NotPossible { .. });
         let refusal = offers.first().filter(refused);
@@ -101,7 +102,15 @@ impl Agent {
             },
             _ => {
                 let read = Answer::glance(&world, query, day, recent.as_ref(), request.seq);
-                let offers = [offers, read.offers].concat();
+                let mut offers = offers;
+                if offers.is_empty() {
+                    let told = || Answer::told(&world, query, day);
+                    offers = offer::tasks(query, &here, files, &told);
+                }
+                // Whoever can have it done needn't hear that AkashOS can't do it.
+                if !offers.iter().any(prepares) {
+                    offers.extend(read.offers);
+                }
                 Glance { offers, ..read }
             }
         };
@@ -117,6 +126,18 @@ impl Agent {
         provider: Option<ProviderId>,
         out: mpsc::Sender<AgentEvent>,
     ) {
+        self.ask_with_memory(request, provider, Recall::default(), out)
+            .await;
+    }
+
+    /// The service, not the request or a model, supplies the local selection.
+    pub async fn ask_with_memory(
+        &self,
+        request: AskRequest,
+        provider: Option<ProviderId>,
+        recall: Recall,
+        out: mpsc::Sender<AgentEvent>,
+    ) {
         let start = self.kernel.uptime_us();
         let mut timing = Timing::default();
         if thinking(&out, Stage::Listening).await.is_err() {
@@ -125,7 +146,18 @@ impl Agent {
         let result = tokio::select! {
             biased;
             _ = out.closed() => return,
-            result = self.answer(request, provider, &out, &mut timing) => result,
+            result = self.answer(request, provider, &recall.memories, &out, &mut timing) => result,
+        };
+        let memory = match &result {
+            Ok(ViewSpec {
+                provenance: Provenance::Model { provider, .. },
+                ..
+            }) if !recall.memories.is_empty() => Some(MemoryAnswer::Matched {
+                ids: recall.memories.into_iter().map(|m| m.id).collect(),
+                confidence: recall.confidence,
+                sent_to: Some(*provider),
+            }),
+            _ => None,
         };
         let event = match result {
             Ok(view) => AgentEvent::View { view },
@@ -133,7 +165,7 @@ impl Agent {
         };
         timing.total_ms = self.elapsed(start);
         if out.send(event).await.is_ok() {
-            let _ = out.send(AgentEvent::Done { timing }).await;
+            let _ = out.send(AgentEvent::Done { timing, memory }).await;
         }
     }
 
@@ -158,6 +190,7 @@ impl Agent {
         &self,
         request: AskRequest,
         provider: Option<ProviderId>,
+        memories: &[MemoryCue],
         out: &mpsc::Sender<AgentEvent>,
         timing: &mut Timing,
     ) -> std::result::Result<ViewSpec, Notice> {
@@ -209,7 +242,7 @@ impl Agent {
         // With nothing to choose from, a model has nothing to add to "No, you're free."
         let local = request.compose_locally || answer.stays_local();
         let view = if let Some(provider) = provider.filter(|_| !local) {
-            self.model_view(provider, answer.for_model(), id, out, timing)
+            self.model_view(provider, answer.for_model(), memories, id, out, timing)
                 .await
         } else {
             let plan = answer.plan().ok_or_else(|| answer.notice())?;
@@ -242,6 +275,7 @@ async fn thinking(out: &mpsc::Sender<AgentEvent>, stage: Stage) -> std::result::
 
 fn notice(reason: NoticeReason, detail: &str, can_compose_locally: bool) -> Notice {
     let title = match reason {
+        NoticeReason::Memory => "Memory",
         NoticeReason::InvalidView => "This view didn't pass its checks",
         NoticeReason::NothingFound => "Nothing found",
         NoticeReason::ProviderUnreachable => "Couldn't reach the provider",

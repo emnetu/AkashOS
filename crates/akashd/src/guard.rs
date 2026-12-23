@@ -30,8 +30,8 @@ pub const CALLBACK: &str = "/auth/callback";
 pub const HEALTH: &str = "/api/health";
 pub const ENTER: &str = "/api/enter";
 pub const STREAM: &str = "/api/stream";
-/// What acts on the person's projects.
-const DIRECT: [&str; 2] = ["/api/live/", "/api/run/"];
+/// What acts on the person's projects or memories.
+const DIRECT: [&str; 3] = ["/api/live/", "/api/run/", "/api/memory/"];
 
 const FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
@@ -62,7 +62,7 @@ pub fn reopen() -> Fault {
     )
 }
 
-fn forbidden() -> Response {
+pub(crate) fn forbidden() -> Response {
     Fault::new(
         StatusCode::FORBIDDEN,
         "AkashOS only answers its own window on this computer.",
@@ -77,6 +77,7 @@ pub async fn guard(
 ) -> Response {
     let method = request.method().clone();
     let path = request.uri().path();
+    let memory = path.starts_with("/api/memory/") || path == "/api/ask";
     let route = request.extensions().get::<MatchedPath>().cloned();
     let protected = (path == "/api" || path.starts_with("/api/") || path.starts_with("/media/"))
         && !(path == HEALTH && matches!(method, Method::GET | Method::HEAD))
@@ -96,7 +97,9 @@ pub async fn guard(
         request.headers_mut().remove(WINDOW_HEADER);
         explained(next.run(request).await)
     };
-    tracing::debug!(%method, path = route.as_ref().map(MatchedPath::as_str), status = response.status().as_u16());
+    if !memory {
+        tracing::debug!(%method, path = route.as_ref().map(MatchedPath::as_str), status = response.status().as_u16());
+    }
 
     let headers = response.headers_mut();
     for (name, value) in ALWAYS {
@@ -114,7 +117,7 @@ pub async fn guard(
 
 // Live actions must come directly from the authenticated page, never a
 // navigation, development proxy, or client which omitted its origin.
-fn direct_post(method: &Method, headers: &HeaderMap) -> bool {
+pub(crate) fn direct_post(method: &Method, headers: &HeaderMap) -> bool {
     method == Method::POST
         && headers.contains_key(header::ORIGIN)
         && !headers.contains_key(FORWARDED_HOST)

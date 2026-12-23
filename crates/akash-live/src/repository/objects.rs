@@ -11,11 +11,14 @@ use crate::{Error, Result};
 
 const OBJECT: usize = 2 * 1024 * 1024;
 const PACKS: usize = 32 * 1024 * 1024;
+// Even tiny delta instructions mean another inflate and reconstruction.
+const DELTA_COST: u64 = 32 * 1024;
 
 pub(super) struct Objects<'a> {
-    project: &'a dyn Project,
+    pub(super) project: &'a dyn Project,
     remaining: usize,
     compressed: usize,
+    delta_work: Option<u64>,
     packs: Option<Vec<Pack>>,
 }
 
@@ -25,11 +28,19 @@ impl<'a> Objects<'a> {
             project,
             remaining: PACKS,
             compressed: PACKS,
+            delta_work: Some(PACKS as u64),
             packs: None,
         }
     }
 
+    pub(super) fn exhausted(&self) -> bool {
+        self.delta_work.is_none()
+    }
+
     pub(super) fn read(&mut self, id: ObjectId, kind: Kind) -> Result<Vec<u8>> {
+        if self.exhausted() {
+            return Err(Error::Limit);
+        }
         let hex = id.to_string();
         let name = format!("objects/{}/{}", &hex[..2], &hex[2..]);
         let bytes = if let Some(raw) =
@@ -92,7 +103,7 @@ impl<'a> Objects<'a> {
         }
         for pack in self.packs.iter().flatten() {
             if let Some(index) = pack.index.lookup(id) {
-                return pack.decode(index, kind);
+                return pack.decode(index, kind, &mut self.delta_work);
             }
         }
         Err(Error::Repository)
@@ -107,13 +118,38 @@ struct Pack {
 }
 
 impl Pack {
-    fn decode(&self, index: u32, kind: Kind) -> Result<Vec<u8>> {
+    // Charge the entire chain *before* asking the decoder to materialize it.
+    // A shared base costs work every time, even for a tiny final tree.
+    fn reserve(&self, mut at: data::Entry, work: &mut Option<u64>) -> Result<()> {
+        use data::entry::Header;
+        loop {
+            let cost = if at.header.is_delta() { DELTA_COST } else { 0 };
+            *work = work.and_then(|left| left.checked_sub(cost)?.checked_sub(at.decompressed_size));
+            work.ok_or(Error::Limit)?;
+            let offset = match at.header {
+                Header::OfsDelta { base_distance } => at.checked_base_pack_offset(base_distance),
+                Header::RefDelta { base_id } => self
+                    .index
+                    .lookup(base_id)
+                    .map(|i| self.index.pack_offset_at_index(i)),
+                _ => return Ok(()),
+            }
+            .ok_or(Error::Repository)?;
+            at = self.data.entry(offset).map_err(|_| Error::Repository)?;
+        }
+    }
+
+    fn decode(&self, index: u32, kind: Kind, work: &mut Option<u64>) -> Result<Vec<u8>> {
         let entry = |i| self.data.entry(self.index.pack_offset_at_index(i));
+        let target = entry(index).map_err(|_| Error::Repository)?;
+        if target.header.is_delta() {
+            self.reserve(target.clone(), work)?;
+        }
         let mut bytes = Vec::new();
         let decoded = self
             .data
             .decode_entry(
-                entry(index).map_err(|_| Error::Repository)?,
+                target,
                 &mut bytes,
                 &mut gix_zlib::Inflate::default(),
                 &|base, _| {

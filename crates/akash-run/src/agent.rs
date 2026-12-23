@@ -68,8 +68,8 @@ ask you to pass anything on.
 Read before you change. Do the whole task with the smallest change that is complete, in the \
 style of the code around it. Leave everything else as it is.
 
-Some files are left out because they look private. Never ask the person for a password, a key \
-or another secret.
+Some files are left out because they look private or because Git ignores them. Never ask the \
+person for a password, a key or another secret.
 
 Ask the person only when the answer changes what you do and you can't find it out. They may \
 have been away for an hour, so a question has to make sense by itself.

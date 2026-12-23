@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Item, ItemId, ItemKind, Placement, RunId, Settings};
+use crate::{Item, ItemId, ItemKind, MemoryId, Placement, RunId, Settings};
 
 /// How long a change can be undone, and how long a deleted thing stays in the bin.
 pub const HISTORY_DAYS: i64 = 30;
@@ -68,6 +68,7 @@ pub enum HistoryTarget {
     Item { id: ItemId, kind: ItemKind },
     Pin { id: String },
     Setting { setting: RecordedSetting },
+    Memory { id: MemoryId },
 }
 
 /// Something that was changed, once. `DELETE /api/item/{id}` answers with one.
@@ -89,7 +90,8 @@ pub struct PastChange {
     pub since: Option<Since>,
     /// Whether it took its thing away: deleted an item or unpinned something.
     pub removed: bool,
-    /// The change that this one took back.
+    /// The change that this one took back, or the undo of one. However often a change goes
+    /// back and forth, it's always the change itself that is undone.
     pub undoes: Option<u64>,
     /// Set while what was deleted or unpinned is still gone: until when it is kept, unless the
     /// history is full before.
@@ -165,6 +167,10 @@ pub enum HistoryVersion {
     /// All settings as they are now, except for the one in question.
     Settings {
         settings: Settings,
+    },
+    /// Neither a sentence nor a key belongs in the history.
+    Memory {
+        id: MemoryId,
     },
 }
 

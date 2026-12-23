@@ -6,9 +6,10 @@ use akash_fs::{AkashFs, By, FsError, Query};
 use akash_kernel::MemoryKernel;
 use akash_proto::{
     Actor, Appearance, Email, HistoryEntry, HistoryQuery, HistoryTarget, HistoryVersion,
-    Importance, Item, ItemBody, ItemKind, Layout, Live, Media, Metric, MotionPreference, Note,
-    PastChange, Person, Placement, PlacementContent, Point, Provenance, ProviderId, Rollup, RunId,
-    SessionId, Setting, Settings, Since, Todo, UndoOutcome, Unit, VIEW_VERSION, ViewSpec, Who,
+    Importance, Item, ItemBody, ItemKind, Layout, Live, Media, MemoryId, Metric, MotionPreference,
+    Note, PastChange, Person, Placement, PlacementContent, Point, Provenance, ProviderId, Rollup,
+    RunId, SessionId, Setting, Settings, Since, Todo, UndoOutcome, Unit, VIEW_VERSION, ViewSpec,
+    Who,
 };
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -101,6 +102,38 @@ fn undone(by: &By, seq: u64) -> PastChange {
         Some(UndoOutcome::Done { change, .. }) => change,
         refused => panic!("change {seq} could not be undone: {refused:?}"),
     }
+}
+
+#[test]
+fn forgetting_purges_even_undone_revisions_but_not_other_history() {
+    let (_, fs) = new();
+    let me = fs.by(Actor::Person);
+    let id = MemoryId("first".into());
+    let write = |v| {
+        fs.save_memories(Actor::Person, &[(id.clone(), vec![v; 120])])
+            .unwrap()[0]
+    };
+    assert!(
+        fs.save_memories(Actor::Terminal, &[(id.clone(), vec![0])])
+            .is_err()
+    );
+    let saved = write(1);
+    me.put(lease()).unwrap();
+    let kept = last(&fs);
+    let corrected = write(2);
+    assert_eq!(last(&fs).sentence, "Corrected a memory");
+    assert!(fs.by(Actor::AkashOs).undo(corrected).unwrap().is_none());
+    undone(&me, corrected);
+    assert_eq!(fs.sealed_memories().unwrap(), [(id.clone(), vec![1; 120])]);
+    let removed = undone(&me, saved);
+    assert_eq!(last(&fs), removed);
+    assert!(bin(&fs).is_empty());
+    fs.forget_memories(&[id]).unwrap();
+    assert!(fs.sealed_memories().unwrap().is_empty());
+    assert!(bin(&fs).is_empty());
+    assert_eq!(changes(&fs, HistoryQuery::default()), [kept]);
+    assert!(me.undo(removed.seq).unwrap().is_none());
+    assert!(me.undo(corrected).unwrap().is_none());
 }
 
 #[test]
@@ -240,10 +273,21 @@ fn undoing_an_undo_brings_the_change_back() {
     me.put(edited.clone()).unwrap();
     let mut seq = 2;
     for _ in 0..3 {
-        seq = undone(&me, seq).seq;
+        // However often it goes back and forth, it is the change itself that is undone.
+        let undo = undone(&me, seq);
         assert_eq!(fs.get(&lease().id).unwrap(), Some(lease()));
-        seq = undone(&me, seq).seq;
+        assert_eq!(undo.sentence, "Changed Lease draft back");
+        assert_eq!(undo.undoes, Some(2));
+        let last = fs.newest_undone().unwrap().unwrap();
+        let (at_ms, by) = (NOW, Some(undo.seq));
+        assert_eq!(last.seq, 2);
+        assert_eq!(last.since, Some(Since::Undone { at_ms, by }));
+
+        let again = undone(&me, undo.seq);
         assert_eq!(fs.get(&lease().id).unwrap(), Some(edited.clone()));
+        assert_eq!(again.sentence, "Changed Lease draft");
+        assert_eq!(fs.newest_undone().unwrap(), None);
+        seq = again.seq;
     }
     // The change itself is in effect again, so it can be undone as well.
     undone(&me, 2);
@@ -501,6 +545,34 @@ fn undoing_again_and_again_goes_further_and_further_back() {
 }
 
 #[test]
+fn after_something_new_nothing_older_comes_back_by_itself() {
+    let (_, fs) = new();
+    let me = fs.by(Actor::Person);
+    let agent = fs.by(Actor::Agent {
+        run: RunId("run-1".into()),
+    });
+    let last = || Some(fs.newest_undone().unwrap()?.sentence);
+    me.put(lease()).unwrap();
+    let deleted = me.remove(&lease().id).unwrap().unwrap();
+    let undo = undone(&me, deleted.seq);
+    // The person can't know what an agent does in the meantime.
+    agent.pin(&pin(view("This week"))).unwrap();
+    assert_eq!(last().as_deref(), Some("Deleted Lease draft"));
+
+    let changed = me.set(Setting::TextSize(18), None).unwrap().unwrap();
+    assert_eq!(last(), None);
+    // When that is undone it can come back, and then nothing else does.
+    let newer = undone(&me, changed.seq);
+    assert_eq!(last(), Some(changed.sentence));
+    undone(&me, newer.seq);
+    assert_eq!(last(), None);
+
+    // Whoever picks the older one from the list still gets it.
+    undone(&me, undo.seq);
+    assert_eq!(fs.get(&lease().id).unwrap(), None);
+}
+
+#[test]
 fn an_undo_can_be_undone_even_when_the_change_itself_is_forgotten() {
     let (kernel, fs) = new();
     let me = fs.by(Actor::Person);
@@ -511,8 +583,10 @@ fn an_undo_can_be_undone_even_when_the_change_itself_is_forgotten() {
     kernel.set_now_ms(NOW + 31 * DAY);
     let undo = fs.newest_undone().unwrap().unwrap();
     assert_eq!((undo.undoes, undo.since), (Some(deleted.seq), None));
-    undone(&me, undo.seq);
+    let again = undone(&me, undo.seq);
+    assert_eq!(again.sentence, "Deleted Lease draft");
     assert_eq!(fs.get(&lease().id).unwrap(), None);
+    assert_eq!(undone(&me, again.seq).sentence, "Brought back Lease draft");
 }
 
 #[test]
@@ -575,16 +649,17 @@ fn the_history_is_narrowed_down_by_words_and_without_undos() {
 }
 
 #[test]
-fn undo_that_means_the_newest_change_that_can_be_undone() {
+fn undo_that_means_the_newest_change_of_the_person_that_can_be_undone() {
     let (_, fs) = new();
     let (me, terminal) = (fs.by(Actor::Person), fs.by(Actor::Terminal));
     let newest = || fs.newest_undoable().unwrap().map(|change| change.sentence);
     assert_eq!(newest(), None);
-    // Nobody means what AkashOS did by itself.
+    // Nobody means what AkashOS or a program did by itself.
     fs.put(note("Welcome", "Hello.")).unwrap();
+    terminal.put(note("Welcome", "Hello again.")).unwrap();
     assert_eq!(newest(), None);
     me.pin(&pin(view("This week"))).unwrap();
-    terminal.put(lease()).unwrap();
+    me.put(lease()).unwrap();
     assert_eq!(newest().unwrap(), "Changed Lease draft");
     // Nobody can undo what is no longer there.
     fs.put(note("Lease", "One month of notice.")).unwrap();
