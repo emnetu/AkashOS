@@ -67,10 +67,11 @@ fn routes() -> Routes {
 
 pub fn router(services: Arc<Services>, surface: Surface) -> Router {
     let window = services.window.clone();
+    let files = surface::router(surface, services.kernel.clone());
     routes()
         .router
         .with_state(services)
-        .fallback_service(surface::router(surface))
+        .fallback_service(files)
         .layer(middleware::from_fn_with_state(window, guard))
 }
 

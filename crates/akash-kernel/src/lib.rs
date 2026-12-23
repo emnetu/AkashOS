@@ -109,6 +109,11 @@ pub trait Kernel: Send + Sync + 'static {
     fn projects(&self) -> &[Arc<dyn Project>] {
         &[]
     }
+    /// One file of a surface that is being worked on, as it is right now. A finished
+    /// AkashOS has its surface built in and needs no files.
+    fn surface_file(&self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
     /// The socket the surface connects to.
     fn surface_listener(&self) -> Result<TcpListener>;
 }

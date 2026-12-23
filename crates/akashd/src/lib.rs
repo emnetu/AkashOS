@@ -48,7 +48,7 @@ impl Services {
 /// Opens the person's data and starts renewing the launcher's ticket on the Tokio runtime.
 pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
     // Writable files must never become same-origin scripts with terminal access.
-    if !kernel.projects().is_empty() && matches!(surface, Surface::Folder(_)) {
+    if !kernel.projects().is_empty() && matches!(surface, Surface::Folder) {
         anyhow::bail!("Live projects require a trusted, embedded surface.");
     }
     let live = Workspace::new(kernel.clone())?;

@@ -15,7 +15,8 @@ provider failure is a notice, not a silent switch to local output.
   for [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
   Disconnect before changing paths. Both use Responses with `store: false`.
   For both API-key providers, connection checks access with
-  `GET /v1/models/{model}` before storing the key.
+  `GET /v1/models/{model}` before storing the key. Disconnecting during that
+  check wins: the key is not kept.
 - **GitHub Copilot:** install **GitHub Copilot CLI 1.0.129** as `copilot` on the
   service's `PATH`. The pinned
   [Rust SDK 2.0.16](https://docs.rs/crate/copilot-sdk/2.0.16) uses **protocol 4**.

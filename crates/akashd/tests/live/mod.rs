@@ -87,7 +87,7 @@ async fn live_calls_require_a_direct_same_origin_json_post() {
 #[tokio::test]
 async fn startup_grants_are_opaque_and_do_not_fall_back_to_a_host_shell() {
     let (tmp, kernel) = projects();
-    assert!(app(kernel.clone(), Surface::Folder(tmp.path().join("river"))).is_err());
+    assert!(app(kernel.clone(), Surface::Folder).is_err());
     let app = granted(kernel.clone(), tmp.path()).await;
     let live = boot(&app).await.live;
     let [first, second] = live.projects.as_slice() else {

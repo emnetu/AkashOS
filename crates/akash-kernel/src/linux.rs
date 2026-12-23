@@ -3,7 +3,7 @@ use std::{
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
     io::{self, Read, Write},
     net::TcpListener,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -23,6 +23,7 @@ pub struct LinuxKernel {
     keys: PathBuf,
     scratch: Option<PathBuf>,
     projects: Vec<Arc<dyn Project>>,
+    surface: Option<PathBuf>,
     address: String,
     fixed_now: Option<i64>,
     started: Instant,
@@ -42,6 +43,7 @@ impl LinuxKernel {
             keys,
             scratch: None,
             projects: Vec::new(),
+            surface: None,
             address: address.into(),
             fixed_now: None,
             started: Instant::now(),
@@ -135,6 +137,12 @@ impl LinuxKernel {
         Ok(self)
     }
 
+    /// Where someone is working on the surface.
+    pub fn with_surface(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.surface = Some(folder.into());
+        self
+    }
+
     pub fn at_fixed_time(mut self, now_ms: i64) -> Self {
         self.fixed_now = Some(now_ms);
         self
@@ -218,6 +226,14 @@ impl Kernel for LinuxKernel {
 
     fn projects(&self) -> &[Arc<dyn Project>] {
         &self.projects
+    }
+
+    fn surface_file(&self, name: &str) -> Option<Vec<u8>> {
+        let (folder, name) = (self.surface.as_ref()?, Path::new(name));
+        let stays_inside = name
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+        stays_inside.then(|| fs::read(folder.join(name)).ok())?
     }
 
     fn surface_listener(&self) -> Result<TcpListener> {
