@@ -1,11 +1,10 @@
-use eventsource_stream::{EventStreamError, Eventsource};
 use futures_util::StreamExt;
 use reqwest::{Response, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Api, Call, GPT, Problem, Session, Tokens, body_bytes, check_status, transport};
-use crate::providers::model;
+use crate::providers::{api::events, model};
 
 #[derive(Deserialize)]
 struct Catalog {
@@ -49,25 +48,34 @@ impl Api {
             .ok_or(Problem::Permission)
     }
 
+    /// Asks a model on the person's plan. Nobody has looked at the response yet.
+    pub(in crate::providers) async fn send_plan(
+        &self,
+        session: &Session,
+        body: &Value,
+    ) -> Call<Response> {
+        self.client
+            .post(self.plan_url("/responses"))
+            .bearer_auth(session.tokens.access_token.as_str())
+            .json(body)
+            .send()
+            .await
+            .map_err(transport)
+    }
+
     pub(in crate::providers) async fn complete_plan(
         &self,
         session: &Session,
         system: &str,
         input: &str,
     ) -> Call<String> {
-        let response = self
-            .client
-            .post(self.plan_url("/responses"))
-            .bearer_auth(session.tokens.access_token.as_str())
-            .json(&json!({
-                "model": session.model,
-                "instructions": system,
-                "input": [{"role": "user", "content": input}],
-                "store": false, "stream": true,
-            }))
-            .send()
-            .await
-            .map_err(transport)?;
+        let body = json!({
+            "model": session.model,
+            "instructions": system,
+            "input": [{"role": "user", "content": input}],
+            "store": false, "stream": true,
+        });
+        let response = self.send_plan(session, &body).await?;
         let status = response.status();
         if let Err(reason) = check_status(status) {
             if matches!(
@@ -114,23 +122,10 @@ fn failure(event: &Value, otherwise: Problem) -> Problem {
 }
 
 async fn stream(response: Response) -> Call<String> {
-    // Bound raw bytes before SSE parsing, including an unterminated event.
-    let mut remaining = 1024 * 1024_usize;
-    let chunks = response.bytes_stream().map(move |chunk| {
-        let bytes = chunk.map_err(transport)?;
-        remaining = remaining
-            .checked_sub(bytes.len())
-            .ok_or(Problem::Interrupted)?;
-        Ok(bytes)
-    });
-    let mut events = std::pin::pin!(chunks.eventsource());
+    let mut events = std::pin::pin!(events(response, 1024 * 1024, Problem::Interrupted));
     let mut output = String::new();
     while let Some(event) = events.next().await {
-        let event = event.map_err(|error| match error {
-            EventStreamError::Transport(problem) => problem,
-            _ => Problem::Interrupted,
-        })?;
-        let data: Value = serde_json::from_str(&event.data).map_err(|_| Problem::Interrupted)?;
+        let data = event?;
         match data["type"].as_str().ok_or(Problem::Interrupted)? {
             "response.output_text.delta" => {
                 let delta = data["delta"].as_str().ok_or(Problem::Interrupted)?;
