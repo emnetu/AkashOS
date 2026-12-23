@@ -2,7 +2,7 @@
 //! says where the answer comes from.
 
 use akash_answers::{Day, Question};
-use akash_proto::{Deed, Offer};
+use akash_proto::{Deed, MachineQuestion, Offer};
 
 use super::{Here, called, offer};
 use crate::about;
@@ -18,10 +18,15 @@ pub(crate) fn offers(text: &str, here: &Here) -> Vec<Offer> {
         Day::Last => "",
     };
     let (label, effect) = match question {
-        Question::Computer => (
-            "Show what keeps this computer busy".into(),
-            "Measured on this computer. No model takes part.",
-        ),
+        Question::Computer => {
+            let about = MachineQuestion::Processor;
+            let effect = "What your terminals and AkashOS use right now.";
+            return vec![offer(
+                "See what's running",
+                effect,
+                Deed::ShowMachine { about },
+            )];
+        }
         Question::Stopped(day) => (
             format!("Show where you stopped{}", when(day)),
             "From what you saved and committed. No model takes part.",

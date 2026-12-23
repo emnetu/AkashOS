@@ -222,7 +222,10 @@ async fn an_answer_waits_until_the_person_has_opened_it() {
     );
     let standing = runs.standing(&shop()).unwrap();
     assert_eq!(standing.line, "1 agent has looked into your question.");
-    assert_eq!(standing.needs[0].asks, "Kite has answered: “Done.”");
+    assert_eq!(
+        standing.needs[0].asks,
+        "“Correct the opening hours”: Kite has answered “Done.”"
+    );
 
     assert!(runs.seen(&run.run_id).unwrap().seen);
     assert!(runs.standing(&shop()).is_none());
@@ -239,7 +242,8 @@ async fn an_answer_waits_until_the_person_has_opened_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_practice_run_shows_every_limit() {
     let lab = with_booking();
-    fs::write(lab.project().join("README.md"), "# Shop\n").unwrap();
+    let readme = "# Shop\nOpen on Saturdays.";
+    fs::write(lab.project().join("README.md"), format!("{readme}\n")).unwrap();
     let runs = lab.open().await;
     let [asks, held, looks] = [
         only(&["booking/"]),
@@ -265,5 +269,5 @@ async fn a_practice_run_shows_every_limit() {
     let found = runs.review(&looks.run_id).unwrap().handed.unwrap().found;
     let places = found.iter().map(|found| found.place.as_ref());
     let lines = places.map(|place| place.map(|place| place.lines.join("\n")));
-    assert_eq!(lines.collect::<Vec<_>>(), [None, Some("# Shop".into())]);
+    assert_eq!(lines.collect::<Vec<_>>(), [None, Some(readme.into())]);
 }

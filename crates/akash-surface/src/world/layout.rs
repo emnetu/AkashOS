@@ -49,6 +49,9 @@ const NARROWEST: f64 = 460.0;
 pub const COLUMN_GAP: f64 = 40.0;
 /// A clear column this wide has room for an answer.
 pub const READING: f64 = 860.0;
+/// What is no wider than this stands beside the work when it is opened, and the work gives
+/// way to it. Anything wider takes a clear column, or stands below everything.
+pub const ASIDE: f64 = 540.0;
 
 /// The height of what a place says about itself, at the top, and of what it needs from
 /// someone, below the work.
@@ -201,6 +204,8 @@ pub fn kept(Point { x, y }: Point) -> Point {
 /// what it is about, then from the left.
 pub fn spot_in(ground: Rect, taken: &[Rect], size: Size, about: Option<Rect>) -> Option<Rect> {
     let after = about.map_or(ground.x, |about| about.right());
+    let reach = ground.grown(GAP);
+    let taken: Vec<&Rect> = taken.iter().filter(|rect| rect.touches(&reach)).collect();
     let across = taken.iter().map(|rect| rect.right() + COLUMN_GAP);
     let across: Vec<f64> = across.chain([ground.x]).collect();
     let down = taken.iter().map(|rect| rect.y + rect.h + GAP);
@@ -354,6 +359,31 @@ mod tests {
         // Without any work, at the edge where that would begin.
         let alone = spot_in(ground, &[heading], size, None).unwrap();
         assert_eq!((alone.x, alone.y), (0.0, 128.0));
+    }
+
+    #[test]
+    fn what_is_opened_beside_the_work_leaves_it_in_sight_in_every_window() {
+        for room in rooms() {
+            let table = room.table(Takes::GUESS, 1);
+            let high = table.front - table.head;
+            let ground = Rect::new(0.0, table.head, table.width, CELL.h);
+            for (w, h) in [(440.0, 415.0), (440.0, 560.0), (ASIDE, 394.0)] {
+                let h = high.min(h);
+                let size = Size { w, h };
+                for things in 1..=4 {
+                    let sizes = vec![Size { w: 700.0, h: 440.0 }; things];
+                    let slots = table.arrange_with(&sizes, things, Some(size));
+                    let taken: Vec<Rect> = slots.iter().map(|slot| slot.rect).collect();
+                    let spot = spot_in(ground, &taken, size, taken.first().copied());
+                    let spot = spot.expect("there is room beside the work");
+                    assert_eq!(spot.y, table.head);
+                    assert!(spot.right() <= table.width);
+                    let work = taken[0];
+                    assert_eq!((work.x, work.y, work.h), (0.0, table.head, high));
+                    assert!(work.w >= 600.0, "{} at {}", work.w, table.width);
+                }
+            }
+        }
     }
 
     #[test]

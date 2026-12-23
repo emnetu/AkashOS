@@ -46,6 +46,9 @@ pub(crate) struct Deed {
     pub said: Vec<String>,
 }
 
+/// One thing can be deleted. This is what is left that can't.
+pub(crate) const DELETE: &str = "delete several things at once";
+
 /// What each verb would take, what it is done to, and the verbs. Two words are joined by `_`.
 const DEEDS: &[(&str, About, &str)] = &[
     (
@@ -85,7 +88,7 @@ const DEEDS: &[(&str, About, &str)] = &[
     ),
     ("translate", These(&[File, Note, Email]), "translate"),
     (
-        "delete things",
+        DELETE,
         These(&[File, Media, Note, Email, Todo, Event]),
         "delete remove erase trash discard get_rid_of throw_away throw_out",
     ),

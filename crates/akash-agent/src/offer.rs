@@ -16,7 +16,7 @@ mod task;
 
 use akash_proto::{
     Appearance, Deed, MachineQuestion, MotionPreference, Offer, PastChange, Place, PlaceId,
-    ProjectId, ProviderId, Setting, SettingName, Settings, WhyNot,
+    ProjectId, ProviderId, Setting, SettingName, Settings, Since, WhyNot,
 };
 pub use files::Files;
 pub(crate) use files::is_name;
@@ -42,18 +42,27 @@ pub struct Here {
     pub in_code: bool,
 }
 
-/// Finds what "undo that" would take back. Only asked when somebody says so, because that can
-/// mean going through a long history.
-pub(crate) type Newest<'a> = &'a dyn Fn() -> Option<PastChange>;
+/// Finds one change in the history. Only asked when somebody says so, because that can mean
+/// going through a long one.
+type Finds<'a> = &'a dyn Fn() -> Option<PastChange>;
+
+/// What going back would do now.
+#[derive(Clone, Copy)]
+pub(crate) struct Past<'a> {
+    /// What "undo that" would take back.
+    pub undoable: Finds<'a>,
+    /// What was undone last, for as long as nothing new was done since.
+    pub undone: Finds<'a>,
+}
 
 /// What a request asks to be done. Empty when it doesn't.
-pub(crate) fn offers(text: &str, here: &Here, newest: Newest<'_>, files: Files<'_>) -> Vec<Offer> {
+pub(crate) fn offers(text: &str, here: &Here, past: Past<'_>, files: Files<'_>) -> Vec<Offer> {
     let file = || files::offers(text, here, files).unwrap_or_default();
     // "Open theme.rs" is about no theme.
     let written = files::written_in(text);
     let mut found = if written { file() } else { vec![] };
     if found.is_empty() {
-        found = settled(text, here, newest);
+        found = settled(text, here, past);
     }
     if found.is_empty() && !written {
         found = file();
@@ -63,7 +72,7 @@ pub(crate) fn offers(text: &str, here: &Here, newest: Newest<'_>, files: Files<'
 }
 
 /// What AkashOS itself can do.
-fn settled(text: &str, here: &Here, newest: Newest<'_>) -> Vec<Offer> {
+fn settled(text: &str, here: &Here, past: Past<'_>) -> Vec<Offer> {
     let names = here.names();
     agent(text, here).unwrap_or_else(|| {
         let words = said::words(text);
@@ -77,7 +86,7 @@ fn settled(text: &str, here: &Here, newest: Newest<'_>) -> Vec<Offer> {
                 said,
                 asks,
                 here,
-                newest,
+                past,
             };
             heard.offers()
         };
@@ -301,7 +310,15 @@ fn prepared(task: &str, place: Option<&Place>, known: bool, practice: bool) -> O
         )
     };
     let task = task.to_owned();
-    offer(label, effect, Deed::PrepareRun { project, task })
+    offer(
+        label,
+        effect,
+        Deed::PrepareRun {
+            project,
+            task,
+            practice,
+        },
+    )
 }
 
 fn go_to(place: &Place) -> Offer {
@@ -442,7 +459,7 @@ struct Heard<'a> {
     said: Vec<Said>,
     asks: bool,
     here: &'a Here,
-    newest: Newest<'a>,
+    past: Past<'a>,
 }
 
 /// Which size is meant.
@@ -640,12 +657,34 @@ impl Heard<'_> {
             .collect()
     }
 
+    /// "Put it back", "undo the undo". "Take it back" is an undo.
+    fn returns(&self) -> bool {
+        let verb = |w: &Said| matches!(w.text.split(' ').next(), Some("put" | "bring" | "get"));
+        let back = |w: &Said| w.roles.meets(BACK) && verb(w);
+        self.count(UNDO) > 1 || self.said.iter().any(back)
+    }
+
     fn undo(&self) -> Option<Vec<Offer>> {
         let around = SMALL | I | LATEST | STEP | WHAT | CHANGED;
         if self.asks || self.forbids() || !self.has(UNDO) || !self.only(UNDO | around) {
             return None;
         }
-        Some(vec![match (self.newest)() {
+        if self.returns()
+            && let Some(change) = (self.past.undone)()
+        {
+            // Undoing one more thing would be the opposite of what they want.
+            let by = match change.since {
+                Some(Since::Undone { by: Some(by), .. }) => by,
+                _ => change.seq,
+            };
+            let label = match change.removed {
+                true => "Delete it again",
+                false => "Bring it back",
+            };
+            let deed = Deed::Undo { change: Some(by) };
+            return Some(vec![offer(label, change.sentence, deed)]);
+        }
+        Some(vec![match (self.past.undoable)() {
             Some(change) => offer(
                 "Undo the last change",
                 change.sentence,

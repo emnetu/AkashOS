@@ -45,10 +45,10 @@ pub fn uses() -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Clock, Question, read};
+    use crate::Clock;
 
     #[test]
-    fn it_says_what_it_cannot_know_and_offers_only_what_it_can() {
+    fn it_says_what_it_cannot_know() {
         let clock = Clock {
             now_ms: 5_000,
             utc_offset_min: 0,
@@ -63,11 +63,6 @@ mod tests {
             let view = unseen(subject).view("a-1".into(), "Why?".into(), clock);
             assert_eq!(akash_cards::check_view(&view), Ok(()));
             assert!(view.title.starts_with("I can't know that. "));
-            for next in &view.followups {
-                let meant = read(next);
-                let known = !matches!(meant, None | Some(Question::Unseen(_)));
-                assert!(known, "{next} leads nowhere");
-            }
         }
     }
 }

@@ -123,6 +123,7 @@ fn cell(value: &Value, clock: Clock) -> Cell {
             .voice(Voice::Said)
             .small(by.clone()),
         Value::Code(code) => Cell::text(code.clone()).voice(Voice::Code),
+        Value::Lines { lines, .. } => Cell::text(lines.join("\n")).voice(Voice::Code),
         Value::Path(path) => Cell::text(path.clone()),
         Value::Number {
             value,

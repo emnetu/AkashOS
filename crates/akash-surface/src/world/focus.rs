@@ -78,8 +78,9 @@ impl Trail {
     }
 
     /// The focus has left the world, or is in it again.
-    pub fn left(&self, element: Option<HtmlElement>) {
-        self.left.set_value(element.map(Field::of));
+    pub fn left(&self, world: World, element: Option<HtmlElement>) {
+        self.left
+            .set_value(element.map(|element| Field::of(world, element)));
     }
 
     /// Keeps where someone is, before something else takes over.
@@ -270,7 +271,7 @@ impl Moment {
         Self {
             at: world.at.get_untracked(),
             view: world.seen(),
-            field: Field::here().or_else(|| world.trail.left.get_value()),
+            field: Field::here(world).or_else(|| world.trail.left.get_value()),
         }
     }
 
@@ -296,7 +297,7 @@ impl Moment {
             Some(field) if at.thing.is_none() && !field.element.is_connected() => {
                 stand_at(world, at)
             }
-            Some(field) => field.restore(at.thing),
+            Some(field) => field.restore(world, at.thing),
             None => stand_at(world, at),
         });
     }
@@ -376,6 +377,8 @@ pub struct Field {
     name: Option<String>,
     caret: Caret,
     scrolled: Vec<(Element, i32, i32)>,
+    /// How wide the thing around it was.
+    across: Option<f64>,
 }
 
 #[derive(Clone)]
@@ -395,16 +398,16 @@ enum Caret {
 }
 
 impl Field {
-    pub fn here() -> Option<Self> {
+    pub fn here(world: World) -> Option<Self> {
         let element = document()
             .active_element()?
             .dyn_into::<HtmlElement>()
             .ok()?;
         element.closest(".w-world").ok().flatten()?;
-        Some(Self::of(element))
+        Some(Self::of(world, element))
     }
 
-    fn of(element: HtmlElement) -> Self {
+    fn of(world: World, element: HtmlElement) -> Self {
         let caret = line_caret(&element)
             .or_else(text_caret)
             .unwrap_or(Caret::None);
@@ -421,13 +424,14 @@ impl Field {
         }
         Self {
             name: element.get_attribute("data-field"),
+            across: across(world, &element),
             element,
             caret,
             scrolled,
         }
     }
 
-    fn restore(&self, thing: Option<Key>) -> bool {
+    fn restore(&self, world: World, thing: Option<Key>) -> bool {
         let element = if self.element.is_connected() {
             Some(self.element.clone())
         } else {
@@ -455,9 +459,17 @@ impl Field {
                 }
             }
         }
-        for (element, left, top) in &self.scrolled {
-            element.set_scroll_left(*left);
-            element.set_scroll_top(*top);
+        // A selection in a text that can be changed takes the focus with it.
+        if document().active_element().as_deref() != Some(&element) {
+            focus(&element);
+        }
+        // In a thing of another width the same height is another line, and it has kept its
+        // own line in sight meanwhile.
+        if across(world, &element) == self.across {
+            for (element, left, top) in &self.scrolled {
+                element.set_scroll_left(*left);
+                element.set_scroll_top(*top);
+            }
         }
         true
     }
@@ -465,6 +477,12 @@ impl Field {
     fn again(&self, thing: Option<Key>) -> Option<HtmlElement> {
         named(thing?, self.name.as_ref()?)
     }
+}
+
+/// How wide the thing around an element is.
+fn across(world: World, element: &Element) -> Option<f64> {
+    let thing = world.thing(at_of(element, world).thing?)?;
+    Some(thing.slot.get_untracked().rect.w)
 }
 
 /// What the contents of a thing call `data-field="name"`.
@@ -579,7 +597,7 @@ pub fn was_in(world: World, element: HtmlElement) {
     if let Some(thing) = thing.and_then(|key| world.thing(key))
         && element.closest(".w-body").ok().flatten().is_some()
     {
-        thing.last.set_value(Some(Field::of(element)));
+        thing.last.set_value(Some(Field::of(world, element)));
     }
 }
 
@@ -588,7 +606,7 @@ pub fn was_in(world: World, element: HtmlElement) {
 pub fn go_on(world: World) {
     if let Some(field) = world.trail.left.get_value() {
         let thing = world.at.get_untracked().thing;
-        world.trail.focus_soon(move || field.restore(thing));
+        world.trail.focus_soon(move || field.restore(world, thing));
     }
 }
 
@@ -613,7 +631,7 @@ pub fn remember(world: World) {
         element("thing", thing.key).is_some_and(|own| own.contains(Some(&active)))
     });
     if inside {
-        thing.last.set_value(Field::here());
+        thing.last.set_value(Field::here(world));
     }
     if let Some(place) = place
         .and_then(|key| world.place(key))
@@ -679,10 +697,10 @@ pub fn to_part(world: World, thing: Thing, name: &'static str) {
 /// Into the contents: to the last caret, or else to where writing starts.
 pub fn into(world: World, thing: Thing) {
     world.trail.focus_soon(move || {
-        if let Some(true) = thing
-            .last
-            .with_value(|last| last.as_ref().map(|field| field.restore(Some(thing.key))))
-        {
+        if let Some(true) = thing.last.with_value(|last| {
+            last.as_ref()
+                .map(|field| field.restore(world, Some(thing.key)))
+        }) {
             return true;
         }
         let Some(frame) = element("thing", thing.key) else {
