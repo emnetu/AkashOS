@@ -2,13 +2,16 @@
 
 use std::sync::Arc;
 
-use akash_proto::{Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ViewSpec};
+use akash_proto::{
+    Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId, ViewSpec,
+};
 use leptos::prelude::*;
 
 use super::{
     Drill, Here, Way, kept, mail, note, numbers,
     parts::{Head, Heading},
     pictures, proof,
+    question::name,
     room::{columns, height},
     rows::{Days, Rows},
     said::{Top, around, facts, invented, is_opened, maker, only, read, size, title},
@@ -23,11 +26,16 @@ use crate::{
         },
         frame::WHOLE,
     },
-    world::system::Deletion,
+    world::system::{Deletion, connect},
 };
 
 #[component]
-pub fn Frame(view: Arc<ViewSpec>, fresh: bool, children: Children) -> impl IntoView {
+pub fn Frame(
+    view: Arc<ViewSpec>,
+    fresh: bool,
+    #[prop(optional_no_strip)] missing: Option<ProviderId>,
+    children: Children,
+) -> impl IntoView {
     let here = Here::expect();
     let clock = here.clock;
     let (whole, told) = (only(&view, &WHOLE), only(&view, &TOLD));
@@ -82,10 +90,20 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool, children: Children) -> impl IntoV
     // A model may say more about what people wrote. What AkashOS keeps itself needs none.
     let better = view.evidence.is_none() && matches!(view.provenance, Provenance::Local);
     let connect = better.then(|| {
+        let why = missing.map(|id| format!(" \u{b7} {} wasn't connected", name(id)));
+        let provider = missing.unwrap_or(ProviderId::Copilot);
+        let show = move || {
+            !here.thing.kept.get()
+                && match missing {
+                    Some(id) => connect::connected(here.world, id).is_none(),
+                    None => is_alone(here.world),
+                }
+        };
         view! {
-            <Show when=move || !here.thing.kept.get() && is_alone(here.world)>
+            {why}
+            <Show when=show>
                 " \u{b7} "
-                <Connect class="link" />
+                <Connect class="link" provider />
             </Show>
         }
     });
