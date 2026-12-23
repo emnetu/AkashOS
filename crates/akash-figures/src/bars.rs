@@ -1,14 +1,14 @@
 use akash_proto::{Metric, Rollup};
 
 use crate::{
-    across::{Across, TimeTick},
+    across::{Across, TimeTick, some},
     frame::{Frame, Path, UNIT_BOX},
     line::nearest,
     moment::{self, MomentKind},
     number::Written,
     reading::extremes,
     scale::{Scale, Tick},
-    series::{Cell, Series, roll},
+    series::{Cell, Series, roll, steps},
     window::{DAY, HOUR, Window},
 };
 
@@ -92,7 +92,7 @@ impl Bars {
         let mut each = 1;
         for length in LENGTHS {
             if !roomy(each) {
-                each = each.max(length / step);
+                each = each.max(steps(length, step));
             }
         }
 
@@ -218,19 +218,16 @@ impl Bars {
     /// Up to `most` days to name, earliest first, each under the middle of its bar. For
     /// bars longer than a day it is the first day of one.
     pub fn days(&self, most: usize) -> Vec<TimeTick> {
-        if self.each_ms == self.across.step_ms {
-            return self.across.named(most);
+        let time = |bar: &Bar| TimeTick {
+            x: bar.middle(),
+            at_ms: bar.from_ms,
+        };
+        let bars: Vec<_> = self.bars.iter().map(time).collect();
+        if self.each_ms > self.across.step_ms.min(DAY) {
+            some(&bars, most)
+        } else {
+            self.across.named(most, &bars)
         }
-        let every = self.bars.len().div_ceil(most.max(1));
-        let named = self.bars.iter().rev().step_by(every).take(most);
-        let mut days: Vec<_> = named
-            .map(|bar| TimeTick {
-                x: bar.middle(),
-                at_ms: bar.from_ms,
-            })
-            .collect();
-        days.reverse();
-        days
     }
 }
 

@@ -5,6 +5,10 @@ use crate::{
 
 const MINUTE: i64 = 60_000;
 
+/// Up to this many days are named one by one, or every so many. Of more, only days that
+/// mean something are named.
+const FEW: usize = 14;
+
 /// Time from left to right.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Across {
@@ -34,8 +38,12 @@ impl Across {
         self.frame.left + share * self.frame.width
     }
 
-    /// Up to `most` times with their places, earliest first.
-    pub fn named(&self, most: usize) -> Vec<TimeTick> {
+    /// Up to `most` times with their places, earliest first. `recorded` has those of the
+    /// recordings. When they are weeks or months apart and few, they are what is named.
+    pub fn named(&self, most: usize, recorded: &[TimeTick]) -> Vec<TimeTick> {
+        if self.step_ms > DAY && recorded.len() <= FEW {
+            return some(recorded, most);
+        }
         let ticks = self.ticks(most).into_iter();
         ticks
             .map(|at_ms| TimeTick {
@@ -75,12 +83,17 @@ impl Across {
         }
         let first = now.day(from) + i64::from(now.time(from) > 0);
         let last = now.day(to);
-        let every = (self.step_ms / DAY).max(1);
-        let count = ((last - first) / every + 1) as usize;
-        if count <= 14 {
-            let mut days: Vec<_> = (0..count as i64)
+        // No midnight in sight, or more years than there is room for. One stray date can
+        // make it billions of days.
+        if last < first || (last - first) as u64 / 366 > most as u64 {
+            return ends();
+        }
+        let count = (last - first + 1) as usize;
+        if count <= FEW {
+            let mut days: Vec<_> = (first..=last)
+                .rev()
                 .step_by(count.div_ceil(most))
-                .map(|n| now.midnight(last - n * every))
+                .map(|day| now.midnight(day))
                 .collect();
             days.reverse();
             return days;
@@ -101,6 +114,16 @@ impl Across {
             .find(fits)
             .unwrap_or_else(ends)
     }
+}
+
+/// Up to `most` of some times, evenly spread, with the newest among them. There has to be
+/// at least one.
+pub(crate) fn some(times: &[TimeTick], most: usize) -> Vec<TimeTick> {
+    let every = times.len().div_ceil(most.max(1));
+    let newest_first = times.iter().rev().step_by(every);
+    let mut some: Vec<_> = newest_first.take(most).copied().collect();
+    some.reverse();
+    some
 }
 
 /// Month and day of the month, from days since 1 January 1970.
