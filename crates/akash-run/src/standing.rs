@@ -210,8 +210,7 @@ fn review(run: &Record) -> Option<Need> {
         },
         offers: vec![Offer {
             label: "Review it".into(),
-            effect: "Shows every change. Nothing in the project is different until you apply them."
-                .into(),
+            effect: "Shows every change. Your project is untouched until you apply them.".into(),
             way_back: true,
             deed: Deed::ReviewRun {
                 run: run.run_id.clone(),

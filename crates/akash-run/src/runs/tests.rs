@@ -381,7 +381,7 @@ async fn the_demonstration_works_without_a_script_and_is_always_called_practice(
     answer(&runs, &asking, RunReply::Agent).unwrap();
     let done = until_it(&runs, &run, RunState::Ready).await;
     assert_eq!(done.changed, 2);
-    let quiet = "It doesn't mention 1 of the places it changed. It says that 1 thing isn't done.";
+    let quiet = "Its report leaves out 1 of its 2 changes. It says that 1 thing isn't done.";
     assert!(done.because.ends_with(quiet), "{}", done.because);
     assert!(done.report.unwrap().0.contains("No model took part"));
     let detail = runs.get(&run.run_id).unwrap();
@@ -407,6 +407,6 @@ async fn an_agent_gets_its_places_again_after_it_changed_something() {
     let steps = [Started, Looked, Changed, Looked, Changed, Looked, Finished];
     assert_eq!(kinds(&runs, &done), steps);
     assert_eq!(done.report.unwrap().0, "Done.");
-    let quiet = "It doesn't say what each change is for.";
+    let quiet = "Its report doesn't say what each change is for.";
     assert!(done.because.ends_with(quiet), "{}", done.because);
 }
