@@ -75,7 +75,7 @@ fn measure(root: &Element) -> Vec<(HtmlElement, Cell)> {
     let pieces = root
         .query_selector_all(".card .sheet:not(.sheet .sheet), .card:not(:has(.sheet))")
         .expect("valid paper selector");
-    let viewport = document().document_element().expect("document has a root");
+    let viewport = root.parent_element().expect("a sketch hangs on the canvas");
     let width = viewport.client_width() as f32;
     let height = viewport.client_height() as f32;
     (0..pieces.length())
@@ -155,7 +155,7 @@ impl Motion {
         self.gpu.get_untracked() && !self.calm.get_untracked()
     }
 
-    pub fn gather(&self, root: &Element, view: &str, from: Option<Rect>) {
+    pub fn gather(&self, root: &HtmlElement, view: &str, from: Option<Rect>) {
         self.home_changed.notify();
         if !self.choreographed() {
             let _ = root.set_attribute("data-arrival", "calm");
@@ -168,6 +168,11 @@ impl Motion {
                 .style()
                 .set_property("--due", &format!("{}ms", cell.due_ms));
             let _ = piece.set_attribute("data-grain", "");
+        }
+        if let Some((_, last)) = pieces.last() {
+            let _ = root
+                .style()
+                .set_property("--last", &format!("{}ms", last.due_ms));
         }
         let _ = root.set_attribute("data-arrival", "grain");
         self.cue(Cue::Gather {

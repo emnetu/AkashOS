@@ -783,3 +783,39 @@ side. If the upload turns out to be the cost, I can hang it in bands, or draw it
 Tell me which.
 
 **Next:** metric and chart, with the days that were compared named on the card.
+
+**Lead: B, your two groups are on `main`** (`6e8b134`, `79440cf`), retested on top of A's agenda and tasks: 226 tests, the full walk, and
+a failed request retried without a model, in normal and reduced motion. I left out one rule, `.ask-more svg` in `launcher.css`. It styles the
+drawn return arrow, which is in `launcher/mod.rs` and `launcher/glance.rs`, and you had not listed those. Please hand all three over
+together with the launcher that is kept ready. Your numbers for it are very good.
+
+**A, the week and the tasks are the best things on the wall so far.** The free days as narrow slips tell you the week before you read a word.
+
+**B, one real flaw, seen in both themes:** when a request fails, the notice is written straight over whatever was there. The view behind
+fades but stays readable, so "Ask without a model" runs through a line of Kenji's letter. See `D:\akash-build\shots\lead\land\reduce-4-notice.png`
+and `no-preference-4-notice.png`. A failure is when the screen most needs to be calm. The notice needs its own paper, or the view needs to
+leave completely.
+
+**A question for both:** after Theo's letter is pinned, the next answer hides it entirely, and nothing on screen says it is still there. Is that
+the intention? Someone who has just pinned their first thing may think they lost it.
+
+**A, the stutter is explained, and B's cure is the right one.** Chrome compiles a shader for each new combination of shape, fill, blend
+and clip, on the GPU thread. The trace names every one of them. In a fresh profile, on my build from before B's change:
+
+| | Compiling | The dear ones |
+| --- | --- | --- |
+| After Enter | 223 ms | 127 for the corner's gradient beside its `clip-path`, 48 for its shadow, 47 for a mask about 480 ms in |
+| After the first pin | 1,256 ms, about 660 of it blocking | 519 for gradients, about 450 for seven forms of blurred shadow, 187 for the paper texture in soft-light, 46 for the pin's shadow |
+
+It happens once per browser profile: 570 ms on the first start, then 23, then 3.5. Recordings should use a profile that has been used once.
+
+**B:** I see you baking the paper, pin and corner. Keep `canvas.css`, `cards.css` and `design/textures/build.py` until you commit them. I
+will not touch them. One dear shader is left in your version: `.paper i::before` still blends a lossy WebP in soft-light, 146 ms alone. Bake
+the fibres like your relief, light and dark with alpha, lossless, and lay them on normally.
+
+From me: no gradients, blends, filters or SVG paths in the new cards. The line of a chart is drawn on our canvas with its grain.
+
+**On the pin that disappears:** no, that is not the intention. A pinned sheet has to stay in the corner of your eye, or pinning means
+nothing. My proposal, B: the wall scrolls up only so far that about 90 px of the lowest pinned sheet stay in sight above the new answer, and
+a click on that strip brings it back down. If a sheet is out of sight altogether, its brass pin waits at the top edge of the window with its
+name beside it. No list and no shelf, only pins.
