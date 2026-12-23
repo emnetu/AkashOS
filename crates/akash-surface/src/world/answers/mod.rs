@@ -43,6 +43,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
 use super::{
+    focus,
     layout::GAP,
     state::{Key, Thing, World},
 };
@@ -57,6 +58,9 @@ use way::{Drill, Here, Way};
 
 /// How wide it is when there is no answer.
 const NARROW: f64 = 460.0;
+/// The name of the whole of it, and of everything in it that goes once the answer comes.
+/// Whoever pressed that finds themselves in the answer, and not nowhere.
+const WHOLE: &str = "answer";
 
 /// What all answers in the window share.
 #[derive(Clone, Copy)]
@@ -264,6 +268,13 @@ impl Body {
                 State::Gone => 4,
             })
         });
+        Effect::new(move |was: Option<u8>| {
+            let now = phase.get();
+            if was.is_some_and(|was| was != now) && loses_focus(world, thing) {
+                focus::to_field(world, thing, WHOLE.into());
+            }
+            now
+        });
         // Someone who waited sees it come. What was there before just stands there.
         let waited = StoredValue::new(false);
         let contents = move || {
@@ -283,7 +294,7 @@ impl Body {
         };
         let told = move || self.state.with(State::line);
         view! {
-            <div class="w-answer-body" data-first tabindex="-1">
+            <div class="w-answer-body" data-first data-field=WHOLE tabindex="-1">
                 <p class="unseen" role="status">
                     {told}
                 </p>
@@ -320,4 +331,15 @@ impl Body {
             });
         }
     }
+}
+
+/// Whether someone is at something in this answer that has just gone, or is about to.
+fn loses_focus(world: World, thing: Thing) -> bool {
+    let at = document().active_element();
+    let gone = at.as_ref().is_none_or(|at| at.tag_name() == "BODY");
+    let inside = at.is_some_and(|at| {
+        focus::at_of(&at, world).thing == Some(thing.key)
+            && matches!(at.closest(".w-answer-body"), Ok(Some(_)))
+    });
+    world.at.get_untracked().thing == Some(thing.key) && (gone || inside)
 }

@@ -36,8 +36,16 @@ pub fn line(view: &ViewSpec) -> String {
 /// Somebody opened one item. Then there was no question worth repeating.
 pub fn is_opened(view: &ViewSpec) -> bool {
     let mut items = view.cards.iter().flat_map(|card| &card.items);
-    let opened = view.request.strip_prefix("Open ");
-    opened.is_some_and(|it| it == view.title || items.any(|item| item.title == it))
+    let opens = |name: &str| opens(&view.request, name);
+    opens(&view.title) || items.any(|item| opens(&item.title))
+}
+
+/// Whether these words open what is called this, with or without quotation marks.
+fn opens(words: &str, name: &str) -> bool {
+    let words = typeset(words);
+    let called = words.strip_prefix("Open ");
+    let quoted = called.and_then(|it| it.strip_prefix('“')?.strip_suffix('”'));
+    [called, quoted].contains(&Some(&typeset(name)))
 }
 
 /// Whether it is one card, drawn in one of these ways.
@@ -138,7 +146,7 @@ fn counted(view: &ViewSpec) -> Option<String> {
 /// What is known about one thing, beside its name. The first can be who it is from.
 pub fn facts(item: &Item, clock: Clock) -> Vec<(bool, String)> {
     let plain = |text: String| (false, text);
-    let day = |ms: i64| format!("{}, {}", clock.day(ms), clock.time(ms));
+    let day = |ms: i64| format!("{}, {}", clock.day(ms), clock.exact(ms));
     let mut facts = Vec::new();
     match &item.body {
         ItemBody::Email(mail) => {
@@ -171,7 +179,7 @@ pub fn facts(item: &Item, clock: Clock) -> Vec<(bool, String)> {
             facts.push(plain(format!(
                 "{} to {}",
                 day(event.start_ms),
-                clock.time(event.end_ms)
+                clock.exact(event.end_ms)
             )));
             facts.extend(event.place.as_deref().map(typeset).map(plain));
         }
@@ -280,5 +288,19 @@ pub fn size(heading: &str) -> &'static str {
         0..=64 => "title",
         65..=130 => "large",
         _ => "sentence",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_something_by_its_name_asks_nothing() {
+        assert!(opens("Open Moth, lit", "Moth, lit"));
+        assert!(opens("Open “Names we didn’t use”", "Names we didn't use"));
+        assert!(opens("Open ““Moth” at night”", "“Moth” at night"));
+        assert!(!opens("Open the budget", "Tokyo launch budget"));
+        assert!(!opens("Moth, lit", "Moth, lit"));
     }
 }
