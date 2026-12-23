@@ -8,6 +8,7 @@ mod repository;
 mod search;
 mod terminal;
 
+pub use checkpoints::CheckpointListener;
 pub use files::{FileListener, SaveOutcome};
 pub use terminal::Listener;
 

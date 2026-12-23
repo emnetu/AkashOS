@@ -1,14 +1,67 @@
 //! The way back to an earlier state of a whole project.
 
-use akash_checkpoints::Checkpoints;
+use std::time::Duration;
+
+use akash_checkpoints::{Checkpoints, Work};
 use akash_kernel::Project;
 use akash_proto::{
-    Checkpoint, PreviewRestore, ProjectId, ProjectRef, RestorePreview, RestoreProject, Restored,
+    Checkpoint, CheckpointDoing, CheckpointWork, GrantedProject, PreviewRestore, ProjectId,
+    ProjectRef, RestorePreview, RestoreProject, Restored,
 };
+use tokio::{sync::watch, time::sleep};
 
 use crate::{Error, Result, Workspace};
 
+/// What goes on in whole projects, for one window.
+pub struct CheckpointListener {
+    works: watch::Receiver<Vec<Work>>,
+    projects: Vec<GrantedProject>,
+    last: Option<Vec<CheckpointWork>>,
+}
+
+impl CheckpointListener {
+    /// The first time at once, and then whenever something moved on, at most five times a
+    /// second. What is done sooner than that is never seen here.
+    pub async fn next_event(&mut self) -> Option<Vec<CheckpointWork>> {
+        loop {
+            if self.last.is_some() {
+                self.works.changed().await.ok()?;
+                sleep(Duration::from_millis(200)).await;
+            }
+            let now = self.now();
+            if self.last.as_ref() != Some(&now) {
+                self.last = Some(now.clone());
+                return Some(now);
+            }
+        }
+    }
+
+    fn now(&mut self) -> Vec<CheckpointWork> {
+        let works = self.works.borrow_and_update();
+        let shown = |project: &GrantedProject| {
+            let mine = works.iter().filter(|work| work.project == project.place.0);
+            let work = mine.min_by_key(|work| work.doing == CheckpointDoing::Waiting)?;
+            Some(CheckpointWork {
+                project_id: project.project_id.clone(),
+                doing: work.doing.clone(),
+                files: work.files,
+                of: work.of,
+                percent: work.percent(),
+            })
+        };
+        self.projects.iter().filter_map(shown).collect()
+    }
+}
+
 impl Workspace {
+    pub fn follow_checkpoints(&self) -> CheckpointListener {
+        CheckpointListener {
+            works: self.checkpoints.works(),
+            projects: self.catalog().projects,
+            last: None,
+        }
+    }
+
     /// What a project can go back to, the newest first.
     pub async fn list_checkpoints(&self, request: ProjectRef) -> Result<Vec<Checkpoint>> {
         let checkpoints = self.checkpoints();
@@ -64,12 +117,58 @@ impl Workspace {
     ) -> Result<T> {
         let project = self.project(&id)?.clone();
         let checkpoints = self.checkpoints();
+        let waiting = checkpoints.waiting(project.as_ref());
         let turn = self.saving.clone().acquire_owned().await;
         let turn = turn.map_err(|_| Error::Busy)?;
+        drop(waiting);
         let done = tokio::task::spawn_blocking(move || {
             let _turn = turn;
             work(&checkpoints, project.as_ref())
         });
         Ok(done.await.map_err(|_| Error::Storage)??)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, sync::Arc};
+
+    use akash_kernel::LinuxKernel;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn whoever_waits_for_a_turn_is_shown_once_until_it_is_done() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |name: &str| tmp.path().join(name);
+        fs::create_dir(at("river")).unwrap();
+        fs::write(at("river").join("file"), "text").unwrap();
+        let kernel = LinuxKernel::new(at("data"), at("keys"), "127.0.0.1:0").unwrap();
+        let kernel = kernel.with_project(at("river")).unwrap();
+        let workspace = Workspace::new(Arc::new(kernel)).unwrap();
+        let project_id = workspace.catalog().projects[0].project_id.clone();
+        let mut listener = workspace.follow_checkpoints();
+        assert_eq!(listener.next_event().await.unwrap(), []);
+
+        let turns = workspace.saving.clone().acquire_many_owned(2).await;
+        let save = || {
+            workspace.save_checkpoint(ProjectRef {
+                project_id: project_id.clone(),
+            })
+        };
+        let watch = async {
+            let waiting = CheckpointWork {
+                project_id: project_id.clone(),
+                doing: CheckpointDoing::Waiting,
+                files: 0,
+                of: None,
+                percent: 0,
+            };
+            assert_eq!(listener.next_event().await.unwrap(), [waiting]);
+            drop(turns);
+            while !listener.next_event().await.unwrap().is_empty() {}
+        };
+        let (one, two, ()) = tokio::join!(save(), save(), watch);
+        assert_eq!(one.unwrap(), two.unwrap());
     }
 }
