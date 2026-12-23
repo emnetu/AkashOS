@@ -1,4 +1,4 @@
-use std::{num::NonZeroU16, sync::Arc, time::Duration};
+use std::{num::NonZeroU16, pin::pin, sync::Arc, time::Duration};
 
 use akash_kernel::Kernel;
 use akash_proto::{
@@ -71,6 +71,8 @@ enum Problem {
     Unreadable,
     #[error("Connect this provider before asking.")]
     Missing,
+    #[error("This provider was disconnected in the meantime. Connect it again to use it.")]
+    Disconnected,
     #[error("Install a compatible GitHub Copilot CLI and make it available on PATH.")]
     Cli,
     #[error("Copilot needs a private memory filesystem. Check AKASH_SCRATCH.")]
@@ -155,6 +157,8 @@ pub(super) struct Providers {
     api: Api,
     login: Mutex<Option<copilot::Pending>>,
     gpt: Arc<Mutex<chatgpt::Login>>,
+    // Held only while a connection is saved or removed.
+    changing: Mutex<()>,
     signed_out: SignedOut,
 }
 
@@ -182,6 +186,7 @@ impl Providers {
             api: Api::new()?,
             login: Mutex::new(None),
             gpt: Arc::default(),
+            changing: Mutex::default(),
             signed_out: SignedOut::default(),
         })
     }
@@ -269,6 +274,8 @@ impl Agent {
         } else {
             None
         };
+        // From here on, disconnecting in another window wins.
+        let mut signed_out = pin!(self.providers.signed_out.of(id).notified());
         let access = match (id, how) {
             (ProviderId::Claude | ProviderId::Gpt, Connect::ApiKey { key }) => {
                 let access = Access::key(key)?;
@@ -296,7 +303,12 @@ impl Agent {
             }
             _ => return Err(Problem::Method.into()),
         };
-        access.protect(self.kernel.as_ref(), id)?.save(&self.fs)?;
+        let record = access.protect(self.kernel.as_ref(), id)?;
+        let _alone = self.providers.changing.lock().await;
+        if signed_out.as_mut().enable() {
+            return Err(Problem::Disconnected.into());
+        }
+        record.save(&self.fs)?;
         if let Some(mut login) = gpt {
             *login = chatgpt::Login::default();
         }
@@ -310,6 +322,7 @@ impl Agent {
             if id == ProviderId::Copilot {
                 *self.providers.login.lock().await = None;
             }
+            let _alone = self.providers.changing.lock().await;
             let removed = Access::remove(&self.fs, id);
             // Only now, or a request could still start with the old connection
             // and miss the signal.
