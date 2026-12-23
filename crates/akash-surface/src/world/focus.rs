@@ -552,6 +552,15 @@ pub fn was_in(world: World, element: HtmlElement) {
     }
 }
 
+/// Whoever reached for the lines around the world goes on where they were. What they
+/// pressed there may be gone in a moment.
+pub fn go_on(world: World) {
+    if let Some(field) = world.trail.left.get_value() {
+        let thing = world.at.get_untracked().thing;
+        world.trail.focus_soon(move || field.restore(thing));
+    }
+}
+
 /// A click on the frame of a thing chooses it. A caret that is already in it stays.
 pub fn clicked(thing: Thing) {
     let Some(frame) = element("thing", thing.key) else {

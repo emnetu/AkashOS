@@ -228,6 +228,15 @@ fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStora
             event.prevent_default();
         }
     });
+    // Neither does one that presses something on the lines around it.
+    if let Some(window) = sky.parent_element() {
+        on(&window, "mousedown", false, move |event: MouseEvent| {
+            let lines = ":is(.w-rail, .w-foot) button";
+            if target(&event).is_some_and(|at| at.closest(lines).ok().flatten().is_some()) {
+                event.prevent_default();
+            }
+        });
+    }
     on(sky, "click", false, move |event: MouseEvent| {
         let Some(element) = target(&event).filter(is_ground) else {
             return;
