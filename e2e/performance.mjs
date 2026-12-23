@@ -10,18 +10,70 @@ import { pacingSummary, summary } from "./stats.mjs";
 import { generated, launch, swarmTimes, watchSwarm, workspace } from "./surface.mjs";
 import { analyze, trace } from "./trace.mjs";
 
+function lookupTimes(samples) {
+  return {
+    serviceUs: summary(samples.map(s => s.serviceUs)),
+    roundTripMs: summary(samples.map(s => s.roundTripMs)),
+  };
+}
+
+function claimsNothing({ headline }) {
+  if (headline === null) return false;
+  const text = headline.trim();
+  return /^(?:(?:yes|no),\s+)?nothing\b/i.test(text) ||
+    /^no\s+(?:matches|results|items|(?:unread )?emails?|(?:finished )?tasks|photos|files|notes|numbers|events)\b/i.test(text);
+}
+
+export async function prefixLookups(requests, sample) {
+  const trials = [];
+  for (const [index, request] of requests.entries()) {
+    let prefix = "";
+    let characters = 0;
+    for (const char of request) {
+      prefix += char;
+      trials.push({ request: index + 1, characters: ++characters, complete: prefix === request,
+        ...await sample(prefix) });
+    }
+  }
+
+  // A silent preview isn't a negative answer. A negative headline can also
+  // appear above suggested items, so counting empty hit lists isn't enough.
+  const unfinished = trials.filter(t => !t.complete);
+  const negative = unfinished.filter(claimsNothing);
+  return {
+    ...lookupTimes(trials),
+    unfinished: {
+      ...lookupTimes(unfinished),
+      noHits: unfinished.filter(t => !t.hitCount).length,
+      claimsNothing: negative.length,
+      bareNothing: negative.filter(t => t.headline.trim() === "Nothing.").length,
+      withHits: negative.filter(t => t.hitCount > 0).length,
+      affectedRequests: new Set(negative.map(t => t.request)).size,
+    },
+    trials,
+  };
+}
+
 export async function lookups({ boot }) {
   await skipOnboarding(boot);
-  const serviceUs = [];
-  const roundTripMs = [];
-  for (let i = 0; i < 3 * scripted.length; i++) {
-    const [query] = scripted[i % scripted.length];
+  let seq = 0;
+  async function sample(query) {
     const start = performance.now();
-    const result = await glance(query, i + 1);
-    roundTripMs.push(performance.now() - start);
-    serviceUs.push(result.took_us);
+    const result = await glance(query, ++seq);
+    return { roundTripMs: performance.now() - start, serviceUs: result.took_us,
+      headline: result.headline, hitCount: result.hits.length };
   }
-  return { serviceUs: summary(serviceUs), roundTripMs: summary(roundTripMs) };
+  // Preserve the original complete-request benchmark, including its order.
+  const complete = [];
+  for (let pass = 0; pass < 3; pass++) {
+    for (const [query] of scripted) complete.push(await sample(query));
+  }
+  const prefixes = await prefixLookups(scripted.map(([query]) => query), sample);
+  const example = [];
+  for (const query of ["what", "what needs", demoQuery.toLowerCase()]) {
+    example.push({ query, ...await sample(query) });
+  }
+  return { ...lookupTimes(complete), trials: complete, prefixes, example };
 }
 
 // Mark input at its browser event timestamp, not after Playwright returns.
