@@ -153,7 +153,13 @@ async fn a_revision_tells_what_the_agent_did_from_what_the_person_did() {
     // What it says about its changes counts as well.
     let words = Some("Say what it is for.".into());
     let run_id = run.run_id.clone();
-    runs.resume(RunResume { run_id, words }).unwrap();
+    let may_change = None;
+    runs.resume(RunResume {
+        run_id,
+        words,
+        may_change,
+    })
+    .unwrap();
     until_it(&runs, &run, RunState::Ready).await;
     let fourth = parts(&look(&runs, &run));
     assert!(fourth.0 != first.0 && fourth.1 == third.1);

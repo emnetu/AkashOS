@@ -140,6 +140,7 @@ pub(super) fn Prepare(
             project_id,
             task,
             about: None,
+            may_change: Default::default(),
             with: RunWith::Practice { script: Vec::new() },
         };
         pending.set(true);

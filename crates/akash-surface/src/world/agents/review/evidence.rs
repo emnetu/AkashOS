@@ -266,7 +266,7 @@ fn place(id: &RunId, block: &RunBlock) -> AnyView {
             view! {
                 <p class="needs">"The same place changed in the project."</p>
                 <strong>"In the project now"</strong>
-                {comparison(yours)}
+                {comparison(&block.path, yours)}
             }
             .into_any()
         }
@@ -278,7 +278,7 @@ fn place(id: &RunId, block: &RunBlock) -> AnyView {
             </p>
             {standing}
             <p>"In the agent’s copy"</p>
-            {comparison(&block.lines)}
+            {comparison(&block.path, &block.lines)}
             {(more > 0).then(|| view! {
                 <Whole id=id.clone() path=block.path.clone() more />
             })}
@@ -287,11 +287,11 @@ fn place(id: &RunId, block: &RunBlock) -> AnyView {
     .into_any()
 }
 
-fn comparison(lines: &[DiffLine]) -> AnyView {
+fn comparison(path: &str, lines: &[DiffLine]) -> AnyView {
     if lines.is_empty() {
         return view! { <p>"No text to show here."</p> }.into_any();
     }
-    diff::excerpt(lines.to_vec())
+    diff::excerpt_for(path, lines.to_vec())
 }
 
 #[component]
@@ -328,7 +328,7 @@ fn Whole(id: RunId, path: String, more: u32) -> impl IntoView {
                     <strong>{who}</strong>
                     {match hunks {
                         None => "It can’t be shown as text.".into_any(),
-                        Some(hunks) => diff::lines(hunks.clone()),
+                        Some(hunks) => diff::lines_for(&file.path, hunks.clone()),
                     }}
                 }).collect_view().into_any()),
             Err(message) => Some(view! { <p role="alert">{message.clone()}</p> }.into_any()),

@@ -32,6 +32,7 @@ use super::{
 };
 use bin::Bin;
 use saving::Saving;
+pub use settings::is_at_code;
 use undo::Which;
 
 #[derive(Clone)]

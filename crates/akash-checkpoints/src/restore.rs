@@ -16,6 +16,7 @@ use akash_proto::{CheckpointId, RestoreSkipped, RestoreSkippedWhy, Restored};
 use crate::{
     Error, Result,
     plan::{Area, Plan, Step, respelled, same},
+    progress::{Amount, Meter},
     seal::Name,
     store::PIECE,
     tree::{self, Folder, Kept, Listing, MOST_NAMED, Node, Raw},
@@ -37,9 +38,11 @@ pub(crate) fn restore(
     root: &RecoveryFolder,
     undo: CheckpointId,
     roots: &Sides<Name>,
+    meter: &Meter,
 ) -> Result<Restored> {
     let mut work = Work {
         plan,
+        meter,
         path: Vec::new(),
         buffer: vec![0; PIECE],
         respelled: HashMap::new(),
@@ -113,6 +116,7 @@ impl From<io::Error> for Stop {
 
 struct Work<'a> {
     plan: &'a Plan<'a>,
+    meter: &'a Meter,
     path: Vec<Raw>,
     buffer: Vec<u8>,
     /// Where only the spelling of a name was different, and the name it has now. `None` when
@@ -230,7 +234,7 @@ impl<'a> Work<'a> {
             Node::Link(to) => {
                 folder.put_link(os, expected.as_ref(), to.os().ok_or(NO_NAME)?)?;
                 self.changes += 1;
-                self.files += 1;
+                self.did();
             }
             Node::NotSaved(_) => {}
         }
@@ -318,7 +322,7 @@ impl<'a> Work<'a> {
             let print = self.unchanged(folder, name, now)?;
             folder.remove(os, &print)?;
             self.changes += 1;
-            self.files += 1;
+            self.did();
             return Ok(true);
         };
         if !seen.is_some_and(Node::is_folder) {
@@ -358,9 +362,15 @@ impl<'a> Work<'a> {
         self.respelled.insert(path, Some(name.clone()));
         self.changes += 1;
         if same(place.now, place.then) && !place.now.is_some_and(Node::is_folder) {
-            self.files += 1;
+            self.did();
         }
         Ok(())
+    }
+
+    /// One more file is as it was.
+    fn did(&mut self) {
+        self.files += 1;
+        self.meter.add(Amount { files: 1, bytes: 0 });
     }
 
     fn write(
@@ -370,7 +380,7 @@ impl<'a> Work<'a> {
         expected: Option<Fingerprint>,
         kept: &Kept,
     ) -> Done<()> {
-        let plan = self.plan;
+        let (plan, meter) = (self.plan, self.meter);
         let mut broken = None;
         let mut fill = |out: &mut dyn io::Write| {
             for piece in &kept.pieces {
@@ -379,6 +389,10 @@ impl<'a> Work<'a> {
                     ErrorKind::Other
                 })?;
                 out.write_all(&bytes)?;
+                meter.add(Amount {
+                    files: 0,
+                    bytes: bytes.len() as u64,
+                });
             }
             Ok(())
         };
@@ -407,7 +421,7 @@ impl<'a> Work<'a> {
         let count = settled.len();
         for (path, placed) in settled {
             match placed {
-                Ok(()) => self.files += 1,
+                Ok(()) => self.did(),
                 Err(e) => self.skip(tree::shown(&path), e.into())?,
             }
         }
