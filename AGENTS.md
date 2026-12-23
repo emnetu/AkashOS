@@ -35,6 +35,9 @@ Many agents share 24 threads and 32 GB of memory, so also set
 
 Use your own port (`AKASH_ADDR`) and data folder (`AKASH_DATA`, `AKASH_KEYS`), so
 two agents never share a store. Stop processes by PID, never by name.
+Closing the shell that started `akashd` can leave it running on Windows. Before you trust a
+restart or a measurement, check that the process on your port is new:
+`Get-NetTCPConnection -LocalPort <port> -State Listen`.
 
 ## Rules
 - Rust for everything that ships. Test and capture scripts under `e2e/` may use Node.
