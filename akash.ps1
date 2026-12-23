@@ -108,6 +108,7 @@ function Start-Container {
         $problem = Invoke-Docker run --detach --name akashos --pull never `
             --publish "127.0.0.1:${port}:7777" `
             --volume akashos-data:/data --volume akashos-keys:/keys `
+            --tmpfs '/run/akash:noexec,nosuid,nodev,size=64m,mode=0700,uid=65532,gid=65532' `
             --read-only --cap-drop ALL --security-opt no-new-privileges akashos
         if ($LASTEXITCODE -eq 0) { return $port }
         $null = Invoke-Docker rm --force akashos
