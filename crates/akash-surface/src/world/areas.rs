@@ -87,9 +87,10 @@ impl Body {
         }
     }
 
-    /// Whether someone judges here how large something looks, as in the settings.
-    pub fn shows_sizes(&self) -> bool {
-        matches!(self, Body::System(_))
+    /// Whether nothing gets smaller to have all of it in sight. In the settings someone
+    /// judges how large something looks, and an answer is read from its top.
+    pub fn keeps_size(&self) -> bool {
+        matches!(self, Body::System(_) | Body::Answer(_))
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
@@ -138,6 +139,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     system::run(world, deed)
         .and_then(|deed| agents::run(world, deed))
         .and_then(|deed| work::run(world, deed))
+        .and_then(|deed| answers::run(world, deed))
 }
 
 /// Whether an area took a key that works anywhere.

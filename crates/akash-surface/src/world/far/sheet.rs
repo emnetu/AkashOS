@@ -9,7 +9,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, PointerEvent};
 
 use super::super::{
-    areas, flag,
+    answers, areas, flag,
     state::{Key, Place, World},
 };
 use super::{
@@ -166,8 +166,8 @@ fn Many(shared: Shared) -> impl IntoView {
             class="w-lower"
             role="list"
             aria-label="Projects"
-            style=("--work-rows", move || longest(rows, |rows| &rows.working).to_string())
-            style=("--quiet-rows", move || longest(rows, |rows| &rows.quiet).to_string())
+            style=("--work-rows", move || longest(world, |rows| &rows.working).to_string())
+            style=("--quiet-rows", move || longest(world, |rows| &rows.quiet).to_string())
             style=("--work-across", move || rows.with(|rows| rows.working.len()).to_string())
             style=("--quiet-across", move || rows.with(Rows::quiet_across).to_string())
         >
@@ -180,9 +180,9 @@ fn Many(shared: Shared) -> impl IntoView {
 type Of = fn(&Rows) -> &Vec<Vec<Place>>;
 
 /// How many rows the columns of one kind need. An empty desk takes none.
-fn longest(rows: RwSignal<Rows>, of: Of) -> usize {
-    let shows = |place: &&Place| !place.desk || place.things.with(|things| !things.is_empty());
-    rows.with(|rows| {
+fn longest(world: World, of: Of) -> usize {
+    let shows = |place: &&Place| !place.desk || answers::on_desk(world, **place).is_some();
+    world.far.rows.with(|rows| {
         let columns = of(rows).iter();
         let lengths = columns.map(|column| column.iter().filter(shows).count());
         lengths.max().unwrap_or_default().max(1)

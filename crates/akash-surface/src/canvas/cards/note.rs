@@ -25,7 +25,7 @@ pub fn draw(card: Card) -> impl IntoView {
 }
 
 #[derive(Debug, PartialEq)]
-enum Block<'a> {
+pub(crate) enum Block<'a> {
     Words(&'a str),
     /// Something you say to yourself, in brackets.
     Aside(&'a str),
@@ -34,7 +34,7 @@ enum Block<'a> {
     Sum(Vec<(&'a str, &'a str)>),
 }
 
-fn blocks(text: &str) -> Vec<Block<'_>> {
+pub(crate) fn blocks(text: &str) -> Vec<Block<'_>> {
     let mut found = Vec::new();
     for part in text.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
         let first = part
@@ -122,7 +122,7 @@ fn page((text, item): (String, Item)) -> impl IntoView {
 
 /// What fits on a torn-off sheet, and whether the note goes on. It stops at the end of a
 /// line or a sentence, never inside one.
-fn glance(text: &str) -> (String, bool) {
+pub(crate) fn glance(text: &str) -> (String, bool) {
     const ROOM: usize = 180;
     let mut shown = String::new();
     let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
@@ -154,7 +154,10 @@ fn glance(text: &str) -> (String, bool) {
 
 /// Shares sheets out over columns, each to the shortest so far, so the edges end up level.
 /// Every sheet comes with its height.
-fn share_out<T>(sheets: impl IntoIterator<Item = (usize, T)>, columns: usize) -> Vec<Vec<T>> {
+pub(crate) fn share_out<T>(
+    sheets: impl IntoIterator<Item = (usize, T)>,
+    columns: usize,
+) -> Vec<Vec<T>> {
     let mut found: Vec<(usize, Vec<T>)> = (0..columns.max(1)).map(|_| (0, Vec::new())).collect();
     for (height, sheet) in sheets {
         if let Some((tall, column)) = found.iter_mut().min_by_key(|(tall, _)| *tall) {
