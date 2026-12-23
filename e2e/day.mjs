@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withChrome, withPage } from "./browser.mjs";
 import { enterWindow, origin, ProtocolError } from "./contract.mjs";
+import { practice, resumeEditing, servicePractice } from "./day-practice.mjs";
 import { copyProject, NotBuilt, projectName, standing } from "./day-project.mjs";
+import { serviceExplanation, serviceHistory, undoAndRestore, whySlow } from "./day-system.mjs";
 import { compare, edit, find, serviceConflict, serviceDiff, serviceSearch } from "./day-work.mjs";
 import { withService } from "./service.mjs";
 
@@ -86,23 +88,26 @@ async function openPlace({ page, photo, boot: initial, confirm }) {
 
 export async function checkStep(row, interact, serviceOnly) {
   let confirmed = false;
-  async function confirm(probe = serviceOnly) {
+  async function probe(read) {
     const start = performance.now();
     try {
-      const detail = await probe();
-      assert(typeof detail === "string" && detail.length, "The service gave no evidence.");
-      row.service = detail;
-      confirmed = true;
-      return detail;
+      return await read();
     } catch (error) {
       row.service = failure(error);
       throw error;
     } finally {
-      row.serviceMs = Math.round(performance.now() - start);
+      row.serviceMs = (row.serviceMs ?? 0) + Math.round(performance.now() - start);
     }
   }
+  async function confirm(read = serviceOnly) {
+    const detail = await probe(read);
+    assert(typeof detail === "string" && detail.length, "The service gave no evidence.");
+    row.service = detail;
+    confirmed = true;
+    return detail;
+  }
   try {
-    const seen = await interact(confirm);
+    const seen = await interact(confirm, probe);
     assert(typeof seen === "string" && seen.length, "No visible result.");
     assert(confirmed, "The visible result was not confirmed by the service.");
     row.seen = seen;
@@ -131,19 +136,25 @@ async function visit(page, dir, steps, boot, repo, started) {
       await page.screenshot({ path: join(dir, image) });
       row.pictures.push(image);
     };
-    await checkStep(row, async confirm => {
+    await checkStep(row, async (confirm, probe) => {
       if (number !== 1 && steps[0].status !== "works") throw new NotBuilt("No open project in #next.");
-      return interact({ page, boot, repo, photo, confirm });
+      try {
+        return await interact({ page, boot, repo, photo, confirm, probe });
+      } catch (error) {
+        // Record the person's window before a service-only run changes it.
+        if (page.url() === `${origin}/#next`) await photo(error instanceof NotBuilt ? "window" : "error");
+        throw error;
+      }
     }, serviceOnly);
-    if ((row.status !== "works" || !row.pictures.length) && page.url() === `${origin}/#next`) {
-      await photo(row.status === "fails" ? "error" : "window");
-    }
     row.ms = Math.round(performance.now() - start);
   }
   await step(1, openPlace);
   await step(2, find, () => serviceSearch(boot, repo));
   await step(3, edit, () => serviceConflict(boot, repo));
   await step(4, compare, () => serviceDiff(boot, repo));
+  await step(7, context => practice(context, () => step(8, resumeEditing)), () => servicePractice(boot));
+  await step(9, undoAndRestore, serviceHistory);
+  await step(10, whySlow, serviceExplanation);
 }
 
 function escape(text) {

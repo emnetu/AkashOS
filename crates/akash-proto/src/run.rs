@@ -430,7 +430,7 @@ pub struct ReviewFile {
     /// Lines, from the start to the agent's version.
     pub added: u32,
     pub removed: u32,
-    /// The project has another version now than the one the agent started from.
+    /// The project has changes in this file that aren't the agent's.
     pub changed_meanwhile: bool,
     pub runs_later: Option<RunsLater>,
 }
@@ -487,7 +487,7 @@ pub enum Version {
     Text {
         text: String,
     },
-    /// Not text, or too large to show.
+    /// It can't be shown: it isn't text, is too large, can't be read or has a key in it.
     Other {
         bytes: u64,
     },

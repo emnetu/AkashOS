@@ -75,6 +75,8 @@ pub struct WorkloadReading {
 pub struct MachineReading {
     pub current: MachineSample,
     pub workloads: Vec<WorkloadReading>,
+    /// One sentence for the window. "First seen" refers to the current stretch
+    /// of high usage, not when a process started or a slowdown began.
     pub why_slow: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<MachineSample>,
