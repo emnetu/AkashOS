@@ -25,6 +25,7 @@ impl Memories {
         };
         Ok(MemoryStatus {
             enabled,
+            automatic: book.consent.automatic,
             message: message.into(),
             offer,
         })
@@ -33,6 +34,7 @@ impl Memories {
     pub fn not_saved() -> MemoryStatus {
         MemoryStatus {
             enabled: false,
+            automatic: false,
             message: Error::Off.to_string(),
             offer: Some(turn_on()),
         }
@@ -147,7 +149,7 @@ impl Memories {
 fn turn_on() -> Offer {
     Offer {
         label: "Turn on memory".into(),
-        effect: "AkashOS will also save useful things you type as guesses without asking each time. After a pause, your connected provider may see short candidate lines to help choose. A few relevant memories may go with a question. You can undo a save, forget memories or turn this off.".into(),
+        effect: "AkashOS keeps memories encrypted on this computer. A connected AI may see a few relevant memories when it answers. If you choose automatic memory, AkashOS also saves useful things you type as guesses without asking each time. After a pause your connected AI may see short lines you typed to help choose. You can undo a save, forget memories or pause memory.".into(),
         way_back: true,
         deed: Deed::EnableMemory,
     }
@@ -239,7 +241,7 @@ mod tests {
             .correct(first.memory.id, fact("Meet on Friday."))
             .unwrap();
         assert!(matches!(store.forget(&target, &old), Err(Error::Changed)));
-        store.set_consent(MemoryConsent { enabled: false }).unwrap();
+        store.set_consent(MemoryConsent::default()).unwrap();
         let offer = store.status().unwrap().offer.unwrap();
         assert!(!offer.way_back);
         let Deed::ForgetMemories {

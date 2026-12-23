@@ -1,0 +1,276 @@
+//! The person's own list. Only the service keeps memories and decides which can be used.
+
+mod citation;
+mod input;
+mod page;
+
+pub(super) use citation::{came, cited};
+pub(super) use input::{Edit, context, listen};
+pub use page::SettingLine;
+
+use akash_proto::{
+    ConfirmForget, Deed, Forget, MemoryConsent, MemoryId, MemoryScope, MemoryStatus, Offer,
+    Remember, Remembered,
+};
+use akash_space::Size;
+use leptos::{prelude::*, task::spawn_local};
+
+use super::{
+    areas::{self, Words},
+    state::{New, Thing, World},
+    stream::{StreamEvent, StreamRequest},
+};
+use crate::live;
+
+const TITLE: &str = "What do you remember?";
+const PAGE: &str = "memories";
+
+#[derive(Clone, Copy)]
+pub struct Body;
+
+impl Body {
+    pub fn size(&self) -> Size {
+        Size { w: 440.0, h: 560.0 }
+    }
+
+    pub fn draw(self, world: World, thing: Thing) -> AnyView {
+        page::draw(Book::of(world), thing)
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct Filter {
+    words: String,
+    cited: Vec<MemoryId>,
+}
+
+#[derive(Clone)]
+struct Pending {
+    fact: Remember,
+    resume: Option<bool>,
+}
+
+fn paused(status: &MemoryStatus) -> bool {
+    matches!(
+        status.offer.as_ref().map(|offer| &offer.deed),
+        Some(Deed::ForgetMemories {
+            target: Forget::All,
+            ..
+        })
+    )
+}
+
+#[derive(Clone, Copy)]
+struct Book {
+    world: World,
+    filter: RwSignal<Filter>,
+    /// Only until the person answers the one question or closes the page.
+    pending: RwSignal<Option<Pending>>,
+    citations: StoredValue<citation::Waiting>,
+    asked: StoredValue<bool>,
+    saving: RwSignal<bool>,
+    changes: RwSignal<u32>,
+}
+
+impl Book {
+    fn of(world: World) -> Self {
+        world.lasting(|| {
+            use_context().unwrap_or_else(|| {
+                let book = Self {
+                    world,
+                    filter: RwSignal::default(),
+                    pending: RwSignal::new(None),
+                    citations: StoredValue::new(Default::default()),
+                    asked: StoredValue::new(false),
+                    saving: RwSignal::new(false),
+                    changes: RwSignal::new(0),
+                };
+                provide_context(book);
+                book
+            })
+        })
+    }
+
+    fn page(self) -> Option<Thing> {
+        self.world.loose.with_untracked(|all| {
+            all.iter()
+                .find(|thing| thing.id.with_value(|id| id == PAGE))
+                .copied()
+        })
+    }
+
+    fn open(self, filter: Filter, pending: Option<Pending>) {
+        // Going back to a page in another project would scope the next ask there.
+        let world = self.world;
+        let here = world.here().or_else(|| world.desk()).map(|place| place.key);
+        if let Some(elsewhere) = self.page().filter(|thing| thing.place != here) {
+            world.close(elsewhere);
+        }
+        self.filter.set(filter);
+        self.pending.set(pending);
+        let new = New {
+            id: PAGE.into(),
+            title: TITLE.into(),
+            line: String::new(),
+            body: areas::Body::Memory(Body),
+        };
+        world.open(new, None);
+    }
+
+    fn changed(self) {
+        self.changes.update(|n| *n = n.wrapping_add(1));
+    }
+
+    fn receipt(self, message: &str, undo: u64) {
+        self.changed();
+        self.world
+            .say(message, Some(Deed::Undo { change: Some(undo) }));
+    }
+
+    fn write(self, work: impl Future<Output = Result<(), live::Refused>> + 'static) {
+        if self.saving.get_untracked() {
+            return self.world.trouble("Wait for the last change to finish.");
+        }
+        self.saving.set(true);
+        spawn_local(async move {
+            if let Err(error) = work.await {
+                self.world.trouble(error.message);
+                if matches!(error.status, Some(404 | 409)) {
+                    self.changed();
+                }
+            }
+            self.saving.set(false);
+        });
+    }
+
+    fn request(self, fact: Remember) {
+        if !akash_cards::typed_text(&fact.sentence, 280) {
+            return self
+                .world
+                .trouble("Use one plain sentence of up to 280 characters.");
+        }
+        self.write(self.remember(fact));
+    }
+
+    async fn remember(self, fact: Remember) -> Result<(), live::Refused> {
+        let status: MemoryStatus =
+            live::post("/api/memory/status", &serde_json::json!({}), None).await?;
+        if status.enabled {
+            return self.save(fact).await;
+        }
+        let resume = paused(&status).then_some(status.automatic);
+        self.open(Filter::default(), Some(Pending { fact, resume }));
+        Ok(())
+    }
+
+    async fn save(self, fact: Remember) -> Result<(), live::Refused> {
+        let saved: Remembered = live::post("/api/memory/remember", &fact, None).await?;
+        self.receipt(&saved.message, saved.undo);
+        Ok(())
+    }
+
+    fn enable(self, automatic: bool) {
+        if let Some(draft) = self.pending.get_untracked() {
+            self.consent(true, draft.resume.unwrap_or(automatic), Some(draft.fact));
+        } else {
+            self.world.trouble("Say what you want to remember first.");
+        }
+    }
+
+    fn consent(self, enabled: bool, automatic: bool, pending: Option<Remember>) {
+        self.write(async move {
+            let choice = MemoryConsent { enabled, automatic };
+            let status: MemoryStatus = live::post("/api/memory/consent", &choice, None).await?;
+            self.pending.set(None);
+            self.changed();
+            self.world.say(status.message, None);
+            if let Some(fact) = pending {
+                self.save(fact).await?;
+            }
+            Ok(())
+        });
+    }
+
+    fn forget(self, target: Forget, seen: String) {
+        self.write(async move {
+            let message = match target {
+                Forget::One(_) => "That memory is gone for good.",
+                Forget::All => "All memories are gone for good.",
+            };
+            live::post::<()>("/api/memory/forget", &ConfirmForget { target, seen }, None).await?;
+            self.changed();
+            self.world.say(message, None);
+            Ok(())
+        });
+    }
+}
+
+fn place(world: World, scope: &MemoryScope) -> String {
+    let MemoryScope::Project(id) = scope else {
+        return "All projects".into();
+    };
+    world.places.with(|places| {
+        places
+            .iter()
+            .find(|p| p.id.with_value(|own| own == id))
+            .map_or_else(|| format!("Closed project ({})", id.0), |p| p.called())
+    })
+}
+
+pub fn offers(world: World, words: &Words) -> Option<Offer> {
+    if world.sample || words.is_empty() {
+        return None;
+    }
+    if let Some(sentence) = input::sentence(&words.text) {
+        return Some(Offer {
+            label: "Remember this".into(),
+            effect: place(world, &input::scope(world)),
+            way_back: true,
+            deed: Deed::Remember {
+                sentence: sentence.into(),
+            },
+        });
+    }
+    let name = words.after(&["show", "open"]);
+    (name.fit("Memories") || name.are("Memory") || words.are(TITLE)).then(|| Offer {
+        label: TITLE.into(),
+        effect: "See, correct or forget your memories".into(),
+        way_back: true,
+        deed: Deed::ShowMemories {
+            words: String::new(),
+        },
+    })
+}
+
+pub fn run(world: World, deed: Deed) -> Option<Deed> {
+    match deed {
+        Deed::ShowMemories { words } => {
+            Book::of(world).open(
+                Filter {
+                    words,
+                    ..Filter::default()
+                },
+                None,
+            );
+        }
+        Deed::Remember { sentence } => input::remember(world, sentence),
+        Deed::EnableMemory => Book::of(world).enable(false),
+        Deed::ForgetMemories { target, seen } => Book::of(world).forget(target, seen),
+        _ => return Some(deed),
+    }
+    None
+}
+
+pub fn follow(world: World) {
+    Book::of(world).changed();
+}
+
+pub fn wants(world: World, request: &mut StreamRequest) {
+    request.memory = !world.sample;
+}
+
+pub fn hears(world: World, event: &StreamEvent) {
+    if let StreamEvent::Memory { receipt } = event {
+        Book::of(world).receipt(&receipt.message, receipt.undo);
+    }
+}

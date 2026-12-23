@@ -1,5 +1,5 @@
-// WORLD_SERVICE is an akashd with the window built in. Only the practice script
-// is supplied here; the changes, review, decision and undo all go through it.
+// WORLD_SERVICE is an akashd with the window built in. With --features test-hooks,
+// AKASH_TEST_PROJECT_AGENT=1 also exercises the local stand-in, never a real account.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -11,6 +11,7 @@ import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 let root, project, service, chrome, window;
+const standIn = process.env.AKASH_TEST_PROJECT_AGENT === "1";
 
 before(async () => {
   assert(process.env.WORLD_SERVICE, "Set WORLD_SERVICE to akashd with the window built in");
@@ -20,7 +21,7 @@ before(async () => {
   await Promise.all([project, data, keys, scratch].map(path => mkdir(path)));
   await mkdir(join(project, ".git", "objects", "pack"), { recursive: true });
   await writeFile(join(project, ".git", "HEAD"), "ref: refs/heads/main\n");
-  await writeFile(join(project, "README.md"), "Ferry times\n");
+  await writeFile(join(project, "README.md"), "Teh river is quiet.\n");
   const socket = createServer().listen(0, "127.0.0.1");
   await once(socket, "listening");
   const address = `127.0.0.1:${socket.address().port}`;
@@ -30,7 +31,8 @@ before(async () => {
     env: {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: root, TMP: root,
       AKASH_ADDR: address, AKASH_PROJECT: project, AKASH_DATA: data, AKASH_KEYS: keys,
-      AKASH_SCRATCH: scratch,
+      AKASH_SCRATCH: scratch, AKASH_VESSEL: "docker",
+      ...(standIn && { AKASH_TEST_PROJECT_AGENT: "1" }),
     },
     windowsHide: true, stdio: "ignore",
   });
@@ -64,6 +66,34 @@ after(async () => {
 const files = async () => (await readdir(project)).filter(path => ![".git", "README.md"].includes(path)).sort();
 const button = (panel, name) => panel.getByRole("button", { name });
 
+async function inProject(t, before = window.first) {
+  const page = await window.open(chrome, { hash: "#next", width: 1280, height: 800, calm: true, before });
+  t.after(() => page.context().close());
+  await window.ready(page);
+  await page.keyboard.press("1");
+  await window.still(page);
+  return page;
+}
+
+async function preview(page, act) {
+  const [response] = await Promise.all([page.waitForResponse("**/api/run/preview"), act()]);
+  assert(response.ok());
+  return { plan: response.request().postDataJSON(), report: await response.json() };
+}
+
+async function selectFirstLine(page, prefix = "") {
+  await page.keyboard.press("Control+p");
+  await page.getByTestId("ask").fill("file README.md");
+  await page.getByRole("option", { name: /README\.md/ }).first().click();
+  const editor = page.getByRole("textbox", { name: "README.md" });
+  await editor.locator(".w-work-line").first().waitFor();
+  await editor.focus();
+  await page.keyboard.press("Control+Home");
+  if (prefix) await page.keyboard.type(prefix);
+  await page.keyboard.press("Shift+End");
+  return preview(page, () => page.keyboard.press("Control+Shift+Enter"));
+}
+
 async function enterTwice(page, target) {
   await target.focus();
   assert(await target.evaluate(el => el === document.activeElement));
@@ -74,15 +104,25 @@ async function enterTwice(page, target) {
   await window.still(page);
 }
 
+async function followRun(page, run) {
+  await window.still(page);
+  await page.keyboard.press("Shift+F9");
+  await window.still(page);
+  const all = page.getByRole("region", { name: "All agents" });
+  if (await all.isVisible()) {
+    const name = run.by.agent === "practice" ? `Practice run ${run.name}` : run.name;
+    await button(all, `Follow ${run.project} · ${name}:`).click();
+  }
+  return page.locator(`[data-id="agents/run/${run.run_id}"]`);
+}
+
 async function review(t, changes, mentioned = Object.keys(changes)) {
   const script = Object.entries(changes).map(([path, text]) => ({
     do: "use", tool: "write_file", input: { path, text },
   }));
   const sentences = mentioned.map(path => ({ says: `Added ${path}.`, files: [path] }));
   script.push({ do: "use", tool: "finish", input: { report: "Practice only.", sentences } });
-  const page = await window.open(chrome, { hash: "#next", width: 1280, height: 800, calm: true });
-  t.after(() => page.context().close());
-  await window.ready(page);
+  const page = await inProject(t);
   await page.route("**/api/run/start", route => {
     const request = route.request().postDataJSON();
     assert.equal(request.with.agent, "practice");
@@ -93,20 +133,20 @@ async function review(t, changes, mentioned = Object.keys(changes)) {
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/api/run/apply") decisions.push(request.postDataJSON().blocks);
   });
-  await page.keyboard.press("1");
-  await window.still(page);
-  await button(page, /Have an agent do something/).click();
+  const form = page.getByRole("region", { name: "Before the agent starts" });
+  const first = await preview(page, () => button(page, /Have an agent do something/).click());
+  const practice = form.getByRole("radio", { name: "Practice agent" });
+  const chosen = standIn ? await preview(page, () => practice.check()) : first;
+  assert.equal(chosen.plan.with.agent, "practice");
+  const { blind_spot } = chosen.report;
+  assert(blind_spot, "The isolated service has no personal Git settings");
+  await form.getByText(blind_spot, { exact: true }).waitFor();
   await page.getByRole("textbox", { name: "What should the agent do?" }).fill("Add the ferry schedule.");
   const started = page.waitForResponse("**/api/run/start");
   await page.keyboard.press("Enter");
   const run = await (await started).json();
   await page.getByRole("region", { name: "Before the agent starts" }).waitFor({ state: "hidden" });
-  await window.still(page);
-  await page.keyboard.press("Shift+F9");
-  await window.still(page);
-  const all = page.getByRole("region", { name: "All agents" });
-  if (await all.isVisible()) await button(all, `Follow Crossing · Practice run ${run.name}:`).click();
-  const follow = page.locator(`[data-id="agents/run/${run.run_id}"]`);
+  const follow = await followRun(page, run);
   await button(follow, "Review the result").waitFor();
   const result = page.waitForResponse("**/api/run/review");
   await button(follow, "Review the result").click();
@@ -118,7 +158,18 @@ async function review(t, changes, mentioned = Object.keys(changes)) {
   await button(panel, "Show the lines for sentence 1").waitFor();
   await window.still(page);
   assert.deepEqual(await files(), []);
+  const card = page.getByRole("article").filter({ has: panel });
+  const readingHeight = await card.evaluate(el => el.offsetHeight);
+  const checkReceipt = async () => {
+    await window.still(page);
+    const [slot, sheet] = await card.evaluate(el => [el.offsetHeight, el.querySelector(".w-full").offsetHeight]);
+    assert.equal(slot, sheet);
+    assert(slot < readingHeight);
+    assert.equal(await card.locator("button kbd:visible").filter({ hasText: /^Esc$/i }).count(), 1);
+    assert.equal(await button(panel, "Back to your line").locator("kbd:visible").innerText(), "Esc");
+  };
   const undo = async (byKey = false) => {
+    await checkReceipt();
     const back = button(panel, /^Undo:/);
     if (byKey) {
       await panel.locator(".w-agents-receipt").focus();
@@ -127,12 +178,245 @@ async function review(t, changes, mentioned = Object.keys(changes)) {
       await back.click();
     }
     await back.waitFor({ state: "hidden" });
+    await checkReceipt();
     assert.deepEqual(await files(), []);
   };
   return { page, panel, read, decisions, undo };
 }
 
-test("Review points to the omitted lines; Enter on a row only reads, even held or repeated", async t => {
+test("A draft line can be left out, and a bad path blocks Start", async t => {
+  const page = await inProject(t);
+  const form = page.getByRole("region", { name: "Before the agent starts" });
+  const starts = [];
+  page.on("request", r => { if (r.url().endsWith("/api/run/start")) starts.push(r.postDataJSON()); });
+  const first = await selectFirstLine(page, "Draft: ");
+  assert.equal(first.plan.about.path, "README.md");
+  assert.equal(first.plan.about.line, 1);
+  assert(first.plan.about.revision);
+  assert.deepEqual(first.plan.about.lines, ["Draft: Teh river is quiet."]);
+  assert(first.report.unsaved);
+  await form.getByText(/last saved version/).waitFor();
+  await form.getByText("Draft: Teh river is quiet.", { exact: true }).waitFor();
+  const include = form.getByRole("checkbox", { name: /Include line 1 of README.md/ });
+  const without = await preview(page, () => include.uncheck());
+  assert.equal(without.plan.about, null);
+  await form.getByText(/last saved version/).waitFor({ state: "hidden" });
+  const task = form.getByRole("textbox", { name: "What should the agent do?" });
+  await task.fill("Check the line");
+  if (!standIn) {
+    assert(await form.getByRole("radio", { name: "Practice agent" }).isChecked());
+    await button(form, "Connect Copilot").click();
+    await button(page, "Continue with GitHub").waitFor();
+    await page.keyboard.press("Escape");
+    await window.still(page);
+    assert.equal(await task.inputValue(), "Check the line");
+    assert(!await include.isChecked());
+  }
+  await preview(page, () => form.getByRole("radio", { name: "Only named files" }).check());
+  const paths = form.getByRole("textbox", { name: "Files the agent may change" });
+  const wrong = await preview(page, () => paths.fill("missing.md"));
+  await form.getByText(wrong.report.hurdles[0].says, { exact: true }).waitFor();
+  assert(await button(form, /^Start /).isDisabled());
+  assert.equal(await form.locator("button kbd:visible").filter({ hasText: /^Enter$/ }).count(), 0);
+  await enterTwice(page, task);
+  assert.equal(await form.locator("button kbd:visible").filter({ hasText: /^Enter$/ }).count(), 0);
+  assert.deepEqual(starts, []);
+  await page.keyboard.press("Escape");
+  await window.still(page);
+  assert.equal(await readFile(join(project, "README.md"), "utf8"), "Teh river is quiet.\n");
+  window.clean(page);
+});
+
+test("A sign-in lost since boot cannot turn a Copilot request into practice", { skip: standIn }, async t => {
+  const page = await inProject(t, async page => {
+    await window.first(page);
+    await page.route(/\/api\/boot/, async route => {
+      const response = await route.fetch();
+      const boot = await response.json();
+      for (const provider of boot.providers) {
+        provider.state = { state: "connected", model: "Test only", account: null, method: "sign_in" };
+      }
+      await route.fulfill({ response, json: boot });
+    });
+  });
+  const form = page.getByRole("region", { name: "Before the agent starts" });
+  const starts = [];
+  page.on("request", r => { if (r.url().endsWith("/api/run/start")) starts.push(r.postDataJSON()); });
+  const { plan, report } = await preview(page, () => button(page, /Have an agent do something/).click());
+  assert.deepEqual(plan.with, { agent: "model", provider: "copilot" });
+  const hurdle = report.hurdles.find(h => h.at === "with");
+  await form.getByText(hurdle.says, { exact: true }).waitFor();
+  await form.getByText(/Claude and GPT can answer questions/).waitFor();
+  await button(form, "Connect Copilot").waitFor();
+  const task = form.getByRole("textbox", { name: "What should the agent do?" });
+  await task.fill("Check the line");
+  await enterTwice(page, task);
+  assert(await button(form, "Start Copilot").isDisabled());
+  assert(await form.getByRole("radio", { name: "Copilot" }).isChecked());
+  assert.deepEqual(starts, []);
+  window.clean(page);
+});
+
+test("Copilot by name: the confirmed plan starts once and the answer leads to its copy", { skip: !standIn }, async t => {
+  const page = await inProject(t);
+  const form = page.getByRole("region", { name: "Before the agent starts" });
+  const starts = [];
+  page.on("request", r => { if (r.url().endsWith("/api/run/start")) starts.push(r.postDataJSON()); });
+  const ask = async words => {
+    await page.keyboard.press("Control+k");
+    await page.getByTestId("ask").fill(words);
+    await page.getByRole("option", { name: /agent/i }).first().waitFor();
+    return preview(page, () => page.keyboard.press("Enter"));
+  };
+  const practice = await ask("Start a practice agent to Check it");
+  assert.equal(practice.plan.with.agent, "practice");
+  assert(await form.getByRole("radio", { name: "Practice agent" }).isChecked());
+  await page.keyboard.press("Escape");
+  await window.still(page);
+  const rule = "Keep the spelling of place names.";
+  await page.evaluate(async ({ project_id, rule }) => {
+    const response = await fetch("/api/run/rules/change", {
+      method: "POST",
+      headers: { "x-akash-window": sessionStorage.getItem("akash.window"), "content-type": "application/json" },
+      body: JSON.stringify({ project_id, was: [], rules: [rule] }),
+    });
+    if (!response.ok) throw new Error(`Setting the project rule failed: ${response.status}`);
+  }, { project_id: practice.plan.project_id, rule });
+  const task = "fix the typo in the readme";
+  const first = await ask(task);
+  assert.deepEqual(first.plan.with, { agent: "model", provider: "copilot" });
+  assert.deepEqual(first.plan.may_change, { is: "everything" });
+  assert(await form.getByRole("radio", { name: "Copilot" }).isChecked());
+  assert.equal(await form.getByRole("textbox", { name: "What should the agent do?" }).inputValue(), task);
+  await form.getByText(/What it reads in the copy goes to GitHub Copilot/).waitFor();
+  await form.getByText(/Local test stand-in/).waitFor();
+  await form.getByRole("list", { name: "Project rules" }).getByText(rule).waitFor();
+  await preview(page, () => form.getByRole("radio", { name: "Only named files" }).check());
+  const chosen = await preview(page, () => form.getByRole("textbox", { name: "Files the agent may change" }).fill("README.md"));
+  assert.deepEqual(chosen.plan.may_change, { is: "only", paths: ["README.md"] });
+  await form.locator("button.primary:enabled").waitFor();
+  assert.deepEqual(starts, []);
+  const reply = page.waitForResponse("**/api/run/start");
+  await enterTwice(page, button(form, "Start Copilot"));
+  const run = await (await reply).json();
+  assert.equal(run.by.provider, "copilot");
+  assert.equal(run.by.agent, "model");
+  assert.deepEqual(starts, [{ project_id: first.plan.project_id, task, with: first.plan.with, may_change: chosen.plan.may_change }]);
+  await form.waitFor({ state: "hidden" });
+  await page.getByTestId("flag").waitFor();
+  const follow = await followRun(page, run);
+  await follow.getByText(/May change only README\.md\./).waitFor();
+  await button(follow, "Show steps").click();
+  await follow.getByRole("list", { name: "Steps" }).getByText("README.md", { exact: true }).first().waitFor();
+  await page.keyboard.press("F8");
+  const answer = page.getByRole("textbox", { name: "Your answer" });
+  const send = page.getByRole("region", { name: "A question" }).locator("button.primary kbd");
+  await answer.focus();
+  assert(!await send.isVisible());
+  await answer.fill("yes");
+  assert.equal(await send.innerText(), "Enter");
+  assert(await send.isVisible());
+  await answer.press("Enter");
+  const receipt = page.getByRole("region", { name: "What became of your answer" });
+  await button(receipt, "Review the result").click();
+  const review = page.getByRole("region", { name: "Review the result" });
+  const sentence = button(review, "Show the lines for sentence 1");
+  await sentence.waitFor();
+  assert.match(await sentence.innerText(), /README\.md now says/);
+  const lines = review.getByRole("region", { name: "The lines" });
+  assert.equal(await lines.locator(".add code").innerText(), "The river is quiet.");
+  assert.equal(await lines.locator(".cut code").innerText(), "Teh river is quiet.");
+  assert.equal(await readFile(join(project, "README.md"), "utf8"), "Teh river is quiet.\n");
+  await button(review, /Put it all into Crossing/).click();
+  const undo = button(review, /^Undo:/);
+  await undo.waitFor();
+  assert.equal(await readFile(join(project, "README.md"), "utf8"), "The river is quiet.\n");
+  await undo.click();
+  await undo.waitFor({ state: "hidden" });
+  assert.equal(await readFile(join(project, "README.md"), "utf8"), "Teh river is quiet.\n");
+  window.clean(page);
+});
+
+test("Copilot receives the selected lines and F9 stops that agent", { skip: !standIn }, async t => {
+  const page = await inProject(t);
+  const { plan } = await selectFirstLine(page);
+  assert.deepEqual(plan.about.lines, ["Teh river is quiet."]);
+  const form = page.getByRole("region", { name: "Before the agent starts" });
+  const task = form.getByRole("textbox", { name: "What should the agent do?" });
+  await task.fill("keep talking until stopped");
+  await form.locator("button.primary:enabled").waitFor();
+  const [started] = await Promise.all([page.waitForResponse("**/api/run/start"), task.press("Enter")]);
+  const run = await started.json();
+  assert.equal(run.by.provider, "copilot");
+  assert.deepEqual(started.request().postDataJSON().about, plan.about);
+  assert.deepEqual(run.about, plan.about);
+  await form.waitFor({ state: "hidden" });
+  const follow = await followRun(page, run);
+  await follow.locator("q").filter({ hasText: /This local test/ }).waitFor();
+  await window.still(page);
+  const [reply] = await Promise.all([page.waitForResponse("**/api/run/stop"), page.keyboard.press("F9")]);
+  const stopped = await reply.json();
+  assert.equal(stopped.run_id, run.run_id);
+  assert.equal(stopped.state, "stopped");
+  await button(follow, `Let ${run.name} go on`).waitFor();
+  window.clean(page);
+});
+
+test("Even with Apply ready, repeated Enter only reads and the named choice alone admits extra work", async t => {
+  const changes = { "times.md": "Sailing times\n", "extra.md": "Extra note\n" };
+  const { page, panel, read, decisions, undo } = await review(t, changes, ["times.md"]);
+  const lines = panel.getByRole("region", { name: "The lines" });
+  const extra = panel.getByRole("checkbox", { name: /Include what you didn.t ask for: extra\.md/ });
+  const apply = button(panel, "Put in what you asked for");
+  const card = page.getByRole("article").filter({ has: panel });
+  assert.equal(await card.locator("button kbd:visible").filter({ hasText: /^Esc$/i }).count(), 1);
+  const enter = panel.locator("button kbd:visible").filter({ hasText: /^Enter$/ });
+  assert(await apply.isEnabled());
+  for (const [index, path] of Object.keys(changes).entries()) {
+    const row = panel.locator("[data-sentence]").nth(index);
+    await row.focus();
+    assert.equal(await enter.count(), 0);
+    await enterTwice(page, row);
+    assert(await lines.evaluate(el => el === document.activeElement));
+    assert.equal(await enter.count(), 0);
+    await lines.getByText(path, { exact: true }).waitFor();
+    await enterTwice(page, lines);
+    await enterTwice(page, lines.locator(".source").first());
+  }
+  await enterTwice(page, panel.getByRole("region", { name: "The sentences" }));
+  const send = panel.getByRole("textbox", { name: "What should be different?" });
+  await enterTwice(page, send);
+  assert.equal(await enter.count(), 0);
+  await send.fill("Just the times?");
+  assert.equal(await enter.count(), 1);
+  assert(await button(panel, "Send it back").locator("kbd").isVisible());
+  await enterTwice(page, button(panel, "Send it back"));
+  await panel.getByText(/Nothing was sent back/).waitFor();
+  await enterTwice(page, extra);
+  assert(!await extra.isChecked());
+  assert.deepEqual(decisions, []);
+  assert.deepEqual(await files(), []);
+  await enterTwice(page, apply);
+  await button(panel, /^Undo:/).waitFor();
+  assert.deepEqual(decisions, [[read.blocks.findIndex(block => block.path === "times.md")]]);
+  assert.deepEqual(await files(), ["times.md"]);
+  await panel.getByText(/extra\.md Left out/).waitFor();
+  await undo(true);
+  await enterTwice(page, button(panel, "Review again"));
+  await apply.waitFor();
+  assert(!await extra.isChecked());
+  await extra.press("Space");
+  await enterTwice(page, button(panel, "Show the lines for change 2"));
+  assert.deepEqual(await files(), []);
+  await enterTwice(page, button(panel, /Put it all into/));
+  await button(panel, /^Undo:/).waitFor();
+  assert.deepEqual(decisions[1], [0, 1]);
+  assert.deepEqual(await files(), ["extra.md", "times.md"]);
+  await undo();
+  window.clean(page);
+});
+
+test("Review points to the omitted lines of exactly the selected blocks", async t => {
   const long = Array.from({ length: 90 }, (_, i) => `Sailing ${i + 1}\n`).join("");
   const other = Array.from({ length: 181 }, (_, i) => `Extra ${i + 1}\n`).join("");
   const changes = { "index.md": "Times\n", "times.md": long, "extra.md": other };
@@ -141,23 +425,9 @@ test("Review points to the omitted lines; Enter on a row only reads, even held o
   const extra = panel.getByRole("checkbox", { name: /Include what you didn.t ask for: extra\.md/ });
   const apply = button(panel, "Put in what you asked for");
   const more = button(panel.locator("footer"), "30 lines not shown yet");
-  const card = page.getByRole("article").filter({ has: panel });
-  assert.equal(await card.locator("button kbd:visible").filter({ hasText: /^Esc$/i }).count(), 1);
   assert.equal(read.blocks.find(block => block.path === "times.md").more, 30);
   assert(await more.isVisible());
   assert(await apply.isDisabled());
-  for (const row of await panel.locator("[data-sentence]").all()) {
-    await enterTwice(page, row);
-    assert(await lines.evaluate(el => el === document.activeElement));
-    await enterTwice(page, lines);
-    await enterTwice(page, lines.locator(".source").first());
-  }
-  await enterTwice(page, panel.getByRole("region", { name: "The sentences" }));
-  await enterTwice(page, panel.getByRole("textbox", { name: "What should be different?" }));
-  await enterTwice(page, extra);
-  assert(!await extra.isChecked());
-  assert.deepEqual(decisions, []);
-  assert.deepEqual(await files(), []);
   await more.press("Enter");
   await lines.getByText("Sailing 90", { exact: true }).waitFor();
   await more.waitFor({ state: "hidden" });

@@ -6,9 +6,10 @@ import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { address, api, bootPath, enterWindow, origin, send, withWindows } from "./contract.mjs";
+import { address, api, bootPath, enterWindow, origin, ProtocolError, send, withWindows } from "./contract.mjs";
 
 const execute = promisify(execFile);
+export const projectStandIn = "Local test stand-in (no model)";
 
 async function ready(child) {
   const deadline = performance.now() + 30_000;
@@ -37,8 +38,11 @@ export async function checkFreshWindow(boot, testHooks = false) {
 }
 
 // Never attach to an existing instance or issue writes against someone's store.
-export async function withService(executable, dir, run, { providerUrl, apiOnly = false, utcOffsetMin, project } = {}) {
+export async function withService(executable, dir, run, {
+  providerUrl, apiOnly = false, utcOffsetMin, project, testProjectAgent = false,
+} = {}) {
   let surface;
+  if (testProjectAgent) assert(project && !providerUrl && !apiOnly, "The project stand-in needs its own project window.");
   if (project) {
     // Live grants require the service's own embedded surface, not a writable folder.
     assert.equal(dirname(await realpath(project)), await realpath(dir), "Only grant a copy inside this run");
@@ -61,6 +65,7 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
     AKASH_ADDR: address, AKASH_DATA: data, AKASH_KEYS: keys,
     ...(project ? { AKASH_PROJECT: project } : { AKASH_SURFACE: surface }),
     ...(providerUrl && { AKASH_TEST_PROVIDER_URL: providerUrl }),
+    ...(testProjectAgent && { AKASH_TEST_PROJECT_AGENT: "1" }),
   };
   async function readTicket() {
     const { stdout } = await execute(executable, ["window-ticket"], {
@@ -91,17 +96,27 @@ export async function withService(executable, dir, run, { providerUrl, apiOnly =
     await ready(child);
     const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       `(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ${port} -State Listen).OwningProcess`],
-    { windowsHide: true, encoding: "utf8", timeout: 15_000 });
+    { windowsHide: true, encoding: "utf8", timeout: 30_000 }).catch(error => {
+      if (!error.killed) throw error;
+      throw new ProtocolError("Windows timed out checking the Quality port's listening PID.");
+    });
     assert.equal(Number(stdout.trim()), child.pid, "Unexpected process listening on the Quality port");
     assert(!servicePids.includes(child.pid), "Expected a new PID after restart");
     servicePids.push(child.pid);
     console.log(`Verified akashd PID ${child.pid} on ${address}`);
     await enterWindow();
-    return (await api(bootPath(utcOffsetMin))).json();
+    const boot = await (await api(bootPath(utcOffsetMin))).json();
+    if (testProjectAgent) {
+      const active = boot.providers.filter(p => p.state.state !== "disconnected");
+      assert(active.length === 1 && active[0].id === "copilot" && active[0].state.state === "connected" &&
+        active[0].state.model === projectStandIn && !active[0].state.account,
+      "Expected only the local project stand-in. Use a test-hooks executable without an account.");
+    }
+    return boot;
   }
   async function exercise() {
     const boot = await start();
-    await checkFreshWindow(boot, Boolean(providerUrl));
+    await checkFreshWindow(boot, Boolean(providerUrl || testProjectAgent));
     const restart = async () => {
       assert(child.exitCode === null && child.signalCode === null, "Service crashed before restart");
       await stop();

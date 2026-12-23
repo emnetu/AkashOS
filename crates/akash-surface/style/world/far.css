@@ -3,18 +3,15 @@
 .w-far {
   display: flex;
   flex-direction: column;
-  justify-content: safe center;
   gap: var(--space-5);
   width: 100vw;
   min-height: calc(100dvh - 2 * var(--rail));
-  padding: 1.8dvh max(0px, (100vw - 1550px) / 2) 1.4dvh;
+  padding: var(--space-4) var(--beside);
   container: sheet / inline-size;
 }
 
 .w-far > * {
   flex: none;
-  width: min(var(--widest, 100%), 100% - 2 * var(--side, var(--gutter)));
-  margin-inline: auto;
 }
 
 .w-all {
@@ -40,9 +37,14 @@
   font-size: var(--size-control);
 }
 
+.w-far[data-form="none"] {
+  justify-content: safe center;
+}
+
 .w-far[data-form="none"] .w-all {
   display: block;
-  max-width: 36em;
+  width: min(36em, 100%);
+  margin-inline: auto;
 }
 
 .w-far[data-form="none"] p {
@@ -317,19 +319,7 @@
   gap: var(--space-8);
 }
 
-.w-far[data-form="few"] {
-  --widest: 1200px;
-}
-
-.w-far[data-form="two"] {
-  --widest: 1072px;
-}
-
-.w-far[data-form="one"] {
-  --widest: 936px;
-}
-
-/* The cards of one row are equally high, so what goes on begins at one height. */
+/* far/share.rs deals the cards into rows. A subgrid lines up the names and the work below. */
 .w-few {
   --below: var(--space-8);
   --name: var(--size-sentence);
@@ -337,7 +327,7 @@
   --between: var(--space-1);
   --least: var(--height-decision);
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   column-gap: var(--project-gap);
   margin-bottom: calc(-1 * var(--below));
 }
@@ -346,17 +336,11 @@
   display: grid;
   grid-template-rows: subgrid;
   grid-row: span 2;
-  grid-column: span 2;
+  grid-column: span var(--span);
 }
 
 .w-few .w-card:not(:has(> .w-nearby)) {
   padding-bottom: var(--below);
-}
-
-.w-few:is([data-count="2"], [data-count="4"]) .w-card,
-.w-few:is([data-count="5"], [data-count="7"]) .w-card:nth-child(n + 4),
-.w-few[data-count="8"] .w-card:nth-child(n + 7) {
-  grid-column: span 3;
 }
 
 .w-few .w-tile {
@@ -446,8 +430,8 @@
   }
 }
 
-/* The rows below the first are plain, unless somebody is needed there. */
-.w-few:not([data-count="4"]) .w-card:nth-child(n + 4) {
+/* A row with room for only one line is plain, unless somebody is needed there. */
+.w-few .w-card[data-plain] {
   --name: var(--size-summary);
 
   &:not([data-looks="asks"], [data-looks="answered"]) .w-tile {
@@ -483,8 +467,7 @@
     margin: 0;
   }
 
-  .w-work-brief > h3,
-  li ~ li {
+  .w-work-brief > h3 {
     display: none;
   }
 
@@ -513,10 +496,6 @@
 
 .w-few:is([data-count="1"], [data-count="2"]) .w-answer.link {
   font-size: var(--said);
-}
-
-.w-few[data-count="1"] .w-card {
-  grid-column: 1 / -1;
 }
 
 /* What goes on there fills two columns, and a heading stays with what it is about. */
@@ -569,7 +548,6 @@
 
 @media (max-height: 865px), (max-width: 1350px) {
   .w-far {
-    --side: 4.25%;
     gap: var(--space-3);
   }
 
@@ -618,7 +596,7 @@
     --apart: var(--space-2);
   }
 
-  .w-few:not([data-count="4"]) .w-card:nth-child(n + 4) {
+  .w-few .w-card[data-plain] {
     --name: var(--size-name);
   }
 
@@ -668,7 +646,7 @@
     padding-inline: var(--space-2);
   }
 
-  .w-few:not([data-count="4"]) .w-card:nth-child(n + 4):not([data-looks="asks"], [data-looks="answered"]) .w-way-in {
+  .w-few .w-card[data-plain]:not([data-looks="asks"], [data-looks="answered"]) .w-way-in {
     padding-inline: var(--space-2);
   }
 
@@ -687,10 +665,6 @@
 /* Very large text, or half a window: one below the other, and the sheet can be turned. */
 
 @container window (width < 57em) or (height < 35em) {
-  .w-far {
-    --side: 3%;
-  }
-
   .w-few:is([data-count="1"], [data-count="2"]) {
     --name: var(--size-sentence);
     --said: var(--size-meta);
@@ -709,13 +683,8 @@
 }
 
 @container window (width < 57em) {
-  .w-few,
   .w-urgent {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .w-few[data-count]:not([data-count="1"]) .w-card:nth-child(n) {
-    grid-column: span 1;
   }
 
   .w-far > .w-lower {
@@ -746,7 +715,6 @@
 }
 
 @container window (width < 40em) {
-  .w-few,
   .w-urgent {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -21,6 +21,13 @@
   flex: none;
 }
 
+/* Split the hidden shortcut's space across the label so focus never moves the button. */
+:is(.w-agents-project-line, .w-agents-follow) button:not([aria-keyshortcuts]):has(> kbd:not(.w-agents-enter)) {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 0.5fr) auto minmax(0, 0.5fr);
+  column-gap: var(--w-1);
+}
+
 .w-agents-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -73,11 +80,47 @@
   font-weight: var(--weight-action);
 }
 
-.w-agents-field input {
+.w-agents-field :is(input, textarea) {
   min-width: 0;
   border: none;
   color: var(--w-ink);
   font: var(--weight-body) var(--w-read) / var(--w-tight) var(--w-face);
+}
+
+.w .w-agents-options {
+  flex-wrap: wrap;
+  gap: var(--w-2) var(--w-4);
+}
+
+.w-agents-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--w-1);
+  cursor: pointer;
+}
+
+.w-agents-options input {
+  accent-color: var(--action);
+  cursor: inherit;
+}
+
+.w-agents-options label:has(:checked) {
+  font-weight: var(--weight-action);
+}
+
+.w .w-agents-options input:focus-visible {
+  outline: var(--outline);
+  outline-offset: var(--step);
+}
+
+.w .w-agents-selection {
+  margin-top: var(--w-1);
+  padding-inline-start: var(--w-3);
+  border-inline-start: var(--step) solid var(--w-edge);
+  font-size: var(--w-code);
+  white-space: pre-wrap;
+  max-height: 5lh;
+  overflow: auto;
 }
 
 .w-agents-project select {
@@ -290,7 +333,8 @@
 
 .w-thing:not([data-chosen]) :is(.w-agents-pair, .w-agents-follow) kbd,
 .w :is(.w-agents-project-line, .w-agents-follow) button:not([aria-keyshortcuts]) > kbd:not(.w-agents-enter),
-.w :is(.w-agents-pair, .w-agents-follow):not(:has(input[type="text"]:focus)) button:not(:focus, :disabled, [aria-disabled="true"]) .w-agents-enter {
+.w-agents-actions :is(:disabled, [aria-disabled="true"]) .w-agents-enter,
+.w :is(.w-agents-pair, .w-agents-follow):not(:has(input[type="text"]:focus, .w-agents-options input:focus)) button:not(:focus) .w-agents-enter {
   visibility: hidden;
 }
 
@@ -310,9 +354,17 @@
   grid-column: 1 / -1;
 }
 
-.w-full:has(.w-agents-receipt) {
-  height: auto;
-  max-height: var(--h);
+/* The frame measures both pages. A receipt needs only as much room as its files. */
+.w-thing[data-measured] .w-full:has(.w-agents-review) {
+  max-height: 632px;
+}
+
+.w-thing[data-measured] .w-full:has(.w-agents-review):not(:has(.w-agents-receipt)) {
+  height: 632px;
+}
+
+.w-full:has(.w-agents-review .w-agents-back) .w-close {
+  display: none;
 }
 
 .w .w-agents-part {

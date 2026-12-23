@@ -1,14 +1,17 @@
 //! While somebody reads a project for an answer: what they are at, how far they are, and the
 //! key that stops them. If they end halfway it says why, and they can read on.
 
-use std::{sync::Arc, time::Duration};
+use std::{borrow::Cow, sync::Arc, time::Duration};
 
 use akash_proto::{Run, RunState, RunStep, RunStepKind};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::{Body, Here, State, project, waiting::Asked};
-use crate::world::agents::reader;
+use super::{Body, Here, State, WHOLE, project, waiting::Asked};
+use crate::world::{
+    agents::reader,
+    keys::{self, Keys},
+};
 
 const BEGIN: &str = "Working out what to read";
 /// Nobody stops what is over sooner.
@@ -114,7 +117,7 @@ pub fn Reading(body: Body) -> impl IntoView {
             <p class="w-answer-far line">
                 <span>{move || read().map(files)}</span>
                 <Show when=move || state.get() == RunState::NeedsYou>
-                    <button type="button" class="secondary" on:click=answer>
+                    <button type="button" class="secondary" data-field=WHOLE on:click=answer>
                         "See the question"
                     </button>
                 </Show>
@@ -122,6 +125,7 @@ pub fn Reading(body: Body) -> impl IntoView {
                     <button
                         type="button"
                         class="link"
+                        data-field=WHOLE
                         on:click=move |_| body.begin(world, false, || {})
                     >
                         "Ask again"
@@ -130,12 +134,13 @@ pub fn Reading(body: Body) -> impl IntoView {
                 <button
                     type="button"
                     class="link"
-                    aria-keyshortcuts="F9"
+                    aria-keyshortcuts=keys::spoken("F9")
+                    data-field=WHOLE
                     data-soon=move || (!moment.get()).then_some("")
                     on:click=turn
                 >
                     {move || if cut() { "Read on" } else { "Stop" }}
-                    <kbd aria-hidden="true">"F9"</kbd>
+                    <Keys of="F9" attr:aria-hidden="true" />
                 </button>
             </p>
         </header>
@@ -158,14 +163,25 @@ fn files(read: u32) -> String {
 /// What they are at. Nothing if this step doesn't tell, and then the last one still holds.
 fn doing(step: &RunStep) -> Option<String> {
     match (step.kind, &step.path, &step.said) {
-        (RunStepKind::Read, Some(path), _) => Some(format!("Reading {path}")),
+        (RunStepKind::Read, Some(path), _) => Some(format!("Reading {}", end_of(path))),
         (RunStepKind::Looked, _, Some(words)) => Some(format!("Searching for “{}”", words.0)),
-        (RunStepKind::Looked, Some(folder), _) => Some(format!("Looking into {folder}")),
+        (RunStepKind::Looked, Some(folder), _) => Some(format!("Looking into {}", end_of(folder))),
         (RunStepKind::Looked, ..) => Some("Looking at the names of its files".into()),
         (RunStepKind::Started | RunStepKind::Answered | RunStepKind::Resumed, ..) => {
             Some(BEGIN.into())
         }
         _ => None,
+    }
+}
+
+/// A path with as many of its folders as fit into the line. The last name says the most.
+fn end_of(path: &str) -> Cow<'_, str> {
+    const MOST: usize = 56;
+    let fits = |end: &&str| end.chars().count() < MOST;
+    let mut ends = path.match_indices('/').map(|(at, _)| &path[at..]);
+    match ends.clone().find(fits).or(ends.next_back()) {
+        Some(end) if path.chars().count() > MOST => format!("…{end}").into(),
+        _ => path.into(),
     }
 }
 
@@ -199,6 +215,13 @@ mod tests {
         let says = |text: &str| Some(text.to_owned());
         let read = step(RunStepKind::Read, Some("src/board.rs"), None);
         assert_eq!(read, says("Reading src/board.rs"));
+        let deep = format!(
+            "src/{}/late.rs",
+            "timetable/".repeat(6).trim_end_matches('/')
+        );
+        let read = step(RunStepKind::Read, Some(&deep), None);
+        let end = format!("…/{}late.rs", "timetable/".repeat(4));
+        assert_eq!(read, says(&format!("Reading {end}")));
         let search = step(RunStepKind::Looked, None, Some("ferries"));
         assert_eq!(search, says("Searching for “ferries”"));
         let names = step(RunStepKind::Looked, None, None);

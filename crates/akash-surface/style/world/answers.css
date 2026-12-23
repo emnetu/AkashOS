@@ -25,6 +25,11 @@
   }
 }
 
+/* A picture that is open is what `Esc` closes first, and it says so there. */
+.w-thing:has(> .w-full > .w-body > .w-answer-body .pictures[data-open]) > .w-full > .w-bar {
+  visibility: hidden;
+}
+
 .w-answer-body {
   color: var(--ink);
   font: var(--weight-body) var(--size-body) / var(--leading-body) var(--plain);
@@ -46,13 +51,14 @@
 
 .w-answer-about {
   grid-column: 1 / -1;
-  /* The way back stands at the right end of this line. */
+  /* The way back stands at the right end of this line, even if nothing else does. */
+  min-height: 1lh;
   padding-right: 4em;
   color: var(--quiet);
   overflow-wrap: anywhere;
 
   & > * + *::before {
-    content: " \00b7 ";
+    content: "\00a0\b7\20";
   }
 
   & > strong {
@@ -120,6 +126,13 @@
   &[data-split] {
     grid-auto-flow: row;
     grid-template-columns: minmax(0, 0.54fr) minmax(0, 0.46fr);
+    column-gap: var(--space-10);
+  }
+}
+
+@container window (width < 40em) {
+  .w-answer-pieces[data-split] {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -133,6 +146,7 @@
   min-width: 0;
 
   &.plane {
+    --inside: var(--inset);
     padding: var(--inset);
   }
 
@@ -204,10 +218,11 @@
     }
   }
 
-  /* Beside what somebody says stands the line that shows it. */
+  /* Beside what somebody says stands what shows it. A line of code needs more room. The
+     second column begins at two fifths of the answer, on a plane and below it. */
   @container (min-width: 50em) {
     & > li {
-      grid-template-columns: minmax(0, 0.46fr) minmax(0, 0.54fr);
+      grid-template-columns: minmax(0, calc(40% - 0.2 * var(--inside, 0px))) minmax(0, 1fr);
       align-items: baseline;
     }
   }
@@ -232,11 +247,70 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+}
+
+/* The numbers begin where the name of the file does. What marks a line reaches beyond both. */
+.w-answer-lines {
+  justify-self: stretch;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  padding: 0;
+  list-style: none;
+
+  .w-answer-body .w-answer-place > & {
+    margin: 0 calc(-1 * var(--space-2));
+  }
+
+  & > li {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    column-gap: var(--space-3);
+    align-items: baseline;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-mark);
+  }
+
+  & span {
+    color: var(--line-number);
+    font: var(--size-line-number) / 1 var(--code);
+    text-align: right;
+    user-select: none;
+  }
 
   & code {
+    padding-left: 4ch;
     font: var(--size-control) / var(--leading-code) var(--code);
+    text-indent: -4ch;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    tab-size: 4;
+
+    /* An empty line is as high as any other. */
+    &:empty::before {
+      content: "\200b";
+    }
+  }
+
+  /* The neighbours are there for a look. Nobody needs all of a line without end. */
+  & > li:not([data-here]) code {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  /* The name of the file already says which line it is. */
+  & > li:only-child > span {
+    display: none;
+  }
+
+  & > li:only-child > code {
+    grid-column: 1 / -1;
+  }
+
+  & > li[data-here]:not(:only-child) {
+    background: var(--wash);
   }
 }
 
@@ -278,10 +352,14 @@
   min-height: 600px;
 }
 
-/* What is read stands where the sentence will stand, and stays quiet until it's there. */
+/* What is read stands where the sentence will stand, and stays quiet until it's there. It
+   changes many times, so it always takes one line. */
 
 .w-answer-head[data-reading="on"] h1 {
+  overflow: hidden;
   color: var(--quiet);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .w-answer-far {

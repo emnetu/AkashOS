@@ -24,7 +24,9 @@ export async function withProjectCopy(executable, dir, run, source) {
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(binary)) hash.update(chunk);
     const binarySha256 = hash.digest("hex");
-    if (source) assert.equal(binarySha256, source.binarySha256, "The executable changed between screen sizes.");
+    if (source?.binarySha256 !== undefined) {
+      assert.equal(binarySha256, source.binarySha256, "The executable changed between screen sizes.");
+    }
     return await run({ binary, sandbox, repo, binarySha256 });
   } finally {
     await rm(sandbox, { recursive: true, maxRetries: 3 });
@@ -47,10 +49,14 @@ export async function copyProject(dir, ref = "refs/heads/main") {
     "-c", "core.autocrlf=false", "--", resolve(import.meta.dirname, ".."), ".");
   await git("remote", "remove", "origin");
   await git("switch", "--quiet", "-c", "day");
-  assert.equal(await git("status", "--porcelain"), "", "The project copy is not clean");
   const revision = await git("rev-parse", "HEAD");
+  async function checkClean() {
+    assert(await git("rev-parse", "HEAD") === revision && !await git("status", "--porcelain", "--ignored"),
+      "The project copy is not clean at the original commit.");
+  }
+  await checkClean();
   const lines = matchingLines(await git("grep", "-IinFo", "-e", word, "--"));
-  return { path, revision, lines, original: await readFile(join(path, file), "utf8") };
+  return { path, revision, lines, original: await readFile(join(path, file), "utf8"), checkClean };
 }
 
 export function matchingLines(grep) {
@@ -84,8 +90,8 @@ export function grant(boot) {
 }
 
 export async function currentStanding(project) {
-  // The first world response may arrive before Git has finished reading the copy.
-  const deadline = performance.now() + windowTimeout(5_000);
+  // Give the cold repository scan as long as the window gets to open the project.
+  const deadline = performance.now() + windowTimeout(12_000);
   for (;;) {
     const { places } = await route("/api/world");
     const place = places.find(p => p.id === project.place);

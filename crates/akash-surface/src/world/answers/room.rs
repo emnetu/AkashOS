@@ -6,6 +6,8 @@ use super::{NARROW, proof};
 
 /// As wide as anything gets beside a project.
 pub const WIDE: f64 = 1136.0;
+/// A heading that is a sentence, and the text below it.
+pub const SENTENCE: f64 = 832.0;
 
 pub fn width(view: &ViewSpec) -> f64 {
     if let Some(evidence) = &view.evidence {
@@ -14,7 +16,7 @@ pub fn width(view: &ViewSpec) -> f64 {
     let widest = view.cards.iter().map(room).fold(0.0, f64::max);
     match (view.cards.len(), view.layout) {
         (0 | 1, _) | (_, Layout::Column) => widest.max(NARROW),
-        (_, Layout::Focus) => widest.max(832.0),
+        (_, Layout::Focus) => widest.max(SENTENCE),
         _ => WIDE,
     }
 }
@@ -27,7 +29,8 @@ fn room(card: &Card) -> f64 {
         "digest" if items == 2 => 900.0,
         "digest" => WIDE,
         "inbox" | "list" if items >= 15 => WIDE,
-        "letter" | "lightbox" => 868.0,
+        "lightbox" => WIDE,
+        "letter" => 868.0,
         "timeline" => 608.0,
         "week" if items > 3 => 1056.0,
         "event" => 640.0,
@@ -36,7 +39,8 @@ fn room(card: &Card) -> f64 {
         "stack" if items == 1 => 440.0,
         "stack" if items > 4 || items == 3 => 992.0,
         "stack" | "task" | "preview" | "headline" | "brief" => 704.0,
-        "grid" | "filmstrip" | "covers" => 992.0,
+        "grid" | "filmstrip" => WIDE,
+        "covers" => 992.0,
         _ => 832.0,
     }
 }
@@ -53,13 +57,14 @@ pub fn height(card: &Card) -> f64 {
     match card.variant.as_str() {
         "digest" => 60.0 + 180.0 * items,
         "letter" | "page" => (120.0 + text(card.items.first()) / 75.0 * 30.0).min(720.0),
-        "grid" => 220.0 * rows(3.0),
+        "grid" if items > 6.0 => 510.0,
         "covers" => 240.0 * rows(4.0),
         "stack" => 200.0 * rows(3.0),
-        "lightbox" => 560.0,
+        "lightbox" => 530.0,
         "line" | "bars" | "stat" | "goal" => 330.0,
         "compare" => 104.0 + 113.0 * items,
-        "filmstrip" | "week" | "preview" => 260.0,
+        "grid" | "filmstrip" => 340.0,
+        "week" | "preview" => 260.0,
         "headline" | "brief" => 80.0 + card.note.as_ref().map_or(0.0, |it| it.len() as f64 / 3.0),
         "timeline" => 60.0 + 72.0 * items,
         "grouped" => 180.0 + 44.0 * items,

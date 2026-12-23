@@ -196,15 +196,30 @@ pub fn refusal(title: String) -> Notice {
 
 /// Somebody went back before there was an answer. It's still read for.
 pub fn left(world: World, id: &RunId) {
-    let run = untrack(|| reader::one(world, id));
-    let at_work = |run: &Run| matches!(run.state, RunState::Working | RunState::NeedsYou);
-    if run.as_ref().is_some_and(at_work) {
-        world.said.set(Some(Said {
-            text: "The reading goes on. Its answer will wait at the top.".into(),
-            more: vec![("Stop".into(), Deed::StopRun { run: id.clone() })],
-            ..Said::default()
-        }));
-    }
+    let of = id.clone();
+    let state = move || reader::one(world, &of).map(|run| run.state);
+    let was = untrack(&state);
+    let text = match was {
+        Some(RunState::Working) => "The reading goes on. Its answer will wait at the top.",
+        Some(RunState::NeedsYou) => "Its question waits at the top.",
+        _ => return,
+    };
+    let said = Said {
+        text: text.into(),
+        more: vec![("Stop".into(), Deed::StopRun { run: id.clone() })],
+        ..Said::default()
+    };
+    world.said.set(Some(said.clone()));
+    // None of that is true for longer than this lasts.
+    world.lasting(|| {
+        Effect::new(move |over: Option<bool>| {
+            let over = over == Some(true) || state() != was;
+            if over && world.said.with_untracked(|now| now.as_ref() == Some(&said)) {
+                world.said.set(None);
+            }
+            over
+        })
+    });
 }
 
 /// Who gave this answer, if it was somebody who read for it.

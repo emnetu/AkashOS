@@ -145,7 +145,16 @@ pub struct Row {
     pub id: String,
     /// Where its name leads.
     pub way: Option<Way>,
+    /// Whether it is done, where somebody can tick it off.
+    pub done: Option<bool>,
     pub cells: Vec<Cell>,
+}
+
+impl Row {
+    /// Whether there is anything to do in it for someone who comes with the keys.
+    pub fn stops(&self) -> bool {
+        self.way.is_some() || self.done.is_some()
+    }
 }
 
 /// Which rows are shown, in which order.
@@ -180,6 +189,7 @@ mod tests {
         .map(|(name, ahead)| Row {
             id: name.into(),
             way: None,
+            done: None,
             cells: vec![
                 Cell::text(name),
                 match ahead {

@@ -1,4 +1,4 @@
-//! The three areas that stand on the frame, and the one file that knows all of them.
+//! The areas that stand on the frame, and the one file that knows all of them.
 //!
 //! An area is a folder with a `Body` and a few functions. The frame calls them here and
 //! nowhere else, so people work in different areas without touching the same file.
@@ -15,6 +15,16 @@
 //! draw, `data-first` marks where writing starts, `data-field="name"` what may have the
 //! caret and be drawn anew, and `data-drag` what moves the world. `thing.title` and
 //! `thing.line` can change at any time.
+//!
+//! **Room for a thing.** A project fills the window: its things stand in columns below the
+//! heading, and the first of them, the work, gets the most. What is opened stands beside
+//! the work if it is at most [`ASIDE`](super::layout::ASIDE) wide. The work gives way to
+//! it, keeps its left edge and the line someone is in, and takes the room back afterwards.
+//! Anything wider goes into a free column, or else below, at the same left edge.
+//! [`World::beside`] and [`World::beside_after`] add a column to the project itself. What
+//! comes by itself never takes room from the work: it waits as a small sheet until someone
+//! goes to it. So a thing can turn out lower than its `size`, and a column narrower or wider.
+//! Let the contents scroll, and never count on a width.
 //!
 //! **A key.** What has the focus gets a key first. A thing takes one in what it draws, with
 //! `on:keydown` and `prevent_default()`, and then the world leaves it alone: digits, arrows,
@@ -55,12 +65,12 @@
 //! [`live::post`](crate::live::post). Class names begin with `w-work`, `w-agents` or
 //! `w-system`, and all values come from `style/world/look.css`.
 
-use akash_proto::{Deed, MachineQuestion, Need, Offer};
+use akash_proto::{Deed, MachineQuestion, Need, Offer, RunAbout};
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
-    agents, answers, help, sample,
+    agents, answers, help, memory, sample,
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
     system, work,
@@ -78,6 +88,7 @@ pub use super::{
 #[derive(Clone)]
 pub enum Body {
     System(system::Body),
+    Memory(memory::Body),
     Agents(agents::Body),
     Work(work::Body),
     Answer(answers::Body),
@@ -90,6 +101,7 @@ impl Body {
     pub fn size(&self) -> Size {
         match self {
             Body::System(body) => body.size(),
+            Body::Memory(body) => body.size(),
             Body::Agents(body) => body.size(),
             Body::Work(body) => body.size(),
             Body::Answer(body) => body.size(),
@@ -101,12 +113,13 @@ impl Body {
     /// Whether nothing gets smaller to have all of it in sight. In the settings someone
     /// judges how large something looks, and an answer is read from its top.
     pub fn keeps_size(&self) -> bool {
-        matches!(self, Body::System(_) | Body::Answer(_))
+        matches!(self, Body::System(_) | Body::Memory(_) | Body::Answer(_))
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
             Body::System(body) => body.draw(world, thing),
+            Body::Memory(body) => body.draw(world, thing),
             Body::Agents(body) => body.draw(world, thing),
             Body::Work(body) => body.draw(world, thing),
             Body::Answer(body) => body.draw(world, thing),
@@ -159,6 +172,7 @@ pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
 /// Carries out a deed that belongs to an area. Gives it back if none of them knows it.
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
     system::run(world, deed)
+        .and_then(|deed| memory::run(world, deed))
         .and_then(|deed| agents::run(world, deed))
         .and_then(|deed| work::run(world, deed))
         .and_then(|deed| answers::run(world, deed))
@@ -174,9 +188,9 @@ pub fn knows(deed: &Deed) -> bool {
 pub fn missing(deed: &Deed) -> Option<&'static str> {
     Some(match deed {
         Deed::OpenTerminal { .. } | Deed::ShowTerminal { .. } => "open a terminal",
-        Deed::ShowMachine { about } if *about != MachineQuestion::WhySlow => {
-            "show what the computer is doing"
-        }
+        Deed::ShowMachine {
+            about: MachineQuestion::Storage | MachineQuestion::Network,
+        } => "show what the computer is doing",
         _ => return None,
     })
 }
@@ -191,6 +205,24 @@ pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
 /// Whether what someone is at shows code.
 pub fn is_at_code(world: World) -> bool {
     system::is_at_code(world)
+}
+
+/// A selection left in a different file or behind another thing isn't part of a task.
+pub fn selected(world: World, place: Place) -> Result<Option<RunAbout>, &'static str> {
+    let here = world
+        .at
+        .get_untracked()
+        .thing
+        .and_then(|key| world.thing(key));
+    if here.is_some_and(|thing| {
+        thing.body.with_value(
+            |body| matches!(body, Body::Work(work::Body::Code(key)) if *key == place.key),
+        )
+    }) {
+        work::selected(world, place)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Whether an area took a key that works anywhere.
@@ -209,6 +241,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     let mut offers = work::offers(world, words);
     offers.extend(agents::offers(world, words));
     offers.extend(system::offers(world, words));
+    offers.extend(memory::offers(world, words));
     offers
 }
 
@@ -225,13 +258,14 @@ pub fn open_found(world: World, row: usize) {
 /// What the areas want to hear from the window's one stream.
 pub fn wants(world: World, request: &mut StreamRequest) {
     system::wants(world, request);
+    memory::wants(world, request);
     agents::wants(world, request);
     work::wants(world, request);
 }
 
 pub fn hears(world: World, event: &StreamEvent) {
-    world.asking.meant.hears(event);
     system::hears(world, event);
+    memory::hears(world, event);
     agents::hears(world, event);
     work::hears(world, event);
 }

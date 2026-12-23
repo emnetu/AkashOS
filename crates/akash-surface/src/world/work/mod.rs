@@ -17,28 +17,31 @@ mod kept;
 mod last;
 mod lines;
 mod merge;
+mod moving;
 mod page;
 mod patch;
 mod query;
 mod save;
+mod selected;
 mod service;
 mod spot;
 mod start;
 mod state;
+mod stops;
 mod syntax;
 mod text;
 mod told;
 mod typing;
 mod unsaved;
+mod wanted;
 
-use akash_proto::{Deed, Offer, ProjectId};
+use akash_proto::{Deed, Offer, ProjectId, RunAbout};
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
     areas::{self, Found, Pressed, Words},
     icon::{Icon, Sign},
-    layout::{FRAME, Takes, table},
     state::{Key, New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -55,16 +58,14 @@ pub enum Body {
     Page(page::Page),
 }
 
+/// Code gets a column of its place, whatever it says here. This is only how large it is
+/// drawn as a small sheet.
+const SIZE: Size = Size { w: 700.0, h: 440.0 };
+
 impl Body {
     pub fn size(&self) -> Size {
         match self {
-            Self::Code(_) => {
-                let table = table(Takes::GUESS, 1);
-                Size {
-                    w: FRAME.w,
-                    h: table.front - table.head,
-                }
-            }
+            Self::Code(_) => SIZE,
             Self::Page(_) => page::SIZE,
         }
     }
@@ -98,6 +99,12 @@ pub fn things_in(_world: World, place: Place) -> Vec<New> {
 /// isn't among it.
 pub fn unsaved(world: World) -> Vec<Unsaved> {
     Area::of(world).unsaved()
+}
+
+/// The lines someone has selected in the code of this place, saved or not, for an agent that
+/// is told about them. The error is a sentence that says why no agent can be.
+pub fn selected(world: World, place: Place) -> Result<Option<RunAbout>, &'static str> {
+    Area::of(world).work(place).selected()
 }
 
 /// What changed in a project and its latest commits, for the sheet with all of them.
@@ -223,26 +230,33 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl Shift F", "Find in files"),
     ("Ctrl G", "Go to a line"),
     ("Ctrl S", "Save the file you are in"),
-    ("F6  Shift F6", "Go through the open files"),
+    ("F6  Shift F6", "Go through the open files and their page"),
     ("Alt Up  Alt Down", "Go through files in a comparison"),
 ];
 
 /// Whether this area took the key.
 pub fn press(world: World, key: &Pressed) -> bool {
     let area = Area::of(world);
-    let event = key.event;
-    if key.ctrl("p") {
-        area.ask(FILE);
-    } else if key.ctrl_shift("f") {
-        area.ask(FIND);
-    } else if key.ctrl("g") {
-        area.ask_line();
-    } else if key.ctrl("s") {
-        area.save();
-    } else if event.key() == "F6" && !(event.ctrl_key() || event.alt_key() || event.meta_key()) {
-        area.turn(if event.shift_key() { -1 } else { 1 });
+    let act: fn(Area) = if key.is("Ctrl P") {
+        |area| area.ask(FILE)
+    } else if key.is("Ctrl Shift F") {
+        |area| area.ask(FIND)
+    } else if key.is("Ctrl G") {
+        |area| area.ask_line()
+    } else if key.is("Ctrl S") {
+        |area| area.save()
     } else {
-        return false;
+        let by = match (key.is("F6"), key.is("Shift F6")) {
+            (true, _) => 1,
+            (_, true) => -1,
+            _ => return false,
+        };
+        area.turn(by);
+        return true;
+    };
+    // Once per press. Held down, a key would ask or save again and again.
+    if !key.event.repeat() {
+        act(area);
     }
     true
 }

@@ -2,7 +2,7 @@
 
 use akash_proto::{
     AskedBy, Deed, MayChange, Need, NeedFrom, Offer, Pace, ProjectId, QuestionState, RunAgent,
-    RunQuestion, RunState, RunStepKind, Standing,
+    RunQuestion, RunState, RunStepKind, Standing, in_short,
 };
 
 use crate::{Runs, question::sentence, store::Record};
@@ -122,6 +122,11 @@ pub(crate) fn name(run: &Record) -> String {
     }
 }
 
+/// "“Open later on Saturdays”: Kite", for a sentence about one of them.
+fn with_its_task(run: &Record) -> String {
+    format!("“{}”: {}", in_short(&run.task), name(run))
+}
+
 fn at_the_start(name: &str) -> String {
     match name.strip_prefix("practice") {
         Some(rest) => format!("Practice{rest}"),
@@ -165,14 +170,14 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
     };
     let names: Vec<String> = asking.iter().map(|(run, _)| name(run)).collect();
     let who = match &names[..] {
-        [one] => format!("{one} asks"),
+        [_] => format!("{} asks", with_its_task(run)),
         [others @ .., last] if others.len() < 4 => {
-            format!("{} and {last} ask the same", others.join(", "))
+            format!("{} and {last} ask the same:", others.join(", "))
         }
         _ => {
             let agents = some(asking.len() - practice, "agent");
             let all = agents.into_iter().chain(some(practice, "practice run"));
-            format!("{} ask the same", all.collect::<Vec<_>>().join(" and "))
+            format!("{} ask the same:", all.collect::<Vec<_>>().join(" and "))
         }
     };
     let also = asking[1..].iter().map(|(run, question)| AskedBy {
@@ -197,11 +202,7 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
     });
     Need {
         id: format!("run:{}:{}", run.run_id.0, question.first.0),
-        asks: format!(
-            "{}: “{}”",
-            at_the_start(&who),
-            one_line(&sentence(question))
-        ),
+        asks: format!("{} “{}”", at_the_start(&who), one_line(&sentence(question))),
         since_ms: question.asked_ms,
         by_ms: None,
         holds_up: names,
@@ -234,7 +235,7 @@ fn begins(report: &str) -> String {
 
 /// A result to decide about, or an answer to read.
 fn handed_over(run: &Record) -> Option<Need> {
-    let name = at_the_start(&name(run));
+    let it = with_its_task(run);
     let (what, asks, label, effect) = match stands(run)? {
         Stands::Finished => {
             let files = match run.changed {
@@ -243,7 +244,7 @@ fn handed_over(run: &Record) -> Option<Need> {
             };
             (
                 "review",
-                format!("{name} is finished. {files} for your review."),
+                format!("{it} is finished. {files} for your review."),
                 "Review it",
                 "Shows every change. Your project is untouched until you apply them.",
             )
@@ -251,8 +252,8 @@ fn handed_over(run: &Record) -> Option<Need> {
         Stands::Answered => (
             "answer",
             match &run.report {
-                Some(report) => format!("{name} has answered: “{}”", begins(&report.0)),
-                None => format!("{name} ended without an answer."),
+                Some(report) => format!("{it} has answered “{}”", begins(&report.0)),
+                None => format!("{it} ended without an answer."),
             },
             "Read it",
             "Shows the whole answer and what it rests on.",

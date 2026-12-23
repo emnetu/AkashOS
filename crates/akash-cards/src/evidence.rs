@@ -1,11 +1,14 @@
 //! The rules for what an answer rests on. Like the ones for cards, they run in the service
 //! and again in the window.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, HashSet},
+};
 
 use akash_proto::{
-    Deed, Evidence, Field, FieldName, MAX_FIELDS, MAX_NAME, MAX_PARTS, MAX_RECORDS, MAX_ROWS,
-    MAX_SENTENCE, MAX_TEXT, MAX_VALUE, Record, RecordId, Value, ViewSpec,
+    Deed, Evidence, Field, FieldName, MAX_FIELDS, MAX_LINES, MAX_NAME, MAX_PARTS, MAX_RECORDS,
+    MAX_ROWS, MAX_SENTENCE, MAX_TEXT, MAX_VALUE, Record, RecordId, Value, ViewSpec,
 };
 
 use crate::{
@@ -19,10 +22,11 @@ fn line(text: &str, most: usize) -> bool {
     !text.trim().is_empty() && text.chars().count() <= most && !text.chars().any(control)
 }
 
-/// Text that somebody else wrote.
-fn quoted(field: &Field) -> Option<&str> {
+/// Text that somebody else wrote. In a file a sentence can go on in the next line.
+fn quoted(field: &Field) -> Option<Cow<'_, str>> {
     match field {
-        Field::Known(Value::Said { text, .. } | Value::Code(text)) => Some(text),
+        Field::Known(Value::Said { text, .. } | Value::Code(text)) => Some(text.into()),
+        Field::Known(Value::Lines { lines, .. }) => Some(lines.join(" ").into()),
         _ => None,
     }
 }
@@ -98,7 +102,7 @@ fn give_way(view: &mut ViewSpec, evidence: &mut Evidence) {
         .records
         .iter()
         .flat_map(|record| record.fields.values());
-    let said: Vec<&str> = fields.filter_map(quoted).collect();
+    let said: Vec<Cow<str>> = fields.filter_map(quoted).collect();
     let stays = |own: &String| {
         let own = Labels::new([own]);
         !said.iter().any(|said| own.repeat(said))
@@ -125,7 +129,7 @@ pub fn set_quotations_apart(view: &mut ViewSpec) {
     let labels = Labels::of(view, &evidence);
     let fields = evidence.records.iter_mut();
     for field in fields.flat_map(|record| record.fields.values_mut()) {
-        if quoted(field).is_some_and(|text| labels.repeat(text)) {
+        if quoted(field).is_some_and(|text| labels.repeat(&text)) {
             let why = "Left out, because the same words stand in the answer.".into();
             *field = Field::Missing { why };
         }
@@ -153,6 +157,16 @@ fn sound(field: &Field) -> bool {
         Field::Missing { why } => line(why, MAX_SENTENCE),
         Field::Known(value) => match value {
             Value::Words(text) | Value::Code(text) | Value::Path(text) => line(text, MAX_VALUE),
+            Value::Lines { from, lines } => {
+                let whole = |line: &String| {
+                    let hides = |c: char| c != '\t' && control(c);
+                    line.chars().count() <= MAX_VALUE && !line.chars().any(hides)
+                };
+                *from > 0
+                    && lines.len() <= MAX_LINES
+                    && lines.iter().all(whole)
+                    && lines.iter().any(|line| !line.trim().is_empty())
+            }
             Value::Said { text, by } => {
                 line(text, MAX_VALUE) && by.as_ref().is_none_or(|by| line(by, MAX_NAME))
             }
@@ -173,6 +187,7 @@ fn size(record: &Record) -> usize {
         Field::Missing { why } => why.len(),
         Field::Known(Value::Words(text) | Value::Code(text) | Value::Path(text)) => text.len(),
         Field::Known(Value::Said { text, .. }) => text.len(),
+        Field::Known(Value::Lines { lines, .. }) => lines.iter().map(String::len).sum(),
         Field::Known(_) => 0,
     };
     record.name.len() + record.fields.values().map(text).sum::<usize>()
@@ -217,7 +232,7 @@ pub(crate) fn faults(view: &ViewSpec, evidence: &Evidence) -> Vec<Fault> {
             fault(format!("{at}.opens"), "It may only show something.");
         }
         let mut quotations = record.fields.values().filter_map(quoted);
-        if quotations.any(|text| labels.repeat(text)) {
+        if quotations.any(|text| labels.repeat(&text)) {
             fault(at, "Somebody else's words stand in a title or a label.");
         }
     }

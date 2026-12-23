@@ -5,7 +5,7 @@ use leptos::{either::Either, html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{FocusOptions, HtmlElement};
 
-use super::{areas, ask::meant::is_why_slow, flag, focus, help, keys::Keys, state::World};
+use super::{areas, flag, focus, help, keys::Keys, state::World};
 
 /// What was just done, in one sentence, with the way back beside it.
 #[derive(Clone, Default, PartialEq)]
@@ -57,8 +57,6 @@ impl World {
             }
             Deed::ShowNeeds => flag::next(world, false),
             Deed::Help => help::open(world),
-            Deed::EnableMemory | Deed::ForgetMemories { .. } => world.trouble("Not here yet."),
-            deed if is_why_slow(&deed) => world.asking.meant.say_why_slow(world),
             Deed::NotPossible { what, why } => world.trouble(match why {
                 WhyNot::Yet => format!("AkashOS can't {what} yet."),
                 WhyNot::OutOfReach => {

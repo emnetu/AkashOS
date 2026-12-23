@@ -48,10 +48,12 @@ enum Reply {
     Say(Value),
     Refuse,
     Silence,
+    /// It answers as usual, but only after this time.
+    Late(Duration),
     /// What happens before it answers, for the first request, the second and so on.
     Play(Vec<Vec<Act>>),
 }
-use Reply::{Play, Refuse, Say, Silence};
+use Reply::{Late, Play, Refuse, Say, Silence};
 
 /// Something the model or the CLI does while a request is running.
 #[derive(Clone)]
@@ -185,13 +187,17 @@ impl StandIn {
             let (Some(method), Some(id)) = (message["method"].as_str(), message.get("id")) else {
                 continue;
             };
-            // A program killed right after a call has not acted on it yet.
-            sleep(Duration::from_millis(20)).await;
+            let wait = match self.script.get(method) {
+                Some(Late(wait)) => *wait,
+                // A program killed right after a call has not acted on it yet.
+                _ => Duration::from_millis(20),
+            };
+            sleep(wait).await;
             let mut reply = json!({"jsonrpc": "2.0", "id": id});
             match self.handle(method, &message["params"]) {
                 Say(result) => reply["result"] = result,
                 Refuse => reply["error"] = json!({"code": -32000, "message": "no"}),
-                Silence => continue,
+                Silence | Late(_) => continue,
                 Play(mut acts) => {
                     let session = message["params"]["sessionId"].clone();
                     let acts = acts.remove(0);
@@ -265,6 +271,7 @@ impl StandIn {
     fn handle(&self, method: &str, params: &Value) -> Reply {
         let id = params["sessionId"].as_str().unwrap_or_default().to_owned();
         let scripted = self.script.get(method).cloned();
+        let scripted = scripted.filter(|reply| !matches!(reply, Late(_)));
         let mut state = self.state.lock().unwrap();
         let before = state.all(method).count();
         state.calls.push(method.into());

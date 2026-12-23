@@ -81,8 +81,11 @@ impl Memories {
         Ok(self.lock()?.consent)
     }
 
-    pub fn set_consent(&self, consent: MemoryConsent) -> Result<()> {
+    pub fn set_consent(&self, mut consent: MemoryConsent) -> Result<()> {
         let mut book = self.lock()?;
+        if !consent.enabled {
+            consent.automatic = book.consent.automatic;
+        }
         if book.consent != consent {
             book.consent = consent;
             self.save(&mut book)?;
@@ -139,7 +142,12 @@ mod tests {
         let kernel = Arc::new(MemoryKernel::new(6000).unwrap());
         let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
         let store = Memories::open(fs, kernel.clone()).unwrap();
-        store.set_consent(MemoryConsent { enabled: true }).unwrap();
+        store
+            .set_consent(MemoryConsent {
+                enabled: true,
+                automatic: true,
+            })
+            .unwrap();
         (kernel, store)
     }
 
@@ -160,7 +168,12 @@ mod tests {
         let request = || store.remember(fact("The API key is [redacted]."));
         assert!(matches!(request(), Err(Error::Off)));
         assert!(fs.records(LOGINS).unwrap().is_empty());
-        store.set_consent(MemoryConsent { enabled: true }).unwrap();
+        store
+            .set_consent(MemoryConsent {
+                enabled: true,
+                automatic: false,
+            })
+            .unwrap();
         assert!(matches!(request(), Err(Error::Secret)));
         assert!(fs.newest_undoable().unwrap().is_none());
         assert!(store.export().unwrap().is_empty());
@@ -174,14 +187,31 @@ mod tests {
         let kernel = Arc::new(MemoryKernel::new(0).unwrap());
         let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
         let open = || Memories::open(fs.clone(), kernel.clone()).unwrap();
-        let set = |enabled| open().set_consent(MemoryConsent { enabled }).unwrap();
+        let set = |enabled| {
+            open()
+                .set_consent(MemoryConsent {
+                    enabled,
+                    automatic: false,
+                })
+                .unwrap()
+        };
         assert!(!open().consent().unwrap().enabled);
         set(false);
         assert!(fs.records(LOGINS).unwrap().is_empty());
         set(true);
         assert!(open().consent().unwrap().enabled);
+        assert!(!open().consent().unwrap().automatic);
+        open()
+            .set_consent(MemoryConsent {
+                enabled: true,
+                automatic: true,
+            })
+            .unwrap();
+        open().remember(fact("Use blue labels.")).unwrap();
+        assert!(open().consent().unwrap().notices());
         set(false);
-        assert!(!open().consent().unwrap().enabled);
+        let paused = open().consent().unwrap();
+        assert!(paused.automatic && !paused.notices());
     }
 
     #[test]

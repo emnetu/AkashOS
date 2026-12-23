@@ -5,7 +5,9 @@ use akash_proto::{
 use futures_util::StreamExt;
 use gloo_net::http::{Request, Response};
 use serde::{Serialize, de::DeserializeOwned};
-use web_sys::{AbortSignal, RequestInit, RequestMode, RequestRedirect};
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{AbortSignal, Blob, RequestInit, RequestMode, RequestRedirect};
 
 use super::{
     entry,
@@ -15,6 +17,7 @@ use super::{
 const OFFLINE: &str = "Could not reach AkashOS. Check the connection and try again.";
 const UNREADABLE: &str = "This surface could not read the reply from AkashOS.";
 const UNPREPARED: &str = "The request could not be prepared.";
+const LEAVE: &str = "/api/memory/leave";
 /// Longer than any screen of a terminal, and short enough to hold.
 const LONGEST_LINE: usize = 8 * 1024 * 1024;
 
@@ -66,15 +69,22 @@ pub async fn send(request: Result<Request, gloo_net::Error>) -> Result<Response,
 
 async fn reach(request: Result<Request, gloo_net::Error>) -> Result<Response, Refused> {
     let request = request.map_err(|_| UNPREPARED)?;
-    let options = RequestInit::new();
-    options.set_mode(RequestMode::SameOrigin);
-    options.set_redirect(RequestRedirect::Error);
-    let request = web_sys::Request::new_with_request_and_init(&request.into(), &options)
-        .map_err(|_| UNPREPARED)?;
     let path = web_sys::Url::new(&request.url())
         .map_err(|_| UNPREPARED)?
         .pathname();
-    if path.starts_with("/api/") && path != "/api/enter" {
+    let options = RequestInit::new();
+    options.set_mode(RequestMode::SameOrigin);
+    options.set_redirect(RequestRedirect::Error);
+    // web-sys doesn't expose this RequestInit member.
+    if path == LEAVE
+        && !js_sys::Reflect::set(&options, &"keepalive".into(), &wasm_bindgen::JsValue::TRUE)
+            .map_err(|_| UNPREPARED)?
+    {
+        return Err(UNPREPARED.into());
+    }
+    let request = web_sys::Request::new_with_request_and_init(&request.into(), &options)
+        .map_err(|_| UNPREPARED)?;
+    if path.starts_with("/media/") || path.starts_with("/api/") && path != "/api/enter" {
         request
             .headers()
             .set(WINDOW_HEADER, &entry::proof()?)
@@ -100,6 +110,12 @@ async fn reach(request: Result<Request, gloo_net::Error>) -> Result<Response, Re
     }
 }
 
+/// A last, authenticated POST on pagehide. A beacon couldn't carry the window header.
+pub async fn leave() -> Result<(), Refused> {
+    reach(Request::post(LEAVE).json(&serde_json::json!({}))).await?;
+    Ok(())
+}
+
 #[allow(dead_code)]
 pub async fn get<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {
     read(reach(Request::get(path).build()).await?).await
@@ -112,6 +128,18 @@ pub async fn post<A: DeserializeOwned>(
     signal: Option<&AbortSignal>,
 ) -> Result<A, Refused> {
     read(reach(Request::post(path).abort_signal(signal).json(question)).await?).await
+}
+
+/// A picture as the browser keeps it. Whatever else the service sends is none.
+pub async fn image(path: &str) -> Result<Blob, Refused> {
+    let response: web_sys::Response = reach(Request::get(path).build()).await?.into();
+    let blob = response.blob().map_err(|_| UNREADABLE)?;
+    let blob = JsFuture::from(blob).await.map_err(|_| OFFLINE)?;
+    let blob: Blob = blob.dyn_into().map_err(|_| UNREADABLE)?;
+    if !blob.type_().starts_with("image/") {
+        return Err(UNREADABLE.into());
+    }
+    Ok(blob)
 }
 
 pub async fn delete<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {

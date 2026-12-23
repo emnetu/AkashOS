@@ -31,7 +31,7 @@ impl Agents for Only {
     }
 }
 
-fn stand_in() -> RunAgent {
+pub(crate) fn stand_in() -> RunAgent {
     RunAgent::Model {
         provider: ProviderId::Claude,
         model: "stand-in".into(),
@@ -49,7 +49,7 @@ fn anywhere() -> RunStart {
     }
 }
 
-fn let_loose(lab: &Lab, agent: impl Agent) -> (Runs, Run) {
+pub(crate) fn let_loose(lab: &Lab, agent: impl Agent) -> (Runs, Run) {
     let_loose_on(lab, agent, anywhere())
 }
 

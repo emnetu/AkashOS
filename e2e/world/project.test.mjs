@@ -110,6 +110,29 @@ async function heading(page, words) {
   return [x, y].map(Math.round);
 }
 
+/// The lines beside the first finding, each with its number, and which of them is marked.
+function shown(page) {
+  return page.locator(quotes).first().locator("ol").evaluate(list => {
+    const rows = [...list.children].map((row, at) => [list.start + at, row.querySelector("code").textContent, row.hasAttribute("data-here")]);
+    return rows.map(([at, text, here]) => `${here ? ">" : " "}${at} ${text}`);
+  });
+}
+
+/// What the file says there: two lines before and after, without what all of them are indented
+/// by and without empty ones at the ends.
+async function around(page) {
+  const { path, line } = page.place;
+  const { places } = await told(page, "/api/world");
+  const project_id = places.find(place => place.project).project;
+  const { text } = await told(page, "/api/live/read", { project_id, path });
+  const from = Math.max(line - 2, 1);
+  let rows = text.split("\n").slice(from - 1, line + 2).map((text, at) => ({ at: from + at, text }));
+  while (!rows[0].text.trim()) rows.shift();
+  while (!rows.at(-1).text.trim()) rows.pop();
+  const aside = Math.min(...rows.filter(({ text }) => text.trim()).map(({ text }) => text.search(/\S/)));
+  return rows.map(({ at, text }) => `${at === line ? ">" : " "}${at} ${text.slice(aside)}`);
+}
+
 async function done(page) {
   clean(page);
   await page.context().close();
@@ -128,9 +151,10 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     const [found, guess] = await page.locator(quotes).allInnerTexts();
     assert.ok(found.includes(`${path}, line ${line}`), found);
     assert.match(guess, /A guess/);
+    assert.deepEqual(await shown(page), await around(page), "The lines stand there as in the file");
     const there = await where(page);
     await page.locator(quotes).getByText(`line ${line}`).click();
-    await page.locator("[data-here]").filter({ hasText: snippet.trim() }).waitFor();
+    await page.locator(".source [data-here]").filter({ hasText: snippet.trim() }).waitFor();
     await still(page);
     await page.keyboard.press("Escape");
     await still(page);
@@ -141,6 +165,49 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await done(page);
   });
 }
+
+test("An answer taller than the window is read along with keys and wheel, and stays as large", async () => {
+  const many = Array.from({ length: 16 }, (_, at) => `This is number ${at + 1}.`);
+  const page = await desk(({ path, line }) => [says("There are many.", many.map(says => ({ says, path, line })))]);
+  const from = (await where(page)).view;
+  await ask(page, "What is there?");
+  const top = await heading(page, "There are many.");
+  const box = part => page.locator(`${answer} ${part}`).first().boundingBox();
+  const high = async () => Math.round((await box("h1")).height);
+  const size = await high();
+  const press = async key => {
+    await page.keyboard.press(key);
+    await still(page);
+  };
+  const seen = async (part, what) => {
+    const { y, height } = await box(part);
+    assert.ok(y > 0 && y + height < page.viewportSize().height, `${what}: ${y}, ${height}`);
+    assert.equal(await high(), size, `${what}: it is as large as before`);
+  };
+  await press("PageDown");
+  assert.ok((await box("h1")).y < top[1] - 300, "PageDown goes on");
+  await press("End");
+  await seen("footer", "End");
+  await press("Home");
+  assert.deepEqual(await heading(page, "There are many."), top, "Home leads back to the sentence");
+
+  await page.mouse.move(top[0] + 200, top[1] + 300);
+  await page.mouse.wheel(0, 240);
+  await still(page);
+  assert.equal(Math.round((await box("h1")).y), top[1] - 240, "The wheel moves along it");
+  assert.equal(await high(), size);
+  await page.mouse.wheel(0, 9000);
+  await still(page);
+  await seen("footer", "The wheel at the end");
+
+  await press("Home");
+  for (let count = 0; count < 12; count += 1) await page.keyboard.press("Tab");
+  await still(page);
+  await seen(":focus", "Tab");
+  await press("Escape");
+  assert.equal((await where(page)).view, from, "Esc leads back to where they were");
+  await done(page);
+});
 
 test("The next question goes on from there, and the answer before it stays", async () => {
   const page = await desk(usual);
@@ -162,6 +229,9 @@ test("Whoever goes back in the meantime finds the answer at the top", async () =
   await ask(page, "What comes first?");
   await page.locator(reading).waitFor();
   await page.keyboard.press("Escape");
+  const said = page.locator("[data-testid=said]").filter({ hasText: "The reading goes on." });
+  await said.waitFor();
+  await said.waitFor({ state: "detached" });
   await page.locator(`[data-testid=flag][data-count="${before + 1}"]`).waitFor();
   await flag.click();
   await heading(page, "It puts the earliest first.");
@@ -193,7 +263,9 @@ test("Nothing is read before someone who works without a model has said yes", as
 
 test("It may ask back first, and answers once it knows", async () => {
   const back = { doing: "Finding out what is meant.", sentence: "It's about the one ___.", waiting: "I read nothing until I know." };
-  const page = await desk(() => [wait(300), use("ask_person", back), wait(300), says("The one on the left comes first.")]);
+  const page = await desk(() => [wait(300), use("ask_person", back), wait(2500), says("The one on the left comes first.")]);
+  // What had the focus goes twice, and the keys go to the answer all the same.
+  const held = () => page.waitForFunction(() => document.activeElement?.closest(".w-answer-body"), null, { timeout: 3000 });
   await ask(page, "What comes first?");
   await page.locator(answer).getByRole("button", { name: "See the question" }).click();
   await still(page);
@@ -201,6 +273,11 @@ test("It may ask back first, and answers once it knows", async () => {
   await page.keyboard.press("Enter");
   await still(page);
   await page.keyboard.press("Escape");
+  await held();
+  const stop = page.locator(answer).getByRole("button", { name: "Stop" });
+  await stop.waitFor();
+  await stop.focus();
   await heading(page, "The one on the left comes first.");
+  await held();
   await done(page);
 });

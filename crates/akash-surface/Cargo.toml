@@ -24,13 +24,13 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 wasm-streams = "0.5"
 web-sys = { version = "0.3", features = [
-    "AbortController", "AbortSignal", "AbstractRange", "AddEventListenerOptions", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent", "CompositionEvent",
+    "AbortController", "AbortSignal", "AbstractRange", "AddEventListenerOptions", "Blob", "CanvasRenderingContext2d", "Clipboard", "ClipboardEvent", "CompositionEvent",
     "CssStyleDeclaration", "DataTransfer", "Document", "DocumentFragment", "DomRect", "DomRectList", "DomTokenList", "Element",
     "EventTarget", "FocusEvent", "FocusOptions", "History", "HtmlCanvasElement", "HtmlCollection", "HtmlDialogElement", "HtmlElement",
     "HtmlImageElement", "HtmlInputElement", "HtmlTextAreaElement", "ImageData", "InputEvent",
     "IntersectionObserver", "IntersectionObserverEntry", "KeyboardEvent", "Location",
     "MediaQueryList", "MediaQueryListEvent", "MouseEvent", "Navigator", "Node", "NodeList",
-    "Performance", "PointerEvent", "Range", "Request", "RequestInit", "RequestMode", "RequestRedirect", "ResizeObserver",
+    "Performance", "PointerEvent", "Range", "Request", "RequestInit", "RequestMode", "RequestRedirect", "ResizeObserver", "Response",
     "ResizeObserverEntry", "ScrollBehavior", "ScrollIntoViewOptions", "Selection", "StaticRange", "Storage", "SvgElement", "TreeWalker", "Url", "UrlSearchParams",
     "WebGl2RenderingContext", "WebGlProgram", "WebGlShader", "WebGlUniformLocation", "WheelEvent",
     "Window",

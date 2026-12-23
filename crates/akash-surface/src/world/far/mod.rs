@@ -10,6 +10,7 @@
 
 mod activity;
 mod rows;
+mod share;
 mod sheet;
 mod tile;
 
@@ -24,7 +25,7 @@ pub use sheet::Everything;
 use super::{
     camera::Corner,
     focus::Why,
-    layout::{self, FAR, FRAME, GAP},
+    layout::{self, FAR, GAP},
     state::{Key, Place, World},
 };
 
@@ -130,10 +131,10 @@ impl Sheet {
             },
             // The desk has no card as long as it is empty.
             None => {
-                let sky = world.view.screen();
+                let (sky, frame) = (world.view.screen(), world.frame(place));
                 Point {
-                    x: (sky.w - FRAME.w * FAR) / 2.0,
-                    y: self.down.get_value() + (sky.h - FRAME.h * FAR) / 2.0,
+                    x: (sky.w - frame.w * FAR) / 2.0,
+                    y: self.down.get_value() + (sky.h - frame.h * FAR) / 2.0,
                 }
             }
         };
@@ -166,11 +167,11 @@ impl Sheet {
         let Some(place) = world.place(key) else {
             return;
         };
-        let stands = layout::corner(place.spot.get_untracked());
+        let stands = world.frame(place);
         let share = |at: f64, from: f64, size: f64| ((at - from) / size).clamp(0.0, 1.0);
         let in_world = Point {
-            x: stands.x + share(at.x, card.x, card.w) * FRAME.w,
-            y: stands.y + share(at.y, card.y, card.h) * FRAME.h,
+            x: stands.x + share(at.x, card.x, card.w) * stands.w,
+            y: stands.y + share(at.y, card.y, card.h) * stands.h,
         };
         self.lay(world, key, at, in_world);
     }

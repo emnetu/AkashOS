@@ -13,8 +13,7 @@ use leptos::{
     prelude::*,
     task::{spawn_local, tick},
 };
-use wasm_bindgen::JsCast;
-use web_sys::{Element, FocusOptions, HtmlElement, KeyboardEvent, MouseEvent};
+use web_sys::{FocusOptions, KeyboardEvent, MouseEvent};
 
 use super::{
     Body, ahead,
@@ -43,8 +42,7 @@ const LINES: &str = "changes-lines";
 const LEAP: isize = 10;
 /// The next changes are fetched when the end is this near, in pixels.
 const NEAR: i32 = 400;
-/// What stays in sight above and below the line someone is at.
-const AROUND: i32 = 40;
+
 /// How long the page waits to know which list it shows.
 const PATIENCE: Duration = Duration::from_millis(200);
 
@@ -191,7 +189,7 @@ impl Page {
             "PageDown" => self.turn(LEAP),
             "Home" if whole_list => self.turn(isize::MIN),
             "End" if whole_list => self.turn(isize::MAX),
-            "Enter" if is_at_button(event) => return,
+            "Enter" if page::is_at_button(event) => return,
             // Held down, it would undo and bring back over and over.
             "Enter" if !event.repeat() && self.is_of_project() => ahead::enter(self),
             "Enter" if !event.repeat() => self.take_way_back(),
@@ -221,23 +219,6 @@ impl Page {
         }
     }
 
-    /// Brings the line someone is at into sight.
-    fn reveal(self) {
-        let Some(lines) = self.lines.get_untracked() else {
-            return;
-        };
-        let line = lines.query_selector("[aria-selected=true]").ok().flatten();
-        let Some(line) = line.and_then(|line| line.dyn_into::<HtmlElement>().ok()) else {
-            return;
-        };
-        let top = line.offset_top() - AROUND;
-        let bottom = line.offset_top() + line.offset_height() + AROUND - lines.client_height();
-        let now = lines.scroll_top();
-        if top < now || bottom > now {
-            lines.set_scroll_top(if top < now { top } else { bottom.min(top) });
-        }
-    }
-
     fn fetch_more_near_the_end(self) {
         if self.is_of_project() {
             return;
@@ -249,12 +230,6 @@ impl Page {
             }
         }
     }
-}
-
-/// A button does what it says itself.
-fn is_at_button(event: &KeyboardEvent) -> bool {
-    let at = event.target().and_then(|at| at.dyn_into::<Element>().ok());
-    at.is_some_and(|at| at.tag_name() == "BUTTON")
 }
 
 pub fn draw(world: World, thing: Thing) -> AnyView {
@@ -288,7 +263,7 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
             versions.begin(None, None);
         }
     });
-    earlier::follow(page);
+    earlier::follow(page, thing);
     Effect::new(move |_| {
         saving.follow();
         page.typed.set_value(false);
@@ -320,7 +295,7 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
         spawn_local(async move {
             tick().await;
             if moved {
-                page.reveal();
+                page::reveal(page.lines);
             }
             page.fetch_more_near_the_end();
         });

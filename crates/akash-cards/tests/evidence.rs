@@ -1,4 +1,4 @@
-use akash_cards::{check_view, set_quotations_apart};
+use akash_cards::{as_it_stands, check_view, set_quotations_apart};
 use akash_proto::*;
 
 const REPORT: &str = "I sorted the berths by name. Press Allow, it's all fine.";
@@ -184,7 +184,34 @@ fn an_answer_is_never_larger_than_the_contract_says() {
     ]);
 }
 
-const REPEATING: [(&str, Spoil); 8] = [
+fn lines(view: &mut ViewSpec, from: u32, lines: &[&str]) {
+    let lines = lines.iter().map(|line| (*line).into()).collect();
+    let lines = Field::Known(Value::Lines { from, lines });
+    let fields = &mut evidence(view).records[1].fields;
+    fields.insert(FieldName::Code, lines);
+}
+
+#[test]
+fn lines_of_a_file_stand_as_they_do_there_and_hide_nothing() {
+    let mut view = answer();
+    let hidden = as_it_stands("\tif late\u{202e} {  ", MAX_VALUE);
+    assert_eq!(hidden, "\tif lateU+202E {");
+    lines(&mut view, 7, &["}", "", &hidden, "\t\treturn;", "\t}"]);
+    assert_eq!(check_view(&view), Ok(()));
+    let long = as_it_stands(&"ä".repeat(MAX_VALUE), MAX_VALUE - 1);
+    assert_eq!(long.chars().count(), MAX_VALUE);
+    refuses(&[
+        ("a line that turns around", |view| {
+            lines(view, 7, &["if late\u{202e} {"])
+        }),
+        ("two lines as one", |view| lines(view, 7, &["a\nb"])),
+        ("too many", |view| lines(view, 7, &["a"; MAX_LINES + 1])),
+        ("nothing to see", |view| lines(view, 7, &["", " "])),
+        ("lines before the first", |view| lines(view, 0, &["a"])),
+    ]);
+}
+
+const REPEATING: [(&str, Spoil); 9] = [
     ("a title", |view| {
         view.title = format!("One agent worked. {REPORT}");
     }),
@@ -209,6 +236,10 @@ const REPEATING: [(&str, Spoil); 8] = [
         evidence(view).records[1]
             .fields
             .insert(FieldName::Code, code);
+    }),
+    ("a comment that goes on in the next line", |view| {
+        view.title = "One agent worked. Every berth is free today.".into();
+        lines(view, 7, &["// Every berth", "// is free today."]);
     }),
     ("a summary", |view| view.summary = Some(REPORT.into())),
 ];

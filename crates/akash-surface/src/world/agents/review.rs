@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use akash_proto::{
     FileOutcome, Run, RunAgent, RunApply, RunId, RunRef, RunResult, RunResume, RunReview, RunState,
-    RunStepKind,
+    RunStepKind, in_short,
 };
 use leptos::{html, prelude::*};
 use wasm_bindgen_futures::spawn_local;
@@ -50,15 +50,11 @@ pub(super) fn open(crew: Crew, id: &RunId) {
     if super::reader::only_reads(&run) || !available(&run) {
         return crew.follow(id);
     }
-    let task = match run.task.char_indices().nth(40) {
-        Some((end, _)) => format!("{}…", run.task[..end].trim_end()),
-        None => run.task.clone(),
-    };
     crew.open(
         crew.project(&run),
         New {
             id: format!("agents/review/{}", id.0),
-            title: format!("{task} · {}", crew.label(&run)),
+            title: format!("{} · {}", in_short(&run.task), crew.label(&run)),
             line: format!("{} · Result", run.project),
             body: areas::Body::Agents(Body::Review(id.clone())),
         },
@@ -195,8 +191,9 @@ impl Desk {
 
     fn back(self, class: &'static str) -> impl IntoView {
         view! {
-            <button class=class class:w-agents-back=true on:click=move |_| self.crew.world.close(self.thing)>
-                "Back to your line"
+            <button class=class class:w-agents-back=true aria-keyshortcuts=keys::spoken("Esc")
+                on:click=move |_| self.crew.world.close(self.thing)>
+                <Keys of="Esc" attr:aria-hidden="true" /> "Back to your line"
             </button>
         }
     }

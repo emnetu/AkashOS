@@ -143,7 +143,7 @@ test("The words of every line the window offers lead to that line", async () => 
 
 test("What the computer is doing is measured, and never looked for in the mail", async () => {
   for (const [words, line] of [
-    ["What is using my computer?", "Show what keeps this computer busy"],
+    ["What is using my computer?", "See what's running"],
     ["What takes so much memory?", "Show how much memory is in use"],
   ]) {
     assert.equal((await say(words)).taken, line, words);
@@ -196,6 +196,21 @@ test("Questions about mail are asked, and a note is opened by its name", async (
   assert.ok(!(await things()).some(name => /AGENTS|day\.md|mail\.rs/.test(name)), "None of the files was opened");
 });
 
+test("One thing is deleted by its name, and comes back", async () => {
+  const { taken, about } = await say("delete packing for tokyo");
+  assert.equal(taken, "Delete “Packing for Tokyo”");
+  assert.match(about, /^Note\. You can put it back/);
+  await enter();
+  assert.match(await said(), /Packing for Tokyo/);
+  assert.notEqual((await say("packing")).taken, "Packing for Tokyo", "It is in the bin");
+  await say("undo that");
+  await enter();
+  assert.equal((await say("packing")).taken, "Packing for Tokyo");
+  // Several things at once can't be deleted, and nothing is.
+  assert.match((await say("delete all my emails")).taken, /can't delete several things at once/);
+  await page.keyboard.press("Escape");
+});
+
 test("A setting is changed by saying it, and undone the same way", async () => {
   assert.equal((await say("bigger text")).taken, "Make the text larger, 15 to 17");
   await enter();
@@ -206,8 +221,43 @@ test("A setting is changed by saying it, and undone the same way", async () => {
   // No setting. Nobody who could read the project is connected here, so it is looked for.
   const mode = await say("what does dark mode do in this project?");
   assert.equal(mode.taken, "Find “dark” in crossing");
+  assert.ok(mode.all.includes("ConnectanAItoaskaboutthecode"));
   await page.keyboard.press("Escape");
   // While the service is busy with the repository, it says so, and the window asks again.
   page.wrong = page.wrong.filter(line => !line.includes("429"));
   window.clean(page);
+});
+
+test("Typing over a recalled search can make a memory, pasting over it cannot", async () => {
+  await say("timeta");
+  await enter();
+  const field = page.getByTestId("ask");
+  const recall = async () => {
+    await page.keyboard.press("Control+k");
+    assert.deepEqual(await field.evaluate(f => [f.value, f.selectionStart, f.selectionEnd]), ["timeta", 0, 6]);
+  };
+
+  await recall();
+  await page.keyboard.type("remember that we always use pnpm here");
+  await enter();
+  await page.getByRole("button", { name: "Only when I say so" }).click({ timeout: 5000 });
+  await page.getByTestId("said").getByText("Remembered: we always use pnpm here").waitFor({ timeout: 5000 });
+
+  await recall();
+  // Even if the browser reports the insertion after a paste as ordinary insertText.
+  await field.dispatchEvent("paste");
+  await page.keyboard.insertText("remember that we always use yarn here");
+  await enter();
+  assert.match(await said(), /I can only remember words you type/);
+});
+
+test("A silent field change cannot save the old words or the new ones", async () => {
+  for (const oneMoreKey of [false, true]) {
+    await say("remember that we use red ink");
+    await page.getByTestId("ask").evaluate(field => { field.value = "remember that we use blue ink"; });
+    if (oneMoreKey) await page.keyboard.type(".");
+    await enter();
+    assert.match(await said(), /I can only remember words you type/);
+    assert.equal(await page.locator("#remember-question").count(), 0);
+  }
 });

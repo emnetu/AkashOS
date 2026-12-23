@@ -2,16 +2,20 @@
 
 use std::sync::Arc;
 
-use akash_proto::{Card, CardKind, Emphasis, Evidence, Layout, Provenance, ViewSpec};
+use akash_proto::{
+    Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId, ViewSpec,
+};
 use leptos::prelude::*;
 
 use super::{
     Drill, Here, Way, kept, mail, note, numbers,
     parts::{Head, Heading},
-    proof,
+    pictures, proof,
+    question::name,
     room::{columns, height},
     rows::{Days, Rows},
     said::{Top, around, facts, invented, is_opened, maker, only, read, size, title},
+    tasks,
     waiting::{Connect, is_alone},
 };
 use crate::{
@@ -23,11 +27,16 @@ use crate::{
         },
         frame::WHOLE,
     },
-    world::system::Deletion,
+    world::system::{Deletion, connect},
 };
 
 #[component]
-pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
+pub fn Frame(
+    view: Arc<ViewSpec>,
+    fresh: bool,
+    #[prop(optional_no_strip)] missing: Option<ProviderId>,
+    children: Children,
+) -> impl IntoView {
     let here = Here::expect();
     let clock = here.clock;
     let (whole, told) = (only(&view, &WHOLE), only(&view, &TOLD));
@@ -50,7 +59,9 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
     let about = move || {
         let mut said: Vec<(bool, String)> = Vec::new();
         said.extend(asked.clone().map(|asked| (false, asked)));
-        if let Some(item) = &item {
+        // A picture has them below it.
+        let item = item.as_ref().filter(|item| item.kind() != ItemKind::Media);
+        if let Some(item) = item {
             said.extend(facts(&here.now(item), clock.get()));
         }
         said.extend(count.clone().map(|count| (false, count)));
@@ -80,10 +91,20 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
     // A model may say more about what people wrote. What AkashOS keeps itself needs none.
     let better = view.evidence.is_none() && matches!(view.provenance, Provenance::Local);
     let connect = better.then(|| {
+        let why = missing.map(|id| format!(" \u{b7} {} wasn't connected", name(id)));
+        let provider = missing.unwrap_or(ProviderId::Copilot);
+        let show = move || {
+            !here.thing.kept.get()
+                && match missing {
+                    Some(id) => connect::connected(here.world, id).is_none(),
+                    None => is_alone(here.world),
+                }
+        };
         view! {
-            <Show when=move || !here.thing.kept.get() && is_alone(here.world)>
+            {why}
+            <Show when=show>
                 " \u{b7} "
-                <Connect class="link" />
+                <Connect class="link" provider />
             </Show>
         }
     });
@@ -92,9 +113,20 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
     });
     let next = next.collect_view();
     let more = evidence.map(proof::more);
+    // It was made before somebody ticked something off in it.
+    let listed = StoredValue::new(tasks::of(&view));
+    let still = move |said: String| {
+        move || {
+            let since = listed.with_value(|tasks| tasks::since(&said, tasks, here));
+            since.unwrap_or_else(|| said.clone())
+        }
+    };
     let heading = heading.map(|text| match evidence {
         Some(evidence) => proof::sentence(&view.title, evidence),
-        None => view! { <h1 data-size=size(&text)>{text.clone()}</h1> }.into_any(),
+        None => {
+            let size = size(&text);
+            view! { <h1 data-size=size>{still(text)}</h1> }.into_any()
+        }
     });
     let proof = match evidence {
         Some(evidence) => proof::parts(evidence).into_any(),
@@ -121,11 +153,11 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
                 {heading}
                 <kept::Keep view=view.clone() />
                 {more}
-                {rest.map(|text| view! { <p class="w-answer-says">{text}</p> })}
+                {rest.map(|text| view! { <p class="w-answer-says">{still(text)}</p> })}
             </header>
             {proof}
             <footer class="w-answer-foot line">
-                {deletion} {next} <small class="tail">{made} {connect}</small>
+                {deletion} {next} <small class="tail">{made} {children()} {connect}</small>
             </footer>
         </section>
     }
@@ -206,6 +238,7 @@ fn piece(card: Card, around: &Around, offset_min: i32, main: bool) -> AnyView {
         CardKind::Metric | CardKind::Chart => {
             numbers::piece(&card, head.clone(), around, offset_min)
         }
+        CardKind::Media => pictures::piece(&card, head.clone(), around),
         _ => None,
     };
     let Card { items, note, .. } = card;
@@ -213,6 +246,7 @@ fn piece(card: Card, around: &Around, offset_min: i32, main: bool) -> AnyView {
         _ if formed.is_some() => formed.into_any(),
         "letter" => mail::letter(items),
         "page" => note::page(items),
+        "task" => tasks::page(items),
         "headline" | "brief" => {
             let said = note.unwrap_or_default();
             let said = each(&said).map(typeset).collect::<Vec<_>>().join(" ");

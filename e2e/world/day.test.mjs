@@ -4,8 +4,8 @@ import { withChrome, withPage } from "../browser.mjs";
 import { openReview, practiceReceipt, readChanges, reviewChoice, startPractice } from "../day-practice.mjs";
 import { file, halfName, projectName, word } from "../day-project.mjs";
 import { bringBack, openNote, restartWindow, terminal, whySlow } from "../day-system.mjs";
-import { textInSight, use } from "../day-ui.mjs";
-import { compare, edits, find, pauseLine } from "../day-work.mjs";
+import { crowdedPanels, requireContent, textInSight, use } from "../day-ui.mjs";
+import { compare, edits, find, pauseLine, previewTitleInSight } from "../day-work.mjs";
 import { checkStep } from "../day.mjs";
 
 test("Find keeps the mode and waits for the last batch and warning before paging", () =>
@@ -14,7 +14,7 @@ test("Find keeps the mode and waits for the last batch and warning before paging
       <button onclick="start(this, 'file ')">Find a file</button>
       <button onclick="start(this, 'find ')">Find in files</button>
       <input role="combobox" aria-label="Ask">
-      <textarea aria-label="timetable.rs" hidden></textarea>
+      <article data-testid="world">timetable.rs<textarea aria-label="timetable.rs" hidden></textarea></article>
       <button onclick="list.textContent = ''">Next file F6</button>
       <div role="group" aria-label="Matches in project"><div role="status"></div>
         <button hidden onclick="list.textContent = ''; add('b.rs:8:1 ${word}')">Next</button>
@@ -111,6 +111,51 @@ test("an off-camera key hint is not an advertised alternative to Save", () =>
     await assert.rejects(save(), /No visible Save/);
   }), { checkGraphics: false }));
 
+test("the centre of an editor can be visible with the preview source outside the window", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent(`<div role="textbox" style="width:800px;position:absolute;left:-300px">
+      &lt;h1&gt;<span>Morning departures</span>&lt;/h1&gt;</div>`);
+    const editor = page.getByRole("textbox");
+    const line = "<h1>Morning departures</h1>";
+    assert(!await textInSight(editor, line));
+    await editor.evaluate(el => { el.style.left = "20px"; });
+    assert(await textInSight(editor, line));
+  }), { checkGraphics: false }));
+
+test("a refresh during the preview check still requires the exact heading to be in sight", t =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent('<iframe srcdoc="<h1>Evening departures</h1>" width="640"></iframe>');
+    const title = page.frameLocator("iframe").getByRole("heading", { name: "Evening departures", exact: true });
+    const check = t.mock.method(title, "evaluateAll");
+    const refresh = () => {
+      throw new Error("locator.evaluateAll: Execution context was destroyed, most likely because of a navigation");
+    };
+    check.mock.mockImplementationOnce(refresh);
+    assert(await previewTitleInSight(title));
+    await title.evaluate(el => { el.style.transform = "translateX(-3000px)"; });
+    check.mock.mockImplementationOnce(refresh);
+    assert(!await previewTitleInSight(title));
+    check.mock.mockImplementationOnce(() => { throw new Error("Unexpected driver error"); });
+    await assert.rejects(previewTitleInSight(title), /Unexpected driver error/);
+  }), { checkGraphics: false }));
+
+test("a mostly empty review only crowds out another panel when its words fall outside the camera", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent(`<main style="overflow:hidden;height:320px">
+      <article aria-label="Review" style="height:300px">Taken out.<div hidden>Hidden</div></article>
+      <article aria-label="Note"><h1>Packing</h1></article></main>`);
+    const problems = await crowdedPanels(page);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /Review: .* empty; Note cut off/);
+    await page.getByRole("main").evaluate(el => { el.style.height = "450px"; });
+    assert.deepEqual(await crowdedPanels(page), []);
+    await page.getByRole("main").evaluate(el => {
+      el.style.height = "320px";
+      el.firstElementChild.innerHTML += '<canvas height="235"></canvas>';
+    });
+    assert.deepEqual(await crowdedPanels(page), []);
+  }), { checkGraphics: false }));
+
 test("the standing must be readable, not the empty middle of its wide paragraph", () =>
   withChrome(browser => withPage(browser, async page => {
     const sentence = "Everything is committed on day.";
@@ -129,6 +174,22 @@ test("the standing must be readable, not the empty middle of its wide paragraph"
     assert(await textInSight(standing, changed));
     await page.getByRole("paragraph").evaluate(p => { p.style.transform = "translateX(-3000px)"; });
     assert(!await textInSight(standing, changed));
+  }), { checkGraphics: false }));
+
+test("a breadcrumb, a covered answer and a project outside the camera still leave an empty window", () =>
+  withChrome(browser => withPage(browser, async page => {
+    await page.setContent(`<nav><button>${projectName}</button></nav><input aria-label="Ask AkashOS">
+      <ul aria-label="Projects" style="transform:translateY(-3000px)"><li><button>Desk</button></li></ul>
+      <article><p>Packing for Tokyo</p></article><article></article>
+      <div id="cover" style="position:fixed;inset:65px 0 0;background:white"></div>`);
+    const check = () => requireContent(page, "reload");
+    await assert.rejects(check(), /No thing or place.*reload/);
+    await page.locator("#cover").evaluate(el => el.remove());
+    await check();
+    await page.getByRole("article").first().evaluate(el => { el.style.opacity = "0"; });
+    await assert.rejects(check(), /No thing or place/);
+    await page.getByRole("list").evaluate(el => { el.style.transform = "none"; });
+    await check();
   }), { checkGraphics: false }));
 
 test("a visible project breadcrumb, not an off-camera heading or a mention, locates the person before restart", () =>

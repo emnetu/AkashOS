@@ -20,6 +20,10 @@ use crate::{
 pub(crate) const TEXT: usize = 600;
 const CHOICES: usize = 4;
 const FOUND: usize = 6;
+/// Lines before and after the one that proves a finding. An agent sometimes misses it by one.
+const AROUND: usize = 2;
+/// A longer one takes more room than it is worth.
+const AROUND_CHARS: usize = 120;
 /// Files that one choice can change.
 const EDITS: usize = 8;
 /// Lines that one choice can take away or write. All of them are shown, none is cut.
@@ -64,7 +68,8 @@ pub(crate) struct Finding {
     /// The file that shows it. Empty if no file does. The person then sees it as a guess.
     #[serde(default)]
     path: String,
-    /// The line that shows it, counted from 1. 0 if there is no file.
+    /// The one line that proves it, such as the condition or the value, not the line where
+    /// its function begins. Counted from 1. 0 if there is no file.
     #[serde(default)]
     line: usize,
 }
@@ -217,7 +222,7 @@ pub(crate) fn show(
     Ok(Some(place))
 }
 
-/// What an agent found out, each with the line that shows it.
+/// What an agent found out, each with the line that shows it and those around it.
 pub(crate) fn shown(
     copy: &Copy,
     found: &[Finding],
@@ -226,7 +231,7 @@ pub(crate) fn shown(
     let finding = |found: &Finding| {
         Ok(RunFinding {
             says: said(&found.says, TEXT),
-            place: show(copy, &found.path, found.line, 0, rests_on)?,
+            place: show(copy, &found.path, found.line, AROUND, rests_on)?.map(closer),
         })
     };
     found.iter().map(finding).collect()
@@ -286,6 +291,22 @@ fn excerpt(path: &str, text: &str, line: usize, context: usize) -> RunPlace {
         first_line: first as u32,
         lines: lines.map(|line| around(line, 0)).collect(),
     }
+}
+
+/// Leaves out the lines around it from a long one on, and empty ones at both ends.
+fn closer(mut place: RunPlace) -> RunPlace {
+    fn reach<'a>(lines: impl Iterator<Item = &'a String>) -> usize {
+        let short = lines.take_while(|line| line.chars().count() <= AROUND_CHARS);
+        let says = short.zip(1..).filter(|(line, _)| !blank(line));
+        says.last().map_or(0, |(_, count)| count)
+    }
+    let at = (place.line - place.first_line) as usize;
+    let before = reach(place.lines[..at].iter().rev());
+    let after = reach(place.lines[at + 1..].iter());
+    place.lines.truncate(at + 1 + after);
+    place.lines.drain(..at - before);
+    place.first_line = place.line - before as u32;
+    place
 }
 
 /// Makes these changes in `copy`, one after the other. Nothing is stored.
@@ -575,6 +596,26 @@ mod tests {
         assert_eq!(gap("_____ closes"), Some(("", " closes")));
         for none in ["When does it close?", "___", " ___ ", "from ___ to ___"] {
             assert_eq!(gap(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_finding_brings_the_lines_around_it_but_no_long_ones_and_no_empty_ends() {
+        let shown = |text: &str, line| {
+            let place = closer(excerpt("page.md", text, line, AROUND));
+            (place.first_line, place.line, place.lines.join("|"))
+        };
+        let long = "x".repeat(AROUND_CHARS + 1);
+        for (text, line, first, lines) in [
+            ("a\nb\nc\nd\ne\nf\n".into(), 3, 1, "a|b|c|d|e".into()),
+            ("a\nb\nc\nd\n".into(), 1, 1, "a|b|c".into()),
+            ("a\nb\nc\nd\n".into(), 4, 2, "b|c|d".into()),
+            ("a\n\nc\n\ne\n".into(), 3, 1, "a||c||e".into()),
+            ("\n \nc\nd\n\n".into(), 3, 3, "c|d".into()),
+            (format!("a\n{long}\nc\nd\n{long}\n"), 3, 3, "c|d".into()),
+            (format!("a\n{long}\nc\n"), 2, 1, format!("a|{long}|c")),
+        ] {
+            assert_eq!(shown(&text, line), (first, line as u32, lines), "{text}");
         }
     }
 
