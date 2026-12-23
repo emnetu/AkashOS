@@ -284,7 +284,10 @@ async fn what_an_agent_answers_about_a_project_stands_with_the_lines_that_show_i
     assert_eq!(shown.opens, Some(line));
     assert_eq!(
         shown.known(FieldName::Code),
-        Some(&Known::Code("sort();".into()))
+        Some(&Known::Lines {
+            from: 1,
+            lines: vec!["fn next() {".into(), "    sort();".into(), "}".into()],
+        })
     );
     let place = Deed::Go {
         place: project.place.clone(),
