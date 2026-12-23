@@ -3,100 +3,19 @@
 
 use std::fs;
 
-use akash_checkpoints::Checkpoints;
-use akash_kernel::LinuxKernel;
 use akash_proto::{
-    MayChange, ProjectId, RunAgent, RunAnswer, RunDetail, RunId, RunReply, RunStart, RunState,
+    MayChange, RunAgent, RunAnswer, RunDetail, RunReply, RunState,
     RunStepKind::{Changed, Finished, Looked, Read, Refused, Said, Started},
-    RunWith,
 };
-use akash_run::{Place, REMINDER, Runs, tools};
-use tempfile::TempDir;
+use akash_run::{REMINDER, tools};
 
 use super::*;
-use crate::Workers;
+use crate::providers::tests::shop::{HOURS, Shop};
 
 const LISTING: &str = "session.tools.getCurrentMetadata";
-const HOURS: &str = "friday = 7\nsaturday = 7\n";
 
-/// A small project, and the runs in it.
-struct Shop {
-    folder: TempDir,
-    agent: Arc<Agent>,
-    runs: Runs,
-}
-
-impl Shop {
-    fn new() -> Self {
-        Self::with_agent(agent())
-    }
-
-    fn with_agent(agent: Agent) -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let project = folder.path().join("shop");
-        fs::create_dir(&project).unwrap();
-        fs::write(project.join("hours.toml"), HOURS).unwrap();
-        let (data, keys) = (folder.path().join("data"), folder.path().join("keys"));
-        let kernel = LinuxKernel::new(data, keys, "127.0.0.1:0").unwrap();
-        let kernel: SharedKernel = Arc::new(kernel.with_project(project).unwrap());
-        let place = Place {
-            id: ProjectId("shop".into()),
-            project: kernel.projects()[0].clone(),
-        };
-        let agent = Arc::new(agent);
-        let workers = Arc::new(Workers::new(agent.clone()));
-        let checkpoints = Arc::new(Checkpoints::new(kernel.clone()));
-        let runs = Runs::open(kernel, vec![place], workers, checkpoints).unwrap();
-        Self {
-            folder,
-            agent,
-            runs,
-        }
-    }
-
-    fn start(&self) -> RunId {
-        self.start_with("Open later on Saturdays.", MayChange::Everything)
-    }
-
-    fn start_with(&self, task: &str, may_change: MayChange) -> RunId {
-        let run = self.runs.start(RunStart {
-            about: None,
-            may_change,
-            project_id: ProjectId("shop".into()),
-            task: task.into(),
-            with: RunWith::Model {
-                provider: ProviderId::Copilot,
-            },
-        });
-        run.unwrap().run_id
-    }
-
-    async fn until(&self, run: &RunId, state: RunState) -> RunDetail {
-        let done = |detail: &RunDetail| {
-            let now = &detail.run;
-            let at_work = matches!(now.state, RunState::Working | RunState::NeedsYou);
-            assert!(
-                at_work || now.state == state,
-                "{:?}: {:?}",
-                now.state,
-                now.because
-            );
-            now.state == state
-        };
-        self.until_it(run, done).await
-    }
-
-    async fn until_it(&self, run: &RunId, done: impl Fn(&RunDetail) -> bool) -> RunDetail {
-        let mut changed = self.runs.changed();
-        loop {
-            let detail = self.runs.get(run).unwrap();
-            if done(&detail) {
-                return detail;
-            }
-            let next = timeout(Duration::from_secs(600), changed.changed()).await;
-            next.expect("Nothing happens any more").unwrap();
-        }
-    }
+fn shop() -> Shop {
+    Shop::new(agent(), ProviderId::Copilot)
 }
 
 #[cfg(feature = "test-hooks")]
@@ -109,7 +28,7 @@ async fn local_shop() -> Shop {
         akash_proto::ProviderState::Disconnected
     );
     agent.providers.project_test = true;
-    Shop::with_agent(agent)
+    Shop::new(agent, ProviderId::Copilot)
 }
 
 #[cfg(feature = "test-hooks")]
@@ -243,7 +162,7 @@ async fn the_local_project_talker_can_be_stopped_in_mid_sentence() {
 /// One run, until the program has ended too.
 async fn run(script: &[(&'static str, Reply)], state: RunState) -> (RunDetail, State) {
     let stand_in = StandIn::new(script);
-    let shop = Shop::new();
+    let shop = shop();
     let run = shop.start();
     let detail = shop.until(&run, state).await;
     stand_in.until(|s| s.ended).await;
@@ -414,7 +333,7 @@ async fn a_run_says_so_when_its_conversation_stays_on_the_computer() {
         };
         let [playing] = playing(acts);
         let stand_in = StandIn::new(&[playing, ("session.delete", Refuse)]);
-        let shop = Shop::new();
+        let shop = shop();
         let run = shop.start();
         if stop {
             stand_in.until(|s| s.all(ASKING).count() == 1).await;
@@ -438,7 +357,7 @@ async fn stopping_and_signing_out_end_a_copilot_agent_in_mid_sentence() {
         let half = json!({"messageId": "said", "deltaContent": "I would sugg"});
         let acts = vec![Act::Tell("assistant.message_delta", half), Act::Hang];
         let stand_in = StandIn::new(&playing(acts));
-        let shop = Shop::new();
+        let shop = shop();
         let run = shop.start();
         let speaks = |detail: &RunDetail| detail.run.saying.is_some();
         shop.until_it(&run, speaks).await;
@@ -484,7 +403,7 @@ async fn a_question_can_wait_for_hours_but_a_silent_model_cannot() {
         "choices": [{"answer": "9", "effect": "Later."}, {"answer": "10", "effect": "Much later."}]
     });
     let stand_in = StandIn::new(&playing(vec![Act::Use("ask_person", question), Act::Hang]));
-    let shop = Shop::new();
+    let shop = shop();
     let run = shop.start();
     let asked = shop.until(&run, RunState::NeedsYou).await;
     sleep(Duration::from_secs(60 * 60)).await;
