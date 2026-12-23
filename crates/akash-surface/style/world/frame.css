@@ -44,6 +44,12 @@
   font-weight: 600;
 }
 
+/* A card and a short form are one large button with sentences in it. */
+.w :is(.w-card-go, .w-short) {
+  justify-content: start;
+  white-space: normal;
+}
+
 /* The two lines around the window */
 
 .w-rail,
