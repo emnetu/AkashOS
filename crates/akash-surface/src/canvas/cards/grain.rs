@@ -20,14 +20,24 @@ pub struct Shape {
     weight: f32,
     /// In `--picked` and not in `--grain`.
     picked: bool,
+    /// How far from the left and from the right end it takes to be all there.
+    fade: (f32, f32),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum Form {
     /// The ground under a line, written the way `akash_figures` writes a path.
     Hill { line: String, foot: f32 },
-    /// Round and upright. The lowest part of it, up to `mist` of its height, gives out.
-    Column { place: Rect, round: f32, mist: f32 },
+    /// Round and upright, like a cord.
+    Column { place: Rect, round: f32 },
+    /// Sand that has fallen from a level line, less and less of it on the way down.
+    Fall { place: Rect },
+    /// The line itself, crisp, over everything else.
+    Thread {
+        line: String,
+        wide: f32,
+        dashed: bool,
+    },
 }
 
 impl Shape {
@@ -38,12 +48,34 @@ impl Shape {
         })
     }
 
-    pub fn column((x, y, w, h): (f64, f64, f64, f64), round: f32, mist: f32) -> Self {
+    pub fn column((x, y, w, h): (f64, f64, f64, f64), round: f32) -> Self {
         let [x, y, w, h] = [x, y, w, h].map(|n| n as f32);
         Self::new(Form::Column {
             place: Rect { x, y, w, h },
             round,
-            mist,
+        })
+    }
+
+    pub fn fall((x, y, w, h): (f64, f64, f64, f64)) -> Self {
+        let [x, y, w, h] = [x, y, w, h].map(|n| n as f32);
+        Self::new(Form::Fall {
+            place: Rect { x, y, w, h },
+        })
+    }
+
+    pub fn thread(line: &str, wide: f32) -> Self {
+        Self::new(Form::Thread {
+            line: line.into(),
+            wide,
+            dashed: false,
+        })
+    }
+
+    pub fn dashed(line: &str, wide: f32) -> Self {
+        Self::new(Form::Thread {
+            line: line.into(),
+            wide,
+            dashed: true,
         })
     }
 
@@ -52,16 +84,27 @@ impl Shape {
             form,
             weight: 1.0,
             picked: false,
+            fade: (0.0, 0.0),
         }
     }
 
     pub fn weigh(self, weight: f32) -> Self {
-        Self { weight, ..self }
+        Self {
+            weight: self.weight * weight,
+            ..self
+        }
     }
 
-    #[expect(dead_code, reason = "columns of a chart are next")]
     pub fn pick(self, picked: bool) -> Self {
         Self { picked, ..self }
+    }
+
+    /// Lets the ends give out, for a line that goes on where nobody is looking.
+    pub fn fade(self, left: f32, right: f32) -> Self {
+        Self {
+            fade: (left, right),
+            ..self
+        }
     }
 }
 
@@ -122,7 +165,20 @@ fn draw(canvas: &HtmlCanvasElement, full: (f32, f32), shapes: &[Shape]) {
                 Lump::of(shape, place, colour, columns, size, light)
             })
             .collect();
-        Box::new(move |rows| fall(&lumps, columns, rows, size, light))
+        let threads: Vec<Thread> = shapes
+            .iter()
+            .filter_map(|shape| {
+                let colour = if shape.picked { picked } else { plain };
+                Thread::of(shape, colour, columns, size)
+            })
+            .collect();
+        Box::new(move |rows| {
+            let mut pixels = fall(&lumps, columns, rows.clone(), size, light);
+            for thread in &threads {
+                thread.lay(&mut pixels, columns, rows.clone(), size);
+            }
+            pixels
+        })
     });
 }
 
@@ -148,10 +204,14 @@ struct Lump {
     /// How much grain the light leaves there, from 0 to 1.
     full: Vec<f32>,
     highest: f32,
-    mist: f32,
+    /// How much of the height thins out, and what is left at the very foot.
+    mist: (f32, f32),
+    /// How uneven it is.
+    cloud: f32,
     /// What changes with depth, one entry for every row below the top.
     depth: Vec<Depth>,
-    weight: f32,
+    /// How much of its weight it has, one entry for every column.
+    weight: Vec<f32>,
     colour: [f32; 3],
     seed: usize,
 }
@@ -177,15 +237,26 @@ impl Lump {
         size: f32,
         light: Light,
     ) -> Option<Self> {
+        let column = |x: f32| ((x / size - 0.5).ceil().max(0.0) as usize).min(columns);
         let (first, top, foot, full, mist) = match &shape.form {
             Form::Hill { line, foot } => {
                 let (first, top, apart) = ridge(line, columns, size)?;
                 let full = shaded(&top, (apart * 1.3).clamp(8.0, 24.0), size, light);
                 let foot = vec![*foot; top.len()];
-                (first, top, foot, full, 0.8)
+                (first, top, foot, full, (0.8, 0.06))
             }
-            Form::Column { place, round, mist } => {
-                let column = |x: f32| ((x / size - 0.5).ceil().max(0.0) as usize).min(columns);
+            Form::Fall { place } => {
+                let (from, to) = (column(place.x), column(place.x + place.w));
+                let across = to - from;
+                (
+                    from,
+                    vec![place.y; across],
+                    vec![place.y + place.h; across],
+                    vec![0.8; across],
+                    (1.0, 0.2),
+                )
+            }
+            Form::Column { place, round } => {
                 let (from, to) = (column(place.x), column(place.x + place.w));
                 let across: Vec<f32> = (from..to)
                     .map(|i| (i as f32 + 0.5) * size - place.x)
@@ -195,21 +266,22 @@ impl Lump {
                     let inside = (round - x.min(place.w - x)).max(0.0);
                     round - (round * round - inside * inside).sqrt()
                 };
-                let foot = if *mist > 0.0 { 0.0 } else { 1.0 };
                 (
                     from,
                     across.iter().map(|x| place.y + corner(x)).collect(),
                     across
                         .iter()
-                        .map(|x| place.y + place.h - corner(x) * foot)
+                        .map(|x| place.y + place.h - corner(x))
                         .collect(),
                     across.iter().map(|x| rounded(x / place.w, light)).collect(),
-                    *mist,
+                    (0.0, 1.0),
                 )
             }
+            Form::Thread { .. } => return None,
         };
         let highest = top.iter().copied().fold(f32::INFINITY, f32::min);
         let high = foot.first()? - highest;
+        let foot_len = foot.len();
         let hill = matches!(shape.form, Form::Hill { .. });
         let raked = 0.2 * ease((high - 60.0) / 100.0);
         let depth = (0..(high / size) as usize + 2)
@@ -238,8 +310,13 @@ impl Lump {
             full,
             highest,
             mist,
+            cloud: if matches!(shape.form, Form::Fall { .. }) {
+                0.1
+            } else {
+                0.3
+            },
             depth,
-            weight: shape.weight,
+            weight: faded(shape, foot_len, size),
             colour,
             seed: place * 31 + 7,
         })
@@ -251,7 +328,7 @@ impl Lump {
         let clouds: Vec<f32> = (0..self.top.len() / CLOUD + 2)
             .map(|i| {
                 let x = (self.first + i * CLOUD) as f32 * size;
-                1.0 + 0.3 * wander(x / 60.0, y / 34.0, self.seed as u32)
+                1.0 + self.cloud * wander(x / 60.0, y / 34.0, self.seed as u32)
             })
             .collect();
         let last = self.top.len().saturating_sub(1) as f32;
@@ -265,17 +342,138 @@ impl Lump {
             let depth = self.depth[(deep.max(0.0) as usize).min(self.depth.len() - 1)];
             let full = self.full[(i as f32 + depth.along).clamp(0.0, last) as usize];
             let full = 0.5 + (full - 0.5) * depth.clear;
-            let body = (foot - top).max(LOW) * self.mist;
+            let body = (foot - top).max(LOW) * self.mist.0;
             let mist = if body > 0.0 {
-                1.0 - 0.94 * ease((y - foot + body) / body)
+                1.0 - (1.0 - self.mist.1) * ease((y - foot + body) / body)
             } else {
                 1.0
             };
             let (left, on) = (i / CLOUD, (i % CLOUD) as f32 / CLOUD as f32);
             let cloud = clouds[left] + (clouds[left + 1] - clouds[left]) * on;
             let amount = LEAST + (MOST - LEAST) * full * (0.85 + 0.15 * full) + depth.crest;
-            (amount * mist * depth.raked * cloud * self.weight).clamp(0.0, 1.0) * edge
+            (amount * mist * depth.raked * cloud * self.weight[i]).clamp(0.0, 1.0) * edge
         })
+    }
+}
+
+/// How much of a shape there is at every column, with its ends giving out.
+fn faded(shape: &Shape, count: usize, size: f32) -> Vec<f32> {
+    let (left, right) = shape.fade;
+    let share = |far: f32, over: f32| {
+        if over > 0.0 {
+            ease(far * size / over)
+        } else {
+            1.0
+        }
+    };
+    (0..count)
+        .map(|i| shape.weight * share(i as f32, left) * share((count - i) as f32, right))
+        .collect()
+}
+
+const DASH: f32 = 3.5;
+const APART: f32 = 4.5;
+
+/// A crisp line. Everything is in pixels of the canvas.
+struct Thread {
+    first: usize,
+    top: Vec<f32>,
+    slope: Vec<f32>,
+    /// The highest and the lowest it is around each column, so that a steep line stops
+    /// at its peak.
+    reach: Vec<(f32, f32)>,
+    /// How far along the line each column is, when it is dashed.
+    along: Option<Vec<f32>>,
+    weight: Vec<f32>,
+    half: f32,
+    size: f32,
+    colour: [f32; 3],
+}
+
+impl Thread {
+    fn of(shape: &Shape, colour: [f32; 3], columns: usize, size: f32) -> Option<Self> {
+        let Form::Thread { line, wide, dashed } = &shape.form else {
+            return None;
+        };
+        let (first, top, _) = ridge(line, columns, size)?;
+        let top: Vec<f32> = top.into_iter().map(|y| y / size).collect();
+        let last = top.len() - 1;
+        let slope: Vec<f32> = (0..=last)
+            .map(|i| {
+                let (from, to) = (i.saturating_sub(1), (i + 1).min(last));
+                let slope = (top[to] - top[from]) / (to - from).max(1) as f32;
+                if slope.is_finite() { slope } else { 0.0 }
+            })
+            .collect();
+        let half = wide / 2.0 / size;
+        let near = half.ceil() as usize + 1;
+        let reach = (0..=last)
+            .map(|i| {
+                let near = &top[i.saturating_sub(near)..=(i + near).min(last)];
+                let near = near.iter().filter(|y| y.is_finite());
+                near.fold((f32::INFINITY, f32::NEG_INFINITY), |(high, low), y| {
+                    (high.min(*y), low.max(*y))
+                })
+            })
+            .collect();
+        let along = dashed.then(|| {
+            let mut so_far = 0.0;
+            slope
+                .iter()
+                .map(|slope| {
+                    so_far += slope.hypot(1.0);
+                    so_far
+                })
+                .collect()
+        });
+        Some(Self {
+            weight: faded(shape, top.len(), size),
+            first,
+            top,
+            slope,
+            reach,
+            along,
+            half,
+            size,
+            colour,
+        })
+    }
+
+    /// How much of a pixel it covers.
+    fn covers(&self, i: usize, y: f32) -> f32 {
+        let (off, long) = (y - self.top[i], self.slope[i].hypot(1.0));
+        let edge = self.slope[i].abs().max(1.0);
+        let (high, low) = self.reach[i];
+        let cover = (self.half * long - off.abs()) / edge;
+        let cover = cover.min(y - high + self.half).min(low + self.half - y);
+        let cover = (cover + 0.5).clamp(0.0, 1.0);
+        let Some(along) = self.along.as_ref().filter(|_| cover > 0.0) else {
+            return cover;
+        };
+        let (dash, period) = (DASH / self.size, (DASH + APART) / self.size);
+        let at = (along[i] + off * self.slope[i] / long).rem_euclid(period);
+        cover * (at.min(dash - at) + 0.5).clamp(0.0, 1.0)
+    }
+
+    /// Lays it over some rows that already have their grain.
+    fn lay(&self, pixels: &mut [u8], columns: usize, rows: Range<usize>, size: f32) {
+        debug_assert!((size - self.size).abs() < f32::EPSILON);
+        for (row, line) in rows.zip(pixels.chunks_exact_mut(columns * 4)) {
+            let y = row as f32 + 0.5;
+            let (under, _) = line[self.first * 4..].as_chunks_mut::<4>();
+            for (i, under) in under.iter_mut().take(self.top.len()).enumerate() {
+                let over = self.covers(i, y) * self.weight[i];
+                if over <= 0.0 {
+                    continue;
+                }
+                let below = f32::from(under[3]) / 255.0 * (1.0 - over);
+                let whole = over + below;
+                for (part, colour) in under.iter_mut().zip(self.colour) {
+                    *part = ((colour * over + f32::from(*part) * below) / whole) as u8;
+                }
+                under[3] = (whole * 255.0) as u8;
+            }
+        }
     }
 }
 
@@ -421,8 +619,51 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_is_as_wide_on_a_slope_as_on_the_flat() {
+        // Flat for 40 pixels, then down at 45 degrees.
+        let line = "M0 10 C13.333 10 26.667 10 40 10 C53.333 23.333 66.667 36.667 80 50";
+        let across = |x: usize, shape: &Shape| {
+            let thread = Thread::of(shape, [9.0; 3], 80, 1.0).expect("a line");
+            (0..60)
+                .map(|y| thread.covers(x, y as f32 + 0.5))
+                .sum::<f32>()
+        };
+        let whole = Shape::thread(line, 2.0);
+        assert!((across(20, &whole) - 2.0).abs() < 0.05);
+        assert!((across(60, &whole) - 2.0 * 2.0_f32.sqrt()).abs() < 0.05);
+        // Going up nearly straight, every row still gets its two pixels.
+        let steep = "M0 100 C3.333 66.667 6.667 33.333 10 0";
+        let thread = Thread::of(&Shape::thread(steep, 2.0), [9.0; 3], 10, 1.0).expect("a line");
+        for y in 20..80 {
+            let across: f32 = (0..10).map(|x| thread.covers(x, y as f32 + 0.5)).sum();
+            assert!((1.6..2.4).contains(&across), "{y} {across}");
+        }
+        let dashed = Shape::dashed(line, 2.0);
+        let inked = (0..40).filter(|x| across(*x, &dashed) > 1.0).count();
+        assert!((14..24).contains(&inked), "{inked}");
+    }
+
+    #[test]
+    fn a_steep_line_stops_at_its_peak() {
+        let peak = "M0 140 C3 106 7 40 10 40 C13 40 17 106 20 140";
+        let thread = Thread::of(&Shape::thread(peak, 2.0), [9.0; 3], 20, 1.0).expect("a line");
+        let inked = |y: usize| (0..20).any(|x| thread.covers(x, y as f32 + 0.5) > 0.0);
+        assert!(!(0..38).any(inked));
+        let foot = thread.top[0] as usize;
+        assert!(foot > 125 && (42..foot).all(inked));
+    }
+
+    #[test]
+    fn ends_give_out() {
+        let shape = Shape::thread("M0 5 C33 5 67 5 100 5", 2.0).fade(20.0, 0.0);
+        let shown = faded(&shape, 100, 1.0);
+        assert!(shown[0] < 0.01 && shown[10] > 0.4 && shown[10] < 0.6);
+        assert_eq!((shown[30], shown[99]), (1.0, 1.0));
+    }
+
+    #[test]
     fn a_column_stays_in_its_place() {
-        let shape = Shape::column((10.0, 5.0, 12.0, 30.0), 6.0, 0.0);
+        let shape = Shape::column((10.0, 5.0, 12.0, 30.0), 6.0);
         let lump = Lump::of(&shape, 0, [9.0; 3], 40, 1.0, DAY).expect("a column");
         let pixels = fall(&[lump], 40, 0..40, 1.0, DAY);
         let (grains, _) = pixels.as_chunks::<4>();

@@ -62,13 +62,14 @@
   line-height: 1.4;
 }
 .todo-title span {
-  background: linear-gradient(var(--hue) 0 0) 0 56% / 0% 1.5px no-repeat;
+  text-decoration: line-through 1.5px transparent;
+  text-decoration-skip-ink: none;
   transition:
-    background-size var(--bloom) var(--settle),
+    text-decoration-color var(--bloom),
     color var(--bloom);
 }
 [data-done="true"] .todo-title span {
-  background-size: 100% 1.5px;
+  text-decoration-color: var(--hue);
   color: var(--ink-3);
 }
 .todo-open:hover .todo-title {
