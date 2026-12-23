@@ -27,6 +27,26 @@ async fn post(app: &Router, path: &str, body: Value) -> Answer {
     send(app, request(path, body)).await
 }
 
+async fn next_file_change(app: &Router, watch: Value) -> Value {
+    use futures_util::StreamExt;
+    use tokio::time::{Duration, timeout};
+
+    let req = request("/api/stream", json!({"files":[watch]}));
+    let response = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut events = response.into_body().into_data_stream();
+    let first = timeout(Duration::from_secs(20), events.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let event: Value = serde_json::from_slice(&first).unwrap();
+    assert_eq!(event["source"], "file");
+    assert_eq!(event["kind"], "changed");
+    assert!(event.get("text").is_none());
+    event
+}
+
 async fn boot(app: &Router) -> Boot {
     call(app, Method::GET, "/api/boot", "").await.json()
 }
@@ -172,8 +192,11 @@ async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
         sleep(Duration::from_millis(50)).await;
         fs::write(&path, "other").unwrap();
     };
-    let (changed, ()) = tokio::join!(post(&app, "/api/live/watch", watch), edit);
-    let changed = changed.json::<ProjectFile>();
+    let (event, ()) = tokio::join!(next_file_change(&app, watch), edit);
+    let changed = post(&app, "/api/live/read", file.clone())
+        .await
+        .json::<ProjectFile>();
+    assert_eq!(event["revision"], changed.revision);
     assert_eq!(changed.text, "other");
     let stale = post(&app, "/api/live/save", save(river, &first.revision)).await;
     assert_eq!(stale.status, StatusCode::CONFLICT);
@@ -187,6 +210,46 @@ async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
     assert_eq!(saved.body, read.body);
     assert_eq!(fs::read(&path).unwrap(), b"saved");
     assert_eq!(fs::read(&other).unwrap(), b"first");
+}
+
+#[tokio::test]
+async fn file_streams_reject_duplicate_or_private_cursors_and_end_stale_grants_alone() {
+    let (tmp, kernel) = projects();
+    let app = granted(kernel, tmp.path()).await;
+    let project = &boot(&app).await.live.projects[0].project_id;
+    let file = json!({"project_id":project,"path":"book","revision":"0".repeat(64)});
+    let duplicates = post(&app, "/api/stream", json!({"files":[file, file]})).await;
+    assert_eq!(duplicates.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let mut private = file.clone();
+    private["path"] = json!(".env");
+    let refused = post(&app, "/api/stream", json!({"files":[private]})).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let mut gone = file;
+    gone["project_id"] = json!("missing");
+    let mixed = post(
+        &app,
+        "/api/stream",
+        json!({
+            "terminals":[{"session_id":"missing"}], "files":[gone]
+        }),
+    )
+    .await;
+    let events = std::str::from_utf8(&mixed.body)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 2);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["source"] == "terminal" && e["type"] == "ended")
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["source"] == "file" && e["kind"] == "ended")
+    );
 }
 
 #[tokio::test]

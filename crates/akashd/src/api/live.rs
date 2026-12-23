@@ -5,7 +5,7 @@ mod code;
 use akash_live::Error;
 use akash_proto::{
     OpenFile, PartialInput, ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository,
-    TerminalClose, TerminalInput, TerminalOpen, TerminalResize, TerminalSession, WatchFile,
+    TerminalClose, TerminalInput, TerminalOpen, TerminalResize, TerminalSession,
 };
 use axum::{
     Json,
@@ -26,7 +26,6 @@ pub(super) fn routes(api: Routes) -> Routes {
         .route("/api/live/terminal/close", post(close).layer(SMALL))
         .route("/api/live/list", post(list).layer(SMALL))
         .route("/api/live/read", post(read).layer(SMALL))
-        .route("/api/live/watch", post(watch).layer(SMALL))
         .route("/api/live/repository", post(repository).layer(SMALL))
 }
 
@@ -96,13 +95,6 @@ async fn list(
 
 async fn read(State(s): Shared, Body(request): Body<OpenFile>) -> Reply<Json<ProjectFile>> {
     Ok(Json(s.live.read(request).await?))
-}
-
-async fn watch(State(s): Shared, Body(request): Body<WatchFile>) -> Reply<Response> {
-    Ok(match s.live.watch(request).await? {
-        Some(file) => Json(file).into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
-    })
 }
 
 async fn repository(State(s): Shared, Body(request): Body<ProjectRef>) -> Reply<Json<Repository>> {

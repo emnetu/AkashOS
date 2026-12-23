@@ -6,13 +6,12 @@ use std::{
     collections::VecDeque,
     io,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use akash_kernel::{Project, private_project_path};
 use akash_proto::{
     CreatePath, DeletePath, FileRevision, OpenFile, ProjectEntry, ProjectFile, ProjectId,
-    ProjectPath, RenamePath, SaveConflict, SaveFile, WatchFile,
+    ProjectPath, RenamePath, SaveConflict, SaveFile,
 };
 use sha2::{Digest, Sha256};
 
@@ -268,28 +267,6 @@ impl Workspace {
             Ok(())
         })
         .await
-    }
-
-    /// Watch only while someone has a file open. Compare content, not timestamps:
-    /// two saves in one filesystem tick can have the same size and date.
-    pub async fn watch(&self, request: WatchFile) -> Result<Option<ProjectFile>> {
-        self.project(&request.project_id)?;
-        let _watch = self.watches.try_acquire().map_err(|_| Error::Busy)?;
-        let path = OpenFile {
-            project_id: request.project_id,
-            path: request.path,
-            allow_private: request.allow_private,
-        };
-        for tick in 0..=20 {
-            if tick != 0 {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-            let current = self.read(path.clone()).await?;
-            if current.revision != request.revision {
-                return Ok(Some(current));
-            }
-        }
-        Ok(None)
     }
 }
 

@@ -3,13 +3,15 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{SessionId, TerminalCursor, TerminalEvent};
+use crate::{FileEvent, SessionId, TerminalCursor, TerminalEvent, WatchFile};
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StreamRequest {
     #[serde(default)]
     pub terminals: Vec<TerminalCursor>,
+    #[serde(default)]
+    pub files: Vec<WatchFile>,
 }
 
 /// One JSON object per line. Sources advance and end independently.
@@ -20,5 +22,9 @@ pub enum StreamEvent {
         session_id: SessionId,
         #[serde(flatten)]
         event: TerminalEvent,
+    },
+    File {
+        #[serde(flatten)]
+        event: FileEvent,
     },
 }

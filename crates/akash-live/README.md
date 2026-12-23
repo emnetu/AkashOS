@@ -55,7 +55,7 @@ command. The service drains each PTY even with no listeners.
 
 Use **one `POST /api/stream` per window**, with
 `{"terminals":[{"session_id":"...","after":0},...]}`. The response is
-`application/x-ndjson`. Each line has `source:"terminal"`, `session_id`,
+`application/x-ndjson`. Each terminal line has `source:"terminal"`, `session_id`,
 `seq` and `type`. A stale ID gets `ended` (seq 0) without affecting its
 neighbors. Cancel and replace the request when the visible set changes.
 Pass each terminal's last processed `seq` as `after` independently. Other
@@ -104,7 +104,6 @@ and local repository all use the same files. There is no export or copy step.
 | `create` | Optional `text` or `directory: true` | New file, or 204 for a folder |
 | `rename` | `to`, plus `revision` or `directory: true` | File with a new revision, or 204 |
 | `delete` | `revision` or `directory: true` | 204 |
-| `watch` | `revision` from `read` | Changed `{text, revision}`, or 204 after 20 s |
 
 Revisions are bound to the grant, path and bytes. No create or rename
 replaces an existing entry. File mutations require editable text and its
@@ -120,11 +119,17 @@ checks the current revision. `Workspace::with_checkpoints` accepts a
 By default the last 64 versions are kept in service memory only, lost
 when the service closes.
 
-Long-poll while a file is open. Polling reads at one-second intervals; a
-change to the bytes counts even if the timestamp and size stay the same.
-A deleted file returns 404. Saves recheck the current bytes after flushing
+Saves recheck the current bytes and permissions after flushing
 the draft, then atomically replace the original. An external editor is not
 locked out between the final check and the rename.
+
+Add `files: [{project_id, path, revision, allow_private?}]` to the **same**
+`POST /api/stream` as terminals. One reader handles up to 32 open files per
+window (eight windows). It compares bytes immediately and every half second,
+deferring if all file workers are busy. Each `source: "file"` event has
+`project_id`, `path` and `kind`: `changed` with a new `revision`, `missing`,
+`unavailable` or `ended`. No text. Read on demand, never replace unsaved
+edits automatically. Recreating a missing file also emits `changed`.
 
 `size` counts bytes. `changed` includes staged, unstaged and untracked changes,
 also below a folder; null means unknown, **not** clean. Decorations yield to
@@ -207,6 +212,25 @@ worktree, 4 MiB index, 64 packs, 32 MiB compressed objects and pack indexes,
 32 MiB decoded objects (2 MiB each), and 64 MiB of working files (8 MiB each).
 Over-limit metadata returns 413, malformed or unsupported data 422. Only
 the test fixtures and commands explicitly run in the terminal use Git itself.
+
+### Developer round
+
+Build `akashd` with an embedded surface. The ignored loopback test uses
+`AKASHD_EXE`, port 17812 (`AKASH_ROUND_PORT` overrides it) and a new data
+and keys folder under the Cargo target. Git only prepares an independent
+copy. No actual checkout is granted or modified.
+
+```powershell
+$env:AKASH_EMBED_SURFACE = (Resolve-Path 'crates\akashd\lab\live').Path
+cargo build --release -p akashd
+$env:AKASHD_EXE = Join-Path $env:CARGO_TARGET_DIR 'release\akashd.exe'
+cargo test -p akash-live --test round -- --ignored --nocapture
+```
+
+It times the first matching name and word in the copy and a 20,000-file
+fixture, edits a source file, checks the exact words in the Git diff, undoes
+the save, observes six external changes on a single stream, and checks a
+separate grant with hostile names, links, oversized and non-text files.
 
 ## Linux worker
 

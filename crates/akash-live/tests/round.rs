@@ -1,6 +1,7 @@
 //! Opt-in loopback exercise. Only disposable copies are granted to akashd.
 
 use std::{
+    collections::BTreeSet,
     env, fs,
     net::TcpListener,
     path::Path,
@@ -116,8 +117,12 @@ impl Window {
     }
 
     async fn call(&self, route: &str, body: Value) -> reqwest::Response {
+        self.request(&format!("live/{route}"), body).await
+    }
+
+    async fn request(&self, route: &str, body: Value) -> reqwest::Response {
         self.client
-            .post(format!("{}/api/live/{route}", self.origin))
+            .post(format!("{}/api/{route}", self.origin))
             .header("origin", &self.origin)
             .header(WINDOW_HEADER, &self.proof)
             .json(&body)
@@ -159,6 +164,77 @@ impl Window {
                 .await;
         }
         start.elapsed().as_secs_f64() * 1000.0
+    }
+
+    async fn external_changes(
+        &self,
+        root: &Path,
+        project: &Value,
+        path: &str,
+        revision: &Value,
+        large: &Value,
+    ) {
+        let mut files = vec![json!({"project_id":project, "path":path, "revision":revision})];
+        let mut pending = BTreeSet::from([path.to_owned()]);
+        for i in 0..5 {
+            let name = format!("package-000/renderer-{i:03}.rs");
+            let mut cursor = json!({"project_id":large,"path":name});
+            let read = self.post("read", cursor.clone()).await;
+            cursor["revision"] = read["revision"].clone();
+            pending.insert(name);
+            files.push(cursor);
+        }
+        let edits = async {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            let start = Instant::now();
+            for cursor in &files {
+                let base = if cursor["project_id"] == *project {
+                    "copy"
+                } else {
+                    "large"
+                };
+                fs::write(
+                    root.join(base).join(cursor["path"].as_str().unwrap()),
+                    "external",
+                )
+                .unwrap();
+            }
+            start
+        };
+        let request = self.request("stream", json!({"files":files}));
+        let (response, start) = tokio::join!(request, edits);
+        let mut response = response.error_for_status().unwrap();
+        let mut buffer = Vec::new();
+        while !pending.is_empty() {
+            let chunk = response
+                .chunk()
+                .await
+                .unwrap()
+                .expect("file stream stopped");
+            buffer.extend_from_slice(&chunk);
+            while let Some(end) = buffer.iter().position(|&b| b == b'\n') {
+                let event: Value = serde_json::from_slice(&buffer[..end]).unwrap();
+                buffer.drain(..=end);
+                assert_eq!(event["source"], "file");
+                assert_eq!(event["kind"], "changed");
+                assert!(event.get("text").is_none());
+                assert!(pending.remove(event["path"].as_str().unwrap()));
+                let current = self
+                    .post(
+                        "read",
+                        json!({
+                            "project_id":event["project_id"], "path":event["path"]
+                        }),
+                    )
+                    .await;
+                assert_eq!(current["revision"], event["revision"]);
+                assert_eq!(current["text"], "external");
+            }
+        }
+        println!(
+            "six edits noticed and reread on one subscription: {:.1} ms",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
     }
 }
 
@@ -350,6 +426,9 @@ async fn developer_round() {
     println!(
         "round (ms): read={read_ms:.1}, save={save_ms:.1}, diff={diff_ms:.1}, undo={undo_ms:.1}"
     );
+    window
+        .external_changes(root, &project, path, &restored["revision"], &large)
+        .await;
 
     let entries = window
         .post("list", json!({"project_id":hostile,"path":""}))
