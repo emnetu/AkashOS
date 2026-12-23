@@ -1,19 +1,49 @@
 //! The three areas that stand on the frame, and the one file that knows all of them.
 //!
-//! An area is a folder with a [`Body`] of its own, which is everything it can stand in the
-//! world, and a few functions. The frame calls them here and nowhere else, so people can
-//! work in different areas without touching the same file.
+//! An area is a folder with a `Body` and a few functions. The frame calls them here and
+//! nowhere else, so people work in different areas without touching the same file.
+//!
+//! **A thing.** Add a variant to your `Body`, with a `size` (a height of 0 is as tall as it
+//! turns out) and a `draw`. Then stand it in the world:
+//! - [`World::open`]: beside what it is about, because someone asked for it. An `id` that is
+//!   already open is gone to instead. [`World::open_in`] does it in a place nobody is in.
+//! - `things_in`: it always stands in a project. Asked when somebody first comes near.
+//! - [`World::furnish`]: it joins them later.
+//!
+//! Open it at once and fill it when the service has answered, because opening takes the
+//! focus. Room, movement, focus, `Esc` and the way back come by themselves. In what you
+//! draw, `data-first` marks where writing starts, `data-field="name"` what may have the
+//! caret and be drawn anew, `data-keys="own"` what wants every key (a terminal: then only
+//! `F8`, `Ctrl+K` and `Shift+Esc` still belong to the world), and `data-drag` what moves
+//! the world. `thing.title` and `thing.line` can change at any time.
+//!
+//! **A key.** Keys of a thing belong into what it draws, with `on:keydown`. A key that works
+//! anywhere goes into your `press`, which says whether it took it, and into your `KEYS`, so
+//! that people can find it.
+//!
+//! **An entry in the asking field.** Return an [`Offer`] from your `offers` when the words
+//! [`fit`](Words::fit) its label. Its deed arrives in your `run`, exactly as if a button had
+//! been pressed.
+//!
+//! **Something that changes by itself.** Ask for it in `wants`, with the last cursor you
+//! have, and take it in `hears`. Call `world.stream.listen_again()` when you want something
+//! else. Never open a connection of your own that stays open.
+//!
+//! Routes without a function of their own: [`live::get`](crate::live::get) and
+//! [`live::post`](crate::live::post). Class names begin with `w-work`, `w-agents` or
+//! `w-system`, and all values come from `style/world/look.css`.
 
-use akash_proto::Deed;
+use akash_proto::{Deed, Offer};
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
-    agents, answers, sample,
+    agents, answers, help, sample,
     state::{New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
     system, work,
 };
+pub use super::{ask::words::Words, input::Pressed};
 
 /// What a thing contains.
 #[derive(Clone)]
@@ -22,6 +52,7 @@ pub enum Body {
     Agents(agents::Body),
     Work(work::Body),
     Answer(answers::Body),
+    Help(help::Body),
     Sample(sample::Body),
 }
 
@@ -33,6 +64,7 @@ impl Body {
             Body::Agents(body) => body.size(),
             Body::Work(body) => body.size(),
             Body::Answer(body) => body.size(),
+            Body::Help(body) => body.size(),
             Body::Sample(body) => body.size(),
         }
     }
@@ -43,6 +75,7 @@ impl Body {
             Body::Agents(body) => body.draw(world, thing),
             Body::Work(body) => body.draw(world, thing),
             Body::Answer(body) => body.draw(world, thing),
+            Body::Help(body) => body.draw(world, thing),
             Body::Sample(body) => body.draw(world, thing),
         }
     }
@@ -50,7 +83,6 @@ impl Body {
 
 /// What stands in a project. The first is the work itself, the next two stand beside it,
 /// and the rest wait underneath. Asked once, when somebody comes near for the first time.
-/// More can be added later with [`World::furnish`].
 pub fn things_in(world: World, place: Place) -> Vec<New> {
     let mut things = work::things_in(world, place);
     things.extend(agents::things_in(world, place));
@@ -62,6 +94,25 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     system::run(world, deed)
         .and_then(|deed| agents::run(world, deed))
         .and_then(|deed| work::run(world, deed))
+}
+
+/// Whether an area took a key that works anywhere.
+pub fn press(world: World, key: &Pressed) -> bool {
+    work::press(world, key) || agents::press(world, key) || system::press(world, key)
+}
+
+/// The keys of the areas, as the page about keys shows them: what to press, and what it
+/// does.
+pub fn keys() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    work::KEYS.iter().chain(agents::KEYS).chain(system::KEYS)
+}
+
+/// What can be done where someone is and fits the words. Without words, everything.
+pub fn offers(world: World, words: &Words) -> Vec<Offer> {
+    let mut offers = work::offers(world, words);
+    offers.extend(agents::offers(world, words));
+    offers.extend(system::offers(world, words));
+    offers
 }
 
 /// What the areas want to hear from the window's one stream.

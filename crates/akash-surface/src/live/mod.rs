@@ -8,10 +8,11 @@ mod stream;
 use akash_proto::{
     Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemId, Notice,
     NoticeReason, PlaceId, Placement, PlacementContent, ProviderId, ProviderStatus, Settings, Spot,
-    Stage, Viewpoint, World,
+    Stage, StreamEvent, StreamRequest, Viewpoint, World,
 };
 use gloo_net::http::Request;
 use leptos::prelude::*;
+use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController, AbortSignal};
 
@@ -20,7 +21,10 @@ use crate::{
     shell::{Phase, Shell},
 };
 pub use entry::{Reopen, window_open};
+pub use http::Refused;
 use stream::Answer;
+
+const NO_SERVICE: &str = "A preview has no service to ask.";
 
 #[derive(Clone, Copy)]
 pub struct Connection {
@@ -235,6 +239,43 @@ pub async fn put_place(id: &PlaceId, spot: Spot) -> Result<(), String> {
     http::send(Request::put(&path).json(&spot))
         .await
         .map(|_| ())
+}
+
+/// Everything that changes by itself, one event at a time. Returns when the service has
+/// nothing left to say. A window has one of these open at most: `world/stream.rs`.
+pub async fn follow(
+    request: &StreamRequest,
+    signal: &AbortSignal,
+    heard: impl FnMut(StreamEvent),
+) -> Result<(), String> {
+    if preview() {
+        return Err(NO_SERVICE.into());
+    }
+    http::follow(request, signal, heard).await
+}
+
+/// A route that has no function of its own here, for the areas of the world. An empty
+/// reply reads as `()`, or as `None`.
+#[allow(dead_code)]
+pub async fn get<A: DeserializeOwned>(path: &str) -> Result<A, Refused> {
+    if preview() {
+        return Err(NO_SERVICE.into());
+    }
+    http::get(path).await
+}
+
+/// The same for a question with a body: `post("/api/live/read", &OpenFile { .. }, None)`.
+/// Aborting `signal` stops the work in the service too.
+#[allow(dead_code)]
+pub async fn post<A: DeserializeOwned>(
+    path: &str,
+    question: &impl Serialize,
+    signal: Option<&AbortSignal>,
+) -> Result<A, Refused> {
+    if preview() {
+        return Err(NO_SERVICE.into());
+    }
+    http::post(path, question, signal).await
 }
 
 pub async fn settings(settings: &Settings) -> Result<(), String> {

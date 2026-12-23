@@ -3,11 +3,12 @@
 //! A clear place for the area "work". What a project contains comes from [`things_in`].
 //! What a person asks for besides that is opened with [`World::open`].
 
-use akash_proto::Deed;
+use akash_proto::{Deed, Offer};
 use akash_space::Size;
 use leptos::prelude::*;
 
 use super::{
+    areas::{Pressed, Words},
     state::{New, Place, Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
@@ -38,6 +39,19 @@ pub fn run(_world: World, deed: Deed) -> Option<Deed> {
 pub fn wants(_world: World, _request: &mut StreamRequest) {}
 
 pub fn hears(_world: World, _event: &StreamEvent) {}
+
+/// The keys that work anywhere, for the page about keys: `("Ctrl P", "Find a file")`.
+pub const KEYS: &[(&str, &str)] = &[];
+
+/// Whether this area took the key.
+pub fn press(_world: World, _key: &Pressed) -> bool {
+    false
+}
+
+/// What can be done here and fits the words, for the asking field.
+pub fn offers(_world: World, _words: &Words) -> Vec<Offer> {
+    Vec::new()
+}
 
 #[component]
 pub fn Foot() -> impl IntoView {}

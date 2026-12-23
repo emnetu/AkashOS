@@ -11,7 +11,6 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use super::{
-    areas,
     layout::{self, CELL},
     sample,
     state::{At, NewPlace, Place, World},
@@ -116,11 +115,7 @@ fn stand(world: World, desk: Point, new: impl Iterator<Item = (NewPlace, (Point,
         if is_new && !world.sample {
             put(new.id.clone(), spot);
         }
-        let place = world.new_place(new, spot);
-        if !world.sample {
-            place.fill_with(areas::things_in(world, place));
-        }
-        places.push(place);
+        places.push(world.new_place(new, spot));
     }
     let order = |place: &Place| {
         let spot = place.spot.get_untracked();
@@ -165,7 +160,9 @@ pub async fn refresh(world: World) {
         }
         if place.project.with_untracked(|was| *was != now.project) {
             place.project.set(now.project);
-            world.furnish(place, areas::things_in(world, place));
+            if world.drawn.with_untracked(|drawn| drawn.contains(&place)) {
+                world.furnish(place, world.things_in(place));
+            }
         }
     }
     if !told.is_empty() {

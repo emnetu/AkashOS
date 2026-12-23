@@ -1,11 +1,11 @@
 //! Doing things. A button and a sentence lead to the same deed, and every deed ends here.
 
-use akash_proto::{Deed, Offer};
+use akash_proto::{Deed, Offer, WhyNot};
 use leptos::{either::Either, html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{FocusOptions, HtmlElement};
 
-use super::{areas, flag, state::World};
+use super::{areas, flag, help, state::World};
 
 /// What was just done, in one sentence, with the way back beside it.
 #[derive(Clone, PartialEq)]
@@ -51,11 +51,15 @@ impl World {
                 }
             }
             Deed::ShowNeeds => flag::next(world, false),
-            Deed::NotPossible { what } => {
-                world.trouble(format!("AkashOS can't {what} yet."));
-            }
+            Deed::Help => help::open(world),
+            Deed::NotPossible { what, why } => world.trouble(match why {
+                WhyNot::Yet => format!("AkashOS can't {what} yet."),
+                WhyNot::OutOfReach => {
+                    format!("AkashOS can't {what}. The computer around it looks after that.")
+                }
+            }),
             deed => {
-                if areas::run(world, deed).is_some() {
+                if world.lasting(|| areas::run(world, deed)).is_some() {
                     world.trouble("AkashOS can't do this here yet.");
                 }
             }
