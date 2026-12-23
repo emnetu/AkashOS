@@ -48,7 +48,7 @@ class Shape:
     bands: tuple = (0.70,)  # where the inner sheets end, as a share of the wing
 
 
-FOLDED = Shape(root=60.0, droop=20.0)
+FOLDED = Shape(root=60.0, droop=20.0, pleat_depth=0.0064)  # pleats deepen as the wings close
 
 
 def spine(shape):
@@ -98,6 +98,22 @@ def wing_radius(shape, angles):
     return np.interp(angles, np.arctan2(curve[:, 1], curve[:, 0]), np.hypot(curve[:, 0], curve[:, 1]))
 
 
+def relief(shape, part, t, out, seed):
+    """How far the sheet stands off its smooth curve: folds and a little wandering."""
+    wave = part * shape.pleats
+    zigzag = 1 - 2 * np.abs((wave % 2) - 1)
+    # Both die away at the hinge, where the brass holds the sheet flat.
+    hold = np.clip((out - shape.leaf * 1.3) / 0.06, 0, 1) ** 1.2
+    fold = shape.pleat_depth * zigzag * np.sin(np.pi * np.clip(part, 0.02, 0.98)) ** 0.5
+    rng = np.random.default_rng(seed)
+    wander = sum(
+        rng.normal(0, 0.0006) * np.sin(part * k * math.pi + rng.uniform(0, 6)) * np.sin(t * m * 1.5 + rng.uniform(0, 6))
+        for k in (1, 2, 3)
+        for m in (1, 2, 3)
+    )
+    return (fold + wander) * hold
+
+
 def paper(name, shape, side, material, fine=1, seed=1):
     """One wing. Creases fan out from the hinge like veins."""
     columns, rows = shape.pleats * 12 * fine + 1, 90 * fine
@@ -111,18 +127,8 @@ def paper(name, shape, side, material, fine=1, seed=1):
     t = np.linspace(0, 1, rows)[:, None]
     run, out = root_run + (rim_run - root_run) * t, root_out + (rim_out - root_out) * t
 
-    # Alternate folds, dying away at the hinge where the brass holds the sheet flat.
     wave = part * shape.pleats
-    zigzag = 1 - 2 * np.abs((wave % 2) - 1)
-    hold = np.clip((out - shape.leaf * 1.3) / 0.06, 0, 1) ** 1.2
-    fold = shape.pleat_depth * zigzag * hold * np.sin(np.pi * np.clip(part, 0.02, 0.98)) ** 0.5
-    rng = np.random.default_rng(seed)
-    wander = sum(
-        rng.normal(0, 0.0006) * np.sin(part * k * math.pi + rng.uniform(0, 6)) * np.sin(t * m * 1.5 + rng.uniform(0, 6))
-        for k in (1, 2, 3)
-        for m in (1, 2, 3)
-    )
-    grid = on_wing(shape, side, run + half, out, fold + wander * hold)
+    grid = on_wing(shape, side, run + half, out, relief(shape, part, t, out, seed))
 
     spacing = np.hypot(np.gradient(run, axis=1), np.gradient(out, axis=1)) * (columns - 1) / shape.pleats
     gap = np.abs(wave - np.round(wave)) * spacing
@@ -279,6 +285,7 @@ def fuzz(shape, side, material, count=900, seed=8):
         steps = np.stack([np.cos(turns), np.sin(turns)], -1) * length / 8
         flat = here - [math.cos(heading) * 0.0006, math.sin(heading) * 0.0006] + np.concatenate([[[0, 0]], np.cumsum(steps, axis=0)])
         rise = np.linspace(0, rng.normal(0, 0.35), 9) * length
+        rise += relief(shape, (a - first) / (last - first), 1.0, here[1], 2 if side > 0 else 3)
         paths.append(on_wing(shape, side, flat[:, 0] + shape.hinge / 2, flat[:, 1], rise))
     strands("Fuzz", paths, 0.0000085, material)
 
