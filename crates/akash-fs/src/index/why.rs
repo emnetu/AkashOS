@@ -127,7 +127,7 @@ fn look(
 }
 
 /// Part of an item's text as one short plain line, without anything that could be read
-/// as markup or a link. A reason has to pass wherever generated text may be shown.
+/// as markup or an address. A reason has to pass wherever generated text may be shown.
 fn speakable(text: &str) -> Option<String> {
     const MOST: usize = 40;
     let mut line = String::new();
@@ -136,6 +136,7 @@ fn speakable(text: &str) -> Option<String> {
         if word.is_empty() || is_link(&word) {
             continue;
         }
+        let word = without_dots(&word);
         if line.chars().count() + word.chars().count() >= MOST {
             line.push('…');
             break;
@@ -148,8 +149,32 @@ fn speakable(text: &str) -> Option<String> {
     (!line.is_empty() && line != "…").then_some(line)
 }
 
+/// "lamp.shop" as "lamp shop". A dot inside a word can make an address of it, whatever
+/// its ending, except before a single letter or a number: "3 a.m.", "No.5", "2.50".
+fn without_dots(word: &str) -> String {
+    let may_be_address = |at: usize, dot: char| {
+        let (before, after) = (&word[..at], &word[at + dot.len_utf8()..]);
+        let ending = after.split(|c: char| !c.is_alphanumeric()).next();
+        !before.is_empty()
+            && !before.ends_with('.')
+            && ending.is_some_and(|it| it.len() > 1 && !it.bytes().all(|b| b.is_ascii_digit()))
+    };
+    word.char_indices()
+        .map(|(at, c)| match c {
+            '.' | '。' | '．' | '｡' | '․' | '﹒' if may_be_address(at, c) => ' ',
+            _ => c,
+        })
+        .collect()
+}
+
 fn is_plain(c: &char) -> bool {
-    let is_unseen = matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    // What Unicode calls ignorable, and marks that turn or break a line.
+    let is_unseen = matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+        | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}');
     !c.is_control() && !is_unseen && !"<>`*_~[]{}#|\\".contains(*c)
 }
 

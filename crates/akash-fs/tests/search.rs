@@ -252,6 +252,24 @@ fn reasons_are_short_plain_text() {
 }
 
 #[test]
+fn reasons_carry_no_address() {
+    let fs = empty();
+    for (tag, shown) in [
+        ("lamp.shop", "lamp shop"),
+        ("lamp．zip", "lamp zip"),
+        ("lamp\u{2060}.\u{e0041}xyz now.", "lamp xyz now."),
+        ("lamp https://moth.example", "lamp"),
+        ("lamp No.5, 2.50 at 3 a.m.", "lamp No.5, 2.50 at 3 a.m."),
+    ] {
+        let mut tagged = note("tagged", "Untitled", "");
+        tagged.tags.push(tag.into());
+        fs.put(tagged).unwrap();
+        let hits = ask(&fs, "lamp", &[]);
+        assert_eq!(hits[0].why, Some(format!("Tagged “{shown}”")));
+    }
+}
+
+#[test]
 fn related_starts_with_links() {
     let fs = world();
     let id = ItemId::from("email-venue-headcount");
