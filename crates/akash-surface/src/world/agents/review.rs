@@ -36,6 +36,18 @@ pub(super) fn available(run: &Run) -> bool {
     }
 }
 
+pub(super) fn waiting(run: &Run) -> bool {
+    run.state == RunState::Ready && run.changed > 0 && run.last.kind != RunStepKind::Undone
+}
+
+pub(super) fn action(run: &Run) -> Option<&'static str> {
+    available(run).then_some(if waiting(run) {
+        "Review the result"
+    } else {
+        "See what it did"
+    })
+}
+
 pub(super) fn open(crew: Crew, id: &RunId) {
     let Some(run) = crew.find(id) else {
         crew.world.trouble("That agent isn’t here any more.");
@@ -56,7 +68,10 @@ pub(super) fn open(crew: Crew, id: &RunId) {
             id: format!("agents/review/{}", id.0),
             title: format!("{} · {}", in_short(&run.task), crew.label(&run)),
             line: format!("{} · Result", run.project),
-            body: areas::Body::Agents(Body::Review(id.clone())),
+            body: areas::Body::Agents(Body::Review {
+                id: id.clone(),
+                width: crew.world.widest().max(928.0),
+            }),
         },
     );
 }

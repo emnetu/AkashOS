@@ -49,6 +49,28 @@
   text-align: start;
 }
 
+.w-agents-ended p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A finished run has a line in the frame and a way back to its work. */
+.w-thing[data-near] .w-full:has(.w-agents-finished) {
+  height: auto;
+  max-height: var(--h);
+}
+
+.w-agents-compact {
+  grid-template-rows: auto;
+}
+
+.w-agents-compact .w-agents-actions {
+  gap: var(--w-4);
+  padding: var(--w-2) var(--w-3);
+  border-top: none;
+}
+
 .w-agents-who li {
   display: flex;
   flex-wrap: wrap;
@@ -123,6 +145,13 @@
   overflow: auto;
 }
 
+.w-agents-project {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--w-3);
+}
+
 .w-agents-project select {
   appearance: none;
   field-sizing: content;
@@ -170,6 +199,29 @@
 
 .w .w-agents-stack > * + * {
   margin-top: var(--w-3);
+}
+
+.w-agents-prepare .w-agents-roll {
+  padding-block: var(--w-3);
+  line-height: var(--w-tight);
+}
+
+.w .w-agents-prepare .w-agents-stack > * + * {
+  margin-top: var(--w-2);
+}
+
+.w-agents-prepare textarea {
+  field-sizing: content;
+  max-height: 5lh;
+}
+
+.w-agents-excluded {
+  color: var(--w-ink-2);
+  font-size: var(--w-small);
+}
+
+.w-agents-excluded summary {
+  cursor: pointer;
 }
 
 .w .w-agents-sentence {
@@ -248,18 +300,8 @@
   border-top: 1px solid var(--w-line);
 }
 
-.w-agents-review .source > div {
-  max-width: 100%;
-}
-
-.w-agents-review .hunk {
-  align-items: baseline;
-}
-
-.w-agents-review .hunk code {
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.w-agents-review {
+  grid-template-columns: min(41%, 34em) minmax(0, 1fr);
 }
 
 .w-agents-block summary {

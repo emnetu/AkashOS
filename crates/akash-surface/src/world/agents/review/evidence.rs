@@ -180,7 +180,10 @@ pub(super) fn show(
         .collect_view();
     let not_done = read.review.handed.as_ref().filter(|h| !h.not_done.is_empty()).map(|handed| {
         let items = handed.not_done.iter().map(|missing| view! {
-            <li><q class="w-agents-inline" dir="auto">{missing.says.0.clone()}</q> ": " <q dir="auto">{missing.why.0.clone()}</q></li>
+            <li>
+                <q class="w-agents-inline" dir="auto">{missing.says.0.clone()}</q>
+                <p class="w-agents-quiet">"Why: " <q class="w-agents-inline" dir="auto">{missing.why.0.clone()}</q></p>
+            </li>
         }).collect_view();
         view! { <h3>"Not done"</h3> <ul>{items}</ul> }
     });

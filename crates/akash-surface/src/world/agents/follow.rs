@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use akash_proto::{
     Deed, MayChange, ProviderId, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, RunState,
     RunStepKind,
@@ -9,7 +7,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlElement, KeyboardEvent};
 
-use super::{Asked, Crew, New, Place, Thing, World, areas, question, things_in, together};
+use super::{Asked, Crew, New, Place, Thing, World, areas, question, review, things_in, together};
 use crate::{
     live,
     world::keys::{self, Keys},
@@ -22,19 +20,58 @@ fn status(run: &Run) -> &'static str {
         RunState::Applied if run.last.kind == RunStepKind::Undone => "Partly undone",
         RunState::Applied => "Applied",
         _ if run.last.kind == RunStepKind::Undone => "Undone",
+        RunState::Ready if run.changed == 0 => "No changes",
         RunState::Ready => "Finished",
         RunState::Stopped => "Stopped",
         RunState::Failed => "Failed",
     }
 }
 
+fn settled(run: &Run) -> bool {
+    match run.state {
+        RunState::Ready => !review::waiting(run),
+        RunState::Applied => true,
+        RunState::Stopped => !run.cut_off,
+        _ => false,
+    }
+}
+
 pub(super) fn card(crew: Crew, run: &Run) -> New {
+    let line = if settled(run) {
+        format!(
+            "{} · {} · {}",
+            status(run),
+            crew.clock().stamp(run.since_ms),
+            run.task
+        )
+    } else {
+        format!("{} · {}", status(run), run.task)
+    };
     New {
         id: format!("agents/run/{}", run.run_id.0),
         title: crew.label(run),
-        line: format!("{} · {}", status(run), run.task),
+        line,
         body: areas::Body::Agents(super::Body::Following(run.run_id.clone())),
     }
+}
+
+/// Only an explicit start here can make the work give way. The stream may
+/// already have put this same card at the end of the project.
+pub(super) fn started(crew: Crew, place: Place, run: &Run) {
+    let world = crew.world;
+    let thing = world.beside(place, card(crew, run));
+    let at = place
+        .things
+        .with_untracked(|things| things.iter().position(|t| *t == thing));
+    if let Some(at) = at.filter(|&at| at > 1) {
+        place.things.update(|things| things[1..=at].rotate_right(1));
+        world.come(place);
+    }
+    if !world.is_in(place) {
+        world.visit(place);
+    }
+    world.fill(thing);
+    world.look_into(thing);
 }
 
 /// A run may be started after the person has already come near the project.
@@ -44,7 +81,14 @@ pub(super) fn furnish(crew: Crew) {
     let cards = Memo::new(move |_| {
         crew.runs.with(|runs| {
             runs.iter()
-                .map(|r| (r.run_id.clone(), r.project_id.clone(), status(r)))
+                .map(|r| {
+                    (
+                        r.run_id.clone(),
+                        r.project_id.clone(),
+                        status(r),
+                        r.since_ms,
+                    )
+                })
                 .collect::<Vec<_>>()
         })
     });
@@ -89,8 +133,8 @@ fn reach(run: &Run) -> String {
         RunAgent::Model {
             provider: ProviderId::Copilot,
             ..
-        } => "What it reads in the copy goes to GitHub Copilot.",
-        RunAgent::Model { .. } => "What it reads goes to the model’s provider.",
+        } => "What it reads in the copy goes to GitHub Copilot with your task.",
+        RunAgent::Model { .. } => "Your task and what it reads go to the model’s provider.",
     };
     format!(
         "May read text in a copy of {}. {change} No commands. {who}",
@@ -101,7 +145,7 @@ fn reach(run: &Run) -> String {
 fn scope(agent: &RunAgent) -> &'static str {
     match agent {
         RunAgent::Practice => "Only its copy. No model.",
-        RunAgent::Model { .. } => "Only its copy. Its provider gets what it reads.",
+        RunAgent::Model { .. } => "Only its copy. Its provider gets your task and what it reads.",
     }
 }
 
@@ -189,37 +233,17 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
     }
 }
 
-/// Put projects with questions first on entry. After that, changes stay in
-/// their rows and new agents join at the end, away from the person's hand.
-fn order(runs: &[Run], previous: &[RunId]) -> Vec<RunId> {
-    let mut rows = super::reader::without_read(runs);
-    let waiting = runs
-        .iter()
-        .filter(|run| run.state == RunState::NeedsYou)
-        .map(|run| &run.project)
-        .collect::<HashSet<_>>();
-    rows.sort_by_cached_key(|run| {
-        (
-            previous
-                .iter()
-                .position(|id| *id == run.run_id)
-                .unwrap_or(usize::MAX),
-            !waiting.contains(&run.project),
-            &run.project,
-            run.state != RunState::NeedsYou,
-            run.started_ms,
-        )
-    });
-    rows.into_iter().map(|r| r.run_id.clone()).collect()
+fn order(runs: &[Run]) -> Vec<RunId> {
+    super::reader::without_read(runs)
+        .into_iter()
+        .map(|run| run.run_id.clone())
+        .collect()
 }
 
 #[component]
 pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
     let grid = NodeRef::<html::Ul>::new();
-    let rows = Memo::new(move |was: Option<&Vec<RunId>>| {
-        crew.runs
-            .with(|runs| order(runs, was.map_or(&[], Vec::as_slice)))
-    });
+    let rows = Memo::new(move |_| crew.runs.with(|runs| order(runs)));
     let working = Memo::new(move |_| {
         crew.runs.with(|runs| {
             let at_work = runs.iter().filter(|r| r.state == RunState::Working).count();
@@ -246,7 +270,7 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
             } else if practice {
                 Some("They can only change their copies. No model takes part.")
             } else {
-                Some("They can only change their copies. Their providers get what they read.")
+                Some("They can only change their copies. Their providers get your tasks and what they read.")
             }
         })
     });
@@ -326,10 +350,12 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
         return ().into_any();
     };
     let id = StoredValue::new(id);
-    let status = Memo::new(move |_| {
+    let now = Memo::new(move |_| {
         crew.runs.with(|all| {
             let run = all.iter().find(|r| id.with_value(|id| *id == r.run_id))?;
-            Some((run.because.clone(), run.state))
+            let end = settled(run)
+                .then(|| format!("{} · {}", status(run), crew.clock().stamp(run.since_ms)));
+            Some((run.because.clone(), run.state, end))
         })
     });
     let read = move || crew.follow(&id.get_value());
@@ -355,19 +381,23 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
     let label = format!("{} · {}", run.project, crew.label(&run));
     let task = format!("Follow {label}: {}", run.task);
     let since = crew.clock().stamp(run.started_ms);
+    let reach = scope(&run.by);
     view! {
-        <li on:keydown=key on:focusin=move |_| focused.set(true) on:focusout=move |_| focused.set(false)>
+        <li class:w-agents-ended=move || now.with(|r| matches!(r, Some((_, _, Some(_)))))
+            on:keydown=key on:focusin=move |_| focused.set(true) on:focusout=move |_| focused.set(false)>
             <div>
                 <button class="link" aria-label=task on:click=move |_| read()>{label}</button>
-                " " <small>{since}</small>
+                " " <small>{move || now.get().and_then(|(_, _, end)| end).unwrap_or_else(|| since.clone())}</small>
                 <p><bdi>{run.task}</bdi></p>
-                <p class:needs=move || matches!(status.get(), Some((_, RunState::NeedsYou)))>
-                    {move || status.get().map(|(line, _)| line)}
-                </p>
-                {move || common.get().is_none().then(|| view! { <small>{scope(&run.by)}</small> })}
+                <Show when=move || now.with(|r| matches!(r, Some((_, _, None))))>
+                    <p class:needs=move || matches!(now.get(), Some((_, RunState::NeedsYou, _)))>
+                        {move || now.get().map(|(line, ..)| line)}
+                    </p>
+                    {move || common.get().is_none().then(|| view! { <small>{reach}</small> })}
+                </Show>
             </div>
             {move || {
-                let label = match status.get()?.1 {
+                let label = match now.get()?.1 {
                     RunState::Working | RunState::NeedsYou => "Stop",
                     RunState::Stopped | RunState::Failed => "Go on",
                     _ => return None,
@@ -396,8 +426,9 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
         return view! { <p role="status">"That agent isn’t here any more."</p> }.into_any();
     };
     let state = Memo::new(move |_| current.with(|run| run.as_ref().map(|r| r.state)));
-    let review =
-        Memo::new(move |_| current.with(|run| run.as_ref().is_some_and(super::review::available)));
+    let review = Memo::new(move |_| current.with(|run| run.as_ref().and_then(review::action)));
+    let waiting = Memo::new(move |_| current.with(|run| run.as_ref().is_some_and(review::waiting)));
+    let done = Memo::new(move |_| current.with(|run| run.as_ref().is_some_and(settled)));
     let question = Memo::new(move |_| {
         current.with(|run| {
             let run = run.as_ref()?;
@@ -430,6 +461,7 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
         })
     };
     let read = RwSignal::new(false);
+    let compact = move || done.get() && !read.get();
     let count = Memo::new(move |_| current.with(|run| run.as_ref().map(|r| r.steps)));
     let since = crew.clock().stamp(run.started_ms);
     let scope = Memo::new(move |_| current.with(|run| run.as_ref().map(reach)));
@@ -457,32 +489,40 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     };
     let name = crew.name(&run);
     let step_id = format!("steps-{}", thing.key);
+    let steps = move || {
+        view! {
+            <button class="link" aria-controls=format!("steps-{}", thing.key)
+                aria-expanded=move || read.get().to_string()
+                on:click=move |_| read.update(|open| *open = !*open)>
+                {move || if read.get() { "Hide steps" } else { "Show steps" }}
+            </button>
+        }
+    };
     view! {
-        <section class="w-agents-follow" aria-label="Following the agent" on:keydown=back>
-            <div class="w-agents-roll w-agents-stack" tabindex="0" data-first>
+        <section class="w-agents-follow" class:w-agents-finished=done class:w-agents-compact=compact
+            aria-label="Following the agent" on:keydown=back>
+            <div class="w-agents-roll w-agents-stack" tabindex="0" data-first=move || !compact() hidden=compact>
                 <p>"At " {since} " you said: " <bdi>{run.task}</bdi></p>
                 {super::model(&run.by)}
                 <p role="status"><strong>{now}</strong></p>
                 {said}
                 <p class="w-agents-quiet">{scope}</p>
-                <button class="link" aria-controls=step_id.clone()
-                    aria-expanded=move || read.get().to_string()
-                    on:click=move |_| read.update(|open| *open = !*open)>
-                    {move || if read.get() { "Hide steps" } else { "Show steps" }}
-                </button>
-                <div id=step_id.clone()>
+                <Show when=move || !done.get()>{steps}</Show>
+                <div id=step_id>
                     <Show when=move || read.get()>
                         <Steps crew id count />
                     </Show>
                 </div>
             </div>
-            <footer class="w-agents-actions">
-                <Show when=move || review.get()>
-                    <button class="primary" on:click=move |_| world.run(Deed::ReviewRun { run: id.get_value() })>
-                        "Review the result"
+            <footer class="w-agents-actions" data-first=compact tabindex="-1">
+                {move || review.get().map(|label| view! {
+                    <button class=move || if waiting.get() { "primary" } else { "link" }
+                        on:click=move |_| world.run(Deed::ReviewRun { run: id.get_value() })>
+                        {label}
                     </button>
-                </Show>
-                {move || question.get().map(|(asked, open)| view! {
+                })}
+                <Show when=move || done.get()>{steps}</Show>
+                {move || question.get().filter(|_| !compact()).map(|(asked, open)| view! {
                     <button class=if open { "primary" } else { "secondary" } on:click=move |_| crew.show(asked.clone())>
                         {if open { "Answer the question" } else { "See the question" }}
                     </button>
@@ -565,22 +605,48 @@ fn Steps(crew: Crew, id: StoredValue<RunId>, count: Memo<Option<u32>>) -> impl I
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::agents::sample;
+    use crate::world::agents::{receive, sample};
+    use akash_proto::RunUpdates;
 
     #[test]
-    fn a_question_leads_on_entry_but_never_moves_a_row_under_the_hand() {
-        let waiting = sample::kite();
-        let mut working = waiting.clone();
-        working.run_id = RunId("other".into());
-        working.state = RunState::Working;
-        working.started_ms -= 1;
-        let mut runs = [working, waiting];
-        let opened = order(&runs, &[]);
-        assert_eq!(opened[0], runs[1].run_id);
-        runs[0].state = RunState::NeedsYou;
-        assert_eq!(order(&runs, &opened), opened);
-        assert_eq!(order(&runs, &[])[0], runs[0].run_id);
-        let left = order(&runs[1..], &opened);
-        assert_eq!(order(&runs, &left), opened);
+    fn a_new_agent_stays_first_when_it_finishes_behind_an_older_question() {
+        let mut runs = vec![sample::kite()];
+        let mut latest = runs[0].clone();
+        latest.run_id = RunId("new".into());
+        latest.started_ms += 1;
+        latest.question = None;
+        for state in [RunState::Working, RunState::Ready] {
+            latest.state = state;
+            latest.steps += 1;
+            let updates = RunUpdates {
+                cursor: latest.steps.into(),
+                runs: vec![latest.clone()],
+                present: None,
+            };
+            receive(&mut runs, updates.cursor - 1, &updates);
+            assert_eq!(order(&runs)[0], latest.run_id);
+        }
+    }
+
+    #[test]
+    fn only_changes_awaiting_a_decision_call_for_review() {
+        let mut run = sample::kite();
+        run.state = RunState::Ready;
+        run.last.kind = RunStepKind::Finished;
+        run.changed = 1;
+        assert!(!settled(&run));
+        assert_eq!(review::action(&run), Some("Review the result"));
+        for (state, kind, changed) in [
+            (RunState::Ready, RunStepKind::Finished, 0),
+            (RunState::Applied, RunStepKind::Applied, 1),
+            (RunState::Ready, RunStepKind::Undone, 1),
+            (RunState::Stopped, RunStepKind::Stopped, 1),
+        ] {
+            run.state = state;
+            run.last.kind = kind;
+            run.changed = changed;
+            assert!(settled(&run));
+            assert_eq!(review::action(&run), Some("See what it did"));
+        }
     }
 }

@@ -407,21 +407,23 @@ fn outcome(
     let review =
         (group.count() == 1 && matches!(q.state, QuestionState::Answered { .. })).then(|| {
             let id = StoredValue::new(run.run_id);
-            let ready = move || {
+            let action = Memo::new(move |_| {
                 crew.runs.with(|runs| {
-                    id.with_value(|id| {
-                        runs.iter()
-                            .any(|run| run.run_id == *id && super::review::available(run))
-                    })
+                    let run = runs
+                        .iter()
+                        .find(|run| id.with_value(|id| run.run_id == *id))?;
+                    super::review::action(run)
                 })
-            };
-            view! {
-                <Show when=ready>
-                    <button class="secondary" on:click=move |_| {
-                        crew.world.close(thing);
-                        crew.world.run(Deed::ReviewRun { run: id.get_value() });
-                    }>"Review the result"</button>
-                </Show>
+            });
+            move || {
+                action.get().map(|label| {
+                    view! {
+                        <button class="secondary" on:click=move |_| {
+                            crew.world.close(thing);
+                            crew.world.run(Deed::ReviewRun { run: id.get_value() });
+                        }>{label}</button>
+                    }
+                })
             }
         });
     let (text, told) = match q.state {
