@@ -120,6 +120,16 @@ impl Trail {
             .is_some_and(|step| step.moment.restore(world))
     }
 
+    /// Back to before this interruption, wherever someone went during it.
+    pub fn back_to(&self, world: World, why: Why) -> bool {
+        let step = self.steps.try_update_value(|steps| {
+            let at = steps.iter().rposition(|step| step.why == why)?;
+            steps.drain(at..).next()
+        });
+        step.flatten()
+            .is_some_and(|step| step.moment.restore(world))
+    }
+
     pub fn is(&self, why: Why) -> bool {
         self.steps
             .with_value(|steps| steps.last().is_some_and(|step| step.why == why))
@@ -230,6 +240,14 @@ impl Moment {
 /// A hand has gone so far out that the short forms take over. The caret waits where it was.
 pub fn went_far(world: World) {
     let at = world.at.get_untracked();
+    // Whoever looks around while asking is still asking.
+    if world.asking.is_open() {
+        world.at.set(At {
+            place: at.place,
+            thing: None,
+        });
+        return;
+    }
     remember(world);
     let mut moment = Moment::here(world);
     let worked = world.trail.worked.get_value();
@@ -252,6 +270,14 @@ pub fn came_near(world: World) {
     let Some(place) = world.nearest_place() else {
         return;
     };
+    if world.asking.is_open() {
+        world.draw_place(place);
+        world.at.set(At {
+            place: Some(place.key),
+            thing: None,
+        });
+        return;
+    }
     let was = world.trail.steps.try_update_value(|steps| {
         steps.pop_if(|step| step.why == Why::Around && step.moment.at.place == Some(place.key))
     });
@@ -470,6 +496,27 @@ fn first(element: &Element, selector: &str) -> Option<HtmlElement> {
         .ok()
 }
 
+/// Something in a thing has lost the focus, in whatever way.
+pub fn was_in(world: World, element: HtmlElement) {
+    let thing = at_of(&element, world).thing;
+    if let Some(thing) = thing.and_then(|key| world.thing(key))
+        && element.closest(".w-body").ok().flatten().is_some()
+    {
+        thing.last.set_value(Some(Field::of(element)));
+    }
+}
+
+/// A click on the frame of a thing chooses it. A caret that is already in it stays.
+pub fn clicked(thing: Thing) {
+    let Some(frame) = element("thing", thing.key) else {
+        return;
+    };
+    let active = document().active_element();
+    if !active.is_some_and(|active| frame.contains(Some(&active))) {
+        focus(&frame);
+    }
+}
+
 /// Keeps the caret of the thing someone is about to leave.
 pub fn remember(world: World) {
     let At { place, thing } = world.at.get_untracked();
@@ -488,6 +535,11 @@ pub fn remember(world: World) {
     {
         place.last.set_value(Some(thing.key));
     }
+}
+
+/// The place whose short form has the focus.
+pub fn on_card(world: World) -> Option<Key> {
+    at_of(&document().active_element()?, world).place
 }
 
 pub fn to_card(world: World, place: Option<Key>) {
