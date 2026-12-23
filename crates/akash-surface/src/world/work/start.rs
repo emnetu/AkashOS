@@ -5,8 +5,8 @@ use akash_proto::{
 };
 use leptos::{prelude::*, task::spawn_local};
 
-use super::state::Work;
-use crate::{canvas::cards::format::Clock, live};
+use super::{service, state::Work};
+use crate::canvas::cards::format::Clock;
 
 /// As many commits as tell what was done last.
 const COMMITS: usize = 3;
@@ -66,7 +66,7 @@ impl Start {
             let project = ProjectRef {
                 project_id: project_id.clone(),
             };
-            let answer = live::post::<Repository>("/api/live/repository", &project, None).await;
+            let answer = service::ask::<Repository>("/api/live/repository", &project, None).await;
             if is_old() {
                 return;
             }
@@ -115,7 +115,7 @@ impl Start {
                 line: None,
                 allow_private: false,
             };
-            let page = live::post::<HistoryPage>("/api/live/history", &question, None).await;
+            let page = service::ask::<HistoryPage>("/api/live/history", &question, None).await;
             if let Ok(page) = page
                 && !is_old()
             {

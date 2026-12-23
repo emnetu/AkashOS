@@ -9,6 +9,7 @@ mod find;
 mod hits;
 mod lines;
 mod query;
+mod service;
 mod spot;
 mod start;
 mod state;
