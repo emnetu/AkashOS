@@ -86,8 +86,10 @@ the PNGs and `report.json` together. The revision identifies the project copy;
 the SHA-256 identifies the executable, not a claim about its source revision.
 
 Steps 1–4 check the place against repository status, compare file and word
-searches with Git (including every page and any partial-scan warning), then
-edit a real line. The runner plays the other writer while a second edit is
+searches with Git, then edit a real line. Keep the `file ` and `find `
+prefixes supplied by the named controls. Wait for the expected line count
+and any partial-scan warning before reading the matches on every page.
+The runner plays the other writer while a second edit is
 unsaved. The window must warn without dropping the draft, the competing
 version must survive on disk, and the comparison must show the original
 and replacement lines. Without an editor, a separate service check requires
@@ -101,7 +103,8 @@ and reattachment on reload in Docker; this day does not claim those results.
 
 Step 6 adds `day-preview.html` to the disposable copy. A loopback server on
 an ephemeral port serves just that file, with a one-second refresh and no
-cache. The real page and the named editor must be in sight side by side
+cache. Use **Local address or port** and **Open page**, or ask `open page`
+with the port. The real page and the named editor must be in sight side by side
 both before and after editing and saving the heading. The project service
 must read back the new source. A link, a screenshot or a saved file alone
 does not count.
@@ -128,7 +131,8 @@ a sample note. History must link each undo to the right change. The note
 must really be gone, appear in the bin, and come back intact. The service
 probe changes appearance directly; it does **not** prove the request was
 understood. Step 10 asks why the computer is slow and looks for the actual
-explanation from a dated reading, including when no cause is known.
+explanation from a dated reading, including when no cause is known. Neither
+an editor showing the test code nor a search hit is a system explanation.
 
 Step 11 leaves the document, restarts the same binary on the same store
 and re-enters with new tickets. Check the new listener PID, a fresh grant

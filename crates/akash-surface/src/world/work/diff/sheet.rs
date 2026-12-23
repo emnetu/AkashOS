@@ -5,10 +5,11 @@ use leptos::{html, prelude::*, task::spawn_local};
 
 use super::{
     super::{service, spot::quantity, state::Work, text::Target},
-    Row, reveal, row, rows,
+    Row, reveal, row, rows, word_note,
 };
 
-const BLOCK: usize = 48;
+const BLOCK: usize = 16;
+const WINDOW: usize = 5 * BLOCK;
 
 #[derive(Clone, Copy)]
 struct Sheet {
@@ -23,11 +24,13 @@ struct Sheet {
 }
 
 pub(super) fn file(work: Work, file: &FileDiff) -> AnyView {
+    let rows = rows(file.hunks.clone());
+    let note = word_note(&rows);
     let sheet = Sheet {
         work,
         path: StoredValue::new(file.path.clone()),
         deleted: file.kind == DiffKind::Deleted,
-        rows: StoredValue::new(rows(file.hunks.clone())),
+        rows: StoredValue::new(rows),
         version: RwSignal::new(0),
         busy: RwSignal::new(false),
         trouble: RwSignal::new(None),
@@ -48,16 +51,26 @@ pub(super) fn file(work: Work, file: &FileDiff) -> AnyView {
         let top = (node.scroll_top().max(0) as f64 * length as f64 / height as f64) as usize;
         let start = (top / BLOCK).saturating_sub(1) * BLOCK;
         if first.get_untracked() != start {
+            // Removing the focused row would hand Alt Up/Down back to the browser.
+            if let Some(active) = document().active_element()
+                && node.contains(Some(&active))
+                && let Some(field) = active.get_attribute("data-field")
+                && let Some(at) = field.strip_prefix("change-").and_then(|n| n.parse().ok())
+                && !(start..start + WINDOW).contains(&at)
+            {
+                let _ = node.focus();
+            }
             first.set(start);
         }
     };
     let visible = move || {
         let version = sheet.version.get();
         let start = first.get();
-        (start..count().min(start + 4 * BLOCK)).map(move |at| (version, at))
+        (start..count().min(start + WINDOW)).map(move |at| (version, at))
     };
     view! {
         <small>"- before · + after · line numbers on each version"</small>
+        {note}
         {move || sheet.trouble.get().map(|why| view! { <p class="notice" role="alert">{why}</p> })}
         <div class="source w-work-lines" node_ref=node tabindex="0" data-field="changes"
             aria-label="Changed lines" aria-busy=move || sheet.busy.get().to_string()
@@ -78,7 +91,7 @@ impl Sheet {
             Row::Between { count, .. } => {
                 let label = quantity(*count as usize, "line");
                 view! {
-                    <button class="link" disabled=self.busy
+                    <button class="link" disabled=self.busy data-field=format!("change-{at}")
                         style="display:block;height:1lh;padding-left:2ch"
                         on:click=move |_| self.expand(at)>
                         "Show what's between " <small>{label}</small>
@@ -121,6 +134,9 @@ impl Sheet {
             allow_private: false,
         };
         self.trouble.set(None);
+        if let Some(node) = self.node.get_untracked() {
+            let _ = node.focus();
+        }
         self.busy.set(true);
         spawn_local(async move {
             let result = service::ask::<ProjectFile>("/api/live/read", &request, None).await;
@@ -135,12 +151,7 @@ impl Sheet {
                 Err(refused) => return self.trouble.set(Some(refused.message)),
             };
             match result {
-                Some(Ok(())) => {
-                    self.version.update(|n| *n += 1);
-                    if let Some(node) = self.node.get_untracked() {
-                        let _ = node.focus();
-                    }
-                }
+                Some(Ok(())) => self.version.update(|n| *n += 1),
                 Some(Err(message)) => self.trouble.set(Some(message.into())),
                 None => {}
             }

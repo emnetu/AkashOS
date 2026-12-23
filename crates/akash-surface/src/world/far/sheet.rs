@@ -3,15 +3,18 @@
 //! A few share the window with what is going on in them. Many are sorted once: what needed
 //! someone, large; what was going on, with a sentence; and the quiet ones as names only.
 
+use akash_proto::Pace;
 use leptos::{either::Either, html, prelude::*};
+use wasm_bindgen::JsCast;
+use web_sys::{Element, PointerEvent};
 
 use super::super::{
     areas, flag,
-    state::{Place, World},
+    state::{Key, Place, World},
 };
 use super::{
     rows::{MANY, Rows},
-    tile::{Card, Needs},
+    tile::{Card, Shared},
 };
 
 #[component]
@@ -23,7 +26,19 @@ pub fn Everything() -> impl IntoView {
             world.far.carry(node);
         }
     });
-    let needs: Needs = Memo::new(move |_| flag::needs(world));
+    let shared = Shared {
+        needs: Memo::new(move |_| flag::needs(world)),
+        named: Memo::new(move |_| world.asking.names(world)),
+    };
+    let pointed = RwSignal::new(None);
+    let point = move |event: PointerEvent| {
+        let target = event.target().and_then(|at| at.dyn_into::<Element>().ok());
+        let card = target.and_then(|at| at.closest("[id^='card-']").ok().flatten());
+        let key = card.and_then(|card| card.id().strip_prefix("card-")?.parse().ok());
+        if pointed.get_untracked() != key {
+            pointed.set(key);
+        }
+    };
     let count = Memo::new(move |_| {
         world
             .places
@@ -44,13 +59,15 @@ pub fn Everything() -> impl IntoView {
             node_ref=node
             data-form=form
             inert=move || world.inside.get()
+            on:pointerover=point
+            on:pointerleave=move |_| pointed.set(None)
         >
-            <Heading count />
+            <Heading count pointed />
             {move || {
                 if many.get() {
-                    Either::Left(view! { <Many needs /> })
+                    Either::Left(view! { <Many shared /> })
                 } else {
-                    Either::Right(view! { <Few needs count /> })
+                    Either::Right(view! { <Few shared count /> })
                 }
             }}
         </section>
@@ -58,20 +75,36 @@ pub fn Everything() -> impl IntoView {
 }
 
 #[component]
-fn Heading(count: Memo<usize>) -> impl IntoView {
+fn Heading(count: Memo<usize>, pointed: RwSignal<Option<Key>>) -> impl IntoView {
     let world = World::expect();
+    // In a small window a quiet project is only its name, and its sentence stands here.
+    let hint = Memo::new(move |_| {
+        let key = pointed.get().or_else(|| world.at.get().place)?;
+        let place = world.place(key).filter(|place| !place.desk)?;
+        let standing = place.standing.get();
+        let quiet = standing.pace == Pace::Quiet && standing.needs.is_empty();
+        (quiet && !standing.line.is_empty()).then_some(standing.line)
+    });
     move || match count.get() {
         // The one project there is fills the window, and its name is the title.
         1 => None,
-        0 => Some(Either::Left(view! {
-            <header class="w-all">
-                <h1>"No projects yet"</h1>
-                {areas::first_start(world)}
-            </header>
-        })),
+        0 => Some(Either::Left(areas::first_start(world).unwrap_or_else(
+            || {
+                view! {
+                    <header class="w-all">
+                        <h1>"No projects yet"</h1>
+                        <p>"A project stands here once AkashOS is started with its folder."</p>
+                    </header>
+                }
+                .into_any()
+            },
+        ))),
         n => Some(Either::Right(view! {
             <header class="w-all">
                 <h1>{n} " projects"</h1>
+                <p class="w-hinted" aria-hidden="true">
+                    {hint}
+                </p>
                 {areas::find_file(world, None)}
             </header>
         })),
@@ -81,7 +114,7 @@ fn Heading(count: Memo<usize>) -> impl IntoView {
 /// Up to nine: each with its sentence, and below it what is going on there. The first row has
 /// more room for that than the ones below it.
 #[component]
-fn Few(needs: Needs, count: Memo<usize>) -> impl IntoView {
+fn Few(shared: Shared, count: Memo<usize>) -> impl IntoView {
     let rows = World::expect().far.rows;
     let places = Memo::new(move |_| rows.with(|rows| rows.all().collect::<Vec<Place>>()));
     let room = move |place: Place| {
@@ -104,7 +137,7 @@ fn Few(needs: Needs, count: Memo<usize>) -> impl IntoView {
             data-count=move || count.get().to_string()
         >
             <For each=move || places.get() key=|place| place.key let:place>
-                <Card place needs room=room(place) />
+                <Card place shared room=room(place) />
             </For>
         </div>
     }
@@ -112,7 +145,7 @@ fn Few(needs: Needs, count: Memo<usize>) -> impl IntoView {
 
 /// Three across at the most, and below them the others in columns.
 #[component]
-fn Many(needs: Needs) -> impl IntoView {
+fn Many(shared: Shared) -> impl IntoView {
     let world = World::expect();
     let rows = world.far.rows;
     let urgent = Memo::new(move |_| rows.with(|rows| rows.needs.clone()));
@@ -125,7 +158,7 @@ fn Many(needs: Needs) -> impl IntoView {
                 style=("--across", move || urgent.with(|all| all.len().min(3)).to_string())
             >
                 <For each=move || urgent.get() key=|place| place.key let:place>
-                    <Card place needs />
+                    <Card place shared />
                 </For>
             </div>
         </Show>
@@ -138,8 +171,8 @@ fn Many(needs: Needs) -> impl IntoView {
             style=("--work-across", move || rows.with(|rows| rows.working.len()).to_string())
             style=("--quiet-across", move || rows.with(Rows::quiet_across).to_string())
         >
-            <Columns needs kind="working" of=|rows| &rows.working />
-            <Columns needs kind="quiet" of=|rows| &rows.quiet />
+            <Columns shared kind="working" of=|rows| &rows.working />
+            <Columns shared kind="quiet" of=|rows| &rows.quiet />
         </div>
     }
 }
@@ -158,7 +191,7 @@ fn longest(rows: RwSignal<Rows>, of: Of) -> usize {
 
 /// Columns of one kind. All of them have rows of the same height.
 #[component]
-fn Columns(needs: Needs, kind: &'static str, of: Of) -> impl IntoView {
+fn Columns(shared: Shared, kind: &'static str, of: Of) -> impl IntoView {
     let rows = World::expect().far.rows;
     let count = Memo::new(move |_| rows.with(|rows| of(rows).len()));
     let column = move |at: usize| rows.with(|rows| of(rows).get(at).cloned().unwrap_or_default());
@@ -167,7 +200,7 @@ fn Columns(needs: Needs, kind: &'static str, of: Of) -> impl IntoView {
             <For each=move || 0..count.get() key=|at| *at let:at>
                 <div class="w-column" role="none">
                     <For each=move || column(at) key=|place| place.key let:place>
-                        <Card place needs />
+                        <Card place shared />
                     </For>
                 </div>
             </For>

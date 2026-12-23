@@ -61,7 +61,6 @@ pub use super::{
         words::Words,
     },
     input::Pressed,
-    system::connect::first_start,
 };
 
 /// What a thing contains.
@@ -117,12 +116,21 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
 /// changed, the latest commits, what runs. `room` is how many rows a list may have there.
 /// Without it a project has its name, its sentence and its question.
 pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView> {
-    world.sample.then(|| sample::brief(world, place, room))
+    match world.sample {
+        true => Some(sample::brief(world, place, room)),
+        false => work::brief(world, place, room),
+    }
+}
+
+/// What the sheet shows while there is no project: how to begin. Without it, one sentence
+/// says where projects come from.
+pub fn first_start(world: World) -> Option<AnyView> {
+    (!world.sample).then(|| system::connect::first_start(world).into_any())
 }
 
 /// The way to any file, at the right end of a heading: of one project, or of all of them.
-pub fn find_file(_world: World, _place: Option<Place>) -> Option<AnyView> {
-    None
+pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
+    work::find_file(world, place)
 }
 
 /// Carries out a deed that belongs to an area. Gives it back if none of them knows it.
@@ -186,10 +194,7 @@ pub fn Rail() -> impl IntoView {
 /// The two ends of the line at the bottom: what one often reaches for.
 #[component]
 pub fn FootLeft() -> impl IntoView {
-    view! {
-        <work::Foot />
-        <system::Foot />
-    }
+    view! { <system::Foot /> }
 }
 
 #[component]

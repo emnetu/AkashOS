@@ -17,7 +17,8 @@ const CHANGES: usize = 8;
 
 #[component]
 pub fn Code(work: Work) -> impl IntoView {
-    let is_empty = Memo::new(move |_| work.current.get().is_none());
+    let has_file = Memo::new(move |_| work.current.with(Option::is_some));
+    let is_empty = Memo::new(move |_| !has_file.get() && !work.reading.open.get());
     let node = NodeRef::<html::Div>::new();
     // The frame around the files looks different then. `:has()` could say so too, but it
     // looks at every row that comes or goes.
@@ -30,30 +31,28 @@ pub fn Code(work: Work) -> impl IntoView {
     });
     view! {
         <div node_ref=node class="w-work" data-empty=move || is_empty.get().then_some("")>
-            {move || {
-                if is_empty.get() {
-                    Either::Left(view! {
-                        <Ways work />
-                        <Brief work room=CHANGES />
-                    })
-                } else {
-                    Either::Right(view! {
-                        <div class="w-work-files">
-                            <For each=move || work.files.get() key=|file| file.key let:file>
-                                <Opened work file />
-                            </For>
-                        </div>
-                        <footer class="line">
-                            {move || {
-                                let file = work.current.get()?;
-                                let is_there = file.state.get() == State::Ready;
-                                is_there.then(|| view! { <Position work file /> })
-                            }}
-                            <Ways work />
-                        </footer>
-                    })
-                }
-            }}
+            <Show when=move || is_empty.get()>
+                <Ways work />
+                <Brief work room=CHANGES />
+            </Show>
+            <Show when=move || has_file.get()>
+                <div class="w-work-files">
+                    <For each=move || work.files.get() key=|file| file.key let:file>
+                        <Opened work file />
+                    </For>
+                </div>
+                <footer class="line">
+                    {move || {
+                        let file = work.current.get()?;
+                        let is_there = file.state.get() == State::Ready;
+                        is_there.then(|| view! { <Position work file /> })
+                    }}
+                    <Ways work />
+                </footer>
+            </Show>
+            <Show when=move || work.reading.open.get()>
+                {work.thing().map(|thing| work.reading.draw(work.area.world, thing))}
+            </Show>
         </div>
     }
 }

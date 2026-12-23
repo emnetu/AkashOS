@@ -98,14 +98,17 @@ pub(super) fn follow(world: World) {
 
 pub fn first_start(world: World) -> impl IntoView {
     view! {
-        <Show when=move || world.ready.get() && !world.sample>
-            <p>"The start script can't open a folder yet. "
-                <a class="link word" href="#next/fixture/3">"Try the sample projects"</a>
-                " without signing in."
-            </p>
-            <p>"You can ask AkashOS to answer on this computer or connect an AI."</p>
-            {ways(world)}
-        </Show>
+        <header class="w-all">
+            <h1>"No projects yet"</h1>
+            <Show when=move || world.ready.get()>
+                <p>"The start script can't open a folder yet. "
+                    <a class="link word" href="#next/fixture/3">"Try the sample projects"</a>
+                    " without signing in."
+                </p>
+                <p>"You can ask AkashOS to answer on this computer or connect an AI."</p>
+                {ways(world)}
+            </Show>
+        </header>
     }
 }
 

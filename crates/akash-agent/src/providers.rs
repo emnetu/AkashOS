@@ -20,9 +20,11 @@ mod prompt;
 #[cfg(test)]
 mod tests;
 mod vault;
+mod worker;
 
 use api::Api;
 use vault::Access;
+pub use worker::Workers;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 const COPILOT_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(30);
