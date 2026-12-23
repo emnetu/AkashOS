@@ -20,8 +20,9 @@ use super::{
         stream::{StreamEvent, StreamRequest},
     },
     diff,
-    draft::Draft,
+    draft::{Draft, Standing},
     find::{FILE, Find},
+    kept::{Kept, Mark},
     service,
     spot::{Refusal, quantity},
     start::{Start, Turns},
@@ -49,6 +50,8 @@ pub struct Area {
     /// Goes up when something changed in a project, so that its folder is read again.
     pub news: RwSignal<u32>,
     works: StoredValue<Vec<Work>>,
+    /// Open files and drafts are about to be kept.
+    pub keeping: StoredValue<bool>,
     pub turns: Turns,
     /// The window onto the world, as large as it is while nobody asks.
     room: RwSignal<Size>,
@@ -92,6 +95,8 @@ pub struct File {
     pub draft: Draft,
     /// The state of the file on disk that `draft` knows.
     pub revision: StoredValue<String>,
+    /// What this browser keeps of the draft, in case the window goes away.
+    pub kept: StoredValue<Option<Mark>>,
     /// Where to go once the text is there.
     wanted: StoredValue<Option<Target>>,
     asked: StoredValue<u32>,
@@ -155,6 +160,7 @@ impl Area {
             meant: RwSignal::new(None),
             news: RwSignal::new(0),
             works: StoredValue::new(Vec::new()),
+            keeping: StoredValue::new(false),
             turns: Turns::new(),
             room: RwSignal::new(world.view.screen()),
         };
@@ -166,7 +172,13 @@ impl Area {
             }
         });
         area.find.follow(area);
+        area.keep_all();
         area
+    }
+
+    /// The projects whose files were ever asked for.
+    pub fn works(&self) -> Vec<Work> {
+        self.works.try_get_value().unwrap_or_default()
     }
 
     pub fn work(&self, place: Place) -> Work {
@@ -244,7 +256,7 @@ impl Area {
 
     pub fn wants(&self, request: &mut StreamRequest) {
         let mut files = Vec::new();
-        for work in self.works.get_value() {
+        for work in self.works() {
             let current = work.current.get_untracked();
             let others = work.files.get_untracked().into_iter().rev();
             let others = others.filter(|file| Some(*file) != current);
@@ -322,6 +334,7 @@ impl Work {
                 thing.line.set(line);
             }
         });
+        work.take_up();
         work
     }
 
@@ -334,6 +347,18 @@ impl Work {
             let is_it = |thing: &&Thing| thing.id.with_value(|id| id == THING);
             things.iter().find(is_it).copied()
         })
+    }
+
+    /// Every file that was ever opened here, also the closed ones.
+    pub fn all(&self) -> Vec<File> {
+        self.all.get_value()
+    }
+
+    pub fn add(&self, path: &str) -> File {
+        let world = self.area.world;
+        let file = world.lasting(|| File::new(world.key(), path));
+        self.all.update_value(|all| all.push(file));
+        file
     }
 
     /// A file that was opened here before.
@@ -382,14 +407,9 @@ impl Work {
 
     /// Opens a file, and goes to a line if one is meant.
     pub fn open(&self, path: &str, target: Option<Target>) {
-        let world = self.area.world;
-        world.draw_place(self.place);
+        self.area.world.draw_place(self.place);
         self.step();
-        let file = self.known(path).unwrap_or_else(|| {
-            let file = world.lasting(|| File::new(world.key(), path));
-            self.all.update_value(|all| all.push(file));
-            file
-        });
+        let file = self.known(path).unwrap_or_else(|| self.add(path));
         let is_open = self.files.with_untracked(|files| files.contains(&file));
         if !is_open {
             self.files.update(|files| files.push(file));
@@ -652,7 +672,7 @@ impl Work {
 
     // What the service says.
 
-    fn read(&self, file: File) {
+    pub fn read(&self, file: File) {
         let Some(project_id) = self.project() else {
             return;
         };
@@ -672,9 +692,12 @@ impl Work {
             if file.asked.get_value() != turn {
                 return;
             }
-            match answer {
-                Ok(read) => file.arrived(read),
-                Err(refused) => {
+            let is_first = file.state.get_untracked() != State::Ready;
+            let kept = is_first.then(|| work.kept(file)).flatten();
+            match (answer, kept) {
+                (Ok(read), kept) => file.arrived(read, kept),
+                (Err(refused), Some(kept)) if refused.status == Some(404) => file.outlived(&kept),
+                (Err(refused), _) => {
                     if file.refused(refused.into()) {
                         work.keep_focus(file);
                     }
@@ -700,6 +723,7 @@ impl File {
             private: StoredValue::new(false),
             draft: Draft::new(),
             revision: StoredValue::new(String::new()),
+            kept: StoredValue::new(None),
             wanted: StoredValue::new(None),
             asked: StoredValue::new(0),
         }
@@ -722,6 +746,10 @@ impl File {
         turn
     }
 
+    pub fn was_asked(&self) -> bool {
+        self.asked.get_value() != 0
+    }
+
     /// "41 lines", once the text is there.
     pub fn long(&self) -> Option<String> {
         self.turn.track();
@@ -742,7 +770,8 @@ impl File {
         self.go.update(|go| *go += 1);
     }
 
-    fn arrived(&self, read: ProjectFile) {
+    /// With what was typed into it before the window was loaded again.
+    fn arrived(&self, read: ProjectFile, kept: Option<Kept>) {
         let was_there = self.state.get_untracked() == State::Ready;
         self.gone.set(false);
         if was_there && self.revision.get_value() == read.revision {
@@ -753,7 +782,34 @@ impl File {
             self.hear(split(&read.text).0);
             return;
         }
-        self.begin(Text::new(&read.text));
+        match kept {
+            Some(kept) => {
+                self.restore(&kept);
+                self.hear(split(&read.text).0);
+                let is_draft = self.draft.standing.get_untracked() == Standing::Draft;
+                if is_draft && self.draft.note.with_untracked(Option::is_none) {
+                    self.draft.say("Draft restored.", None);
+                }
+            }
+            None => self.begin(Text::new(&read.text)),
+        }
+        self.show();
+    }
+
+    /// The file was deleted while the window was closed, but not what was typed into it.
+    fn outlived(&self, kept: &Kept) {
+        self.restore(kept);
+        self.gone.set(true);
+        self.show();
+    }
+
+    fn restore(&self, kept: &Kept) {
+        self.resume(Text::new(&kept.mine), split(&kept.base).0);
+        self.kept.set_value(Some((0, 0, Standing::Draft)));
+    }
+
+    /// The text is there for the first time.
+    fn show(&self) {
         let wanted = self.wanted.get_value();
         self.wanted.set_value(None);
         self.span.update(|span| {
