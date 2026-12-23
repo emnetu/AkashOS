@@ -274,8 +274,12 @@ async fn undo_without_saying_more_goes_further_back_and_everything_can_come_back
 
     made.reverse();
     for expected in made {
-        let change = next(&app, true).await.unwrap();
-        let UndoOutcome::Done { change, .. } = undo(&app, change.seq).await else {
+        let last = next(&app, true).await.unwrap();
+        assert_eq!(last.sentence, expected);
+        let Some(Since::Undone { by: Some(by), .. }) = last.since else {
+            panic!("it says which undo to undo")
+        };
+        let UndoOutcome::Done { change, .. } = undo(&app, by).await else {
             panic!("nothing stands in the way")
         };
         assert_eq!(change.sentence, expected);

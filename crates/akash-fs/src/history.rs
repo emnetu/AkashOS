@@ -280,19 +280,26 @@ impl AkashFs {
         self.newest(|_, row| Ok(row.undoes.is_none()))
     }
 
-    /// The newest undo that can be undone itself, for "bring that back". Asking for this and
-    /// undoing it again and again brings back one change after the other, beginning with the
-    /// one that was undone last.
+    /// The change that was undone last, for "bring that back". What it says of itself since
+    /// then names the undo to undo. Doing that again and again brings back one change after
+    /// the other. Once the change is forgotten, its undo stands for it.
     pub fn newest_undone(&self) -> Result<Option<PastChange>> {
         let now_ms = self.kernel.now_ms();
-        self.newest(|store, row| {
+        let undo = self.newest(|store, row| {
             let Some(undone) = row.undoes else {
                 return Ok(false);
             };
             // An undo of an undo is what brought something back.
             let undone = store.row(undone, now_ms)?;
             Ok(undone.is_none_or(|undone| undone.undoes.is_none()))
-        })
+        })?;
+        let Some(undo) = undo else {
+            return Ok(None);
+        };
+        let undone = self.past_change(undo.undoes)?.filter(|undone| {
+            matches!(undone.since, Some(Since::Undone { by: Some(by), .. }) if by == undo.seq)
+        });
+        Ok(undone.or(Some(undo)))
     }
 
     fn newest(

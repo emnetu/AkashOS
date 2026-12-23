@@ -487,12 +487,31 @@ fn undoing_again_and_again_goes_further_and_further_back() {
     assert_eq!(fs.newest_undoable().unwrap(), None);
     // They come back in the opposite order, and what came back is the next to undo.
     for expected in made.into_iter().rev() {
-        let undo = fs.newest_undone().unwrap().unwrap();
-        assert_eq!(undone(&me, undo.seq).sentence, expected);
+        let last = fs.newest_undone().unwrap().unwrap();
+        assert_eq!(last.sentence, expected);
+        let Some(Since::Undone { by: Some(undo), .. }) = last.since else {
+            panic!("it says which undo to undo: {last:?}")
+        };
+        assert_eq!(undone(&me, undo).sentence, expected);
         let next = fs.newest_undoable().unwrap().unwrap();
         assert_eq!(next.sentence, expected);
     }
     assert_eq!(fs.newest_undone().unwrap(), None);
+}
+
+#[test]
+fn an_undo_can_be_undone_even_when_the_change_itself_is_forgotten() {
+    let (kernel, fs) = new();
+    let me = fs.by(Actor::Person);
+    me.put(lease()).unwrap();
+    let deleted = me.remove(&lease().id).unwrap().unwrap();
+    kernel.set_now_ms(NOW + 20 * DAY);
+    undone(&me, deleted.seq);
+    kernel.set_now_ms(NOW + 31 * DAY);
+    let undo = fs.newest_undone().unwrap().unwrap();
+    assert_eq!((undo.undoes, undo.since), (Some(deleted.seq), None));
+    undone(&me, undo.seq);
+    assert_eq!(fs.get(&lease().id).unwrap(), None);
 }
 
 #[test]

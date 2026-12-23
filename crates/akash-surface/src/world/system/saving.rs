@@ -16,7 +16,7 @@ use leptos::{prelude::*, task::spawn_local};
 use super::{
     bin::Bin,
     sentences,
-    undo::{self, Which},
+    undo::{self, Ahead, Which},
 };
 use crate::{live, world::state::World};
 
@@ -31,6 +31,8 @@ pub struct Saving {
     last_number: StoredValue<Option<SettingName>>,
     /// Goes up with every change that was saved or taken back.
     changes: RwSignal<u32>,
+    /// What undoing would do, once someone began to ask for it.
+    ahead: RwSignal<Option<Ahead>>,
 }
 
 /// Someone at one sentence, from the first value they tried to the last.
@@ -44,6 +46,7 @@ enum Wish {
     Undo(Which),
     Delete(ItemId),
     LookInBin,
+    LookAhead,
 }
 
 impl Saving {
@@ -60,6 +63,7 @@ impl Saving {
                 unsaved: RwSignal::new(Vec::new()),
                 last_number: StoredValue::new(None),
                 changes: RwSignal::new(0),
+                ahead: RwSignal::new(None),
             };
             provide_context(saving);
             saving
@@ -145,6 +149,15 @@ impl Saving {
         self.soon(Wish::LookInBin);
     }
 
+    pub fn look_ahead(self) {
+        self.ahead.set(None);
+        self.soon(Wish::LookAhead);
+    }
+
+    pub fn ahead(self) -> Option<Ahead> {
+        self.ahead.get()
+    }
+
     pub fn bin(self) -> Bin {
         Bin::of(self.world)
     }
@@ -189,6 +202,10 @@ impl Saving {
                     Wish::LookInBin => {
                         // Without it, whatever is deleted from now on is known all the same.
                         let _ = self.bin().look().await;
+                        continue;
+                    }
+                    Wish::LookAhead => {
+                        self.ahead.set(Ahead::look().await.ok());
                         continue;
                     }
                 }

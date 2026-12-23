@@ -9,6 +9,7 @@ mod changes;
 mod list;
 mod page;
 mod past;
+mod recall;
 mod row;
 mod saving;
 mod sentences;
@@ -125,6 +126,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     asked::asked(&words.text, &now, at_code, last)
         .into_iter()
         .map(|meant| asked::offer(meant, &now, &providers))
+        .chain(recall::offers(world, words))
         .collect()
 }
 
@@ -137,6 +139,7 @@ pub fn Foot() -> impl IntoView {}
 #[component]
 pub fn Load() -> impl IntoView {
     let world = World::expect();
+    recall::watch(world);
     view! {
         <button class="w-system-open" on:click=move |_| settings::turn(world)>
             "Settings "
