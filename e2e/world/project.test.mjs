@@ -1,0 +1,202 @@
+// A question about a project, and the answer that stands where it was asked. What a model would
+// read and say follows a script, so nothing leaves this computer. Needs a service with a
+// project that has a few lines of text.
+//
+//   node --test e2e/world/project.test.mjs
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { browser, clean, open, ready, still, where } from "./window.mjs";
+
+let chrome;
+before(async () => {
+  chrome = await browser();
+});
+after(() => chrome?.close());
+
+const answer = ".w-answer-body";
+const quotes = `${answer} [data-testid=quote]`;
+const reading = `${answer} [data-reading=on]`;
+
+const wait = ms => ({ do: "wait", ms });
+const use = (tool, input) => ({ do: "use", tool, input });
+const says = (report, found = []) => use("finish", { report, found, not_done: [] });
+const usual = ({ path, line }) => [
+  wait(300),
+  use("read_file", { path }),
+  wait(1500),
+  says("It puts the earliest first.\nWhoever draws it hands in the time.", [
+    { says: "Here it sorts them.", path, line },
+    { says: "One without a name would probably still be shown.", path: "", line: 0 },
+  ]),
+  // What it says to a second question.
+  wait(300),
+  says("The latest comes last."),
+];
+
+function told(page, address, body) {
+  return page.evaluate(async ([address, body]) => {
+    const headers = { "x-akash-window": sessionStorage.getItem("akash.window"), "content-type": "application/json" };
+    const sent = body && { method: "POST", body: JSON.stringify(body) };
+    return (await fetch(address, { headers, ...sent })).json();
+  }, [address, body]);
+}
+
+/// The desk of someone who has these models. `script` is handed a line of the project.
+async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, ...options } = {}) {
+  let place;
+  const sent = [];
+  const page = await open(chrome, {
+    hash: "#next",
+    before: async page => {
+      await page.waitForFunction(() => document.body.innerText.length > 40);
+      await page.waitForLoadState("networkidle");
+      const { places } = await told(page, "/api/world");
+      const project = places.find(place => place.project)?.project;
+      assert.ok(project, "These tests need a project");
+      const lines = { project_id: project, kind: "regex", query: "^\\w.{10,60}$" };
+      const { matches } = await told(page, "/api/live/search", lines);
+      place = matches.find(({ line }) => line > 1) ?? matches[0];
+      await page.route(/\/api\/boot/, async route => {
+        const response = await route.fetch();
+        const boot = await response.json();
+        for (const one of boot.providers.filter(({ id }) => models.includes(id))) {
+          one.state = { state: "connected", model: "A script", account: null, method: "sign_in" };
+        }
+        boot.settings.provider = chosen;
+        await route.fulfill({ response, json: boot });
+      });
+      await page.route("**/api/glance", async route => {
+        const response = await route.fetch();
+        const glance = await response.json();
+        const question = route.request().postDataJSON().query;
+        const deed = { do: "ask_project", project, question };
+        const effect = "Copilot reads the project's files. It changes nothing.";
+        if (question.endsWith("?")) glance.offers = [{ label: "Ask about it", effect, way_back: true, deed }];
+        await route.fulfill({ response, json: glance });
+      });
+      await page.route(/\/api\/run\/(start|resume)/, async route => {
+        const body = route.request().postDataJSON();
+        sent.push(structuredClone(body));
+        if (body.with) body.with = { agent: "practice", script: script(place) };
+        await route.continue({ postData: JSON.stringify(body) });
+      });
+    },
+    ...options,
+  });
+  await ready(page);
+  await still(page);
+  return Object.assign(page, { place, sent });
+}
+
+async function ask(page, words) {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type(words);
+  await page.getByText("Ask about it").first().waitFor();
+  await page.keyboard.press("Enter");
+}
+
+/// The answer with this sentence, once nothing moves any more.
+async function heading(page, words) {
+  const heading = page.locator(`${answer} h1`).filter({ hasText: words });
+  await heading.waitFor();
+  await still(page);
+  const { x, y } = await heading.boundingBox();
+  return [x, y].map(Math.round);
+}
+
+async function done(page) {
+  clean(page);
+  await page.context().close();
+}
+
+for (const [width, height] of [[1440, 900], [1280, 800]]) {
+  test(`A question about a project is answered where it was asked, at ${width}x${height}`, async () => {
+    const page = await desk(usual, { width, height });
+    const from = await where(page);
+    const { path, line } = page.place;
+    await ask(page, "What comes first?");
+    const read = await heading(page, `Reading ${path}`);
+    const first = await heading(page, "It puts the earliest first.");
+    assert.deepEqual(first, read, "The sentence comes where the reading stood");
+    assert.deepEqual(page.sent.map(body => body.may_change), [{ is: "nothing" }]);
+    const [found, guess] = await page.locator(quotes).allInnerTexts();
+    assert.ok(found.includes(`${path}, line ${line}`), found);
+    assert.match(guess, /A guess/);
+    const there = await where(page);
+    await page.locator(quotes).getByText(`line ${line}`).click();
+    await page.waitForFunction(line => {
+      const { value, selectionStart } = document.activeElement;
+      return value?.slice(0, selectionStart).split("\n").length === line;
+    }, line);
+    await page.keyboard.press("Escape");
+    await still(page);
+    assert.equal((await where(page)).inside, there.inside, "Esc leads back to the answer");
+    await page.keyboard.press("Escape");
+    await still(page);
+    assert.deepEqual(await where(page), from);
+    await done(page);
+  });
+}
+
+test("The next question goes on from there, and the answer before it stays", async () => {
+  const page = await desk(usual);
+  await ask(page, "What comes first?");
+  await heading(page, "It puts the earliest first.");
+  await ask(page, "And what comes last?");
+  await heading(page, "The latest comes last.");
+  assert.equal(page.sent.length, 2);
+  assert.equal(page.sent[1].words, "And what comes last?");
+  await heading(page, "It puts the earliest first.");
+  await done(page);
+});
+
+test("Whoever goes back in the meantime finds the answer at the top", async () => {
+  const page = await desk(usual);
+  const flag = page.locator("[data-testid=flag]");
+  const count = async () => ((await flag.count()) ? Number(await flag.getAttribute("data-count")) : 0);
+  const before = await count();
+  await ask(page, "What comes first?");
+  await page.locator(reading).waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(`[data-testid=flag][data-count="${before + 1}"]`).waitFor();
+  await flag.click();
+  await heading(page, "It puts the earliest first.");
+  await page.waitForTimeout(600);
+  assert.equal(await count(), before, "What was read needs nobody any more");
+  await done(page);
+});
+
+test("F9 stops the reading, and F9 goes on with it", async () => {
+  const page = await desk(usual);
+  await ask(page, "What comes first?");
+  await page.locator(reading).waitFor();
+  await page.keyboard.press("F9");
+  await heading(page, "You stopped it.");
+  await page.keyboard.press("F9");
+  await heading(page, "It puts the earliest first.");
+  await done(page);
+});
+
+test("Nothing is read before someone who works without a model has said yes", async () => {
+  const page = await desk(usual, { chosen: null });
+  await ask(page, "What comes first?");
+  await page.locator("[data-testid=notice]").filter({ hasText: "You work without one." }).waitFor();
+  assert.deepEqual(page.sent, []);
+  await page.getByRole("button", { name: "Ask Copilot" }).click();
+  await heading(page, "It puts the earliest first.");
+  await done(page);
+});
+
+test("It may ask back first, and answers once it knows", async () => {
+  const back = { doing: "Finding out what is meant.", sentence: "It's about the one ___.", waiting: "I read nothing until I know." };
+  const page = await desk(() => [wait(300), use("ask_person", back), wait(300), says("The one on the left comes first.")]);
+  await ask(page, "What comes first?");
+  await page.locator(answer).getByRole("button", { name: "See the question" }).click();
+  await still(page);
+  await page.keyboard.type("on the left");
+  await page.keyboard.press("Enter");
+  await still(page);
+  await page.keyboard.press("Escape");
+  await heading(page, "The one on the left comes first.");
+  await done(page);
+});
