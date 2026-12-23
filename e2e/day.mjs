@@ -6,6 +6,7 @@ import { withChrome, withPage } from "./browser.mjs";
 import { ProtocolError, windowOrigin, windowTimeout } from "./contract.mjs";
 import { practice, resumeEditing, servicePractice } from "./day-practice.mjs";
 import { NotBuilt, projectName, standing, withProjectCopy } from "./day-project.mjs";
+import { askProject } from "./day-question.mjs";
 import {
   restartWindow, serviceExplanation, serviceHistory, terminal, terminalRefusal, undoAndRestore, whySlow,
 } from "./day-system.mjs";
@@ -19,8 +20,8 @@ export const dayScreens = [
   { width: 3440, height: 1440, colorScheme: "dark" },
 ];
 
-function itinerary(lab) {
-  return [
+function itinerary(lab, agent) {
+  const tasks = [
     ["Project and standing", "No project window opened."],
     ["Find file and word", "No project search opened."],
     ["Save and conflict", "No file was edited."],
@@ -33,7 +34,9 @@ function itinerary(lab) {
     ["Undo and restore", "Needs a setting changed by asking, undo, delete and restore."],
     ["Why is it slow?", "Needs a machine explanation from the asking field."],
     ["Restart AkashOS", "Needs previous work in the interface to check after restarting."],
-  ].map(([task, seen], index) => ({ step: index + 1, task, status: "not built yet", ms: null, seen, pictures: [] }));
+  ];
+  if (agent) tasks.push(["Project question (local stand-in)", "No read-only answer and source line checked."]);
+  return tasks.map(([task, seen], index) => ({ step: index + 1, task, status: "not built yet", ms: null, seen, pictures: [] }));
 }
 
 function failure(error) {
@@ -137,19 +140,20 @@ export async function checkStep(row, interact, serviceOnly) {
   }
 }
 
-async function visit(page, dir, steps, service, repo, started) {
+async function visit(page, dir, steps, service, repo, started, questionOnly) {
   const { boot } = service;
+  const first = questionOnly ? 12 : 1;
   page.setDefaultTimeout(windowTimeout(12_000));
   async function step(number, interact, serviceOnly) {
     const row = steps[number - 1];
-    const start = number === 1 ? started : performance.now();
+    const start = number === first ? started : performance.now();
     const photo = async name => {
       const image = `${String(number).padStart(2, "0")}-${name}.png`;
       await page.screenshot({ path: join(dir, image) });
       row.pictures.push(image);
     };
     await checkStep(row, async (confirm, probe) => {
-      if (number !== 1 && steps[0].status !== "works") throw new NotBuilt("No open project in #next.");
+      if (number !== first && steps[0].status !== "works") throw new NotBuilt("No open project in #next.");
       try {
         return await interact({ page, boot, repo, photo, confirm, probe });
       } catch (error) {
@@ -159,6 +163,12 @@ async function visit(page, dir, steps, service, repo, started) {
       }
     }, serviceOnly);
     row.ms = Math.round(performance.now() - start);
+  }
+  if (questionOnly) {
+    return step(12, async context => {
+      await openPlace({ ...context, confirm: context.probe });
+      return askProject(context);
+    });
   }
   await step(1, openPlace);
   await step(2, find, () => serviceSearch(boot, repo));
@@ -177,11 +187,12 @@ function escape(text) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-export function dayHtml({ revision, binarySha256, imageSha256, screen, steps }, dir) {
+export function dayHtml({ revision, binarySha256, imageSha256, projectAgentSha256, screen, steps }, dir) {
   const window = screen ? `${screen.width} x ${screen.height}, ${screen.colorScheme} · ` : "";
   const build = imageSha256
     ? `Docker image SHA-256 ${imageSha256.slice(0, 12)} · emulated Linux; not a speed measurement`
-    : `akashd SHA-256 ${binarySha256.slice(0, 12)}`;
+    : `akashd SHA-256 ${binarySha256.slice(0, 12)}` +
+      (projectAgentSha256 ? ` · step 12 only: test-hooks SHA-256 ${projectAgentSha256.slice(0, 12)}, no model` : "");
   const rows = steps.map(row => `<tr><th scope="row">${row.step}. ${escape(row.task)}</th>
     <td>${row.status}</td><td>${row.ms === null ? "—" : `${row.ms} ms`}</td><td>${escape(row.seen)}
     ${row.service ? `<small>Service (${row.serviceMs} ms): ${escape(row.service)}</small>` : ""}</td></tr>`);
@@ -201,28 +212,43 @@ export function dayHtml({ revision, binarySha256, imageSha256, screen, steps }, 
     <tbody>${rows.join("")}</tbody></table></section>${images.join("")}</html>`;
 }
 
-export async function runDay(dir, repo, build, start, screen = dayScreens[1]) {
-  const steps = itinerary(Boolean(build.imageSha256));
-  const started = performance.now();
-  try {
-    await start(service => withChrome(browser => withPage(browser, async page => {
-      const { width, height, colorScheme } = screen;
-      await page.setViewportSize({ width, height });
-      await page.emulateMedia({ colorScheme });
-      await visit(page, dir, steps, service, repo, started);
-    }), { checkGraphics: false }));
-  } catch (error) {
-    const row = steps.findLast(step => step.ms !== null) ?? steps[0];
-    row.status = "fails";
-    row.ms ??= Math.round(performance.now() - started);
-    row.seen += ` Run interrupted: ${failure(error)}`;
+export async function runDay(dir, repo, build, start, screen = dayScreens[1], agent) {
+  const steps = itinerary(Boolean(build.imageSha256), agent);
+  async function session(launch, copy, questionOnly) {
+    const started = performance.now();
+    try {
+      await launch(service => withChrome(browser => withPage(browser, async page => {
+        const { width, height, colorScheme } = screen;
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ colorScheme });
+        await visit(page, dir, steps, service, copy, started, questionOnly);
+      }), { checkGraphics: false }));
+    } catch (error) {
+      const row = questionOnly ? steps.at(-1) : steps.findLast(step => step.ms !== null) ?? steps[0];
+      row.status = "fails";
+      row.ms ??= Math.round(performance.now() - started);
+      row.seen += ` Run interrupted: ${failure(error)}`;
+    }
   }
-  const result = { revision: repo.revision, ...build, screen, steps, pass: steps.every(row => row.status === "works") };
+  await session(start, repo, false);
+  if (agent) {
+    await session(run => withService(agent.binary, agent.sandbox, run, {
+      project: agent.repo.path, testProjectAgent: true,
+    }), agent.repo, true);
+  }
+  const result = { revision: repo.revision, ...build, projectAgentSha256: agent?.binarySha256,
+    screen, steps, pass: steps.every(row => row.status === "works") };
   await writeFile(join(dir, "day.html"), dayHtml(result, dir));
   return result;
 }
 
-export function developerDay(executable, dir, screen, source) {
-  return withProjectCopy(executable, dir, ({ binary, sandbox, repo, binarySha256 }) =>
-    runDay(dir, repo, { binarySha256 }, run => withService(binary, sandbox, run, { project: repo.path }), screen), source);
+export function developerDay(executable, dir, screen, source, agentExecutable) {
+  return withProjectCopy(executable, dir, ({ binary, sandbox, repo, binarySha256 }) => {
+    const start = run => withService(binary, sandbox, run, { project: repo.path });
+    const check = agent => runDay(dir, repo, { binarySha256 }, start, screen, agent);
+    if (!agentExecutable) return check();
+    return withProjectCopy(agentExecutable, dir, check, {
+      revision: repo.revision, binarySha256: source?.projectAgentSha256,
+    });
+  }, source);
 }

@@ -78,6 +78,19 @@ Live projects cannot use an external `AKASH_SURFACE` directory.
 node e2e\run.mjs day 'D:\akash-build\target-main\release\akashd.exe'
 ```
 
+For **step 12** as well, supply a second executable built at the same
+revision with the matching embedded surface and `--features test-hooks`:
+
+```powershell
+node e2e\run.mjs day $shippingExe --project-agent $testHooksExe
+```
+
+Only this second invocation gets `AKASH_TEST_PROJECT_AGENT=1`. It runs
+in a separate store and browser, with a fresh copy of the same commit.
+It must identify only the local Copilot stand-in, without an account.
+The report records the two hashes separately. Without `--project-agent`
+the shipping run covers steps 1–11 only, not a connected answer.
+
 Run the whole Windows day three times, in order: **1440 x 900 dark**,
 **1920 x 1080 light**, **3440 x 1440 dark**. Each size gets a fresh Chrome
 window on `#next`, not `#next/fixture`, using that system colour preference,
@@ -174,6 +187,23 @@ history, note and practice runs with their questions. The window must
 return to the project and show its heading and current standing without picking the
 project again. Check the whole sentence even when a button ends before
 the final period. This does not assert that unsaved text survived a restart.
+Press Esc and return to Everything. Reload the saved overview to clear
+the project selection, ask **What needs a reply?** and reload with the
+answer still open. Wait for the service to save each viewpoint. Check
+that the service has no kept answers and the temporary answer disappears.
+After every reload and Esc, at least one thing or place must be in sight
+without moving the camera again. A breadcrumb, clock, Ask field or an
+off-screen panel is not evidence of that.
+
+Step 12 asks what hours the timetable shows even when nothing is planned.
+Require the selected **Ask about AkashOS-day** offer and its read-only
+effect. Enter must not start anything. Read the sharing notice, choose
+**Ask Copilot** and require exactly one read-only run of the **local test
+stand-in (no model)**. Check the visible answer (09:00 to 17:00), source
+label, finding and quoted declaration against the actual `timetable.rs`.
+Follow the citation to the visible line and caret. Esc must return to
+the answer. Require one read of that file and no changes in the run,
+review, saved file or Git copy. This tests the interface, not a model.
 
 Only visible results reached by clicks and keys **and** confirmed by the
 service count as **works**. A successful probe without a working window is
@@ -182,7 +212,7 @@ interaction or unadvertised shortcut as the only way forward **fails**.
 Neither the sample studio nor the workspace lab counts as a project.
 A dash means not run, not a zero-time success.
 
-Times include the check and pictures; step 1 includes service and browser
+Times include the check and pictures; steps 1 and 12 include service and browser
 startup. Service times measure just the probes. Exit 0 requires every step to
 work through the interface, 1 signals a failure and 2 an incomplete day.
 
