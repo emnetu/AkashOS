@@ -167,10 +167,10 @@ const WORDS: &[(Sense, &str)] = &[
     ),
     (
         Sense::Leans(Note),
-        "idea thought thoughts jot scribble speech list how_do_i how_to how_do_you observation
+        "idea thought thoughts jot scribble speech text list should_be_in must_be_in how_do_i how_to how_do_you observation
          impression reflection musing consider reasoning rationale go_in go_into",
     ),
-    (Sense::Leans(Media), "landscape camera close_up closeup"),
+    (Sense::Leans(Media), "landscape camera close_up closeup spot scene"),
     (Sense::Leans(Metric), "rate percentage percent average total"),
     (
         Sense::State(State::Reply),
@@ -399,6 +399,32 @@ const SHORT: &[(&str, &str)] = &[
 /// Verbs that mean something else together, and a plain word for it.
 const TOGETHER: &[(&str, &str)] = &[
     ("look after", "care"),
+    ("keep putting off", "overdue"),
+    ("kept putting off", "overdue"),
+    ("been putting off", "overdue"),
+    ("keep avoiding", "overdue"),
+    ("been avoiding", "overdue"),
+    ("supposed to be ready", "due"),
+    ("supposed to be done", "due"),
+    ("supposed to be finished", "due"),
+    ("need to be ready", "due"),
+    ("need to be done", "due"),
+    ("have to be ready", "due"),
+    ("have to be done", "due"),
+    ("has to be ready", "due"),
+    ("has to be done", "due"),
+    ("must be ready", "due"),
+    ("must be done", "due"),
+    ("expecting something from me", "awaiting"),
+    ("want something from me", "awaiting"),
+    ("need something from me", "awaiting"),
+    ("waiting for something from me", "awaiting"),
+    ("bad nights", "sleep"),
+    ("bad night", "sleep"),
+    ("sleepless nights", "sleep"),
+    ("sleepless night", "sleep"),
+    ("press pack", "press kit"),
+    ("media kit", "press kit"),
     ("set aside", "reserve"),
     ("put aside", "reserve"),
     ("put by", "reserve"),
@@ -578,7 +604,7 @@ const ALIKE: &str = "
     brand identity style logo voice tone
     care maintenance clean instruction
     interview question
-    worry worried anxious anxiety afraid fear stress nervous dread nightmare
+    worry worried anxious anxiety afraid fear stress nervous dread nightmare scare scary frighten terrify
     reject discard drop abandon refuse decline unused
     observation impression reflection
     return back home
@@ -606,6 +632,7 @@ const ALIKE: &str = "
     expensive costly
     water plant
     study studies experiment
+    test try attempt experiment
     grey gray
     colour color
     hallway hall corridor

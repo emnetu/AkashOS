@@ -166,7 +166,9 @@ impl Answer {
         let finder = Finder::new(world, day, intent.past);
         let named = world.called_exactly(request);
         let named = if named.is_empty() {
-            finder.opened(request).into_iter().collect()
+            let one = finder.opened(request);
+            let one = one.or_else(|| finder.verbatim(request, &intent));
+            one.into_iter().collect()
         } else {
             named.to_vec()
         };
@@ -654,38 +656,87 @@ impl Finder<'_> {
         !told.is_empty() && (labelled || sort && theirs)
     }
 
-    /// "Who do I have to call", "what do I need to buy for Dad": the tasks that begin with that.
+    /// "Who do I have to call", "what do I need to buy for Dad": the tasks that begin with that,
+    /// or else have it in their title.
     fn to_do(&self, intent: &Intent) -> Option<Vec<usize>> {
         let [clause] = intent.clauses.as_slice() else {
             return None;
         };
-        let ought = clause.leans.contains(&(ItemKind::Todo, 2.0));
-        let (deeds, rest): (Vec<&Part>, Vec<&Part>) =
-            (clause.parts.iter().filter(|p| !p.not && p.gain > 0.2)).partition(|p| p.doing);
-        let [deed] = deeds.as_slice() else {
+        if !clause.leans.contains(&(ItemKind::Todo, 2.0)) {
             return None;
-        };
-        let begins = |i: usize| {
-            let mut echoes = deed.echoes.iter().filter(|(_, sure)| *sure > 0.5);
-            echoes.any(|(word, _)| self.world.starts_with(i, word))
-        };
+        }
+        let deed = clause.parts.iter().rfind(|p| !p.not && p.doing)?;
+        let echoes = || deed.echoes.iter().filter(|(_, sure)| *sure > 0.5);
+        let begins = |i: usize| echoes().any(|(word, _)| self.world.starts_with(i, word));
         // "What do I need to pack" is on the list called "Packing for Tokyo".
         let listed = |i: usize| {
             let kind = self.item(i).kind();
             matches!(kind, ItemKind::Note | ItemKind::File) && begins(i)
         };
-        if intent.opening == "what" && (0..self.world.items.len()).any(listed) {
+        let all = 0..self.world.items.len();
+        if intent.opening == "what" && all.clone().any(listed) {
             return None;
         }
-        let open = |i: usize| matches!(&self.item(i).body, ItemBody::Todo(t) if !t.done);
-        let fits =
-            |i: &usize| open(*i) && begins(*i) && rest.iter().all(|p| self.explains(p, *i) >= 0.4);
-        let found: Vec<usize> = (0..self.world.items.len()).filter(fits).collect();
-        (ought && !found.is_empty()).then_some(found)
+        let rest = |p: &&Part| !p.not && !p.doing && p.weighs();
+        let rest: Vec<&Part> = clause.parts.iter().filter(rest).collect();
+        let fits = |i: &usize| {
+            let open = matches!(&self.item(*i).body, ItemBody::Todo(t) if !t.done);
+            open && rest.iter().all(|p| self.explains(p, *i) >= 0.4)
+        };
+        let open: Vec<usize> = all.filter(fits).collect();
+        let titled = |i: usize| {
+            let said: Vec<String> = echoes().map(|(word, _)| word.clone()).collect();
+            deed.gain > 0.2 && self.world.title_says(i, &said)
+        };
+        let found: Vec<usize> = open.iter().copied().filter(|&i| begins(i)).collect();
+        let found = if found.is_empty() {
+            open.into_iter().filter(|&i| titled(i)).collect()
+        } else {
+            found
+        };
+        (!found.is_empty()).then_some(found)
+    }
+
+    /// "The presentation about who we are": small words, but exactly these are in it.
+    fn verbatim(&self, request: &str, intent: &Intent) -> Option<usize> {
+        const BEFORE: &[&str] = &[
+            "about", "says", "say", "saying", "called", "named", "titled",
+        ];
+        let words = words::read(request);
+        let from = words
+            .iter()
+            .position(|w| BEFORE.contains(&w.text.as_str()))?
+            + 1;
+        let run = words.get(from..).filter(|run| run.len() > 2)?;
+        let small = |w: &Word| {
+            let senses = lexicon().exact(&w.text).unwrap_or_default();
+            world::little(&w.text) || senses.contains(&Sense::Quiet)
+        };
+        if !run.iter().all(small) {
+            return None;
+        }
+        let kinds: Vec<ItemKind> = intent.clauses.iter().flat_map(Clause::kinds).collect();
+        let says = |i: &usize| {
+            let item = self.item(*i);
+            (kinds.is_empty() || kinds.contains(&item.kind()))
+                && facts::passages(item).into_iter().any(|text| {
+                    let text = words::read(text);
+                    let same = |at: &[Word]| at.iter().zip(run).all(|(a, b)| a.text == b.text);
+                    text.windows(run.len()).any(same)
+                })
+        };
+        let mut found = (0..self.world.items.len()).filter(says);
+        found.next().filter(|_| found.next().is_none())
     }
 
     fn find(&self, intent: &mut Intent) -> Found {
         self.promote(intent);
+        if let Some(tasks) = self.to_do(intent) {
+            return Found {
+                groups: by_kind(self.world, tasks, &intent.clauses[0]),
+                ..Found::default()
+            };
+        }
         // "I'm meeting Theo later, what should I know?" is about Theo.
         if intent.overall
             && let Some(who) = intent.clauses.iter().find_map(Clause::who)
@@ -731,12 +782,6 @@ impl Finder<'_> {
         self.share(&mut intent.clauses);
         self.join(&mut intent.clauses, &intent.asks);
         lean_back(&mut intent.clauses);
-        if let Some(tasks) = self.to_do(intent) {
-            return Found {
-                groups: by_kind(self.world, tasks, &intent.clauses[0]),
-                ..Found::default()
-            };
-        }
         let whole = self
             .in_question(intent)
             .or_else(|| self.both(intent))

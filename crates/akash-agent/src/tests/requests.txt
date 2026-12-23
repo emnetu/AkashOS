@@ -1036,7 +1036,24 @@ open Packing for Tokyo => note:#packing
 who do I have to call => todo:#call-dad
 what do I need to buy for Dad => todo:#dad-present
 answers I still owe => email:reply
+do I have to write to anyone => todo:#white-page
+what do I need to return => todo:#library-books
+is there a chore I keep putting off => todo:overdue
+who is still expecting something from me => email:reply
+has the magazine written lately => email:#press-embargo,#slow-objects-letter | Yes
+theo's question and the drawing it's about => email:#brass-delay + file:#hinge-drawing
+the dentist and the reminder they sent => agenda:#dentist + email:#dentist-reminder
+my flight and what I have to bring => agenda:#flight-tokyo + note:#packing
+the presentation about who we are => file:#studio-deck
+show me the lamp from the top => media:#moth-06
+how did the hall look in the afternoon => ~ media:album=kura
+which present did I think of for Dad => note:#dad-birthday
+what do I want the hinge to do => note:#hinge-ideas
+how long is the visit to the dentist => agenda:#dentist
 when do we fly => agenda:#flight-tokyo
+i'm so stressed, which tasks are open => todo:open
+I'm late, where is my next meeting => agenda:next | big table
+i'm tired, what can wait until tomorrow => todo:open&day=1..99 | tasks due from tomorrow
 
 ## names and periods, said back as they are
 emails from Barack Obama => nothing | Nothing from Barack Obama
@@ -1045,5 +1062,8 @@ that thing we talked about => nothing | Not sure
 the thing from the other day => nothing | Not sure
 mail on the 14th => email:day=-8 | 14 December
 what happened on the 5th => nothing | 5 December
+what's planned for the last day of the year => agenda:#moth-launch
+is something due at noon tomorrow => todo:#care-card-proof
+what comes after the check-in with Noor => ~ agenda:#theo-call | Call with Theo
 preorders since the 1st => metric:#preorders | since 1 December; 22 days before
 sleep since the start of the month => metric:#sleep | since the start of the month; 21 finished nights

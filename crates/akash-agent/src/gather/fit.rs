@@ -640,7 +640,11 @@ impl Finder<'_> {
         if !timed || clause.asks(Asks::Free) {
             fits.retain(|f| !self.stale(f.item));
         }
-        // "My errands" are the tasks that are called that, if some are.
+        self.leaning(clause, self.so_called(clause, fits), 0.0)
+    }
+
+    /// "My errands" are the tasks that are called that, if some are.
+    fn so_called(&self, clause: &Clause, mut fits: Vec<Fit>) -> Vec<Fit> {
         let called = |f: &Fit| {
             let mut kinds = clause
                 .parts
@@ -655,7 +659,7 @@ impl Finder<'_> {
         if tasks && fits.iter().any(called) {
             fits.retain(called);
         }
-        self.leaning(clause, fits, 0.0)
+        fits
     }
 
     /// Everything that explains about as much as the best item does.
@@ -764,7 +768,7 @@ impl Finder<'_> {
             fits.retain(|f| !self.stale(f.item));
         }
         if named {
-            return fits;
+            return self.so_called(clause, fits);
         }
         let mut fits = self.leaning(clause, fits, 0.9 * top);
         // Asked for closely, the thing itself comes before mail about it.

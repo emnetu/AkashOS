@@ -176,6 +176,13 @@ impl When {
         }
     }
 
+    /// From when these days end: "from Friday" for "until Friday".
+    pub fn onwards(&mut self) {
+        self.ahead = (self.ahead.1, EVER);
+        self.back = (0, 0);
+        self.said = self.said.replacen("until", "from", 1);
+    }
+
     /// Looking back, "the 14th" is the last one there was.
     pub fn look_back(&mut self) {
         if let Some(was) = self.was.take() {
@@ -636,6 +643,19 @@ impl Reader<'_> {
                 _ => {}
             }
         }
+        // "At noon tomorrow", "at 3pm on Friday"
+        let noon = matches!(word, "noon" | "midday").then_some(12 * 60);
+        if let Some(time) = clock(word).or(noon) {
+            let next = i + 1 + usize::from(self.at(i + 1) == "on");
+            let dated = !self.at(next).is_empty();
+            let that_day = dated.then(|| self.point(next)).flatten();
+            let that_day = that_day.filter(|(_, d)| d.ahead.0 == d.ahead.1 && d.hours.is_none());
+            if let Some((end, mut when)) = that_day {
+                when.hours = Some((time, time));
+                when.said = format!("{} at {word}", when.said);
+                return Some((end, when));
+            }
+        }
         if let Some(time) = clock(word) {
             let mut when = When::new((-EVER, EVER), (0, EVER), format!("at {word}"));
             when.hours = Some((time, time));
@@ -680,6 +700,23 @@ impl Reader<'_> {
                 when.hours = part("night");
                 when.said = "last night".into();
                 return Some((i + 2, when));
+            }
+            // "The last day of the year"
+            ("last" | "first", "day") if self.at(i + 2) == "of" => {
+                let j = i + 3 + usize::from(matches!(self.at(i + 3), "the" | "this"));
+                let (year, month, _) = civil(day.today());
+                let (from, next) = match self.at(j) {
+                    "year" => (days(year, 1, 1), days(year + 1, 1, 1)),
+                    "month" => (
+                        days(year, month, 1),
+                        days(year + month / 12, month % 12 + 1, 1),
+                    ),
+                    "week" => (day.today() - today, day.today() - today + 7),
+                    _ => return None,
+                };
+                let at = if word == "last" { next - 1 } else { from } - day.today();
+                let span = (at.min(0), at.min(0));
+                return Some((j + 1, When::new(span, (at, at), day.name(at))));
             }
             ("end" | "rest", "of") => {
                 let j = i + 2 + usize::from(self.at(i + 2) == "the");

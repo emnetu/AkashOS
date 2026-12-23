@@ -93,6 +93,25 @@ fn what_was_opened_is_called_the_same_everywhere_and_found_by_that() {
     assert!(lost.is_empty(), "{lost:#?}");
 }
 
+/// A heading uses words that are on what it heads, and no others.
+#[test]
+fn headings_say_what_is_there() {
+    let world = world(TODAY);
+    for (request, title) in [
+        ("Which tasks belong to home rather than work?", "Home tasks"),
+        ("both decks", "Decks"),
+        ("list all pdf files", "PDFs"),
+        ("which emails are about the photos of Moth?", "Moth photos"),
+        ("small hours", "Small Hours"),
+        ("i'm so stressed, which tasks are open", "Tasks"),
+        ("tasks for the studio", "Studio tasks"),
+        ("launch files", "Launch files"),
+    ] {
+        let view = view(&ask(&world, request)).unwrap();
+        assert_eq!(view.title, title, "{request}");
+    }
+}
+
 /// Numbers are read from the items, so they follow them.
 #[test]
 fn counts_follow_the_items() {

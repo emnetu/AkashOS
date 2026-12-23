@@ -12,7 +12,7 @@ use super::text::{
 };
 use crate::{
     gather::{Answer, Finder, Gap, Group, Selection, world::Tie},
-    intent::{Asks, Clause, Intent, Scope, State},
+    intent::{Asks, Clause, Intent, Scope, State, words::stem},
 };
 
 const SUMMARY: usize = 260;
@@ -313,6 +313,12 @@ impl Answer {
             }
         }
         false
+    }
+
+    /// Whether something here is about each of these after all, and it was only not found as what
+    /// was asked for. Then "nothing about the hinge" would not be true.
+    pub(super) fn there(&self, words: &[String]) -> bool {
+        words.iter().all(|word| self.world.titled(&stem(word)))
     }
 
     /// The words nothing was found for.
@@ -633,6 +639,19 @@ impl Answer {
             return capital(&unshown);
         }
         if let Some(Gap::Unmatched(words)) = &self.gap {
+            if self.there(words) {
+                let kind = match clause.kinds().next() {
+                    Some(ItemKind::Email) => "No email",
+                    Some(ItemKind::Todo) => "No task",
+                    Some(ItemKind::Event) => "No event",
+                    Some(ItemKind::Metric) => "No number",
+                    Some(ItemKind::Media) => "No photo",
+                    Some(ItemKind::File) => "No file",
+                    Some(ItemKind::Note) => "No note",
+                    None => "Nothing like that",
+                };
+                return format!("{kind} about {}", list(&self.phrases(words)));
+            }
             let from = clause.topics().any(|p| p.must && p.from);
             let how = if from { "from" } else { "about" };
             let phrases = self.phrases(words);
