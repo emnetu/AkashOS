@@ -129,6 +129,12 @@
   }
 }
 
+@container window (width < 40em) {
+  .w-answer-pieces[data-split] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .w-answer-share {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
