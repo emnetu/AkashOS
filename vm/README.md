@@ -18,10 +18,11 @@ Linux/amd64. To use another tag or digest, add `--build-arg AKASH_IMAGE=...`
 to the second command. Use the same image ID for repeat builds. Keep the
 output outside your source tree.
 
-The builder uses a pinned Debian base, signed snapshot indexes and the package
-hashes in those indexes. It needs no privileged container, loop device or disk
-mount. `SHA256SUMS` covers the kernel, initramfs, read-only SquashFS system and
-empty 2 GiB ext4 disk in a sparse qcow2 file.
+The builder uses a pinned Debian base and signed snapshot indexes. It takes
+Cog 0.18.5 from the same snapshot, pinned by SHA-256, for its Wayland mouse
+click fix. The other packages come from trixie. No privileged container, loop
+device or disk mount is needed. `SHA256SUMS` covers the kernel, initramfs,
+read-only SquashFS system and empty 2 GiB ext4 disk in a sparse qcow2 file.
 
 ## Start and stop
 
