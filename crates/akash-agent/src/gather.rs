@@ -580,15 +580,19 @@ impl Finder<'_> {
                 found.add(by_kind(self.world, items, clause));
                 continue;
             }
-            if let Some(linked) = self.through(clause, intent) {
+            if let Some(linked) = self.through(clause) {
                 found.add(by_kind(self.world, linked, clause));
                 continue;
             }
             let (mut picked, clause) = self.pick_and_read(clause, intent);
             // "Gift ideas for Dad" are in a note, if there is one about that.
             let written = |items: &[usize]| self.item(items[0]).kind() == ItemKind::Note;
-            if !matches!(&picked, Ok((items, _)) if written(items))
-                && let Some(noted) = clause.noted()
+            let noted = clause.noted();
+            let fits = |items: &[usize]| {
+                written(items) && noted.as_ref().is_none_or(|n| self.covers(n, items))
+            };
+            if !matches!(&picked, Ok((items, _)) if fits(items))
+                && let Some(noted) = noted
                 && let Ok((items, None)) = self.pick(&noted, intent)
                 && self.covers(&noted, &items)
             {
@@ -613,6 +617,14 @@ impl Finder<'_> {
                 }
                 Err(gap) => found.gap = found.gap.or(Some(gap)),
             }
+        }
+        // Better the closest thing there is, and what was not understood, than nothing.
+        if found.groups.is_empty()
+            && matches!(found.gap, Some(Gap::Unmatched(_)))
+            && let [clause] = intent.clauses.as_slice()
+            && let Some(i) = self.closest_to(clause)
+        {
+            found.groups = by_kind(self.world, vec![i], clause);
         }
         if intent.company
             && let Some(near) = self.company(&found)
@@ -643,7 +655,7 @@ impl Finder<'_> {
 
     /// "Which pictures did Ines choose": no picture says so. Her letter does, and the
     /// pictures are linked to it.
-    fn through(&self, clause: &Clause, intent: &Intent) -> Option<Vec<usize>> {
+    fn through(&self, clause: &Clause) -> Option<Vec<usize>> {
         let mut kinds = clause.kinds();
         let kind = kinds
             .next()
@@ -657,7 +669,7 @@ impl Finder<'_> {
         }
         let all = |i: usize| {
             let known = |p: &Part| {
-                p.need != Need::Topic || !p.weighs() || !own(p) || self.explains(p, i) >= 0.35
+                p.need != Need::Topic || !p.weighs() || !own(p) || self.explains(p, i) >= 0.6
             };
             let who = |p: &Part| !matches!(p.need, Need::Who(..)) || self.explains(p, i) >= 0.6;
             clause
@@ -667,14 +679,20 @@ impl Finder<'_> {
                 .all(|p| known(p) && who(p))
         };
         let items = || 0..self.world.items.len();
-        if items().any(|i| self.item(i).kind() == kind && all(i)) {
+        let direct = |i: usize| {
+            let mut topics = clause.topics().filter(|p| own(p));
+            topics.any(|p| self.explains(p, i) >= 0.6)
+        };
+        let verb = |p: &Part| p.doing || p.need == Need::Topic && !p.weighs();
+        if items().any(|i| self.item(i).kind() == kind && direct(i))
+            && !clause.topics().filter(|p| own(p)).all(verb)
+        {
             return None;
         }
         let says = items().find(|&i| self.item(i).kind() != kind && all(i))?;
         let linked = self.world.linked(says).into_iter().map(|(other, _)| other);
         let mut linked: Vec<usize> = linked.filter(|&i| self.item(i).kind() == kind).collect();
         linked.sort_by_key(|&i| self.order(None, i));
-        let _ = intent;
         (!linked.is_empty()).then_some(linked)
     }
 
@@ -748,6 +766,25 @@ impl Finder<'_> {
                     asks: asks.to_vec(),
                     ..Intent::default()
                 };
+                // "The loading email with the floor plan": there is such a plan, so it is two.
+                let kinds: Vec<ItemKind> = clauses[i - 1].kinds().collect();
+                let other = clauses[i].with
+                    && self
+                        .pick(&clauses[i], &Intent::default())
+                        .is_ok_and(|(items, gap)| {
+                            let last = clauses[i].topics().last();
+                            let itself = |&i: &usize| {
+                                !kinds.contains(&self.item(i).kind())
+                                    && last.is_some_and(|p| self.world.heads(i, &p.echoes))
+                            };
+                            gap.is_none()
+                                && self.covers(&clauses[i], &items)
+                                && items.iter().any(itself)
+                        });
+                if other {
+                    i += 1;
+                    continue;
+                }
                 let found = self.pick(&one, &asked);
                 if found.is_ok_and(|(items, gap)| gap.is_none() && self.covers(&one, &items)) {
                     clauses[i - 1] = one;

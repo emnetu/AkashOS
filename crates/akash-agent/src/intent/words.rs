@@ -196,6 +196,8 @@ const IRREGULAR: &[(&str, &str)] = &[
     ("spoke", "speak"),
     ("came", "come"),
     ("went", "go"),
+    ("goes", "go"),
+    ("dos", "do"),
     ("gone", "go"),
     ("heard", "hear"),
     ("held", "hold"),

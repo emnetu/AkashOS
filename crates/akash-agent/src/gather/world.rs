@@ -460,7 +460,17 @@ impl World {
             let ItemBody::Event(e) = &item.body else {
                 return None;
             };
-            let sure = echoes.iter().map(|e| self.uses(i, e)).fold(1.0, f32::min);
+            // "After the hinge" is not after a call that is only tagged with it.
+            let called = |e: &Vec<(String, f32)>| {
+                let title = &self.entries[i].names[0];
+                let place = &self.entries[i].place;
+                let says = |(word, sure): &(String, f32)| {
+                    let whole = title.contains(word) || place.contains(word);
+                    if whole { 0.9 * sure } else { 0.0 }
+                };
+                e.iter().map(says).fold(0.0, f32::max)
+            };
+            let sure = echoes.iter().map(called).fold(1.0, f32::min);
             let near = (e.start_ms < now, (e.start_ms - now).abs());
             (sure >= 0.45).then_some((i, (sure * -20.0) as i32, near))
         });

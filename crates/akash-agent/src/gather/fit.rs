@@ -268,6 +268,25 @@ impl Finder<'_> {
     }
 
     /// The items for one clause, best first, and what is not quite right about them.
+    /// The one thing that search by meaning is fairly sure of, for a request that nothing
+    /// here explains in so many words.
+    pub fn closest_to(&self, clause: &Clause) -> Option<usize> {
+        const SURE: f32 = 0.45;
+        let holds = |i: usize| {
+            clause.parts.iter().all(|p| match p.need {
+                Need::Topic => !p.must,
+                _ => p.not || self.explains(p, i) >= FITS,
+            })
+        };
+        let near = self
+            .near(clause)
+            .into_iter()
+            .filter(|(i, sure)| *sure >= SURE && holds(*i));
+        let best = near.max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+        best.map(|(i, _)| i)
+            .filter(|&i| self.item(i).kind() != ItemKind::Metric)
+    }
+
     pub fn pick(&self, clause: &Clause, intent: &Intent) -> Picked {
         self.pick_and_read(clause, intent).0
     }
@@ -1119,6 +1138,10 @@ impl Finder<'_> {
         };
         let found: HashSet<String> = items.iter().map(|&i| subject(i)).collect();
         let mail = |i: &usize| self.item(*i).kind() == ItemKind::Email;
+        // One letter is no thread, if others are.
+        let long = |s: &str| self.all().filter(mail).filter(|&i| subject(i) == s).count() > 1;
+        let threads: HashSet<String> = found.iter().filter(|s| long(s)).cloned().collect();
+        let found = if threads.is_empty() { found } else { threads };
         *items = self
             .all()
             .filter(mail)

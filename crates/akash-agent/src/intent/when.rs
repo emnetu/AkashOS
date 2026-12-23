@@ -455,7 +455,8 @@ impl Reader<'_> {
         };
         match self.at(i) {
             "between" | "from" => {
-                let (j, a) = point(i + 1)?;
+                let now = (self.at(i + 1) == "now").then(|| (i + 2, When::day(0, self.day)));
+                let (j, a) = now.or_else(|| point(i + 1))?;
                 if matches!(self.at(j), "and" | "to" | "until" | "till" | "through")
                     && let Some((end, b)) = point(j + 1)
                 {
