@@ -180,28 +180,3 @@ pub struct TerminalCursor {
     #[serde(default)]
     pub after: u64,
 }
-
-/// Resume each terminal after its own sequence number, or from zero.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct TerminalEvent {
-    pub seq: u64,
-    #[serde(flatten)]
-    pub event: TerminalOutput,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum TerminalOutput {
-    /// The next byte is not contiguous. Reset the decoder and terminal parser.
-    Gap,
-    /// Standard padded base64 of PTY text and allowed screen-control bytes.
-    /// The service removes control strings and terminal queries before replay.
-    /// Feed decoded bytes to one streaming terminal parser, not per-frame UTF-8.
-    Output {
-        bytes_b64: String,
-    },
-    Resized {
-        size: TerminalSize,
-    },
-    Ended,
-}

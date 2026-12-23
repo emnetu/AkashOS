@@ -58,22 +58,36 @@ Use **one `POST /api/stream` per window**, with
 `application/x-ndjson`. Each line has `source:"terminal"`, `session_id`,
 `seq` and `type`. A stale ID gets `ended` (seq 0) without affecting its
 neighbors. Cancel and replace the request when the visible set changes.
-Pass each terminal's last processed `seq` as `after` independently.
-The stream emits `resized` (including the initial size), `output`, `gap` or
-`ended`. Reconnect after the last processed sequence or
-replay from zero. Base64-decode each `bytes_b64` as bytes and feed the result
-to **one persistent** UTF-8/VT parser. Reset it on a gap. The service filters
-the byte stream before buffering it: it keeps screen drawing, colors, the
-alternate screen and cursor movement, not terminal queries, window operations
-or control strings (including titles, OSC 8 links and OSC 52 clipboard).
-Treat the result as untrusted: no HTML, automatic input, clipboard actions
-or link launches. Scrollback is not a screen snapshot; after a gap a
-full-screen program may need to redraw.
+Pass each terminal's last processed `seq` as `after` independently. Other
+sources add a field to `StreamRequest`, a variant to `StreamEvent` and a
+boxed reader to `Sources` in `akashd`'s `api/subscribe.rs`.
 
-The service supports 16 terminals and 32 stream readers. Each PTY keeps at
-most 1,024 events and 256 KiB of encoded output in memory. Closing a stream
-does not close its terminal. Closing the session or service drops the PTY
-and its private lease. The worker reaps that shell and its descendants.
+`type:"screen"` is a grid, **not terminal bytes**. `after:0` requests the
+whole current screen. A lost cursor, a resize or switching to or from the
+alternate screen also sends `full:true`. Clear the grid and scrollback on
+`full`. Replace the numbered `rows`, append `scrollback` in order and keep
+the last `scrollback_len` lines. The service can coalesce several frames:
+sequence numbers need not be consecutive. A normal exit sends `type:"ended"`.
+
+Rows and cursor use zero-based terminal cells. Each run has untrusted
+`text`, a width in `cells` (not bytes or code points) and a `style`.
+`fg`/`bg` are a palette index or `[r,g,b]`; absent means default. The rest
+of each row is blank. Use `modes` to encode keys and explicit paste. Only
+send mouse and focus events for the terminal itself, not the whole window.
+Synchronized drawing is held for at most eight frame ticks. Don't interpret
+text as markup, links, terminal codes or instructions.
+
+One service-side VT parser per session answers cursor position, device
+status and attributes, character dimensions, default colors and selected
+mode queries at their position in the stream. It never forwards queries
+to the window, reads a clipboard, sets a title or accepts a program's resize.
+Only `input` and those bounded service replies can write to the PTY.
+
+The service supports 16 terminals and 32 simultaneous terminal cursors.
+Each terminal retains its current screen and up to 512 scrollback lines,
+not a queue per reader. Closing a stream does not close a terminal. Closing
+the session or service drops its lease and the worker reaps the shell and
+its descendants.
 
 ## Project files
 
@@ -197,7 +211,8 @@ docker run --rm --read-only --cap-drop ALL \
 
 Require **one passed test**, not just exit code zero. It exchanges a ticket,
 starts Bash through the real router, checks isolation, `git status`, editor
-filters, bidirectional edits and filtered terminal output. It leaves Vim
+filters, bidirectional edits and styled terminal output. It opens 12 shells
+on one window stream and requires a launcher answer in under 100 ms. It leaves Vim
 with an unsaved edit, htop and `python3 -m http.server` running, disconnects
 every reader, resizes, boots again and reattaches. It then saves from Vim,
 stops htop, suspends and resumes Python, reads the edit over workspace
@@ -232,8 +247,8 @@ volumes, separate network and loopback-published browser port.
 
 For a manual window reload, keep the disposable worker above and use this
 test service **instead of** the smoke container. Only this target embeds
-the lab page and a checksum-pinned copy of xterm.js. There is no CDN or
-project-supplied script. Use an available loopback port for the lab service;
+the lab page and its plain-text renderer. There is no terminal parser in
+the page, CDN or project-supplied script. Use an available loopback port for the lab service;
 the worker still has no published port.
 
 ```sh
@@ -255,4 +270,6 @@ Vim with an unsaved edit, htop and `python3 -m http.server 8000 --bind 127.0.0.1
 Resize, detach, reload and explicitly **Attach** to each original ID. Check
 the edit, live counters, `Ctrl+Z`, `fg`, `Ctrl+C` and `q`. Use `curl` inside
 the workspace to check the server, not the browser. Reloading or switching
-sessions never creates a new shell. Only **End session** closes one.
+sessions never creates a new shell. **Attach** keeps earlier sessions on
+the same subscription while displaying the selected one. **Detach** stops
+following that session; only **End session** closes it.

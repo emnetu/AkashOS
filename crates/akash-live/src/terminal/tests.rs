@@ -1,5 +1,5 @@
 use akash_kernel::MemoryKernel;
-use akash_proto::ProjectId;
+use akash_proto::{MouseEncoding, ProjectId, TerminalColor, TerminalMouse, TerminalScreen};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::*;
@@ -98,45 +98,60 @@ async fn next(listener: &mut Listener) -> TerminalEvent {
         .unwrap()
 }
 
+fn screen(event: TerminalEvent) -> TerminalScreen {
+    let TerminalOutput::Screen(screen) = event.event else {
+        panic!("terminal ended before drawing")
+    };
+    screen
+}
+
 #[tokio::test]
-async fn page_reconnect_keeps_split_utf8_and_escape_sequences_byte_exact() {
+async fn a_reload_gets_a_complete_styled_screen_even_after_split_utf8_and_csi() {
     let workspace = workspace();
-    let peer = start(&workspace, "first").await;
+    let mut peer = start(&workspace, "first").await;
     let mut first = listen(&workspace, &peer.id, 0);
     let initial = next(&mut first).await;
-    assert!(matches!(
-        initial.event,
-        TerminalOutput::Resized { size: SIZE }
-    ));
+    let after = initial.seq;
+    assert!(screen(initial).full);
     drop(first);
 
-    // More frames than the transport can hold: the PTY really must be
-    // drained while no page is attached.
+    // More chunks than the transport can hold, with nobody listening.
     timeout(Duration::from_secs(2), async {
         for part in [
-            b"start\x1b[3".as_slice(),
-            b"2m\xf0\x9f",
+            b"start\x1b[1;3".as_slice(),
+            b"2;48;2;12;34;56m\xf0\x9f",
             b"\x8c\x8a\x1b[0m",
-            b"\xff",
+            b"\x1b[6n!",
         ] {
             peer.output.send(part.to_vec()).await.unwrap();
         }
+        assert_eq!(peer.input.recv().await.unwrap(), b"\x1b[1;8R");
     })
     .await
     .unwrap();
-    let mut second = listen(&workspace, &peer.id, initial.seq);
-    let mut bytes = Vec::new();
-    for seq in 2..=5 {
-        let event = next(&mut second).await;
-        assert_eq!(event.seq, seq);
-        let line = serde_json::to_vec(&event).unwrap();
-        let event = serde_json::from_slice::<TerminalEvent>(&line).unwrap();
-        let TerminalOutput::Output { bytes_b64 } = event.event else {
-            panic!()
-        };
-        bytes.extend(STANDARD.decode(bytes_b64).unwrap());
+    let mut second = listen(&workspace, &peer.id, after);
+    let mut delta = screen(next(&mut second).await);
+    while delta.cursor.col < 8 {
+        delta = screen(next(&mut second).await);
     }
-    assert_eq!(bytes, b"start\x1b[32m\xf0\x9f\x8c\x8a\x1b[0m\xff");
+    assert!(!delta.full);
+    assert_eq!(delta.rows.len(), 1);
+    let mut reload = listen(&workspace, &peer.id, 0);
+    let json = serde_json::to_string(&next(&mut reload).await).unwrap();
+    assert!(!json.contains("\\u001b"));
+    let full = screen(serde_json::from_str(&json).unwrap());
+    assert!(full.full);
+    assert_eq!(full.rows.len(), usize::from(SIZE.rows));
+    assert_eq!(full.rows[0], delta.rows[0]);
+    let runs = &full.rows[0].line.runs;
+    assert_eq!(runs[0].text, "start");
+    assert_eq!(runs[1].text, "\u{1f30a}");
+    assert_eq!(runs[1].cells, 2);
+    assert!(runs[1].style.bold);
+    assert_eq!(runs[1].style.fg, Some(TerminalColor::Index(2)));
+    assert_eq!(runs[1].style.bg, Some(TerminalColor::Rgb([12, 34, 56])));
+    assert_eq!(runs[2].text, "!");
+    assert!(peer.input.try_recv().is_err());
     drop(peer.output);
     assert!(matches!(
         next(&mut second).await.event,
@@ -153,30 +168,42 @@ async fn page_reconnect_keeps_split_utf8_and_escape_sequences_byte_exact() {
     ));
 }
 
-#[tokio::test]
-async fn a_replay_carries_screen_updates_but_no_links_clipboard_titles_or_queries() {
-    let workspace = workspace();
-    let peer = start(&workspace, "screen").await;
+#[test]
+fn only_display_queries_get_replies_at_the_position_where_they_were_asked() {
+    let mut display = Display::new(SIZE);
     for part in [
-        b"\x1b[?1049h\x1b]8;;https://example.invalid\x1b".as_slice(),
+        b"main\x1b[?1049h\x1b]8;;https://example.invalid\x1b".as_slice(),
         b"\\label\x1b]8;;\x07\x1b]5",
         b"2;c;AAAA\x07\x1b]2;title\x1b\\\x1b[8;90;100t\x1b[6n\x1b[?3h",
-        b"\x1b[999999999b\x1b[2;4H\x1b[?1049l",
+        b"\x1b[999999999b\x1b[2;4H\x1b[?6n\x1b[5n\x1b[c\x1b[>0c\x1b[18t",
+        b"\x1b]52;c;?\x07\x1b]11;?\x1b\\\x1b]10;?x\x07",
+        b"\x1b[?1;1002;1004;1006;2004h\x1b[?25l\x1b[?2026$p\x1b=",
     ] {
-        peer.output.send(part.to_vec()).await.unwrap();
+        display.process(part);
     }
-    let mut replay = listen(&workspace, &peer.id, 1);
-    drop(peer.output);
-    let mut bytes = Vec::new();
-    while let TerminalOutput::Output { bytes_b64 } = next(&mut replay).await.event {
-        bytes.extend(STANDARD.decode(bytes_b64).unwrap());
-    }
-    assert_eq!(bytes, b"\x1b[?1049hlabel\x1b[2;4H\x1b[?1049l");
+    assert_eq!(
+        display.replies(),
+        b"\x1b[1;6R\x1b[?2;4R\x1b[0n\x1b[?1;2c\x1b[>0;1;0c\x1b[8;24;80t\x1b]11;rgb:1818/1818/1818\x1b\\\x1b[?2026;2$y"
+    );
+    let frame = display.capture(None);
+    let alt = frame.after(0);
+    assert!(alt.alternate && !alt.cursor.visible);
+    assert_eq!(alt.rows[0].line.runs[0].text, "label");
+    assert_eq!(alt.size, SIZE);
+    assert!(alt.modes.focus && alt.modes.application_cursor && alt.modes.application_keypad);
+    assert!(alt.modes.bracketed_paste);
+    assert_eq!(alt.modes.mouse, TerminalMouse::ButtonMotion);
+    assert_eq!(alt.modes.mouse_encoding, MouseEncoding::Sgr);
+    display.process(b"\x1b[?1049l\x1b[?1004;1002l");
+    let main = display.capture(Some(&frame)).after(frame.seq);
+    assert!(main.full && !main.alternate && !main.modes.focus);
+    assert_eq!(main.rows[0].line.runs[0].text, "main");
+    assert!(display.replies().is_empty());
 }
 
 #[test]
 fn control_strings_have_no_payload_limit_to_overflow_and_do_not_consume_utf8_text() {
-    let mut screen = screen::Filter::default();
+    let mut screen = filter::Filter::default();
     let mut text = Vec::new();
     for chunk in [
         "\u{9d}0;title\u{9c}\u{dd}\u{1f30a}".as_bytes(),
@@ -219,9 +246,9 @@ async fn keystrokes_resizes_and_close_target_only_the_named_session() {
     let size = resize(120).size;
     workspace.resize(resize(120)).await.unwrap();
     assert_eq!(a.sizes.try_recv().unwrap(), size);
-    assert!(
-        matches!(next(&mut listener).await.event, TerminalOutput::Resized { size: s } if s == size)
-    );
+    let resized = screen(next(&mut listener).await);
+    assert!(resized.full);
+    assert_eq!(resized.size, size);
     let sessions = workspace.catalog().terminals;
     assert_eq!((sessions[0].size, sessions[1].size), (size, SIZE));
     workspace
@@ -262,10 +289,10 @@ async fn a_blocked_writer_does_not_stop_output_or_hold_a_lease_open() {
     let write = send();
     let close = async {
         peer.output.send(b"ready".to_vec()).await.unwrap();
-        assert!(matches!(
-            next(&mut listener).await.event,
-            TerminalOutput::Output { .. }
-        ));
+        assert_eq!(
+            screen(next(&mut listener).await).rows[0].line.runs[0].text,
+            "ready"
+        );
         workspace
             .close(TerminalClose {
                 session_id: peer.id.clone(),
@@ -325,18 +352,64 @@ async fn an_invalid_open_never_contacts_the_worker() {
 }
 
 #[test]
-fn replay_signals_a_gap_before_restarting_at_retained_bytes() {
-    let mut tail = Tail::new(info("one"));
-    for _ in 0..40 {
-        tail.push(TerminalOutput::Output {
-            bytes_b64: "a".repeat(8192),
-        });
+fn coalesce_rows_append_history_and_recover_from_a_gap_without_a_redraw() {
+    let mut display = Display::new(TerminalSize { cols: 10, rows: 3 });
+    display.process(b"one\r\ntwo\r\nthree\r\nfour");
+    let first = display.capture(None);
+    let all = first.after(0);
+    assert_eq!(all.scrollback[0].runs[0].text, "one");
+    display.process(b"\r\nfive");
+    let second = display.capture(Some(&first));
+    display.process(b"\x1b[2;1HFOUR");
+    let third = display.capture(Some(&second));
+    let one_row = third.after(second.seq);
+    assert_eq!(one_row.rows.len(), 1);
+    assert_eq!(one_row.rows[0].row, 1);
+    assert!(one_row.scrollback.is_empty());
+    let both = third.after(first.seq);
+    assert!(!both.full);
+    assert_eq!(both.scrollback.len(), 1);
+    assert_eq!(both.scrollback[0].runs[0].text, "two");
+    assert_eq!(both.rows[1].line.runs[0].text, "FOUR");
+
+    for n in 1..=1000 {
+        display.process(format!("\r\n{n}").as_bytes());
     }
-    for cursor in [0, u64::MAX] {
-        let gap = tail.next(cursor).unwrap();
-        assert!(matches!(gap.event, TerminalOutput::Gap));
-        assert_eq!(gap.seq, 9);
-        assert_eq!(tail.next(gap.seq).unwrap().seq, 10);
+    let burst = display.capture(Some(&third));
+    for after in [0, first.seq, u64::MAX] {
+        let snapshot = burst.after(after);
+        assert!(snapshot.full);
+        assert_eq!(snapshot.scrollback.len(), 512);
+        assert_eq!(snapshot.scrollback.last().unwrap().runs[0].text, "997");
+        assert_eq!(snapshot.rows[2].line.runs[0].text, "1000");
     }
-    assert!(tail.next(41).is_none());
+    display.process(b"\r\nlast");
+    let tail = display.capture(Some(&burst)).after(burst.seq);
+    assert!(!tail.full);
+    assert_eq!(tail.scrollback.len(), 1);
+    assert_eq!(tail.scrollback[0].runs[0].text, "998");
+    assert_eq!(tail.scrollback_len, 512);
+}
+
+#[tokio::test(start_paused = true)]
+async fn synchronized_drawing_never_hides_the_screen_indefinitely() {
+    let workspace = workspace();
+    let peer = start(&workspace, "sync").await;
+    let mut listener = listen(&workspace, &peer.id, 1);
+    peer.output
+        .send(b"\x1b[?2026hworking".to_vec())
+        .await
+        .unwrap();
+    assert!(
+        timeout(Duration::from_millis(60), listener.next_event())
+            .await
+            .is_err()
+    );
+    let held = screen(next(&mut listener).await);
+    assert!(held.modes.synchronized_output);
+    assert_eq!(held.rows[0].line.runs[0].text, "working");
+    peer.output.send(b"!\x1b[?2026l".to_vec()).await.unwrap();
+    let painted = screen(next(&mut listener).await);
+    assert!(!painted.modes.synchronized_output);
+    assert_eq!(painted.rows[0].line.runs[0].text, "working!");
 }
