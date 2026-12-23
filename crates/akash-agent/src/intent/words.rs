@@ -344,6 +344,29 @@ pub(crate) fn slip(typed: &str, word: &str) -> Option<usize> {
     (distance <= allowed && !tiny && (!short || anagram(&a, &b))).then_some(distance)
 }
 
+/// Whether `typed` could still become `word`, with a slip or two on the way.
+pub(crate) fn slipping(typed: &str, word: &str) -> bool {
+    fn follows(typed: &[u8], word: &[u8], slips: usize) -> bool {
+        let (Some(t), Some(w)) = (typed.first(), word.first()) else {
+            return typed.is_empty();
+        };
+        if t == w && follows(&typed[1..], &word[1..], slips) {
+            return true;
+        }
+        if slips == 0 {
+            return false;
+        }
+        let swapped = typed.len() > 1 && word.len() > 1 && typed[1] == *w && word[1] == *t;
+        follows(&typed[1..], &word[1..], slips - 1)
+            || follows(&typed[1..], word, slips - 1)
+            || follows(typed, &word[1..], slips - 1)
+            || swapped && follows(&typed[2..], &word[2..], slips - 1)
+    }
+    let (typed, word) = (typed.as_bytes(), word.as_bytes());
+    let slips = if typed.len() < 7 { 1 } else { 2 };
+    word.len() > 4 && typed.first() == word.first() && follows(&typed[1..], &word[1..], slips)
+}
+
 fn anagram(a: &[char], b: &[char]) -> bool {
     let sorted = |x: &[char]| {
         let mut x = x.to_vec();

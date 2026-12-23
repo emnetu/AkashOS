@@ -1,24 +1,80 @@
-//! Says what was found. Every name and number here is read from the items.
+//! Puts an answer into words. Every name and number here is read from the items.
+//!
+//! An answer has one point, the thing most worth knowing, and something that frames it.
+//! The launcher sets the point large, so it gets a shorter form there.
 
 use akash_cards::plain_text;
-use akash_proto::{Email, Event, Importance, Item, ItemBody, ItemKind, Todo};
+use akash_proto::{Event, Item, ItemBody, ItemKind};
 
-use super::text::{
-    away, capital, count, duration, list, quoted, shorten, size, stopped, uncapital, verb,
-};
+use super::text::{away, count, join, list, number, short, stopped, uncapital, unstopped, verb};
 use crate::{
-    gather::{Answer, Gap, Group, facts::sentences, world::Tie},
-    intent::{Asks, Clause, Need, Order, Scope, State, words},
+    gather::{Answer, Gap, Group, Selection, world::Tie},
+    intent::{Asks, Clause, Intent, Scope, State},
 };
 
 const SUMMARY: usize = 260;
 
+/// An answer in words, from the point outwards.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Said {
+    /// Only the point, in a few words.
+    pub headline: String,
+    /// What frames it.
+    pub detail: Option<String>,
+    /// The same in whole sentences, the most important first.
+    pub lines: Vec<String>,
+}
+
+impl Said {
+    /// Sentences that work in both places.
+    pub fn new(point: impl Into<String>, frame: impl Into<Option<String>>) -> Self {
+        let point = stopped(&point.into());
+        let frame = frame.into().map(|f| stopped(&f));
+        Self {
+            headline: short(&point),
+            detail: frame.clone(),
+            lines: std::iter::once(point).chain(frame).collect(),
+        }
+    }
+
+    /// The same answer, said differently in the launcher.
+    pub fn headed(mut self, headline: impl AsRef<str>, detail: impl Into<Option<String>>) -> Self {
+        self.headline = short(headline.as_ref());
+        self.detail = detail.into().map(|d| stopped(&d));
+        self
+    }
+
+    pub fn then(mut self, line: Option<String>) -> Self {
+        self.lines.extend(line.map(|l| stopped(&l)));
+        self
+    }
+
+    /// With something else as the frame.
+    fn framed(self, frame: &str) -> Self {
+        let frame = stopped(frame);
+        Self {
+            headline: self.headline,
+            detail: Some(frame.clone()),
+            lines: self.lines.into_iter().take(1).chain([frame]).collect(),
+        }
+    }
+
+    /// "Yes: Kenji needs the headcount."
+    fn confirmed(mut self) -> Self {
+        self.headline = format!("Yes: {}", self.headline);
+        if let Some(first) = self.lines.first_mut() {
+            *first = format!("Yes: {first}");
+        }
+        self
+    }
+}
+
 impl Answer {
-    /// One or two sentences: the answer, then the thing most worth knowing next.
+    /// One or two sentences for the view.
     pub(super) fn summary(&self) -> Option<String> {
         let mut said = String::new();
-        for line in self.lines().into_iter().take(2) {
-            if said.chars().count() + line.chars().count() < SUMMARY {
+        for line in self.said().lines.into_iter().take(2) {
+            if said.chars().count() + line.chars().count() < SUMMARY && plain_text(&line, SUMMARY) {
                 if !said.is_empty() {
                     said.push(' ');
                 }
@@ -28,68 +84,80 @@ impl Answer {
         (!said.is_empty()).then_some(said)
     }
 
-    /// Whole sentences, the most important first.
-    pub(super) fn lines(&self) -> Vec<String> {
-        let mut lines = match self.intent.scope {
-            _ if self.groups.is_empty() => vec![self.nothing()],
+    pub(super) fn said(&self) -> Said {
+        if self.groups.is_empty() {
+            return Said::new(self.nothing(), None);
+        }
+        let mut said = match self.intent.scope {
             Scope::Briefing | Scope::Missed => self.briefing(),
             Scope::Overview | Scope::Related => self.overview(),
             _ if self.groups.len() == 1 => self.group(&self.groups[0]),
             _ => self.mixed(),
         };
-        if !self.groups.is_empty() {
-            match &self.gap {
-                Some(Gap::Unmatched(words)) => {
-                    let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
-                    lines.insert(0, format!("Nothing here mentions {}.", list(&words)));
-                }
-                Some(Gap::OtherTime) => {
-                    if let Some(when) = self.intent.clauses.first().and_then(Clause::when) {
-                        lines.insert(0, format!("Nothing {}, but this is close.", when.said));
-                    }
-                }
-                _ => {}
+        let caveat = match &self.gap {
+            Some(Gap::Unmatched(words)) => {
+                let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
+                Some(format!(
+                    "Nothing here mentions {}, but this may help",
+                    list(&words)
+                ))
             }
+            Some(Gap::OtherTime) => {
+                let when = self.intent.clauses.first().and_then(Clause::when);
+                when.map(|w| format!("Nothing {}. This is the closest", w.said))
+            }
+            _ => None,
+        };
+        if let Some(caveat) = caveat {
+            let point = std::mem::take(&mut said.headline);
+            said.headline = short(&caveat);
+            said.detail = Some(stopped(&point));
+            said.lines.insert(0, stopped(&caveat));
         }
-        lines.retain(|line| plain_text(line, SUMMARY));
-        lines
+        said
+    }
+
+    /// The same person and day with nothing asked, for plain statements.
+    fn unasked(&self, intent: Intent) -> Self {
+        Self {
+            selection: Selection {
+                request: String::new(),
+                day: self.day,
+                intent,
+                hits: vec![],
+            },
+            groups: vec![],
+            gap: None,
+            world: self.world.clone(),
+        }
     }
 
     pub(super) fn item(&self, i: usize) -> &Item {
         &self.world.items[i]
     }
 
-    pub(super) fn asks(&self, what: Asks) -> bool {
-        self.intent.asks(what)
-    }
-
-    fn yes(&self) -> &'static str {
-        if self.intent.yes_no { "Yes, " } else { "" }
-    }
-
-    /// "today at 08:12", "on Sunday at 15:30", "on 6 December".
-    fn moment(&self, ms: i64) -> String {
+    /// "today at 08:12", "on Sunday at 15:30", "on 6 December"
+    pub(super) fn moment(&self, ms: i64) -> String {
         let n = self.day.distance(ms);
-        let name = self.day.name(n);
         if n.abs() < 7 {
-            format!("{name} at {}", self.day.time(ms))
+            format!("{} at {}", self.day.name(n), self.day.time(ms))
         } else {
-            name
+            self.day.name(n)
         }
     }
 
-    fn day_of(&self, ms: i64) -> String {
+    pub(super) fn day_of(&self, ms: i64) -> String {
         self.day.name(self.day.distance(ms))
     }
 
-    pub(super) fn group(&self, group: &Group) -> Vec<String> {
+    pub(super) fn group(&self, group: &Group) -> Said {
         let items: Vec<&Item> = group.items.iter().map(|&i| self.item(i)).collect();
         match group.kind {
             ItemKind::Email => self.emails(group, &items),
             ItemKind::Todo => self.todos(group, &items),
             ItemKind::Event => self.events(group, &items),
             ItemKind::Metric => self.metrics(group, &items),
-            ItemKind::Media => self.media(&items),
+            ItemKind::Media => self.media(group, &items),
             ItemKind::File => self.files(group, &items),
             ItemKind::Note => self.notes(group, &items),
         }
@@ -108,558 +176,195 @@ impl Answer {
         }
     }
 
-    /// "Kenji needs the final headcount by tomorrow evening."
-    pub(super) fn gist(&self, m: &Email) -> String {
-        const ACTS: &str = "needs wants asks offers loves loved says tells sends sent shares shared
-            confirms confirmed agrees agreed found invites invited reminds suggests proposes
-            reports answers promises apologises wonders hopes writes wrote likes thinks replied";
-        let name = self.called(&m.from.name);
-        let gist = shorten(&m.gist);
-        if gist.contains(&name) {
-            return stopped(&gist);
-        }
-        let first = gist
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_lowercase();
-        if ACTS.split_whitespace().any(|act| act == first) {
-            return stopped(&format!("{name} {}", uncapital(&gist)));
-        }
-        stopped(&format!("{name}: {gist}"))
-    }
-
-    fn senders(&self, mail: &[&Email]) -> Vec<String> {
-        let mut names = vec![];
-        for m in mail {
-            let name = self.called(&m.from.name);
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
-    }
-
     /// Who someone is or how to reach them, when that was the question.
-    fn introduction(&self, who: Option<usize>) -> Option<String> {
+    pub(super) fn introduction(&self, clause: &Clause, who: Option<usize>) -> Option<String> {
         let person = &self.world.people[who?].person;
-        let about = if self.asks(Asks::Contact) {
-            person.address.clone()?
-        } else if self.asks(Asks::Who) {
-            uncapital(person.role.as_deref()?)
-        } else {
+        if clause.asks(Asks::Contact) {
+            return Some(format!("{}: {}", person.name, person.address.clone()?));
+        }
+        if !clause.asks(Asks::Who) {
             return None;
-        };
-        Some(format!("{}: {about}.", person.name))
-    }
-
-    fn emails(&self, group: &Group, items: &[&Item]) -> Vec<String> {
-        let mail: Vec<&Email> = items
-            .iter()
-            .filter_map(|i| match &i.body {
-                ItemBody::Email(m) => Some(m),
-                _ => None,
-            })
-            .collect();
-        let Some(lead) = mail.first() else {
-            return vec![];
-        };
-        let clause = &group.clause;
-        let mut lines: Vec<String> = self.introduction(clause.who()).into_iter().collect();
-        let name = self.called(&lead.from.name);
-        let sent = self.moment(lead.sent_ms);
-        if mail.len() == 1 {
-            let wrote = format!("{name} wrote {sent}.");
-            if self.asks(Asks::When) {
-                lines.push(wrote);
-                lines.push(self.gist(lead));
-            } else if self.intent.yes_no {
-                lines.push(format!("Yes, {wrote}"));
-                lines.push(self.gist(lead));
-            } else {
-                if lines.is_empty() {
-                    lines.extend(self.introduction(self.person()));
-                }
-                lines.push(self.gist(lead));
-                lines.push(wrote);
-            }
-            return lines;
         }
-
-        let n = mail.len();
-        let replies = mail.iter().filter(|m| m.needs_reply).count();
-        let unread = mail.iter().filter(|m| m.unread).count();
-        let high = mail
-            .iter()
-            .filter(|m| m.importance == Importance::High)
-            .count();
-        let senders = self.senders(&mail);
-        let from = list(&senders);
-        let yes = self.yes();
-        let answering = clause.states().any(|s| s == State::Reply);
-        lines.push(if replies == n && answering && self.intent.settled {
-            format!("No, {} still need a reply, from {from}.", count(n, "email"))
-        } else if replies == n {
-            format!("{yes}{} need a reply, from {from}.", count(n, "email"))
-        } else if clause.states().any(|s| s == State::Unread) {
-            let note = if high > 0 {
-                format!(", {high} of them important")
-            } else {
-                String::new()
-            };
-            format!("{yes}{}{note}.", count(n, "unread email"))
-        } else if high == n {
-            let note = if replies > 0 {
-                format!(", {replies} waiting for your reply")
-            } else {
-                String::new()
-            };
-            format!("{yes}{}{note}.", count(n, "important email"))
-        } else if clause.who().is_some() && senders.len() == 1 {
-            let latest = mail.iter().map(|m| m.sent_ms).max().unwrap_or(lead.sent_ms);
-            format!(
-                "{yes}{} from {from}, the latest {}.",
-                count(n, "email"),
-                self.moment(latest)
-            )
-        } else {
-            let when = clause.when().map(|w| format!(" {}", w.said));
-            let mut notes = vec![];
-            if unread > 0 {
-                notes.push(format!("{unread} unread"));
-            }
-            if replies > 0 {
-                notes.push(format!("{replies} waiting for a reply"));
-            }
-            if notes.is_empty() {
-                notes.push(format!("from {from}"));
-            }
-            format!(
-                "{yes}{}{}, {}.",
-                count(n, "email"),
-                when.unwrap_or_default(),
-                list(&notes)
-            )
-        });
-        lines.push(self.gist(lead));
-        lines
-    }
-
-    fn late(&self, t: &Todo) -> bool {
-        !t.done && t.due_ms.is_some_and(|ms| self.day.distance(ms) < 0)
-    }
-
-    fn today(&self, t: &Todo) -> bool {
-        !t.done && t.due_ms.is_some_and(|ms| self.day.distance(ms) == 0)
-    }
-
-    fn due(&self, t: &Todo) -> String {
-        let Some(ms) = t.due_ms else {
-            return "has no date".into();
-        };
-        match self.day.distance(ms) {
-            -1 => "was due yesterday".into(),
-            n if n < 0 => format!("is {} days late", -n),
-            0 => format!("is due today at {}", self.day.time(ms)),
-            n => format!("is due {}", self.day.name(n)),
-        }
-    }
-
-    fn todos(&self, group: &Group, items: &[&Item]) -> Vec<String> {
-        let tasks: Vec<(&Item, &Todo)> = items
-            .iter()
-            .filter_map(|i| match &i.body {
-                ItemBody::Todo(t) => Some((*i, t)),
-                _ => None,
-            })
-            .collect();
-        let Some((item, lead)) = tasks.first() else {
-            return vec![];
-        };
-        let title = quoted(&item.title);
-        let n = tasks.len();
-        let yes = self.yes();
-        if n == 1 {
-            if lead.done {
-                return vec![format!(
-                    "{yes}{title} was done {}.",
-                    self.day_of(item.updated_ms)
-                )];
-            }
-            let asked = self.intent.yes_no && group.clause.topics().next().is_some();
-            let no = if asked { "Not yet. " } else { "" };
-            let yes = if asked { "" } else { yes };
-            let mut lines = vec![format!("{no}{yes}{title} {}.", self.due(lead))];
-            lines.extend(lead.detail.as_deref().map(stopped));
-            return lines;
-        }
-        let overdue = tasks.iter().filter(|(_, t)| self.late(t)).count();
-        let today = tasks.iter().filter(|(_, t)| self.today(t)).count();
-        let open = tasks.iter().filter(|(_, t)| !t.done).count();
-        let first = if open == 0 {
-            format!("{} done", count(n, "task"))
-        } else if overdue == n {
-            format!("{} are overdue", count(n, "task"))
-        } else if today == n {
-            format!("{} are due today", count(n, "task"))
-        } else if let Some(when) = group.clause.when() {
-            format!("{} due {}", count(open, "task"), when.said)
-        } else {
-            let mut said = vec![];
-            if overdue > 0 {
-                said.push(format!("{overdue} overdue"));
-            }
-            if today > 0 {
-                said.push(format!("{today} due today"));
-            }
-            let notes = if said.is_empty() {
-                String::new()
-            } else {
-                format!(", {}", list(&said))
-            };
-            format!("{}{notes}", count(open, "open task"))
-        };
-        let second = if lead.done {
-            format!("{title} was the last, {}.", self.day_of(item.updated_ms))
-        } else {
-            format!("{title} {}.", self.due(lead))
-        };
-        vec![format!("{yes}{first}."), second]
-    }
-
-    /// "today at 14:30", "on Thursday 31 December at 18:30"
-    fn starts(&self, e: &Event) -> String {
-        let n = self.day.distance(e.start_ms);
-        let time = self.day.time(e.start_ms);
-        if n.abs() < 7 {
-            return format!("{} at {time}", self.day.name(n));
-        }
-        let (weekday, date) = (self.day.weekday_name(n), self.day.date(n));
-        format!("on {weekday} {date} at {time}")
-    }
-
-    fn events(&self, group: &Group, items: &[&Item]) -> Vec<String> {
-        let events: Vec<(&Item, &Event)> = items
-            .iter()
-            .filter_map(|i| match &i.body {
-                ItemBody::Event(e) => Some((*i, e)),
-                _ => None,
-            })
-            .collect();
-        let Some((item, lead)) = events.first() else {
-            return vec![];
-        };
-        let when = group.clause.when().map(|w| format!(" {}", w.said));
-        let when = when.unwrap_or_default();
-        let total = count(events.len(), "event");
-        if self.asks(Asks::Free) {
-            let hours = format!(
-                "{}, {} to {}.",
-                item.title,
-                self.day.time(lead.start_ms),
-                self.day.time(lead.end_ms)
-            );
-            let busy = if self.intent.busy {
-                "Yes"
-            } else {
-                "Not entirely"
-            };
-            return vec![format!("{busy}, {total}{when}."), hours];
-        }
-        if events.len() == 1 {
-            return self.event(&group.clause, item, lead);
-        }
-        let mut lines = vec![format!("{}{total}{when}.", self.yes())];
-        if let Some((item, next)) = events.iter().find(|(_, e)| e.end_ms > self.day.now) {
-            lines.push(format!("Next is {}, {}.", item.title, self.starts(next)));
-        }
-        lines
-    }
-
-    fn event(&self, clause: &Clause, item: &Item, e: &Event) -> Vec<String> {
-        let title = item.title.trim_end_matches('.');
-        let past = e.end_ms <= self.day.now;
-        let (is, takes) = if past {
-            ("was", "took")
-        } else {
-            ("is", "takes")
-        };
-        let starts = self.starts(e);
-        let days = self.day.distance(e.start_ms);
-        let when = if days.abs() > 1 {
-            format!("{title} {is} {starts}, {}.", away(days))
-        } else {
-            format!("{title} {is} {starts}.")
-        };
-        let mut lines = vec![];
-        let when = format!("{}{when}", self.yes());
-        let detail = e.detail.as_deref().map(stopped);
-        let at = e.place.as_deref().map(|p| format!("At {p}."));
-        if self.asks(Asks::Until) {
-            return vec![match days {
-                1 => format!("1 day until {title}, {starts}."),
-                2.. => format!("{days} days until {title}, {starts}."),
-                _ => when,
-            }];
-        }
-        if self.asks(Asks::HowLong) {
-            let (from, to) = (self.day.time(e.start_ms), self.day.time(e.end_ms));
-            let lasts = duration(e.end_ms - e.start_ms);
-            lines.push(format!("{title} {takes} {lasts}, {from} to {to}."));
-        }
-        if self.asks(Asks::Where) {
-            lines.push(match &e.place {
-                Some(place) => format!("{title} {is} at {place}."),
-                None => format!("No place is noted for {title}."),
-            });
-        }
-        if self.asks(Asks::Who) {
-            let names: Vec<String> = e.people.iter().map(|p| self.called(&p.name)).collect();
-            lines.push(if names.is_empty() {
-                format!("Nobody else is listed for {title}.")
-            } else {
-                format!("With {}.", list(&names))
-            });
-        }
-        // "What terminal", "what time do doors open": lead with the fact that has the word.
-        let asked = |fact: &Option<String>| {
-            let fact = words::read(fact.as_deref().unwrap_or_default());
-            let title = words::read(title);
-            let named = |w: &words::Word| title.iter().any(|t| t.stem == w.stem);
-            let topics = clause
-                .parts
-                .iter()
-                .filter(|p| p.need == Need::Topic && p.gain > 0.2);
-            topics.into_iter().any(|p| {
-                let sure = |w: &&words::Word| {
-                    !named(w)
-                        && p.echoes
-                            .iter()
-                            .any(|(e, sure)| *sure > 0.75 && *e == w.stem)
-                };
-                fact.iter().any(|w| sure(&w))
-            })
-        };
-        let facts = [detail, at];
-        let (first, rest): (Vec<_>, Vec<_>) = facts.into_iter().partition(asked);
-        lines.extend(first.into_iter().flatten());
-        lines.push(when);
-        lines.extend(rest.into_iter().flatten());
-        lines
-    }
-
-    fn media(&self, items: &[&Item]) -> Vec<String> {
-        let mut albums: Vec<&str> = vec![];
-        for item in items {
-            if let ItemBody::Media(m) = &item.body
-                && let Some(album) = m.album.as_deref()
-                && !albums.contains(&album)
-            {
-                albums.push(album);
-            }
-        }
-        let Some((item, ItemBody::Media(m))) = items.first().map(|i| (i, &i.body)) else {
-            return vec![];
-        };
-        let at = m.place.as_deref().map(|p| {
-            let place = p.strip_prefix("The ").map(|rest| format!("the {rest}"));
-            format!(" at {}", place.unwrap_or_else(|| p.into()))
-        });
-        let at = at.unwrap_or_default();
-        if items.len() == 1 {
-            let taken = format!("Taken {}{at}.", self.day_of(item.updated_ms));
-            let caption = format!("{}{}", self.yes(), stopped(&m.caption));
-            return if self.asks(Asks::When) || self.asks(Asks::Where) {
-                vec![taken, caption]
-            } else {
-                vec![caption, taken]
-            };
-        }
-        let n = count(items.len(), "photo");
-        match albums.as_slice() {
-            [] => vec![format!("{n}.")],
-            [album] => vec![
-                format!("{n} from {}.", quoted(album)),
-                format!("Taken {}{at}.", self.day_of(item.updated_ms)),
-            ],
-            many => vec![format!("{n} in {}.", count(many.len(), "album"))],
-        }
-    }
-
-    fn files(&self, group: &Group, items: &[&Item]) -> Vec<String> {
-        let Some((item, ItemBody::File(f))) = items.first().map(|i| (i, &i.body)) else {
-            return vec![];
-        };
-        if items.len() > 1 {
-            let newest = items.iter().max_by_key(|i| i.updated_ms).unwrap_or(item);
-            let edited = self.day_of(newest.updated_ms);
-            return vec![
-                format!("{}{}.", self.yes(), count(items.len(), "file")),
-                format!("{} is the newest, edited {edited}.", quoted(&newest.title)),
-            ];
-        }
-        let mut facts = vec![];
-        if let Some(n) = f.pages.filter(|n| *n > 1) {
-            let deck = f.format.to_lowercase().contains("deck");
-            facts.push(count(n as usize, if deck { "slide" } else { "page" }));
-        }
-        if let Some(author) = &f.author {
-            facts.push(format!("from {}", author.name));
-        }
-        facts.push(format!("edited {}", self.day_of(item.updated_ms)));
-        let facts = stopped(&facts.join(", "));
-        let summary = format!("{}{}", self.yes(), stopped(&shorten(&f.summary)));
-        let sized = matches!(group.clause.order, Some(Order::Biggest | Order::Smallest));
-        if self.asks(Asks::HowBig) || sized {
-            let big = format!("{} is {}.", quoted(&item.title), size(f.size_bytes));
-            return vec![big, summary];
-        }
-        let about_it = [Asks::Who, Asks::When, Asks::HowMany, Asks::HowLong];
-        if about_it.into_iter().any(|a| self.asks(a)) {
-            return vec![facts, summary];
-        }
-        vec![summary, facts]
-    }
-
-    fn notes(&self, group: &Group, items: &[&Item]) -> Vec<String> {
-        let Some((item, ItemBody::Note(note))) = items.first().map(|i| (i, &i.body)) else {
-            return vec![];
-        };
-        let day = self.day_of(item.updated_ms);
-        if items.len() > 1 {
-            return vec![
-                format!("{}{}.", self.yes(), count(items.len(), "note")),
-                format!("{} is the newest, written {day}.", quoted(&item.title)),
-            ];
-        }
-        let wrote = format!("Written {day}.");
-        let mut said: Vec<String> = best_sentence(&note.text, &group.clause)
-            .into_iter()
-            .collect();
-        let at = if self.asks(Asks::When) { 0 } else { said.len() };
-        said.insert(at, wrote);
-        said
+        let role = uncapital(person.role.as_deref()?);
+        Some(format!("{}, {role}", person.name))
     }
 
     /// Each kind in a few words, for when there is more than one.
-    fn brief(&self, group: &Group) -> String {
+    fn brief(&self, group: &Group) -> Vec<String> {
         let n = group.items.len();
         let having = |test: &dyn Fn(&ItemBody) -> bool| {
             let bodies = group.items.iter().map(|&i| &self.item(i).body);
             bodies.filter(|b| test(b)).count()
         };
-        let plain = |noun| count(n, noun);
-        match group.kind {
+        vec![match group.kind {
             ItemKind::Email => {
                 let replies = having(&|b| matches!(b, ItemBody::Email(m) if m.needs_reply));
                 let unread = having(&|b| matches!(b, ItemBody::Email(m) if m.unread));
                 if replies == n {
-                    format!("{} {} a reply", plain("email"), verb(n, "needs", "need"))
-                } else if replies > 0 {
-                    format!("{} ({replies} waiting for a reply)", plain("email"))
+                    count(n, "email* to answer")
                 } else if unread == n {
-                    plain("unread email")
+                    count(n, "unread email")
                 } else {
-                    plain("email")
+                    count(n, "email")
                 }
             }
             ItemKind::Todo => {
                 let late = having(&|b| matches!(b, ItemBody::Todo(t) if self.late(t)));
                 let today = having(&|b| matches!(b, ItemBody::Todo(t) if self.today(t)));
-                let are = |n| verb(n, "is", "are");
                 if late == n {
-                    format!("{} {} overdue", plain("task"), are(n))
+                    count(n, "overdue task")
                 } else if today == n {
-                    format!("{} {} due today", plain("task"), are(n))
+                    count(n, "task* due today")
                 } else if today + late == n {
-                    let first = count(today, "task");
-                    format!("{first} {} due today, {late} overdue", are(today))
+                    let today = count(today, "task* due today");
+                    return vec![today, format!("{} overdue", number(late))];
                 } else if late > 0 {
-                    format!("{} ({late} overdue)", plain("task"))
-                } else if today > 0 {
-                    format!("{} ({today} due today)", plain("task"))
+                    format!("{} with {} overdue", count(n, "task"), number(late))
                 } else {
-                    plain("task")
+                    count(n, "task")
                 }
             }
-            ItemKind::Event => plain("event"),
-            ItemKind::Metric => plain("number"),
-            ItemKind::Media => plain("photo"),
-            ItemKind::File => plain("file"),
-            ItemKind::Note => plain("note"),
-        }
-    }
-
-    /// The one thing most worth knowing among several.
-    fn pressing(&self) -> Option<String> {
-        let all = || {
-            self.groups
-                .iter()
-                .flat_map(|g| &g.items)
-                .map(|&i| self.item(i))
-        };
-        let waiting = all().find_map(|i| match &i.body {
-            ItemBody::Email(m) if m.needs_reply => Some(self.gist(m)),
-            _ => None,
-        });
-        waiting.or_else(|| {
-            all().find_map(|i| match &i.body {
-                ItemBody::Event(e) if e.end_ms > self.day.now => {
-                    Some(format!("{} is {}.", i.title, self.starts(e)))
-                }
-                _ => None,
-            })
-        })
+            ItemKind::Event => count(n, "event"),
+            ItemKind::Metric => count(n, "number"),
+            ItemKind::Media => count(n, "photo"),
+            ItemKind::File => count(n, "file"),
+            ItemKind::Note => count(n, "note"),
+        }]
     }
 
     fn counts(&self) -> String {
-        let parts: Vec<String> = self.groups.iter().map(|g| self.brief(g)).collect();
-        list(&parts)
+        let parts: Vec<String> = self.groups.iter().flat_map(|g| self.brief(g)).collect();
+        join(&parts)
     }
 
-    fn briefing(&self) -> Vec<String> {
-        let when = self.intent.clauses.iter().find_map(Clause::when);
-        let when = when
-            .filter(|w| w.said != "today")
-            .map(|w| format!(" {}", w.said));
-        let mut lines = vec![stopped(&(self.counts() + &when.unwrap_or_default()))];
-        lines.extend(self.pressing());
-        lines
+    fn shown(&self) -> impl Iterator<Item = usize> {
+        self.groups.iter().flat_map(|g| g.items.iter().copied())
     }
 
-    fn overview(&self) -> Vec<String> {
-        let who = self.groups.iter().find_map(|g| g.clause.who());
-        let mut lines: Vec<String> = self.introduction(who).into_iter().collect();
-        if self.asks(Asks::Doing) || self.asks(Asks::Goal) {
-            let coming =
-                self.groups
-                    .iter()
-                    .flat_map(|g| &g.items)
-                    .find_map(|&i| match &self.item(i).body {
-                        ItemBody::Event(e) if e.start_ms > self.day.now => Some((self.item(i), e)),
-                        _ => None,
-                    });
-            if let Some((item, event)) = coming {
-                let days = self.day.distance(event.start_ms);
-                lines.push(format!("{} is {}.", item.title, away(days)));
+    /// The one thing most worth knowing among several.
+    fn pressing(&self) -> Option<Said> {
+        // Something about to start cannot wait for a reply to be written.
+        let soon = |e: &Event| (0..=15 * 60_000).contains(&(e.start_ms - self.day.now));
+        let find = |test: &dyn Fn(&ItemBody) -> bool| {
+            let found = self.shown().find(|&i| test(&self.item(i).body))?;
+            Some(self.stated(found))
+        };
+        find(&|b| matches!(b, ItemBody::Event(e) if soon(e)))
+            .or_else(|| find(&|b| matches!(b, ItemBody::Email(m) if m.needs_reply)))
+            .or_else(|| find(&|b| matches!(b, ItemBody::Todo(t) if self.late(t))))
+            .or_else(|| find(&|b| matches!(b, ItemBody::Event(e) if e.end_ms > self.day.now)))
+            .or_else(|| find(&|b| matches!(b, ItemBody::Todo(t) if !t.done)))
+    }
+
+    /// One item, said plainly, with whoever it is from.
+    fn stated(&self, i: usize) -> Said {
+        if let ItemBody::Email(m) = &self.item(i).body {
+            return Said::new(self.gist(m, false), None).headed(self.wanted(m, false), None);
+        }
+        self.unasked(Intent::default()).group(&Group {
+            kind: self.item(i).kind(),
+            items: vec![i],
+            clause: Clause::default(),
+        })
+    }
+
+    fn briefing(&self) -> Said {
+        let mut shown = self.shown();
+        let said = if let (Some(only), None) = (shown.next(), shown.next()) {
+            self.stated(only)
+        } else {
+            let when = self.intent.clauses.iter().find_map(Clause::when);
+            let when = when
+                .filter(|w| w.said != "today")
+                .map(|w| format!(" {}", w.said));
+            let counts = self.counts() + &when.unwrap_or_default();
+            match self.pressing() {
+                Some(said) => said.framed(&counts),
+                None => Said::new(counts, None),
             }
+        };
+        if self.intent.yes_no {
+            said.confirmed()
+        } else {
+            said
         }
-        lines.push(stopped(&self.counts()));
-        lines.extend(self.pressing());
-        lines
     }
 
-    fn mixed(&self) -> Vec<String> {
-        let lines = self
-            .groups
-            .iter()
-            .filter_map(|g| self.group(g).into_iter().next());
-        let lines: Vec<String> = lines.collect();
-        let long = lines.iter().map(|l| l.chars().count()).sum::<usize>() > SUMMARY;
-        if lines.len() > 2 || long {
-            return vec![stopped(&self.counts())];
+    fn overview(&self) -> Said {
+        let none = Clause::default();
+        let clause = self.groups.first().map_or(&none, |g| &g.clause);
+        let pressing = self.pressing();
+        if let Some(introduction) = self.introduction(clause, clause.who()) {
+            let next = pressing.and_then(|s| s.lines.into_iter().next());
+            return Said::new(introduction, next.unwrap_or_else(|| self.counts()));
         }
-        lines
+        if (clause.asks(Asks::Doing) || clause.asks(Asks::Goal))
+            && let Some(said) = self.progress(clause)
+        {
+            return said;
+        }
+        match pressing {
+            Some(said) => said.framed(&self.counts()),
+            None => Said::new(self.counts(), None),
+        }
+    }
+
+    /// How far along something is: when it is, what is left, and what is late.
+    fn progress(&self, clause: &Clause) -> Option<Said> {
+        let coming = self.shown().find_map(|i| match &self.item(i).body {
+            ItemBody::Event(e) if e.start_ms > self.day.now => Some((i, e.start_ms)),
+            _ => None,
+        });
+        let open = |i: &usize| matches!(&self.item(*i).body, ItemBody::Todo(t) if !t.done);
+        let late = |i: &usize| matches!(&self.item(*i).body, ItemBody::Todo(t) if self.late(t));
+        let left: Vec<usize> = self.shown().filter(open).collect();
+        let late: Vec<usize> = left.iter().copied().filter(late).collect();
+        let when = coming.map(|(i, start)| {
+            let title = unstopped(&self.item(i).title);
+            format!("{title} is {}", away(self.day.distance(start)))
+        });
+        let tasks = count(left.len(), "task");
+        let worst = late.first().map(|&i| self.stated(i));
+        let worst = worst.and_then(|s| s.lines.into_iter().next());
+        if self.intent.yes_no && clause.asks(Asks::Goal) && !left.is_empty() {
+            let is = |n| verb(n, "is", "are");
+            return Some(match late.len() {
+                0 => {
+                    let point = format!(
+                        "So far, yes: nothing is late, and {tasks} {} left",
+                        is(left.len())
+                    );
+                    Said::new(point, when)
+                }
+                n => {
+                    let point = format!("Not quite: {} of {tasks} {} overdue", number(n), is(n));
+                    Said::new(point, worst).then(when)
+                }
+            });
+        }
+        let to_go = (!left.is_empty()).then(|| match late.len() {
+            0 => format!("{tasks} to go, none of them late"),
+            n => format!("{tasks} to go, {} of them overdue", number(n)),
+        });
+        Some(Said::new(when?, to_go).then(worst))
+    }
+
+    /// Two things asked for at once: the first is the point, the second frames it.
+    fn mixed(&self) -> Said {
+        if self.groups.len() > 2 {
+            return self.overview();
+        }
+        let first = self.group(&self.groups[0]);
+        let mut rest = self.unasked(Intent {
+            yes_no: false,
+            settled: false,
+            ..self.intent.clone()
+        });
+        rest.selection.request.clone_from(&self.request);
+        match rest.group(&self.groups[1]).lines.first() {
+            Some(second) => first.framed(second),
+            None => first,
+        }
     }
 
     /// A plain "there is none", naming what was looked for.
@@ -669,46 +374,37 @@ impl Answer {
         let when = clause.when().map(|w| format!(" {}", w.said));
         let when = when.unwrap_or_default();
         if let Some(Gap::Unmatched(words)) = &self.gap {
-            let how = if clause.topics().any(|p| p.must) {
-                "from"
-            } else {
-                "about"
-            };
+            let from = clause.topics().any(|p| p.must && p.from);
             let words: Vec<String> = words.iter().map(|w| self.as_typed(w)).collect();
-            return format!("Nothing {how} {}.", list(&words));
+            let how = if from { "from" } else { "about" };
+            return format!("Nothing {how} {}", list(&words));
         }
-        if self.asks(Asks::Free) {
-            let free = if self.intent.busy {
-                "No, nothing"
-            } else {
-                "Yes, nothing"
-            };
-            return format!("{free} on your calendar{when}.");
+        if clause.asks(Asks::Free) {
+            let free = if self.intent.busy { "No" } else { "Yes" };
+            return format!("{free}, nothing on your calendar{when}");
         }
         let who = clause.who().map(|w| {
             let name = self.called(&self.world.people[w].person.name);
             format!(" from {name}")
         });
         let who = who.unwrap_or_default();
-        let state = clause.states().next();
-        let thing = match (clause.kinds().next(), state) {
-            (_, Some(State::Reply)) => return format!("No email{who} needs a reply."),
-            (_, Some(State::Unread)) => "No unread email",
-            (_, Some(State::Overdue)) => return "Nothing is overdue.".into(),
-            (Some(ItemKind::Todo), Some(State::Done)) => "No finished tasks",
-            (Some(ItemKind::Todo), _) if !when.is_empty() => {
-                return format!("Nothing is due{when}.");
+        match clause.kinds().next() {
+            _ if clause.has(State::Reply) => format!("No email{who} is waiting for a reply"),
+            _ if clause.has(State::Unread) => format!("No unread email{who}{when}"),
+            None | Some(ItemKind::Todo) if clause.has(State::Overdue) => {
+                "Nothing is overdue".into()
             }
-            (Some(ItemKind::Event), _) => return format!("Nothing on your calendar{when}."),
-            (Some(ItemKind::Email), _) => "No email",
-            (Some(ItemKind::Todo), _) => "No tasks",
-            (Some(ItemKind::Media), _) => "No photos",
-            (Some(ItemKind::File), _) => "No files",
-            (Some(ItemKind::Note), _) => "No notes",
-            (Some(ItemKind::Metric), _) => "No numbers",
-            (None, _) => "Nothing",
-        };
-        format!("{thing}{who}{when}.")
+            Some(ItemKind::Todo) if clause.has(State::Done) => format!("No tasks finished{when}"),
+            Some(ItemKind::Todo) if !when.is_empty() => format!("Nothing is due{when}"),
+            Some(ItemKind::Event) => format!("Nothing on your calendar{when}"),
+            Some(ItemKind::Email) => format!("No email{who}{when}"),
+            Some(ItemKind::Todo) => format!("No tasks{who}"),
+            Some(ItemKind::Media) => format!("No photos{who}{when}"),
+            Some(ItemKind::File) => format!("No files{who}{when}"),
+            Some(ItemKind::Note) => format!("No notes{who}{when}"),
+            Some(ItemKind::Metric) => format!("No numbers{when}"),
+            None => format!("Nothing{who}{when}"),
+        }
     }
 
     /// The word as the person wrote it, capitals and all.
@@ -730,24 +426,4 @@ impl Answer {
                 .find(|&w| people[w].human && self.world.tied(first, w, Tie::Any) >= 1.0)
         })
     }
-}
-
-/// The sentence that says the most about the subject, or else the first one.
-fn best_sentence(text: &str, clause: &Clause) -> Option<String> {
-    let echoes: Vec<&(String, f32)> = clause.topics().flat_map(|p| &p.echoes).collect();
-    let worth = |sentence: &str| {
-        let sure = |w: &words::Word| {
-            let hits = echoes.iter().filter(|(e, _)| *e == w.stem);
-            hits.map(|(_, sure)| *sure).fold(0.0, f32::max)
-        };
-        words::read(sentence).iter().map(sure).sum::<f32>()
-    };
-    let mut best: Option<(f32, &str)> = None;
-    for sentence in sentences(text) {
-        let worth = worth(sentence);
-        if sentence.chars().count() < 160 && best.is_none_or(|(w, _)| worth > w) {
-            best = Some((worth, sentence));
-        }
-    }
-    best.map(|(_, sentence)| capital(&stopped(sentence)))
 }

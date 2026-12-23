@@ -8,7 +8,7 @@ use std::{
 
 use akash_proto::ItemKind::{self, *};
 
-use super::words::{Gap, Word, stem};
+use super::words::{Gap, Word, slipping, stem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Sense {
@@ -327,7 +327,8 @@ const WORDS: &[(Sense, &str)] = &[
          say write ask tell send hear mention want contact forward touch promise happen edit
          matter thought work start stop finish away look_like coming_in
          good nice great big small little long short whole
-         who's let's gonna wanna gotta cannot",
+         who's let's gonna wanna gotta cannot
+         aren isn wasn weren doesn didn don won haven hasn hadn couldn shouldn wouldn",
     ),
 ];
 
@@ -376,7 +377,8 @@ const TOGETHER: &[(&str, &str)] = &[
 /// Days are read elsewhere, but have to be known here so slips in them can be undone.
 const DAYS: &str = "today tonight tomorrow yesterday weekend week month year fortnight quarter
     monday tuesday wednesday thursday friday saturday sunday january february march april june
-    july august september october november december since until before after ago past day";
+    july august september october november december since until before after ago past day
+    christmas halloween eve";
 
 /// Words that look like a form of something above but stand on their own.
 const PLAIN: &str = "opening reading rating setting building reader answers";
@@ -496,6 +498,8 @@ pub(crate) struct Lexicon {
     /// Every word used in a row that joins several.
     joined: HashSet<String>,
     alike: HashMap<String, Vec<String>>,
+    /// The words of those rows, as written.
+    likened: HashSet<&'static str>,
     /// Ordinary English, so a word that is spelled right is left alone.
     english: HashSet<&'static str>,
 }
@@ -558,9 +562,40 @@ pub(crate) fn lexicon() -> &'static Lexicon {
             stems,
             joined,
             alike,
+            likened: ALIKE
+                .split_whitespace()
+                .chain(WIDER.split_whitespace())
+                .collect(),
             english: include_str!("english.txt").split_whitespace().collect(),
         }
     })
+}
+
+/// Ways to read a word as another with an ending on its way: the word itself, and how
+/// much of the ending is still to come. "Growi" is "grow", "hittin" is "hit".
+fn endings(typed: &str) -> impl Iterator<Item = (String, &'static str)> {
+    const ENDINGS: &[&str] = &[
+        "s", "es", "ing", "ed", "er", "ers", "ation", "ion", "ment", "ments", "ally", "ness",
+    ];
+    (3..typed.len())
+        .filter(|n| typed.is_char_boundary(*n))
+        .flat_map(move |n| {
+            let (base, rest) = typed.split_at(n);
+            let doubled = base.chars().next_back() == rest.chars().next();
+            let once = rest.char_indices().nth(1).map_or("", |(at, _)| &rest[at..]);
+            let all = ENDINGS.iter().flat_map(move |ending| {
+                let whole = ending.strip_prefix(rest);
+                let twice = ending
+                    .strip_prefix(once)
+                    .filter(|_| doubled && !once.is_empty());
+                let same = whole.map(|left| [(base.to_owned(), left), (format!("{base}e"), left)]);
+                let twice = twice.map(|left| [(base.to_owned(), left)]);
+                same.into_iter()
+                    .flatten()
+                    .chain(twice.into_iter().flatten())
+            });
+            all.collect::<Vec<_>>()
+        })
 }
 
 impl Lexicon {
@@ -622,9 +657,44 @@ impl Lexicon {
         self.exact.get(word).map(Vec::as_slice)
     }
 
-    /// Whether any known word begins like this.
+    /// Whether this is a whole word, rather than the beginning of one.
+    pub fn writes(&self, word: &str) -> bool {
+        let plain = |word: &str| {
+            self.exact.contains_key(word)
+                || self.joined.contains(word)
+                || self.likened.contains(word)
+                || self.english(word)
+        };
+        plain(word) || endings(word).any(|(base, rest)| rest.is_empty() && plain(&base))
+    }
+
+    /// Whether any known word begins like this, or is on its way to an ending.
     pub fn starts(&self, typed: &str) -> bool {
-        self.words().any(|(word, _)| word.starts_with(typed))
+        self.plain_words().any(|word| word.starts_with(typed))
+            || endings(typed).any(|(base, _)| self.writes(&base))
+    }
+
+    /// Whether this looks like a slip on the way to a word.
+    pub fn slipping(&self, typed: &str) -> bool {
+        self.plain_words().any(|word| slipping(typed, word))
+    }
+
+    fn plain_words(&self) -> impl Iterator<Item = &str> {
+        let own = self.words().map(|(word, _)| word);
+        own.chain(self.likened.iter().copied())
+    }
+
+    /// Weekdays, months, "tomorrow" and the like.
+    pub fn days(&self) -> impl Iterator<Item = &'static str> {
+        DAYS.split_whitespace()
+    }
+
+    /// The word this one is, without an ending that is still being typed.
+    pub fn base(&self, typed: &str) -> Option<String> {
+        let plain = |word: &str| self.exact.contains_key(word) || self.likened.contains(word);
+        endings(typed)
+            .map(|(base, _)| base)
+            .find(|base| plain(base))
     }
 
     /// Single words, for finishing or correcting what someone is typing.

@@ -25,6 +25,7 @@ struct Known {
     plain: String,
     stem: String,
     letters: u32,
+    stem_letters: u32,
     /// How often it is used. Nothing matches a word that is gone from the store.
     uses: u32,
     /// How often it is somebody's name.
@@ -80,10 +81,12 @@ impl Vocabulary {
         let id = match self.ids.get(plain) {
             Some(id) => *id,
             None => {
+                let stem = stem(plain);
                 let known = Known {
                     plain: plain.into(),
-                    stem: stem(plain),
                     letters: letters(plain),
+                    stem_letters: letters(&stem),
+                    stem,
                     uses: 0,
                     as_name: 0,
                     as_kind: 0,
@@ -165,9 +168,6 @@ impl Vocabulary {
                 is_kind: best.is_some_and(|(best, sure)| best.as_kind > 0 && sure >= 0.85),
                 direction,
             });
-            if let Some(direction) = &reading.terms[t].direction {
-                alike.extend(self.like(plain, direction));
-            }
             for (word, sure) in alike {
                 reading.add(word, t, sure);
             }
@@ -179,6 +179,7 @@ impl Vocabulary {
                 }
             }
         }
+        self.add_alike(&asked, &mut reading);
         reading
     }
 
@@ -189,9 +190,10 @@ impl Vocabulary {
     /// The same word, perhaps with another ending. Some endings make another word:
     /// "present" is no "presentation". What they mean tells.
     fn same(&self, plain: &str, direction: Option<&Direction>) -> Vec<(usize, f32)> {
-        let (stem, wanted) = (stem(plain), letters(plain));
+        let stem = stem(plain);
+        let wanted = letters(&stem);
         self.in_use()
-            .filter(|(_, known)| (known.letters ^ wanted).count_ones() <= 6 && known.stem == stem)
+            .filter(|(_, known)| known.stem_letters == wanted && known.stem == stem)
             .map(|(word, known)| {
                 let near = direction.map_or(1.0, |own| closeness(own, &self.directions[word]));
                 match known.plain == plain {
@@ -243,17 +245,14 @@ impl Vocabulary {
             if (known.letters ^ wanted).count_ones() > 2 * slips + 3 {
                 return None;
             }
-            let whole = strsim::osa_distance(plain, &known.plain);
             // Short roots are too alike: "lodging" is not a slip for "long".
-            let root = match asked_stem.len() {
-                0..=4 => whole,
-                _ => strsim::osa_distance(&asked_stem, &known.stem),
-            };
-            let edits = whole.min(root) as u32;
+            let root = (asked_stem.len() > 4).then(|| edits(&asked_stem, &known.stem, slips));
+            let whole = edits(plain, &known.plain, slips);
+            let edits = whole.into_iter().chain(root.flatten()).min()?;
             // In short words a wrong first letter usually means another word.
             let starts_alike = plain.as_bytes()[..1] == known.plain.as_bytes()[..1]
                 || plain.bytes().take(2).eq(known.plain.bytes().take(2).rev());
-            (edits <= slips && (starts_alike || !short)).then_some(edits)
+            (starts_alike || !short).then_some(edits)
         };
         // Someone who typed a real word most likely meant it.
         let sure = if is_word { 0.5 } else { 0.85 };
@@ -264,24 +263,26 @@ impl Vocabulary {
             .collect()
     }
 
-    /// Other words for the same thing, such as "dad" for "father".
-    fn like(&self, plain: &str, direction: &Direction) -> Vec<(usize, f32)> {
+    /// Adds other words for the same thing, such as "dad" for "father". For the whole
+    /// request at once, because going through the store's words takes the longest.
+    fn add_alike(&self, asked: &[String], reading: &mut Reading) {
         const LEAST: f32 = 0.27;
-        if !plain.chars().all(char::is_alphabetic) {
-            return Vec::new();
-        }
-        self.known
+        let wanted: Vec<(usize, &String, Direction)> = asked
             .iter()
-            .zip(&self.directions)
             .enumerate()
-            .filter(|(_, (known, _))| known.uses > 0)
-            .filter_map(|(word, (known, other))| {
-                let near = closeness(direction, other);
+            .filter(|(_, plain)| plain.chars().all(char::is_alphabetic))
+            .filter_map(|(term, plain)| Some((term, plain, reading.terms[term].direction?)))
+            .collect();
+        for (word, known) in self.in_use() {
+            for (term, plain, direction) in &wanted {
+                let near = closeness(direction, &self.directions[word]);
                 // "Head" is close to "headcount" only because it is a part of it.
-                let is_part = known.plain.contains(plain) || plain.contains(&known.plain);
-                (near >= LEAST && !is_part).then(|| (word, (1.3 * (near - 0.1)).min(0.8)))
-            })
-            .collect()
+                let is_part = || known.plain.contains(*plain) || plain.contains(&known.plain);
+                if near >= LEAST && !is_part() {
+                    reading.add(word, *term, (1.3 * (near - 0.1)).min(0.8));
+                }
+            }
+        }
     }
 
     /// "floorplan" means "floor plan" when the store only knows it as two words.
@@ -302,6 +303,13 @@ impl Vocabulary {
         }
         parts
     }
+}
+
+/// How many slips turn one word into another, unless there are more than `most`.
+fn edits(a: &str, b: &str, most: u32) -> Option<u32> {
+    let longer = a.chars().count().abs_diff(b.chars().count()) as u32;
+    let edits = (longer <= most).then(|| strsim::osa_distance(a, b) as u32)?;
+    (edits <= most).then_some(edits)
 }
 
 /// Which letters a word has. Comparing these first leaves few words to compare fully.

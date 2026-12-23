@@ -194,6 +194,7 @@ struct Day {
     at_ms: i64,
     from_today: i64,
     all_day: Vec<usize>,
+    /// In order of their start, as the spans are.
     parts: Vec<Part>,
 }
 
@@ -224,7 +225,6 @@ impl Day {
                 day.parts.push(Part { span: i, from, to });
             }
         }
-        day.parts.sort_by_key(|part| part.from);
         day
     }
 }

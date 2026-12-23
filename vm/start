@@ -24,7 +24,7 @@ case "$("$qemu" -display help)" in
     *) echo 'AkashOS needs a QEMU build with a graphical display.' >&2; exit 1 ;;
 esac
 if [ ! -e state.qcow2 ]; then (set -C; cat empty.qcow2 >state.qcow2); fi
-echo 'To shut down, leave fullscreen (Ctrl+Alt+F in SDL), type system_powerdown here and press Enter.'
+echo 'To shut down AkashOS safely, switch back to this terminal and press Enter.'
 "$qemu" "$@" -display "$display"
 if ! grep -q 'AkashOS: service ready' boot.log || grep -q 'AkashOS: session ended' boot.log; then
     echo 'AkashOS could not keep the session running. See boot.log.' >&2

@@ -611,7 +611,7 @@ emails from kenji >> and theo? => email:from=theo
 photos from kura hall >> show me the second one => media:#kura-01
 when is the launch >> who's coming => agenda:#moth-launch | Noor
 when is the launch >> where is it => agenda:#moth-launch | Kura Hall
-when is the launch >> how long is it => agenda:#moth-launch | 2.5 h
+when is the launch >> how long is it => agenda:#moth-launch | 2 h 30 min
 unread emails >> which of those are important => email:unread&high
 call with theo >> what's it about => agenda:#theo-call || ~ agenda:#theo-call
 the contract >> who sent it => file:#kura-contract || ~ file:#kura-contract | Kenji
