@@ -1,4 +1,6 @@
-use akash_proto::Card;
+use akash_proto::{Card, Metric};
+
+use crate::series::Series;
 
 pub(crate) const HOUR: i64 = 3_600_000;
 pub(crate) const DAY: i64 = 24 * HOUR;
@@ -63,6 +65,11 @@ impl Window {
             ended_days_ago: 0,
             now,
         }
+    }
+
+    /// Every day since the first recording, also those that were missed.
+    pub fn all(metric: &Metric, now: Now) -> Self {
+        Self::last(Series::new(metric, now).map_or(1, |s| s.days()), now)
     }
 
     /// The same number of days, ending earlier. `Window::last(7, now).ending(7)` is

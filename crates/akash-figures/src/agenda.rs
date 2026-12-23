@@ -47,8 +47,8 @@ pub struct Entry {
     pub when: When,
     /// How much of it is over, from 0 to 1.
     pub passed: f64,
-    /// Another event is on at the same time.
-    pub clashes: bool,
+    /// Another event that is on at the same time, the first of them to start.
+    pub clashes_with: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,14 +177,15 @@ impl Span {
         }
     }
 
-    pub fn clashes(&self, spans: &[Self]) -> bool {
-        !self.all_day
-            && spans.iter().any(|other| {
-                !other.all_day
-                    && other.event != self.event
-                    && other.from < self.to
-                    && self.from < other.to
-            })
+    pub fn clashes_with(&self, spans: &[Self]) -> Option<usize> {
+        let meets = |other: &&Self| {
+            !self.all_day
+                && !other.all_day
+                && other.event != self.event
+                && other.from < self.to
+                && self.from < other.to
+        };
+        spans.iter().find(meets).map(|other| other.event)
     }
 
     fn entry(&self, spans: &[Self], now: Now) -> Entry {
@@ -199,7 +200,7 @@ impl Span {
                 When::Now => (now.ms - self.from) as f64 / (self.to - self.from) as f64,
                 When::Ahead => 0.0,
             },
-            clashes: self.clashes(spans),
+            clashes_with: self.clashes_with(spans),
         }
     }
 }

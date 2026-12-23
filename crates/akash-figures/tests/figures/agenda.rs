@@ -109,7 +109,7 @@ fn whole_days_come_first_and_fill_no_hours() {
         let events = [event(at(1, 9, 0), at(1, 10, 0)), event(from, to)];
         assert_eq!(list(&events, NOW.ms), "day 1, #1, #0");
         let entry = Entry::of(&events[1], NOW);
-        assert_eq!((entry.all_day, entry.days, entry.clashes), (true, 1, false));
+        assert_eq!((entry.all_day, entry.days), (true, 1));
         let columns = table(&events, 0..3).columns;
         let whole: Vec<_> = columns.iter().map(|c| c.all_day.as_slice()).collect();
         assert_eq!(whole, [&[] as &[usize], &[1], &[]]);
@@ -141,13 +141,14 @@ fn only_events_that_share_time_clash() {
     ];
     let rows = Agenda::of(&events.iter().collect::<Vec<_>>(), NOW).rows;
     let listed = rows.iter().filter_map(|row| match row {
-        Row::Event(entry) if entry.clashes => Some(entry.event),
+        Row::Event(entry) => Some((entry.event, entry.clashes_with?)),
         _ => None,
     });
-    assert_eq!(listed.collect::<Vec<_>>(), [2, 3]);
+    assert_eq!(listed.collect::<Vec<_>>(), [(2, 3), (3, 2)]);
     let columns = table(&events, [1]).columns;
-    let drawn = columns[0].blocks.iter().filter(|b| b.clashes);
-    assert_eq!(drawn.map(|b| b.event).collect::<Vec<_>>(), [2, 3]);
+    let drawn = columns[0].blocks.iter();
+    let drawn = drawn.filter_map(|b| Some((b.event, b.clashes_with?)));
+    assert_eq!(drawn.collect::<Vec<_>>(), [(2, 3), (3, 2)]);
 }
 
 #[test]
@@ -212,8 +213,8 @@ fn events_at_the_same_time_share_the_width() {
         across,
         [(0.0, 350.0), (350.0, 350.0), (350.0, 350.0), (0.0, 700.0)]
     );
-    let clashes: Vec<_> = blocks.iter().map(|b| b.clashes).collect();
-    assert_eq!(clashes, [true, true, true, false]);
+    let clashes: Vec<_> = blocks.iter().map(|b| b.clashes_with).collect();
+    assert_eq!(clashes, [Some(1), Some(0), Some(0), None]);
 }
 
 #[test]
