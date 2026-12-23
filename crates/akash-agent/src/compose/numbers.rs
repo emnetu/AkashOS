@@ -1,13 +1,19 @@
 //! What a metric says over some days. The values come from `akash-figures`, which also
 //! draws the cards, so a sentence and its card cannot disagree.
 
-use akash_figures::{Direction, MomentKind, Now, Reading, Window};
+use akash_figures::{Change, Direction, Goal, MomentKind, NoChange, Now, Reading, Window, Written};
 use akash_proto::{Item, ItemBody, Metric, Rollup, Unit};
 
-use super::text::{away, capital, count, list, stopped, uncapital};
+use super::{
+    say::Said,
+    text::{away, capital, count, list, number, uncapital},
+};
 use crate::{
     gather::{Answer, Group},
-    intent::{Asks, Order, Shape, When, words::stem},
+    intent::{
+        Asks, Clause, Order, Shape, When,
+        words::{self, stem},
+    },
 };
 
 const DAY: i64 = 86_400_000;
@@ -18,6 +24,57 @@ struct Days<'a> {
     days: u16,
     ago: u16,
     when: Option<&'a When>,
+}
+
+/// How a metric moved, in pieces.
+#[derive(Clone)]
+struct Moved {
+    /// "up 93%". `None` when any difference is too small to show.
+    size: Option<String>,
+    /// "over the six finished days", when that is not all of them.
+    cover: Option<String>,
+    /// "the week before", or the days themselves for something that is only counted now.
+    before: String,
+    /// Two totals held against each other, rather than one number that grew.
+    held: bool,
+}
+
+impl Moved {
+    fn size(&self) -> &str {
+        self.size.as_deref().unwrap_or("about the same")
+    }
+
+    /// "Over the six finished days, preorders down 7% on the week before"
+    fn sentence(&self, noun: &str) -> String {
+        let cover = self.cover.as_ref().map(|c| format!("{c}, "));
+        let noun = if noun.is_empty() {
+            String::new()
+        } else {
+            format!("{noun} ")
+        };
+        let than = match (self.held, &self.size) {
+            (false, _) => " ",
+            (true, Some(_)) => " on ",
+            (true, None) => " as ",
+        };
+        let size = self.size();
+        capital(&format!(
+            "{}{noun}{size}{than}{}",
+            cover.unwrap_or_default(),
+            self.before
+        ))
+    }
+
+    /// What it was measured over, when the size is already in the headline.
+    fn frame(&self) -> String {
+        let cover = self.cover.as_ref().map(|c| format!("{c}, "));
+        let than = if self.held { "compared with " } else { "" };
+        capital(&format!(
+            "{}{than}{}",
+            cover.unwrap_or_default(),
+            self.before
+        ))
+    }
 }
 
 impl Answer {
@@ -34,8 +91,11 @@ impl Answer {
         }
         let known = (metric.points.len() as i64 * metric.step_ms / DAY).clamp(1, 366) as u16;
         let sought = self.extreme(group).is_some();
+        let clause = &group.clause;
         let totals = [Asks::Total, Asks::HowMany, Asks::HowMuch];
-        let everything = totals.into_iter().any(|a| self.asks(a)) && metric.rollup == Rollup::Sum;
+        let everything = totals.into_iter().any(|a| clause.asks(a))
+            && !clause.asks(Asks::Average)
+            && metric.rollup == Rollup::Sum;
         let days = if sought || everything {
             known
         } else if metric.goal.is_some() && self.intent.shape.is_none() {
@@ -68,12 +128,12 @@ impl Answer {
     }
 
     /// "yesterday", "in the last 7 days", "last week, 14 to 20 December"
-    fn over(&self, days: Days<'_>, reading: Option<&Reading>) -> String {
+    fn over(&self, item: &Item, days: Days<'_>, reading: Option<&Reading>) -> String {
         let (n, ago) = (days.days, i64::from(days.ago));
         if n == 1 {
-            let today = ago == 0 && reading.is_some_and(|r| r.unfinished);
-            return if today {
-                "so far today".into()
+            // Sleep is recorded on the morning after.
+            return if ago == 0 && self.beat(item) == "night" {
+                "last night".into()
             } else {
                 self.day.name(-ago)
             };
@@ -109,48 +169,95 @@ impl Answer {
         }
     }
 
-    /// "214 Moth preorders", "5 h 36 min of sleep", "4.8/5"
+    /// "214 Moth preorders", "5 h 36 min of sleep", "an owner rating of 4.8/5"
     fn figure(&self, item: &Item, metric: &Metric, value: &str) -> String {
         let noun = self.noun(item);
         match metric.unit {
             Unit::Count => format!("{value} {noun}"),
-            Unit::Rating { .. } | Unit::Percent => format!("{noun} {value}"),
+            Unit::Rating { .. } | Unit::Percent => format!("{noun} at {value}"),
             _ => format!("{value} of {noun}"),
         }
     }
 
-    /// "214 Moth preorders in the last 30 days"
+    /// "214 Moth preorders in the last 30 days so far"
     fn measure(&self, item: &Item, metric: &Metric, days: Days<'_>, reading: &Reading) -> String {
+        let over = self.over(item, days, Some(reading));
         let value = reading.text.to_string();
-        let over = self.over(days, Some(reading));
         let figure = self.figure(item, metric, &value);
+        let so_far = if reading.unfinished { " so far" } else { "" };
         match (metric.rollup, &metric.unit) {
             (Rollup::Last, _) if days.ago == 0 => format!("{figure} now"),
             (Rollup::Mean, Unit::Hours | Unit::Minutes) if days.days > 1 => {
                 format!("{figure} a {} {over}", self.beat(item))
             }
-            (_, Unit::Rating { .. } | Unit::Percent) => {
-                format!("{}: {value} {over}", item.title)
-            }
-            _ => format!("{figure} {over}"),
+            (_, Unit::Rating { .. } | Unit::Percent) => format!("{}: {value} {over}", item.title),
+            _ => format!("{figure} {over}{so_far}"),
         }
     }
 
-    /// "Up 38% on the 30 days before."
-    fn moved(&self, reading: &Reading, days: u16) -> Option<String> {
-        let change = reading.change.as_ref().ok()?;
-        let before = if days == 1 {
-            "the day before".into()
+    /// "12.4 Moth preorders a day in the last 30 days". Today is left out until it is over.
+    fn average(&self, item: &Item, metric: &Metric, days: Days<'_>) -> Option<String> {
+        let whole = self.reading(metric, days)?;
+        let (reading, over) = if whole.unfinished && days.days > 1 {
+            let finished = Days {
+                days: days.days - 1,
+                ago: days.ago + 1,
+                when: None,
+            };
+            let over = format!("over the {} days before today", finished.days);
+            (self.reading(metric, finished)?, over)
         } else {
-            format!("the {days} days before")
+            let over = self.over(item, days, Some(&whole));
+            (whole, over)
         };
-        Some(match change.direction {
-            Direction::Level => format!("About the same as {before}."),
-            _ => format!("{} on {before}.", capital(&change.to_string())),
+        let each = Written::full(reading.value / reading.recorded as f64, &metric.unit);
+        let figure = self.figure(item, metric, &each.to_string());
+        Some(format!("About {figure} a {} {over}", self.beat(item)))
+    }
+
+    /// Against the days before. A comparison that leaves out today has to say so.
+    fn moved(
+        &self,
+        item: &Item,
+        metric: &Metric,
+        reading: &Reading,
+        days: Days<'_>,
+    ) -> Option<Moved> {
+        let change = reading.change.as_ref().ok()?;
+        let n = days.days;
+        let level = change.direction == Direction::Level;
+        let size = (!level).then(|| change.to_string());
+        if metric.rollup == Rollup::Last {
+            return Some(Moved {
+                size,
+                cover: None,
+                before: self.over(item, days, Some(reading)),
+                held: false,
+            });
+        }
+        let missing = usize::from(n) - change.days.min(n.into());
+        let left_out = missing > 0 && metric.step_ms == DAY;
+        let beats = format!("{}s", self.beat(item));
+        Some(Moved {
+            size,
+            cover: left_out.then(|| {
+                let which = if missing == 1 && days.ago == 0 {
+                    "finished"
+                } else {
+                    "recorded"
+                };
+                format!("over the {} {which} {beats}", number(change.days))
+            }),
+            before: match n {
+                1 => format!("the {} before", self.beat(item)),
+                7 => "the week before".into(),
+                _ => format!("the {n} days before"),
+            },
+            held: true,
         })
     }
 
-    pub(super) fn metrics(&self, group: &Group, items: &[&Item]) -> Vec<String> {
+    pub(super) fn metrics(&self, group: &Group, items: &[&Item]) -> Said {
         let metrics: Vec<(&Item, &Metric)> = items
             .iter()
             .filter_map(|i| match &i.body {
@@ -159,90 +266,183 @@ impl Answer {
             })
             .collect();
         match metrics.as_slice() {
-            [] => vec![],
+            [] => Said::default(),
             [(item, metric)] => self.metric(group, item, metric),
             many => self.several(group, many),
         }
     }
 
-    fn metric(&self, group: &Group, item: &Item, metric: &Metric) -> Vec<String> {
+    fn metric(&self, group: &Group, item: &Item, metric: &Metric) -> Said {
+        let clause = &group.clause;
         let days = self.days(group, metric);
         let Some(reading) = self.reading(metric, days) else {
-            return vec![self.unknown(item, metric, days)];
+            return Said::new(self.unknown(item, metric, days), None);
         };
         let measure = self.measure(item, metric, days, &reading);
-        let moved = self.moved(&reading, days.days);
-        let story = metric.story.as_deref().map(stopped);
-        let mut lines = vec![];
+        let moved = self.moved(item, metric, &reading, days);
+        let story = metric.story.clone().or_else(|| self.stands_out(&reading));
+        let sentence = moved.as_ref().map(|m| m.sentence(""));
+        let next = sentence.clone().or_else(|| story.clone());
         if let Some((above, limit)) = self.intent.bound {
-            lines.push(self.passed(item, metric, days, above, limit));
+            return Said::new(self.passed(item, metric, days, above, limit), measure);
         }
-        if let Some(high) = self.extreme(group) {
-            let best = if high == metric.higher_is_better {
-                &reading.best
-            } else {
-                &reading.worst
-            };
-            if let Some(mark) = best {
-                let n = self.day.distance(mark.at_ms);
-                lines.push(format!(
-                    "The {} {} was {}, {}, with {}.",
-                    if high { "best" } else { "worst" },
-                    self.beat(item),
-                    self.day.date(n),
-                    away(n),
-                    self.figure(item, metric, &mark.text.to_string())
-                ));
-                lines.extend(story.clone().filter(|_| high));
-            }
-        }
-        if self.asks(Asks::Why) {
-            lines.extend(story.clone().or_else(|| self.stands_out(&reading)));
-        }
-        if self.asks(Asks::Trend)
-            && self.intent.yes_no
-            && let (Some(moved), Ok(change)) = (&moved, &reading.change)
+        if let Some(high) = self.extreme(group)
+            && let Some(said) = self.best_day(item, metric, days, &reading, high)
         {
-            let as_asked = match self.intent.rising {
-                Some(up) => change.better == Some(up),
-                None => change.better.is_some(),
-            };
-            lines.push(format!("{}. {moved}", if as_asked { "Yes" } else { "No" }));
+            return said;
+        }
+        if clause.asks(Asks::Average)
+            && metric.rollup == Rollup::Sum
+            && days.days > 1
+            && let Some(average) = self.average(item, metric, days)
+        {
+            return Said::new(average, measure);
+        }
+        if clause.asks(Asks::Why)
+            && let Some(story) = &story
+        {
+            return Said::new(story.clone(), measure);
+        }
+        let comparing = clause.asks(Asks::Trend) || self.intent.shape == Some(Shape::Compare);
+        if comparing {
+            match (&moved, &reading.change) {
+                (Some(moved), Ok(change)) => {
+                    return self.trend(item, moved, change, measure);
+                }
+                (_, Err(NoChange::TooEarly)) => {
+                    return Said::new(
+                        measure,
+                        "Today is not over, so it's too early to compare".to_owned(),
+                    );
+                }
+                _ => {}
+            }
         }
         match &reading.goal {
-            Some(goal) if days.days > 1 => {
-                let gap = match &goal.apart {
-                    None => format!("right on your {} goal", goal.text),
-                    Some(apart) if reading.value > goal.target => {
-                        format!("{apart} over your {} goal", goal.text)
-                    }
-                    Some(apart) => format!("{apart} short of your {} goal", goal.text),
-                };
-                let answer = match (self.intent.yes_no && !self.asks(Asks::Trend), goal.met) {
-                    (false, _) => "",
-                    (true, true) => "Yes: ",
-                    (true, false) => "Not quite: ",
-                };
-                lines.push(stopped(&format!("{answer}{measure}, {gap}")));
+            // Hours of focus still add up today. Last night's sleep is what it is.
+            Some(goal) if days.days > 1 || days.ago > 0 || self.beat(item) == "night" => {
+                self.against(clause, item, days, &reading, goal, measure, next)
             }
-            _ => lines.push(stopped(&measure)),
+            _ => Said::new(measure, next).then(sentence.and(story)),
         }
-        lines.extend(moved);
-        lines.extend(story.or_else(|| self.stands_out(&reading)));
-        let mut seen = vec![];
-        lines.retain(|line| {
-            let new = !seen.contains(line);
-            seen.push(line.clone());
-            new
-        });
-        lines
+    }
+
+    /// "The best day was 10 December, 12 days ago, with 55 Moth preorders."
+    fn best_day(
+        &self,
+        item: &Item,
+        metric: &Metric,
+        days: Days<'_>,
+        reading: &Reading,
+        high: bool,
+    ) -> Option<Said> {
+        let best = if high == metric.higher_is_better {
+            &reading.best
+        } else {
+            &reading.worst
+        };
+        let mark = best.as_ref()?;
+        let n = self.day.distance(mark.at_ms);
+        let which = if high { "best" } else { "worst" };
+        let (beat, date) = (self.beat(item), self.day.date(n));
+        let figure = self.figure(item, metric, &mark.text.to_string());
+        let when = if n == 0 && beat == "night" {
+            "last night".into()
+        } else {
+            format!("{date}, {}", away(n))
+        };
+        let point = format!("The {which} {beat} was {when}, with {figure}");
+        let frame = format!(
+            "The {which} {beat} {}",
+            self.over(item, days, Some(reading))
+        );
+        let story = metric.story.clone().filter(|_| high);
+        let measure = self.measure(item, metric, days, reading);
+        let on = if n == 0 && beat == "night" {
+            "last night".into()
+        } else {
+            format!("on {date}")
+        };
+        Some(Said::new(point, story.unwrap_or(measure)).headed(format!("{figure} {on}"), frame))
+    }
+
+    /// "Yes, up 38% on the week before."
+    fn trend(&self, item: &Item, moved: &Moved, change: &Change, measure: String) -> Said {
+        let noun = self.noun(item);
+        if !self.intent.yes_no {
+            return Said::new(moved.sentence(&noun), measure).headed(
+                format!("{} {}", capital(&noun), moved.size()),
+                moved.frame(),
+            );
+        }
+        let up = change.direction == Direction::Up;
+        // "Getting worse" is about good and bad, whichever way that points.
+        let as_asked = change.better.is_some()
+            && match (self.intent.better, self.intent.rising) {
+                (Some(better), _) => change.better == Some(better),
+                (None, Some(rising)) => up == rising,
+                (None, None) => true,
+            };
+        let yes = if as_asked { "Yes" } else { "No" };
+        let sentence = uncapital(&moved.sentence(""));
+        Said::new(format!("{yes}, {sentence}"), measure)
+            .headed(format!("{yes}, {}", moved.size()), moved.frame())
+    }
+
+    /// A value and the goal it is held against.
+    #[allow(clippy::too_many_arguments)]
+    fn against(
+        &self,
+        clause: &Clause,
+        item: &Item,
+        days: Days<'_>,
+        reading: &Reading,
+        goal: &Goal,
+        measure: String,
+        next: Option<String>,
+    ) -> Said {
+        let over = self.over(item, days, Some(reading));
+        let gap = match &goal.apart {
+            None => format!("right on your {} goal", goal.text),
+            Some(apart) if reading.value > goal.target => {
+                format!("{apart} over your {} goal", goal.text)
+            }
+            Some(apart) => format!("{apart} short of your {} goal", goal.text),
+        };
+        // "What is my goal", "how far am I from it": the goal or the gap is the point.
+        let words: Vec<String> = words::read(&self.request)
+            .into_iter()
+            .map(|w| w.text)
+            .collect();
+        let names_goal = words.iter().any(|w| w == "goal" || w == "target");
+        if clause.asks(Asks::Goal) && !self.intent.yes_no && names_goal {
+            let first = words.first().map_or("", String::as_str);
+            let noun = self.noun(item);
+            return if first == "how" {
+                Said::new(format!("{gap}, {over}"), measure).headed(gap, over)
+            } else {
+                let point = format!("Your {noun} goal is {} a {}", goal.text, self.beat(item));
+                Said::new(point, format!("{measure}, {gap}"))
+            };
+        }
+        // "Am I sleeping less than I should?" is a yes when the goal is missed.
+        let good = self.intent.rising != Some(false);
+        let answer = match (self.intent.yes_no, goal.met == good) {
+            (false, _) => "",
+            (true, true) => "Yes, ",
+            (true, false) if good => "Not quite, ",
+            (true, false) => "No, ",
+        };
+        let headline = measure.strip_suffix(&over).unwrap_or(&measure).trim_end();
+        Said::new(format!("{answer}{measure}, {gap}"), next)
+            .headed(format!("{answer}{headline}"), format!("{over}, {gap}"))
     }
 
     /// A period with nothing recorded in it. Never answered with another one.
     fn unknown(&self, item: &Item, metric: &Metric, days: Days<'_>) -> String {
         let first = metric.points.iter().map(|p| p.at_ms).min();
         let since = first.map(|ms| self.day.date(self.day.distance(ms)));
-        let over = self.over(days, None);
+        let over = self.over(item, days, None);
         match since {
             Some(date) => format!(
                 "There are no {} {over}. They start on {date}.",
@@ -272,7 +472,7 @@ impl Answer {
             .map(|p| p.value)
             .collect();
         let passed = |v: &&f64| if above { **v > limit } else { **v < limit };
-        let limit_text = akash_figures::Written::full(limit, &metric.unit);
+        let limit_text = Written::full(limit, &metric.unit);
         format!(
             "{} of {} {}s were {} {limit_text}.",
             points.iter().filter(passed).count(),
@@ -296,18 +496,15 @@ impl Answer {
         ))
     }
 
-    fn several(&self, group: &Group, metrics: &[(&Item, &Metric)]) -> Vec<String> {
+    fn several(&self, group: &Group, metrics: &[(&Item, &Metric)]) -> Said {
         let days = self.days(group, metrics[0].1);
         let readings: Vec<(&Item, &Metric, Reading)> = metrics
             .iter()
             .filter_map(|(item, metric)| Some((*item, *metric, self.reading(metric, days)?)))
             .collect();
-        let Some((item, metric)) = metrics.first().filter(|_| !readings.is_empty()) else {
-            return vec![];
+        let Some((lead, _, first)) = readings.first() else {
+            return Said::new(self.unknown(metrics[0].0, metrics[0].1, days), None);
         };
-        if readings.is_empty() {
-            return vec![self.unknown(item, metric, days)];
-        }
         if metrics.len() > 3 {
             return self.movers(&readings, days);
         }
@@ -315,51 +512,76 @@ impl Answer {
             .iter()
             .map(|(item, metric, r)| self.figure(item, metric, &r.text.to_string()))
             .collect();
-        let over = self.over(days, readings.first().map(|r| &r.2));
-        let mut lines = vec![stopped(&format!("{} {over}", list(&values)))];
-        let moves: Vec<String> = readings
+        let values = list(&values);
+        let unfinished = readings.iter().any(|(.., r)| r.unfinished);
+        let so_far = if unfinished { " so far" } else { "" };
+        let over = format!("{}{so_far}", self.over(lead, days, Some(first)));
+        // Only what was measured over the same days belongs in one sentence.
+        let moves: Vec<(String, Moved)> = readings
             .iter()
-            .filter_map(|(item, _, r)| {
-                let change = r.change.as_ref().ok()?;
-                Some(format!("{} {change}", self.noun(item)))
+            .filter_map(|(item, metric, r)| {
+                Some((self.noun(item), self.moved(item, metric, r, days)?))
             })
             .collect();
-        if moves.len() == metrics.len() {
-            let before = match days.days {
-                1 => "on the day before".into(),
-                n => format!("on the {n} days before"),
-            };
-            lines.push(stopped(&format!("{} {before}", list(&moves))));
-            if self.intent.shape == Some(Shape::Compare) {
-                lines.swap(0, 1);
-            }
+        let like = moves
+            .iter()
+            .find(|(_, m)| m.size.is_some())
+            .or(moves.first());
+        let Some((_, like)) = like else {
+            return Said::new(format!("{values} {over}"), None);
+        };
+        let same: Vec<String> = moves
+            .iter()
+            .filter(|(_, m)| m.cover == like.cover && m.before == like.before)
+            .map(|(noun, m)| format!("{noun} {}", m.size()))
+            .collect();
+        let same = capital(&list(&same));
+        let frame = like.frame();
+        if self.intent.shape == Some(Shape::Compare) {
+            Said::new(format!("{same}. {frame}"), format!("{values} {over}")).headed(same, frame)
+        } else {
+            let moves = format!("{same}. {frame}");
+            Said::new(format!("{values} {over}"), moves.clone())
+                .headed(values, format!("{}. {moves}", capital(&over)))
         }
-        lines
     }
 
     /// With everything on show, what moved is worth more than eight numbers.
-    fn movers(&self, readings: &[(&Item, &Metric, Reading)], days: Days<'_>) -> Vec<String> {
-        let mut moves: Vec<(f64, &Item, String)> = readings
+    fn movers(&self, readings: &[(&Item, &Metric, Reading)], days: Days<'_>) -> Said {
+        let mut moves: Vec<(f64, String, Moved)> = readings
             .iter()
-            .filter_map(|(item, _, r)| {
+            .filter_map(|(item, metric, r)| {
                 let change = r.change.as_ref().ok()?;
                 let share = (change.now - change.before) / change.before.abs().max(1e-9);
-                Some((share, *item, change.to_string()))
+                // Up is good for sales and bad for complaints.
+                let good = if metric.higher_is_better {
+                    share
+                } else {
+                    -share
+                };
+                let moved = self.moved(item, metric, r, days)?;
+                Some((good, capital(&self.noun(item)), moved))
             })
             .collect();
         moves.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let n = days.days;
-        let mut lines = vec![];
-        if let Some((_, item, change)) = moves.last().filter(|(share, ..)| *share < -0.02) {
-            let noun = capital(&self.noun(item));
-            lines.push(format!("{noun} is {change} on the {n} days before."));
+        let worst = moves.last().filter(|(share, ..)| *share < -0.02);
+        let best = moves.first().filter(|(share, ..)| *share > 0.02);
+        let all = format!("{} tracked", count(readings.len(), "number"));
+        let tell = |(_, noun, moved): &(f64, String, Moved)| format!("{noun} {}", moved.size());
+        match (worst, best) {
+            (Some(worst), Some(best)) => {
+                let point = format!("{}. {}", tell(worst), worst.2.frame());
+                let frame = format!("{}. {}", tell(best), best.2.frame());
+                Said::new(point, frame.clone())
+                    .headed(tell(worst), frame)
+                    .then(Some(all))
+            }
+            (Some(one), None) | (None, Some(one)) => {
+                Said::new(format!("{}. {}", tell(one), one.2.frame()), all)
+                    .headed(tell(one), one.2.frame())
+            }
+            (None, None) => Said::new(all, None),
         }
-        if let Some((_, item, change)) = moves.first().filter(|(share, ..)| *share > 0.02) {
-            let noun = capital(&self.noun(item));
-            lines.push(format!("{noun} moved the most, {change}."));
-        }
-        lines.push(format!("{} tracked.", count(readings.len(), "number")));
-        lines
     }
 }
 

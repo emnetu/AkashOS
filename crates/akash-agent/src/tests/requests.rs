@@ -311,10 +311,23 @@ fn judge(case: &Case, reply: &Reply, items: &[Item], day: Day) -> Option<&'stati
         return worst;
     }
     let said = reply.said.to_lowercase();
+    let digits = in_digits(&said);
     case.says
         .iter()
-        .any(|needle| !said.contains(needle))
+        .any(|needle| !said.contains(needle) && !digits.contains(needle))
         .then_some("summary")
+}
+
+/// "three emails" as "3 emails".
+fn in_digits(said: &str) -> String {
+    const WORDS: [&str; 11] = [
+        "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    ];
+    let digit = |word: &str| match WORDS.iter().position(|w| *w == word) {
+        Some(n) => n.to_string(),
+        None => word.to_owned(),
+    };
+    said.split(' ').map(digit).collect::<Vec<_>>().join(" ")
 }
 
 pub(crate) struct Score {
@@ -400,6 +413,37 @@ fn trace() {
         }
         let reply = super::reply(&world, &turns, TODAY);
         println!("  got  {:?}\n  said {}", reply.shown(), reply.said);
+    }
+}
+
+/// Everything a person would read, for the requests in a file or in `requests.txt`:
+/// `AKASH_REQUESTS=path cargo test -p akash-agent aloud -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints every answer to be read by a person"]
+fn aloud() {
+    let text = match std::env::var("AKASH_REQUESTS") {
+        Ok(path) => std::fs::read_to_string(path).unwrap(),
+        Err(_) => include_str!("requests.txt").into(),
+    };
+    let world = world(TODAY);
+    for case in cases(&text, TODAY) {
+        let reply = super::reply(&world, &case.turns, TODAY);
+        println!("\n{}", case.turns.join(" >> "));
+        if let Some(view) = &reply.view {
+            let cards: Vec<String> = (view.cards.iter())
+                .map(|c| format!("{} {} {}", name(c.kind), c.variant, c.items.len()))
+                .collect();
+            println!("  [{}] {:?}: {}", view.title, view.layout, cards.join(", "));
+        }
+        println!("  {}", reply.said);
+        if let [ask] = case.turns.as_slice() {
+            let glance = crate::gather::Answer::glance(&world, ask, TODAY, None, 0);
+            println!(
+                "  ## {}\n  -- {}",
+                glance.headline.unwrap_or_default(),
+                glance.detail.unwrap_or_default()
+            );
+        }
     }
 }
 

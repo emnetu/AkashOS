@@ -1,0 +1,208 @@
+//! What mail says: who wants what, and by when.
+
+use akash_proto::{Email, Importance, Item, ItemBody, ItemKind};
+
+use super::{
+    say::Said,
+    text::{count, list, shorten, stopped, uncapital, verb},
+};
+use crate::{
+    gather::{Answer, Group, facts::split},
+    intent::{Asks, Clause, State, words::stem},
+};
+
+impl Answer {
+    /// "Kenji needs the headcount by tomorrow evening." Among others, a gist that does not
+    /// say who wrote it is given their name.
+    pub(super) fn gist(&self, m: &Email, alone: bool) -> String {
+        let name = self.called(&m.from.name);
+        let gist = shorten(&m.gist);
+        if gist.contains(&name) {
+            return stopped(&gist);
+        }
+        if acts(gist.split_whitespace().next().unwrap_or_default()) {
+            return stopped(&format!("{name} {}", uncapital(&gist)));
+        }
+        if alone {
+            return stopped(&gist);
+        }
+        stopped(&format!("{name}: {gist}"))
+    }
+
+    /// The sentence of a gist that says what is wanted, on its own.
+    pub(super) fn wanted(&self, m: &Email, alone: bool) -> String {
+        let gist = self.gist(m, alone);
+        // "She needs three images" is the point of a letter that opens with good news.
+        for sentence in split(&gist) {
+            let mut words = sentence.split_whitespace();
+            let (Some(who), Some(does)) = (words.next(), words.next()) else {
+                continue;
+            };
+            let pronoun = matches!(who, "He" | "She" | "They");
+            if pronoun && matches!(stem(does).as_str(), "need" | "want" | "ask") {
+                let rest = sentence[who.len()..].trim_start();
+                return format!("{} {rest}", self.called(&m.from.name));
+            }
+        }
+        gist
+    }
+
+    pub(super) fn senders(&self, items: &[&Item]) -> Vec<String> {
+        let mut names = vec![];
+        for item in items {
+            if let ItemBody::Email(m) = &item.body {
+                let name = self.called(&m.from.name);
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
+    pub(super) fn emails(&self, group: &Group, items: &[&Item]) -> Said {
+        let mail: Vec<&Email> = items
+            .iter()
+            .filter_map(|i| match &i.body {
+                ItemBody::Email(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        let Some(lead) = mail.first().copied() else {
+            return Said::default();
+        };
+        if mail.len() == 1 {
+            return self.email(&group.clause, items[0], lead);
+        }
+        let clause = &group.clause;
+        let n = mail.len();
+        let point = self.gist(lead, false);
+        let small = self.wanted(lead, false);
+        let senders = self.senders(items);
+        let from = list(&senders);
+        let all = count(n, &self.sort_of(clause, &mail, &senders));
+        let are = verb(senders.len(), "is", "are");
+
+        if let Some(introduction) = self.introduction(clause, clause.who()) {
+            return Said::new(introduction, point);
+        }
+        if clause.has(State::Reply) {
+            let waiting = if self.intent.settled {
+                Some(format!("No, {from} {are} still waiting"))
+            } else if self.intent.yes_no {
+                Some(format!("Yes, {from} {are} waiting for a reply"))
+            } else if clause.asks(Asks::Who) {
+                Some(format!("{from} {are} waiting for you"))
+            } else {
+                None
+            };
+            if let Some(waiting) = waiting {
+                return Said::new(waiting, point);
+            }
+        }
+        // A few names are worth giving. More would bury the number.
+        let with_names = if senders.len() <= 3 && !all.contains(&from) {
+            format!("{all}, from {from}")
+        } else {
+            all.clone()
+        };
+        if clause.asks(Asks::Who) {
+            return Said::new(format!("{from} wrote"), format!("{all}. {point}"));
+        }
+        if clause.asks(Asks::HowMany) {
+            return Said::new(with_names, point);
+        }
+        if self.intent.yes_no {
+            return Said::new(format!("Yes, {with_names}"), point);
+        }
+        // One that is waiting, or matters more than the rest, speaks for all of them.
+        let rank = |m: &Email| (m.needs_reply, m.importance == Importance::High && m.unread);
+        if lead.needs_reply || rank(lead) != rank(mail[1]) {
+            let most = if lead.needs_reply {
+                "urgent"
+            } else {
+                "important"
+            };
+            let frame = format!("The most {most} of {all}");
+            return Said::new(point, frame.clone()).headed(small, frame);
+        }
+        let latest = mail.iter().max_by_key(|m| m.sent_ms).copied();
+        let latest = latest.unwrap_or(lead);
+        let point = format!("{all}, the latest {}", self.moment(latest.sent_ms));
+        let gist = self.gist(latest, senders.len() == 1);
+        Said::new(point, gist.clone()).headed(all, gist)
+    }
+
+    /// The noun for some mail, saying only what is true of all of it: "unread email*",
+    /// "email* from Kenji yesterday".
+    fn sort_of(&self, clause: &Clause, mail: &[&Email], senders: &[String]) -> String {
+        let mut noun = String::new();
+        if clause.has(State::Unread) {
+            noun.push_str("unread ");
+        }
+        if clause.has(State::Important) {
+            noun.push_str("important ");
+        }
+        noun.push_str("email*");
+        if clause.who().is_some() || senders.len() <= 2 {
+            noun.push_str(" from ");
+            noun.push_str(&list(senders));
+        }
+        if let Some(when) = clause.when() {
+            noun.push(' ');
+            noun.push_str(&when.said);
+        }
+        let plain = clause.kinds().all(|k| k == ItemKind::Email)
+            && clause.states().next().is_none()
+            && clause.when().is_none()
+            && clause.who().is_none();
+        let waiting = mail.iter().all(|m| m.needs_reply);
+        if clause.has(State::Reply) || plain && waiting {
+            noun.push_str(" waiting for a reply");
+        }
+        noun
+    }
+
+    fn email(&self, clause: &Clause, item: &Item, m: &Email) -> Said {
+        let name = self.called(&m.from.name);
+        let sent = self.moment(m.sent_ms);
+        let gist = self.gist(m, true);
+        let small = self.wanted(m, true);
+        let wrote = if m.needs_reply {
+            format!("{name} wrote {sent} and is waiting for a reply")
+        } else {
+            format!("{name} wrote {sent}")
+        };
+        if let Some(quantity) = self.quantity_in(clause, item) {
+            return Said::new(quantity, wrote);
+        }
+        if clause.asks(Asks::When) {
+            return Said::new(wrote, gist);
+        }
+        // "Who offered to help" is whoever wrote it. "Who bought one" may not be.
+        let says = clause
+            .leans
+            .iter()
+            .any(|(kind, _)| *kind == ItemKind::Email);
+        let bare = clause.topics().next().is_none();
+        let who = clause
+            .who()
+            .or_else(|| self.person().filter(|_| says || bare));
+        if let Some(introduction) = self.introduction(clause, who) {
+            return Said::new(introduction, gist);
+        }
+        if self.intent.yes_no {
+            return Said::new(format!("Yes, {wrote}"), gist);
+        }
+        Said::new(gist, wrote.clone()).headed(small, wrote)
+    }
+}
+
+/// Whether a gist opens with what the sender does: "Needs the headcount".
+fn acts(word: &str) -> bool {
+    const ACTS: &str = "needs wants asks offers loves loved says tells sends sent shares shared
+        confirms confirmed agrees agreed found invites invited reminds suggests proposes reports
+        answers promises apologises wonders hopes writes wrote likes thinks replied";
+    let word = word.to_lowercase();
+    ACTS.split_whitespace().any(|act| act == word)
+}

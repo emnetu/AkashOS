@@ -11,13 +11,13 @@ use akash_proto::{Glance, Hit};
 use crate::{
     gather::{Answer, Recent, world::World},
     intent::{
-        Day, Scope,
+        Asks, Day, Scope,
         lexicon::{Sense, lexicon},
+        words::{Word, stem},
     },
 };
 
 const HITS: usize = 5;
-const HEADLINE: usize = 110;
 
 /// Words people start with. While one of these is still possible, wait.
 const OPENERS: &[&str] = &[
@@ -25,6 +25,17 @@ const OPENERS: &[&str] = &[
     "get", "can", "could", "please", "is", "are", "do", "does", "did", "have", "has", "any",
     "anything", "the", "my", "tell", "pull", "bring", "look", "list", "see", "let", "hey", "hello",
     "all", "am", "was", "will", "would", "should", "put", "need", "want", "this", "that", "there",
+    "so", "sorry", "ok", "okay", "just", "and", "also", "maybe", "then", "im", "it", "chart",
+    "plot", "graph", "compare", "two", "three", "four", "five",
+];
+
+/// After these, a name or a day comes next.
+const NAMING: &[&str] = &[
+    "from", "with", "by", "about", "on", "since", "until", "before", "after", "next", "last", "and",
+];
+/// Unless it is one of these first.
+const POINTING: &[&str] = &[
+    "the", "this", "that", "my", "our", "a", "an", "how", "what", "when",
 ];
 
 fn useful(sense: &Sense) -> f32 {
@@ -34,8 +45,22 @@ fn useful(sense: &Sense) -> f32 {
         Sense::State(_) => 0.93,
         Sense::Leans(_) | Sense::Shape(_) => 0.6,
         Sense::Pressing | Sense::Missed | Sense::Order(_) => 0.5,
+        Sense::Asks(Asks::Trend | Asks::Goal | Asks::Average | Asks::Total | Asks::Attached) => 0.4,
         _ => 0.0,
     }
+}
+
+/// Whether a word in progress may turn out to be one of the small ones, such as "the" or
+/// "we". In the middle of a sentence it usually does.
+fn may_be_small(typed: &str, naming: bool) -> bool {
+    if naming {
+        return POINTING.iter().any(|word| word.starts_with(typed));
+    }
+    let small = |senses: &[Sense]| !senses.is_empty() && senses.iter().all(|s| useful(s) == 0.0);
+    let mut words = lexicon().words();
+    words.any(|(word, senses)| {
+        word.starts_with(typed) && small(senses) && lexicon().days().all(|day| day != word)
+    })
 }
 
 impl Answer {
@@ -52,20 +77,12 @@ impl Answer {
     }
 
     fn into_glance(self, seq: u32) -> Glance {
-        let mut lines = self.lines().into_iter();
-        let headline = lines.next().map(|line| {
-            if line.chars().count() <= HEADLINE {
-                line
-            } else {
-                super::text::shorten_to(&line, HEADLINE)
-            }
-        });
-        let detail = lines.next();
+        let said = self.said();
         let suggestions = self.followups();
         Glance {
             seq,
-            headline,
-            detail,
+            headline: Some(said.headline).filter(|h| !h.is_empty()),
+            detail: said.detail,
             hits: self.best_hits(),
             suggestions,
             took_us: 0,
@@ -100,56 +117,68 @@ impl Answer {
 /// What a request in progress is about, or `None` when it is too early to say.
 fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> Option<Answer> {
     let read = |request: &str| Answer::read(world, request, day, recent);
-    let fits = |found: &Answer| !found.hits.is_empty() && found.gap.is_none();
     let query = query.trim_start();
-    let typing = query.ends_with(|c: char| c.is_alphanumeric());
-    if !typing {
+    let last = query
+        .trim_end_matches(|c: char| c.is_alphanumeric() || c == '\'')
+        .len();
+    let (head, last) = query.split_at(last);
+    if last.is_empty() {
+        // The last word is finished, so all of them speak for themselves.
         return Some(read(query)).filter(says_something);
     }
-    let (head, last) = match query.rfind(|c: char| !c.is_alphanumeric()) {
-        Some(at) => query.split_at(at + query[at..].chars().next().map_or(1, char::len_utf8)),
-        None => ("", query),
-    };
     let word = last.to_lowercase();
+    // "Theo's" is Theo, even while the s is still missing.
+    let word = word
+        .split_once('\'')
+        .map_or(word.as_str(), |(owner, _)| owner);
     let letters = word.chars().count();
-    let before = read(head);
-    let started = !head.trim().is_empty() && says_something(&before);
-    // Whole words speak for themselves.
-    let whole = lexicon()
-        .exact(&word)
-        .is_some_and(|senses| senses.iter().any(|s| useful(s) > 0.0))
-        || letters > 2 && world.wrote(&word)
-        || word.bytes().all(|b| b.is_ascii_digit());
-    if whole {
-        let found = read(query);
-        if fits(&found) || letters > 3 {
+    let alone = head.trim().is_empty();
+    // "wh" is on its way to a question. What needs attention is a fine answer until then.
+    if alone && OPENERS.iter().any(|w| w.starts_with(word)) {
+        return None;
+    }
+    let fits = |found: &Answer| !found.hits.is_empty() && found.gap.is_none();
+    let naming = head.split_whitespace().next_back();
+    let naming = naming.is_some_and(|w| NAMING.contains(&w.to_lowercase().as_str()));
+    let known = match letters {
+        _ if word.starts_with(|c: char| c.is_ascii_digit()) => true,
+        1 => false,
+        2 => lexicon().writes(word) || world.person(&Word::new(word)).is_some(),
+        _ => lexicon().writes(word) || world.writes(word),
+    };
+    let growing = !known && (lexicon().starts(word) || world.begins(word));
+    // A slip is finished once it is as long as the word it was meant to be.
+    let known = known
+        || letters > 3
+            && !growing
+            && world.correct(word).is_some_and(|meant| {
+                meant.len() <= word.len() || meant.chars().next_back() == word.chars().next_back()
+            });
+    // In the middle of a sentence "man" is on its way to "many".
+    let wait = !alone && may_be_small(word, naming) && !world.labelled(&stem(word));
+    let whole = (known && (!wait || lexicon().exact(word).is_some())).then(|| read(query));
+    if whole.as_ref().is_some_and(fits) {
+        return whole;
+    }
+    let before = (!alone).then(|| read(head)).filter(says_something);
+    // One letter more is worth waiting for, unless a name or a day has to come next.
+    let enough = if alone || naming { 2 } else { 3 };
+    if letters >= enough && !wait {
+        let likely = completions(world, word, naming).into_iter().take(6);
+        let mut found = likely.map(|(candidate, _)| read(&format!("{head}{candidate}")));
+        if let Some(found) = found.find(fits) {
             return Some(found);
         }
-    }
-    let naming = head
-        .trim_end()
-        .rsplit(' ')
-        .next()
-        .is_some_and(|w| matches!(w.to_lowercase().as_str(), "from" | "with" | "by" | "about"));
-    let enough = if started && !naming { 3 } else { 2 };
-    if letters >= enough {
-        let opening = head.trim().is_empty() && OPENERS.iter().any(|w| w.starts_with(&word));
-        if opening {
-            return None;
-        }
-        for (candidate, _) in completions(world, &word).into_iter().take(6) {
-            let found = read(&format!("{head}{candidate}"));
-            if fits(&found) {
-                return Some(found);
+        // It is a word, or can no longer become one that is known. Then say what is wrong.
+        let growing = growing || !known && (lexicon().slipping(word) || world.slipping(word));
+        if letters > 3 && !growing {
+            let whole = whole.unwrap_or_else(|| read(query));
+            if says_something(&whole) {
+                return Some(whole);
             }
         }
-        // Long enough to mean something, and nothing fits: say so.
-        let known = lexicon().starts(&word);
-        if letters > 3 && !known {
-            return Some(read(query)).filter(says_something);
-        }
     }
-    started.then_some(before)
+    before
 }
 
 /// Whether there is an answer, or at least a reason for not having one.
@@ -162,25 +191,39 @@ fn says_something(found: &Answer) -> bool {
             .any(|c| c.anchored() || c.when().is_some() || c.states().next().is_some())
 }
 
-fn completions(world: &World, typed: &str) -> Vec<(String, f32)> {
+/// What a word in progress could become, the likeliest first.
+fn completions(world: &World, typed: &str, naming: bool) -> Vec<(String, f32)> {
     let mut found = world.completions(typed);
+    if naming {
+        for (_, worth) in found.iter_mut().filter(|(_, worth)| *worth > 0.9) {
+            *worth = 1.0;
+        }
+    }
     for (word, senses) in lexicon().words() {
         if word.starts_with(typed) {
             let worth = senses.iter().map(useful).fold(0.0, f32::max);
-            found.push((word.to_owned(), worth));
+            // People ask for photos more often than for one photo.
+            let kind = senses.iter().any(|s| matches!(s, Sense::Kind(_)));
+            let one =
+                kind && !word.ends_with('s') && !matches!(word, "mail" | "inbox" | "calendar");
+            found.push((word.to_owned() + if one { "s" } else { "" }, worth));
         }
     }
-    for (day, worth) in [
-        ("today", 0.99),
-        ("tomorrow", 0.98),
-        ("yesterday", 0.9),
-        ("this week", 0.7),
-    ] {
-        if day.starts_with(typed) {
-            found.push((day.to_owned(), worth));
-        }
+    // "Growi" is as good as "grow".
+    if let Some(base) = lexicon().base(typed) {
+        found.push((base, 0.45));
     }
-    found.retain(|(_, worth)| *worth > 0.0);
+    for day in lexicon().days().filter(|day| day.starts_with(typed)) {
+        let worth = match day {
+            "today" | "tomorrow" => 0.99,
+            "week" | "month" => 0.98,
+            "yesterday" | "weekend" => 0.95,
+            _ if naming => 0.94,
+            _ => 0.5,
+        };
+        found.push((day.to_owned(), worth));
+    }
+    found.retain(|(word, worth)| *worth > 0.0 && word != typed);
     found.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     found.dedup_by(|a, b| a.0 == b.0);
     found
