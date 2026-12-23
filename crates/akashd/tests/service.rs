@@ -97,7 +97,7 @@ async fn every_refusal_has_plain_words_and_repeats_nothing() {
     let app = service();
     let secret = "sk-not-a-real-key";
     let bad_key = format!(r#"{{"method":"{secret}"}}"#);
-    let huge = format!(r#"{{"name":"{}"}}"#, "a".repeat(3 << 20));
+    let huge = format!(r#"{{"name":"{}"}}"#, "a".repeat(100 << 10));
     for (method, path, body, status) in [
         (
             Method::POST,
@@ -360,6 +360,22 @@ async fn a_view_of_things_that_are_gone_cannot_take_the_place_of_a_pin() {
         let canvas = call(&app, Method::GET, "/api/canvas", "").await;
         assert_eq!(canvas.json::<Vec<Placement>>().len(), 1);
     }
+}
+
+#[tokio::test]
+async fn a_view_of_something_very_long_can_be_pinned() {
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let mut long = todo("todo-long");
+    long["body"]["detail"] = json!("word ".repeat(600_000));
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    fs.put(serde_json::from_value(long.clone()).unwrap())
+        .unwrap();
+    drop(fs);
+
+    let app = service_on(kernel);
+    let body = pin("one", 1, &long).to_string();
+    let answer = call(&app, Method::PUT, "/api/canvas/one", &body).await;
+    assert_eq!(answer.status, StatusCode::OK);
 }
 
 #[tokio::test]
