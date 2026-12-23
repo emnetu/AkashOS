@@ -8,11 +8,12 @@ use std::{collections::BTreeMap, io::ErrorKind};
 
 use akash_diff::line_diff;
 use akash_kernel::{Project, check_project_path};
-use akash_proto::{LeftOutWhy, MayChange, RunId};
+use akash_proto::{LeftOutWhy, MayChange, RunId, Unseen};
 
 use crate::{
     Error, may, names,
     store::{Change, Mark, Side, Store, digest_of_text},
+    unseen::added,
 };
 
 /// Larger files are neither read nor written, and so never applied without a way back.
@@ -513,7 +514,6 @@ impl<'a> Copy<'a> {
         let plain = text.replace("\r\n", "\n");
         let Some(current) = self.current(path)? else {
             self.room_for(path)?;
-            turns_no_text(path, "", &plain)?;
             return self.change(path, None, Some(plain.into_bytes()));
         };
         let Some(before) = Text::of(&current.data) else {
@@ -526,7 +526,6 @@ impl<'a> Copy<'a> {
         };
         self.knows(path, &current, mark)?;
         let plain = ended_as(&before.plain, plain);
-        turns_no_text(path, &before.plain, &plain)?;
         let data = before.rewritten(&current.data, &plain);
         self.change(path, Some(current), Some(data))
     }
@@ -557,7 +556,6 @@ impl<'a> Copy<'a> {
             )
             .into());
         }
-        turns_no_text(path, &old, &new)?;
         let original = &current.data[if text.bom { BOM.len() } else { 0 }..];
         let from = original_offset(original, at);
         let to = original_offset(original, at + old.len());
@@ -659,6 +657,21 @@ impl<'a> Copy<'a> {
             )
             .into());
         }
+        let text = |data| std::str::from_utf8(data).unwrap_or_default();
+        let before = current.as_ref().map_or("", |c| text(&c.data));
+        let unseen = data.as_deref().and_then(|data| added(before, text(data)));
+        if let Some(Unseen { line, char, .. }) = unseen {
+            return Err(No::new(
+                path,
+                "Wanted to write a character that nobody can see.",
+                format!(
+                    "Line {line} of the file would have U+{:04X} in it, which nobody can see. \
+                     Write it as an escape, or leave it out.",
+                    u32::from(char)
+                ),
+            )
+            .into());
+        }
         let executable = matches!(
             current.as_ref().map(|c| &c.side),
             Some(Side::File {
@@ -717,26 +730,6 @@ impl<'a> Copy<'a> {
             now: data,
         })
     }
-}
-
-/// Characters that show a line in another order than the one a compiler reads. The person
-/// reviews what they see, so an agent can't add any.
-fn turns_no_text(path: &str, before: &str, after: &str) -> Tried<()> {
-    let count = |text: &str| {
-        text.chars()
-            .filter(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-            .count()
-    };
-    if after.contains('\0') || count(after) > count(before) {
-        return Err(No::new(
-            path,
-            "Wanted to write characters that would hide what the text says.",
-            "The text contains characters that change the reading direction, or a zero byte. \
-             Write them as escapes.",
-        )
-        .into());
-    }
-    Ok(())
 }
 
 const BOM: &[u8] = "\u{feff}".as_bytes();
