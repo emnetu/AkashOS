@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{DrillTarget, Item, ItemId, Live, LiveCatalog, ViewSpec};
@@ -42,10 +44,26 @@ pub struct Settings {
     /// Palette theme id, defined by the design system.
     pub theme: String,
     pub motion: MotionPreference,
+    /// In CSS pixels, within [`Settings::TEXT_SIZES`].
+    pub text_size: u8,
+    /// For code, differences and terminals, within [`Settings::CODE_SIZES`].
+    pub code_size: u8,
+    /// Long lines of code continue below instead of running on.
+    pub wrap_lines: bool,
     /// The provider answering requests. `None` means the local composer.
     pub provider: Option<ProviderId>,
     /// The one-time "You're using your ChatGPT plan" message has been dismissed.
     pub chatgpt_plan_seen: bool,
+}
+
+impl Settings {
+    /// Beyond these the window would no longer be usable.
+    pub const TEXT_SIZES: RangeInclusive<u8> = 12..=22;
+    pub const CODE_SIZES: RangeInclusive<u8> = 10..=24;
+
+    pub fn usable(&self) -> bool {
+        Self::TEXT_SIZES.contains(&self.text_size) && Self::CODE_SIZES.contains(&self.code_size)
+    }
 }
 
 impl Default for Settings {
@@ -56,6 +74,9 @@ impl Default for Settings {
             appearance: Appearance::Auto,
             theme: "akasha".into(),
             motion: MotionPreference::Auto,
+            text_size: 14,
+            code_size: 13,
+            wrap_lines: true,
             provider: None,
             chatgpt_plan_seen: false,
         }

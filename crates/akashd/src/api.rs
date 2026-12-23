@@ -139,6 +139,12 @@ async fn save_settings(
     State(services): Shared,
     Body(settings): Body<Settings>,
 ) -> Reply<Json<Settings>> {
+    if !settings.usable() {
+        return Err(Fault::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Text that small or that large couldn't be read.",
+        ));
+    }
     wait(services, move |services| {
         let _alone = services.alone();
         services.save_settings(&settings)?;
