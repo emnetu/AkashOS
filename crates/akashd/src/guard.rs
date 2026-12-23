@@ -77,6 +77,7 @@ pub async fn guard(
 ) -> Response {
     let method = request.method().clone();
     let path = request.uri().path();
+    let memory = path.starts_with("/api/memory/");
     let route = request.extensions().get::<MatchedPath>().cloned();
     let protected = (path == "/api" || path.starts_with("/api/"))
         && !(path == HEALTH && matches!(method, Method::GET | Method::HEAD))
@@ -96,7 +97,9 @@ pub async fn guard(
         request.headers_mut().remove(WINDOW_HEADER);
         explained(next.run(request).await)
     };
-    tracing::debug!(%method, path = route.as_ref().map(MatchedPath::as_str), status = response.status().as_u16());
+    if !memory {
+        tracing::debug!(%method, path = route.as_ref().map(MatchedPath::as_str), status = response.status().as_u16());
+    }
 
     let headers = response.headers_mut();
     for (name, value) in ALWAYS {
