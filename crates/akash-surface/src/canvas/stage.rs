@@ -1,4 +1,4 @@
-use akash_proto::{Ask, Notice, NoticeReason};
+use akash_proto::{Notice, NoticeReason};
 use leptos::{html, prelude::*};
 
 use super::{Place, Sheet, frame::Frame};
@@ -81,7 +81,7 @@ pub(super) fn Mounted(sheet: Sheet) -> impl IntoView {
 }
 
 #[component]
-pub(super) fn NoticeSheet(notice: Notice, ask: Option<Ask>) -> impl IntoView {
+pub(super) fn NoticeSheet(notice: Notice, retry: Option<live::Retry>) -> impl IntoView {
     let shell = Shell::expect();
     let node = NodeRef::<html::Section>::new();
     let close = move || {
@@ -118,10 +118,10 @@ pub(super) fn NoticeSheet(notice: Notice, ask: Option<Ask>) -> impl IntoView {
                     }
                 })}
                 <div class="notice-actions">
-                    {ask.filter(|_| notice.can_compose_locally).map(|request| view! {
+                    {retry.map(|request| view! {
                         <button type="button" class="pen-link" on:click=move |_| {
                             close();
-                            live::retry_local(shell, request.clone());
+                            request.locally(shell);
                         }>"Ask without a model"</button>
                     })}
                     <button type="button" class="pen-link" on:click=move |_| close()>"Dismiss"</button>

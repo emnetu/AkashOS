@@ -41,7 +41,7 @@ pub struct Canvas {
     wall: NodeRef<html::Main>,
     sheets: RwSignal<Vec<Sheet>>,
     history: RwSignal<Vec<Sheet>>,
-    notice: RwSignal<Option<(Notice, Option<Ask>)>>,
+    notice: RwSignal<Option<(Notice, Option<live::Retry>)>>,
     saving: RwSignal<Option<String>>,
     latest: RwSignal<HashMap<ItemId, Item>>,
 }
@@ -82,8 +82,8 @@ impl Canvas {
         });
     }
 
-    pub fn decline(&self, notice: Notice, request: Option<Ask>) {
-        self.notice.set(Some((notice, request)));
+    pub fn decline(&self, notice: Notice, retry: Option<live::Retry>) {
+        self.notice.set(Some((notice, retry)));
         self.motion.home_changed.notify();
     }
 
@@ -280,7 +280,7 @@ pub fn CanvasLayer() -> impl IntoView {
                 class:awaiting=move || matches!(shell.phase.get(), Phase::Thinking(_))>
                 <For each=move || canvas.sheets.get() key=|s| s.id.clone()
                     children=move |sheet| view! { <Mounted sheet /> } />
-                {move || canvas.notice.get().map(|(notice, ask)| view! { <NoticeSheet notice ask /> })}
+                {move || canvas.notice.get().map(|(notice, retry)| view! { <NoticeSheet notice retry /> })}
             </main>
         </Show>
     }
