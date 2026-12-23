@@ -25,14 +25,18 @@ pub(crate) struct Ignored<'a> {
 
 impl<'a> Ignored<'a> {
     pub fn new(project: &dyn Project, named: &'a [String]) -> Result<Self, Unknown> {
-        let mut rules = gix_ignore::Search::default();
-        match project.git_file("info/exclude", BYTES) {
-            Ok(bytes) => rules
-                .add_patterns_buffer(&bytes, "info/exclude", None, Default::default())
-                .map_err(|_| Unknown)?,
+        let repositorys = match project.git_file("info/exclude", BYTES) {
+            Ok(bytes) => Some(bytes),
             // `Unsupported`: a worktree whose repository AkashOS wasn't given.
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::Unsupported) => {}
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::Unsupported) => None,
             Err(_) => return Err(Unknown),
+        };
+        let mut rules = gix_ignore::Search::default();
+        // What comes later has the last word.
+        for bytes in [persons_list(project), repositorys].iter().flatten() {
+            rules
+                .add_patterns_buffer(bytes, "exclude", None, Default::default())
+                .map_err(|_| Unknown)?;
         }
         Ok(Self {
             rules,
@@ -113,6 +117,11 @@ impl<'a> Ignored<'a> {
         let found = rules.pattern_matching_relative_path(path.into(), Some(directory), self.case);
         around || found.is_some_and(|found| !found.pattern.is_negative())
     }
+}
+
+/// What the person has Git ignore in every repository. `None` when AkashOS can't see it.
+pub(crate) fn persons_list(project: &dyn Project) -> Option<Vec<u8>> {
+    project.git_excludes(BYTES).ok()
 }
 
 /// As [`Ignored::leaves_out`], for a single path.

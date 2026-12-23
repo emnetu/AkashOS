@@ -134,6 +134,8 @@ pub struct Run {
     pub may_change: MayChange,
     pub by: RunAgent,
     pub state: RunState,
+    /// A restart of AkashOS stopped it, not the person. It can go on where it was.
+    pub cut_off: bool,
     pub since_ms: i64,
     /// Why it is in this state, in one sentence.
     pub because: String,
@@ -423,6 +425,9 @@ pub struct RunPreview {
     /// `false` when the project is so large that AkashOS didn't look at all of it. What it
     /// missed stays out as well, but nobody knows of it before an agent asks for it.
     pub whole: bool,
+    /// One sentence when AkashOS can't see all rules about what to ignore. An agent can get
+    /// what only those leave out.
+    pub blind_spot: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -566,6 +571,8 @@ pub struct ReviewFile {
     pub removed: u32,
     /// The project has changes in this file that aren't the agent's.
     pub changed_meanwhile: bool,
+    /// Never part of what one button accepts, whatever the agent says about it. The person
+    /// says yes to each such file alone, through [`RunApply::runs_later`].
     pub runs_later: Option<RunsLater>,
     /// What to mark in the agent's new lines, the first 100 of `unseen_count`. Persian, Arabic
     /// and emoji need such characters, so an agent may write them.
@@ -663,6 +670,10 @@ pub struct RunApply {
     /// Those of `blocks` that take the place of what was changed in the project meanwhile.
     #[serde(default)]
     pub replace: Vec<u32>,
+    /// Files with [`ReviewFile::runs_later`] that the person said yes to one by one, by path.
+    /// A block in one that isn't named here is refused, so no window fills this in by itself.
+    #[serde(default)]
+    pub runs_later: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

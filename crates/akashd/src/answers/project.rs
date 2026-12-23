@@ -1,7 +1,7 @@
 //! What an agent answered about a project. It only read there, so there is nothing to
 //! review: its report is the answer.
 
-use akash_proto::{MayChange, RunId, ViewSpec};
+use akash_proto::{MayChange, RunId, RunState, ViewSpec};
 use axum::http::StatusCode;
 
 use super::passes;
@@ -26,7 +26,10 @@ pub fn reply(services: &Services, run: &RunId) -> Reply<ViewSpec> {
         .iter()
         .find(|open| project == Some(&open.project_id))
         .map(|open| &open.place);
-    let view = akash_answers::reply(&told, &review, project)
-        .ok_or_else(|| not_now("There is no answer yet."))?;
+    let view =
+        akash_answers::reply(&told, &review, project).ok_or_else(|| match told.run.state {
+            RunState::Ready => not_now("It ended without an answer."),
+            _ => not_now("There is no answer yet."),
+        })?;
     passes(&view).then_some(view).ok_or_else(Fault::internal)
 }

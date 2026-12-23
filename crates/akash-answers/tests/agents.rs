@@ -41,6 +41,7 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
             model: "a-model".into(),
         },
         state,
+        cut_off: false,
         since_ms: last.at_ms,
         because: "It is so.".into(),
         started_ms: steps[0].at_ms,

@@ -28,6 +28,10 @@ pub enum Error {
     Busy,
     #[error("The isolated terminal is unavailable for this project.")]
     Terminal,
+    #[error(
+        "The terminal isn't answering. Run AkashOS again to get it back. Your files stay as they are."
+    )]
+    TerminalBlocked,
     #[error("Terminal input must contain between 1 and 8192 bytes.")]
     Input,
     #[error("The terminal accepted {written} of {total} bytes. Check the line before typing more.")]
