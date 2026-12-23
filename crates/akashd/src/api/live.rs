@@ -46,7 +46,9 @@ impl From<Error> for Fault {
             | Error::Repository
             | Error::Query => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
-            Error::Terminal | Error::UnconfirmedInput => StatusCode::SERVICE_UNAVAILABLE,
+            Error::Terminal | Error::TerminalBlocked | Error::UnconfirmedInput => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Error::Id | Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
             Error::Checkpoint(ref error) => checkpoints::status(error),
             Error::Denied | Error::Private | Error::FolderBlocked => StatusCode::FORBIDDEN,
