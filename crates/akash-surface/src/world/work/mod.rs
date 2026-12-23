@@ -53,7 +53,7 @@ impl Body {
         }
     }
 
-    pub fn draw(self, world: World, _thing: Thing) -> AnyView {
+    pub fn draw(self, world: World, thing: Thing) -> AnyView {
         match self {
             Self::Code(place) => {
                 let work = world.place(place).map(|place| Area::of(world).work(place));
