@@ -1,5 +1,6 @@
 //! What mail says: who wants what, and by when.
 
+use akash_cards::plain_text;
 use akash_proto::{Email, Importance, Item, ItemBody, ItemKind};
 
 use super::{
@@ -11,31 +12,57 @@ use crate::{
     gather::{Answer, Group, facts::split},
     intent::{
         Asks, Clause, SAYING, State,
+        lexicon::lexicon,
         words::{self, stem},
     },
 };
 
+/// More than any sentence.
+const LONGEST: usize = 1000;
+
 impl Answer {
-    /// "Kenji needs the headcount by tomorrow evening." Among others, a gist that does not
-    /// say who wrote it is given their name.
-    pub(super) fn gist(&self, m: &Email, alone: bool) -> String {
-        let name = self.called(&m.from.name);
-        let gist = shorten(&m.gist);
-        if gist.contains(&name) {
-            return stopped(&gist);
+    /// What a letter says, and always as theirs: "Kenji needs the headcount by tomorrow
+    /// evening", "Tern Freight: Flying the 40 lamps would cost $1,870".
+    pub(super) fn gist(&self, m: &Email) -> String {
+        // A sentence with an address in it is not repeated here.
+        let plain = split(&m.gist)
+            .into_iter()
+            .filter(|s| plain_text(s, LONGEST));
+        let gist = plain.collect::<Vec<_>>().join(" ");
+        if gist.is_empty() {
+            let name = self.sender(m);
+            return stopped(&format!(
+                "{name} sent a message with a link or an address in it"
+            ));
         }
-        if acts(gist.split_whitespace().next().unwrap_or_default()) {
-            return stopped(&format!("{name} {}", uncapital(&gist)));
+        self.theirs(m, &shorten(&gist))
+    }
+
+    /// Puts whoever wrote these words in front of them. The words of a letter are never
+    /// said as if AkashOS knew them to be true.
+    fn theirs(&self, m: &Email, words: &str) -> String {
+        let name = self.sender(m);
+        let rest = words.strip_prefix(&name);
+        let named = rest.is_some_and(|rest| !rest.starts_with(char::is_alphanumeric));
+        // Anyone can call themselves "Your account" and write that your account is locked.
+        let known = || {
+            let who = self.world.who(&m.from, false);
+            let first = words::read(&name).into_iter().next();
+            who.is_some_and(|who| self.world.people[who].own)
+                || first.is_some_and(|w| !lexicon().english(&w.text) && !lexicon().knows(&w.text))
+        };
+        if named && known() {
+            return stopped(words);
         }
-        if alone {
-            return stopped(&gist);
+        if acts(words.split_whitespace().next().unwrap_or_default()) {
+            return stopped(&format!("{name} {}", uncapital(words)));
         }
-        stopped(&format!("{name}: {gist}"))
+        stopped(&format!("{name}: {words}"))
     }
 
     /// The sentence of a gist that says what is wanted, on its own.
-    pub(super) fn wanted(&self, m: &Email, alone: bool) -> String {
-        let gist = self.gist(m, alone);
+    pub(super) fn wanted(&self, m: &Email) -> String {
+        let gist = self.gist(m);
         // "She needs three images" is the point of a letter that opens with good news.
         for sentence in split(&gist) {
             let mut words = sentence.split_whitespace();
@@ -45,7 +72,7 @@ impl Answer {
             let pronoun = matches!(who, "He" | "She" | "They");
             if pronoun && matches!(stem(does).as_str(), "need" | "want" | "ask") {
                 let rest = sentence[who.len()..].trim_start();
-                return format!("{} {rest}", self.called(&m.from.name));
+                return format!("{} {rest}", self.sender(m));
             }
         }
         gist
@@ -55,7 +82,7 @@ impl Answer {
         let mut names = vec![];
         for item in items {
             if let ItemBody::Email(m) = &item.body {
-                let name = self.called(&m.from.name);
+                let name = self.sender(m);
                 if !names.contains(&name) {
                     names.push(name);
                 }
@@ -80,8 +107,8 @@ impl Answer {
         }
         let clause = &group.clause;
         let n = mail.len();
-        let point = self.gist(lead, false);
-        let small = self.wanted(lead, false);
+        let point = self.gist(lead);
+        let small = self.wanted(lead);
         let senders = self.senders(items);
         let from = list(&senders);
         let all = count(n, &self.sort_of(clause, &mail, &senders));
@@ -133,7 +160,7 @@ impl Answer {
         let latest = mail.iter().max_by_key(|m| m.sent_ms).copied();
         let latest = latest.unwrap_or(lead);
         let point = format!("{all}, the latest {}", self.moment(latest.sent_ms));
-        let gist = self.gist(latest, senders.len() == 1);
+        let gist = self.gist(latest);
         Said::new(point, gist.clone()).headed(all, gist)
     }
 
@@ -193,19 +220,20 @@ impl Answer {
     }
 
     fn email(&self, clause: &Clause, item: &Item, m: &Email) -> Said {
-        let name = self.called(&m.from.name);
+        let name = self.sender(m);
         let sent = self.moment(m.sent_ms);
-        let gist = self.gist(m, true);
-        let small = self.wanted(m, true);
+        let gist = self.gist(m);
+        let small = self.wanted(m);
         let wrote = if m.needs_reply {
             format!("{name} wrote {sent} and is waiting for a reply")
         } else {
             format!("{name} wrote {sent}")
         };
         if let Some(quantity) = self.quantity_in(clause, item) {
-            return Said::new(quantity, wrote);
+            return Said::new(self.theirs(m, &quantity), wrote);
         }
         let fact = self.fact(clause, item);
+        let fact = fact.map(|fact| self.theirs(m, &fact));
         if clause.asks(Asks::When) {
             // "What time does the door shut" is not about when that was written.
             return match fact.filter(|fact| gives_a_time(fact)) {

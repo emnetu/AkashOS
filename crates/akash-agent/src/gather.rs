@@ -2,13 +2,14 @@
 
 use std::{collections::HashSet, ops::Deref, sync::Arc};
 
-use akash_cards::{MAX_TITLE, plain_text, valid_item};
 use akash_fs::{AkashFs, Query};
-use akash_proto::{Ask, DrillTarget, Email, Hit, Importance, Item, ItemBody, ItemKind, Relation};
+use akash_proto::{
+    Ask, DrillTarget, Email, Hit, Importance, Item, ItemBody, ItemId, ItemKind, Relation,
+};
 
 use crate::{
     compose::capital,
-    intent::{Asks, Clause, Count, Day, Intent, Need, Part, Scope, Shape, When, words},
+    intent::{Asks, Clause, Count, Day, Intent, Need, Part, Points, Scope, Shape, When, words},
 };
 use world::World;
 
@@ -51,6 +52,8 @@ pub(crate) struct Selection {
     pub day: Day,
     pub intent: Intent,
     pub hits: Vec<Hit>,
+    /// What to call whoever wrote a letter, where their own name would mislead.
+    pub aliases: Vec<(ItemId, String)>,
 }
 
 /// What the local composer found.
@@ -60,6 +63,10 @@ pub(crate) struct Answer {
     pub gap: Option<Gap>,
     /// The item that this is all about, when it is not among them.
     pub about: Option<usize>,
+    /// What would have been among them, but cannot be drawn.
+    pub left_out: Vec<usize>,
+    /// Nothing says what was asked for. What is shown is the closest thing there is.
+    pub guess: bool,
     pub world: Arc<World>,
 }
 
@@ -82,8 +89,6 @@ impl Selection {
 
 /// More than anyone has.
 const EVERYTHING: usize = 1 << 24;
-/// How many more items a model gets to choose from than the local composer shows.
-const FOR_MODELS: usize = 24;
 
 impl Answer {
     pub fn gather(
@@ -120,12 +125,8 @@ impl Answer {
             DrillTarget::Ask { .. } => return None,
         };
         let at = world.find(id)?;
-        let title = &world.items[at].title;
-        let title = if plain_text(title, MAX_TITLE - 16) {
-            title
-        } else {
-            "this"
-        };
+        // A view of one thing is titled the same, which is how it is known to be opened.
+        let title = world.title(at).unwrap_or_else(|| "this".into());
         let about = (scope == Scope::Related).then_some(at);
         let (request, items) = if scope == Scope::Item {
             (format!("Open {title}"), vec![at])
@@ -142,6 +143,7 @@ impl Answer {
             scope,
             gap: None,
             about,
+            guess: false,
         };
         Some(Self::new(world, &request, day, Intent::default(), found))
     }
@@ -149,9 +151,20 @@ impl Answer {
     pub fn read(world: &Arc<World>, request: &str, day: Day, recent: Option<&Recent>) -> Self {
         let mut intent = Intent::read(request, world, day);
         let finder = Finder::new(world, day, intent.past);
-        let found = recent
-            .and_then(|recent| recent.carry_on(&finder, &mut intent, false))
-            .unwrap_or_else(|| finder.answer(&mut intent));
+        let named = world.called_exactly(request);
+        let found = if named.is_empty() {
+            recent
+                .and_then(|recent| recent.carry_on(&finder, &mut intent, false))
+                .unwrap_or_else(|| finder.answer(&mut intent))
+        } else {
+            Found {
+                groups: by_kind(world, named.to_vec(), &Clause::default()),
+                scope: Scope::Item,
+                gap: None,
+                about: None,
+                guess: false,
+            }
+        };
         Self::new(world, request, day, intent, found)
     }
 
@@ -162,6 +175,16 @@ impl Answer {
         mut intent: Intent,
         mut found: Found,
     ) -> Self {
+        let mut left_out = vec![];
+        for group in &mut found.groups {
+            group.items.retain(|i| {
+                let broken = world.broken.contains(i);
+                if broken && !left_out.contains(i) {
+                    left_out.push(*i);
+                }
+                !broken
+            });
+        }
         found.groups.retain(|g| !g.items.is_empty());
         if found.groups.is_empty() && found.gap.is_none() {
             found.gap = Some(Gap::Nothing);
@@ -186,46 +209,37 @@ impl Answer {
                 day,
                 intent,
                 hits,
+                aliases: vec![],
             },
             groups: found.groups,
             gap: found.gap,
             about: found.about,
+            left_out,
+            guess: found.guess,
             world: world.clone(),
         }
     }
 
-    /// What a model may choose from: what was found here first, then what else could
-    /// matter, in case it understands more.
+    /// What a model gets to see: the things that match, as shown here, and nothing else.
     pub fn for_model(self) -> Selection {
-        let Self {
-            mut selection,
-            groups,
-            world,
-            ..
-        } = self;
-        if selection.intent.scope == Scope::Item {
-            return selection;
+        let alias = |hit: &Hit| {
+            let who = self.world.by(self.world.find(&hit.item.id)?)?;
+            let mail = matches!(hit.item.body, ItemBody::Email(_));
+            (mail && !self.world.goes_by(who))
+                .then(|| (hit.item.id.clone(), self.world.called(who)))
+        };
+        let aliases = self.hits.iter().filter_map(alias).collect();
+        Selection {
+            aliases,
+            ..self.selection
         }
-        let mut more: Vec<usize> = vec![];
-        for &i in groups.iter().flat_map(|g| &g.items).take(8) {
-            more.extend(world.linked(i).into_iter().map(|(other, _)| other));
-        }
-        let mut near: Vec<(usize, f32)> = world.near(&selection.request, &[]).into_iter().collect();
-        near.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        more.extend(near.into_iter().map(|(i, _)| i));
-        let mut added = 0;
-        for i in more {
-            let item = &world.items[i];
-            if added < FOR_MODELS && !selection.hits.iter().any(|h| h.item.id == item.id) {
-                added += 1;
-                selection.hits.push(Hit {
-                    item: item.clone(),
-                    score: 0.1,
-                    why: None,
-                });
-            }
-        }
-        selection
+    }
+
+    /// Whether there is anything a model could add. It cannot do what AkashOS cannot, and
+    /// what is only a guess did not match, so it stays here.
+    pub fn stays_local(&self) -> bool {
+        let settled = matches!(self.gap, Some(Gap::Cannot(_) | Gap::Unknown));
+        self.hits.is_empty() || self.guess || settled
     }
 }
 
@@ -275,8 +289,8 @@ fn why(world: &World, day: Day, clause: &Clause, i: usize) -> Option<String> {
     if let Some(who) = clause.who()
         && world.by(i) == Some(who)
     {
-        let name = &world.people[who].person.name;
-        return plain_text(name, 60).then(|| format!("From {name}"));
+        let name = world.full_name(who);
+        return Some(format!("From {name}"));
     }
     let on = |ms: i64| day.name(day.distance(ms));
     Some(match &item.body {
@@ -294,9 +308,12 @@ fn why(world: &World, day: Day, clause: &Clause, i: usize) -> Option<String> {
 }
 
 impl World {
-    /// Everything there is, indexed. Reading the items is quick and indexing them is not,
-    /// so while nothing has changed the `last` index still serves.
+    /// Everything there is, indexed. While nothing has changed the `last` index still serves.
     pub fn load(fs: &Arc<AkashFs>, last: Option<Arc<Self>>) -> akash_fs::Result<Arc<Self>> {
+        let revision = fs.revision();
+        if let Some(last) = last.filter(|last| last.revision == revision) {
+            return Ok(last);
+        }
         let hits = fs.find(&Query {
             limit: EVERYTHING,
             ..Query::default()
@@ -304,27 +321,10 @@ impl World {
         // "Closest to now" changes by the minute. An order that stays put is easier to trust.
         let mut items: Vec<Item> = hits.into_iter().map(|hit| hit.item).collect();
         items.sort_by(|a, b| a.id.cmp(&b.id));
-        if let Some(last) = last.filter(|last| last.holds(&items)) {
-            return Ok(last);
-        }
-        // One item that cannot be drawn must not keep the person from the others.
-        items.retain(valid_item);
         let mut world = Self::new(items);
         world.fs = Some(fs.clone());
+        world.revision = revision;
         Ok(Arc::new(world))
-    }
-
-    /// Whether these are the items this was made from, but for any that cannot be drawn.
-    fn holds(&self, items: &[Item]) -> bool {
-        let mut mine = self.items.iter().peekable();
-        let same = items.iter().all(|item| {
-            let same = mine.peek().is_some_and(|known| *known == item);
-            if same {
-                mine.next();
-            }
-            same || !valid_item(item)
-        });
-        same && mine.peek().is_none()
     }
 }
 
@@ -352,6 +352,7 @@ pub(crate) struct Found {
     pub scope: Scope,
     pub gap: Option<Gap>,
     pub about: Option<usize>,
+    pub guess: bool,
 }
 
 /// Whether two numbers belong on one card: drawn alike, over the same days.
@@ -533,6 +534,8 @@ impl Finder<'_> {
         let own = |c: &Clause| c.topics().next().is_some();
         let apart = intent.clauses.len() > 1 && intent.clauses.iter().all(own);
         self.share(&mut intent.clauses);
+        self.join(&mut intent.clauses, &intent.asks);
+        lean_back(&mut intent.clauses);
         let whole = self
             .in_question(intent)
             .or_else(|| self.both(intent))
@@ -554,15 +557,21 @@ impl Finder<'_> {
                 };
                 let good = |f: &Found| !f.groups.is_empty() && f.gap.is_none();
                 let named = clause.topics().next().is_some();
-                let more = self.belonging(clause, before).filter(|_| named);
+                // "Ines's invoice and the shoot it was for" is not the invoice twice.
+                let new = |f: &Found| {
+                    let mut items = f.groups.iter().flat_map(|g| &g.items);
+                    items.any(|i| !found.groups.iter().any(|g| g.items.contains(i)))
+                };
+                let more = self.belonging(clause, before).filter(|f| named && new(f));
                 let more = more.or_else(|| before.carry_on(self, &mut own, true).filter(good));
                 // Photos may not be linked to a visit, but they go by its name.
-                let more = more.or_else(|| self.belonging(clause, before));
+                let more = more.or_else(|| self.belonging(clause, before).filter(&new));
                 if let Some(more) = more {
                     found.add(more.groups);
                     continue;
                 }
-                if !clause.anchored() {
+                // "The task for it", when there is none, is not every task.
+                if !clause.anchored() || clause.only_a_kind() {
                     continue;
                 }
             }
@@ -572,11 +581,19 @@ impl Finder<'_> {
                 found.add(by_kind(self.world, items, clause));
                 continue;
             }
+            if let Some(linked) = self.through(clause) {
+                found.add(by_kind(self.world, linked, clause));
+                continue;
+            }
             let (mut picked, clause) = self.pick_and_read(clause, intent);
             // "Gift ideas for Dad" are in a note, if there is one about that.
             let written = |items: &[usize]| self.item(items[0]).kind() == ItemKind::Note;
-            if !matches!(&picked, Ok((items, _)) if written(items))
-                && let Some(noted) = clause.noted()
+            let noted = clause.noted();
+            let fits = |items: &[usize]| {
+                written(items) && noted.as_ref().is_none_or(|n| self.covers(n, items))
+            };
+            if !matches!(&picked, Ok((items, _)) if fits(items))
+                && let Some(noted) = noted
                 && let Ok((items, None)) = self.pick(&noted, intent)
                 && self.covers(&noted, &items)
             {
@@ -591,7 +608,8 @@ impl Finder<'_> {
                     }
                     let mut groups = groups;
                     // "The launch, its budget and my talk": of several things, one of each.
-                    if apart {
+                    let named = clause.topics().next().is_some() && clause.kinds().next().is_none();
+                    if apart || named && intent.clauses.len() > 1 {
                         groups.truncate(1);
                         found.scope = Scope::Search;
                     }
@@ -601,13 +619,26 @@ impl Finder<'_> {
                 Err(gap) => found.gap = found.gap.or(Some(gap)),
             }
         }
+        // Better the closest thing there is, and what was not understood, than nothing.
+        if found.groups.is_empty()
+            && matches!(found.gap, Some(Gap::Unmatched(_)))
+            && let [clause] = intent.clauses.as_slice()
+            && let Some(i) = self.closest_to(clause)
+        {
+            found.groups = by_kind(self.world, vec![i], clause);
+            found.guess = true;
+        }
         if intent.company
             && let Some(near) = self.company(&found)
         {
             return near;
         }
         if intent.asks(Asks::Attached) {
-            found.groups = self.attached(&found.groups);
+            // Nothing is attached, and the letter says why.
+            let attached = self.attached(&found.groups);
+            if !attached.is_empty() || !intent.clauses.iter().any(|c| c.kinds().next().is_some()) {
+                found.groups = attached;
+            }
         }
         if intent.shape == Some(Shape::Compare) {
             found.compare();
@@ -624,6 +655,49 @@ impl Finder<'_> {
         found
     }
 
+    /// "Which pictures did Ines choose": no picture says so. Her letter does, and the
+    /// pictures are linked to it.
+    fn through(&self, clause: &Clause) -> Option<Vec<usize>> {
+        let mut kinds = clause.kinds();
+        let kind = kinds
+            .next()
+            .filter(|k| matches!(k, ItemKind::Media | ItemKind::File))?;
+        let own = |p: &Part| {
+            let mut parts = clause.parts.iter();
+            !parts.any(|k| matches!(k.need, Need::Kind(_)) && k.said == p.said)
+        };
+        if kinds.next().is_some() || clause.count == Count::One || !clause.topics().any(own) {
+            return None;
+        }
+        let all = |i: usize| {
+            let known = |p: &Part| {
+                p.need != Need::Topic || !p.weighs() || !own(p) || self.explains(p, i) >= 0.6
+            };
+            let who = |p: &Part| !matches!(p.need, Need::Who(..)) || self.explains(p, i) >= 0.6;
+            clause
+                .parts
+                .iter()
+                .filter(|p| !p.not)
+                .all(|p| known(p) && who(p))
+        };
+        let items = || 0..self.world.items.len();
+        let direct = |i: usize| {
+            let mut topics = clause.topics().filter(|p| own(p));
+            topics.any(|p| self.explains(p, i) >= 0.6)
+        };
+        let verb = |p: &Part| p.doing || p.need == Need::Topic && !p.weighs();
+        if items().any(|i| self.item(i).kind() == kind && direct(i))
+            && !clause.topics().filter(|p| own(p)).all(verb)
+        {
+            return None;
+        }
+        let says = items().find(|&i| self.item(i).kind() != kind && all(i))?;
+        let linked = self.world.linked(says).into_iter().map(|(other, _)| other);
+        let mut linked: Vec<usize> = linked.filter(|&i| self.item(i).kind() == kind).collect();
+        linked.sort_by_key(|&i| self.order(None, i));
+        (!linked.is_empty()).then_some(linked)
+    }
+
     /// Whether one item, and not just the clause as a whole, covers every subject.
     fn covers(&self, clause: &Clause, items: &[usize]) -> bool {
         let first = items.first();
@@ -638,7 +712,9 @@ impl Finder<'_> {
         let [clause] = intent.clauses.as_slice() else {
             return None;
         };
-        if !intent.own {
+        // "Did we sell more than last week" is not about a task.
+        let numbers = intent.shape.is_some() || intent.asks(Asks::Trend);
+        if !intent.own || numbers {
             return None;
         }
         // The pictures are part of what was to be done, not what is wanted.
@@ -647,6 +723,8 @@ impl Finder<'_> {
             .retain(|p| !matches!(p.need, Need::State(_) | Need::When(_)));
         task.parts.push(Part::kind(ItemKind::Todo));
         task.count = Count::One;
+        // "The last six" is what they are called, and not the latest.
+        task.order = None;
         let (items, gap) = self.pick(&task, intent).ok()?;
         (gap.is_none() && self.covers(&task, &items)).then(|| Found {
             groups: by_kind(self.world, items, &task),
@@ -674,6 +752,50 @@ impl Finder<'_> {
             groups: by_kind(self.world, items, &one),
             ..Found::default()
         })
+    }
+
+    /// "The email with the loading times" is one thing, if one thing has it all. "The email
+    /// with the matching task" is two.
+    fn join(&self, clauses: &mut Vec<Clause>, asks: &[Asks]) {
+        let mut i = 1;
+        while i < clauses.len() {
+            // What came before it is often no more than a kind: "the email".
+            let bare = clauses[i - 1].only_a_kind() && clauses[i].kinds().next().is_none();
+            if clauses[i].with || bare && i + 1 < clauses.len() {
+                let mut one = clauses[i - 1].clone();
+                one.parts.extend(clauses[i].described().parts);
+                let asked = Intent {
+                    asks: asks.to_vec(),
+                    ..Intent::default()
+                };
+                // "The loading email with the floor plan": there is such a plan, so it is two.
+                let kinds: Vec<ItemKind> = clauses[i - 1].kinds().collect();
+                let other = clauses[i].with
+                    && self
+                        .pick(&clauses[i], &Intent::default())
+                        .is_ok_and(|(items, gap)| {
+                            let last = clauses[i].topics().last();
+                            let itself = |&i: &usize| {
+                                !kinds.contains(&self.item(i).kind())
+                                    && last.is_some_and(|p| self.world.heads(i, &p.echoes))
+                            };
+                            gap.is_none()
+                                && self.covers(&clauses[i], &items)
+                                && items.iter().any(itself)
+                        });
+                if other {
+                    i += 1;
+                    continue;
+                }
+                let found = self.pick(&one, &asked);
+                if found.is_ok_and(|(items, gap)| gap.is_none() && self.covers(&one, &items)) {
+                    clauses[i - 1] = one;
+                    clauses.remove(i);
+                    continue;
+                }
+            }
+            i += 1;
+        }
     }
 
     /// "The launch and its budget": the subject before it, with this one's own words.
@@ -710,6 +832,7 @@ impl Finder<'_> {
             scope: Scope::Related,
             gap: None,
             about: Some(about),
+            guess: false,
         })
     }
 
@@ -728,8 +851,7 @@ impl Finder<'_> {
             .filter(|w| !world::little(&w.text))
             .map(|w| (w.stem, 1.0))
             .collect();
-        let numbers =
-            (0..self.world.items.len()).filter(|&i| self.item(i).kind() == ItemKind::Metric);
+        let numbers = self.world.metrics.iter().copied();
         let named = numbers.map(|i| (i, self.world.uses(i, &names)));
         let best = named
             .filter(|(_, sure)| *sure >= 0.8)
@@ -795,7 +917,7 @@ impl Finder<'_> {
             return;
         }
         let tracked = |part: &Part| {
-            let mut items = 0..self.world.items.len();
+            let mut items = self.world.metrics.iter().copied();
             part.need == Need::Topic && items.any(|i| self.world.counts(i, &part.echoes))
         };
         let mut parts: Vec<&mut Part> = intent
@@ -803,7 +925,9 @@ impl Finder<'_> {
             .iter_mut()
             .flat_map(|c| &mut c.parts)
             .collect();
+        // "How much have we taken this month" can only be about money.
         let number = parts.iter().any(|p| tracked(p));
+        let unsaid = intent.asks.contains(&Asks::HowMuch) && !number && intent.counted.is_none();
         for part in &mut parts {
             // What is counted, unless the count is one that is kept.
             let counted = intent.counted.as_ref() == Some(&part.echoes);
@@ -811,6 +935,21 @@ impl Finder<'_> {
                 part.gain = 1.0;
                 part.cost = 1.0;
             }
+        }
+        if unsaid && !moving {
+            let money = Part {
+                need: Need::Topic,
+                said: "money".into(),
+                echoes: self.world.echoes("money"),
+                gain: 1.0,
+                cost: 1.0,
+                ..Part::kind(ItemKind::Metric)
+            };
+            if tracked(&money) {
+                intent.clauses[0].parts.push(money);
+                intent.clauses[0].parts.push(Part::kind(ItemKind::Metric));
+            }
+            return;
         }
         // "Are we doing better than last week?" is about all of them.
         if number || moving {
@@ -846,6 +985,16 @@ impl Finder<'_> {
     /// "My tasks and meetings for tomorrow": what one side leaves out, the other lends.
     fn share(&self, clauses: &mut [Clause]) {
         for i in 0..clauses.len() {
+            // "Tomorrow's meetings and anything due then"
+            if clauses[i].then && clauses[i].when().is_none() && i > 0 {
+                let when = clauses[i - 1]
+                    .parts
+                    .iter()
+                    .find(|p| matches!(p.need, Need::When(_)));
+                let when = when.cloned();
+                clauses[i].parts.extend(when);
+                continue;
+            }
             let clause = &clauses[i];
             if clause.points.is_some() {
                 continue;
@@ -873,7 +1022,11 @@ impl Finder<'_> {
                 .chain(far.map(|j| (j, true)))
                 .collect::<Vec<_>>()
             {
+                // "The hinge email": the email is what it is, and the hinge what it is about.
+                let kind_said = |p: &Part| matches!(p.need, Need::Kind(_)) && !p.said.is_empty();
+                let whole = clauses[j].parts.iter().any(kind_said);
                 let last = clauses[j].topics().last().map(|p| p.said.clone());
+                let last = last.filter(|_| !whole);
                 let lent: Vec<Part> = clauses[j]
                     .parts
                     .iter()
@@ -968,7 +1121,12 @@ impl Finder<'_> {
                     let due = t.due_ms.map(|ms| self.day.distance(ms));
                     !t.done
                         && due.is_some_and(|d| {
-                            (now || missed) && d < 0 || !missed && (from..=to).contains(&d)
+                            let hour = t.due_ms.map(|ms| self.day.minute(ms));
+                            // "Thursday morning" leaves out what is due that evening.
+                            let hours = span.hours.zip(hour);
+                            let then =
+                                hours.is_none_or(|((from, to), at)| (from..=to).contains(&at));
+                            (now || missed) && d < 0 || !missed && (from..=to).contains(&d) && then
                         })
                 }
                 ItemBody::Event(e) if !missed => {
@@ -995,11 +1153,47 @@ impl Finder<'_> {
             },
             gap: None,
             about: None,
+            guess: false,
+        }
+    }
+}
+
+/// "Ines's bill and the task for it", "the quote and their request": what the second half
+/// is follows from how it is put, and the first half is something else.
+fn lean_back(clauses: &mut [Clause]) {
+    for i in 1..clauses.len() {
+        let clause = &mut clauses[i];
+        let person = clause.points == Some(Points::Person);
+        if clause.points.is_none() || person || clause.topics().next().is_some() {
+            continue;
+        }
+        if clause.kinds().next().is_none()
+            && clause.asks.is_empty()
+            && let Some((kind, _)) = clause.leans.iter().find(|(_, weight)| *weight >= 1.0)
+        {
+            let kind = *kind;
+            clause.parts.push(Part::kind(kind));
+        }
+        if !clause.only_a_kind() || clauses[i - 1].kinds().next().is_some() {
+            continue;
+        }
+        let kinds: Vec<ItemKind> = clauses[i].kinds().collect();
+        for kind in kinds {
+            clauses[i - 1].parts.push(Part {
+                not: true,
+                ..Part::kind(kind)
+            });
         }
     }
 }
 
 impl Clause {
+    /// "The task for it": says what kind of thing, and nothing else.
+    fn only_a_kind(&self) -> bool {
+        let mut parts = self.parts.iter().filter(|p| p.weighs() && !p.not);
+        self.kinds().next().is_some() && parts.all(|p| matches!(p.need, Need::Kind(_)))
+    }
+
     fn hints(&self, kind: ItemKind) -> bool {
         let spare = self.topics().next().is_some() && self.topics().all(|p| p.spare);
         spare && self.leans.iter().any(|(lean, _)| *lean == kind)
@@ -1007,12 +1201,13 @@ impl Clause {
 
     /// "My ideas", "my thoughts": in a note, about whatever was mentioned before.
     fn jotted(&self) -> bool {
-        self.hints(ItemKind::Note)
+        // A list may be a file as well.
+        self.hints(ItemKind::Note) && !self.leans.contains(&(ItemKind::File, 1.5))
     }
 
     /// The same clause, looking for a note, when it asks for ideas about something.
     fn noted(&self) -> Option<Self> {
-        let ideas = self.parts.iter().any(|p| p.spare && p.weighs());
+        let ideas = self.parts.iter().any(|p| p.spare);
         let own = self.topics().any(|p| !p.spare) || self.who().is_some();
         let leans = self.leans.contains(&(ItemKind::Note, 1.0)) && self.kinds().next().is_none();
         (leans && ideas && own).then(|| {
@@ -1041,6 +1236,23 @@ impl Clause {
         self
     }
 
+    /// The same clause without what was only assumed: that what Dad needs is in a letter from
+    /// him. `None` when nothing was.
+    fn unassumed(&self) -> Option<Self> {
+        let assumed = |p: &Part| matches!(p.need, Need::Kind(_)) && p.said.is_empty() && !p.not;
+        if !self.parts.iter().any(assumed) || self.topics().next().is_none() {
+            return None;
+        }
+        let mut clause = self.clone();
+        clause.parts.retain(|p| !assumed(p));
+        for part in &mut clause.parts {
+            if let Need::Who(who, _) = part.need {
+                part.need = Need::Who(who, world::Tie::Any);
+            }
+        }
+        Some(clause)
+    }
+
     /// The same clause with its states taken as words like any other. `None` when there is
     /// nothing else in it.
     fn stateless(&self) -> Option<Self> {
@@ -1059,7 +1271,7 @@ impl Clause {
     }
 
     /// The same clause with the kinds it names taken as part of a description.
-    fn described(&self) -> Self {
+    pub(super) fn described(&self) -> Self {
         let mut clause = self.clone();
         for part in &mut clause.parts {
             if matches!(part.need, Need::Kind(_)) && !part.said.is_empty() {

@@ -73,10 +73,11 @@ impl Answer {
                     let done = format!("Yes, done {}", self.day_of(item.updated_ms));
                     Said::new(done, detail.unwrap_or_else(|| quoted(&item.title)))
                 }
-                (true, true, false) if !self.any_at_all() => {
+                (true, true, false) if !self.any_at_all() && self.done_or_not() => {
                     Said::new(format!("Not yet: {state}"), detail)
                 }
-                (true, _, false) => Said::new(format!("Yes: {state}"), detail),
+                (true, false, false) => Said::new(format!("Yes: {state}"), detail),
+                (true, _, false) if self.any_at_all() => Said::new(format!("Yes: {state}"), detail),
                 _ => Said::new(state, detail),
             };
         }
@@ -123,6 +124,18 @@ impl Answer {
             _ => "The first",
         };
         Said::new(state, format!("{place} of {all}"))
+    }
+
+    /// Whether the question is if something has been done, as in "is Ines paid", rather than
+    /// how someone feels about it.
+    fn done_or_not(&self) -> bool {
+        const DONE: &[&str] = &[
+            "paid", "sent", "done", "bought", "sold", "made", "told", "given", "written", "read",
+            "taken", "put", "found", "chosen", "ready", "sorted", "sent",
+        ];
+        let words = words::read(&self.request);
+        let done = |w: &words::Word| w.text.ends_with("ed") || DONE.contains(&w.text.as_str());
+        self.intent.settled || words.iter().any(done)
     }
 
     /// "today at 14:30", "on Thursday 31 December at 18:30"
@@ -259,7 +272,7 @@ impl Answer {
             return Said::new(fact, when);
         }
         if clause.asks(Asks::Who) {
-            let names: Vec<String> = e.people.iter().map(|p| self.called(&p.name)).collect();
+            let names: Vec<String> = e.people.iter().map(|p| self.companion(p)).collect();
             return if names.is_empty() {
                 Said::new(format!("Nobody else is listed for {title}"), then)
             } else {

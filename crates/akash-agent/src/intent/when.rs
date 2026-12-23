@@ -145,6 +145,9 @@ pub(crate) struct When {
     pub shift: i8,
     /// "The last 30 days" rather than "this month": a stretch to look along.
     pub rolling: bool,
+    /// Whether it is after an event rather than before it, and when that ends or starts:
+    /// "after my call" is the rest of the day too.
+    pub edge: Option<(bool, i64)>,
 }
 
 impl When {
@@ -165,6 +168,7 @@ impl When {
             beside: false,
             shift: 0,
             rolling: false,
+            edge: None,
         }
     }
 
@@ -207,6 +211,18 @@ impl When {
             beside: true,
             ..Self::new(back, ahead, said)
         }
+    }
+
+    /// "The day before the launch", "two weeks after the trip", for something `n` days away.
+    pub fn counted(n: i64, days: i64, after: bool, said: String) -> Self {
+        let span = match (after, days % 7) {
+            // A week is all of its days.
+            (true, 0) => (n + days - 6, n + days),
+            (false, 0) => (n - days, n - days + 6),
+            (true, _) => (n + days, n + days),
+            (false, _) => (n - days, n - days),
+        };
+        Self::new(span, span, said)
     }
 
     /// The stretch as long as this one that ends today, if this one is over. It is what
@@ -281,11 +297,20 @@ pub(crate) fn number(text: &str) -> Option<i64> {
         "couple" => Some(2),
         "few" => Some(3),
         "several" => Some(5),
+        "thirteen" => Some(13),
         "fourteen" => Some(14),
         "fifteen" => Some(15),
+        "sixteen" => Some(16),
+        "seventeen" => Some(17),
+        "eighteen" => Some(18),
+        "nineteen" => Some(19),
         "twenty" => Some(20),
         "thirty" => Some(30),
+        "forty" => Some(40),
+        "fifty" => Some(50),
         "sixty" => Some(60),
+        "seventy" => Some(70),
+        "eighty" => Some(80),
         "ninety" => Some(90),
         _ => text.parse().ok().filter(|n| (0..100_000).contains(n)),
     }
@@ -305,7 +330,7 @@ pub(crate) fn ordinal(text: &str) -> Option<i64> {
         .find_map(|end| text.strip_suffix(end)?.parse().ok())
 }
 
-fn unit(text: &str) -> Option<i64> {
+pub(crate) fn unit(text: &str) -> Option<i64> {
     Some(match text {
         "day" | "days" | "night" | "nights" => 1,
         "week" | "weeks" | "wk" | "wks" => 7,
@@ -360,6 +385,12 @@ fn part(text: &str) -> Option<Span> {
 }
 
 /// "14:30", "3pm", "10:15am".
+/// "At eleven", "by 5": the hour that is meant in the middle of a day.
+fn hour(text: &str) -> Option<i64> {
+    let n = number(text).filter(|n| (1..=12).contains(n))?;
+    Some(60 * if n < 7 { n + 12 } else { n })
+}
+
 fn clock(text: &str) -> Option<i64> {
     let (body, shift) = match (text.strip_suffix("pm"), text.strip_suffix("am")) {
         (Some(body), _) => (body, Some(12)),
@@ -424,7 +455,8 @@ impl Reader<'_> {
         };
         match self.at(i) {
             "between" | "from" => {
-                let (j, a) = point(i + 1)?;
+                let now = (self.at(i + 1) == "now").then(|| (i + 2, When::day(0, self.day)));
+                let (j, a) = now.or_else(|| point(i + 1))?;
                 if matches!(self.at(j), "and" | "to" | "until" | "till" | "through")
                     && let Some((end, b)) = point(j + 1)
                 {
@@ -450,6 +482,8 @@ impl Reader<'_> {
                 let said = named(if self.at(i) == "by" { "by" } else { "until" }, &p);
                 Some((end, When::new((0, 0), (0, p.ahead.1), said)))
             }
+            // "Before the day ends", "before today is over"
+            "before" if self.closing(i + 1).is_some() => self.closing(i + 1),
             "before" => {
                 let (end, p) = point(i + 1)?;
                 let said = named("before", &p);
@@ -512,6 +546,24 @@ impl Reader<'_> {
         }
     }
 
+    /// "the day ends", "today is over", "the week is out": what is left of it.
+    fn closing(&self, i: usize) -> Option<(usize, When)> {
+        let i = i + usize::from(matches!(self.at(i), "the" | "this" | "my"));
+        let end = match (self.at(i + 1), self.at(i + 2)) {
+            ("ends" | "finishes" | "closes" | "end", _) => i + 2,
+            ("is", "over" | "out" | "done" | "up" | "through") => i + 3,
+            _ => return None,
+        };
+        match self.at(i) {
+            "day" | "today" | "evening" | "tonight" => Some((end, When::day(0, self.day))),
+            "week" => {
+                let left = 6 - self.day.weekday(0);
+                Some((end, When::new((0, 0), (0, left), "by the end of the week")))
+            }
+            _ => None,
+        }
+    }
+
     /// "three weeks", "a couple of days", "30 days", in days.
     fn amount(&self, i: usize) -> Option<(usize, i64)> {
         let mut j = i + usize::from(matches!(self.at(i), "a" | "an" | "the"));
@@ -542,7 +594,7 @@ impl Reader<'_> {
                 return Some((end + 1, when));
             }
             if self.at(end) == "at"
-                && let Some(time) = clock(self.at(end + 1))
+                && let Some(time) = clock(self.at(end + 1)).or_else(|| hour(self.at(end + 1)))
             {
                 when.hours = Some((time, time));
                 return Some((end + 2, when));
@@ -625,7 +677,9 @@ impl Reader<'_> {
             }
             _ => {}
         }
-        if let Some(target) = weekday(word) {
+        // "Mistaking it for the sun" is not about Sunday.
+        let star = i > 0 && word.len() < 4 && matches!(self.at(i - 1), "the" | "my" | "our");
+        if let Some(target) = weekday(word).filter(|_| !star) {
             let (ahead, back) = (
                 (target - today).rem_euclid(7),
                 -(today - target).rem_euclid(7),
@@ -636,12 +690,27 @@ impl Reader<'_> {
         if let Some(found) = self.date(i) {
             return parted(found.0, found.1);
         }
+        // "The start of November", "the beginning of the month"
+        if matches!(word, "start" | "beginning") && next == "of" {
+            let (end, whole) = self.point(i + 2)?;
+            let first = whole.back.0;
+            let said = whole.said.trim_start_matches("in ").to_owned();
+            let said = format!("the start of {}", said.replace("this ", "the "));
+            return Some((end, When::new((first, first), (first, first), said)));
+        }
         if word == "weekend" {
             return Some((i + 1, self.weekend(0)));
         }
         // "My day", "the week ahead".
         let alone = i > 0 && matches!(self.at(i - 1), "my" | "our" | "the");
         match word {
+            // "The day we saw the hall" is not today.
+            "day" | "week"
+                if alone
+                    && matches!(next, "i" | "we" | "he" | "she" | "they" | "that" | "when") =>
+            {
+                return None;
+            }
             "day" if alone && !matches!(next, "by" | "to") => {
                 let mut when = When::day(0, day);
                 when.vague = true;

@@ -85,7 +85,7 @@ impl Answer {
         let deck = f.format.to_lowercase().contains("deck");
         let pages = f.pages.filter(|n| *n > 1);
         let pages = pages.map(|n| format!("{n} {}", if deck { "slides" } else { "pages" }));
-        let author = f.author.as_ref().map(|p| self.called(&p.name));
+        let author = f.author.as_ref().map(|p| self.companion(p));
         let from = author.as_ref().filter(|name| *name != "You");
         let from = from.map(|name| format!("from {name}"));
         let edited = format!("edited {}", self.day_of(item.updated_ms));

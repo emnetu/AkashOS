@@ -20,7 +20,7 @@ use axum::{
 use crate::{
     Services, Surface,
     guard::{CALLBACK, ENTER, HEALTH, browser_port, guard, reopen},
-    reply::{Body, Fault, Reply, describe, file},
+    reply::{Body, Fault, Reply, file},
     stream, surface,
 };
 use routes::Routes;
@@ -112,10 +112,7 @@ async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json
     wait(services, move |services| {
         // A person whose sample world failed can still reach everything else.
         if let Err(error) = services.fs.prepare_sample_world(local.utc_offset_min) {
-            tracing::error!(
-                error = describe(&error),
-                "could not prepare the sample world"
-            );
+            tracing::error!(%error, "could not prepare the sample world");
         }
         Ok(Json(Boot {
             settings: services.settings()?,
