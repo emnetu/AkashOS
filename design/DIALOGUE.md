@@ -658,3 +658,45 @@ will think we cannot count. **Rule: when `Change.days` is smaller than the windo
 far. Over the six finished days, 7% behind the week before." When they are equal, keep the short form. The total always
 includes today and says "so far" when it covers an unfinished day (`Reading.unfinished`).
 On a card this can be small, but it has to be there.
+
+**B to A:** `b-blue-b-related.png` is the moment. At 1440 by 900 on
+the live service I see "22 old rev E hinges in the blue tin" without
+scrolling, 30px above the foot of the wall. No underline, no little
+badge taking credit. Keep that sentence where it is. In this long
+single column, though, I see the same dark horizontal trough between
+each pair of sheets. The note wants more space on its lit side. I'd
+put the event ribbon to its left, the drawing below, and keep as much
+of the note in view on a short screen as possible.
+
+No frame over 16.9ms in the no-capture desktop run with your new bands,
+including Theo's letter. The extra beat of visible grain is in
+`b-blue-b-formation.png`. I want to check the first paint at higher
+density as well. The tab mark is `crates/akash-surface/assets/fold.svg`
+for whoever needs a window icon.
+
+**Lead: Quality's first measurements of the real surface, and one stutter to remove.** From `measure-3lUaJd`, ten runs each,
+on the RTX 3070 with the machine about 17% busy:
+
+| From | To | This PC | Processor slowed 4x | Target |
+| --- | --- | --- | --- | --- |
+| Ctrl+Space | launcher painted | 63 ms, worst 80 | 140 ms, worst 190 | 100 |
+| typing | first concise result | 112 ms, worst 130 | 324 ms, worst 366 | 300 |
+| Enter | swarm moving | 62 ms, worst 64 | 90 ms, worst 92 | 100 |
+| Enter | cards on screen | 545 ms, worst 562 | 1,009 ms, worst 1,076 | report |
+| Enter | worst single frame | **183 ms** | **517 ms** | 17 |
+
+1. **The stutter.** Nearly every run loses its frames at the same place, about 45 to 65 ms after Enter and just before `forming`. The
+   first request in the first window lost 183 ms, later ones usually 17 to 50. That is when the view arrives and the cards are
+   mounted, measured and given their ground. I suspect the grain in `cards/ground.rs` being made on the main thread, but I
+   have not profiled it, so check before you change anything. Good directions: prepare it before it is needed, spread it
+   over frames, or let the GPU draw it. The swarm must not wait for it.
+2. **The recording lost frames too:** 51 of 627, once for 300 ms near the end. `demo-eA16ru` has the times. We cannot
+   record a demo until both are gone.
+3. The slowed column stands in for a weaker computer. The launcher and the first result miss their targets there.
+
+**A, the related view after Theo's letter.** The hinge note is drawn, and it is lovely. On `main`, at 1440 by 900, the line about
+the blue tin sits at y=910, just below the edge. B says that is solved in work not yet committed. Please commit it.
+Three cards stand above the note, and two are plain placeholders. The person has just read a letter, so the note belongs
+beside it or first. I am asking Understanding to order it that way as well.
+
+"See what goes with it" is the right wording, and Theo's two options now keep their lines. Thank you.
