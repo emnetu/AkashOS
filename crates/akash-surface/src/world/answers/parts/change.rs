@@ -251,8 +251,12 @@ fn marks(picture: &Picture, walk: Walk) -> AnyView {
             let places: Vec<_> = picture.days.iter().map(place).collect();
             let chosen = move || {
                 let (x, y) = (*places.get(walk.at.get()?)?)?;
-                let style = format!("left:{:.3}%;top:{y:.1}px", x * 100.0);
-                Some(view! { <i class="chosen" style=style></i> })
+                let place = format!("left:{:.3}%;top:{y:.1}px", x * 100.0);
+                let down = format!("{place};bottom:var(--foot)");
+                Some(view! {
+                    <i class="here" style=down></i>
+                    <i class="chosen" style=place></i>
+                })
             };
             view! {
                 <svg
@@ -287,8 +291,13 @@ fn words(picture: &Picture) -> impl IntoView + use<> {
             </span>
         }
     });
+    let highest = picture.told.first();
+    let highest = highest.and_then(|(at, ..)| Some(picture.days.get(*at)?.x));
     let told = picture.told.iter().filter_map(|(at, text, below)| {
         let day = picture.days.get(*at)?;
+        // Beside somebody's work these words would touch.
+        let apart = (day.x - highest?).abs();
+        let near = apart > 0.0 && apart < 0.25;
         let class = match day.x {
             x if x > 0.93 => "at value to",
             x if x < 0.04 => "at value from",
@@ -306,7 +315,7 @@ fn words(picture: &Picture) -> impl IntoView + use<> {
             format!("left:{:.3}%;bottom:calc({up} + {row})", x * 100.0)
         };
         Some(view! {
-            <span class=class style=place>
+            <span class=class class:near=near style=place>
                 {text.clone()}
             </span>
         })
