@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { basename } from "node:path";
+import { send } from "./contract.mjs";
+import { file, findInProject, grant, halfName, route, word } from "./day-project.mjs";
+import { action, answer, ask, named, show, type, use } from "./day-ui.mjs";
+
+const filename = basename(file);
+const fileLabel = new RegExp(RegExp.escape(filename), "i");
+const editor = page => page.getByRole("textbox", { name: fileLabel });
+const target = boot => ({ project_id: grant(boot).project_id, path: file });
+const read = boot => route("/api/live/read", target(boot));
+const save = (boot, revision, text) => route("/api/live/save", { ...target(boot), revision, text });
+
+async function search(page, label, prefix, query) {
+  const field = named(page, ["searchbox", "textbox", "combobox"], label);
+  if (await field.isVisible()) return type(field, query);
+  const open = page.getByRole("button", { name: label });
+  if (await open.isVisible()) {
+    await open.click();
+    return type(field, query);
+  }
+  await ask(page, `${prefix} ${query}`, false);
+}
+
+export async function serviceSearch(boot, repo) {
+  const { matches, files, partial } = await findInProject(boot, repo.lines);
+  return `"${halfName}" found ${filename}. "${word}": ${matches} matches in ${files} files, ` +
+    `as in git grep.${partial ? " Scan marked partial." : ""}`;
+}
+
+export async function find({ page, repo, photo, confirm }) {
+  await confirm();
+  await search(page, /find (a )?file|file name|go to file|open file/i, "file", halfName);
+  const hit = named(page, ["option", "button", "link", "treeitem"], fileLabel);
+  await answer(page, hit, `${filename} for "${halfName}"`);
+  await photo("file");
+  await hit.click();
+  await show(editor(page), `an editor named ${filename}`);
+  await search(page, /find in files|search (all files|project|in files)|project search/i, "find", word);
+
+  const remaining = new Set(repo.lines);
+  for (let n = 1; remaining.size; n++) {
+    const matches = named(page, ["option", "button", "link", "treeitem", "row"], /\S/)
+      .filter({ hasText: word });
+    await answer(page, matches, `lines matching "${word}"`);
+    const before = remaining.size;
+    for (const location of remaining) {
+      const hit = matches.filter({ hasText: new RegExp(`${RegExp.escape(location)}\\b`, "i") });
+      if (await hit.count()) remaining.delete(location);
+    }
+    await photo(`word-${n}`);
+    if (!remaining.size) break;
+    const next = action(page, /^next\b.*(?:pgdn|matches|results)/i);
+    assert(before > remaining.size && await next.isVisible(), `No visible "${word}" result at ${[...remaining][0]}.`);
+    await next.click();
+  }
+  return `Opened ${filename} from "${halfName}" and saw "${word}" on all ${new Set(repo.lines).size} lines.`;
+}
+
+// Edit one real documentation line. Keeping all three versions distinct catches
+// both a lost draft and a silent overwrite of the other writer.
+export function edits(source) {
+  const lines = source.split(/\r?\n/);
+  const index = lines.findIndex(line => line.startsWith("/// "));
+  assert(index >= 0, `No editable documentation line in ${filename}`);
+  const original = lines[index];
+  const version = line => ({ line, text: source.replace(original, line) });
+  return {
+    index, original,
+    saved: version("/// Each column shows one day."),
+    draft: version("/// Each day uses the same scale."),
+    incoming: version("/// Hours line up across all days."),
+  };
+}
+
+async function verifyIncoming(boot, incoming) {
+  const disk = await read(boot);
+  assert(disk.text === incoming.text, "The other writer's saved change was lost.");
+  return "The first edit saved. The other writer's line is still on disk.";
+}
+
+export async function serviceConflict(boot, repo) {
+  const { saved, draft, incoming } = edits(repo.original);
+  const initial = await read(boot);
+  assert(initial.text === repo.original, "The file already changed before the service check.");
+  const first = await save(boot, initial.revision, saved.text);
+  assert((await read(boot)).text === saved.text, "Could not read back the first save.");
+  const other = await save(boot, first.revision, incoming.text);
+  const response = await send("/api/live/save", "POST", { ...target(boot), revision: first.revision, text: draft.text });
+  assert.equal(response.status, 409, "A stale save must return a conflict.");
+  const conflict = await response.json();
+  assert(conflict.current.revision === other.revision && conflict.current.text === incoming.text &&
+    conflict.proposed === draft.text, "Conflict did not preserve both versions.");
+  return `${await verifyIncoming(boot, incoming)} The stale save returned both versions (409).`;
+}
+
+async function replaceLine(field, index, line) {
+  await field.click();
+  await field.press("Control+Home");
+  for (let i = 0; i < index; i++) await field.press("ArrowDown");
+  await field.press("Home");
+  await field.press("Shift+End");
+  await field.pressSequentially(line);
+  assert(await containsLine(field, line), "The new text did not appear in the editor.");
+}
+
+function containsLine(field, line) {
+  return field.evaluate((el, text) => (el.value ?? el.innerText).split(/\r?\n/).includes(text), line);
+}
+
+async function saveInWindow(page) {
+  await use(page, page.getByRole("button", { name: /^save(?: file| this file)?(?:\s+ctrl\s*\+?\s*s)?$/i }),
+    "Save", { key: "Control+s", hint: /\bsave\b.*ctrl\s*\+?\s*s\b/i });
+}
+
+export async function edit({ page, boot, repo, photo, confirm }) {
+  const field = editor(page);
+  if (!await field.isVisible()) {
+    await ask(page, `open ${file}`);
+    await answer(page, field, `an editor named ${filename}`);
+  }
+  const { index, saved, draft, incoming } = edits(repo.original);
+  await replaceLine(field, index, saved.line);
+  await saveInWindow(page);
+  await show(page.getByText(/^saved\b/i), "a saved-file confirmation");
+  const first = await read(boot);
+  assert(first.text === saved.text, "The saved copy does not match the edit in the window.");
+  await photo("saved");
+
+  await replaceLine(field, index, draft.line);
+  // The runner is a separate admitted window; only it plays the competing writer.
+  await save(boot, first.revision, incoming.text);
+  const conflict = page.getByText(/two versions|changed (?:on disk|elsewhere|while)|while you were typing|conflict/i);
+  if (!await conflict.first().isVisible()) await saveInWindow(page);
+  await show(conflict, "a warning about the competing save");
+  assert((await field.isVisible() && await containsLine(field, draft.line)) ||
+    await page.getByText(draft.line).first().isVisible(), "The warning lost the unsaved draft.");
+  await confirm(() => verifyIncoming(boot, incoming));
+  await photo("conflict");
+  return `Saved ${filename}. A competing edit raised a warning and my draft was still there.`;
+}
+
+export function checkDiff(diff, { original, incoming, index }) {
+  const change = diff.files.find(change => change.path === file);
+  assert(change?.kind === "modified" && !change.issue && !diff.partial, "No complete working diff for the edited file.");
+  const lines = change.hunks.flatMap(hunk => hunk.lines);
+  assert(lines.some(l => l.kind === "removal" && l.old_line === index + 1 && l.text === original) &&
+    lines.some(l => l.kind === "addition" && l.new_line === index + 1 && l.text === incoming.line),
+  "The working diff does not show the original line replaced by the other writer's line.");
+  return `The working diff confirms both sides of ${filename}:${index + 1}.`;
+}
+
+export async function serviceDiff(boot, repo) {
+  return checkDiff(await route("/api/live/diff", {
+    ...target(boot), comparison: { kind: "working" },
+  }), edits(repo.original));
+}
+
+export async function compare({ page, repo, photo, confirm }) {
+  const versions = edits(repo.original);
+  await confirm();
+  const keepSaved = action(page, /^(use (the )?(entire )?saved file|use disk version)$/i);
+  if (await keepSaved.isVisible()) await keepSaved.click();
+  const open = action(page, /^(compare( changes| last commit)?|show (diff|changes)|working changes)$/i);
+  if (await open.isVisible()) await open.click();
+  else await ask(page, `compare changes in ${file}`);
+  await answer(page, page.getByText(versions.original), "the original line in a comparison");
+  await show(page.getByText(versions.incoming.line), "the other writer's line in the same comparison");
+  await show(page.getByText(/before.*after|removed|added|differences|working changes|comparison/i), "a labelled difference");
+  await photo("changes");
+  return `Read the old and new text at ${filename}:${versions.index + 1}.`;
+}
