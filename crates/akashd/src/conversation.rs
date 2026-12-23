@@ -92,7 +92,7 @@ pub async fn finish(
 ) -> Reply<Vec<Remembered>> {
     let batch = wait(s.clone(), move |s| {
         let _alone = s.alone();
-        if timer.as_ref().is_some_and(changed) || !s.memories.consent()?.enabled {
+        if timer.as_ref().is_some_and(changed) || !s.memories.consent()?.notices() {
             return Ok(None);
         }
         let pending = &s.conversation;
@@ -126,7 +126,7 @@ pub async fn finish(
     wait(s, move |s| {
         let _alone = s.alone();
         let mut receipts = Vec::new();
-        if changed(&cancelled) || !s.memories.consent()?.enabled {
+        if changed(&cancelled) || !s.memories.consent()?.notices() {
             return Ok(receipts);
         }
         for (i, (line, _)) in lines.into_iter().enumerate() {

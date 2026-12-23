@@ -58,6 +58,14 @@ pub enum Deed {
     ShowHistory,
     /// What was deleted and can still come back.
     ShowBin,
+    /// Opens the person's list, optionally narrowed down. Never forgets anything.
+    ShowMemories {
+        words: String,
+    },
+    /// The exact words after the instruction in the person's typed submission.
+    Remember {
+        sentence: String,
+    },
     EnableMemory,
     /// Only after showing the effect and getting a yes.
     ForgetMemories {
