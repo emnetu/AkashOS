@@ -1,0 +1,172 @@
+/* Where the pieces of an answer go. How they look is in parts.css and answer-parts.css. */
+
+/* An answer has no sheet around it: its pieces stand on the ground. Only the way back
+   remains of the bar. */
+.w-thing:has(> .w-full > .w-body > .w-answer) {
+  & > .w-full {
+    overflow: visible;
+    border-color: transparent;
+    background: none;
+    box-shadow: none;
+  }
+  & > .w-full > .w-bar {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 1;
+    padding: 0;
+    border: 0;
+  }
+  & > .w-full > .w-bar > :is(.w-title, .w-line) {
+    display: none;
+  }
+}
+
+.w-answer {
+  color: var(--ink);
+  font: var(--weight-body) var(--size-body) / var(--leading-body) var(--plain);
+}
+
+.w-answer-view {
+  display: grid;
+  gap: var(--gap);
+}
+
+/* What was asked, the sentence, and what one can do with it. */
+
+.w-answer-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--gap);
+  align-items: end;
+}
+
+.w-answer-about {
+  grid-column: 1 / -1;
+  /* The way back stands at the right end of this line. */
+  padding-right: 4em;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+
+  & > * + *::before {
+    content: " \00b7 ";
+  }
+
+  & > strong {
+    color: var(--ink);
+  }
+}
+
+.w-answer-head h1 {
+  max-width: 26em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+
+  &[data-size="large"] {
+    font-size: calc(var(--size-title) * 0.76);
+    line-height: 1.12;
+  }
+
+  &[data-size="sentence"] {
+    max-width: 34em;
+    font-size: var(--size-sentence);
+    line-height: 1.28;
+    letter-spacing: 0;
+  }
+}
+
+.w-answer-keep {
+  grid-column: 2;
+  min-height: var(--height-quiet);
+  padding: 0 var(--space-2);
+  color: var(--quiet);
+
+  &:is(:hover, :focus-visible, [aria-pressed="true"]) {
+    color: var(--ink);
+  }
+
+  &[aria-pressed="true"] svg {
+    fill: currentColor;
+  }
+}
+
+.w-answer-says {
+  grid-column: 1 / -1;
+  max-width: var(--measure);
+  color: var(--body);
+  font: var(--weight-body) var(--size-summary) / 1.38 var(--voice);
+  font-variant-numeric: lining-nums;
+}
+
+/* The pieces: one below the other, or the most important one beside the rest. */
+
+.w-answer-pieces {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--gap);
+  align-items: start;
+
+  &[data-split] {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 0.54fr) minmax(0, 0.46fr);
+  }
+}
+
+.w-answer-share {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+}
+
+.w-answer-piece {
+  min-width: 0;
+
+  &.plane {
+    padding: var(--inset);
+  }
+}
+
+.w-answer-foot {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+
+/* While it is being made, and when there is no answer. */
+
+.w-answer-doing,
+.w-answer-nothing {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+
+/* Text at the length it was written, and a very long one in a window of its own. */
+
+.w-answer-text {
+  max-width: var(--measure);
+  font: var(--weight-text) var(--read-size) / var(--leading-text) var(--letter);
+  overflow-wrap: anywhere;
+
+  & p {
+    margin: 0;
+    font: inherit;
+    white-space: pre-line;
+  }
+
+  & p + p {
+    margin-top: var(--space-3);
+  }
+
+  &[data-long] {
+    max-height: 640px;
+    padding-right: var(--space-4);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  &[data-long] p {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 12em;
+  }
+}
