@@ -4,6 +4,7 @@
 //! page ([settings]) are changed and saved in one place ([saving]).
 
 mod asked;
+mod bin;
 mod changes;
 mod list;
 mod page;
@@ -14,7 +15,9 @@ mod sentences;
 mod settings;
 mod undo;
 
-use akash_proto::{Deed, Offer};
+use std::collections::HashMap;
+
+use akash_proto::{Deed, Item, ItemId, Offer};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -23,6 +26,8 @@ use super::{
     state::{Thing, World},
     stream::{StreamEvent, StreamRequest},
 };
+use bin::Bin;
+pub use bin::Gone;
 use saving::Saving;
 use undo::Which;
 
@@ -57,9 +62,27 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         Deed::Undo { change } => {
             Saving::of(world).undo(change.map_or(Which::Newest, Which::Change));
         }
+        Deed::Delete { id } => Saving::of(world).delete(id),
+        Deed::BringBack { id } => Saving::of(world).undo(Which::Deletion(id)),
         deed => return Some(deed),
     }
     None
+}
+
+/// What is in the bin, for whoever shows it or lists it.
+#[allow(dead_code)]
+pub fn gone(world: World) -> ReadSignal<HashMap<ItemId, Gone>> {
+    let bin = Bin::of(world);
+    if bin.is_new() {
+        Saving::of(world).look_in_bin();
+    }
+    bin.items.read_only()
+}
+
+/// The last item that was put back to how it was, as it is now.
+#[allow(dead_code)]
+pub fn put_back(world: World) -> ReadSignal<Option<Item>> {
+    Bin::of(world).put_back.read_only()
 }
 
 pub fn wants(_world: World, _request: &mut StreamRequest) {}

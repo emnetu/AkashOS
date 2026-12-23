@@ -7,8 +7,8 @@ mod stream;
 
 use akash_proto::{
     Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemId, Notice,
-    NoticeReason, PlaceId, Placement, PlacementContent, ProviderId, ProviderStatus, Settings, Spot,
-    Stage, StreamEvent, StreamRequest, Viewpoint, World,
+    NoticeReason, PastChange, PlaceId, Placement, PlacementContent, ProviderId, ProviderStatus,
+    Settings, Spot, Stage, StreamEvent, StreamRequest, Viewpoint, World,
 };
 use gloo_net::http::Request;
 use leptos::prelude::*;
@@ -212,6 +212,14 @@ pub async fn act(id: ItemId, action: ItemAction) -> Result<Item, String> {
     }
     let path = format!("/api/item/{}/act", http::segment(id.as_str()));
     http::json(Request::post(&path).json(&action)).await
+}
+
+/// Puts something into the bin, and says which change took it there.
+pub async fn delete(id: &ItemId) -> Result<PastChange, Refused> {
+    if preview() {
+        return Err(NO_SERVICE.into());
+    }
+    http::delete(&format!("/api/item/{}", http::segment(id.as_str()))).await
 }
 
 /// Every place, and how it stands. A preview has none.
