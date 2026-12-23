@@ -12,6 +12,9 @@ use copilot_sdk::{
 use super::{super::*, model::Model, say, short};
 use crate::providers::{copilot::work, worker::Halt};
 
+/// The program is slow to start where the processor is only imitated.
+const PATIENCE: Duration = Duration::from_secs(180);
+
 /// How the CLI can be told to use a model of ours.
 #[derive(Debug, Clone, Copy)]
 pub struct Way {
@@ -158,7 +161,7 @@ impl Played {
             let (config, _news) = work::equipped(desk).unwrap();
             let config = way.apply(config, &self.address).with_session_id(&*id);
             let session = runtime.client.create_session(config);
-            let works = match timeout(Duration::from_secs(90), session).await {
+            let works = match timeout(PATIENCE, session).await {
                 Ok(Ok(session)) => first_words(&session).await && !self.model.heard().is_empty(),
                 other => {
                     say(format!("No conversation: {:?}", other.map(|o| o.map(drop))));
@@ -197,7 +200,7 @@ async fn first_words(session: &Session) -> bool {
             say(format!("Validated: {:?}", done.map(drop)));
         }
     }
-    let hello = MessageOptions::new("Say hello.").with_wait_timeout(Duration::from_secs(90));
+    let hello = MessageOptions::new("Say hello.").with_wait_timeout(PATIENCE);
     match session.send_and_wait(hello).await {
         Ok(reply) => {
             say(format!(
