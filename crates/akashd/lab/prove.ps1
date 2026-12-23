@@ -127,9 +127,16 @@ try {
     # Being turned down for a made-up key proves that names and certificates work in there.
     $wrong = Send POST '/api/providers/claude/connect' "{`"method`":`"api_key`",`"key`":`"$word`"}"
     Check 'a provider is reached, and refuses a made-up key' ($wrong.Body -match 'Check your credentials') $wrong.Body
+    # The container listens on 7777, but the browser has to come back to the port it knows.
+    $started = (Send POST '/api/providers/gpt/connect' '{"method":"sign_in"}').Body
+    Check 'signing in with ChatGPT comes back to this port' ($started -match "redirect_uri=http%3A%2F%2F127.0.0.1%3A$port%2Fauth%2Fcallback")
+    $state = [regex]::Match($started, '[?&]state=([\w-]+)').Groups[1].Value
+    $returned = Send GET "/auth/callback?state=$state&error=access_denied"
+    Check 'and saying no there is understood' ($state -and $returned.Head -match '(?m)^location: /#connection-failed$') $returned.Status
+
     'Saying goodbye'
     # The log covers everything above, and goes away with the container.
-    $said = There "docker logs akashos-proof >/tmp/proof.log 2>&1; cat /tmp/proof.log; grep -c $word /tmp/proof.log"
+    $said = There "docker logs akashos-proof >/tmp/proof.log 2>&1; cat /tmp/proof.log; grep -c -e $word -e '$state' /tmp/proof.log"
     Check 'the log never repeats what a person wrote' ($said.Count -gt 3 -and $said[-1] -eq '0') "$($said.Count - 1) lines"
     $code = There "docker stop akashos-proof >/dev/null; docker inspect -f '{{.State.ExitCode}}' akashos-proof"
     Check 'stops cleanly when asked' ($code -eq '0') "exit $code"

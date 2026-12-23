@@ -34,6 +34,9 @@ RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     cd crates/akash-surface && trunk build --release --locked --dist /out/surface
 
 FROM tools AS service
+# Optimising across crates made the program no faster and slightly larger, and every
+# rebuild six times slower. Sixteen parts per crate cut the first build by a third.
+ENV CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 # All but the last step, while the surface is being built.
 RUN --mount=type=cache,id=akash-cargo,target=/cargo \
     --mount=type=cache,id=akash-service,target=/src/target \
