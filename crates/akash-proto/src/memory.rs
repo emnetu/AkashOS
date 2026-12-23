@@ -51,6 +51,12 @@ pub enum MemorySource {
     Import { guessed: bool },
 }
 
+impl MemorySource {
+    pub fn guessed(self) -> bool {
+        matches!(self, Self::ConfirmedGuess | Self::Import { guessed: true })
+    }
+}
+
 /// Plain JSON for the person to read, search or export. Not a model instruction.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,4 +81,12 @@ pub struct Remembered {
 pub enum Forget {
     One(MemoryId),
     All,
+}
+
+/// The person's own list, not what a model receives. Empty lists everything.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MemoryQuery {
+    pub words: String,
+    pub scope: Option<MemoryScope>,
 }

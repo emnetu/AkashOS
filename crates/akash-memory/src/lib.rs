@@ -1,6 +1,7 @@
 //! Only what the person deliberately saves. Nothing observes activity or the screen.
 
 mod forget;
+mod recall;
 mod records;
 mod seal;
 
