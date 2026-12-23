@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { grant, NotBuilt, projectName, route } from "./day-project.mjs";
 import { action, answer, ask, named, show, type, use } from "./day-ui.mjs";
+import { pauseLine } from "./day-work.mjs";
 
 const task = "Add a note to the project.";
 const note = "practice-run.md";
@@ -134,7 +135,29 @@ async function readChanges(page, changes, photo) {
   }
 }
 
-export async function practice({ page, boot, photo, confirm, probe }) {
+export async function resumeEditing(context) {
+  const { page, boot, photo, confirm, probe } = context;
+  const line = await pauseLine(context);
+  const need = action(page, /^\d+ needs? you\b/i);
+  assert(!await need.isVisible(), "Practice was already waiting before the edit; no interruption was observed.");
+  await show(need, "the practice question flag while editing", 15_000);
+  const offer = await probe(() => question(grant(boot).project_id));
+  await line.same();
+  await photo("paused");
+  await need.click();
+  const panel = page.getByRole("region", { name: "A question", exact: true });
+  await show(panel.getByText(offer.question.before.trim()), "the waiting practice question");
+  await photo("interruption");
+  await use(page, action(panel, /^Back to your line$/i), "Back to your line");
+  await panel.waitFor({ state: "hidden" });
+  // Do not click, focus or scroll the editor to help it recover.
+  await line.same();
+  await confirm(line.unsaved);
+  await photo("returned");
+  return `Back at ${line.location} with the same draft, caret and scroll.`;
+}
+
+export async function practice({ page, boot, photo, confirm, probe }, whileWorking) {
   const { project_id } = grant(boot);
   const start = action(page, /^(?:start|try|run) (?:a )?practice (?:agent|run)\b/i);
   if (!await start.isVisible()) {
@@ -144,6 +167,7 @@ export async function practice({ page, boot, photo, confirm, probe }) {
   const instructions = named(page, ["textbox"], /task|what should (?:it|the agent) do/i);
   if (await instructions.isVisible()) await type(instructions, task);
   await start.click();
+  await whileWorking();
   const offer = await probe(() => question(project_id));
   const questionPanel = page.getByRole("region", { name: "A question", exact: true });
   const need = action(page, /^\d+ needs? you\b/i);
