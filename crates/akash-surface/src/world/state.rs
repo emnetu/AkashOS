@@ -972,10 +972,20 @@ impl World {
     }
 
     fn clear(&self, taken: &[Rect], size: Size, about: Option<Key>, place: Option<Key>) -> Rect {
+        let within = place.and_then(|key| self.place(key));
+        let ground = within.map(|place| self.ground(place));
+        // A heading that isn't there has no edge to line up with, so what opens below its
+        // room stands in the middle.
+        let bare = within.is_some_and(|place| !untrack(|| self.has_heading(place)));
+        let room = |rect: Rect| match bare && Some(rect) == ground {
+            true => Rect::new(rect.center().x - size.w / 2.0, rect.y, size.w, rect.h),
+            false => rect,
+        };
+        let taken: Vec<Rect> = taken.iter().copied().map(room).collect();
         let beside = about
             .and_then(|key| self.thing(key))
             .map(|about| self.rect(about))
-            .or_else(|| Some(self.ground(self.place(place?)?)));
+            .or(ground.map(room));
         let eye = self.vantage(place).eye(self.view.screen());
         clear_spot(
             Wanted {
@@ -984,7 +994,7 @@ impl World {
                 eye,
                 gap: GAP,
             },
-            taken,
+            &taken,
         )
     }
 
