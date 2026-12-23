@@ -27,8 +27,11 @@ pub type Key = u32;
 
 /// No project can have this id: the service makes theirs from a folder.
 const DESK: &str = "desk";
-/// A flight and a moment to look. Until then nobody has begun to work in a place.
+/// A flight and a moment to look. Until then nobody has begun to work in a place, unless
+/// they have gone into something there.
 const COMING_MS: f64 = 900.0;
+/// How long it takes at most until the browser has said how high a heading is.
+const MEASURING_MS: f64 = 300.0;
 
 /// Where someone is: nowhere in particular, in a place, or at one thing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -91,8 +94,11 @@ pub struct Place {
     pub takes: RwSignal<Takes>,
     /// What its things stand around. It follows when nobody is here whose work would move.
     pub table: RwSignal<Table>,
-    /// When it was last drawn, came into sight, or had someone come to it.
+    /// When it was last drawn, came into sight, or had someone come to it, until they do
+    /// something there.
     came: StoredValue<f64>,
+    /// When it was last laid out for this window and its letters.
+    laid: StoredValue<f64>,
     pub desk: bool,
     pub in_sight: RwSignal<bool>,
     /// What the sample stands here once somebody comes near.
@@ -367,6 +373,7 @@ impl World {
             takes: RwSignal::new(Takes::GUESS),
             table: RwSignal::new(self.room.get_untracked().table(Takes::GUESS, 0)),
             came: StoredValue::new(f64::NEG_INFINITY),
+            laid: StoredValue::new(f64::NEG_INFINITY),
             in_sight: RwSignal::new(false),
             waiting: StoredValue::new_local(new.things),
             last: StoredValue::new(None),
@@ -428,6 +435,7 @@ impl World {
             self.things_in(place)
         };
         place.came.set_value(now());
+        place.laid.set_value(now());
         self.furnish(place, things);
         self.drawn.update(|drawn| drawn.push(place));
     }
@@ -475,6 +483,22 @@ impl World {
         self.arrange(place);
     }
 
+    /// Someone does something in a place, so nothing there moves any more for what comes.
+    pub fn begun(&self, place: Option<Key>) {
+        if let Some(place) = place.and_then(|key| self.place(key)) {
+            place.came.set_value(f64::NEG_INFINITY);
+        }
+    }
+
+    /// The letters have another size, so what a place says about itself is about to have
+    /// another height. Its things follow at once, also where someone is.
+    pub fn measure_again(&self) {
+        for place in self.drawn.get_untracked() {
+            place.laid.set_value(now());
+            self.arrange(place);
+        }
+    }
+
     /// A place has come into sight or has left it.
     pub fn see(&self, place: Place, sight: bool) {
         if place.in_sight.get_untracked() != sight {
@@ -507,11 +531,12 @@ impl World {
     fn arrange(&self, place: Place) {
         let nobody = !self.inside.get_untracked() || !place.in_sight.get_untracked();
         let coming = now() - place.came.get_value() < COMING_MS;
+        let measuring = now() - place.laid.get_value() < MEASURING_MS;
         let things = place.things.with_untracked(Vec::len);
         let takes = place.takes.get_untracked();
         let mut table = place.table.get_untracked();
         let bare = table.front < table.head;
-        if bare || (nobody || coming) && !self.trail.leads_to(place.key) {
+        if bare || measuring || (nobody || coming) && !self.trail.leads_to(place.key) {
             table = self.room.get_untracked().table(takes, things);
         } else if table.foot > 0.0 {
             table.foot = table.foot.max(takes.needs.ceil());
@@ -530,6 +555,7 @@ impl World {
             place
                 .table
                 .set(room.table(place.takes.get_untracked(), things));
+            place.laid.set_value(now());
             self.fill_table(place);
         }
         let grounds = self.taken(|_| false);
@@ -698,6 +724,8 @@ impl World {
             && !self.is_in(place)
         {
             self.come(place);
+        } else if !self.view.is_flying() {
+            self.begun(thing.place);
         }
         let at = At {
             place: thing.place,

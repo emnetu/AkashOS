@@ -103,9 +103,7 @@ fn Window() -> impl IntoView {
     Effect::new(move |was: Option<(u8, u8)>| {
         let size = world.shell.settings.with(sizes);
         if was.is_some_and(|was| was != size) {
-            for place in world.drawn.get_untracked() {
-                world.come(place);
-            }
+            world.measure_again();
             world.fit(world.view.screen());
         }
         size

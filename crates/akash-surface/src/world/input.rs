@@ -91,6 +91,9 @@ pub fn listen(world: World, sky: HtmlElement) {
         if world.at.get_untracked() != at {
             focus::remember(world);
             world.at.set(at);
+            if at.thing.is_some() {
+                world.begun(at.place);
+            }
         }
         if !world.trail.by_hand.get_value() {
             bring_into_sight(world, at);
@@ -122,6 +125,7 @@ fn works(world: World, element: &Element, writes: bool) {
         return;
     };
     world.trail.works_in(world, thing);
+    world.begun(world.thing(thing).and_then(|thing| thing.place));
     if writes && let Some(thing) = world.thing(thing) {
         let rect = world.rect(thing);
         let view = world.view;
