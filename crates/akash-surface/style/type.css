@@ -1,9 +1,10 @@
-/* Three faces, each with one job.
+/* Four faces, each with one job.
 
    Ysabeau       the surface speaking: headlines, names, numbers. Always lining figures:
                  its old-style nought reads as an o.
    Commissioner  labels, times and anything small.
-   Literata      words a person wrote. */
+   Literata      words a person wrote.
+   Source Code Pro  code and terminals. Without ligatures: every sign is what was typed. */
 
 @font-face {
   font-family: "Ysabeau";
@@ -28,6 +29,12 @@
   src: url("/fonts/literata-italic.woff2") format("woff2");
   font-weight: 400;
   font-style: italic;
+  font-display: block;
+}
+@font-face {
+  font-family: "Source Code Pro";
+  src: url("/fonts/source-code-pro.woff2") format("woff2");
+  font-weight: 200 900;
   font-display: block;
 }
 

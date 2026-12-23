@@ -2,7 +2,7 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DrillTarget, Item, ItemId, Live, LiveCatalog, ViewSpec};
+use crate::{DrillTarget, Item, ItemId, Live, LiveCatalog, Offer, PlaceId, ViewSpec};
 
 /// `POST /api/enter`. Delivered by the launcher in the window's URL fragment.
 #[derive(Serialize, Deserialize)]
@@ -126,7 +126,7 @@ pub enum PlacementContent {
 }
 
 /// `POST /api/glance`: the launcher's as-you-type answer. Never calls a model.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GlanceRequest {
     /// Echoed back so the launcher can drop answers to older keystrokes.
     pub seq: u32,
@@ -134,11 +134,21 @@ pub struct GlanceRequest {
     /// Minutes to add to UTC for local time, so "today" means their today.
     #[serde(default)]
     pub utc_offset_min: i32,
+    /// The place they are in, for "here" and for what needs a project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<PlaceId>,
+    /// Code, differences or a terminal have their attention, so "bigger" means those.
+    #[serde(default)]
+    pub in_code: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Glance {
     pub seq: u32,
+    /// What the words ask to be done, the likeliest first and never more than three. Empty
+    /// for a question. After an instruction there are no `hits` that only share a word with it.
+    #[serde(default)]
+    pub offers: Vec<Offer>,
     /// The one thing most worth knowing, drawn largest: "Kenji needs a headcount by
     /// tomorrow evening". Not a restatement of the question, and not a bare count when
     /// one item clearly matters more than the rest.

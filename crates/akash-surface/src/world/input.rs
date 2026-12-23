@@ -228,6 +228,15 @@ fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStora
             event.prevent_default();
         }
     });
+    // Neither does one that presses something on the lines around it.
+    if let Some(window) = sky.parent_element() {
+        on(&window, "mousedown", false, move |event: MouseEvent| {
+            let lines = ":is(.w-rail, .w-foot) button";
+            if target(&event).is_some_and(|at| at.closest(lines).ok().flatten().is_some()) {
+                event.prevent_default();
+            }
+        });
+    }
     on(sky, "click", false, move |event: MouseEvent| {
         let Some(element) = target(&event).filter(is_ground) else {
             return;
@@ -378,13 +387,25 @@ fn keys(world: World, hands: StoredValue<Hands, LocalStorage>) {
 
 const TEXTS: &str = "input, textarea, select, [contenteditable='true']";
 
+/// Whether the focus is in something that wants every key, like a terminal.
+fn keeps_keys(event: &KeyboardEvent) -> bool {
+    target(event)
+        .and_then(|element| element.closest("[data-keys='own']").ok().flatten())
+        .is_some()
+}
+
 /// The keys that work wherever the focus is.
 fn leads_out(world: World, event: &KeyboardEvent) -> bool {
     let command = event.ctrl_key() || event.meta_key();
     let key = event.key();
     match key.as_str() {
         "F8" => flag::next(world, event.shift_key()),
-        "k" | "K" | " " if command && !event.alt_key() && !event.shift_key() => {
+        "k" | "K" | " "
+            if command
+                && !event.alt_key()
+                && !event.shift_key()
+                && !(key == " " && keeps_keys(event)) =>
+        {
             world.asking.begin_again(world);
         }
         "Escape" if event.shift_key() => world.escape(),
@@ -412,7 +433,7 @@ fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &Keyboard
             .and_then(|element| element.closest(selector).ok().flatten())
             .is_some()
     };
-    if inside("[data-keys='own']") {
+    if keeps_keys(event) {
         return false;
     }
     let command = event.ctrl_key() || event.meta_key();

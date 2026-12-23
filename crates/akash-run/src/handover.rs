@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
-    blocks::{BLOCKS, Edits, lines},
+    blocks::{BLOCKS, Compared, Data, Edits, lines},
     copy::{Copy, No, Tried, below},
     store::{Store, Versions, digest_of},
     tools::{Effect, SAID, Then, lines_of, said},
@@ -403,6 +403,12 @@ fn together(sentences: &[Sentence], named: &[BTreeSet<usize>]) -> Vec<BTreeSet<u
 }
 
 impl ChangedFile {
+    /// Against what the project has under this name.
+    pub fn compared<'a>(&'a self, now: Data<'a>) -> Compared<'a> {
+        let (start, agent) = (&self.versions.start, &self.versions.agent);
+        Compared::new(start.as_deref(), agent.as_deref(), now, self.edits.clone())
+    }
+
     fn list(&self, text: &mut String) {
         let start = lines(self.versions.start.as_deref());
         let agent = lines(self.versions.agent.as_deref());

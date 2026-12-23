@@ -219,9 +219,11 @@ fn keystrokes() {
                 seq: 0,
                 query,
                 utc_offset_min: TODAY.offset,
+                ..GlanceRequest::default()
             };
+            let here = super::offers::here("");
             let start = Instant::now();
-            agent.glance(&ask).unwrap();
+            agent.glance(&ask, here).unwrap();
             let took = start.elapsed().as_secs_f64() * 1000.0;
             times.push(took);
             slowest.push((took, ask.query));
