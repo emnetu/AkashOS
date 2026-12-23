@@ -500,15 +500,12 @@ async fn git_never_discovers_a_parent_or_follows_a_gitdir_pointer() {
         })
         .await
         .unwrap();
+    // On a busy computer a page can end before it has found anything.
     let mut matches = page.matches;
     while let Some(cursor) = page.cursor {
-        page = workspace
-            .search_more(akash_proto::SearchMore {
-                project_id: project.project_id.clone(),
-                cursor,
-            })
-            .await
-            .unwrap();
+        let project_id = project.project_id.clone();
+        let more = akash_proto::SearchMore { project_id, cursor };
+        page = workspace.search_more(more).await.unwrap();
         matches.extend(page.matches);
     }
     assert!(matches!(

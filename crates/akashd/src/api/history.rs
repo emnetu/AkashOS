@@ -1,7 +1,8 @@
-//! Deleting an item, what changed, and taking a change back.
+//! Changing one setting, deleting an item, what changed, and taking a change back.
 
 use akash_proto::{
-    Actor, History, HistoryQuery, HistoryVersion, ItemId, PastChange, Placement, UndoOutcome,
+    Actor, ChangeSetting, History, HistoryQuery, HistoryVersion, ItemId, PastChange, Placement,
+    UndoOutcome,
 };
 use axum::{
     Json,
@@ -10,13 +11,29 @@ use axum::{
     routing::{delete, get, post},
 };
 
-use super::{Routes, Shared, wait};
-use crate::reply::{Fault, Reply};
+use super::{Routes, SMALL, Shared, unusable, wait};
+use crate::reply::{Body, Fault, Reply};
 
 pub(super) fn routes(api: Routes) -> Routes {
-    api.route("/api/item/{id}", delete(remove))
+    api.route("/api/setting", post(set).layer(SMALL))
+        .route("/api/item/{id}", delete(remove))
         .route("/api/history", get(history))
         .route("/api/history/{seq}/undo", post(undo))
+}
+
+async fn set(
+    State(services): Shared,
+    Body(change): Body<ChangeSetting>,
+) -> Reply<Json<Option<PastChange>>> {
+    if !change.to.usable() {
+        return Err(unusable());
+    }
+    wait(services, move |services| {
+        let _alone = services.alone();
+        let person = services.fs.by(Actor::Person);
+        Ok(Json(person.set(change.to, change.continues)?))
+    })
+    .await
 }
 
 async fn remove(State(services): Shared, Path(id): Path<ItemId>) -> Reply<Json<PastChange>> {

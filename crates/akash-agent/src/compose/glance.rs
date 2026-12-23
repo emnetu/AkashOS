@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use akash_cards::MAX_TITLE;
-use akash_proto::{Glance, Hit};
+use akash_proto::{Glance, Hit, WhyNot};
 
 use crate::{
     gather::{Answer, Gap, Recent, world::World},
@@ -17,6 +17,7 @@ use crate::{
         lexicon::{Sense, lexicon},
         words::{Word, stem},
     },
+    offer::not_possible,
 };
 
 use super::text::short;
@@ -103,8 +104,14 @@ impl Answer {
         let fits = |line: &String| !line.is_empty() && self.plain(line, 2 * MAX_TITLE);
         let headline = Some(said.headline).filter(fits);
         let headline = headline.or_else(|| said.lines.iter().find(|l| fits(l)).map(|l| short(l)));
+        // What was named stays beside it: "AkashOS can't print yet", and the floor plan.
+        let offers = match self.gap {
+            Some(Gap::Cannot(what)) => vec![not_possible(what, WhyNot::Yet)],
+            _ => vec![],
+        };
         Glance {
             seq,
+            offers,
             headline,
             detail: said.detail.filter(|line| self.plain(line, 4 * MAX_TITLE)),
             hits: self.best_hits(),

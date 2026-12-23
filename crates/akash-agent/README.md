@@ -4,6 +4,12 @@
 items to show, unless the request explicitly asks for local composition. A
 provider failure is a notice, not a silent switch to local output.
 
+`Glance::offers` is what the words ask to be done: "make it dark", "go to harbor",
+"start an agent to fix the login". `src/offer.rs` reads them, and **a sentence is an
+instruction only when every word of it belongs to that instruction**, so "what does dark
+mode do in this project?" offers nothing. An offer does nothing by itself. Say what should
+be offered, and what must not be, in `src/tests/offers.txt`.
+
 ## Connections
 
 - **Claude:** a Claude Console API key for `claude-haiku-5-5`. Anthropic

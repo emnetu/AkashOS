@@ -101,7 +101,7 @@ pub fn next(world: World, backwards: bool) {
 }
 
 /// Goes to a need, with the first answer ready to be pressed.
-fn show(world: World, place: Place, need: &Need) {
+pub fn show(world: World, place: Place, need: &Need) {
     // A trip through different kinds of need still has just one way back.
     if let Some((id, Why::Opened(key))) = world.flag.current(world)
         && id != need.id
@@ -153,9 +153,16 @@ pub fn Mark() -> impl IntoView {
     }
 }
 
+fn clock(world: World) -> Clock {
+    Clock {
+        now_ms: world.shell.now_ms.get(),
+        offset_min: world.shell.offset_min,
+    }
+}
+
 // A project's line already counts the agents. Open the whole decision rather
 // than offering a shortcut that would only answer the first of several runs.
-fn run_action(need: &Need) -> Option<&'static str> {
+pub fn run_action(need: &Need) -> Option<&'static str> {
     matches!(need.from, NeedFrom::Run { .. }).then(|| {
         if need
             .offers
@@ -167,13 +174,6 @@ fn run_action(need: &Need) -> Option<&'static str> {
             "See the question"
         }
     })
-}
-
-fn clock(world: World) -> Clock {
-    Clock {
-        now_ms: world.shell.now_ms.get(),
-        offset_min: world.shell.offset_min,
-    }
 }
 
 // The service can append an agent's sentence to a Git conflict. Only the file
@@ -197,7 +197,7 @@ fn changed(line: &str) -> Option<(&str, &str)> {
     changed.then_some((files, rest))
 }
 
-/// How a place stands.
+/// How a place stands, the files that changed, and the way into what its agents ask.
 #[component]
 pub fn Standing(place: Place) -> impl IntoView {
     let world = World::expect();
@@ -220,7 +220,7 @@ pub fn Standing(place: Place) -> impl IntoView {
             })
         };
         view! {
-            <button class="link" style="color:var(--action);display:inline;white-space:normal"
+            <button class="link" style="display:inline;white-space:normal"
                 on:click=press>{files.to_owned()}</button>{rest.to_owned()}
         }
         .into_any()

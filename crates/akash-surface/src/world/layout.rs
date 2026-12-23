@@ -16,7 +16,10 @@ pub const FRAME: Size = Size {
     w: 1296.0,
     h: 704.0,
 };
-/// Below this the short forms take over from the places themselves.
+/// How far away one stands to see everything. The sheet that shows it is laid out in screen
+/// pixels and drawn larger by as much, so its text is sharp from there.
+pub const FAR: f64 = 0.25;
+/// Below this the sheet takes over from the places themselves.
 pub const NEAR: f64 = 0.42;
 /// Text drawn smaller than this isn't worth reading, so a thing shows its short form.
 pub const READABLE: f64 = 0.68;
