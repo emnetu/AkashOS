@@ -15,7 +15,7 @@ use web_sys::{
 use super::{
     areas, flag, focus,
     focus::Why,
-    help, keys, layout,
+    help, keys,
     state::{At, Thing, World},
     thing::{is_ground, scrolls},
 };
@@ -79,7 +79,7 @@ pub fn listen(world: World, sky: HtmlElement) {
         let Some(element) = target(&event) else {
             return;
         };
-        world.trail.left(None);
+        world.trail.left(world, None);
         if world.trail.is_own() {
             return;
         }
@@ -91,6 +91,9 @@ pub fn listen(world: World, sky: HtmlElement) {
         if world.at.get_untracked() != at {
             focus::remember(world);
             world.at.set(at);
+            if at.thing.is_some() {
+                world.begun(at.place);
+            }
         }
         if !world.trail.by_hand.get_value() {
             bring_into_sight(world, at);
@@ -107,7 +110,7 @@ pub fn listen(world: World, sky: HtmlElement) {
             .and_then(|next| next.dyn_into::<Element>().ok())
             .is_some_and(|next| next.closest(".w-world").ok().flatten().is_some());
         if !stays {
-            world.trail.left(Some(element));
+            world.trail.left(world, Some(element));
         }
     });
 }
@@ -122,6 +125,7 @@ fn works(world: World, element: &Element, writes: bool) {
         return;
     };
     world.trail.works_in(world, thing);
+    world.begun(world.thing(thing).and_then(|thing| thing.place));
     if writes && let Some(thing) = world.thing(thing) {
         let rect = world.rect(thing);
         let view = world.view;
@@ -152,7 +156,7 @@ fn bring_into_sight(world: World, at: At) {
             let Some(place) = world.place(place) else {
                 return;
             };
-            layout::frame(place.spot.get_untracked())
+            world.frame(place)
         }
         _ => return,
     };

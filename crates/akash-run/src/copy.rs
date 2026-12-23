@@ -4,7 +4,10 @@
 //! Everything else is read from the project at that moment, through the kernel, which
 //! follows no links. Nothing here writes to the project.
 
-use std::{collections::BTreeMap, io::ErrorKind};
+use std::{
+    collections::BTreeMap,
+    io::{self, ErrorKind},
+};
 
 use akash_diff::line_diff;
 use akash_kernel::{Project, check_project_path, private_project_folder, private_project_path};
@@ -312,16 +315,38 @@ pub(crate) fn look(project: &dyn Project, path: &str) -> Result<(Found, bool), O
     Ok((Found::Folder, built))
 }
 
-/// What the project has under exactly this name now, and whether it can be executed.
-/// The error is one sentence for the person.
-pub(crate) fn now_in(project: &dyn Project, path: &str) -> Result<Option<(Vec<u8>, bool)>, String> {
-    match look(project, path) {
+/// What the project has under a name, and whether it can be executed. `None` when there is
+/// nothing. The error is one sentence for the person.
+pub(crate) type Now = Result<Option<(Vec<u8>, bool)>, String>;
+
+/// What it has under exactly this name now.
+pub(crate) fn now_in(project: &dyn Project, path: &str) -> Now {
+    let found = look(project, path);
+    now(found, || project.read_tracked(path, FILE_BYTES))
+}
+
+/// As [`now_in`], for a file that a result went into. Git may leave it out since, and then its
+/// name can make it private. So this is only for taking the result out again, never for showing
+/// what is in it.
+pub(crate) fn now_in_applied(project: &dyn Project, path: &str) -> Now {
+    let found = match look(project, path) {
+        Err(Obstacle::Private) if !private_project_path(path) => Ok((Found::File, false)),
+        found => found,
+    };
+    now(found, || project.reader().read_private(path, FILE_BYTES))
+}
+
+fn now(
+    found: Result<(Found, bool), Obstacle>,
+    read: impl FnOnce() -> io::Result<(Vec<u8>, Option<bool>)>,
+) -> Now {
+    match found {
         Ok((Found::File, _)) => {}
         Ok((Found::Nothing, _)) => return Ok(None),
         Ok((Found::Folder, _)) => return Err("There is a folder with this name now.".into()),
         Err(obstacle) => return Err(obstacle.sentence()),
     }
-    match project.read_tracked(path, FILE_BYTES) {
+    match read() {
         Ok((data, executable)) => Ok(Some((data, executable.unwrap_or(false)))),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) if e.kind() == ErrorKind::FileTooLarge => {

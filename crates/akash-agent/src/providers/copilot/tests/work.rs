@@ -461,6 +461,22 @@ async fn stopping_and_signing_out_end_a_copilot_agent_in_mid_sentence() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn copilot_may_take_minutes_to_start_for_an_agent_but_not_forever() {
+    let [connect, create] = ["connect", "session.create"];
+    let slowly = Late(Duration::from_secs(150));
+    let [hears] = playing(finish().into());
+    run(
+        &[(connect, slowly.clone()), (create, slowly), hears],
+        RunState::Ready,
+    )
+    .await;
+    for step in [connect, create] {
+        let (failed, _) = run(&[(step, Silence)], RunState::Failed).await;
+        assert!(why(&failed).starts_with("Copilot didn't answer for too long."));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_question_can_wait_for_hours_but_a_silent_model_cannot() {
     let question = json!({
         "doing": "Changing the hours.", "sentence": "On Saturdays the shop opens at ___.",

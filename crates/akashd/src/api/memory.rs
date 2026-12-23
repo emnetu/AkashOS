@@ -93,7 +93,7 @@ async fn leave(State(s): Shared, _: Body<Empty>) -> Reply<Json<Vec<Remembered>>>
 
 async fn consent(State(s): Shared, Body(choice): Body<MemoryConsent>) -> Reply<Response> {
     access(s.clone(), move |m| {
-        if !choice.enabled {
+        if !choice.notices() {
             s.conversation.cancel();
         }
         m.set_consent(choice)?;

@@ -7,7 +7,7 @@ use akash_proto::{Run, RunState, RunStep, RunStepKind};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::{Body, Here, State, project, waiting::Asked};
+use super::{Body, Here, State, WHOLE, project, waiting::Asked};
 use crate::world::agents::reader;
 
 const BEGIN: &str = "Working out what to read";
@@ -114,7 +114,7 @@ pub fn Reading(body: Body) -> impl IntoView {
             <p class="w-answer-far line">
                 <span>{move || read().map(files)}</span>
                 <Show when=move || state.get() == RunState::NeedsYou>
-                    <button type="button" class="secondary" on:click=answer>
+                    <button type="button" class="secondary" data-field=WHOLE on:click=answer>
                         "See the question"
                     </button>
                 </Show>
@@ -122,6 +122,7 @@ pub fn Reading(body: Body) -> impl IntoView {
                     <button
                         type="button"
                         class="link"
+                        data-field=WHOLE
                         on:click=move |_| body.begin(world, false, || {})
                     >
                         "Ask again"
@@ -131,6 +132,7 @@ pub fn Reading(body: Body) -> impl IntoView {
                     type="button"
                     class="link"
                     aria-keyshortcuts="F9"
+                    data-field=WHOLE
                     data-soon=move || (!moment.get()).then_some("")
                     on:click=turn
                 >
