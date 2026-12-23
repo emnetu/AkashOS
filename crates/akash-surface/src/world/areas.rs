@@ -38,6 +38,11 @@
 //! `world.trail.step(world, leave)` before you change it. `Esc` then calls `leave`, which puts
 //! back what was there, and the view, the focus and the caret follow.
 //!
+//! **The heading of a project.** Each part of it has its own room: the name with your `ways`
+//! at the end of its line, the sentence, and the line of an agent (`ProjectLine`). Give the
+//! frame what belongs there instead of moving it up from a thing, where it would lie over
+//! the others. `e2e/world/room.test.mjs` finds whatever can be pressed and is covered.
+//!
 //! **Something that changes by itself.** Ask for it in `wants`, with the last cursor you
 //! have, and take it in `hears`. Call `world.stream.listen_again()` when you want something
 //! else. Never open a connection of your own that stays open.
@@ -136,6 +141,12 @@ pub fn first_start(world: World) -> Option<AnyView> {
     (!world.sample).then(|| system::connect::first_start(world).into_any())
 }
 
+/// The ways to every file of a project, while none is open in it. They stand on the line
+/// with its name and have that end of it to themselves.
+pub fn ways(world: World, place: Place) -> Option<AnyView> {
+    (!world.sample).then(|| work::ways(world, place)).flatten()
+}
+
 /// The way to any file, at the right end of a heading: of one project, or of all of them.
 pub fn find_file(world: World, place: Option<Place>) -> Option<AnyView> {
     work::find_file(world, place)
@@ -147,6 +158,11 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         .and_then(|deed| agents::run(world, deed))
         .and_then(|deed| work::run(world, deed))
         .and_then(|deed| answers::run(world, deed))
+}
+
+/// Whether this window has anything that it could be about. If not, nobody hears of it.
+pub fn knows(deed: &Deed) -> bool {
+    system::knows(deed)
 }
 
 /// What nobody here carries out yet. It finishes "This window can't …". The service may offer
