@@ -1,9 +1,10 @@
 //! An answer that rests on records: its sentence, the parts that prove it, and where all of
 //! it is from.
 
+mod quotes;
 mod table;
 
-use akash_proto::{Evidence, Part, RecordId, Shows};
+use akash_proto::{Evidence, FieldName, Part, RecordId, Shows, Value};
 use leptos::prelude::*;
 
 use super::{
@@ -13,8 +14,18 @@ use super::{
 };
 use crate::canvas::cards::format::{Clock, typeset};
 
-/// The sentence that answers. Words in it that stand for something known lead there.
-pub fn sentence(title: &str, evidence: &Evidence) -> impl IntoView + use<> {
+/// The sentence that answers. Words in it that stand for something known lead there. If
+/// somebody else gave the answer, it's their sentence, and it stands in quotation marks.
+pub fn sentence(title: &str, evidence: &Evidence) -> AnyView {
+    if let Some(said) = quoted(evidence) {
+        let size = size(said);
+        return view! {
+            <h1 data-size=size>
+                <q dir="auto">{quotes::words(said)}</q>
+            </h1>
+        }
+        .into_any();
+    }
     let title = typeset(title);
     let size = size(&title);
     let words = pieces(&title, evidence).into_iter().map(|(text, way)| {
@@ -23,7 +34,27 @@ pub fn sentence(title: &str, evidence: &Evidence) -> impl IntoView + use<> {
         };
         view! { <Drill way>{text}</Drill> }.into_any()
     });
-    view! { <h1 data-size=size>{words.collect_view()}</h1> }
+    view! { <h1 data-size=size>{words.collect_view()}</h1> }.into_any()
+}
+
+/// The heading of an answer that somebody else gave.
+pub fn quoted(evidence: &Evidence) -> Option<&str> {
+    quotes::answer(evidence).0
+}
+
+/// How long somebody else took for the answer, if it's theirs and that is known.
+pub fn took(evidence: &Evidence) -> Option<Option<u64>> {
+    let first = evidence.reply.first()?;
+    let record = evidence.records.iter().find(|record| record.id == *first)?;
+    Some(match record.known(FieldName::Took) {
+        Some(Value::Span { ms }) => Some(*ms),
+        _ => None,
+    })
+}
+
+/// The rest of what they answered.
+pub fn more(evidence: &Evidence) -> impl IntoView + use<> {
+    quotes::more(evidence)
 }
 
 fn pieces(title: &str, evidence: &Evidence) -> Vec<(String, Option<Way>)> {
@@ -70,15 +101,21 @@ pub fn parts(evidence: &Evidence) -> impl IntoView + use<> {
 }
 
 fn piece(part: &Part, evidence: &Evidence, main: bool) -> impl IntoView + use<> {
+    // The main part's sentence is the title, unless that is only the question.
+    let says = part.says.as_deref();
     let head = Head {
-        says: part.says.as_deref().filter(|_| !main).map(typeset),
+        says: (says.filter(|_| !main || !evidence.reply.is_empty())).map(typeset),
         about: None,
     };
     let part = part.clone();
     let (shows, drawn) = match part.shows {
         Shows::Table => (
             "table",
-            view! { <table::Rows head part evidence=evidence.clone() /> },
+            view! { <table::Rows head part evidence=evidence.clone() /> }.into_any(),
+        ),
+        Shows::Quotes => (
+            "quotes",
+            view! { <quotes::Quotes head part evidence=evidence.clone() /> }.into_any(),
         ),
     };
     view! {
@@ -117,10 +154,19 @@ pub fn width(evidence: &Evidence) -> f64 {
     }
 }
 
-/// How high the parts will be, roughly.
+/// How high everything below the heading will be, roughly.
 pub fn height(evidence: &Evidence) -> f64 {
-    let rows = evidence.parts.iter().map(|part| part.rows.len().min(12));
-    rows.map(|rows| 90.0 + 48.0 * rows as f64).sum()
+    let parts = evidence.parts.iter().map(|part| {
+        let row = match part.shows {
+            Shows::Table => 48.0,
+            Shows::Quotes => 72.0,
+        };
+        90.0 + row * part.rows.len().min(12) as f64
+    });
+    let lines = |text: &str| 1 + text.chars().count() / 90;
+    let more = quotes::answer(evidence).1;
+    let more: usize = more.into_iter().map(lines).sum();
+    parts.sum::<f64>() + 28.0 * more as f64
 }
 
 #[cfg(test)]
