@@ -486,6 +486,8 @@ pub struct RunPlan {
     pub about: Option<RunAbout>,
     #[serde(default)]
     pub may_change: MayChange,
+    #[serde(default)]
+    pub others: u32,
     /// `None` as long as nobody is chosen.
     #[serde(default)]
     pub with: Option<RunWith>,
@@ -513,6 +515,8 @@ pub struct RunPreview {
     /// One sentence when AkashOS can't see all rules about what to ignore. An agent can get
     /// what only those leave out.
     pub blind_spot: Option<String>,
+    /// When it may start others: how many can be at work at once, and what that takes.
+    pub crowd: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -531,6 +535,8 @@ pub struct RunHurdle {
 pub enum RunGap {
     About,
     MayChange,
+    /// This agent can't start others, or not so many.
+    Others,
     With,
     /// Nothing in the plan. There are too many runs.
     Room,

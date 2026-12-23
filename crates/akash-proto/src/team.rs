@@ -166,10 +166,17 @@ pub struct MadeList {
 #[serde(transparent)]
 pub struct MadeId(pub String);
 
+/// The same in every version of a file, whichever agent in its copy writes it. A newer one with
+/// the same mark takes the place of the one before.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MadeFile(pub String);
+
 /// Everything a wall of pictures says about one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Made {
     pub made_id: MadeId,
+    pub file: MadeFile,
     pub at_ms: i64,
     pub path: String,
     pub what: MadeWhat,
@@ -187,8 +194,6 @@ pub struct Made {
     pub step: u32,
     /// Counts on when the file is written again, also by another agent in the same copy.
     pub version: u32,
-    /// The version whose place this one takes. It can't be fetched any more.
-    pub replaces: Option<MadeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,7 +209,9 @@ pub enum MadeWhat {
 }
 
 /// `POST /api/run/picture`: answers with a PNG, JPEG or WebP picture. AkashOS draws it from
-/// what the agent wrote, also from an SVG. The window never gets the agent's own bytes.
+/// what the agent wrote, also from an SVG. The window never gets the agent's own bytes. 404
+/// when there is a newer version, or when an agent has deleted the file. That one isn't listed
+/// any more either.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PictureOf {
@@ -223,7 +230,7 @@ pub enum PictureSize {
     Whole,
 }
 
-/// `POST /api/run/page`: answers with [`MadePage`].
+/// `POST /api/run/page`: answers with [`MadePage`], or with 404 as `/api/run/picture`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageOf {
