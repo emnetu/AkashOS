@@ -152,9 +152,9 @@ fn style(picture: &Picture) -> String {
     let foot = picture.height - picture.base;
     let beside = picture.goal.iter().chain(&picture.scale);
     let beside = beside.map(|mark| mark.text.chars().count()).max();
-    let beside = beside.map_or(0.0, |letters| letters as f64 * 0.56 + 0.9);
+    let beside = beside.map_or(0.0, |letters| letters as f64 * 7.3 + 10.0);
     let mut style = format!(
-        "height:{:.0}px;--foot:{foot:.0}px;--beside:{beside:.1}em;",
+        "height:{:.0}px;--foot:{foot:.0}px;--beside:{beside:.0}px;",
         picture.height
     );
     if let Form::Piles { wide, narrow, each } = picture.form {
@@ -174,11 +174,11 @@ fn above(picture: &Picture, value: f64, y: f64) -> String {
 
 /// What the days stand on, and what they are measured by.
 fn ground(picture: &Picture) -> impl IntoView + use<> {
-    let line = |mark: &Mark, class: &'static str| {
+    let line = |mark: &Mark, name: Option<&'static str>| {
         let up = above(picture, mark.value, mark.y);
         view! {
-            <i class=class style=format!("bottom:{up}")>
-                <span>{mark.text.clone()}</span>
+            <i class="rung" class:goal=name.is_some() style=format!("bottom:{up}")>
+                <span>{name.map(|name| view! { {name} " " <br /> })} {mark.text.clone()}</span>
             </i>
         }
     };
@@ -187,10 +187,10 @@ fn ground(picture: &Picture) -> impl IntoView + use<> {
         let place = format!("left:{from:.3}%;width:{wide:.3}%;bottom:var(--foot)");
         view! { <i class="rung" style=place></i> }
     });
-    let scale = picture.scale.iter().map(|mark| line(mark, "rung"));
-    let goal = picture.goal.as_ref().map(|mark| line(mark, "rung goal"));
+    let scale = picture.scale.iter().map(|mark| line(mark, None));
+    let goal = picture.goal.as_ref().map(|mark| line(mark, Some("Goal")));
     view! {
-        <div class="ground" aria-hidden="true">
+        <div aria-hidden="true">
             {stretches.collect_view()} {scale.collect_view()} {goal}
         </div>
     }
@@ -287,13 +287,15 @@ fn words(picture: &Picture) -> impl IntoView + use<> {
         .iter()
         .filter_map(|named| named.value.as_ref());
     let longest = longest.map(|value| value.chars().count()).max();
-    let roomy = longest.is_some_and(|letters| (letters * picture.named.len()) as f64 * 7.8 > 372.0);
+    let longest = longest.unwrap_or_default();
+    let roomy = (longest * picture.named.len()) as f64 * 7.8 > 372.0;
+    let long = longest > 7;
     let named = picture.named.iter().map(|named| {
         let place = format!("left:{:.3}%;top:{:.0}px", named.x * 100.0, under + 7.0);
         let value = named.value.clone();
         view! {
             <span class="at" style=place>
-                {value.map(|value| view! { <b class:roomy=roomy>{value}</b> })}
+                {value.map(|value| view! { <b class:roomy=roomy class:long=long>{value}</b> })}
                 {named.text.clone()}
             </span>
         }

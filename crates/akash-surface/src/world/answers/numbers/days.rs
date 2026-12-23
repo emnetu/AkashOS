@@ -13,8 +13,8 @@ use crate::{
 };
 
 const HEIGHT: f64 = 236.0;
-/// Room above the highest day for its value.
-const TOP: f64 = 30.0;
+/// Room above the highest day: for its value, unless that stands below it.
+const TOP: [f64; 2] = [30.0, 10.0];
 /// Room at both ends of a line, so that its last day isn't cut in half.
 const EDGE: f64 = 12.0;
 const DAY: i64 = 86_400_000;
@@ -57,7 +57,7 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     }
     let roomy = usize::from(window.days) <= ROOMY;
     let under = HEIGHT - if roomy { 48.0 } else { 28.0 };
-    let frame = Frame::new(WIDE, HEIGHT).inset(TOP, 0.0, HEIGHT - under, 0.0);
+    let frame = Frame::new(WIDE, HEIGHT).inset(TOP[usize::from(roomy)], 0.0, HEIGHT - under, 0.0);
     let bars = Bars::of(metric, window, frame, 3.0)?;
     let standing = variant == "bars" || window.days <= 14 && metric.rollup != Rollup::Last;
     let form = piles(metric, &bars).or(standing.then_some(Form::Columns));
@@ -166,7 +166,7 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
         goal: goal.map(|(y, text)| Mark {
             value: bars.aim.as_ref().and(metric.goal).unwrap_or_default(),
             y,
-            text: format!("Goal {text}"),
+            text,
         }),
         told: if roomy {
             Vec::new()

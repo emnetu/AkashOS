@@ -71,12 +71,12 @@
   .daily b { display:block; }
   .rung { left:0; right:0; height:1px; background:var(--edge); }
   .rung:has(span) { background:var(--rule); }
-  .rung span { position:absolute; left:100%; padding-left:.6em; transform:translateY(-50%); color:var(--quiet); font-size:var(--size-meta); font-style:normal; line-height:1; white-space:nowrap; font-variant-numeric:lining-nums tabular-nums; }
+  .rung span { position:absolute; left:100%; padding-left:.6em; transform:translateY(-50%); color:var(--quiet); font-size:var(--size-meta); font-style:normal; line-height:var(--leading-name); white-space:nowrap; font-variant-numeric:lining-nums tabular-nums; }
   .rung.goal { background:var(--faint); }
   .rung.goal span { color:var(--ink); }
   .pile { bottom:var(--foot); height:calc(var(--n) / var(--row) * var(--up)); color:var(--thread); opacity:.6; }
-  .pile::before, .pile::after { content:""; position:absolute; left:0; bottom:0; width:100%; height:calc(round(down, var(--n) / var(--row), 1) * var(--up)); background:radial-gradient(circle closest-side, currentColor min(74%, 2.6px), transparent calc(min(74%, 2.6px) + .6px)) left bottom / calc(100% / var(--row)) var(--up); }
-  .pile::after { --left:mod(var(--n), var(--row)); bottom:calc(round(down, var(--n) / var(--row), 1) * var(--up)); width:calc(var(--left) / var(--row) * 100%); height:var(--up); background-size:calc(100% / var(--left)) var(--up); }
+  .pile::before, .pile::after { --side:min(100%, var(--row) * var(--up) * 1.12); --dot:min(76%, 3.4px); content:""; position:absolute; left:calc(50% - var(--side) / 2); bottom:0; width:var(--side); height:calc(round(down, var(--n) / var(--row), 1) * var(--up)); background:radial-gradient(circle closest-side, currentColor var(--dot), transparent calc(var(--dot) + .6px)) left bottom / calc(100% / var(--row)) var(--up); }
+  .pile::after { --left:mod(var(--n), var(--row)); bottom:calc(round(down, var(--n) / var(--row), 1) * var(--up)); width:calc(var(--side) * var(--left) / var(--row)); height:var(--up); background-size:calc(100% / var(--left)) var(--up); }
   .pile.main { color:var(--ink); }
   .column { box-sizing:border-box; min-height:2.5px; margin-top:-1.25px; border-top:2.5px solid var(--ink); border-radius:2px 2px 0 0; background:color-mix(in srgb, var(--dust) 20%, transparent); }
   .column.below { border-top:0; border-bottom:2.5px solid var(--ink); border-radius:0 0 2px 2px; }
@@ -292,6 +292,7 @@
 
   /* Beside your work: 420 px and less. Measured in text, so larger text gets this form earlier. */
   @container (max-width:22em) { .at.near { display:none; } }
+  @container (max-width:44em) { .daily .long { font-size:var(--size-meta); } }
   @container (max-width:29em) {
     .compare li { grid-template-columns:minmax(0,1fr) auto; row-gap:var(--space-1); }
     .compare ul { display:block; }
@@ -310,7 +311,7 @@
     .web { grid-template-columns:minmax(0,27%) minmax(0,17%) minmax(0,1fr); column-gap:var(--space-2); }
     .daily { --row:var(--narrow); margin-right:0; }
     .rung span { left:auto; right:0; padding:0 0 2px; transform:translateY(-100%); }
-    .daily .roomy, .by-day .near { display:none; }
+    .daily .roomy, .by-day .near, .rung br { display:none; }
     .several .numbers { grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--space-4); }
     .several li { row-gap:var(--space-2); }
     .several li > .plot { grid-column:1/-1; order:1; }
@@ -341,10 +342,7 @@
   .table td.strong { color: var(--ink); font-weight: var(--weight-action); }
   .table td.missing { color: var(--quiet); font-weight: var(--weight-body); }
 
-  .link { color: var(--body); }
-  .link:is(:hover, :focus-visible) { color: var(--action); }
   :is(.primary, .secondary) { font: var(--weight-action) var(--size-control)/1 var(--plain); }
   .primary, .primary:hover:not(:disabled) { color: var(--on-action); }
-  .secondary, .secondary:hover:not(:disabled) { color: var(--ink); }
   :is(.flag, .needs) { color: var(--needs); font-weight: var(--weight-action); }
 }
