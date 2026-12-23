@@ -1,7 +1,7 @@
 //! One number with its reason: the value large, what it is, and what it comes from.
 
 use akash_figures::{Part, Written};
-use leptos::prelude::*;
+use leptos::{either::Either, prelude::*};
 
 use super::{
     breakable,
@@ -72,14 +72,19 @@ pub fn Number(
     /// It is the whole answer.
     main: bool,
 ) -> impl IntoView {
-    let level = if main { "1" } else { "3" };
+    let says = view! {
+        {figure}
+        " "
+        <span class="says">{says}</span>
+    };
+    let says = if main {
+        Either::Left(view! { <h1>{says}</h1> })
+    } else {
+        Either::Right(view! { <h3>{says}</h3> })
+    };
     view! {
         <section class="part number">
-            <div role="heading" aria-level=level>
-                {figure}
-                " "
-                <span class="says">{says}</span>
-            </div>
+            {says}
             {more.map(|more| view! { <p class="because">{more}</p> })}
             {aim.map(|aim| view! { <Track aim /> })}
             {(!lines.is_empty()).then(|| view! { <Facts lines /> })}

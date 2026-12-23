@@ -34,7 +34,10 @@ pub fn stack(head: Head, items: Vec<Item>, alone: bool, room: f64) -> AnyView {
     };
     let sheets = notes(items).enumerate().map(|(place, (text, item))| {
         let (shown, more) = glance(&text);
-        let height = 4 + shown.lines().map(|line| 1 + line.chars().count() / 30).sum::<usize>();
+        let height = 4 + shown
+            .lines()
+            .map(|line| 1 + line.chars().count() / 30)
+            .sum::<usize>();
         (height, (place, item, shown, more))
     });
     let columns = share_out(sheets, columns).into_iter().map(|sheets| {
@@ -114,7 +117,9 @@ fn block(block: Block<'_>) -> AnyView {
         Block::Words(text) => view! { <p>{typeset(text)}</p> }.into_any(),
         Block::Aside(text) => view! { <p class="aside">{typeset(text)}</p> }.into_any(),
         Block::List(lines) => {
-            let lines = lines.into_iter().map(|line| view! { <li>{typeset(line)}</li> });
+            let lines = lines
+                .into_iter()
+                .map(|line| view! { <li>{typeset(line)}</li> });
             view! { <ul>{lines.collect_view()}</ul> }.into_any()
         }
         Block::Sum(lines) => {

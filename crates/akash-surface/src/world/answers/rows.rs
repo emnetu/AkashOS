@@ -1,8 +1,8 @@
 //! Anything as a table: every kind of item with the facts that matter about it. This is
 //! what is shown when nothing better is known, so it is never just a list of titles.
 
-use akash_proto::{Item, ItemBody, ItemKind, Metric, Person};
 use akash_figures::{Now, Reading, Window, Written};
+use akash_proto::{Item, ItemBody, ItemKind, Metric, Person};
 use leptos::prelude::*;
 
 use super::{
@@ -71,12 +71,7 @@ fn columns(kind: Option<ItemKind>) -> Vec<Column> {
             words("By"),
             Column::time("Edited"),
         ],
-        Some(ItemKind::Event) => vec![
-            words("What"),
-            words("When"),
-            words("Where"),
-            words("With"),
-        ],
+        Some(ItemKind::Event) => vec![words("What"), words("When"), words("Where"), words("With")],
         None => vec![words("What"), words("Kind"), Column::time("Edited")],
     }
 }
@@ -87,11 +82,7 @@ fn cells(item: &Item, same: bool, clock: Clock) -> Vec<Cell> {
     let stamp = |ms: i64| Cell::sorted(clock.stamp(ms), ms as f64);
     if !same {
         let kind = noun(Some(item.kind()), 1);
-        return vec![
-            Cell::text(title),
-            Cell::text(kind),
-            stamp(item.updated_ms),
-        ];
+        return vec![Cell::text(title), Cell::text(kind), stamp(item.updated_ms)];
     }
     match &item.body {
         ItemBody::Email(mail) => vec![
@@ -102,7 +93,11 @@ fn cells(item: &Item, same: bool, clock: Clock) -> Vec<Cell> {
             stamp(mail.sent_ms),
         ],
         ItemBody::Note(note) => {
-            let begins = note.text.lines().map(str::trim).find(|line| !line.is_empty());
+            let begins = note
+                .text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty());
             vec![
                 Cell::text(title),
                 begins.map_or_else(
@@ -248,11 +243,27 @@ mod tests {
 
     #[test]
     fn sizes_keep_two_figures_and_never_reach_a_thousand() {
-        let written = [1, 640, 1_000, 48_213, 999_499, 999_500, 24_800_000, 3_100_000_000];
+        let written = [
+            1,
+            640,
+            1_000,
+            48_213,
+            999_499,
+            999_500,
+            24_800_000,
+            3_100_000_000,
+        ];
         assert_eq!(
             written.map(size),
             [
-                "1 byte", "640 bytes", "1.0 KB", "48 KB", "999 KB", "1.0 MB", "25 MB", "3.1 GB"
+                "1 byte",
+                "640 bytes",
+                "1.0 KB",
+                "48 KB",
+                "999 KB",
+                "1.0 MB",
+                "25 MB",
+                "3.1 GB"
             ]
         );
     }

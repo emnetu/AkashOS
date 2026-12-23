@@ -21,14 +21,10 @@ mod moments;
 mod number;
 mod plot;
 mod table;
+mod text;
 
 use leptos::{either::EitherOf3, prelude::*};
 
-pub use change::{Few, Many, Point, Stroke};
-pub use compare::{Bar, Compare};
-pub use moments::{Mark, Moment, Moments, State};
-pub use number::{Aim, Fact, Facts, Figure, Number};
-pub use plot::{Grain, Words};
 pub use table::{Cell, Column, Row, Table};
 pub use text::Text;
 
@@ -101,9 +97,7 @@ pub fn Sign(icon: Icon) -> impl IntoView {
         Icon::Mail => {
             r#"<rect x="2" y="4.5" width="20" height="15" rx="3.5"/><path d="m3 6 8 6.3q1 .8 2 0L21 6"/>"#
         }
-        Icon::Pin => {
-            r#"<path d="m8 8 6.5-4.5L14 2l8 8-1.5-.5L16 16l.4 3L5 7.6ZM10.5 13.5 3 21"/>"#
-        }
+        Icon::Pin => r#"<path d="m8 8 6.5-4.5L14 2l8 8-1.5-.5L16 16l.4 3L5 7.6ZM10.5 13.5 3 21"/>"#,
         Icon::Play => {
             r#"<path fill="currentColor" d="M6.5 4.6q0-1.9 1.7-.9L20 11q1.4 1 0 2L8.2 20.3q-1.7 1-1.7-.9Z"/>"#
         }
@@ -152,7 +146,12 @@ pub fn breakable(text: &str) -> impl IntoView + use<> {
 mod tests {
     #[test]
     fn long_numbers_are_set_in_threes() {
-        for (number, text) in [(7, "7"), (300, "300"), (1200, "1,200"), (149_040, "149,040")] {
+        for (number, text) in [
+            (7, "7"),
+            (300, "300"),
+            (1200, "1,200"),
+            (149_040, "149,040"),
+        ] {
             assert_eq!(super::thousands(number), text);
         }
     }

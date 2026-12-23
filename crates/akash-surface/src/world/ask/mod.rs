@@ -128,8 +128,14 @@ fn entries(world: World) -> Vec<Offer> {
     if let Some(question) = answers::offer(world, &words) {
         // Whoever typed the beginning of a line means that line. Everything else is a
         // question.
-        let meant = all.iter().take_while(|offer| words.begin(&offer.label)).count();
-        let asks = world.asking.text.with(|text| text.trim_end().ends_with('?'));
+        let meant = all
+            .iter()
+            .take_while(|offer| words.begin(&offer.label))
+            .count();
+        let asks = world
+            .asking
+            .text
+            .with(|text| text.trim_end().ends_with('?'));
         all.insert(if asks { 0 } else { meant }, question);
     }
     all

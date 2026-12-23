@@ -72,7 +72,11 @@ fn Message(slip: Slip, plane: bool, waits: bool) -> impl IntoView {
     } = mail;
     let id = item.id.to_string();
     let way = Way::item(&item);
-    let label = format!("Read the letter from {}: {}", from.name, typeset(&item.title));
+    let label = format!(
+        "Read the letter from {}: {}",
+        from.name,
+        typeset(&item.title)
+    );
     let when = move || {
         let sent = here.clock.get().stamp(sent_ms);
         match here.now(&item).body {

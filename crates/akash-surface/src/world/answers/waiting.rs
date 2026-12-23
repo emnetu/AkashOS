@@ -15,7 +15,12 @@ const LONG: Duration = Duration::from_secs(8);
 pub fn Asking(body: Body) -> impl IntoView {
     let Here { world, thing, .. } = Here::expect();
     let long = RwSignal::new(false);
-    let timer = set_timeout_with_handle(move || drop(long.try_set(true)), LONG);
+    let timer = set_timeout_with_handle(
+        move || {
+            long.try_set(true);
+        },
+        LONG,
+    );
     on_cleanup(move || {
         if let Ok(timer) = timer {
             timer.clear();

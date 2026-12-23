@@ -185,7 +185,11 @@ fn counted(view: &ViewSpec) -> Option<String> {
         [] => return None,
         [(kind, items)] => words(Some(*kind), *items),
         [(kind, items), (other, more)] => {
-            format!("{}, {}", words(Some(*kind), *items), words(Some(*other), *more))
+            format!(
+                "{}, {}",
+                words(Some(*kind), *items),
+                words(Some(*other), *more)
+            )
         }
         _ => words(None, seen.len()),
     };
@@ -219,7 +223,10 @@ fn facts(item: &Item, clock: Clock) -> Vec<(bool, String)> {
         ItemBody::File(file) => {
             facts.push(plain(file.format.clone()));
             facts.push(plain(rows::size(file.size_bytes)));
-            facts.push(plain(format!("Edited {}", lower(&clock.day(item.updated_ms)))));
+            facts.push(plain(format!(
+                "Edited {}",
+                lower(&clock.day(item.updated_ms))
+            )));
         }
         ItemBody::Event(event) => {
             facts.push(plain(format!(
@@ -230,7 +237,10 @@ fn facts(item: &Item, clock: Clock) -> Vec<(bool, String)> {
             facts.extend(event.place.as_deref().map(typeset).map(plain));
         }
         ItemBody::Note(_) => {
-            facts.push(plain(format!("Edited {}", lower(&clock.day(item.updated_ms)))));
+            facts.push(plain(format!(
+                "Edited {}",
+                lower(&clock.day(item.updated_ms))
+            )));
             facts.extend(item.tags.iter().map(|tag| plain(typeset(tag))));
         }
         ItemBody::Metric(_) => {}
@@ -333,10 +343,11 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
             }
         }
     };
-    let next = view.followups.iter().map(|request| {
-        view! { <Drill way=Way::ask(request)>{typeset(request)}</Drill> }
+    let next = view.followups.clone().into_iter().map(|request| {
+        view! { <Drill way=Way::ask(&request)>{typeset(&request)}</Drill> }
     });
     let next = next.collect_view();
+    let heading = heading.map(|text| view! { <h1 data-size=size(&text)>{text.clone()}</h1> });
     let provenance = match view.provenance {
         Provenance::Local => "local",
         Provenance::Model { .. } => "model",
@@ -354,7 +365,7 @@ pub fn Frame(view: Arc<ViewSpec>) -> impl IntoView {
         >
             <header class="w-answer-head">
                 <p class="w-answer-about">{about}</p>
-                {heading.map(|text| view! { <h1 data-size=size(&text)>{text}</h1> })}
+                {heading}
                 <kept::Keep view=view.clone() />
                 {rest.map(|text| view! { <p class="w-answer-says">{text}</p> })}
             </header>
@@ -375,13 +386,19 @@ fn pieces(view: &ViewSpec) -> impl IntoView + use<> {
         alone: view.cards.len() == 1,
         title: view.title.clone(),
         said: summary.clone().filter(|_| told),
-        heard: summary.as_deref().filter(|_| !told).map(typeset).unwrap_or_default(),
+        heard: summary
+            .as_deref()
+            .filter(|_| !told)
+            .map(typeset)
+            .unwrap_or_default(),
         compared: view.cards.len() == 1
             && view.summary.is_some()
             && matches!(view.provenance, Provenance::Local),
     };
     let mut cards = view.cards.clone();
-    let lead = cards.iter().position(|card| card.emphasis == Emphasis::Hero);
+    let lead = cards
+        .iter()
+        .position(|card| card.emphasis == Emphasis::Hero);
     if let Some(lead) = lead {
         cards[..=lead].rotate_right(1);
     }
@@ -418,8 +435,11 @@ fn pieces(view: &ViewSpec) -> impl IntoView + use<> {
 fn piece(card: Card, around: &Around, room: f64, main: bool) -> AnyView {
     let same = |title: &str| title.to_lowercase() == around.title.to_lowercase();
     let head = Head {
-        says: (!card.title.is_empty() && !(around.alone && same(&card.title)))
-            .then(|| typeset(&card.title)),
+        says: card
+            .title
+            .as_deref()
+            .filter(|title| !(around.alone && same(title)))
+            .map(typeset),
         about: card
             .note
             .as_deref()

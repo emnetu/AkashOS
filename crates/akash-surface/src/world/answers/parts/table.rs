@@ -185,7 +185,12 @@ pub fn Table(
                 number,
                 falling,
             } = column;
-            let now = move || sorted.get().filter(|(on, _)| *on == at).map(|(_, down)| down);
+            let now = move || {
+                sorted
+                    .get()
+                    .filter(|(on, _)| *on == at)
+                    .map(|(_, down)| down)
+            };
             let sort = move |_| {
                 let down = now().map_or(falling, |down| !down);
                 sorted.set(Some((at, down)));
@@ -243,9 +248,7 @@ pub fn Table(
                 }
                 None => text.into_any(),
             };
-            let short = move || {
-                column == 0 && cell.with(|cell| cell.text.chars().count() < SHORT)
-            };
+            let short = move || column == 0 && cell.with(|cell| cell.text.chars().count() < SHORT);
             view! {
                 <td
                     class:number=move || numbers.with_value(|numbers| numbers[column])

@@ -41,7 +41,11 @@ pub fn Few(head: Head, points: Vec<Point>, fits: usize) -> impl IntoView {
     };
     let largest = (0..count)
         .filter(|at| of(&points[*at]).is_some())
-        .max_by(|a, b| of(&points[*a]).partial_cmp(&of(&points[*b])).expect("numbers"));
+        .max_by(|a, b| {
+            of(&points[*a])
+                .partial_cmp(&of(&points[*b]))
+                .expect("numbers")
+        });
     let every = count.div_ceil(fits.max(1));
     // Counted from the end, because the last one is the newest.
     let named = |at: usize| (count - 1 - at).is_multiple_of(every);

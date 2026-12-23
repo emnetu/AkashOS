@@ -68,7 +68,10 @@ impl Answers {
 
 #[derive(Clone)]
 enum State {
-    Asking { stage: Stage, locally: bool },
+    Asking {
+        stage: Stage,
+        locally: bool,
+    },
     Nothing(Notice),
     There(Arc<ViewSpec>),
     /// It was closed. The answer can be large, so it isn't held on to.
@@ -192,7 +195,8 @@ impl Body {
         });
         on_cleanup(move || {
             self.stop();
-            self.state.try_update_untracked(|state| *state = State::Gone);
+            self.state
+                .try_update_untracked(|state| *state = State::Gone);
         });
         Effect::new(move || self.settle(thing));
         let phase = Memo::new(move |_| {
@@ -228,9 +232,7 @@ impl Body {
 
     /// The thing gets the width and the words of what is in it now.
     fn settle(self, thing: Thing) {
-        let opened = self
-            .ask
-            .with_value(|ask| matches!(ask, Ask::Drill { .. }));
+        let opened = self.ask.with_value(|ask| matches!(ask, Ask::Drill { .. }));
         let (width, line, title) = self.state.with(|state| {
             let title = match state {
                 State::There(view) if opened => Some(frame::title(view)),
@@ -464,9 +466,9 @@ fn ask(world: World, request: String) {
     });
     let here = world.here();
     let named = world.places.with_untracked(|places| {
-        let named = places.iter().filter(|place| {
-            !place.desk && place.name.with_untracked(|name| names(&request, name))
-        });
+        let named = places
+            .iter()
+            .filter(|place| !place.desk && place.name.with_untracked(|name| names(&request, name)));
         // "akash-kernel" is meant by its own name, and not as "akash".
         named
             .max_by_key(|place| place.name.with_untracked(String::len))
