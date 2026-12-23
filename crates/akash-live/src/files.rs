@@ -107,7 +107,7 @@ impl Workspace {
                 revision: request.revision,
                 allow_private: request.allow_private,
             },
-            Some(request.text),
+            Some((request.text, request.keep_final_newline)),
         )
         .await
     }
@@ -116,18 +116,22 @@ impl Workspace {
         self.write(request, None).await
     }
 
-    async fn write(&self, request: FileRevision, proposed: Option<String>) -> Result<SaveOutcome> {
+    async fn write(
+        &self,
+        request: FileRevision,
+        proposed: Option<(String, bool)>,
+    ) -> Result<SaveOutcome> {
         let checkpoints = self.checkpoints();
         self.work(request.project_id, move |project, id| {
             let path = &request.path;
             let read = || read_file(project, id, path, request.allow_private);
             let current = read()?;
-            let text = if let Some(text) = proposed {
+            let text = if let Some((text, keep_final_newline)) = proposed {
                 validate_text(&text)?;
                 if current.revision != request.revision {
                     return Ok(conflict(current, text));
                 }
-                keep_endings(&current.text, text)?
+                keep_endings(&current.text, text, keep_final_newline)?
             } else {
                 if current.revision != request.revision {
                     return Err(Error::Conflict);
@@ -350,11 +354,18 @@ fn source(
     }
 }
 
-fn keep_endings(previous: &str, proposed: String) -> Result<String> {
+fn keep_endings(previous: &str, proposed: String, keep_final_newline: bool) -> Result<String> {
     if previous.is_empty() || proposed.is_empty() || previous == proposed {
         return Ok(proposed);
     }
-    let text = proposed.replace("\r\n", "\n");
+    let mut text = proposed.replace("\r\n", "\n");
+    if keep_final_newline && previous.ends_with('\n') != text.ends_with('\n') {
+        if previous.ends_with('\n') {
+            text.push('\n');
+        } else {
+            text.pop();
+        }
+    }
     if !previous.contains("\r\n") {
         return Ok(text);
     }

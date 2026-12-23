@@ -108,7 +108,7 @@ and local repository all use the same files. There is no export or copy step.
 |---|---|---|
 | `list` | None; `path: ""` for root | Array of `{name, directory, private, blocked, link, reason, size, changed}` |
 | `read` | `allow_private` (default false) | `{text, revision}` |
-| `save` | `text`, `revision` from `read` | Updated `{text, revision}` |
+| `save` | `text`, `revision` from `read`, optional `keep_final_newline` | Updated `{text, revision}` |
 | `undo` | Current `revision` | Restored `{text, revision}` |
 | `create` | Optional `text` or `directory: true` | New file, or 204 for a folder |
 | `rename` | `to`, plus `revision` or `directory: true` | File with a new revision, or 204 |
@@ -129,8 +129,9 @@ files and empty folders. An outside writer can still interrupt deletion
 partway through; inspect what remains before retrying. The checkpoint
 stays available for project recovery. `undo` below is for saves.
 
-Saves preserve the file's LF/CRLF style and execute bits. The submitted
-text determines whether the last line has a newline.
+Saves preserve the file's LF/CRLF style and execute bits. The editor saves
+the final newline exactly as typed. Set `keep_final_newline: true` to retain
+the original final-newline convention on a generated rewrite instead.
 On 409 `{message, current: {text, revision}, proposed}` keep the editor
 buffer and compare it to `current`; never retry automatically. Undo also
 checks the current revision. Before a save or undo the previous bytes are

@@ -88,6 +88,9 @@ pub struct SaveFile {
     pub path: String,
     pub revision: String,
     pub text: String,
+    /// Preserve the presence or absence of a final newline instead of following the draft.
+    #[serde(default)]
+    pub keep_final_newline: bool,
     #[serde(default)]
     pub allow_private: bool,
 }
