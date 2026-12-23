@@ -1,6 +1,12 @@
 use akash_proto::{MachineSample, ProviderId, SessionId, WorkloadReading};
 
 use super::{words::*, *};
+use crate::canvas::cards::format::Clock;
+
+const CLOCK: Clock = Clock {
+    now_ms: 86_400_000,
+    offset_min: 60,
+};
 
 fn term(id: &str) -> MachineOwner {
     MachineOwner::Terminal {
@@ -45,6 +51,12 @@ fn read(all: &[(MachineOwner, Option<f32>, Option<u64>)]) -> MachineReading {
         why_slow: String::new(),
         history: Vec::new(),
     }
+}
+
+fn order(loads: &[Load]) -> Order {
+    let mut order = Order::default();
+    order.follow(loads);
+    order
 }
 
 fn now(all: &[(MachineOwner, f32)]) -> Vec<Load> {
@@ -131,17 +143,66 @@ fn it_is_only_quiet_when_all_of_it_was_measured() {
 
 #[test]
 fn the_order_is_made_once_and_new_ones_come_last() {
-    let order = Order::new(&now(&[
-        (term("a"), 2.0),
-        (term("b"), 40.0),
-        (copilot(), 9.0),
-    ]));
-    let places = [term("b"), copilot(), term("a"), term("new")].map(|it| order.place(&it));
-    assert_eq!(places, [0, 1, 2, 3]);
+    let terminals = |order: &Order, loads: &[Load]| {
+        let (lines, _) = order.lines(Group::Terminals, loads, |_| false);
+        lines
+    };
+    // The first reading knows no share yet, so it decides nothing.
+    let unknown = loads(&read(&[(term("a"), None, None), (term("b"), None, None)])).unwrap();
+    let mut order = order(&unknown);
+    assert_eq!(terminals(&order, &unknown), [term("a"), term("b")]);
+    let first = now(&[(term("a"), 2.0), (term("b"), 40.0), (copilot(), 9.0)]);
+    order.follow(&first);
+    assert_eq!(terminals(&order, &first), [term("b"), term("a")]);
     assert_eq!(order.groups(), [Group::Terminals, Group::Rest]);
-    // What is to blame stands at the top.
-    let order = Order::new(&now(&[(term("a"), 2.0), (copilot(), 95.0)]));
+    let later = now(&[
+        (term("new"), 90.0),
+        (term("a"), 60.0),
+        (term("newer"), 95.0),
+        (term("b"), 0.0),
+    ]);
+    order.follow(&later);
+    let lines = ["b", "a", "new", "newer"].map(term);
+    assert_eq!(terminals(&order, &later), lines);
+    assert_eq!(
+        [4, 3].map(|at| order.owners[at].clone()),
+        [term("newer"), term("new")]
+    );
+}
+
+#[test]
+fn what_is_to_blame_stands_at_the_top() {
+    let order = order(&now(&[(term("a"), 2.0), (copilot(), 95.0)]));
     assert_eq!(order.groups(), [Group::Rest, Group::Terminals]);
+}
+
+#[test]
+fn after_ctrl_c_a_line_says_so_until_it_has_stopped_or_took_no_notice() {
+    let at = |share: Option<f32>| {
+        let all = loads(&read(&[(term("a"), share, Some(200))]));
+        all.unwrap().remove(0)
+    };
+    let asked = News::Asked {
+        at_ms: 60_000,
+        busy: 0,
+    };
+    assert_eq!(asked.after(Some(&at(Some(2.0)))), None);
+    assert_eq!(asked.after(None), None, "It isn't there any more");
+    // Without a share nobody knows whether it stopped.
+    assert_eq!(asked.after(Some(&at(None))), Some(asked));
+    let mut now = asked;
+    for _ in 0..5 {
+        assert_eq!(news(now, &CLOCK), "Ctrl C went to it at 01:01.");
+        now = now.after(Some(&at(Some(80.0)))).unwrap();
+    }
+    let ignored = "Ctrl C went to it at 01:01, but it's still busy.";
+    assert_eq!(
+        (now.is_ignored(), news(now, &CLOCK)),
+        (true, ignored.into())
+    );
+    let closed = News::Closed { at_ms: 60_000 };
+    assert_eq!(closed.after(None), Some(closed));
+    assert_eq!(news(closed, &CLOCK), "You closed it at 01:01.");
 }
 
 #[test]
@@ -154,19 +215,22 @@ fn four_or_more_that_use_almost_nothing_are_put_away_until_they_do_something() {
         (copilot(), Some(0.0), Some(9)),
     ];
     let away = |order: &Order, loads: &[Load]| {
-        let away = loads.iter().filter(|load| order.is_away(load));
-        away.count()
+        [Group::Terminals, Group::Rest].map(|group| order.lines(group, loads, |_| false).1)
     };
     let few = loads(&read(&all)).unwrap();
-    assert_eq!(away(&Order::new(&few), &few), 0);
+    assert_eq!(away(&order(&few), &few), [0, 0]);
     all.push(little("d"));
     let many = loads(&read(&all)).unwrap();
-    let order = Order::new(&many);
+    let order = order(&many);
     // AkashOS and its agents always have their line.
-    assert_eq!(away(&order, &many), 4);
+    assert_eq!(away(&order, &many), [4, 0]);
     all[1].1 = Some(30.0);
     all.push(little("new"));
-    assert_eq!(away(&order, &loads(&read(&all)).unwrap()), 3);
+    let later = loads(&read(&all)).unwrap();
+    assert_eq!(away(&order, &later), [3, 0]);
+    // Somebody just closed that one, or wants to see all of them.
+    let (lines, away) = order.lines(Group::Terminals, &later, |it| *it == term("a"));
+    assert_eq!((lines.len(), away), (3, 2));
 }
 
 #[test]

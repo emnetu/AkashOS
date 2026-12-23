@@ -88,6 +88,48 @@ pub fn loads(reading: &MachineReading) -> Option<Vec<Load>> {
     Some(loads)
 }
 
+/// What someone did to a terminal from here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum News {
+    /// `Ctrl C` went to it, and in so many readings since then it was still busy.
+    Asked {
+        at_ms: i64,
+        busy: usize,
+    },
+    Closed {
+        at_ms: i64,
+    },
+}
+
+impl News {
+    /// What is left of it after the next reading. Of what has stopped there is nothing to say.
+    pub fn after(self, load: Option<&Load>) -> Option<Self> {
+        let Self::Asked { at_ms, busy } = self else {
+            return Some(self);
+        };
+        let load = load?;
+        match load.share {
+            None => Some(self),
+            Some(_) if !load.is_busy() => None,
+            Some(_) => Some(Self::Asked {
+                at_ms,
+                busy: busy + 1,
+            }),
+        }
+    }
+
+    /// `Ctrl C` didn't help.
+    pub fn is_ignored(self) -> bool {
+        matches!(
+            self,
+            Self::Asked {
+                busy: PATIENCE..,
+                ..
+            }
+        )
+    }
+}
+
 /// Why something here has to wait.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cause {
@@ -148,10 +190,25 @@ pub struct Order {
     /// What used almost nothing back then, when there is enough of it to be put away.
     little: Vec<MachineOwner>,
     is_rest_first: bool,
+    /// A share was known. The first reading of anything has none.
+    is_made: bool,
 }
 
 impl Order {
-    pub fn new(loads: &[Load]) -> Self {
+    /// Takes in another reading. Once the order is made, new ones only come last.
+    pub fn follow(&mut self, loads: &[Load]) {
+        if !self.is_made {
+            *self = Self::new(loads);
+            return;
+        }
+        for load in loads {
+            if !self.owners.contains(&load.owner) {
+                self.owners.push(load.owner.clone());
+            }
+        }
+    }
+
+    fn new(loads: &[Load]) -> Self {
         let share = |load: &&Load| load.share.unwrap_or(-1.0);
         let mut sorted: Vec<&Load> = loads.iter().collect();
         sorted.sort_by(|a, b| share(b).total_cmp(&share(a)));
@@ -171,6 +228,7 @@ impl Order {
                 }
                 _ => false,
             },
+            is_made: loads.iter().any(|load| load.share.is_some()),
         }
     }
 
@@ -181,14 +239,29 @@ impl Order {
         }
     }
 
-    /// Where a line stands. New ones come last.
+    /// Where a line stands. Every one that was in a reading has a place of its own.
     pub fn place(&self, owner: &MachineOwner) -> usize {
         let place = self.owners.iter().position(|it| it == owner);
         place.unwrap_or(self.owners.len())
     }
 
-    pub fn is_away(&self, load: &Load) -> bool {
-        load.is_little() && self.little.contains(&load.owner)
+    /// Who of a group has a line, and how many share the last one, because they use almost
+    /// nothing. Who `stays` has one all the same.
+    pub fn lines(
+        &self,
+        group: Group,
+        loads: &[Load],
+        stays: impl Fn(&MachineOwner) -> bool,
+    ) -> (Vec<MachineOwner>, usize) {
+        let mut all: Vec<&Load> = loads.iter().filter(|load| load.group == group).collect();
+        let count = all.len();
+        all.retain(|load| {
+            stays(&load.owner) || !load.is_little() || !self.little.contains(&load.owner)
+        });
+        all.sort_by_key(|load| self.place(&load.owner));
+        let lines: Vec<_> = all.into_iter().map(|load| load.owner.clone()).collect();
+        let away = count - lines.len();
+        (lines, away)
     }
 }
 

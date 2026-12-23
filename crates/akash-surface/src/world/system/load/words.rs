@@ -3,8 +3,8 @@
 use akash_proto::{MachineOwner, Setting};
 use leptos::prelude::window;
 
-use super::{Cause, Load, cause, is_waiting, lead};
-use crate::world::keys;
+use super::{Cause, Load, News, cause, is_waiting, lead};
+use crate::{canvas::cards::format::Clock, world::keys};
 
 pub const TITLE: &str = "What's using your computer";
 pub const SEE: &str = "See what's running";
@@ -77,6 +77,20 @@ pub fn inside(who: &str) -> String {
     let small = |it: &str| who.strip_prefix(it).map(|rest| (it.to_lowercase(), rest));
     let begun = ["The ", "A ", "An "].into_iter().find_map(small);
     begun.map_or_else(|| who.into(), |(it, rest)| format!("{it}{rest}"))
+}
+
+/// What someone did to a terminal, on its line.
+pub fn news(news: News, clock: &Clock) -> String {
+    match news {
+        News::Closed { at_ms } => format!("You closed it at {}.", clock.exact(at_ms)),
+        News::Asked { at_ms, .. } => {
+            let still = match news.is_ignored() {
+                true => ", but it's still busy",
+                false => "",
+            };
+            format!("Ctrl C went to it at {}{still}.", clock.exact(at_ms))
+        }
+    }
 }
 
 /// Why it's slow, for someone who is at a project with `own` terminals. Nothing where
