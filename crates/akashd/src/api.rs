@@ -8,6 +8,7 @@ mod subscribe;
 
 use std::sync::Arc;
 
+use akash_agent::Here;
 use akash_proto::{
     Actor, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody,
     ItemDetail, ItemId, PlaceId, Placement, ProviderId, ProviderStatus, Settings, Spot, Viewpoint,
@@ -214,7 +215,12 @@ async fn glance(
     Body(request): Body<GlanceRequest>,
 ) -> Reply<Json<Glance>> {
     wait(services, move |services| {
-        Ok(Json(services.agent.glance(&request)?))
+        let here = Here {
+            settings: services.settings()?,
+            places: services.world()?.places,
+            ..Here::default()
+        };
+        Ok(Json(services.agent.glance(&request, here)?))
     })
     .await
 }
