@@ -270,8 +270,9 @@ individual Rust costs or establish that the newer drawing path still stalls.
 
 ## Request accuracy
 
-The **last blind result** for the first exam was **40/40 public, 21/26**
-on `main` `52bac6b` (`score-DIXwDW`): four `card_kinds` misses and one
+The lead ran the **last blind evaluation** on `main` `52bac6b`
+(`score-DIXwDW`): **40/40 public, 21/26 on the first exam**.
+There were four `card_kinds` misses and one
 `missing_items`. The five misses have been opened for review. The original
 mark stands; all 26 cases are now **practice**, not a held-out measure.
 
@@ -295,6 +296,8 @@ the path of a trusted local ES module outside the checkout exporting `exam2`
 in the same format as `scripted`. Only `score` loads it. The optional `exam2`
 report contains `passed`, `total` and counts by failure category, never
 individual requests, answers or ids. All included sets must pass in full.
+Record every second-exam run here, including failed attempts, with the
+build revision, run directory and aggregate results.
 
 Require the exact set of data card kinds and item ids **per kind**, allowing
 reordering, multiple cards of one kind and additional item-free answer text.
