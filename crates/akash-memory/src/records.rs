@@ -37,11 +37,11 @@ impl Memories {
     /// Only the current version can be corrected. An undo can still bring back
     /// the old version, which is sealed under this same memory's key.
     pub fn correct(&self, id: MemoryId, fact: Remember) -> Result<Remembered> {
-        let book = self.enabled()?;
-        let key = book.keys.get(&id).ok_or(Error::Missing)?;
-        if !self.read(&book)?.iter().any(|memory| memory.id == id) {
+        let mut book = self.enabled()?;
+        if !self.read(&mut book)?.iter().any(|memory| memory.id == id) {
             return Err(Error::Missing);
         }
+        let key = book.keys.get(&id).ok_or(Error::Missing)?;
         let memory = Memory {
             id,
             at_ms: self.kernel.now_ms(),
@@ -97,13 +97,14 @@ impl Memories {
 
     /// Explicitly reading one's own memories is separate from using them in answers.
     pub fn export(&self) -> Result<Vec<Memory>> {
-        let book = self.lock()?;
-        self.read(&book)
+        let mut book = self.lock()?;
+        self.read(&mut book)
     }
 
-    pub(super) fn read(&self, book: &Book) -> Result<Vec<Memory>> {
+    pub(super) fn read(&self, book: &mut Book) -> Result<Vec<Memory>> {
         let now = self.kernel.now_ms();
         let mut out = Vec::new();
+        let mut expired = Vec::new();
         for (id, sealed) in self.fs.sealed_memories()? {
             let key = book.keys.get(&id).ok_or(Error::Locked)?;
             let bytes = seal::open(key, &id.0, &sealed)?;
@@ -113,7 +114,12 @@ impl Memories {
             }
             if memory.fact.expires_ms.is_none_or(|end| end > now) {
                 out.push(memory);
+            } else {
+                expired.push(id);
             }
+        }
+        if !expired.is_empty() {
+            self.erase(book, expired)?;
         }
         Ok(out)
     }
@@ -135,6 +141,9 @@ fn validate(memory: &Memory, now: i64) -> Result<()> {
             && s.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
     };
+    if fact.sentence.len() > 4 * 280 {
+        return Err(Error::Invalid);
+    }
     if secret(&fact.sentence) {
         return Err(Error::Secret);
     }
@@ -158,41 +167,49 @@ fn validate(memory: &Memory, now: i64) -> Result<()> {
 
 fn secret(sentence: &str) -> bool {
     let text = sentence.nfkc().collect::<String>().to_lowercase();
-    let words = text.replace(['_', '-'], " ");
+    let compact: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
     [
         "password",
         "passphrase",
         "passwd",
-        "private key",
-        "api key",
-        "access key",
-        "secret key",
-        "api token",
-        "access token",
-        "client secret",
-        "bearer ",
-        "key is ",
-        "recovery code",
-        "token:",
-        "token=",
-        "key:",
-        "key=",
-        "pwd=",
-        "pwd:",
+        "privatekey",
+        "apikey",
+        "accesskey",
+        "secretkey",
+        "apitoken",
+        "accesstoken",
+        "clientsecret",
+        "recoverycode",
+        "sshkey",
     ]
     .iter()
-    .any(|label| words.contains(label))
-        || [
-            "sk-",
-            "ghp_",
-            "gho_",
-            "ghs_",
-            "github_pat_",
-            "xoxb-",
-            "-----begin ",
-        ]
-        .iter()
-        .any(|prefix| text.contains(prefix))
+    .any(|label| compact.contains(label))
+        || text
+            .match_indices(|c: char| c.is_ascii_alphanumeric())
+            .any(|(at, _)| {
+                if text[..at].ends_with(char::is_alphanumeric) {
+                    return false;
+                }
+                let rest = &text[at..];
+                [
+                    "sk-",
+                    "ghp_",
+                    "gho_",
+                    "ghs_",
+                    "ghu_",
+                    "ghr_",
+                    "github_pat_",
+                    "xoxb-",
+                    "bearer ",
+                ]
+                .iter()
+                .any(|prefix| rest.starts_with(prefix))
+                    || ["pwd", "key", "token", "secret"].iter().any(|label| {
+                        rest.strip_prefix(label).is_some_and(|s| {
+                            s.starts_with(" is ") || s.trim_start().starts_with([':', '='])
+                        })
+                    })
+            })
         || text
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|word| word.len() >= 24 && word.contains(|c: char| c.is_ascii_digit()))

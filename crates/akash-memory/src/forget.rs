@@ -20,8 +20,12 @@ impl Memories {
         if seen != now {
             return Err(Error::Changed);
         }
-        self.erase_keys(&mut book, ids)?;
-        self.finish_forgetting(&mut book)
+        self.erase(&mut book, ids)
+    }
+
+    pub(super) fn erase(&self, book: &mut Book, ids: Vec<MemoryId>) -> Result<()> {
+        self.erase_keys(book, ids)?;
+        self.finish_forgetting(book)
     }
 
     fn preview(&self, book: &Book, target: &Forget) -> Result<(Vec<MemoryId>, String)> {
@@ -81,6 +85,27 @@ mod tests {
 
     use super::*;
     use crate::tests::{fact, on};
+
+    #[test]
+    fn expiry_does_not_come_back_through_history_or_a_clock_correction() {
+        let (kernel, store) = on();
+        let mut temp = fact("Bring a desk-sized map.");
+        temp.expires_ms = Some(kernel.now_ms() + 1);
+        let receipt = store.remember(temp).unwrap();
+        assert_eq!(store.export().unwrap().len(), 1);
+        kernel.set_now_ms(kernel.now_ms() + 1);
+        assert!(store.export().unwrap().is_empty());
+        kernel.set_now_ms(kernel.now_ms() - 1);
+        assert!(store.export().unwrap().is_empty());
+        assert!(
+            store
+                .fs
+                .by(Actor::Person)
+                .undo(receipt.undo)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn only_the_exact_memories_confirmed_can_be_forgotten_even_when_off() {

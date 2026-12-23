@@ -37,6 +37,7 @@ pub struct Remember {
     pub scope: MemoryScope,
     #[serde(default)]
     pub related: Vec<ItemId>,
+    /// When present, the next read at or after this time retires all revisions.
     pub expires_ms: Option<i64>,
 }
 
