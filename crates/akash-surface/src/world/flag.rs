@@ -103,16 +103,11 @@ pub fn Mark() -> impl IntoView {
                 on:click=move |_| next(world, false)
             >
                 <strong>
-                    {move || {
-                        all.with(|all| {
-                            all.first().map(|(need, _)| need.asks.clone()).unwrap_or_default()
-                        })
+                    {move || match all.with(Vec::len) {
+                        1 => "1 needs you".to_owned(),
+                        n => format!("{n} need you"),
                     }}
                 </strong>
-                {move || {
-                    let more = all.with(Vec::len) - 1;
-                    (more > 0).then(|| view! { <span>{format!("and {more} more")}</span> })
-                }}
                 <kbd>"F8"</kbd>
             </button>
         </Show>

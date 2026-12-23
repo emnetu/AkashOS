@@ -31,11 +31,16 @@ const UPPER: f64 = 0.62;
 const WIDEST: f64 = 0.3;
 
 impl Table {
+    /// The width of the first column.
+    pub fn lead(&self) -> f64 {
+        ((self.width - self.gap.w) * LEAN / (1.0 + LEAN)).round()
+    }
+
     /// A slot for everything, in the same order, measured from the top left corner.
     /// `sizes` are what the contents would like to be. The first three fill what they get.
     pub fn arrange(&self, sizes: &[Size]) -> Vec<Slot> {
         let Size { w: aside, h: below } = self.gap;
-        let left = ((self.width - aside) * LEAN / (1.0 + LEAN)).round();
+        let left = self.lead();
         let right = self.width - aside - left;
         let beside = left + aside;
         let upper = if sizes.len() > 2 {
