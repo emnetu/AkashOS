@@ -58,6 +58,7 @@ fn listen(world: World, patience: Duration) {
     }
     let mut request = StreamRequest {
         world: !world.sample,
+        machine: !world.sample,
         ..Default::default()
     };
     untrack(|| areas::wants(world, &mut request));
