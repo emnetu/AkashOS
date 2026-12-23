@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
-use akash_proto::{Ask, Deed, DrillTarget, ItemAction, ItemId, Offer, ProviderId};
+use akash_proto::{Ask, Deed, DrillTarget, Item, ItemAction, ItemId, Offer, ProviderId};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::Body;
+use super::{Body, rows, said};
 use crate::{
-    canvas::cards::format::{capital, typeset},
+    canvas::cards::format::{Clock, capital, typeset},
     live,
     world::{
         areas,
@@ -169,6 +169,36 @@ pub fn offer(world: World, words: &Words) -> Option<Offer> {
             request: words.text.clone(),
         },
     })
+}
+
+/// One thing as a line of the asking field: what it is, who it is from, and when. Anybody can
+/// write under any name, so a message has its address as well.
+pub fn found(item: &Item, clock: Clock) -> Offer {
+    let kind = capital(rows::noun(Some(item.kind()), 1));
+    let facts = said::facts(item, clock).into_iter().map(|(_, fact)| fact);
+    let effect: Vec<String> = std::iter::once(kind).chain(facts).collect();
+    Offer {
+        label: typeset(&item.title),
+        effect: effect.join(" \u{b7} "),
+        way_back: true,
+        deed: Deed::ShowItem {
+            id: item.id.clone(),
+        },
+    }
+}
+
+/// Everything that belongs to one of those lines.
+pub fn related(world: World, id: ItemId, title: &str) {
+    Question {
+        id: format!("with-{id}"),
+        title: format!("What goes with {title}"),
+        ask: Ask::Drill {
+            target: DrillTarget::Related { id },
+        },
+        about: None,
+        place: None,
+    }
+    .put(world);
 }
 
 /// Ticks something off or marks it as read. Every answer that shows it knows at once.

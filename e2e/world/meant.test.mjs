@@ -172,7 +172,9 @@ test("A setting is changed by saying it, and undone the same way", async () => {
   assert.equal((await say("undo that")).taken, "Undo the last change");
   await enter();
   assert.match(await said(), /15/);
-  assert.equal((await say("what does dark mode do in this project?")).taken, "Ask");
+  // No setting. Nobody who could read the project is connected here, so it is looked for.
+  const mode = await say("what does dark mode do in this project?");
+  assert.equal(mode.taken, "Find “dark” in crossing");
   await page.keyboard.press("Escape");
   // While the service is busy with the repository, it says so, and the window asks again.
   page.wrong = page.wrong.filter(line => !line.includes("429"));
