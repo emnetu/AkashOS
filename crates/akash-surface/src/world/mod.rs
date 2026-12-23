@@ -183,7 +183,8 @@ fn Whereabouts() -> impl IntoView {
         <nav class="w-where" aria-label="Where you are">
             <button on:click=move |_| world.look_around()>
                 {move || match count() {
-                    1 => "One project".to_owned(),
+                    0 => "No projects".to_owned(),
+                    1 => "1 project".to_owned(),
                     n => format!("{n} projects"),
                 }} <kbd>"0"</kbd>
             </button>

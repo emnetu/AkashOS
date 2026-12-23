@@ -1,5 +1,5 @@
 /* What the frame calls things, in the values of the look. The values are in `tokens.css`
-   and the parts in `parts.css`. */
+   and the parts in `parts.css`, so a new look changes those two. */
 
 .w {
   --w-face: var(--plain);
@@ -8,6 +8,7 @@
   --w-small: var(--size-meta);
   --w-read: var(--read-size);
   --w-name: var(--size-sentence);
+  --w-code: var(--size-code);
   --w-tight: var(--leading-compact);
   --w-loose: var(--leading-text);
 
@@ -17,8 +18,15 @@
   --w-4: var(--space-4);
   --w-5: var(--space-6);
 
-  --w-corner: var(--radius);
-  --w-corner-small: var(--control);
+  /* A card, a project from far away, the bar one asks in, a box in a card, a button, one
+     choice of a switch, the label of a key */
+  --w-corner-card: var(--radius);
+  --w-corner-bar: var(--radius-bar);
+  --w-corner-row: var(--radius-row);
+  --w-corner-box: var(--inner);
+  --w-corner-button: var(--control);
+  --w-corner-option: var(--radius-option);
+  --w-corner-key: var(--radius-key);
 
   --w-ground: var(--wall);
   --w-sheet: var(--surface);

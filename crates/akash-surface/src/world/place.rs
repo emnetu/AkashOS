@@ -8,7 +8,7 @@ use leptos::{either::Either, prelude::*};
 
 use super::{
     flag, layout,
-    layout::{CELL, FRAME, NEAR},
+    layout::{CELL, FRAME, GAP, NEAR},
     state::{Place, World},
     thing::ThingFrame,
 };
@@ -123,13 +123,15 @@ fn Card(place: Place) -> impl IntoView {
 pub fn Ground(place: Place) -> impl IntoView {
     let style = move || {
         let corner = layout::corner(place.spot.get());
+        let table = layout::table(place.standing.with(|standing| standing.needs.len()));
         format!(
-            "left:{}px;top:{}px;width:{}px;height:{}px;--head:{}px",
+            "left:{}px;top:{}px;width:{}px;height:{}px;--lead:{}px;--head:{}px",
             corner.x,
             corner.y,
             FRAME.w,
             FRAME.h,
-            layout::table(place.standing.with(|standing| standing.needs.len())).head - 24.0,
+            table.lead(),
+            table.head - GAP,
         )
     };
     let empty = move || place.things.with(Vec::is_empty) && !place.desk;
