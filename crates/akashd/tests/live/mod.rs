@@ -12,7 +12,7 @@ mod isolated;
 const ORIGIN: &str = "http://127.0.0.1:7777";
 const OPEN: &str = "/api/live/terminal/open";
 
-fn request(path: &str, body: Value) -> Request<Body> {
+pub(super) fn request(path: &str, body: Value) -> Request<Body> {
     Request::post(path)
         .header("host", "127.0.0.1:7777")
         .header("origin", ORIGIN)
@@ -23,7 +23,7 @@ fn request(path: &str, body: Value) -> Request<Body> {
         .unwrap()
 }
 
-async fn post(app: &Router, path: &str, body: Value) -> Answer {
+pub(super) async fn post(app: &Router, path: &str, body: Value) -> Answer {
     send(app, request(path, body)).await
 }
 
@@ -47,16 +47,16 @@ async fn next_file_change(app: &Router, watch: Value) -> Value {
     event
 }
 
-async fn boot(app: &Router) -> Boot {
+pub(super) async fn boot(app: &Router) -> Boot {
     call(app, Method::GET, "/api/boot", "").await.json()
 }
 
-async fn granted(kernel: SharedKernel, root: &Path) -> Router {
+pub(super) async fn granted(kernel: SharedKernel, root: &Path) -> Router {
     let router = app(kernel, Surface::Bundled(SURFACE)).unwrap();
     window::opened(router, &window::launcher(&root.join("keys"))).await
 }
 
-fn projects() -> (tempfile::TempDir, SharedKernel) {
+pub(super) fn projects() -> (tempfile::TempDir, SharedKernel) {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = tmp.path();
     let mut kernel = LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0").unwrap();
@@ -301,6 +301,54 @@ async fn saves_keep_terminators_and_undo_only_the_revision_the_person_saw() {
 }
 
 #[tokio::test]
+async fn a_failed_checkpoint_blocks_the_save_and_undo_survives_a_new_grant() {
+    let (tmp, kernel) = projects();
+    let path = tmp.path().join("river").join("file");
+    fs::write(&path, "before").unwrap();
+    let app = granted(kernel.clone(), tmp.path()).await;
+    let first = &boot(&app).await.live.projects[0];
+    let file = json!({"project_id":first.project_id, "path":"file"});
+    let read = post(&app, "/api/live/read", file).await.json::<Value>();
+    let save = json!({"project_id":first.project_id, "path":"file", "revision":read["revision"], "text":"after"});
+    let busy = kernel
+        .volume(&format!("checkpoints-{}", first.place.0))
+        .unwrap();
+    let refused = post(&app, "/api/live/save", save.clone()).await;
+    assert_eq!(refused.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(fs::read(&path).unwrap(), b"before");
+    drop(busy);
+    let (a, b) = tokio::join!(
+        post(&app, "/api/live/save", save.clone()),
+        post(&app, "/api/live/save", save),
+    );
+    let (winner, stale) = if a.status == StatusCode::OK {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(winner.status, StatusCode::OK);
+    assert_eq!(stale.status, StatusCode::CONFLICT);
+    let saved = winner.json::<Value>();
+    assert_eq!(saved["text"], "after");
+    drop(app);
+
+    let restarted = granted(kernel, tmp.path()).await;
+    let new = &boot(&restarted).await.live.projects[0];
+    assert_ne!(new.project_id, first.project_id);
+    let mut file = json!({"project_id":new.project_id, "path":"file"});
+    let now = post(&restarted, "/api/live/read", file.clone())
+        .await
+        .json::<Value>();
+    assert_ne!(now["revision"], saved["revision"]);
+    file["revision"] = now["revision"].clone();
+    let undone = post(&restarted, "/api/live/undo", file)
+        .await
+        .json::<Value>();
+    assert_eq!(undone["text"], "before");
+    assert_eq!(fs::read(path).unwrap(), b"before");
+}
+
+#[tokio::test]
 async fn edits_require_file_revisions_and_never_merge_or_replace_directories() {
     let (tmp, kernel) = projects();
     let root = tmp.path().join("river");
@@ -430,18 +478,28 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
             json!({"project_id":id,"kind":kind,"query":query,"include_ignored":include}),
         )
     };
-    let names = search("name", "srcs/rendrer.rs", false)
-        .await
-        .json::<Value>();
-    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
+    // A page ends early once something was found, so a busy computer needs several.
+    let found = async |kind: &str, query: &str, include: bool| {
+        let mut page = search(kind, query, include).await.json::<Value>();
+        let mut hits = Vec::new();
+        loop {
+            hits.append(page["matches"].as_array_mut().unwrap());
+            if page["cursor"].is_null() {
+                return hits;
+            }
+            let more = json!({"project_id":id,"cursor":page["cursor"]});
+            page = post(&app, "/api/live/search/more", more).await.json();
+        }
+    };
+    let names = found("name", "srcs/rendrer.rs", false).await;
+    assert_eq!(names[0]["path"], "sources/renderer.rs");
     assert_eq!(
-        names["matches"][0]["positions"],
+        names[0]["positions"],
         json!([0, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18])
     );
-    let names = search("name", "renedrer.rs", false).await.json::<Value>();
-    assert_eq!(names["matches"][0]["path"], "sources/renderer.rs");
-    let plain = search("text", "match.42", false).await.json::<Value>();
-    let hits = plain["matches"].as_array().unwrap();
+    let names = found("name", "renedrer.rs", false).await;
+    assert_eq!(names[0]["path"], "sources/renderer.rs");
+    let hits = found("text", "match.42", false).await;
     assert_eq!(hits.len(), 3);
     assert_eq!(hits[0]["path"], "public.log");
     assert_eq!(hits[1]["line"], 2);
@@ -449,8 +507,7 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
     assert_eq!(hits[2]["column"], 16);
     assert_eq!(hits[2]["snippet"], "\u{1f34a} match.42 and MATCH.42 here");
     assert_eq!(hits[2]["highlight"], json!({"start":15,"end":23}));
-    let all = search("regex", r"match\.\d+", true).await.json::<Value>();
-    assert_eq!(all["matches"].as_array().unwrap().len(), 5);
+    assert_eq!(found("regex", r"match\.\d+", true).await.len(), 5);
     assert_eq!(
         search("regex", "[", true).await.status,
         StatusCode::UNPROCESSABLE_ENTITY
@@ -688,6 +745,37 @@ async fn a_place_stays_where_it_was_put() {
     assert_eq!(answer.status, StatusCode::NO_CONTENT);
     assert_eq!(world(&app).await.places.len(), 1);
     assert!(root.join("lake").is_dir());
+}
+
+#[tokio::test]
+async fn two_places_with_the_same_name_say_where_they_lie() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = tmp.path();
+    for folder in ["home/app", "work/app", "work/river"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let told = async |folders: &[&str]| {
+        let mut kernel =
+            LinuxKernel::new(root.join("data"), root.join("keys"), "127.0.0.1:0").unwrap();
+        for name in folders {
+            kernel = kernel.with_project(root.join(name)).unwrap();
+        }
+        let app = granted(Arc::new(kernel), root).await;
+        let world: World = call(&app, Method::GET, "/api/world", "").await.json();
+        let told = world.places.into_iter().map(|p| (p.name, p.hint));
+        told.collect::<Vec<_>>()
+    };
+    let place = |name: &str, hint: Option<&str>| (name.to_owned(), hint.map(str::to_owned));
+
+    let alone = [place("app", None), place("river", None)];
+    assert_eq!(told(&["work/app", "work/river"]).await, alone);
+    // The one whose folder isn't open any more counts too.
+    let both = [
+        place("app", Some("home")),
+        place("app", Some("work")),
+        place("river", None),
+    ];
+    assert_eq!(told(&["home/app", "work/river"]).await, both);
 }
 
 #[tokio::test(start_paused = true)]

@@ -21,7 +21,9 @@ async-trait = "0.1"
 cap-fs-ext = "4"
 cap-std = "4"
 cap-tempfile = "4"
+flate2.workspace = true
 getrandom.workspace = true
+gix-hash.workspace = true
 redb = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
