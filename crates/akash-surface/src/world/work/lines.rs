@@ -311,7 +311,9 @@ impl Sheet {
         self.file.text.with_value(|text| {
             for line in &text.lines()[block.first..block.first + block.count] {
                 let Ok(row) = row.clone_node() else { continue };
-                write(row.unchecked_ref(), line);
+                if !write_marked(row.unchecked_ref(), &line.text) {
+                    write(row.unchecked_ref(), line);
+                }
                 let _ = rows.append_child(&row);
             }
         });
@@ -758,6 +760,42 @@ pub(super) fn new(tag: &str, class: &str) -> HtmlElement {
         element.set_class_name(class);
     }
     element.unchecked_into()
+}
+
+/// Only marked rows need more than one node. Keep the character itself in
+/// the text and let CSS draw its name. The browser steps over it as one unit.
+pub(super) fn write_marked(row: &Element, text: &str) -> bool {
+    let mut pieces = None;
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        let Some(name) = syntax::invisible(c) else {
+            continue;
+        };
+        let pieces = pieces.get_or_insert_with(|| document().create_document_fragment());
+        if start < at {
+            pieces
+                .append_with_str_1(&text[start..at])
+                .expect("Text belongs in the line");
+        }
+        let mark = new("bdi", "");
+        mark.set_dir("ltr");
+        mark.set_content_editable("false");
+        mark.set_attribute("data-codepoint", &name)
+            .expect("A codepoint name is a valid attribute");
+        start = at + c.len_utf8();
+        mark.set_text_content(Some(&text[at..start]));
+        pieces
+            .append_child(&mark)
+            .expect("A mark belongs in the line");
+    }
+    let Some(pieces) = pieces else { return false };
+    if start < text.len() {
+        pieces
+            .append_with_str_1(&text[start..])
+            .expect("Text belongs in the line");
+    }
+    row.replace_children_with_node_1(&pieces);
+    true
 }
 
 /// The child containing the next letter, its index and the UTF-16 offset in it.
