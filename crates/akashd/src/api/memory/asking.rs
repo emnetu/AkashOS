@@ -109,13 +109,16 @@ fn remember(s: &Services, context: Option<&AskMemory>, sentence: &str) -> Reply<
         expires_ms: None,
     };
     match s.memories.remember(fact) {
-        Ok(saved) => Ok(Answer::Local(
-            saved.message,
-            Some(MemoryAnswer::Saved {
-                id: saved.memory.id,
-                undo: saved.undo,
-            }),
-        )),
+        Ok(saved) => {
+            s.conversation.saved(std::slice::from_ref(&saved));
+            Ok(Answer::Local(
+                saved.message,
+                Some(MemoryAnswer::Saved {
+                    id: saved.memory.id,
+                    undo: saved.undo,
+                }),
+            ))
+        }
         Err(error @ (Error::Secret | Error::Invalid | Error::Full)) => {
             Ok(Answer::Local(error.to_string(), None))
         }

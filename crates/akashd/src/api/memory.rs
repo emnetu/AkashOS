@@ -103,7 +103,12 @@ async fn consent(State(s): Shared, Body(choice): Body<MemoryConsent>) -> Reply<R
 }
 
 async fn remember(State(s): Shared, Body(fact): Body<Remember>) -> Reply<Response> {
-    access(s, move |m| m.remember(fact).map(Json)).await
+    access(s.clone(), move |m| {
+        let saved = m.remember(fact)?;
+        s.conversation.saved(std::slice::from_ref(&saved));
+        Ok(Json(saved))
+    })
+    .await
 }
 
 async fn guess(State(s): Shared, Body(yes): Body<ConfirmGuess>) -> Reply<Response> {
@@ -152,7 +157,12 @@ async fn export(State(s): Shared, _: Body<Empty>) -> Reply<Response> {
 }
 
 async fn import(State(s): Shared, Body(file): Body<Vec<Memory>>) -> Reply<Response> {
-    access(s, move |m| m.import(file).map(Json)).await
+    access(s.clone(), move |m| {
+        let saved = m.import(file)?;
+        s.conversation.saved(&saved);
+        Ok(Json(saved))
+    })
+    .await
 }
 
 async fn preview(State(s): Shared, Body(target): Body<Forget>) -> Reply<Response> {

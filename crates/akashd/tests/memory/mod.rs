@@ -86,6 +86,38 @@ async fn leaving_checks_only_submissions_since_consent() {
 }
 
 #[tokio::test]
+async fn an_explicit_save_wins_over_a_pending_guess_about_the_same_thing() {
+    let app = service().await;
+    enable(&app).await;
+    let ask = async |line| post(&app, "/api/ask", typed(line)).await;
+    ask("I prefer red labels.").await;
+    ask("I prefer yellow maps.").await;
+    ask("I prefer green covers.").await;
+    let mut elsewhere = typed("I prefer red labels.");
+    elsewhere["memory"]["scope"] = json!({"project":"river"});
+    post(&app, "/api/ask", elsewhere).await;
+    ask("Remember this: I prefer blue labels.").await;
+    let direct = json!({"sentence":"I prefer gold covers.", "scope":{"project":"lake"}});
+    assert_eq!(post(&app, SAVE, direct).await.status, StatusCode::OK);
+
+    let receipts = post(&app, LEAVE, json!({})).await.json::<Value>();
+    assert_eq!(receipts.as_array().unwrap().len(), 2);
+    assert_eq!(receipts[0]["message"], "Remembered: I prefer yellow maps.");
+    assert_eq!(
+        receipts[1]["memory"]["fact"]["scope"],
+        json!({"project":"river"})
+    );
+    let kept = post(&app, EXPORT, json!({})).await.json::<Vec<Value>>();
+    let mut explicit: Vec<_> = kept
+        .iter()
+        .filter(|m| m["source"]["from"] == "remember_this")
+        .map(|m| m["fact"]["sentence"].as_str().unwrap())
+        .collect();
+    explicit.sort_unstable();
+    assert_eq!(explicit, ["I prefer blue labels.", "I prefer gold covers."]);
+}
+
+#[tokio::test]
 async fn local_recall_distinguishes_a_match_from_a_question_and_stays_in_scope() {
     let app = service().await;
     enable(&app).await;

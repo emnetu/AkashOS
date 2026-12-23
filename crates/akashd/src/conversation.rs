@@ -40,6 +40,16 @@ impl Conversation {
         self.cancelled.send_replace(());
     }
 
+    pub fn saved(&self, receipts: &[Remembered]) {
+        if receipts.is_empty() {
+            return;
+        }
+        self.pending()
+            .retain(|(line, _)| !receipts.iter().any(|r| line.superseded_by(&r.memory.fact)));
+        // A provider may already be choosing from a batch taken before this save.
+        self.cancelled.send_replace(());
+    }
+
     pub fn cancellation(&self) -> watch::Receiver<()> {
         self.cancelled.subscribe()
     }

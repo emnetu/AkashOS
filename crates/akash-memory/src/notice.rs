@@ -9,6 +9,17 @@ fn fingerprint(fact: &Remember) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
+impl Candidate {
+    pub fn superseded_by(&self, saved: &Remember) -> bool {
+        if self.scope() != &saved.scope {
+            return false;
+        }
+        let line = normalized(self.words());
+        let newer = normalized(&saved.sentence);
+        line == newer || topic(&line).is_some_and(|subject| topic(&newer) == Some(subject))
+    }
+}
+
 impl Memories {
     pub fn candidate(&self, request: &AskRequest) -> Result<Option<Candidate>> {
         let Some(context) = &request.memory else {
