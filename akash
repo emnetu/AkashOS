@@ -66,22 +66,6 @@ END
   fi
 }
 
-# Docker Desktop keeps the network away by itself, so only Linux's own Docker is asked.
-needs_docker_28() {
-  [ "$(uname)" = Linux ] || return
-  engine=$(docker version --format '{{.Server.Platform.Name}} {{.Server.Version}}' 2>/dev/null)
-  case $engine in *Desktop*) return ;; esac
-  version=${engine##* }
-  [ "${version%%.*}" -lt 28 ] 2>/dev/null || return
-  give_up <<END
-Docker needs an update first. Yours is version $version. From version 28 on, it keeps
-other computers on your network away from programs that are only meant for this one.
-This page shows how to update: https://docs.docker.com/engine/install/
-
-Then run this again.
-END
-}
-
 image() {
   docker image inspect --format '{{.Id}}' akashos 2>/dev/null
 }
@@ -229,7 +213,6 @@ cd "$(dirname "$0")" || exit 1
 case ${1:-start} in
   start)
     needs_docker
-    needs_docker_28
     build
     already_running || start
     url="http://127.0.0.1:$port"
