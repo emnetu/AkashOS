@@ -4,7 +4,7 @@
 use leptos::{either::Either, html, prelude::*};
 
 use super::{
-    answers, flag, layout,
+    answers, areas, flag, layout,
     layout::{FRAME, GAP},
     measure,
     state::{Place, World},
@@ -68,11 +68,15 @@ pub fn Ground(place: Place) -> impl IntoView {
             <div
                 class="w-head"
                 node_ref=head
+                data-desk=place.desk
                 style:visibility=move || if world.has_heading(place) { "visible" } else { "hidden" }
             >
-                <h2 class="w-name">
-                    <Name place />
-                </h2>
+                <div class="w-heading">
+                    <h2 class="w-name">
+                        <Name place />
+                    </h2>
+                    {move || areas::ways(world, place)}
+                </div>
                 {move || {
                     if place.desk {
                         let kept = move || answers::on_desk(world, place);

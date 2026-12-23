@@ -347,6 +347,5 @@
   .table td.missing { color: var(--quiet); font-weight: var(--weight-body); }
 
   :is(.primary, .secondary) { font: var(--weight-action) var(--size-control)/1 var(--plain); }
-  .primary, .primary:hover:not(:disabled) { color: var(--on-action); }
   :is(.flag, .needs) { color: var(--needs); font-weight: var(--weight-action); }
 }

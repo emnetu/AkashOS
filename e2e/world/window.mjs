@@ -2,6 +2,7 @@
 // fresh browser profile and comes in with a ticket of its own, like a person does.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 
@@ -37,6 +38,21 @@ async function enter(page) {
   assert.fail("The service let nobody in");
 }
 
+/// With STYLES=1 the styles come from this checkout, so a change shows without a build.
+/// Two files are called `tokens.css`: those stay as the service has them.
+async function ownStyles(page) {
+  await page.route(url => url.pathname === "/", async route => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, body: (await answer.text()).replace(/ integrity="[^"]*"/g, "") });
+  });
+  await page.route(/\/[\w-]+-[0-9a-f]{16}\.css$/, async route => {
+    const name = /\/([\w-]+)-[0-9a-f]{16}\.css$/.exec(route.request().url())[1];
+    const own = new URL(`../../crates/akash-surface/style/world/${name}.css`, import.meta.url);
+    const body = name === "tokens" ? null : await readFile(own, "utf8").catch(() => null);
+    await (body === null ? route.fallback() : route.fulfill({ contentType: "text/css", body }));
+  });
+}
+
 export async function browser() {
   return chromium.launch({
     executablePath: String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
@@ -59,6 +75,7 @@ export async function open(chrome, { hash = "#next/fixture", search = "", width 
   });
   await enter(page);
   const cdp = await context.newCDPSession(page);
+  if (process.env.STYLES) await ownStyles(page);
   if (before) await before(page, cdp);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpu });
   page.cdp = cdp;

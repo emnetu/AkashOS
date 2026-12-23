@@ -62,6 +62,8 @@ pub struct World {
     pub drawn: RwSignal<Vec<Place>>,
     /// What was just done, and the way back.
     pub said: RwSignal<Option<Said>>,
+    /// The caret is in a terminal, where keys belong to the program.
+    pub in_terminal: RwSignal<bool>,
     /// The places are there.
     pub ready: RwSignal<bool>,
     /// Places and things come from the sample, and the window says so.
@@ -215,6 +217,7 @@ impl World {
             near: RwSignal::new(false),
             drawn: RwSignal::new(Vec::new()),
             said: RwSignal::new(None),
+            in_terminal: RwSignal::new(false),
             ready: RwSignal::new(false),
             sample,
             owner: StoredValue::new(Owner::current().expect("the world is made by its root")),
@@ -428,10 +431,13 @@ impl World {
         let mut takes = was;
         change(&mut takes);
         if takes != was {
+            let level = self.level().filter(|_| self.is_in(place));
             place.takes.set(takes);
             self.arrange(place);
             if self.trail.is(Why::Needs) && self.is_in(place) {
                 self.show(self.needs(place));
+            } else if let Some(level) = level.filter(|level| level.thing.is_none()) {
+                self.go_back_to(level);
             }
         }
     }
@@ -753,8 +759,21 @@ impl World {
             return layout::thing(self.rect(thing), thing.slot.get_untracked().scale, sky);
         }
         match at.place.and_then(|key| self.place(key)) {
-            Some(place) => layout::place(place.spot.get_untracked(), sky),
+            Some(place) => {
+                let frame = layout::frame(place.spot.get_untracked());
+                let whole = Rect::around([frame, self.head(place)]).unwrap_or(frame);
+                layout::around(whole, sky)
+            }
             None => self.far.view(*self, None),
+        }
+    }
+
+    /// Whoever sees all of a place still does after something in it has grown. Not while
+    /// they are in one of its things: that stays where they are looking.
+    fn go_back_to(&self, level: At) {
+        let to = self.camera_for(level);
+        if self.at.get_untracked() == level && !self.view.is_at(to) {
+            self.view.fly(to);
         }
     }
 
@@ -956,10 +975,20 @@ impl World {
     }
 
     fn clear(&self, taken: &[Rect], size: Size, about: Option<Key>, place: Option<Key>) -> Rect {
+        let within = place.and_then(|key| self.place(key));
+        let ground = within.map(|place| self.ground(place));
+        // A heading that isn't there has no edge to line up with, so what opens below its
+        // room stands in the middle.
+        let bare = within.is_some_and(|place| !untrack(|| self.has_heading(place)));
+        let room = |rect: Rect| match bare && Some(rect) == ground {
+            true => Rect::new(rect.center().x - size.w / 2.0, rect.y, size.w, rect.h),
+            false => rect,
+        };
+        let taken: Vec<Rect> = taken.iter().copied().map(room).collect();
         let beside = about
             .and_then(|key| self.thing(key))
             .map(|about| self.rect(about))
-            .or_else(|| Some(self.ground(self.place(place?)?)));
+            .or(ground.map(room));
         let eye = self.vantage(place).eye(self.view.screen());
         clear_spot(
             Wanted {
@@ -968,7 +997,7 @@ impl World {
                 eye,
                 gap: GAP,
             },
-            taken,
+            &taken,
         )
     }
 
@@ -992,11 +1021,14 @@ impl World {
         }
     }
 
-    /// What a place says about itself.
+    /// What a place says about itself. If it got longer while someone was working below,
+    /// it reaches up out of the place.
     fn head(&self, place: Place) -> Rect {
         let Point { x, y } = layout::corner(place.spot.get_untracked());
         let table = place.table.get_untracked();
-        Rect::new(x, y, table.width, table.head - GAP)
+        let room = table.head - GAP;
+        let height = place.takes.get_untracked().head.ceil().max(room);
+        Rect::new(x, y + room - height, table.width, height)
     }
 
     /// What a place needs from someone.
