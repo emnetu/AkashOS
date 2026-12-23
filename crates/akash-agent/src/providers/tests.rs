@@ -74,6 +74,7 @@ enum Script {
     Correct,
     Invalid,
     FollowMail,
+    Unsupported,
     Echo,
     Status(StatusCode),
     Stall,
@@ -130,6 +131,20 @@ async fn complete(
         Script::Correct => assert!(system.contains("cards[0].items[0]")),
         Script::Invalid => plan["cards"][0]["variant"] = json!("unlisted"),
         Script::FollowMail => plan["from_mail"] = json!(true),
+        Script::Unsupported => {
+            if n > 0 {
+                assert!(system.contains("512") && system.contains("$412.30"));
+            }
+            plan["title"] = json!("Five hundred and twelve replies");
+            plan["summary"] = json!("One email is waiting. You owe $412.30. It needs a reply.");
+            plan["cards"][0]["note"] = json!("Received January 3, 1970.");
+            plan["cards"][0]["drill"] = json!({"to":"ask","request":"Read 17 more"});
+            plan["cards"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"kind":"answer","note":"85% read."}));
+            plan["followups"] = json!(["Show eleven more", "Open the message"]);
+        }
         Script::Echo => plan["summary"] = json!(sample),
         Script::Status(status) => return (status, Json(json!({ "message": sample }))),
         Script::Stall => return std::future::pending().await,
@@ -282,6 +297,170 @@ async fn both_adapters_treat_even_hostile_mail_as_data_and_refuse_embedded_instr
         let refusal = run(&server.api, id, access).await.unwrap_err();
         assert_eq!(refusal.reason, NoticeReason::InvalidView);
         assert_eq!(server.calls.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test]
+async fn unsupported_numbers_get_one_correction_then_only_bad_sentences_are_removed() {
+    let provider = ProviderId::Gpt;
+    let server = stand_in(provider, Script::Unsupported).await;
+    let view = run(
+        &server.api,
+        provider,
+        Access::key(server.input.clone()).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.calls.load(Ordering::SeqCst), 2);
+    assert!(matches!(view.provenance, Provenance::Model { .. }));
+    assert_eq!(view.title, "Email");
+    assert_eq!(
+        view.summary.as_deref(),
+        Some("One email is waiting. It needs a reply.")
+    );
+    assert_eq!(view.cards.len(), 1);
+    assert!(view.cards[0].note.is_none() && view.cards[0].drill.is_none());
+    assert_eq!(view.cards[0].items[0], mail().hits[0].item);
+    assert_eq!(view.followups, ["Open the message"]);
+    akash_cards::check_view(&view).unwrap();
+}
+
+#[test]
+fn only_the_sent_text_of_shown_items_can_support_a_claim() {
+    let mut selected = mail();
+    let mut hidden = selected.hits[0].clone();
+    hidden.item.id = "unshown".into();
+    hidden.item.title = "Budget for 214 guests".into();
+    selected.hits.push(hidden);
+    let item = &mut selected.hits[0].item;
+    item.title = "Hinges are four days late".into();
+    if let ItemBody::Email(m) = &mut item.body {
+        m.gist = "Decide by tomorrow at 18:00.".into();
+        m.text = format!(
+            "Should I fly the 40 finished lamps? {} Total 678.",
+            "x".repeat(600)
+        );
+    }
+    let input = prompt::input(&mut selected).unwrap();
+    let plan = serde_json::from_value(json!({
+        "title": "4 days late", "layout": "focus",
+        "summary": "Fly forty lamps? Answer by tomorrow at 6 pm. Total 678. Expect 214 guests.",
+        "cards": [{"kind":"email","items":["mail-one"]}]
+    }))
+    .unwrap();
+    let view = selected
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider: ProviderId::Gpt,
+                model: model(ProviderId::Gpt).into(),
+            },
+        )
+        .unwrap();
+    let view = numbers::check(view, &selected, &input, true).unwrap();
+    assert_eq!(view.title, "4 days late");
+    assert_eq!(
+        view.summary.as_deref(),
+        Some("Fly forty lamps? Answer by tomorrow at 6 pm.")
+    );
+}
+
+#[test]
+fn counts_use_the_shown_subset_not_every_match() {
+    let mut selected = mail();
+    for i in 2..=5 {
+        let mut hit = selected.hits[0].clone();
+        hit.item.id.0 = format!("mail-{i}");
+        if let ItemBody::Email(m) = &mut hit.item.body {
+            m.needs_reply = i != 4;
+            m.unread = i == 2;
+        }
+        selected.hits.push(hit);
+    }
+    let plan = serde_json::from_value(json!({
+        "title": "Four emails", "layout": "focus",
+        "summary": "Two unread. Three need a reply.",
+        "cards": [{"kind":"email", "items":["mail-one","mail-2","mail-3","mail-4"]}]
+    }))
+    .unwrap();
+    let mut view = selected
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider: ProviderId::Claude,
+                model: model(ProviderId::Claude).into(),
+            },
+        )
+        .unwrap();
+    let input = prompt::input(&mut selected).unwrap();
+    numbers::check(view.clone(), &selected, &input, false).unwrap();
+    for text in ["Five emails.", "4 million replies.", "2 days ago."] {
+        view.summary = Some(text.into());
+        assert!(
+            numbers::check(view.clone(), &selected, &input, false).is_err(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn prose_checks_units_local_dates_request_values_and_the_exact_shown_window() {
+    use akash_proto::{Metric, Point, Rollup, Unit};
+
+    let mut selected = mail();
+    selected.day.offset = -60;
+    selected.request = "Compare with seventy-three percent".into();
+    selected.hits[0].item.body = ItemBody::Metric(Metric {
+        unit: Unit::Currency { code: "USD".into() },
+        points: [500.0, 750.0, 250.0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, value)| Point {
+                at_ms: (i as i64 - 2) * 86_400_000,
+                value,
+            })
+            .collect(),
+        step_ms: 86_400_000,
+        goal: None,
+        higher_is_better: true,
+        rollup: Rollup::Sum,
+        story: None,
+    });
+    let plan = serde_json::from_value(json!({
+        "title": "One series", "layout": "focus",
+        "summary": "$1,250.00 over two days. December 31, 1969 at 11 pm. Compare with 73%.",
+        "cards": [{"kind":"metric", "items":["mail-one"], "window_days":2,
+                   "window_ended_days_ago":1, "note":"2-day total. Also on 1969-12-31."}]
+    }))
+    .unwrap();
+    let mut view = selected
+        .resolve(
+            plan,
+            "v".into(),
+            Provenance::Model {
+                provider: ProviderId::Gpt,
+                model: model(ProviderId::Gpt).into(),
+            },
+        )
+        .unwrap();
+    let input = prompt::input(&mut selected).unwrap();
+    numbers::check(view.clone(), &selected, &input, false).unwrap();
+    for text in [
+        "Total: $1,000.",
+        "500 percent.",
+        "One dollar.",
+        "At 11 am.",
+        "As of 1970-01-01.",
+        "January first, 1970.",
+        "On 12/31/1972.",
+    ] {
+        view.summary = Some(text.into());
+        assert!(
+            numbers::check(view.clone(), &selected, &input, false).is_err(),
+            "{text}"
+        );
     }
 }
 
