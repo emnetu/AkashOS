@@ -51,7 +51,8 @@
 
 .w-answer-about {
   grid-column: 1 / -1;
-  /* The way back stands at the right end of this line. */
+  /* The way back stands at the right end of this line, even if nothing else does. */
+  min-height: 1lh;
   padding-right: 4em;
   color: var(--quiet);
   overflow-wrap: anywhere;
