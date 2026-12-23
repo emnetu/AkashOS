@@ -1,4 +1,4 @@
-//! One setting after the other, from the press to the disk.
+//! One change after the other, from the press to the disk, and back.
 //!
 //! A change shows at once, and saving follows. Only one request is on its way at a time, so
 //! what someone chose last is also what is saved last. As long as they try one value after
@@ -8,16 +8,15 @@
 use std::{cell::Cell, collections::VecDeque, rc::Rc};
 
 use akash_proto::{
-    ChangeSetting, Deed, HistoryTarget, HistoryVersion, PastChange, Setting, SettingName,
-    UndoOutcome, WhyNot,
+    ChangeSetting, Deed, HistoryTarget, HistoryVersion, PastChange, Setting, SettingName, WhyNot,
 };
 use leptos::{prelude::*, task::spawn_local};
 
-use super::sentences;
-use crate::{
-    live,
-    world::{deeds::Said, state::World},
+use super::{
+    sentences,
+    undo::{self, Which},
 };
+use crate::{live, world::state::World};
 
 #[derive(Clone, Copy)]
 pub struct Saving {
@@ -28,6 +27,8 @@ pub struct Saving {
     /// These show, but the disk still has them as they were.
     unsaved: RwSignal<Vec<SettingName>>,
     last_number: StoredValue<Option<SettingName>>,
+    /// Goes up with every change that was saved or taken back.
+    changes: RwSignal<u32>,
 }
 
 /// Someone at one sentence, from the first value they tried to the last.
@@ -38,7 +39,7 @@ struct Visit {
 
 enum Wish {
     Set { to: Setting, visit: Rc<Visit> },
-    Undo { change: u64 },
+    Undo(Which),
 }
 
 impl Saving {
@@ -54,6 +55,7 @@ impl Saving {
                 visit: StoredValue::new_local(None),
                 unsaved: RwSignal::new(Vec::new()),
                 last_number: StoredValue::new(None),
+                changes: RwSignal::new(0),
             };
             provide_context(saving);
             saving
@@ -125,9 +127,19 @@ impl Saving {
     }
 
     /// Takes a change back, once everything before it is saved.
-    pub fn undo(self, change: u64) {
+    pub fn undo(self, which: Which) {
         self.leave();
-        self.soon(Wish::Undo { change });
+        self.soon(Wish::Undo(which));
+    }
+
+    /// Whether something else was asked for since.
+    pub fn is_waiting(self) -> bool {
+        self.waiting.with_value(|waiting| !waiting.is_empty())
+    }
+
+    /// Listens for the next change that was saved or taken back.
+    pub fn follow(self) {
+        self.changes.track();
     }
 
     fn soon(self, wish: Wish) {
@@ -149,8 +161,12 @@ impl Saving {
             while let Some(wish) = self.next() {
                 match wish {
                     Wish::Set { to, visit } => self.save(to, &visit).await,
-                    Wish::Undo { change } => self.take_back(change).await,
+                    Wish::Undo(which) => {
+                        let said = undo::take_back(self, which).await;
+                        self.world.said.set(Some(said));
+                    }
                 }
+                self.changes.update(|changes| *changes += 1);
             }
             self.busy.set_value(false);
         });
@@ -223,42 +239,9 @@ impl Saving {
         }
     }
 
-    async fn take_back(self, change: u64) {
-        let path = format!("/api/history/{change}/undo");
-        let said = match live::post::<UndoOutcome>(&path, &(), None).await {
-            Ok(UndoOutcome::Done { change, now, .. }) => {
-                self.take_over(&change.target, now);
-                Said {
-                    text: format!("{}.", change.sentence),
-                    ..Said::default()
-                }
-            }
-            Ok(UndoOutcome::ChangedSince { now, before }) => {
-                let same = now == before;
-                Said {
-                    text: match same {
-                        true => "Nothing is left of this change.".into(),
-                        false => "That was changed again later, so it stays.".into(),
-                    },
-                    wrong: !same,
-                    ..Said::default()
-                }
-            }
-            Err(refused) => Said {
-                undo: (refused.status != Some(404)).then_some(Deed::Undo {
-                    change: Some(change),
-                }),
-                text: refused.message,
-                wrong: true,
-                ..Said::default()
-            },
-        };
-        self.world.said.set(Some(said));
-    }
-
     /// What the service has now, for the one setting that it put back. Any other may
     /// already be something else here.
-    fn take_over(self, target: &HistoryTarget, now: Option<HistoryVersion>) {
+    pub fn take_over(self, target: &HistoryTarget, now: Option<HistoryVersion>) {
         let (HistoryTarget::Setting { setting }, Some(HistoryVersion::Settings { settings: now })) =
             (target, now)
         else {
