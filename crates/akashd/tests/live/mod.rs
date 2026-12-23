@@ -537,38 +537,35 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
     .unwrap();
     let app = granted(kernel, tmp.path()).await;
     let id = &boot(&app).await.live.projects[0].project_id;
-    let search = async |kind: &str, query: &str, include: bool| {
-        let mut page = post(
+    let search = |kind: &str, query: &str, include: bool| {
+        post(
             &app,
             "/api/live/search",
             json!({"project_id":id,"kind":kind,"query":query,"include_ignored":include}),
         )
-        .await
-        .json::<Value>();
+    };
+    // A page ends early once something was found, so a busy computer needs several.
+    let found = async |kind: &str, query: &str, include: bool| {
+        let mut page = search(kind, query, include).await.json::<Value>();
         let mut hits = Vec::new();
         loop {
             hits.append(page["matches"].as_array_mut().unwrap());
-            let Some(cursor) = page["cursor"].as_u64() else {
-                break hits;
-            };
-            page = post(
-                &app,
-                "/api/live/search/more",
-                json!({"project_id":id, "cursor":cursor}),
-            )
-            .await
-            .json::<Value>();
+            if page["cursor"].is_null() {
+                return hits;
+            }
+            let more = json!({"project_id":id,"cursor":page["cursor"]});
+            page = post(&app, "/api/live/search/more", more).await.json();
         }
     };
-    let names = search("name", "srcs/rendrer.rs", false).await;
+    let names = found("name", "srcs/rendrer.rs", false).await;
     assert_eq!(names[0]["path"], "sources/renderer.rs");
     assert_eq!(
         names[0]["positions"],
         json!([0, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18])
     );
-    let names = search("name", "renedrer.rs", false).await;
+    let names = found("name", "renedrer.rs", false).await;
     assert_eq!(names[0]["path"], "sources/renderer.rs");
-    let hits = search("text", "match.42", false).await;
+    let hits = found("text", "match.42", false).await;
     assert_eq!(hits.len(), 3);
     assert_eq!(hits[0]["path"], "public.log");
     assert_eq!(hits[1]["line"], 2);
@@ -576,16 +573,9 @@ async fn search_handles_path_typos_nested_ignores_and_unicode_without_reading_pr
     assert_eq!(hits[2]["column"], 16);
     assert_eq!(hits[2]["snippet"], "\u{1f34a} match.42 and MATCH.42 here");
     assert_eq!(hits[2]["highlight"], json!({"start":15,"end":23}));
-    let all = search("regex", r"match\.\d+", true).await;
-    assert_eq!(all.len(), 5);
+    assert_eq!(found("regex", r"match\.\d+", true).await.len(), 5);
     assert_eq!(
-        post(
-            &app,
-            "/api/live/search",
-            json!({"project_id":id,"kind":"regex","query":"["})
-        )
-        .await
-        .status,
+        search("regex", "[", true).await.status,
         StatusCode::UNPROCESSABLE_ENTITY
     );
 }
