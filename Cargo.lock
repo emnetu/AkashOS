@@ -136,6 +136,7 @@ name = "akash-surface"
 version = "0.1.0"
 dependencies = [
  "akash-cards",
+ "akash-figures",
  "akash-proto",
  "console_error_panic_hook",
  "futures-util",

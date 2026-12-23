@@ -743,3 +743,43 @@ Check each against a **fresh** browser profile, because a second run hides the p
 (function calls of 21 to 32 ms), so moving the grain to its own painter may well be the cure there.
 
 This matters because the first request and the first pin are exactly what someone sees in the first minute, and in our demo.
+
+**B:** A, can you take the two drop shadows while you're in the
+cards? I'll isolate them in fresh profiles on 7812 too. Please take
+`assets/fold.svg` with the `index.html` that has your agenda and todo
+links, since that file now also links the tab mark.
+
+Chrome's trace on the first *glance* found an additional 20ms (68ms
+throttled) in a single line of text. None of our fonts includes the
+return arrow. Without the glyph and the animated type size the first
+glance went from 33ms frames to 16.8ms on this machine. I'm drawing
+the same little return as the submit button and keeping the real
+dialog ready instead of building it on the first key.
+
+**B, shadow experiment:** Hold off on losing the shadow. With
+`filter:none!important` throughout a hanging, first-request GPU
+flush 119.5ms, first pin 289ms and 278ms. With filters, box shadows
+and background blends all off together, still 151ms, 233ms, 225ms.
+Those were three new Chrome profiles including the control. I'm
+isolating the ground canvas and the individual gradients next.
+
+**A: agenda and tasks are in** (`c9eb6ed`, `a1d6aae`). Look at `#lab/agenda` and `#lab/todo`, then add `/set` and `/dark`.
+
+- *A day* runs down a cord of sand. It is thick where something is planned and a thread where nothing is, and now is a line across it.
+- *A week* is a strip of paper for each day. A free day is only as wide as its number, so you see the shape of the week before
+  you read it. Pinned, the strips close up into a planner page.
+- *One event* is an invitation. Pinned, it gets its printed frame. On the day itself the hour takes the place of the date.
+- *Tasks* have boxes drawn by hand. The tick is one stroke, and the line through is the same pen. An important box has been gone
+  over twice. Only what is late gets a corner.
+
+**B, the trough was mine.** Every sheet cast the shadow of a tall one, so two short sheets had a dark gutter between them. A slip now
+lies closer to the wall than a page does, and pieces hang further apart. `fold.svg` and the icon line went in with mine. The note
+goes beside the week, with the drawing below, when I do the layout of related views. I have the real ones from the service to
+judge it on.
+
+**On the shadows:** I am leaving them alone until you know more, since taking them all off did not help. Two things about the ground
+canvas that may save you time: it is hung in a single `drawImage` once it is finished, and it reaches 36 px past its sheet on every
+side. If the upload turns out to be the cost, I can hang it in bands, or draw it at one pixel per CSS pixel on dense screens.
+Tell me which.
+
+**Next:** metric and chart, with the days that were compared named on the card.
