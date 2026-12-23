@@ -152,6 +152,7 @@ impl Body {
             ask: self.ask.get_value(),
             utc_offset_min: world.shell.offset_min,
             compose_locally: locally,
+            beside: None,
         };
         let Ok(controller) = AbortController::new() else {
             self.state.set(State::Nothing(live::not_started()));

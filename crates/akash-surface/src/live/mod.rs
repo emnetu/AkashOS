@@ -123,6 +123,7 @@ fn submit(shell: Shell, ask: Ask, from: Option<Rect>, compose_locally: bool) {
         ask,
         utc_offset_min: shell.offset_min,
         compose_locally,
+        beside: None,
     };
     let Ok(controller) = AbortController::new() else {
         finish(shell, request, from, Answer::Notice(not_started()));

@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Item, ItemId, ProviderId};
+use crate::{Evidence, Item, ItemId, ProviderId};
 
 pub const VIEW_VERSION: u16 = 1;
 
@@ -110,6 +110,9 @@ pub struct ViewSpec {
     pub summary: Option<String>,
     pub layout: Layout,
     pub cards: Vec<Card>,
+    /// What the title rests on. An answer has either this or cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Box<Evidence>>,
     #[serde(default)]
     pub followups: Vec<String>,
     /// Set by the service. An agent cannot claim it.
