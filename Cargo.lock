@@ -50,6 +50,8 @@ dependencies = [
  "akash-fs",
  "akash-kernel",
  "akash-proto",
+ "akash-run",
+ "async-trait",
  "axum",
  "base64 0.22.1",
  "chacha20poly1305",

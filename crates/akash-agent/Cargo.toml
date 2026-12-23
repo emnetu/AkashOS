@@ -14,6 +14,8 @@ akash-figures.workspace = true
 akash-fs.workspace = true
 akash-kernel.workspace = true
 akash-proto.workspace = true
+akash-run.workspace = true
+async-trait = "0.1"
 base64.workspace = true
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 chrono = { version = "0.4", default-features = false }

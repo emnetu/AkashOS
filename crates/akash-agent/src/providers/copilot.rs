@@ -38,6 +38,9 @@ use super::{
 
 #[cfg(test)]
 mod tests;
+mod work;
+
+pub(super) use work::work;
 
 // For each step of ending a conversation.
 const END_TIMEOUT: Duration = Duration::from_secs(3);

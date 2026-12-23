@@ -21,6 +21,7 @@ mod tests;
 
 use gather::{Answer, Recent, world::World};
 use intent::Day;
+pub use providers::Workers;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
