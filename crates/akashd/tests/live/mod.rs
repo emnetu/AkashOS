@@ -1,6 +1,6 @@
-use std::fs;
+use std::{fs, path::Path};
 
-use akash_kernel::LinuxKernel;
+use akash_kernel::{LinuxKernel, SharedKernel};
 use serde_json::Value;
 
 use super::*;
@@ -30,6 +30,11 @@ async fn boot(app: &Router) -> Boot {
     call(app, Method::GET, "/api/boot", "").await.json()
 }
 
+async fn granted(kernel: SharedKernel, root: &Path) -> Router {
+    let router = app(kernel, Surface::Bundled(SURFACE)).unwrap();
+    window::opened(router, &window::launcher(&root.join("keys"))).await
+}
+
 fn projects() -> (tempfile::TempDir, SharedKernel) {
     let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = tmp.path();
@@ -44,7 +49,7 @@ fn projects() -> (tempfile::TempDir, SharedKernel) {
 
 #[tokio::test]
 async fn live_calls_require_a_direct_same_origin_json_post() {
-    let app = service();
+    let app = service().await;
     let body = json!({"project_id":"unknown","size":{"cols":80,"rows":24}});
     for (header, value) in [
         ("origin", "http://127.0.0.1:7778"),
@@ -83,7 +88,7 @@ async fn live_calls_require_a_direct_same_origin_json_post() {
 async fn startup_grants_are_opaque_and_do_not_fall_back_to_a_host_shell() {
     let (tmp, kernel) = projects();
     assert!(app(kernel.clone(), Surface::Folder(tmp.path().join("river"))).is_err());
-    let app = service_on(kernel.clone());
+    let app = granted(kernel.clone(), tmp.path()).await;
     let live = boot(&app).await.live;
     let [first, second] = live.projects.as_slice() else {
         panic!()
@@ -110,7 +115,7 @@ async fn startup_grants_are_opaque_and_do_not_fall_back_to_a_host_shell() {
     }
     assert_eq!(boot(&app).await.live, live);
     drop(app);
-    let restarted = service_on(kernel);
+    let restarted = granted(kernel, tmp.path()).await;
     assert_eq!(post(&restarted, OPEN, body).await.status, StatusCode::GONE);
 }
 
@@ -124,7 +129,7 @@ async fn edit_and_watch_are_bound_to_the_granted_file_and_reject_stale_saves() {
     fs::write(&path, "first").unwrap();
     fs::write(&other, "first").unwrap();
     fs::write(tmp.path().join("river").join(".env"), "").unwrap();
-    let app = service_on(kernel);
+    let app = granted(kernel, tmp.path()).await;
     let live = boot(&app).await.live;
     let river = &live.projects[0].project_id;
     let lake = &live.projects[1].project_id;
@@ -175,7 +180,7 @@ async fn the_editor_rejects_paths_outside_the_grant_binary_files_and_large_files
     fs::write(root.join("zero"), b"zero\0").unwrap();
     fs::write(root.join("binary"), [0xff]).unwrap();
     fs::write(root.join("large"), vec![b'a'; 256 * 1024 + 1]).unwrap();
-    let app = service_on(kernel);
+    let app = granted(kernel, tmp.path()).await;
     let id = &boot(&app).await.live.projects[0].project_id;
     for (name, status) in [
         ("zero", 422),
@@ -213,7 +218,7 @@ async fn repository_inspection_is_local_to_one_id_even_for_a_new_branch() {
     fs::create_dir(&git).unwrap();
     fs::write(git.join("HEAD"), "ref: refs/heads/trunk\n").unwrap();
     fs::write(tmp.path().join("river").join("new.rs"), "hello").unwrap();
-    let app = service_on(kernel);
+    let app = granted(kernel, tmp.path()).await;
     let projects = boot(&app).await.live.projects;
     let inspect = |i: usize| {
         post(
@@ -235,7 +240,7 @@ async fn repository_inspection_is_local_to_one_id_even_for_a_new_branch() {
 
 #[tokio::test]
 async fn a_restored_reference_and_every_call_on_an_ended_session_are_inert() {
-    let app = service();
+    let app = service().await;
     let pin = json!({"id":"shell","x":1.0,"y":2.0,"width":640.0,"height":360.0,"z":1,
         "live":{"kind":"terminal","session_id":"gone"}});
     let saved = call(&app, Method::PUT, "/api/canvas/shell", &pin.to_string()).await;

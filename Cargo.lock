@@ -109,6 +109,7 @@ dependencies = [
  "strsim",
  "thiserror 2.0.21",
  "tracing",
+ "tracing-subscriber",
  "unicode-normalization",
 ]
 
@@ -129,6 +130,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -162,7 +164,12 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "url",
 ]
+
+[[package]]
+name = "akash-space"
+version = "0.1.0"
 
 [[package]]
 name = "akash-surface"
@@ -201,6 +208,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "subtle",
  "tempfile",
  "tokio",
  "tower",

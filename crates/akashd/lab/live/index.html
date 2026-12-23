@@ -35,6 +35,8 @@
 <script type="module">
 const el = id => document.getElementById(id);
 const status = message => { el("status").textContent = message; };
+const key = "akash.window";
+const reopen = "Run AkashOS again to open its window.";
 const handle = (id, action) => {
   el(id).addEventListener("click", async event => {
     if (!event.isTrusted) return;
@@ -45,10 +47,21 @@ const handle = (id, action) => {
   });
 };
 async function send(path, body, signal) {
+  const headers = {};
+  if (path !== "/api/enter") {
+    const proof = sessionStorage.getItem(key);
+    if (!proof) throw Error(reopen);
+    headers["X-Akash-Window"] = proof;
+  }
+  if (body) headers["Content-Type"] = "application/json";
   const response = await fetch(path, {
-    ...(body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}),
-    redirect: "error", cache: "no-store", signal,
+    ...(body && {method: "POST", body: JSON.stringify(body)}),
+    headers, mode: "same-origin", credentials: "omit", redirect: "error", cache: "no-store", signal,
   });
+  if (response.status === 401) {
+    sessionStorage.removeItem(key);
+    throw Error(reopen);
+  }
   if (!response.ok) throw Error((await response.json()).message);
   return response;
 }
@@ -185,5 +198,14 @@ handle("inspect", async () => {
   const repo = await (await send("/api/live/repository", {project_id})).json();
   el("repository").textContent = JSON.stringify({project_id, ...repo}, null, 2);
 });
-refresh().catch(error => status(error.message));
+async function start() {
+  if (location.hash.startsWith("#enter=")) {
+    const ticket = location.hash.slice(7);
+    history.replaceState(null, "", location.pathname + location.search);
+    const {proof} = await (await send("/api/enter", {ticket})).json();
+    sessionStorage.setItem(key, proof);
+  }
+  await refresh();
+}
+start().catch(error => status(error.message));
 </script>

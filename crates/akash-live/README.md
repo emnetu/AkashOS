@@ -13,8 +13,11 @@ is a JSON array of up to 16 disjoint grants, for example:
 Keep projects separate from the data, key and sign-in volumes. Use dedicated
 local directories, not home directories, system files or checkouts holding
 secrets. Nothing identifies secrets embedded in ordinary source text.
-The loopback service assumes one trusted local user; it is not authenticated
-against other local processes. Do not expose it through a proxy.
+
+Use the same launcher and ticket exchange as the rest of AkashOS. Every live
+request needs the `X-Akash-Window` proof and a matching `Origin`, including
+reads and stream reconnects. Never send either the ticket or the proof to
+the workspace. Do not expose the service through a proxy.
 
 `GET /api/boot` returns the current `live.projects` and `live.terminals`.
 IDs are opaque, allocated with kernel randomness, stable through page reloads
@@ -175,6 +178,8 @@ toolchain, remote access or provider sign-in.
 
 For a bare, non-shipping browser harness, build `akashd` with
 `AKASH_EMBED_SURFACE` set to the absolute `crates/akashd/lab/live` folder.
-Unset `AKASH_SURFACE`. The page attaches only on request and shows a plain
-text transcript, not a terminal emulator. This lab is excluded from the
-product build context.
+Unset `AKASH_SURFACE`. Open it through the normal launcher: `akashd window-ticket`
+supplies the single-use ticket for `/#enter=<ticket>`. Do not log it or the
+URL. The page clears the fragment before exchange, attaches only on request
+and shows a plain text transcript, not a terminal emulator. This lab is
+excluded from the product build context.

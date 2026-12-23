@@ -1,7 +1,9 @@
 //! Live placements are references, never instructions. Restoring the canvas
-//! cannot start a shell, select a project or supply input to a running session.
+//! cannot start a shell, select a project, supply input or contact a website.
 
 use serde::{Deserialize, Serialize};
+
+use crate::{Video, WebPage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -19,6 +21,8 @@ pub enum Live {
     Terminal { session_id: SessionId },
     Code { project_id: ProjectId },
     Repository { project_id: ProjectId },
+    Video(Video),
+    WebPage(WebPage),
 }
 
 /// The active ids at boot, independent of the pins that reference them.

@@ -14,6 +14,7 @@ Read `docs/ARCHITECTURE.md` first, then `crates/akash-proto`: it is the contract
 | Machine | `vm/` |
 | Design | `crates/akash-surface`, and the rest of `design/` |
 | Figures | `crates/akash-figures`: readings, scales and shapes for metric, chart and agenda cards. No styling |
+| Space | `crates/akash-space`, owned by the lead. Its own documentation says what it does |
 | Quality | `e2e/`, `docs/METRICS.md` |
 | Safety | Reviews everything, owns nothing. Findings go to the lead |
 | Lead | `crates/akash-proto`, root `Cargo.toml`, `README.md`, `docs/ARCHITECTURE.md`, merges to `main` |

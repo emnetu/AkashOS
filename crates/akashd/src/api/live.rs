@@ -1,40 +1,35 @@
 //! The only entry points for live actions. None are agent tools or GETs.
 
-use std::sync::Arc;
-
 use akash_live::Error;
 use akash_proto::{
     ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository, SaveFile, TerminalClose,
     TerminalCursor, TerminalInput, TerminalOpen, TerminalResize, TerminalSession, WatchFile,
 };
 use axum::{
-    Json, Router,
-    extract::State,
+    Json,
+    extract::{DefaultBodyLimit, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
 };
 use futures_util::stream;
 
-use crate::{
-    Services,
-    reply::{Body, Fault, Reply},
-};
+use super::{Routes, SMALL, Shared};
+use crate::reply::{Body, Fault, Reply};
 
-type Shared = State<Arc<Services>>;
-
-pub fn router() -> Router<Arc<Services>> {
-    Router::new()
-        .route("/terminal/open", post(open))
-        .route("/terminal/input", post(input))
-        .route("/terminal/resize", post(resize))
-        .route("/terminal/stream", post(stream))
-        .route("/terminal/close", post(close))
-        .route("/list", post(list))
-        .route("/read", post(read))
-        .route("/save", post(save))
-        .route("/watch", post(watch))
-        .route("/repository", post(repository))
+pub(super) fn routes(api: Routes) -> Routes {
+    // Up to 256 KiB of text, including worst-case JSON escapes and the revision.
+    const FILE: DefaultBodyLimit = DefaultBodyLimit::max(2 << 20);
+    api.route("/api/live/terminal/open", post(open).layer(SMALL))
+        .route("/api/live/terminal/input", post(input).layer(SMALL))
+        .route("/api/live/terminal/resize", post(resize).layer(SMALL))
+        .route("/api/live/terminal/stream", post(stream).layer(SMALL))
+        .route("/api/live/terminal/close", post(close).layer(SMALL))
+        .route("/api/live/list", post(list).layer(SMALL))
+        .route("/api/live/read", post(read).layer(SMALL))
+        .route("/api/live/save", post(save).layer(FILE))
+        .route("/api/live/watch", post(watch).layer(SMALL))
+        .route("/api/live/repository", post(repository).layer(SMALL))
 }
 
 impl From<Error> for Fault {

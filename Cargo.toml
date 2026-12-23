@@ -7,6 +7,7 @@ default-members = [
   "crates/akash-fs",
   "crates/akash-cards",
   "crates/akash-figures",
+  "crates/akash-space",
   "crates/akash-agent",
   "crates/akash-live",
   "crates/akashd",

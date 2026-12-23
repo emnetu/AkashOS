@@ -1,14 +1,17 @@
 //! Every address the service answers. The shapes are in `akash_proto`.
 
-use std::sync::{Arc, PoisonError};
+mod live;
+mod routes;
+
+use std::sync::Arc;
 
 use akash_proto::{
     AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody, ItemDetail,
-    ItemId, Placement, ProviderId, ProviderStatus, Settings,
+    ItemId, Placement, ProviderId, ProviderStatus, Settings, WindowProof, WindowTicket,
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, RawQuery, State},
+    extract::{DefaultBodyLimit, Path, Query, RawQuery, State},
     http::{HeaderMap, StatusCode},
     middleware,
     response::{Redirect, Response},
@@ -17,12 +20,18 @@ use axum::{
 
 use crate::{
     Services, Surface,
-    guard::{CALLBACK, browser_port, guard},
+    guard::{CALLBACK, ENTER, HEALTH, browser_port, guard, reopen},
     reply::{Body, Fault, Reply, describe, file},
     stream, surface,
 };
+use routes::Routes;
 
 const RELATED: usize = 8;
+
+/// Far more than any request needs, apart from a pin or file save.
+const SMALL: DefaultBodyLimit = DefaultBodyLimit::max(64 << 10);
+/// A pinned view carries its items in full, and a mail can be very long.
+const WHOLE_ITEMS: DefaultBodyLimit = DefaultBodyLimit::max(16 << 20);
 
 /// A picture may be replaced under the same name by an update, so the browser asks
 /// again after a while, and shows its own copy while it does.
@@ -30,28 +39,56 @@ const MEDIA_CACHE: &str = "private, max-age=300, stale-while-revalidate=604800";
 
 type Shared = State<Arc<Services>>;
 
-pub fn router(services: Arc<Services>, surface: Surface) -> Router {
-    let api = Router::new()
-        .route("/api/health", get(|| async { "ok" }))
+fn routes() -> Routes {
+    let api = Routes::default()
+        .route(HEALTH, get(|| async { "ok" }))
+        .route(ENTER, post(enter).layer(DefaultBodyLimit::max(256)))
         .route("/api/boot", get(boot))
-        .nest("/api/live", crate::live::router())
-        .route("/api/settings", put(save_settings))
+        .route("/api/settings", put(save_settings).layer(SMALL))
         .route("/api/canvas", get(canvas))
-        .route("/api/canvas/{id}", put(pin).delete(unpin))
-        .route("/api/glance", post(glance))
-        .route("/api/ask", post(ask))
+        .route(
+            "/api/canvas/{id}",
+            put(pin).delete(unpin).layer(WHOLE_ITEMS),
+        )
+        .route("/api/glance", post(glance).layer(SMALL))
+        .route("/api/ask", post(ask).layer(SMALL))
         .route("/api/item/{id}", get(item))
-        .route("/api/item/{id}/act", post(act))
+        .route("/api/item/{id}/act", post(act).layer(SMALL))
         .route("/api/providers", get(providers))
         .route("/api/providers/{id}", delete(disconnect))
-        .route("/api/providers/{id}/connect", post(connect))
+        .route("/api/providers/{id}/connect", post(connect).layer(SMALL))
         .route(CALLBACK, get(callback))
+        // Images can't send the window header. Close this route before serving personal pictures.
         .route("/media/{*blob}", get(media));
     #[cfg(feature = "test-hooks")]
-    let api = api.route("/api/test/item", put(plant));
-    api.with_state(services)
+    let api = api.route("/api/test/item", put(plant).layer(WHOLE_ITEMS));
+    live::routes(api)
+}
+
+pub fn router(services: Arc<Services>, surface: Surface) -> Router {
+    let window = services.window.clone();
+    routes()
+        .router
+        .with_state(services)
         .fallback_service(surface::router(surface))
-        .layer(middleware::from_fn(guard))
+        .layer(middleware::from_fn_with_state(window, guard))
+}
+
+async fn enter(
+    State(services): Shared,
+    Body(entry): Body<WindowTicket>,
+) -> Reply<Json<WindowProof>> {
+    wait(services, move |services| {
+        match services.window.enter(&entry.ticket) {
+            Ok(Some(proof)) => Ok(Json(proof)),
+            Ok(None) => Err(reopen()),
+            Err(_) => {
+                tracing::error!("could not replace the window ticket");
+                Err(Fault::internal())
+            }
+        }
+    })
+    .await
 }
 
 /// The filesystem and the launcher's search are synchronous, so they run where waiting
@@ -98,6 +135,7 @@ async fn save_settings(
     Body(settings): Body<Settings>,
 ) -> Reply<Json<Settings>> {
     wait(services, move |services| {
+        let _alone = services.alone();
         services.save_settings(&settings)?;
         Ok(Json(settings))
     })
@@ -171,10 +209,7 @@ async fn act(
     Body(action): Body<ItemAction>,
 ) -> Reply<Json<Item>> {
     wait(services, move |services| {
-        let _alone = services
-            .changing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _alone = services.alone();
         let mut item = services.fs.get(&id)?.ok_or_else(Fault::missing)?;
         match (&mut item.body, action) {
             (ItemBody::Todo(todo), ItemAction::SetDone { done }) => {

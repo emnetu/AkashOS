@@ -56,7 +56,9 @@ async fn until(stream: &mut BodyDataStream, marker: &[u8]) -> u64 {
 #[tokio::test]
 #[ignore = "requires an isolated Linux worker, private volumes and a disposable test grant"]
 async fn real_pty_through_the_service() {
-    let app = service_on(Arc::new(LinuxKernel::from_env().unwrap()));
+    let kernel = Arc::new(LinuxKernel::from_env().unwrap());
+    let router = app(kernel, Surface::Bundled(SURFACE)).unwrap();
+    let app = window::opened(router, &LinuxKernel::window_ticket().unwrap()).await;
     let project = &boot(&app).await.live.projects[0];
     let body = json!({"project_id":project.project_id, "size":{"cols":80,"rows":24}});
     let session = post(&app, OPEN, body).await.json::<TerminalSession>();

@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use akash_fs::AkashFs;
-use akash_kernel::{MemoryKernel, SharedKernel};
+use akash_kernel::MemoryKernel;
 use akash_proto::{
-    AgentEvent, ApiError, Boot, ItemBody, ItemDetail, ProviderId, ProviderState, ProviderStatus,
-    Settings,
+    AgentEvent, ApiError, Boot, ItemBody, ItemDetail, Placement, ProviderId, ProviderState,
+    ProviderStatus, Settings,
 };
 use akashd::{Surface, app};
 use axum::{
@@ -14,10 +14,11 @@ use axum::{
     body::{Body, Bytes, to_bytes},
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 mod live;
+mod window;
 
 const NOW: i64 = 1_798_000_000_000;
 
@@ -26,12 +27,13 @@ static SURFACE: &[(&str, &[u8])] = &[
     ("akash-surface-1f2e3d4c5b6a7988.js", b"export {}"),
 ];
 
-fn service() -> Router {
-    service_on(Arc::new(MemoryKernel::new(NOW).unwrap()))
+async fn service() -> Router {
+    service_on(Arc::new(MemoryKernel::new(NOW).unwrap())).await
 }
 
-fn service_on(kernel: SharedKernel) -> Router {
-    app(kernel, Surface::Bundled(SURFACE)).unwrap()
+async fn service_on(kernel: Arc<MemoryKernel>) -> Router {
+    let router = app(kernel.clone(), Surface::Bundled(SURFACE)).unwrap();
+    window::opened(router, &kernel.window_ticket().unwrap()).await
 }
 
 struct Answer {
@@ -43,7 +45,7 @@ struct Answer {
 impl Answer {
     fn json<T: serde::de::DeserializeOwned>(&self) -> T {
         serde_json::from_slice(&self.body)
-            .unwrap_or_else(|error| panic!("{error} in {:?}: {:?}", self.status, self.body))
+            .unwrap_or_else(|error| panic!("{error} in {:?}", self.status))
     }
 
     fn header(&self, name: impl header::AsHeaderName) -> &str {
@@ -74,12 +76,32 @@ async fn call(app: &Router, method: Method, path: &str, body: &str) -> Answer {
     send(app, request).await
 }
 
+fn todo(id: &str) -> Value {
+    json!({
+        "id": id,
+        "title": "Book the tickets",
+        "created_ms": NOW - 1000,
+        "updated_ms": NOW - 1000,
+        "body": { "kind": "todo", "done": false, "priority": "normal" },
+    })
+}
+
+fn pin(id: &str, z: i32, todo: &Value) -> Value {
+    let card = json!({ "id": "c1", "kind": "todo", "variant": "checklist", "items": [todo] });
+    let view = json!({
+        "version": 1, "id": format!("view-{id}"), "request": "what is left to do",
+        "title": "Left to do", "layout": "focus", "cards": [card],
+        "provenance": { "by": "local" }, "created_ms": NOW,
+    });
+    json!({ "id": id, "x": 40.5, "y": 64.0, "width": 420.0, "z": z, "view": view })
+}
+
 #[tokio::test]
 async fn every_refusal_has_plain_words_and_repeats_nothing() {
-    let app = service();
+    let app = service().await;
     let secret = "sk-not-a-real-key";
     let bad_key = format!(r#"{{"method":"{secret}"}}"#);
-    let huge = format!(r#"{{"name":"{}"}}"#, "a".repeat(3 << 20));
+    let huge = format!(r#"{{"name":"{}"}}"#, "a".repeat(100 << 10));
     for (method, path, body, status) in [
         (
             Method::POST,
@@ -120,7 +142,7 @@ async fn every_refusal_has_plain_words_and_repeats_nothing() {
 
 #[tokio::test]
 async fn other_websites_get_nothing_and_no_permission_to_ask() {
-    let app = service();
+    let app = service().await;
     let preflight = Request::options("/api/settings")
         .header("host", "127.0.0.1:7777")
         .header("origin", "https://evil.example")
@@ -147,7 +169,7 @@ async fn other_websites_get_nothing_and_no_permission_to_ask() {
 
 #[tokio::test]
 async fn chatgpt_returns_on_the_browser_port_and_never_echoes_the_callback() {
-    let app = service();
+    let app = service().await;
     let connect = Request::post("/api/providers/gpt/connect")
         .header("host", "127.0.0.1:7777")
         .header("x-forwarded-host", "127.0.0.1:7802")
@@ -200,11 +222,23 @@ async fn chatgpt_returns_on_the_browser_port_and_never_echoes_the_callback() {
 
 #[tokio::test]
 async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
-    let app = service();
+    let app = service().await;
     let page = call(&app, Method::GET, "/", "").await;
     assert_eq!(page.status, StatusCode::OK);
     let policy = page.header(header::CONTENT_SECURITY_POLICY);
     assert!(policy.contains("'wasm-unsafe-eval' 'sha256-"), "{policy}");
+    let frames: Vec<_> = policy
+        .split("; ")
+        .filter(|directive| directive.starts_with("frame-src "))
+        .collect();
+    assert_eq!(
+        frames,
+        [
+            "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://open.spotify.com"
+        ]
+    );
+    assert!(policy.contains("frame-ancestors 'none'"));
+    assert_eq!(page.header(header::REFERRER_POLICY), "no-referrer");
     assert_eq!(page.header(header::CACHE_CONTROL), "no-cache");
     let inside = call(&app, Method::GET, "/lab", "").await;
     assert_eq!(inside.body, page.body);
@@ -228,13 +262,18 @@ async fn the_surface_can_start_and_its_data_stays_out_of_the_cache() {
 
     let boot = call(&app, Method::GET, "/api/boot?utc_offset_min=-480", "").await;
     assert_eq!(boot.header(header::CACHE_CONTROL), "no-store");
+    assert!(
+        !boot
+            .header(header::CONTENT_SECURITY_POLICY)
+            .contains("frame-src")
+    );
     let boot = boot.json::<Boot>();
     assert_eq!((boot.now_ms, boot.vessel.as_str()), (NOW, "memory"));
 }
 
 #[tokio::test]
 async fn an_answer_arrives_as_lines_and_ends_with_done() {
-    let app = service();
+    let app = service().await;
     let ask = r#"{"ask":{"type":"request","request":"what needs me today?"}}"#;
     let answer = call(&app, Method::POST, "/api/ask", ask).await;
     assert_eq!(answer.header(header::CONTENT_TYPE), "application/x-ndjson");
@@ -256,7 +295,7 @@ async fn an_answer_arrives_as_lines_and_ends_with_done() {
 
 #[tokio::test]
 async fn only_a_test_build_can_plant_items() {
-    let app = service();
+    let app = service().await;
     let item = json!({
         "id": "todo-planted",
         "title": "Planted",
@@ -287,7 +326,7 @@ async fn a_stored_pin_from_before_live_placements_still_loads() {
     fs.set_record("canvas", "saved", &serde_json::to_vec(&saved).unwrap())
         .unwrap();
     drop(fs);
-    let app = service_on(kernel);
+    let app = service_on(kernel).await;
     let boot = call(&app, Method::GET, "/api/boot", "")
         .await
         .json::<Boot>();
@@ -301,36 +340,81 @@ async fn a_stored_pin_from_before_live_placements_still_loads() {
 }
 
 #[tokio::test]
+async fn disconnecting_keeps_a_setting_that_is_saved_at_the_same_moment() {
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    // Reading and writing this much takes long enough for the other request to get between.
+    let before = json!({ "provider": "claude", "name": "Before", "theme": "a".repeat(4 << 20) });
+    fs.set_record("settings", "person", before.to_string().as_bytes())
+        .unwrap();
+    drop(fs);
+
+    let app = service_on(kernel).await;
+    let rename = async {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        call(&app, Method::PUT, "/api/settings", r#"{"name":"After"}"#).await
+    };
+    let disconnect = call(&app, Method::DELETE, "/api/providers/claude", "");
+    let (renamed, disconnected) = tokio::join!(rename, disconnect);
+    assert_eq!(renamed.status, StatusCode::OK);
+    assert_eq!(disconnected.status, StatusCode::OK);
+    let boot = call(&app, Method::GET, "/api/boot", "").await;
+    assert_eq!(boot.json::<Boot>().settings.name.as_deref(), Some("After"));
+}
+
+#[tokio::test]
+async fn a_view_of_things_that_are_gone_cannot_take_the_place_of_a_pin() {
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    fs.put(serde_json::from_value(todo("todo-tickets")).unwrap())
+        .unwrap();
+    drop(fs);
+
+    let app = service_on(kernel).await;
+    for (todo, status) in [
+        (todo("todo-tickets"), StatusCode::OK),
+        (todo("todo-gone"), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let body = pin("one", 1, &todo).to_string();
+        let answer = call(&app, Method::PUT, "/api/canvas/one", &body).await;
+        assert_eq!(answer.status, status);
+        let canvas = call(&app, Method::GET, "/api/canvas", "").await;
+        assert_eq!(canvas.json::<Vec<Placement>>().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_view_of_something_very_long_can_be_pinned() {
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let mut long = todo("todo-long");
+    long["body"]["detail"] = json!("word ".repeat(600_000));
+    let fs = AkashFs::open(kernel.clone()).unwrap();
+    fs.put(serde_json::from_value(long.clone()).unwrap())
+        .unwrap();
+    drop(fs);
+
+    let app = service_on(kernel).await;
+    let body = pin("one", 1, &long).to_string();
+    let answer = call(&app, Method::PUT, "/api/canvas/one", &body).await;
+    assert_eq!(answer.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn settings_pins_and_finished_todos_survive_a_power_cut() {
     let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
-    let todo = json!({
-        "id": "todo-tickets",
-        "title": "Book the tickets",
-        "created_ms": NOW - 1000,
-        "updated_ms": NOW - 1000,
-        "body": { "kind": "todo", "done": false, "priority": "normal" },
-    });
+    let todo = todo("todo-tickets");
     let fs = AkashFs::open(kernel.clone()).unwrap();
     fs.put(serde_json::from_value(todo.clone()).unwrap())
         .unwrap();
     drop(fs);
 
     let settings = json!({ "onboarded": true, "name": "Mira", "motion": "calm" });
-    let pin = |id: &str, z: i32| {
-        let card = json!({ "id": "c1", "kind": "todo", "variant": "checklist", "items": [todo] });
-        let view = json!({
-            "version": 1, "id": format!("view-{id}"), "request": "what is left to do",
-            "title": "Left to do", "layout": "focus", "cards": [card],
-            "provenance": { "by": "local" }, "created_ms": NOW,
-        });
-        json!({ "id": id, "x": 40.5, "y": 64.0, "width": 420.0, "z": z, "view": view })
-    };
-    let app = service_on(kernel.clone());
+    let app = service_on(kernel.clone()).await;
     for (method, path, body) in [
         (Method::PUT, "/api/settings", settings.clone()),
-        (Method::PUT, "/api/canvas/front", pin("front", 2)),
-        (Method::PUT, "/api/canvas/back", pin("back", 1)),
-        (Method::PUT, "/api/canvas/gone", pin("gone", 3)),
+        (Method::PUT, "/api/canvas/front", pin("front", 2, &todo)),
+        (Method::PUT, "/api/canvas/back", pin("back", 1, &todo)),
+        (Method::PUT, "/api/canvas/gone", pin("gone", 3, &todo)),
         (Method::DELETE, "/api/canvas/gone", json!(null)),
         (
             Method::POST,
@@ -346,7 +430,7 @@ async fn settings_pins_and_finished_todos_survive_a_power_cut() {
         );
     }
 
-    let app = service_on(Arc::new(kernel.after_power_cut(7)));
+    let app = service_on(Arc::new(kernel.after_power_cut(7))).await;
     let boot = call(&app, Method::GET, "/api/boot", "")
         .await
         .json::<Boot>();
