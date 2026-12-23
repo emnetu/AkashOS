@@ -19,6 +19,7 @@ mod handover;
 mod hostile;
 #[cfg(test)]
 mod lab;
+mod may;
 mod names;
 mod office;
 mod practice;

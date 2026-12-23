@@ -120,6 +120,7 @@ impl Desk {
                     let request = RunResume {
                         run_id,
                         words: Some(words),
+                        may_change: None,
                     };
                     live::post("/api/run/resume", &request, None)
                         .await

@@ -5,11 +5,11 @@ use akash_proto::{Actor, HISTORY_DAYS, HistoryTarget, PastChange, Since};
 
 use crate::canvas::cards::format::Clock;
 
-/// "at 9:04", "yesterday at 9:04", "on Monday", "on 20 December".
+/// "at 09:04", "yesterday at 09:04", "on Monday", "on 20 December".
 pub fn when(clock: &Clock, ms: i64) -> String {
     match clock.days_away(ms) {
-        0 => format!("at {}", clock.time(ms)),
-        -1 => format!("yesterday at {}", clock.time(ms)),
+        0 => format!("at {}", clock.exact(ms)),
+        -1 => format!("yesterday at {}", clock.exact(ms)),
         _ => format!("on {}", day(clock, ms)),
     }
 }
@@ -174,7 +174,7 @@ mod tests {
     fn a_moment_is_said_the_way_a_person_would() {
         for (ago, said) in [
             (HOUR, "at 13:00"),
-            (14 * HOUR, "at 0:00"),
+            (14 * HOUR, "at 00:00"),
             (14 * HOUR + 60_000, "yesterday at 23:59"),
             (2 * DAY, "on Monday"),
             (6 * DAY, "on Thursday"),

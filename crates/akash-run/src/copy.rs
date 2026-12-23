@@ -7,10 +7,10 @@
 use std::{collections::BTreeMap, io::ErrorKind};
 
 use akash_kernel::{Project, check_project_path};
-use akash_proto::{LeftOutWhy, RunId};
+use akash_proto::{LeftOutWhy, MayChange, RunId};
 
 use crate::{
-    Error, names,
+    Error, may, names,
     store::{Change, Mark, Side, Store},
 };
 
@@ -31,6 +31,8 @@ pub(crate) struct No {
     /// What the agent asked for, when it isn't a usable path.
     pub said: Option<String>,
     pub left_out: Option<LeftOutWhy>,
+    /// It would have changed the file if the person let it.
+    pub wanted: bool,
 }
 
 impl No {
@@ -341,15 +343,22 @@ pub(crate) struct Copy<'a> {
     pub project: &'a dyn Project,
     pub store: &'a Store,
     pub run: &'a RunId,
+    pub may: &'a MayChange,
     pub changes: BTreeMap<String, Change>,
 }
 
 impl<'a> Copy<'a> {
-    pub fn open(project: &'a dyn Project, store: &'a Store, run: &'a RunId) -> crate::Result<Self> {
+    pub fn open(
+        project: &'a dyn Project,
+        store: &'a Store,
+        run: &'a RunId,
+        may: &'a MayChange,
+    ) -> crate::Result<Self> {
         Ok(Self {
             project,
             store,
             run,
+            may,
             changes: store.changes(run)?,
         })
     }
@@ -579,8 +588,12 @@ impl<'a> Copy<'a> {
         self.change(path, Some(current), None)
     }
 
-    /// A change to what tools create would be lost with the next install or build.
+    /// What the person lets it change. And a change to what tools create would be lost with
+    /// the next install or build.
     fn may_change(&self, path: &str) -> Tried<()> {
+        if let Some(no) = may::no(self.may, path) {
+            return Err(no.into());
+        }
         if self.changes.contains_key(path) || !self.look(path)?.1 {
             return Ok(());
         }

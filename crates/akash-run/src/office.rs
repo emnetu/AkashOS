@@ -370,6 +370,8 @@ impl Office {
             project: record.project_name.clone(),
             task: record.task.clone(),
             about: record.about.clone(),
+            may_change: record.may_change.clone(),
+            seen: record.seen,
             by: record.by.clone(),
             state: record.state,
             since_ms: record.since_ms,

@@ -13,10 +13,34 @@ mount -t tmpfs -o mode=1777 tmpfs /dev/shm
 mount -t ext4 -o nodev,nosuid,noexec /dev/vdb /state
 echo "AkashOS: system and state mounted"
 
+# Leave the hardware clock in UTC. Both WebKit and the service use this zone.
+cfg=/sys/firmware/qemu_fw_cfg/by_name/opt/akash
+TZ=$(cat "$cfg/zone/raw")
+case "$TZ" in
+    ''|/*|*[!A-Za-z0-9_+/-]*) echo "AkashOS: invalid time zone"; exit 1 ;;
+esac
+if [ ! -f "/usr/share/zoneinfo/$TZ" ]; then
+    echo "AkashOS: unknown time zone; set TZ to an IANA name before starting."
+    exit 1
+fi
+export TZ
+ln -s "/usr/share/zoneinfo/$TZ" /run/localtime
+echo "AkashOS: local time $(date '+%Y-%m-%d %H:%M:%S %z') ($TZ)"
+
 umask 077
 mkdir -p /state/data /state/keys /run/kiosk /run/akash
 mount -t tmpfs -o size=64m,mode=0700,uid=65532,gid=65532,nosuid,nodev,noexec tmpfs /run/akash
 chown 65532:65532 /state/data /state/keys
+if [ -f "$cfg/project/raw" ]; then
+    export AKASH_PROJECT=/state/Notebook
+    if [ ! -d "$AKASH_PROJECT" ]; then
+        first=$(mktemp -d /state/.notebook.XXXXXX)
+        cp -R /usr/share/akash/Notebook/. "$first"
+        chown -R 65532:65532 "$first"
+        mv -T "$first" "$AKASH_PROJECT"
+    fi
+    echo "AkashOS: opening Notebook on the state disk"
+fi
 chown 1000:1000 /run/kiosk
 umask 022
 ip link set lo up
@@ -53,7 +77,11 @@ export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/kiosk/bus
 /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
+# Cog reports the address it loads, including the one-time window ticket.
+mkfifo -m 600 /run/kiosk-log
+sed 's/#enter=[^> ]*/#enter=[hidden]/g' </run/kiosk-log &
 /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
-    cage -d -- cog --platform=wl --webprocess-failure=exit "$url/#enter=$(/usr/bin/akashd window-ticket)" &
+    cage -d -- cog --platform=wl --webprocess-failure=exit "$url/#enter=$(/usr/bin/akashd window-ticket)" \
+    >/run/kiosk-log 2>&1 &
 echo "$!" >/run/kiosk.pid
 wait -n
