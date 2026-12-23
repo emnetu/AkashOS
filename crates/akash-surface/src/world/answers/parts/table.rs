@@ -175,7 +175,12 @@ pub fn Table(
     });
     let several = count > 2;
     let width = columns.len();
-    let numbers = StoredValue::new(columns.iter().map(|c| c.number).collect::<Vec<_>>());
+    let named = StoredValue::new(
+        columns
+            .iter()
+            .map(|column| (column.name, column.number))
+            .collect::<Vec<_>>(),
+    );
     let heads = columns
         .into_iter()
         .enumerate()
@@ -249,9 +254,12 @@ pub fn Table(
                 None => text.into_any(),
             };
             let short = move || column == 0 && cell.with(|cell| cell.text.chars().count() < SHORT);
+            let (name_of, number) =
+                named.with_value(|named| named.get(column).copied().unwrap_or_default());
             view! {
                 <td
-                    class:number=move || numbers.with_value(|numbers| numbers[column])
+                    data-name=name_of
+                    class:number=number
                     class:sorted=move || sorted.get().is_some_and(|(on, _)| on == column)
                     class:missing=move || cell.with(|cell| cell.missing)
                     class:strong=move || cell.with(|cell| cell.strong)
