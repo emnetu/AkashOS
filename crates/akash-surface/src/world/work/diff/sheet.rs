@@ -5,7 +5,7 @@ use leptos::{html, prelude::*, task::spawn_local};
 
 use super::{
     super::{service, spot::quantity, state::Work, text::Target},
-    Row, numbered, reveal, row, rows, word_note,
+    Row, Source, painted, reveal, rows, word_note,
 };
 
 const BLOCK: usize = 16;
@@ -15,6 +15,7 @@ const WINDOW: usize = 5 * BLOCK;
 struct Sheet {
     work: Work,
     path: StoredValue<String>,
+    source: Source,
     deleted: bool,
     rows: StoredValue<Vec<Row>>,
     version: RwSignal<usize>,
@@ -29,6 +30,7 @@ pub(super) fn file(work: Work, file: &FileDiff) -> AnyView {
     let sheet = Sheet {
         work,
         path: StoredValue::new(file.path.clone()),
+        source: Source::new(&file.path),
         deleted: file.kind == DiffKind::Deleted,
         rows: StoredValue::new(rows),
         version: RwSignal::new(0),
@@ -98,12 +100,15 @@ impl Sheet {
                 }
                 .into_any()
             }
-            Row::Line { line, .. } if self.deleted => row(line),
             Row::Line {
                 line,
                 to,
                 changed_ending,
             } => {
+                let row = painted(self.source, line, *changed_ending);
+                if self.deleted {
+                    return row;
+                }
                 let target = Target {
                     line: *to,
                     column: None,
@@ -117,7 +122,7 @@ impl Sheet {
                 view! {
                     <button style="display:block;width:100%;height:1lh;user-select:text"
                         title=title data-field=format!("change-{at}") on:click=open>
-                        {numbered(line, *changed_ending)}
+                        {row}
                     </button>
                 }
                 .into_any()
