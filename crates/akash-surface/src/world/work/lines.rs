@@ -62,6 +62,8 @@ pub(super) struct Sheet {
     size: Cell<(f64, f64, f64)>,
     /// How high the view is.
     high: Cell<f64>,
+    /// How far below its upper edge the caret stands, while it is in sight.
+    stood: Cell<Option<f64>>,
     digits: Cell<usize>,
     pub widest: Cell<usize>,
     pub painter: Painter,
@@ -114,7 +116,7 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
                 return;
             }
             match before.flatten() {
-                Some((turn, _)) if turn == now.0 => sheet.guess(),
+                Some((turn, _)) if turn == now.0 => sheet.break_anew(),
                 _ => sheet.draw(),
             }
             sheet.put();
@@ -130,6 +132,7 @@ pub fn Lines(work: Work, file: File) -> impl IntoView {
         with(&|sheet| {
             sheet.follow();
             sheet.mark();
+            sheet.scrolled();
         });
     });
     Effect::new(move |_| {
@@ -203,6 +206,7 @@ impl Sheet {
             waiting: Cell::new(false),
             size: Cell::new((1.0, 1.0, 0.0)),
             high: Cell::new(0.0),
+            stood: Cell::new(None),
             digits: Cell::new(0),
             widest: Cell::new(0),
         }
@@ -501,6 +505,39 @@ impl Sheet {
             hidden: hidden.max(0.0),
             left: self.left(),
         }));
+        self.stood.set(self.caret_below());
+    }
+
+    fn caret_below(&self) -> Option<f64> {
+        let head = self.file.span.get_untracked().head;
+        let (view, scale) = self.seen()?;
+        let in_sight = |rect: &DomRect| rect.bottom() > view.top() && rect.top() < view.bottom();
+        let row = self.row(head.line)?;
+        // Most of the time the caret is far away, and its letter would cost a layout there.
+        row.parent_element()
+            .filter(|block| in_sight(&block.get_bounding_client_rect()))?;
+        let letter = Some(letter_at(&row, head.at)).filter(in_sight)?;
+        Some((letter.top() - view.top()) / scale)
+    }
+
+    /// The lines break elsewhere now. The one with the caret stays where it is, or else the
+    /// one at the top.
+    fn break_anew(&self) {
+        self.guess();
+        let head = self.file.span.get_untracked().head;
+        let Some(((stood, row), (_, scale))) =
+            self.stood.get().zip(self.row(head.line)).zip(self.seen())
+        else {
+            return;
+        };
+        let letter = letter_at(&row, head.at);
+        let within = (letter.top() - row.get_bounding_client_rect().top()) / scale;
+        let most = self.high.get() - letter.height() / scale;
+        self.file.top.set_value(Some(Top {
+            line: head.line,
+            hidden: within - stood.min(most),
+            left: self.left(),
+        }));
     }
 
     pub(super) fn scrolled(self: &Rc<Self>) {
@@ -536,7 +573,7 @@ impl Sheet {
         let width = f64::from(self.scroller.client_width());
         let was = self.high.replace(f64::from(self.scroller.client_height()));
         if self.size.get().2 != width {
-            self.guess();
+            self.break_anew();
             self.put();
         } else if self.has_focus() && self.high.get() < was && self.had_caret(was) {
             self.reveal();
