@@ -36,6 +36,7 @@ fn Versions(work: Work, file: File, clash: Clash) -> impl IntoView {
         (left > 0).then(|| format!("{left} more after this"))
     };
     let said = said(&clash);
+    let label = said.clone();
     let use_saved = match clash.theirs.is_empty() {
         true => format!("Remove {} here too", spoken(&clash.mine)),
         false => format!("Use saved {} only", spoken(&clash.theirs)),
@@ -54,7 +55,7 @@ fn Versions(work: Work, file: File, clash: Clash) -> impl IntoView {
         work.go_on(file);
     };
     view! {
-        <section class="w-work-choice" aria-label=said.clone()>
+        <section class="w-work-choice" aria-label=label>
             <p class="line needs">{said} <small>{more}</small></p>
             <div class="w-work-versions">
                 <Version name="Saved" range=clash.with_value(|clash| clash.theirs.clone()) lines=saved />
