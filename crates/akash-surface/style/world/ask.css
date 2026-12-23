@@ -7,7 +7,7 @@
   min-height: 2.5rem;
   padding: 0 var(--w-3);
   border: 1px solid var(--w-edge);
-  border-radius: var(--w-corner);
+  border-radius: var(--w-corner-bar);
   background: var(--w-sheet);
 }
 
