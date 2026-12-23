@@ -88,15 +88,21 @@ pub struct SaveFile {
     pub path: String,
     pub revision: String,
     pub text: String,
+    #[serde(default)]
+    pub allow_private: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct WatchFile {
+pub struct FileRevision {
     pub project_id: ProjectId,
     pub path: String,
     pub revision: String,
+    #[serde(default)]
+    pub allow_private: bool,
 }
+
+pub type WatchFile = FileRevision;
 
 /// `POST /api/live/repository`. No remote URL, account or author information.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

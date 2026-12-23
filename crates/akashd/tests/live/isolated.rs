@@ -48,7 +48,9 @@ async fn until(stream: &mut BodyDataStream, marker: &str) -> TerminalEvent {
         while let Some(chunk) = stream.next().await {
             let line = chunk.unwrap();
             assert!(line.ends_with(b"\n"));
-            let StreamEvent::Terminal { event, .. } = serde_json::from_slice(&line).unwrap();
+            let StreamEvent::Terminal { event, .. } = serde_json::from_slice(&line).unwrap() else {
+                panic!("unexpected source in a terminal-only stream");
+            };
             match &event.event {
                 TerminalOutput::Screen(screen) if !marker.is_empty() => {
                     if screen
@@ -136,7 +138,10 @@ async fn twelve_terminals(app: &Router, body: &Value, shell: &SessionId) {
         while !pending.is_empty() {
             let line = window.next().await.unwrap().unwrap();
             let StreamEvent::Terminal { session_id, event } =
-                serde_json::from_slice(&line).unwrap();
+                serde_json::from_slice(&line).unwrap()
+            else {
+                panic!("unexpected source in a terminal-only stream");
+            };
             if pending.contains(&session_id) {
                 assert!(matches!(event.event, TerminalOutput::Screen(screen) if screen.full));
                 pending.retain(|id| *id != session_id);
@@ -360,11 +365,13 @@ async fn real_pty_through_the_service() {
         "seq 1 100000 && printf 'burst-%s\\n' finished && printf done > shared.tmp && mv shared.tmp shared.txt\r",
     )
     .await;
-    let mut watch = file;
+    let mut watch = file.clone();
     watch["revision"] = json!(saved.revision);
-    let changed = post(&app, "/api/live/watch", watch)
+    let event = next_file_change(&app, watch).await;
+    let changed = post(&app, "/api/live/read", file)
         .await
         .json::<ProjectFile>();
+    assert_eq!(event["revision"], changed.revision);
     assert_eq!(changed.text, "done");
     let mut replay = stream(&app, id, 0).await;
     let burst = until(&mut replay, "burst-finished").await;

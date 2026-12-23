@@ -1,0 +1,193 @@
+//! A computer whose disk can fill up and break, that can lose power, and whose key can
+//! change.
+
+use std::{
+    collections::BTreeSet,
+    fmt, io,
+    net::TcpListener,
+    sync::{Arc, Mutex},
+};
+
+use akash_kernel::{
+    Kernel, KernelInfo, LinuxKernel, MemoryKernel, ProjectRecovery, Result, Volume,
+};
+
+pub const NOW: i64 = 1_760_000_000_000;
+
+pub struct Machine(Arc<Inner>);
+
+struct Inner {
+    kernel: MemoryKernel,
+    /// Real folders, unlike the disk.
+    projects: Mutex<Vec<Arc<LinuxKernel>>>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    volumes: BTreeSet<String>,
+    key: Option<[u8; 32]>,
+    /// How many more steps the disk takes before it says that it is full.
+    fails_after: Option<usize>,
+    most_bytes: Option<u64>,
+    /// How many more steps until the power fails.
+    power_until: Option<usize>,
+    survivors: Vec<Arc<Machine>>,
+}
+
+impl Machine {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self(Arc::new(Inner {
+            kernel: MemoryKernel::new(NOW).unwrap(),
+            projects: Mutex::default(),
+            state: Mutex::default(),
+        })))
+    }
+
+    pub fn open(&self, project: Arc<LinuxKernel>) {
+        self.0.projects.lock().unwrap().push(project);
+    }
+
+    pub fn set_now_ms(&self, now_ms: i64) {
+        self.0.kernel.set_now_ms(now_ms);
+    }
+
+    pub fn set_key(&self, key: [u8; 32]) {
+        self.0.state.lock().unwrap().key = Some(key);
+    }
+
+    pub fn fail_from(&self, step: Option<usize>) {
+        self.0.state.lock().unwrap().fails_after = step;
+    }
+
+    pub fn no_room_beyond(&self, bytes: Option<u64>) {
+        self.0.state.lock().unwrap().most_bytes = bytes;
+    }
+
+    /// What follows happens as if the power stayed on. See [`Self::survivors`].
+    pub fn cut_the_power_at(&self, step: usize) {
+        self.0.state.lock().unwrap().power_until = Some(step);
+    }
+
+    /// What the power failing at that step could have left. Empty when it wasn't reached.
+    pub fn survivors(&self) -> Vec<Arc<Machine>> {
+        std::mem::take(&mut self.0.state.lock().unwrap().survivors)
+    }
+
+    /// What the power failing right now could leave.
+    pub fn without_power(&self) -> Vec<Arc<Machine>> {
+        self.0.without_power()
+    }
+
+    /// Every byte on the disk, as a thief would find it.
+    pub fn disk(&self) -> Vec<u8> {
+        let copy = self.0.kernel.after_power_cut(0);
+        let mut all = Vec::new();
+        for name in &self.0.state.lock().unwrap().volumes {
+            let volume = copy.volume(name).unwrap();
+            let start = all.len();
+            all.resize(start + volume.len().unwrap() as usize, 0);
+            volume.read_at(0, &mut all[start..]).unwrap();
+        }
+        all
+    }
+}
+
+impl Inner {
+    fn without_power(&self) -> Vec<Arc<Machine>> {
+        let after = |luck| {
+            Arc::new(Machine(Arc::new(Inner {
+                kernel: self.kernel.after_power_cut(luck),
+                projects: Mutex::new(self.projects.lock().unwrap().clone()),
+                state: Mutex::default(),
+            })))
+        };
+        (0..8).map(after).collect()
+    }
+
+    /// Asked before every step that changes the disk. `end` is how far it reaches.
+    fn step(&self, end: u64) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if let Some(left) = state.power_until {
+            state.power_until = left.checked_sub(1);
+            if left == 0 {
+                state.survivors = self.without_power();
+            }
+        }
+        let broken = match &mut state.fails_after {
+            Some(0) => true,
+            Some(left) => {
+                *left -= 1;
+                false
+            }
+            None => false,
+        };
+        if broken || state.most_bytes.is_some_and(|most| end > most) {
+            return Err(io::Error::from(io::ErrorKind::StorageFull).into());
+        }
+        Ok(())
+    }
+}
+
+impl Kernel for Machine {
+    fn info(&self) -> KernelInfo {
+        self.0.kernel.info()
+    }
+    fn now_ms(&self) -> i64 {
+        self.0.kernel.now_ms()
+    }
+    fn uptime_us(&self) -> u64 {
+        self.0.kernel.uptime_us()
+    }
+    fn fill_random(&self, out: &mut [u8]) -> Result<()> {
+        self.0.kernel.fill_random(out)
+    }
+    fn volume(&self, name: &str) -> Result<Box<dyn Volume>> {
+        let volume = self.0.kernel.volume(name)?;
+        self.0.state.lock().unwrap().volumes.insert(name.into());
+        Ok(Box::new(Disk(volume, self.0.clone())))
+    }
+    fn sealing_key(&self) -> Result<[u8; 32]> {
+        let changed = self.0.state.lock().unwrap().key;
+        changed.map_or_else(|| self.0.kernel.sealing_key(), Ok)
+    }
+    fn set_window_ticket(&self, ticket: Option<&str>) -> Result<()> {
+        self.0.kernel.set_window_ticket(ticket)
+    }
+    fn surface_listener(&self) -> Result<TcpListener> {
+        self.0.kernel.surface_listener()
+    }
+    fn recovery(&self, project: &str) -> Option<ProjectRecovery> {
+        let projects = self.0.projects.lock().unwrap();
+        projects.iter().find_map(|kernel| kernel.recovery(project))
+    }
+}
+
+struct Disk(Box<dyn Volume>, Arc<Inner>);
+
+impl fmt::Debug for Disk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Volume for Disk {
+    fn len(&self) -> Result<u64> {
+        self.0.len()
+    }
+    fn set_len(&self, len: u64) -> Result<()> {
+        self.1.step(len)?;
+        self.0.set_len(len)
+    }
+    fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<()> {
+        self.0.read_at(offset, out)
+    }
+    fn write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
+        self.1.step(offset + data.len() as u64)?;
+        self.0.write_at(offset, data)
+    }
+    fn sync(&self) -> Result<()> {
+        self.1.step(0)?;
+        self.0.sync()
+    }
+}

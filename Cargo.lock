@@ -87,6 +87,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-checkpoints"
+version = "0.1.0"
+dependencies = [
+ "akash-kernel",
+ "akash-proto",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "redb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "akash-diff"
+version = "0.1.0"
+dependencies = [
+ "akash-proto",
+ "imara-diff",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "akash-figures"
 version = "0.1.0"
 dependencies = [
@@ -101,6 +128,7 @@ dependencies = [
  "akash-cards",
  "akash-kernel",
  "akash-proto",
+ "hashbrown 0.17.2",
  "image-webp",
  "model2vec-rs",
  "redb",
@@ -124,9 +152,12 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "cap-tempfile",
+ "flate2",
  "getrandom 0.3.4",
+ "gix-hash",
  "junction",
  "nix",
+ "redb",
  "rustix",
  "serde",
  "serde_json",
@@ -141,6 +172,8 @@ dependencies = [
 name = "akash-live"
 version = "0.1.0"
 dependencies = [
+ "akash-checkpoints",
+ "akash-diff",
  "akash-kernel",
  "akash-proto",
  "async-trait",
@@ -153,7 +186,6 @@ dependencies = [
  "gix-pack",
  "gix-utils",
  "gix-zlib",
- "imara-diff",
  "junction",
  "regex",
  "reqwest",
@@ -163,7 +195,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "unicode-segmentation",
  "vt100",
 ]
 
@@ -178,6 +209,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "akash-run"
+version = "0.1.0"
+dependencies = [
+ "akash-checkpoints",
+ "akash-kernel",
+ "akash-live",
+ "akash-proto",
+ "async-trait",
+ "base64 0.22.1",
+ "bstr",
+ "gix-glob",
+ "gix-ignore",
+ "junction",
+ "redb",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "akash-space"
 version = "0.1.0"
 
@@ -188,6 +244,7 @@ dependencies = [
  "akash-cards",
  "akash-figures",
  "akash-proto",
+ "akash-space",
  "console_error_panic_hook",
  "futures-util",
  "gloo-net 0.8.0",
@@ -207,10 +264,12 @@ version = "0.1.0"
 dependencies = [
  "akash-agent",
  "akash-cards",
+ "akash-checkpoints",
  "akash-fs",
  "akash-kernel",
  "akash-live",
  "akash-proto",
+ "akash-run",
  "anyhow",
  "axum",
  "base64 0.22.1",

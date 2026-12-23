@@ -1,0 +1,156 @@
+//! The three areas that stand on the frame, and the one file that knows all of them.
+//!
+//! An area is a folder with a `Body` and a few functions. The frame calls them here and
+//! nowhere else, so people work in different areas without touching the same file.
+//!
+//! **A thing.** Add a variant to your `Body`, with a `size` (a height of 0 is as tall as it
+//! turns out) and a `draw`. Then stand it in the world:
+//! - [`World::open`]: beside what it is about, because someone asked for it. An `id` that is
+//!   already open is gone to instead. [`World::open_in`] does it in a place nobody is in.
+//! - `things_in`: it always stands in a project. Asked when somebody first comes near.
+//! - [`World::furnish`]: it joins them later.
+//!
+//! Open it at once and fill it when the service has answered, because opening takes the
+//! focus. Room, movement, focus, `Esc` and the way back come by themselves. In what you
+//! draw, `data-first` marks where writing starts, `data-field="name"` what may have the
+//! caret and be drawn anew, and `data-drag` what moves the world. `thing.title` and
+//! `thing.line` can change at any time.
+//!
+//! **A key.** What has the focus gets a key first. A thing takes one in what it draws, with
+//! `on:keydown` and `prevent_default()`, and then the world leaves it alone: digits, arrows,
+//! `Space`, even `Esc`. Around a terminal, `data-keys="own"` keeps all of them. Only `F8`,
+//! `Ctrl+K` and `Shift+Esc` always lead out. A key that works anywhere goes into your
+//! `press`, which says whether it took it, and into your `KEYS`, so that people can find it.
+//!
+//! **An entry in the asking field.** Return an [`Offer`] from your `offers` when the words
+//! [`fit`](Words::fit) its label. Its deed arrives in your `run`, exactly as if a button had
+//! been pressed, and one without a way back is asked about first. `offers` runs again when a
+//! signal it has read changes, so what a search finds can come later: watch
+//! `world.asking.text` in an `Effect`, and keep the finds in a signal.
+//! `world.asking.begin_with(world, "find ")` opens the field with the start of a sentence.
+//!
+//! **Something that changes by itself.** Ask for it in `wants`, with the last cursor you
+//! have, and take it in `hears`. Call `world.stream.listen_again()` when you want something
+//! else. Never open a connection of your own that stays open.
+//!
+//! Routes without a function of their own: [`live::get`](crate::live::get) and
+//! [`live::post`](crate::live::post). Class names begin with `w-work`, `w-agents` or
+//! `w-system`, and all values come from `style/world/look.css`.
+
+use akash_proto::{Deed, Offer};
+use akash_space::Size;
+use leptos::prelude::*;
+
+use super::{
+    agents, answers, help, sample,
+    state::{New, Place, Thing, World},
+    stream::{StreamEvent, StreamRequest},
+    system, work,
+};
+pub use super::{ask::words::Words, input::Pressed};
+
+/// What a thing contains.
+#[derive(Clone)]
+pub enum Body {
+    System(system::Body),
+    Agents(agents::Body),
+    Work(work::Body),
+    Answer(answers::Body),
+    Help(help::Body),
+    Sample(sample::Body),
+}
+
+impl Body {
+    /// How large the contents want to be. A height of 0 means as tall as they turn out.
+    pub fn size(&self) -> Size {
+        match self {
+            Body::System(body) => body.size(),
+            Body::Agents(body) => body.size(),
+            Body::Work(body) => body.size(),
+            Body::Answer(body) => body.size(),
+            Body::Help(body) => body.size(),
+            Body::Sample(body) => body.size(),
+        }
+    }
+
+    pub fn draw(self, world: World, thing: Thing) -> AnyView {
+        match self {
+            Body::System(body) => body.draw(world, thing),
+            Body::Agents(body) => body.draw(world, thing),
+            Body::Work(body) => body.draw(world, thing),
+            Body::Answer(body) => body.draw(world, thing),
+            Body::Help(body) => body.draw(world, thing),
+            Body::Sample(body) => body.draw(world, thing),
+        }
+    }
+}
+
+/// What stands in a project. The first is the work itself, the next two stand beside it,
+/// and the rest wait underneath. Asked once, when somebody comes near for the first time.
+pub fn things_in(world: World, place: Place) -> Vec<New> {
+    let mut things = work::things_in(world, place);
+    things.extend(agents::things_in(world, place));
+    things
+}
+
+/// Carries out a deed that belongs to an area. Gives it back if none of them knows it.
+pub fn run(world: World, deed: Deed) -> Option<Deed> {
+    system::run(world, deed)
+        .and_then(|deed| agents::run(world, deed))
+        .and_then(|deed| work::run(world, deed))
+}
+
+/// Whether an area took a key that works anywhere.
+pub fn press(world: World, key: &Pressed) -> bool {
+    work::press(world, key) || agents::press(world, key) || system::press(world, key)
+}
+
+/// The keys of the areas, as the page about keys shows them: what to press, and what it
+/// does.
+pub fn keys() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    work::KEYS.iter().chain(agents::KEYS).chain(system::KEYS)
+}
+
+/// What can be done where someone is and fits the words. Without words, everything.
+pub fn offers(world: World, words: &Words) -> Vec<Offer> {
+    let mut offers = work::offers(world, words);
+    offers.extend(agents::offers(world, words));
+    offers.extend(system::offers(world, words));
+    offers
+}
+
+/// What the areas want to hear from the window's one stream.
+pub fn wants(world: World, request: &mut StreamRequest) {
+    system::wants(world, request);
+    agents::wants(world, request);
+    work::wants(world, request);
+}
+
+pub fn hears(world: World, event: &StreamEvent) {
+    system::hears(world, event);
+    agents::hears(world, event);
+    work::hears(world, event);
+}
+
+/// The right end of the line at the top: what goes on, in a few words.
+#[component]
+pub fn Rail() -> impl IntoView {
+    view! {
+        <agents::Rail />
+        <system::Rail />
+    }
+}
+
+/// The two ends of the line at the bottom: what one often reaches for.
+#[component]
+pub fn FootLeft() -> impl IntoView {
+    view! {
+        <work::Foot />
+        <system::Foot />
+    }
+}
+
+#[component]
+pub fn FootRight() -> impl IntoView {
+    view! { <system::Load /> }
+}

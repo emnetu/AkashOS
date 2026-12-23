@@ -5,14 +5,19 @@
 //! file, read a clock or ask the system for entropy directly. Swapping Linux for
 //! something else means writing one new implementation of this trait.
 
+#[cfg(feature = "redb")]
+mod database;
 mod linux;
 mod machine;
 mod memory;
 mod project;
 #[cfg(target_os = "linux")]
 mod pty;
+mod recovery;
 mod window;
 
+#[cfg(feature = "redb")]
+pub use database::OnVolume;
 pub use linux::{LinuxKernel, PrivateScratch};
 pub use machine::{MachineSubscription, Workload, Workloads};
 pub use memory::MemoryKernel;
@@ -22,6 +27,7 @@ pub use project::{
 };
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
 pub use pty::{identity::WorkspaceIds, worker::WorkerPty};
+pub use recovery::{Fingerprint, ProjectRecovery, RecoveryFile, RecoveryFolder, RecoveryKind};
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 
@@ -123,6 +129,11 @@ pub trait Kernel: Send + Sync + 'static {
     /// supplied by the surface, an item or an agent.
     fn projects(&self) -> &[Arc<dyn Project>] {
         &[]
+    }
+    /// Everything in the project with this [`Project::identity`], for saving it whole and
+    /// bringing it back. Whatever shows, searches or edits files has no business here.
+    fn recovery(&self, _project: &str) -> Option<ProjectRecovery> {
+        None
     }
     /// One file of a surface that is being worked on, as it is right now. A finished
     /// AkashOS has its surface built in and needs no files.

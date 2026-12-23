@@ -140,7 +140,7 @@ function showSize(size) {
 function follow() {
   subscription?.abort();
   el("watching").textContent = views.size + " on the window stream";
-  if (!views.size) return;
+  if (!views.size && !editing) return;
   subscription = new AbortController();
   const {signal} = subscription;
   stream(signal).catch(error => {
@@ -151,19 +151,25 @@ function follow() {
 }
 async function stream(signal) {
   const terminals = [...views.values()].map(({id, after}) => ({session_id: id, after}));
-  const response = await send("/api/stream", {terminals}, signal);
+  const files = editing ? [editing.ref] : [];
+  const response = await send("/api/stream", {terminals, files}, signal);
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
   while (!signal.aborted) {
     const {done, value} = await reader.read();
     if (signal.aborted) return;
-    if (done && !views.size) return;
+    if (done && !views.size && !editing) return;
     if (done) throw Error("Disconnected.");
     const lines = (pending + value).split("\n");
     pending = lines.pop();
     for (const line of lines) {
       if (signal.aborted) return;
       const event = JSON.parse(line);
+      if (event.source === "file" && editing) {
+        el("watch").textContent = event.revision === editing.ref.revision
+          ? "Watching for changes" : "Changed outside. Read again before saving.";
+        continue;
+      }
       const view = views.get(event.session_id);
       if (event.source !== "terminal" || !view) continue;
       if (event.type === "ended") { forget(view, "Session ended"); continue; }
@@ -219,26 +225,13 @@ handle("close", async () => { await change("close", {}); await refresh(); });
 
 const target = () => ({project_id: el("project").value, path: el("path").value});
 let editing;
-async function watch(file, signal) {
-  while (!signal.aborted) {
-    const reply = await send("/api/live/watch", file, signal);
-    if (reply.status !== 204 && !signal.aborted) {
-      el("watch").textContent = "Changed outside. Read again before saving.";
-      return;
-    }
-  }
-}
 function showFile(where, file) {
-  editing?.controller.abort();
-  const controller = new AbortController();
   const ref = {...where, revision: file.revision};
-  editing = {controller, ref, crlf: file.text.includes("\r\n")};
+  editing = {ref};
   el("text").value = file.text;
   el("editing").textContent = where.project_id + ": " + where.path;
   el("watch").textContent = "Watching for changes";
-  watch(ref, controller.signal).catch(error => {
-    if (!controller.signal.aborted) el("watch").textContent = error.message;
-  });
+  follow();
 }
 handle("list", async () => {
   const entries = await (await send("/api/live/list", target())).json();
@@ -254,8 +247,7 @@ handle("save", async () => {
     throw Error("Read the selected file first.");
   }
   const input = el("text").value;
-  const text = current.crlf ? input.replaceAll("\n", "\r\n") : input;
-  const saved = await (await send("/api/live/save", {...current.ref, text})).json();
+  const saved = await (await send("/api/live/save", {...current.ref, text: input})).json();
   if (current === editing) {
     const latest = el("text").value;
     showFile(where, saved);

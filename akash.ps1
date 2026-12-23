@@ -1,7 +1,6 @@
 # Builds AkashOS from the source next to this file, starts it and opens its window.
 # Run it through akash.cmd. The Mac and Linux twin is akash: keep their words and steps
 # the same. Plain ASCII, because Windows PowerShell 5.1 misreads anything else.
-param([string]$Do = 'start')
 
 $PSNativeCommandUseErrorActionPreference = $false
 
@@ -73,11 +72,31 @@ Then run this again.
     }
 }
 
-# The folder a running AkashOS works in, if there is one.
-function Get-FolderInUse {
-    $in = Invoke-Docker container inspect --format `
-        '{{if .State.Running}}{{index .Config.Labels `akashos.folder`}}{{end}}' akashos
-    if ($LASTEXITCODE -eq 0) { $in }
+# What a running AkashOS was given: the folder it works in, or that folder's repository.
+# Asked for as numbers, because this window would garble a letter like an umlaut.
+function Get-Given([string]$What) {
+    $hex = Invoke-Docker container inspect --format `
+        ('{{if .State.Running}}{{printf `%x` (index .Config.Labels `akashos.' + $What + '`)}}{{end}}') akashos
+    if ($LASTEXITCODE -ne 0) { return '' }
+    $hex = ($hex -split "`n")[-1]   # A warning can come before it.
+    $bytes = @($hex -split '(..)' -ne '' | ForEach-Object { [Convert]::ToByte($_, 16) })
+    [Text.Encoding]::UTF8.GetString([byte[]]$bytes)
+}
+
+# The real place of a folder. A link to it is only another name for it.
+function Get-RealPath([string]$Path) {
+    $inside = ''
+    for ($at = Get-Item -LiteralPath $Path -Force; $at; $at = $at.Parent) {
+        if ($at.LinkType) {
+            $target = [IO.Path]::Combine($at.Parent.FullName, @($at.Target)[0])
+            # Anything else, such as a disk that appears as a folder, is a real place.
+            if ($target -like '[a-z]:*' -and [IO.Directory]::Exists($target)) {
+                return Get-RealPath "$([IO.Path]::GetFullPath($target).TrimEnd('\'))$inside\"
+            }
+        }
+        $inside = "\$($at.Name)$inside"
+    }
+    $Path
 }
 
 function Confirm-Folder {
@@ -86,12 +105,53 @@ function Confirm-Folder {
     }
 }
 
+# What belongs to a folder is kept under this, because two folders can have the same name.
+# Windows doesn't mind upper and lower case, so this doesn't either.
+function Get-Id {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($folder.ToLowerInvariant())
+    -join ([Security.Cryptography.SHA256]::Create().ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+}
+
+# The path in a small file of Git's, as seen from the folder $From. Never one on another
+# computer, because even looking there would tell it who is asking.
+function Get-Path([string]$From, [string]$File, [string]$Before = '^') {
+    $note = [IO.FileInfo]$File
+    if (-not $note.Exists -or $note.LinkType -eq 'SymbolicLink' -or $note.Length -gt 1MB) { return }
+    if ([IO.File]::ReadAllText($File) -match "(?m)$Before(.+?)\s*$") {
+        $path = [IO.Path]::Combine($From, $Matches[1])
+        if ($path -like '[a-z]:*') { [IO.Path]::GetFullPath($path).TrimEnd('\') }
+    }
+}
+
+# A second working copy of a repository, and a submodule, keep their history in another
+# folder. A note in this one says where, but tools here could change that note. So it only
+# counts if the other folder names this one too.
+function Find-Repository {
+    try {
+        $at = Get-Path $folder "$folder\.git" '^gitdir: '
+        # Tools here could have prepared anything inside the folder, so nothing there is read.
+        if (-not $at -or "$at\".StartsWith("$folder\", 'OrdinalIgnoreCase')) { return '' }
+        $common = Get-Path $at "$at\commondir"
+        if ($common) { $at = $common }
+        $back = @(Get-Path $at "$at\config" '^\s*worktree = ')
+        foreach ($copy in Get-ChildItem -LiteralPath "$at\worktrees" -Directory -ErrorAction Ignore) {
+            $note = Get-Path $copy.FullName "$($copy.FullName)\gitdir"
+            if ($note) { $back += Split-Path $note }
+        }
+        if ($back -contains $folder) { return $at }
+    } catch { }   # Whatever this can't read isn't a repository of this folder.
+    ''
+}
+
 function Confirm-Wish {
+    $history = if ($repository) {
+        "`nIt can also read the Git history of this folder, which is kept in:`n$repository`n"
+    }
     Write-Host @"
 
 You are letting AkashOS work in this folder until you stop it:
 $folder
-
+$history
 Tools here can change every file in this folder and reach the internet and other
 programs on this computer, just like programs you run yourself.
 
@@ -132,7 +192,8 @@ If your internet connection dropped, run this again. It carries on where it stop
 function Get-RunningPort {
     $state = Invoke-Docker container inspect `
         --format '{{.State.Running}} {{.HostConfig.NetworkMode}} {{.Image}}' akashos
-    if ($state -ne "true akashos $(Get-Image)" -or [string](Get-FolderInUse) -ne $folder) { return }
+    if ($state -ne "true akashos $(Get-Image)") { return }
+    if ((Get-Given folder) -ne $folder -or (Get-Given repository) -ne $repository) { return }
     if ($folder) {
         $state = Invoke-Docker container inspect --format '{{.State.Running}} {{.Image}}' akashos-tools
         if ($state -ne "true $(Get-Image akashos-tools)") { return }
@@ -145,7 +206,9 @@ function Remove-Containers {
     # Asks nicely first, so the last change is safely on disk.
     $null = Invoke-Docker stop akashos
     $null = Invoke-Docker rm --force akashos akashos-tools
-    $null = Invoke-Docker volume rm akashos-bridge
+    foreach ($bridge in (Invoke-Docker volume ls --quiet --filter name=akashos-bridge-) -split "`n") {
+        if ($bridge) { $null = Invoke-Docker volume rm $bridge }
+    }
 }
 
 function Stop-Unstarted([string]$Problem) {
@@ -164,15 +227,12 @@ function Confirm-Network([string]$Name) {
 # They meet AkashOS only in the folder and at a socket.
 function Start-Tools {
     Confirm-Network akashos-tools
-    $kept = Invoke-Docker volume ls --quiet --filter "label=akashos.folder=$folder"
-    if (-not $kept) {
-        $kept = Invoke-Docker volume create --label "akashos.folder=$folder" `
-            "akashos-home-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
-    }
+    $problem = Invoke-Docker volume create --label "akashos.folder=$folder" "akashos-home-$id"
+    if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
     $cpus = [math]::Min(2, [int](Invoke-Docker info --format '{{.NCPU}}'))
     $problem = Invoke-Docker run --detach --name akashos-tools --pull never `
-        --network akashos-tools --volume "${folder}:/work" --volume "${kept}:/home/workspace" `
-        --volume akashos-bridge:/bridge --tmpfs '/tmp:rw,nosuid,nodev,mode=1777,size=128m' `
+        --network akashos-tools --volume "${folder}:/work" --volume "akashos-home-${id}:/home/workspace" `
+        --volume "akashos-bridge-${id}:/bridge" --tmpfs '/tmp:rw,nosuid,nodev,mode=1777,size=128m' `
         --read-only --cap-drop ALL --security-opt no-new-privileges `
         --memory 1g --memory-swap 1g --pids-limit 256 --cpus $cpus akashos-tools
     if ($LASTEXITCODE -ne 0) { Stop-Unstarted $problem }
@@ -188,10 +248,15 @@ function Start-Container {
     if ($folder) {
         Start-Tools
         $name = Split-Path $folder -Leaf
-        # Through the environment, because PowerShell 5.1 loses quotes on the command line.
-        $env:AKASH_PROJECTS = ConvertTo-Json -Compress @(@{ path = "/projects/$name"; bridge = '/bridge' })
+        $project = @{ path = "/projects/$name"; id = $id; bridge = '/bridge' }
         $more = '--label', "akashos.folder=$folder", '--volume', "${folder}:/projects/$name",
-            '--volume', 'akashos-bridge:/bridge:ro', '--env', 'AKASH_PROJECTS'
+            '--volume', "akashos-bridge-${id}:/bridge:ro", '--env', 'AKASH_PROJECTS'
+        if ($repository) {
+            $project.git_dir = '/git'
+            $more += '--label', "akashos.repository=$repository", '--volume', "${repository}:/git:ro"
+        }
+        # Through the environment, because PowerShell 5.1 loses quotes on the command line.
+        $env:AKASH_PROJECTS = ConvertTo-Json -Compress @($project)
     }
     $ports = if ($env:AKASH_PORT) { $env:AKASH_PORT } else { 7777..7786 }
     foreach ($port in $ports) {
@@ -262,16 +327,17 @@ function Open-Window([string]$Url) {
     Start-Process (Get-Entry $Url)
 }
 
-$folder = ''
+$folder = $repository = ''
+$Do = if ($args) { [string]$args[0] } else { 'start' }
 if ($Do -notin 'start', 'stop') {
-    if (-not $folders) {
+    if (-not $folders -or $Do -match '^(-|/\?)') {
         Write-Host $usage
         exit
     }
     # A path that ends in a backslash arrives with the quote that followed it.
     $folder = $Do.TrimEnd('"')
     if (-not [IO.Directory]::Exists($folder)) { Stop-Because "There is no folder called $folder." }
-    $folder = [IO.Path]::GetFullPath("$folder\").TrimEnd('\')
+    $folder = (Get-RealPath ([IO.Path]::GetFullPath("$folder\"))).TrimEnd('\')
     $Do = 'start'
 }
 
@@ -279,10 +345,14 @@ switch ($Do) {
     'start' {
         Confirm-Docker
         if ($folders) {
-            [string]$inUse = Get-FolderInUse
+            $inUse = Get-Given folder
             if (-not $folder -or $folder -eq $inUse) { $folder = $inUse }
-            if ($folder) { Confirm-Folder }
-            if ($folder -ne $inUse) { Confirm-Wish }
+            if ($folder) {
+                Confirm-Folder
+                $id = Get-Id
+                $repository = Find-Repository
+            }
+            if ($folder -ne $inUse -or $repository -ne (Get-Given repository)) { Confirm-Wish }
         }
         $before = Get-Image
         Build-Image

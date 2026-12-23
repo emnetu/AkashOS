@@ -24,6 +24,9 @@ pub struct World {
 pub struct Place {
     pub id: PlaceId,
     pub name: String,
+    /// The folder it lies in, only while another place has the same name.
+    #[serde(default)]
+    pub hint: Option<String>,
     /// `None` when its folder wasn't granted this time. The place stays where it was.
     pub project: Option<ProjectId>,
     /// `None` until it has been put somewhere. The window then finds a clear spot and saves

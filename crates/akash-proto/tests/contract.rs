@@ -313,10 +313,7 @@ fn the_history_says_who_did_what_and_whether_it_can_be_undone() {
 }
 
 #[test]
-fn only_four_settings_have_a_history() {
-    for recorded in ["name", "appearance", "theme", "motion"] {
-        assert!(from_value::<RecordedSetting>(recorded.into()).is_ok());
-    }
+fn who_answers_has_no_history() {
     for left_out in ["provider", "onboarded", "chatgpt_plan_seen"] {
         assert!(
             from_value::<RecordedSetting>(left_out.into()).is_err(),

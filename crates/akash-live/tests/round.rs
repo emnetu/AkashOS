@@ -1,6 +1,7 @@
 //! Opt-in loopback exercise. Only disposable copies are granted to akashd.
 
 use std::{
+    collections::BTreeSet,
     env, fs,
     net::TcpListener,
     path::Path,
@@ -28,23 +29,19 @@ struct Window {
 }
 
 impl Window {
-    async fn open(root: &Path, projects: &[&Path]) -> (Service, Self, Value) {
+    async fn open(root: &Path, grants: Value) -> (Service, Self, Value) {
         let exe = env::var_os("AKASHD_EXE").expect("set AKASHD_EXE to a bundled akashd");
         let port = env::var("AKASH_ROUND_PORT").map_or(17812, |v| v.parse::<u16>().unwrap());
         let address = format!("127.0.0.1:{port}");
         drop(TcpListener::bind(&address).expect("choose an unused loopback port"));
         let origin = format!("http://{address}");
         let keys = root.join("keys");
-        let grants = projects
-            .iter()
-            .map(|path| json!({"path":path}))
-            .collect::<Vec<_>>();
         let mut service = Service(
             Command::new(&exe)
                 .env("AKASH_ADDR", &address)
                 .env("AKASH_DATA", root.join("data"))
                 .env("AKASH_KEYS", &keys)
-                .env("AKASH_PROJECTS", json!(grants).to_string())
+                .env("AKASH_PROJECTS", grants.to_string())
                 .env_remove("AKASH_PROJECT")
                 .env_remove("AKASH_SCRATCH")
                 .env_remove("AKASH_SURFACE")
@@ -116,8 +113,12 @@ impl Window {
     }
 
     async fn call(&self, route: &str, body: Value) -> reqwest::Response {
+        self.request(&format!("live/{route}"), body).await
+    }
+
+    async fn request(&self, route: &str, body: Value) -> reqwest::Response {
         self.client
-            .post(format!("{}/api/live/{route}", self.origin))
+            .post(format!("{}/api/{route}", self.origin))
             .header("origin", &self.origin)
             .header(WINDOW_HEADER, &self.proof)
             .json(&body)
@@ -160,6 +161,117 @@ impl Window {
         }
         start.elapsed().as_secs_f64() * 1000.0
     }
+
+    async fn external_changes(
+        &self,
+        root: &Path,
+        project: &Value,
+        path: &str,
+        revision: &Value,
+        large: &Value,
+    ) {
+        let mut files = vec![json!({"project_id":project, "path":path, "revision":revision})];
+        let mut pending = BTreeSet::from([path.to_owned()]);
+        for i in 0..5 {
+            let name = format!("package-000/renderer-{i:03}.rs");
+            let mut cursor = json!({"project_id":large,"path":name});
+            let read = self.post("read", cursor.clone()).await;
+            cursor["revision"] = read["revision"].clone();
+            pending.insert(name);
+            files.push(cursor);
+        }
+        let edits = async {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            let start = Instant::now();
+            for cursor in &files {
+                let base = if cursor["project_id"] == *project {
+                    "copy"
+                } else {
+                    "large"
+                };
+                fs::write(
+                    root.join(base).join(cursor["path"].as_str().unwrap()),
+                    "external",
+                )
+                .unwrap();
+            }
+            start
+        };
+        let request = self.request("stream", json!({"files":files}));
+        let (response, start) = tokio::join!(request, edits);
+        let mut response = response.error_for_status().unwrap();
+        let mut buffer = Vec::new();
+        while !pending.is_empty() {
+            let chunk = response
+                .chunk()
+                .await
+                .unwrap()
+                .expect("file stream stopped");
+            buffer.extend_from_slice(&chunk);
+            while let Some(end) = buffer.iter().position(|&b| b == b'\n') {
+                let event: Value = serde_json::from_slice(&buffer[..end]).unwrap();
+                buffer.drain(..=end);
+                assert_eq!(event["source"], "file");
+                assert_eq!(event["kind"], "changed");
+                assert!(event.get("text").is_none());
+                assert!(pending.remove(event["path"].as_str().unwrap()));
+                let current = self
+                    .post(
+                        "read",
+                        json!({
+                            "project_id":event["project_id"], "path":event["path"]
+                        }),
+                    )
+                    .await;
+                assert_eq!(current["revision"], event["revision"]);
+                assert_eq!(current["text"], "external");
+            }
+        }
+        println!(
+            "six edits noticed and reread on one subscription: {:.1} ms",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+}
+
+fn linked_checkout(root: &Path) {
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .env_clear()
+                .env("HOME", root)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args([
+                    "--no-pager",
+                    "-c",
+                    "core.autocrlf=false",
+                    "-c",
+                    "user.name=River",
+                    "-c",
+                    "user.email=river@example.invalid"
+                ])
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q", "-b", "main", "primary"]);
+    fs::write(root.join("primary").join("label"), "initial").unwrap();
+    git(&["-C", "primary", "add", "label"]);
+    git(&["-C", "primary", "commit", "-qm", "Base"]);
+    git(&[
+        "-C",
+        "primary",
+        "worktree",
+        "add",
+        "-qb",
+        "alternate",
+        "../linked",
+    ]);
+    fs::write(root.join("linked").join("label"), "staged").unwrap();
+    git(&["-C", "linked", "add", "label"]);
 }
 
 fn fixture(root: &Path) {
@@ -187,6 +299,7 @@ fn fixture(root: &Path) {
             .unwrap()
             .success()
     );
+    linked_checkout(root);
     let large = root.join("large");
     fs::create_dir(&large).unwrap();
     for folder in 0..200 {
@@ -236,8 +349,13 @@ async fn developer_round() {
     let root = tmp.path();
     fixture(root);
     let copy = root.join("copy");
-    let (_service, window, projects) =
-        Window::open(root, &[&copy, &root.join("large"), &root.join("hostile")]).await;
+    let grants = json!([
+        {"path":copy},
+        {"path":root.join("large")},
+        {"path":root.join("hostile")},
+        {"path":root.join("linked"), "git_dir":root.join("primary").join(".git")},
+    ]);
+    let (_service, window, projects) = Window::open(root, grants).await;
     let id = |name: &str| {
         projects
             .as_array()
@@ -277,6 +395,21 @@ async fn developer_round() {
         .post("repository", json!({"project_id":project}))
         .await;
     assert_eq!(status["changes"], json!([]));
+    let heads = window.post("branches", json!({"project_id":project})).await;
+    assert_eq!(heads["current"], status["branch"]);
+    let history = window.post("history", json!({"project_id":project})).await;
+    assert!(history["commits"].as_array().unwrap().len() > 10);
+    assert_eq!(history["commits"][0]["id"], status["commits"][0]["id"]);
+    let linked = window
+        .post("repository", json!({"project_id":id("linked")}))
+        .await;
+    assert_eq!(linked["branch"], "alternate");
+    assert_eq!(linked["commits"][0]["subject"], "Base");
+    assert_eq!(linked["partial"], false);
+    assert_eq!(
+        linked["changes"],
+        json!([{"path":"label", "staged":"modified", "unstaged":null}])
+    );
     let comparison = window
         .post(
             "diff",
@@ -288,6 +421,71 @@ async fn developer_round() {
     assert_eq!(status["partial"], false);
     assert_eq!(comparison["partial"], false);
     assert_eq!(comparison["files"], json!([]));
+
+    let path = "crates/akash-kernel/src/project.rs";
+    let start = Instant::now();
+    let before = window
+        .post("read", json!({"project_id":project,"path":path}))
+        .await;
+    let read_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let original = before["text"].as_str().unwrap();
+    let proposed = original.replacen("host paths", "outside paths", 1);
+    assert!(proposed != original);
+    let start = Instant::now();
+    let saved = window
+        .post(
+            "save",
+            json!({
+                "project_id":project,"path":path,"revision":before["revision"],"text":proposed
+            }),
+        )
+        .await;
+    let save_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(fs::read_to_string(copy.join(path)).unwrap() == proposed);
+    let start = Instant::now();
+    let diff = window
+        .post(
+            "diff",
+            json!({
+                "project_id":project,"path":path,"comparison":{"kind":"working"}
+            }),
+        )
+        .await;
+    let diff_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(diff["partial"], false);
+    let lines = diff["files"][0]["hunks"][0]["lines"].as_array().unwrap();
+    assert!(lines.iter().any(|line| line["kind"] == "context"));
+    for (kind, word) in [("removal", "host"), ("addition", "outside")] {
+        let line = lines.iter().find(|line| line["kind"] == kind).unwrap();
+        let span = &line["changed"][0];
+        let start = span["start"].as_u64().unwrap() as usize;
+        let end = span["end"].as_u64().unwrap() as usize;
+        let changed: String = line["text"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .skip(start)
+            .take(end - start)
+            .collect();
+        assert_eq!(changed, word);
+    }
+    let start = Instant::now();
+    let restored = window
+        .post(
+            "undo",
+            json!({
+                "project_id":project,"path":path,"revision":saved["revision"]
+            }),
+        )
+        .await;
+    let undo_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(restored == before && fs::read_to_string(copy.join(path)).unwrap() == original);
+    println!(
+        "round (ms): read={read_ms:.1}, save={save_ms:.1}, diff={diff_ms:.1}, undo={undo_ms:.1}"
+    );
+    window
+        .external_changes(root, &project, path, &restored["revision"], &large)
+        .await;
 
     let entries = window
         .post("list", json!({"project_id":hostile,"path":""}))
