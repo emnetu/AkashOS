@@ -1,14 +1,15 @@
 //! Files that do something without being opened: at the next commit, install or build, or
-//! as soon as a program starts in their folder.
+//! as soon as a program starts in their folder. The person says yes to each of them alone.
 
 use akash_proto::{RunsLater, RunsLaterKind};
+use gix_glob::{wildmatch, wildmatch::Mode};
 
 struct Rule {
     kind: RunsLaterKind,
     why: &'static str,
-    names: &'static [&'static str],
-    endings: &'static [&'static str],
-    folders: &'static [&'static str],
+    /// In small letters, much as in a `.gitignore`: a folder ends with a slash and stands for
+    /// everything in it, and a slash at the beginning means the top of the project.
+    files: &'static str,
 }
 
 /// The first one that fits counts, so what is most specific comes first.
@@ -16,224 +17,206 @@ const RULES: &[Rule] = &[
     Rule {
         kind: RunsLaterKind::Git,
         why: "Git can run it when you commit, check out or push.",
-        names: &[
-            ".gitattributes",
-            ".gitmodules",
-            ".pre-commit-config.yaml",
-            "lefthook.yml",
-            "lefthook.yaml",
-            ".lintstagedrc",
-        ],
-        endings: &[],
-        folders: &[".husky", ".githooks"],
+        files: "
+            .husky/ .githooks/ .git-hooks/ .lefthook/ .lefthook-local/
+            .lefthook.* .lefthook-local.* lefthook.* lefthook-local.*
+            .pre-commit-config.y*ml .pre-commit-hooks.y*ml .overcommit.yml .lintstagedrc*
+            .huskyrc* .simple-git-hooks.* simple-git-hooks.* .captainhook.json captainhook.json
+            grumphp.yml
+            applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit
+            prepare-commit-msg commit-msg post-commit pre-push pre-rebase post-checkout
+            post-merge post-rewrite post-index-change fsmonitor-watchman
+        ",
+    },
+    Rule {
+        kind: RunsLaterKind::Git,
+        why: "Git follows it when you commit, check out or push.",
+        files: ".gitattributes .gitmodules .lfsconfig",
+    },
+    Rule {
+        kind: RunsLaterKind::Git,
+        why: "Git can take its folder for a repository of its own, and run commands named there.",
+        files: "head",
     },
     Rule {
         kind: RunsLaterKind::Ci,
-        why: "The build server runs it after a push, often with access to secrets.",
-        names: &[
-            ".gitlab-ci.yml",
-            ".travis.yml",
-            ".drone.yml",
-            ".woodpecker.yml",
-            "appveyor.yml",
-            "azure-pipelines.yml",
-            "bitbucket-pipelines.yml",
-            "cloudbuild.yaml",
-            "jenkinsfile",
-        ],
-        endings: &[],
-        folders: &[
-            ".github/workflows",
-            ".github/actions",
-            ".circleci",
-            ".buildkite",
-            ".woodpecker",
-        ],
+        why: "A server runs it after a push, often with access to secrets.",
+        files: "
+            .github/workflows/ .github/actions/ .gitlab/ci/ .gitea/workflows/ .gitea/actions/
+            .forgejo/workflows/ .forgejo/actions/ .circleci/ .buildkite/ .woodpecker/
+            .semaphore/ .teamcity/ .tekton/ .azure-pipelines/
+            *.gitlab-ci.yml .travis.yml .drone.* .woodpecker.y*ml .appveyor.yml appveyor.yml
+            .azure-pipelines*.y*ml azure-pipelines*.y*ml bitbucket-pipelines.yml .cirrus.*
+            cloudbuild.y*ml cloudbuild.json buildspec.y*ml jenkinsfile* codemagic.yaml
+            bitrise.yml netlify.toml vercel.json render.yaml railway.json railway.toml
+            amplify.yml heroku.yml procfile fly.toml wrangler.toml wrangler.json*
+        ",
+    },
+    Rule {
+        kind: RunsLaterKind::Ci,
+        why: "It decides who has to look at a change before it goes in.",
+        files: "codeowners",
     },
     Rule {
         kind: RunsLaterKind::Agents,
         why: "Other agents take instructions or tools from it.",
-        names: &[
-            "agents.md",
-            "claude.md",
-            "gemini.md",
-            "skill.md",
-            ".mcp.json",
-            "mcp.json",
-            ".cursorrules",
-            ".windsurfrules",
-            "copilot-instructions.md",
-        ],
-        endings: &[],
-        folders: &[
-            ".claude",
-            ".codex",
-            ".cursor",
-            ".agents",
-            ".github/instructions",
-            ".github/prompts",
-            ".github/agents",
-        ],
+        files: "
+            .claude/ .claude-plugin/ .codex/ .cursor/ .agents/ .agent/ .windsurf/ .gemini/
+            .clinerules/ .cline/ .roo/ .kiro/ .amazonq/ .continue/ .junie/ .qwen/ .opencode/
+            .augment/ .trae/ .goose/ .factory/ .crush/ .ai/ .aiassistant/ .copilot/
+            .github/agents/ .github/chatmodes/ .github/copilot/ .github/hooks/
+            .github/instructions/ .github/plugin/ .github/prompts/ .github/skills/ .gitlab/duo/
+            agents.md agents.*.md agent.md claude.md claude.*.md gemini.md qwen.md warp.md
+            crush.md skill.md copilot-instructions.md *.instructions.md *.prompt.md
+            *.chatmode.md *.agent.md *.mdc
+            .mcp.json mcp.json .cursorrules .windsurfrules .clinerules .roorules* .roomodes
+            .goosehints .rules .replit .aider* opencode.json* crush.json
+        ",
     },
     Rule {
         kind: RunsLaterKind::Editor,
         why: "An editor can run commands from it when the project is opened.",
-        names: &[".exrc", ".vimrc", ".nvimrc", ".nvim.lua", ".dir-locals.el"],
-        endings: &[".code-workspace", ".sublime-project"],
-        folders: &[".vscode", ".idea", ".vs", ".zed", ".fleet", ".devcontainer"],
+        files: "
+            .vscode/ .idea/ .vs/ .zed/ .fleet/ .run/ .devcontainer/ .gitpod/ .helix/ .nova/
+            .theia/ .vim/ .nvim/ .emacs.d/ .settings/ assets/editor/
+            .devcontainer.json .gitpod.yml .devfile.yaml devfile.yaml .project .exrc .vimrc
+            .gvimrc _vimrc .nvimrc .nvim.lua .lvimrc .lazy.lua .dir-locals*.el
+            .ycm_extra_conf.py hie.yaml .gdbinit .lldbinit tasks.vs.json launch.vs.json
+            *.code-workspace *.sublime-project *.uproject *.uplugin project.godot
+        ",
     },
     Rule {
         kind: RunsLaterKind::Lockfile,
         why: "It decides which packages are downloaded, and their code runs here.",
-        names: &[
-            "cargo.lock",
-            "package-lock.json",
-            "npm-shrinkwrap.json",
-            "yarn.lock",
-            "pnpm-lock.yaml",
-            "bun.lock",
-            "bun.lockb",
-            "deno.lock",
-            "poetry.lock",
-            "pdm.lock",
-            "uv.lock",
-            "pipfile.lock",
-            "gemfile.lock",
-            "composer.lock",
-            "packages.lock.json",
-            "flake.lock",
-            "go.sum",
-        ],
-        endings: &[],
-        folders: &[],
+        files: "
+            *.lock *.lockb *.lockfile *.lock.json *.lock.hcl *-lock.json *-lock.y*ml
+            npm-shrinkwrap.json go.sum go.work.sum gems.locked cartfile.resolved
+            package.resolved pylock*.toml cabal.project.freeze verification-metadata.xml
+        ",
     },
     Rule {
         kind: RunsLaterKind::Packages,
         why: "It names packages and commands that run when the project is installed or built.",
-        names: &[
-            "package.json",
-            "cargo.toml",
-            "pyproject.toml",
-            "requirements.txt",
-            "pipfile",
-            "gemfile",
-            "composer.json",
-            "deno.json",
-            "deno.jsonc",
-            "bunfig.toml",
-            "pnpm-workspace.yaml",
-            ".pnpmfile.cjs",
-            ".yarnrc.yml",
-            "go.mod",
-            "packages.config",
-        ],
-        endings: &[".gemspec"],
-        folders: &[".yarn"],
+        files: "
+            package.json package.json5 package.yaml pnpm-workspace.y*ml .pnpmfile.* .pnp.*
+            .yarnrc* .yarn/ bunfig.toml deno.json* lerna.json nx.json turbo.json* rush.json
+            importmap.json import_map.json bower.json
+            cargo.toml go.mod go.work pyproject.toml requirements*.txt requirements*.in
+            requirements/*.txt requirements/*.in constraints*.txt pipfile poetry.toml uv.toml
+            pip.conf /environment.y*ml pixi.toml gemfile *.gemfile gems.rb *.gemspec .bundle/
+            composer.json packages.config nuget.config /global.json dotnet-tools.json *.nuspec
+            libs.versions.toml pubspec.y*ml podfile *.podspec cartfile* package.swift
+            package@swift*.swift mix.exs rebar.config* *.cabal stack.yaml *.opam *.rockspec
+            cpanfile vcpkg*.json conanfile.* brewfile devbox.json
+        ",
     },
     Rule {
         kind: RunsLaterKind::Build,
         why: "It runs, or decides what runs, when the project is built or tested.",
-        names: &[
-            "build.rs",
-            "rust-toolchain",
-            "rust-toolchain.toml",
-            "trunk.toml",
-            "makefile",
-            "gnumakefile",
-            "cmakelists.txt",
-            "meson.build",
-            "build.zig",
-            "build.sbt",
-            "build",
-            "workspace",
-            "module.bazel",
-            "build.bazel",
-            "pom.xml",
-            "gradlew",
-            "mvnw",
-            "gradle-wrapper.properties",
-            "setup.py",
-            "setup.cfg",
-            "tox.ini",
-            "conftest.py",
-            "noxfile.py",
-            "justfile",
-            "taskfile.yml",
-            "rakefile",
-            "vagrantfile",
-            "dockerfile",
-            "containerfile",
-            "gulpfile.js",
-            "gruntfile.js",
-            "binding.gyp",
-            "configure",
-            "configure.ac",
-            ".babelrc.js",
-            ".eslintrc.js",
-            ".eslintrc.cjs",
-            ".envrc",
-            "mise.toml",
-            ".mise.toml",
-        ],
-        endings: &[
-            ".mk",
-            ".cmake",
-            ".gradle",
-            ".gradle.kts",
-            ".dockerfile",
-            ".csproj",
-            ".fsproj",
-            ".vbproj",
-            ".vcxproj",
-            ".props",
-            ".targets",
-            ".bzl",
-            ".nix",
-            ".config.js",
-            ".config.cjs",
-            ".config.mjs",
-            ".config.ts",
-            ".config.mts",
-            ".config.cts",
-        ],
-        folders: &[".cargo", ".mvn"],
+        files: "
+            .cargo/ .mvn/ .mise/ .storybook/ buildsrc/
+            build.rs rust-toolchain rust-toolchain.toml trunk.toml cross.toml dioxus.toml
+            tauri.conf.json* tauri.*.conf.json
+            makefile makefile.* gnumakefile *.mk cmakelists.txt *.cmake cmake*presets.json
+            configure configure.ac configure.in *.m4 meson.build meson.options
+            meson_options.txt build.zig build.zig.zon *.gyp *.gypi *.gn .gn sconstruct
+            sconscript wscript premake*.lua xmake.lua dune dune-project setup.hs build.sbt
+            build.xml build.pl build.cake build workspace *.bazel *.bzl .bazelrc .buckconfig*
+            buck pants.toml
+            pom.xml gradlew mvnw gradle-wrapper.properties gradle.properties *.gradle
+            *.gradle.kts *.csproj *.fsproj *.vbproj *.vcxproj *.proj *.props *.targets *.rsp
+            *.tt *.pubxml *.runsettings *.sln *.slnx launchsettings.json *.pbxproj *.xcconfig
+            *.xcscheme
+            setup.py setup.cfg tox.ini tox.toml pytest.ini conftest.py noxfile.py hatch.toml
+            hatch_build.py mypy.ini pylintrc .pylintrc .flake8 fabfile.py dodo.py doc/conf.py
+            docs/conf.py source/conf.py
+            justfile .justfile taskfile.y*ml taskfile.dist.y*ml rakefile *.rake vagrantfile
+            earthfile tiltfile guardfile capfile fastfile dangerfile snakefile
+            dockerfile dockerfile.* *.dockerfile containerfile containerfile.*
+            docker-compose*.y*ml compose.y*ml compose.*.y*ml *.nix
+            gulpfile.* gruntfile.* jakefile jakefile.* webpack.*.[jt]s ember-cli-build.js
+            *.config.[jt]s *.config.[cm][jt]s *.conf.[jt]s *.conf.[cm][jt]s .*rc.[jt]s
+            .*rc.[cm][jt]s babel.config.json jest.config.json angular.json
+            phpunit.xml* phpstan.neon* .php-cs-fixer* .rubocop*.yml .rspec .release-it.*
+            .goreleaser.y*ml goreleaser.y*ml skaffold.y*ml mise.toml mise.*.toml .mise.toml
+            .mise.*.toml
+        ",
     },
     Rule {
         kind: RunsLaterKind::Script,
         why: "It is a script. Whatever calls it runs what it says now.",
-        names: &[],
-        endings: &[
-            ".sh", ".bash", ".zsh", ".fish", ".ps1", ".psm1", ".bat", ".cmd", ".vbs",
-        ],
-        folders: &[],
+        files: "
+            *.sh *.bash *.zsh *.fish *.ksh *.csh *.nu *.ps1 *.psm1 *.psd1 *.bat *.cmd *.vbs
+            *.wsf *.hta *.reg *.command
+        ",
+    },
+    Rule {
+        kind: RunsLaterKind::Program,
+        why: "Windows acts on it as soon as its folder is opened.",
+        files: "
+            desktop.ini autorun.inf *.lnk *.scf *.url *.library-ms *.search-ms
+            *.searchconnector-ms
+        ",
+    },
+    Rule {
+        kind: RunsLaterKind::Program,
+        why: "A program that starts here reads it by itself and can run commands from it.",
+        files: "
+            sitecustomize.py usercustomize.py *.pth ipython_config.py jupyter*config.py
+            node.config.json ansible.cfg web.config caddyfile crontab
+        ",
+    },
+    Rule {
+        kind: RunsLaterKind::Ci,
+        why: "The server that keeps the project follows it after a push.",
+        files: ".github/ .gitlab/ .gitea/ .forgejo/ .bitbucket/ .azuredevops/",
     },
 ];
 
-/// A file that does something without being opened, once it is in the project.
-/// `text` is the version that would be applied.
-pub(crate) fn runs_later(path: &str, text: Option<&[u8]>) -> Option<RunsLater> {
-    let path = path.to_lowercase();
-    let name = path.rsplit('/').next().unwrap_or(&path);
-    let below = |folder: &&str| {
-        path.strip_prefix(*folder)
-            .is_some_and(|rest| rest.starts_with('/'))
-            || path.contains(&format!("/{folder}/"))
+impl Rule {
+    fn fits(&self, path: &str) -> bool {
+        let mut files = self.files.split_whitespace();
+        files.any(|pattern| stands_for(pattern, path))
+    }
+}
+
+fn stands_for(pattern: &str, path: &str) -> bool {
+    if let Some(folder) = pattern.strip_suffix('/') {
+        return format!("/{path}").contains(&format!("/{folder}/"));
+    }
+    let (pattern, part) = match pattern.strip_prefix('/') {
+        Some(pattern) => (pattern, path),
+        None => {
+            // As many names from the end of the path as the pattern has.
+            let names = pattern.matches('/').count();
+            let before = path.rmatch_indices('/').nth(names);
+            (pattern, before.map_or(path, |(at, _)| &path[at + 1..]))
+        }
     };
-    let composed = name.ends_with(".yml") || name.ends_with(".yaml");
-    let found = RULES.iter().find(|rule| {
-        rule.names.contains(&name)
-            || rule.endings.iter().any(|ending| name.ends_with(ending))
-            || rule.folders.iter().any(below)
-            || rule.kind == RunsLaterKind::Build
-                && (name.starts_with("dockerfile.")
-                    || composed
-                        && (name.starts_with("docker-compose") || name.starts_with("compose.")))
-            || rule.kind == RunsLaterKind::Packages
-                && name.starts_with("requirements")
-                && name.ends_with(".txt")
-            || rule.kind == RunsLaterKind::Script
-                && text.is_some_and(|text| text.starts_with(b"#!"))
-    })?;
+    wildmatch(pattern.into(), part.into(), Mode::NO_MATCH_SLASH_LITERAL)
+}
+
+/// A name with a dot that no rule knows.
+const DOTTED: Rule = Rule {
+    kind: RunsLaterKind::Program,
+    why: "Names that start with a dot are meant for tools, which read such files by themselves.",
+    files: "",
+};
+
+/// These start with a dot and make nothing happen.
+const HARMLESS: &str = ".gitkeep .keep .changeset/*.md";
+
+/// A file that does something without being opened, once it is in the project. `text` is the
+/// version that would be applied.
+pub(crate) fn runs_later(path: &str, text: Option<&[u8]>) -> Option<RunsLater> {
+    // Some filesystems take "\u{17f}" for an "s". Both together turn it into one.
+    let path = path.to_uppercase().to_lowercase();
+    let script = text.is_some_and(|text| text.starts_with(b"#!"));
+    let mut rules = RULES.iter();
+    let known = rules.find(|rule| rule.fits(&path) || script && rule.kind == RunsLaterKind::Script);
+    let harmless = || HARMLESS.split(' ').any(|file| stands_for(file, &path));
+    let dotted = || path.split('/').any(|name| name.starts_with('.')) && !harmless();
+    let found = known.or_else(|| dotted().then_some(&DOTTED))?;
     Some(RunsLater {
         kind: found.kind,
         why: found.why.into(),
@@ -248,28 +231,69 @@ mod tests {
     fn files_that_act_later_are_pointed_out_wherever_they_are() {
         use RunsLaterKind::*;
         let kind = |path: &str| runs_later(path, None).map(|later| later.kind);
-        for (path, expected) in [
-            ("crates/a/build.rs", Build),
-            ("Makefile", Build),
-            (".cargo/config.toml", Build),
-            ("web/vite.config.ts", Build),
-            ("Dockerfile.dev", Build),
-            ("docker-compose.prod.yml", Build),
-            ("web/package.json", Packages),
-            ("Cargo.toml", Packages),
-            ("requirements-dev.txt", Packages),
-            ("Cargo.lock", Lockfile),
-            (".github/workflows/ci.yml", Ci),
-            (".vscode/tasks.json", Editor),
-            (".husky/pre-commit", Git),
-            (".gitattributes", Git),
-            ("tools/run.ps1", Script),
-            ("AGENTS.md", Agents),
-            ("sub/.claude/settings.json", Agents),
+        for (expected, paths) in [
+            (
+                Git,
+                ".husky/pre-commit .gitattributes .lefthook.yml .lintstagedrc.mjs a/pre-push x/HEAD",
+            ),
+            (
+                Ci,
+                ".github/workflows/ci.yml .forgejo/workflows/a.yml .gitlab-ci.yml CODEOWNERS",
+            ),
+            (Ci, "Jenkinsfile.release .github/dependabot.yml"),
+            (
+                Agents,
+                "AGENTS.md sub/.claude/settings.json .github/hooks/a.json .windsurf/hooks.json",
+            ),
+            (
+                Agents,
+                ".gemini/settings.json .clinerules .clinerules/a.md opencode.json",
+            ),
+            (
+                Editor,
+                ".vscode/tasks.json .devcontainer.json .devcontainer/a.json .v\u{17f}code/a.json",
+            ),
+            (
+                Lockfile,
+                "Cargo.lock web/package-lock.json web/pnpm-lock.yaml go.sum",
+            ),
+            (
+                Packages,
+                "web/package.json Cargo.toml requirements-dev.txt requirements/test.txt",
+            ),
+            (Packages, ".pnp.cjs global.json"),
+            (
+                Build,
+                "crates/a/build.rs Makefile .cargo/config.toml web/vite.config.ts web/a.config.mjs",
+            ),
+            (
+                Build,
+                "Dockerfile.dev docker-compose.prod.yml taskfile.yaml .bazelrc docs/conf.py",
+            ),
+            (Build, ".mocharc.cjs .prettierrc.js .rubocop.yml"),
+            (Script, "tools/run.ps1"),
+            (
+                Program,
+                "sitecustomize.py lib/site.pth assets/desktop.ini .mocharc.yml",
+            ),
+            (Program, ".newtool/setup.json web/.newtool.toml"),
         ] {
-            assert_eq!(kind(path), Some(expected), "{path}");
+            for path in paths.split(' ') {
+                assert_eq!(kind(path), Some(expected), "{path}");
+            }
         }
-        for path in ["src/main.rs", "README.md", "docs/build.md", "src/make.rs"] {
+        for path in [
+            "src/main.rs",
+            "README.md",
+            "docs/build.md",
+            "src/make.rs",
+            "src/head.rs",
+            "src/conf.py",
+            "locales/en/global.json",
+            "requirements/booking.md",
+            "assets/.gitkeep",
+            ".changeset/quiet-owls.md",
+        ] {
             assert_eq!(kind(path), None, "{path}");
         }
         assert_eq!(
