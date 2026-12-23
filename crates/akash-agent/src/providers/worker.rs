@@ -27,6 +27,10 @@ impl akash_run::Agents for Workers {
                 "{name} can't work on a project yet. Copilot can, with a GitHub sign-in."
             ));
         }
+        #[cfg(feature = "test-hooks")]
+        if agent.providers.project_test {
+            return Ok(Arc::new(ProjectTest));
+        }
         let access = Access::load(&agent.fs, agent.kernel.as_ref(), provider);
         let access = access.and_then(|access| access.ok_or(Problem::Missing));
         let access = access.map_err(|problem| why(provider, problem))?;
@@ -35,6 +39,69 @@ impl akash_run::Agents for Workers {
             provider,
             model: access.model(provider).into(),
         }))
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+pub(super) struct ProjectTest;
+
+#[cfg(feature = "test-hooks")]
+impl ProjectTest {
+    pub(super) const NAME: &str = "Local test stand-in (no model)";
+
+    pub(super) fn enabled() -> Result<bool, String> {
+        match std::env::var_os("AKASH_TEST_PROJECT_AGENT") {
+            None => Ok(false),
+            Some(value) if value == "1" => Ok(true),
+            _ => Err("Set AKASH_TEST_PROJECT_AGENT to 1 or leave it unset.".into()),
+        }
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[async_trait::async_trait]
+impl akash_run::Agent for ProjectTest {
+    fn by(&self) -> RunAgent {
+        RunAgent::Model {
+            provider: ProviderId::Copilot,
+            model: Self::NAME.into(),
+        }
+    }
+
+    async fn work(&self, brief: Brief, desk: Desk) -> Result<(), String> {
+        use serde_json::json;
+
+        if brief.may_change != akash_proto::MayChange::Nothing
+            || !brief.task.to_ascii_lowercase().contains("timetable")
+        {
+            return Err("The local test stand-in only answers the timetable question.".into());
+        }
+        let path = "crates/akash-figures/src/timetable.rs";
+        let read = desk.call("read_file", json!({ "path": path })).await;
+        if read.over {
+            return Ok(());
+        }
+        if read.refused {
+            return Err("The local test stand-in couldn't read the timetable.".into());
+        }
+        let line = read
+            .text
+            .lines()
+            .find_map(|row| {
+                row.strip_suffix("\tconst WORKDAY: (i64, i64) = (9, 17);")?
+                    .parse::<u32>()
+                    .ok()
+            })
+            .ok_or("The timetable doesn't have the expected workday.")?;
+        let answer = json!({
+            "report": "The timetable always includes 09:00 to 17:00.",
+            "found": [{ "says": "WORKDAY fixes the minimum range.", "path": path, "line": line }]
+        });
+        let done = desk.call("finish", answer).await;
+        if done.refused || !done.over {
+            return Err("The local test stand-in couldn't hand over its answer.".into());
+        }
+        Ok(())
     }
 }
 

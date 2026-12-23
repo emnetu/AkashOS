@@ -6,12 +6,12 @@ use akash_proto::{Card, CardKind, Emphasis, Evidence, Layout, Provenance, ViewSp
 use leptos::prelude::*;
 
 use super::{
-    Drill, Here, Way, kept, mail, note,
+    Drill, Here, Way, kept, mail, note, numbers,
     parts::{Head, Heading},
     proof,
     room::{columns, height},
     rows::{Days, Rows},
-    said::{Top, facts, invented, is_opened, maker, only, read, size, title},
+    said::{Top, around, facts, invented, is_opened, maker, only, read, size, title},
     waiting::{Connect, is_alone},
 };
 use crate::{
@@ -31,12 +31,12 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
     let here = Here::expect();
     let clock = here.clock;
     let (whole, told) = (only(&view, &WHOLE), only(&view, &TOLD));
+    let offset_min = clock.get_untracked().offset_min;
     let Top {
         heading,
         rest,
-        name,
         count,
-    } = Top::of(&view);
+    } = Top::of(&view, offset_min);
     let evidence = view.evidence.as_deref();
     // An answer that begins with a long text has the question as its heading.
     let untitled = |all: &Evidence| !all.reply.is_empty() && proof::quoted(all).is_none();
@@ -50,7 +50,6 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
     let about = move || {
         let mut said: Vec<(bool, String)> = Vec::new();
         said.extend(asked.clone().map(|asked| (false, asked)));
-        said.extend(name.clone().map(|name| (true, name)));
         if let Some(item) = &item {
             said.extend(facts(&here.now(item), clock.get()));
         }
@@ -99,7 +98,7 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
     });
     let proof = match evidence {
         Some(evidence) => proof::parts(evidence).into_any(),
-        None => pieces(&view).into_any(),
+        None => pieces(&view, offset_min).into_any(),
     };
     let provenance = match view.provenance {
         Provenance::Local => "local",
@@ -133,23 +132,8 @@ pub fn Frame(view: Arc<ViewSpec>, fresh: bool) -> impl IntoView {
 }
 
 /// The most important card stands on a plane, the others beside or below it on the ground.
-fn pieces(view: &ViewSpec) -> impl IntoView + use<> {
-    let told = only(view, &TOLD);
-    let summary = view.summary.clone();
-    let around = Around {
-        made_ms: view.created_ms,
-        alone: view.cards.len() == 1,
-        title: view.title.clone(),
-        said: summary.clone().filter(|_| told),
-        heard: summary
-            .as_deref()
-            .filter(|_| !told)
-            .map(typeset)
-            .unwrap_or_default(),
-        compared: view.cards.len() == 1
-            && view.summary.is_some()
-            && matches!(view.provenance, Provenance::Local),
-    };
+fn pieces(view: &ViewSpec, offset_min: i32) -> impl IntoView + use<> {
+    let around = around(view);
     let mut cards = view.cards.clone();
     let lead = cards
         .iter()
@@ -169,7 +153,7 @@ fn pieces(view: &ViewSpec) -> impl IntoView + use<> {
     let shares = shares.into_iter().map(|cards| {
         let pieces = cards
             .into_iter()
-            .map(|card| piece(card, &around, std::mem::take(&mut main)));
+            .map(|card| piece(card, &around, offset_min, std::mem::take(&mut main)));
         view! { <div class="w-answer-share">{pieces.collect_view()}</div> }
     });
     let shares = shares.collect_view();
@@ -180,7 +164,7 @@ fn pieces(view: &ViewSpec) -> impl IntoView + use<> {
     }
 }
 
-fn piece(card: Card, around: &Around, main: bool) -> AnyView {
+fn piece(card: Card, around: &Around, offset_min: i32, main: bool) -> AnyView {
     let same = |title: &str| title.to_lowercase() == around.title.to_lowercase();
     let head = Head {
         says: card
@@ -218,8 +202,15 @@ fn piece(card: Card, around: &Around, main: bool) -> AnyView {
         variant => WHOLE.contains(&variant),
     };
     let days = Days::of(&card);
+    let formed = match card.kind {
+        CardKind::Metric | CardKind::Chart => {
+            numbers::piece(&card, head.clone(), around, offset_min)
+        }
+        _ => None,
+    };
     let Card { items, note, .. } = card;
     let drawn = match variant.as_str() {
+        _ if formed.is_some() => formed.into_any(),
         "letter" => mail::letter(items),
         "page" => note::page(items),
         "headline" | "brief" => {

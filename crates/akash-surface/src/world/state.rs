@@ -116,6 +116,15 @@ impl PartialEq for Place {
 }
 
 impl Place {
+    pub fn named(&self, id: &str) -> Option<Thing> {
+        self.things.with_untracked(|things| {
+            things
+                .iter()
+                .find(|thing| thing.id.with_value(|own| own == id))
+                .copied()
+        })
+    }
+
     /// Its name as nobody can mistake it, for where it is only text.
     pub fn called(&self) -> String {
         let name = self.name.get();
@@ -167,7 +176,7 @@ pub struct Thing {
     pub body: StoredValue<Body, LocalStorage>,
     /// Measured from the corner of its place, or in the world if it is loose.
     pub slot: RwSignal<Slot>,
-    /// Opened beside something, and closed again. Things of a place stay.
+    /// Stands on its own, outside the table of a place.
     pub loose: bool,
     pub about: Option<Key>,
     /// An answer that somebody keeps. `Esc` leads out of it and leaves it.
@@ -388,14 +397,9 @@ impl World {
 
     /// Adds things to a place. What already stands there stays as it is.
     pub fn furnish(&self, place: Place, new: Vec<New>) {
-        let known = |id: &str| {
-            place
-                .things
-                .with_untracked(|things| things.iter().any(|t| t.id.with_value(|own| own == id)))
-        };
         let more: Vec<Thing> = new
             .into_iter()
-            .filter(|new| !known(&new.id))
+            .filter(|new| place.named(&new.id).is_none())
             .map(|new| self.new_thing(new, Some(place.key), None, false))
             .collect();
         let things: Vec<Thing> = place
@@ -406,6 +410,20 @@ impl World {
             .collect();
         place.things.set(things);
         self.arrange(place);
+    }
+
+    /// Makes room immediately beside the work, without moving the focus.
+    pub fn beside(&self, place: Place, new: New) -> Thing {
+        self.draw_place(place);
+        if let Some(thing) = place.named(&new.id) {
+            return thing;
+        }
+        let thing = self.new_thing(new, Some(place.key), None, false);
+        place
+            .things
+            .update(|things| things.insert(1.min(things.len()), thing));
+        self.arrange(place);
+        thing
     }
 
     /// Someone is on their way to a place, and what has changed there gets its room before
@@ -611,13 +629,7 @@ impl World {
     /// Straight to something in a place.
     pub fn go_to(&self, place: Place, id: &str) {
         self.go(place);
-        let thing = place.things.with_untracked(|things| {
-            things
-                .iter()
-                .find(|thing| thing.id.with_value(|own| own == id))
-                .copied()
-        });
-        if let Some(thing) = thing {
+        if let Some(thing) = place.named(id) {
             self.approach(thing);
         }
     }
@@ -1081,8 +1093,18 @@ impl World {
     pub fn close(&self, thing: Thing) {
         let inside = self.at.get_untracked().thing == Some(thing.key);
         let back = self.trail.forget(Why::Opened(thing.key));
-        self.loose
-            .update(|loose| loose.retain(|open| *open != thing));
+        if thing.loose {
+            self.loose
+                .update(|loose| loose.retain(|open| *open != thing));
+        } else if let Some(place) = thing.place.and_then(|key| self.place(key)) {
+            place
+                .things
+                .update(|things| things.retain(|open| *open != thing));
+            if place.last.get_value() == Some(thing.key) {
+                place.last.set_value(None);
+            }
+            self.arrange(place);
+        }
         if inside && !back.is_some_and(|moment| moment.restore(*self)) {
             self.leave();
         }

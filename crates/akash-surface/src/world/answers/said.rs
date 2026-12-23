@@ -4,14 +4,16 @@ use std::collections::HashSet;
 
 use akash_proto::{Item, ItemBody, ItemKind, Provenance, ViewSpec};
 
-use super::{proof, question::name, rows};
+use super::{numbers, proof, question::name, rows};
 use crate::canvas::{
     cards::{
-        TOLD,
+        Around, TOLD,
         format::{Clock, capital, count, first, typeset},
+        measure::Asked,
     },
-    frame::{WHOLE, added, is_named},
+    frame::{WHOLE, added},
 };
+
 /// What it is called in the world: the question, or the one thing it shows.
 pub fn title(view: &ViewSpec) -> String {
     if is_opened(view) {
@@ -43,31 +45,48 @@ pub fn only(view: &ViewSpec, variants: &[&str]) -> bool {
     matches!(view.cards.as_slice(), [card] if variants.contains(&card.variant.as_str()))
 }
 
+/// What the pieces have to know about the answer they are in.
+pub fn around(view: &ViewSpec) -> Around {
+    let told = only(view, &TOLD);
+    let summary = view.summary.as_ref();
+    let heard = summary.filter(|_| !told);
+    Around {
+        made_ms: view.created_ms,
+        alone: view.cards.len() == 1,
+        title: view.title.clone(),
+        said: summary.filter(|_| told).cloned(),
+        heard: heard.map(|said| typeset(said)).unwrap_or_default(),
+        compared: view.cards.len() == 1
+            && summary.is_some()
+            && matches!(view.provenance, Provenance::Local),
+    }
+}
+
 /// What stands above the pieces. Nothing is said twice, so it depends on what they say
 /// themselves.
 pub struct Top {
     pub heading: Option<String>,
     pub rest: Option<String>,
-    /// The name of the view, where a figure takes the place of the heading.
-    pub name: Option<String>,
     /// How many things there are, if the sentence says only one thing.
     pub count: Option<String>,
 }
 
 impl Top {
-    pub fn of(view: &ViewSpec) -> Self {
+    pub fn of(view: &ViewSpec, offset_min: i32) -> Self {
         let mut top = Self {
             heading: None,
             rest: None,
-            name: None,
             count: None,
         };
+        let number = view.cards.first().filter(|_| only(view, &TOLD));
+        let number = number.map(|card| Asked::of(card, &around(view), offset_min));
         if view.evidence.is_some() {
             // The title is the sentence that answers, and the rest qualifies it.
             top.heading = Some(typeset(&view.title));
             top.rest = view.summary.as_deref().map(typeset);
-        } else if only(view, &TOLD) {
-            top.name = (!is_named(view)).then(|| typeset(&view.title));
+        } else if let Some([asked]) = number.as_deref() {
+            let (heading, rest) = numbers::sentence(asked);
+            (top.heading, top.rest) = (Some(heading), rest);
         } else if only(view, &WHOLE) {
             let item = view.cards.iter().find_map(|card| card.items.first());
             top.heading = Some(typeset(item.map_or(&view.title, |item| &item.title)));

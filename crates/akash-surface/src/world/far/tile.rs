@@ -69,9 +69,14 @@ pub fn Card(
             Pace::Quiet => Looks::Quiet,
         }
     });
-    // Nothing is said twice: not above a list that says it.
+    // The check mark can outlast a question. A quiet repository is still described
+    // below it; a run with a time of its own isn't.
     let is_told = Memo::new(move |_| {
-        room.is_some() && looks.get() == Looks::Quiet && areas::tells(world, place)
+        room.is_some()
+            && place
+                .standing
+                .with(|s| s.pace == Pace::Quiet && s.since_ms.is_none())
+            && areas::tells(world, place)
     });
     let line = Memo::new(move |_| match need.get() {
         Some(need) => need.asks,
