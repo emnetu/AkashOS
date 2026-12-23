@@ -235,7 +235,7 @@ fn show(flow: Flow, status: ProviderStatus) -> AnyView {
         </p>
         {(id == ProviderId::Copilot).then(|| view! {
             <p>
-                "A Copilot agent works on a copy of your project. "
+                "A Copilot agent can read files in a copy of your project. "
                 "What it reads in the copy goes to the provider."
             </p>
         })}
