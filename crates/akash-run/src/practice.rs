@@ -188,7 +188,7 @@ async fn demonstrate(brief: &Brief, desk: &Desk) -> Option<()> {
     let folder = folder.map_or("", |folder| folder);
     let list = json!({ "folder": folder.trim_end_matches('/') });
     let before = brief.before.as_ref();
-    let (names, answer) = match before.and_then(|before| before.answered.as_ref()) {
+    let (names, answer) = match before.and_then(|before| before.answered.last()) {
         Some((_, answer)) => (None, Some(answer.clone())),
         None => {
             say(
