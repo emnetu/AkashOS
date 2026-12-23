@@ -302,6 +302,22 @@ async fn a_question_follows_its_lines_and_is_taken_back_when_they_are_gone() {
     assert!(why.contains("could go on without an answer"), "{why}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn somebody_looks_after_open_questions_all_the_time() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let run = start(&runs, vec![ask_for_saturday(), finish()]);
+    until_it(&runs, &run, RunState::NeedsYou).await;
+    fs::write(lab.project().join("hours.toml"), "").unwrap();
+    // The clock jumps ahead whenever nobody has anything to do.
+    let mut changed = runs.changed();
+    while now(&runs, &run.run_id).state == RunState::NeedsYou {
+        changed.changed().await.unwrap();
+    }
+    let done = until_it(&runs, &run, RunState::Ready).await;
+    assert!(kinds(&runs, &done).contains(&RunStepKind::Withdrawn));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_nobody_waits_with_says_what_is_outdated() {
     let lab = Lab::new();

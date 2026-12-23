@@ -57,17 +57,24 @@ impl Lab {
     }
 
     pub async fn open_with(&self, places: Vec<Place>) -> Runs {
-        // What the runs before were doing lets go of the volume a moment after they end.
-        for _ in 0..100 {
+        let open = || {
             let agents = Arc::new(StandIn(self.briefs.clone()));
             let checkpoints = Arc::new(Checkpoints::new(self.kernel.clone()));
-            match Runs::open(self.kernel.clone(), places.clone(), agents, checkpoints) {
-                Ok(runs) => return runs,
-                Err(_) => sleep(Duration::from_millis(50)).await,
-            }
-        }
-        panic!("the volume was never free again");
+            Runs::open(self.kernel.clone(), places.clone(), agents, checkpoints)
+        };
+        when_free(open).await
     }
+}
+
+/// What the runs before were doing lets go of the volume a moment after they end.
+pub(crate) async fn when_free<T, E>(attempt: impl Fn() -> Result<T, E>) -> T {
+    for _ in 0..100 {
+        match attempt() {
+            Ok(done) => return done,
+            Err(_) => sleep(Duration::from_millis(50)).await,
+        }
+    }
+    panic!("the volume was never free again");
 }
 
 pub(crate) fn shop() -> ProjectId {
