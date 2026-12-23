@@ -392,11 +392,13 @@ async fn real_pty_through_the_service() {
         "seq 1 100000 && printf 'burst-%s\\n' finished && printf done > shared.tmp && mv shared.tmp shared.txt\r",
     )
     .await;
-    let mut watch = file;
+    let mut watch = file.clone();
     watch["revision"] = json!(saved.revision);
-    let changed = post(&app, "/api/live/watch", watch)
+    let event = next_file_change(&app, watch).await;
+    let changed = post(&app, "/api/live/read", file)
         .await
         .json::<ProjectFile>();
+    assert_eq!(event["revision"], changed.revision);
     assert_eq!(changed.text, "done");
     let mut replay = stream(&app, id, 0).await;
     let burst = until(&mut replay, "burst-finished").await;

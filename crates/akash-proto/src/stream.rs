@@ -3,29 +3,41 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MachineReading, SessionId, TerminalCursor, TerminalEvent};
+use crate::{FileEvent, MachineReading, SessionId, TerminalCursor, TerminalEvent, WatchFile};
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StreamRequest {
+    #[serde(default)]
+    pub terminals: Vec<TerminalCursor>,
+    #[serde(default)]
+    pub files: Vec<WatchFile>,
+    /// How every place stands.
+    #[serde(default)]
+    pub world: bool,
     /// Opt in to the latest reading and, on the first update, the preceding hour.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub machine: bool,
-    #[serde(default)]
-    pub terminals: Vec<TerminalCursor>,
 }
 
 /// One JSON object per line. Sources advance and end independently.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum StreamEvent {
-    Machine {
-        #[serde(flatten)]
-        reading: MachineReading,
-    },
     Terminal {
         session_id: SessionId,
         #[serde(flatten)]
         event: TerminalEvent,
+    },
+    File {
+        #[serde(flatten)]
+        event: FileEvent,
+    },
+    /// A place stands differently now. Read `GET /api/world` again. The first one comes at
+    /// once, so nothing that happened before the stream began is missed.
+    World,
+    Machine {
+        #[serde(flatten)]
+        reading: MachineReading,
     },
 }

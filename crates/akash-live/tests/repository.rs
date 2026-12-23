@@ -2,7 +2,9 @@ use std::{fs, process::Command, sync::Arc};
 
 use akash_kernel::LinuxKernel;
 use akash_live::{Error, Workspace};
-use akash_proto::{ChangeKind, CompareProject, Comparison, DiffIssue, DiffKind, ProjectRef};
+use akash_proto::{
+    ChangeKind, CompareProject, Comparison, DiffIssue, DiffKind, ProjectHistory, ProjectRef,
+};
 
 fn workspace() -> (tempfile::TempDir, Workspace, ProjectRef) {
     let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
@@ -257,6 +259,132 @@ async fn omitted_hunks_have_reasons_and_private_blobs_require_an_exact_request()
     let last = compare(Some("item69"), false).await.unwrap();
     assert!(!last.partial);
     assert_eq!(last.files[0].hunks[0].lines[0].text, "new");
+}
+
+#[tokio::test]
+async fn a_line_follows_edits_and_moves_without_crediting_uncommitted_or_shallow_lines() {
+    let (root, workspace, project) = workspace();
+    let work = root.path().join("work");
+    let git = git(&root);
+    git(&["init", "-q", "-b", "trunk"]);
+    fs::create_dir(work.join("src")).unwrap();
+    fs::write(work.join("src/old"), "first\nkey: red\ntail\n").unwrap();
+    fs::write(work.join(".env.example"), "sample").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Start"]);
+    fs::write(work.join("src/old"), "intro\nfirst\nkey: red\ntail\n").unwrap();
+    git(&["commit", "-qam", "Insert a line"]);
+    git(&["mv", "src/old", "src/new"]);
+    fs::write(work.join("src/new"), "intro\nfirst\nkey: green\ntail\n").unwrap();
+    git(&[
+        "commit",
+        "--author=Finch <finch@example.invalid>",
+        "--date=2023-11-14T22:13:20Z",
+        "-qam",
+        "Move and edit",
+        "-m",
+        "Second paragraph",
+    ]);
+    git(&["commit", "--allow-empty", "-qm", "No change"]);
+    git(&["repack", "-adq"]);
+    git(&["prune-packed", "-q"]);
+    fs::write(
+        work.join("src/new"),
+        "local\nintro\nfirst\nkey: green\ntail\n",
+    )
+    .unwrap();
+    let request = |line| ProjectHistory {
+        project_id: project.project_id.clone(),
+        path: Some("src/new".into()),
+        line,
+        start: None,
+        allow_private: false,
+    };
+    let file = workspace.history(request(None)).await.unwrap();
+    assert_eq!(file.commits.len(), 3);
+    assert_eq!(file.commits[1].path.as_deref(), Some("src/old"));
+    let line = workspace.history(request(Some(4))).await.unwrap();
+    assert!(!line.uncommitted && line.next.is_none());
+    assert_eq!(line.commits.len(), 2);
+    let last = &line.commits[0];
+    assert_eq!(last.author, "Finch");
+    assert_eq!(last.authored_ms, 1_700_000_000_000);
+    assert_eq!(last.message, "Move and edit\n\nSecond paragraph");
+    assert_eq!(last.line, Some(3));
+    assert_eq!(line.commits[1].message, "Start");
+    assert_eq!(line.commits[1].line, Some(2));
+    assert_eq!(line.commits[1].path.as_deref(), Some("src/old"));
+    let inserted = workspace.history(request(Some(1))).await.unwrap();
+    assert!(inserted.uncommitted && inserted.commits.is_empty());
+    for invalid in [0, 6] {
+        assert!(matches!(
+            workspace.history(request(Some(invalid))).await,
+            Err(Error::HistoryLine)
+        ));
+    }
+    let mut private = request(Some(1));
+    private.path = Some(".env.example".into());
+    assert!(matches!(
+        workspace.history(private.clone()).await,
+        Err(Error::Private)
+    ));
+    private.allow_private = true;
+    assert_eq!(workspace.history(private).await.unwrap().commits.len(), 1);
+    fs::write(work.join(".git/shallow"), format!("{}\n", last.id)).unwrap();
+    let shallow = workspace.history(request(Some(4))).await.unwrap();
+    assert!(shallow.shallow && shallow.commits.is_empty());
+}
+
+#[tokio::test]
+async fn log_pages_and_loose_heads_supersede_packed_tips() {
+    let (root, workspace, project) = workspace();
+    let git = git(&root);
+    git(&["init", "-q", "-b", "trunk"]);
+    git(&["commit", "--allow-empty", "-qm", "Base"]);
+    git(&["branch", "feature/packed"]);
+    git(&["pack-refs", "--all"]);
+    for n in 1..=33 {
+        git(&["commit", "--allow-empty", "-qm", &format!("Change {n}")]);
+    }
+    git(&["branch", "feature/loose"]);
+    let request = ProjectHistory {
+        project_id: project.project_id.clone(),
+        start: None,
+        path: None,
+        line: None,
+        allow_private: false,
+    };
+    let mut first = workspace.history(request.clone()).await.unwrap();
+    assert!(first.commits.len() > 10);
+    let next = first.next.unwrap();
+    assert_eq!(
+        first.commits.last().unwrap().parent.as_deref(),
+        Some(next.start.as_str())
+    );
+    let second = workspace
+        .history(ProjectHistory {
+            start: Some(next.start),
+            ..request
+        })
+        .await
+        .unwrap();
+    assert!(second.next.is_none());
+    first.commits.extend(second.commits);
+    assert_eq!(first.commits.len(), 34);
+    assert_eq!(first.commits.last().unwrap().message, "Base");
+    let heads = workspace.branches(project).await.unwrap();
+    assert_eq!(heads.current.as_deref(), Some("trunk"));
+    assert_eq!(
+        heads
+            .branches
+            .iter()
+            .map(|b| b.name.as_str())
+            .collect::<Vec<_>>(),
+        ["feature/loose", "feature/packed", "trunk"]
+    );
+    assert_eq!(heads.branches[0].id, first.commits[0].id);
+    assert_eq!(heads.branches[1].id, first.commits[33].id);
+    assert_eq!(heads.branches[2].id, first.commits[0].id);
 }
 
 #[tokio::test]

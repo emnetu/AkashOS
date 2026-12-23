@@ -3,7 +3,7 @@ use std::{
     io::ErrorKind,
 };
 
-use akash_kernel::{Project, ProjectReader, check_project_path, private_project_path};
+use akash_kernel::{Project, ProjectReader, private_project_path};
 use akash_proto::{Comparison, DiffIssue, DiffKind, FileDiff, ProjectDiff};
 use gix_hash::{Kind::Sha1, ObjectId};
 use gix_object::{
@@ -50,10 +50,7 @@ pub(super) fn compare(
     allow_private: bool,
 ) -> Result<ProjectDiff> {
     if let Some(path) = path {
-        check_project_path(path)?;
-        if private_project_path(path) && !allow_private {
-            return Err(Error::Private);
-        }
+        crate::files::require_consent(path, allow_private)?;
     } else if allow_private {
         return Err(Error::Private);
     }
@@ -340,6 +337,20 @@ pub(super) fn text(bytes: &[u8]) -> Result<&str> {
         return Err(Error::Binary);
     }
     std::str::from_utf8(bytes).map_err(|_| Error::Encoding)
+}
+
+pub(super) fn previous_name(
+    objects: &mut Objects<'_>,
+    old: ObjectId,
+    new: ObjectId,
+    path: &str,
+) -> Result<Option<String>> {
+    let before = read_tree(objects, Some(old))?;
+    let after = Snapshot {
+        files: read_tree(objects, Some(new))?,
+        ..Snapshot::default()
+    };
+    Ok(renames(objects, &before, &after)?.remove(path))
 }
 
 // Exact object identity is cheap even for thousands of moves. Bound the
