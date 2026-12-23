@@ -181,6 +181,12 @@ fn reveal(rows: &mut Vec<Row>, at: usize, saved: &str) -> Result<(), &'static st
     Ok(())
 }
 
+fn word_note(rows: &[Row]) -> Option<impl IntoView + use<>> {
+    rows.iter()
+        .any(|row| matches!(row, Row::Line { line, .. } if line.words_omitted))
+        .then(|| view! { <small>"Some changes are too large to mark individual words."</small> })
+}
+
 fn read(rows: Vec<Row>) -> AnyView {
     const PAGE: usize = 100;
     let count = rows.len();
@@ -193,8 +199,9 @@ fn read(rows: Vec<Row>) -> AnyView {
     let body = move || {
         let start = page.get() * PAGE;
         let end = count.min(start + PAGE);
-        let lines = rows.with_value(|rows| {
-            rows[start..end]
+        let (note, lines) = rows.with_value(|rows| {
+            let page = &rows[start..end];
+            let lines = page
                 .iter()
                 .map(|item| match item {
                     Row::Line { line, .. } => row(line),
@@ -204,9 +211,11 @@ fn read(rows: Vec<Row>) -> AnyView {
                             .into_any()
                     }
                 })
-                .collect_view()
+                .collect_view();
+            (word_note(page), lines)
         });
         view! {
+            {note}
             <div class="source" tabindex="0" aria-label="Changed lines"
                 style="overflow:auto;max-width:100%;tab-size:4;user-select:text">
                 <div style="width:max-content;min-width:100%">{lines}</div>
