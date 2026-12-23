@@ -99,17 +99,9 @@ pub(crate) fn paint(row: web_sys::Element, source: Source) {
     });
 }
 
-pub(crate) fn lines(hunks: Vec<DiffHunk>) -> AnyView {
-    lines_for("", hunks)
-}
-
 /// A file, with a break wherever the comparison left out unchanged lines.
 pub(crate) fn lines_for(path: &str, hunks: Vec<DiffHunk>) -> AnyView {
     read(path, rows(hunks))
-}
-
-pub(crate) fn excerpt(lines: Vec<DiffLine>) -> AnyView {
-    excerpt_for("", lines)
 }
 
 /// A single block from a review. Its numbers are already absolute.
@@ -296,14 +288,6 @@ fn read(path: &str, rows: Vec<Row>) -> AnyView {
         }
     });
     view! { <div class="w-work-diff" style="min-width:0">{controls}{body}</div> }.into_any()
-}
-
-fn row(line: &DiffLine) -> AnyView {
-    numbered(line, false)
-}
-
-fn numbered(line: &DiffLine, changed_ending: bool) -> AnyView {
-    painted(Source::new(""), line, changed_ending)
 }
 
 fn painted(source: Source, line: &DiffLine, changed_ending: bool) -> AnyView {
