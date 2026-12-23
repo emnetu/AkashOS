@@ -1197,6 +1197,12 @@ impl<'a> Reading<'a> {
             }
             let rarity = self.world.rarity(&word.stem);
             let proper = word.proper;
+            // "How did visits change after the newsletter": the visits did.
+            let since =
+                self.before(i) == "the" && i > 1 && matches!(self.text(i - 2), "after" | "since");
+            let aside =
+                since && self.clause.asks(Asks::Trend) && self.clause.topics().next().is_some();
+            let cost = if aside { 0.2 } else { cost };
             let from = match self.before(i) {
                 "from" | "called" | "named" => true,
                 // "Photos by marcus", but not "fooled by cars".
@@ -2111,10 +2117,12 @@ impl<'a> Reading<'a> {
                 const KEEPING: &[&str] = &[
                     "put", "sav", "save", "keep", "leav", "leave", "stor", "store", "file", "writ",
                     "write", "jot", "note", "scribbl", "see", "read", "stash", "say", "record",
-                    "mention", "list",
+                    "mention", "list", "find", "get", "open", "look", "check",
                 ];
-                let own = matches!(self.text(i + 1), "did" | "do" | "have" | "had")
-                    && matches!(self.text(i + 2), "i" | "we");
+                let own = matches!(
+                    self.text(i + 1),
+                    "did" | "do" | "have" | "had" | "can" | "could" | "would" | "should"
+                ) && matches!(self.text(i + 2), "i" | "we");
                 let verb = self.words.get(i + 3).map_or("", |w| w.stem.as_str());
                 !(own && KEEPING.contains(&verb))
             }
@@ -2259,6 +2267,9 @@ impl<'a> Reading<'a> {
         // "The calendar entry for the launch"
         let entry = matches!(self.text(at.end), "entry" | "event" | "item" | "slot");
         let many = many && !(calendar && (next || entry));
+        // "The launch in my calendar"
+        let within = at.start > 1 && matches!(self.text(at.start - 2), "in" | "on");
+        let many = many && !(calendar && within && self.clause.topics().next().is_some());
         // "Which PDF shows the hall" expects one.
         let pointed = pointed || self.before(at.start) == "which";
         // "Photo of the lamp" is one photo. "Kenji email" could be many.

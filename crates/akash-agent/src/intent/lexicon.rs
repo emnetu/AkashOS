@@ -658,6 +658,7 @@ const ALIKE: &str = "
     mum mother mom
     call phone ring talk chat conversation speak
     choose pick select decide opt
+    final finish last
     setup install assemble installation
     rehearsal rehearse practise practice
     rehearse talk speech
