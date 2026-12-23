@@ -9,8 +9,8 @@ use std::{
 use akash_checkpoints::Checkpoints;
 use akash_kernel::Kernel;
 use akash_proto::{
-    LeftOutWhy, MayChange, ProviderId, Run, RunAgent, RunApply, RunStart, RunState, RunStepKind,
-    RunWith,
+    LeftOutWhy, MayChange, ProviderId, Run, RunAbout, RunAgent, RunApply, RunPlan, RunStart,
+    RunState, RunStepKind, RunWith,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -333,6 +333,72 @@ async fn no_tool_reaches_what_git_ignores() {
     expected.sort_by_key(|(path, _)| *path);
     assert_eq!(left_out.collect::<Vec<_>>()[1..], expected);
     assert_eq!((run.changed, everything(&lab.project())), (1, before));
+}
+
+/// Reads one file after the other. Answers with those that the agent got.
+async fn given<'a>(lab: &Lab, start: RunStart, paths: &[&'a str]) -> Vec<&'a str> {
+    let calls = paths
+        .iter()
+        .map(|path| ("read_file", json!({ "path": path })));
+    let heard: Arc<Mutex<Vec<Answer>>> = Arc::default();
+    let agent = Hostile {
+        calls: calls.collect(),
+        heard: heard.clone(),
+    };
+    let (runs, run) = let_loose_on(lab, agent, start);
+    until_it(&runs, &run, RunState::Ready).await;
+    let heard = heard.lock().unwrap();
+    let given = paths.iter().zip(&*heard).filter(|(_, got)| !got.refused);
+    given.map(|(path, _)| *path).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_git_ignores_is_given_only_where_the_person_named_it() {
+    let lab = with_rules();
+    let about = RunAbout {
+        path: "settings.local.json".into(),
+        line: 1,
+        lines: vec![],
+        revision: None,
+    };
+    let paths = vec!["hours.toml".into(), "mine/".into()];
+    let may_change = MayChange::Only { paths };
+    let preview = lab.open().await.preview(RunPlan {
+        project_id: shop(),
+        about: Some(about.clone()),
+        may_change: may_change.clone(),
+        with: None,
+    });
+    let preview = preview.unwrap();
+    assert_eq!(preview.given_anyway, ["mine/", "settings.local.json"]);
+    let ignored = preview.left_out.iter();
+    let ignored = ignored.filter(|left| left.why == LeftOutWhy::Ignored);
+    let ignored: Vec<_> = ignored.map(|left| &left.path[..]).collect();
+    let expected = [
+        "build/",
+        "mine/old.txt",
+        "web/notes.txt",
+        "web/settings.local.json",
+    ];
+    assert_eq!(ignored, expected);
+
+    let provider = ProviderId::Claude;
+    let start = RunStart {
+        project_id: shop(),
+        // Words can name a file to keep an agent away from it, too.
+        task: "Leave web/settings.local.json alone.".into(),
+        about: Some(about),
+        may_change,
+        with: RunWith::Model { provider },
+    };
+    let paths = [
+        "settings.local.json",
+        "mine/plan.txt",
+        "mine/old.txt",
+        "web/settings.local.json",
+        "build/out.js",
+    ];
+    assert_eq!(given(&lab, start, &paths).await, paths[..2]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
