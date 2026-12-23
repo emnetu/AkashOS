@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { api, bootPath, ProtocolError, send, windowTimeout } from "./contract.mjs";
-import { file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, enterNext, onScreen, show, textInSight, use } from "./day-ui.mjs";
+import { currentStanding, file, grant, NotBuilt, projectName, route } from "./day-project.mjs";
+import { action, answer, ask, enterNext, onScreen, show, textInSight, undoKey, use } from "./day-ui.mjs";
 
 const notePath = "/api/item/note-packing";
 const history = async () => (await route("/api/history")).entries;
@@ -68,7 +68,11 @@ async function savedWork(boot) {
 export async function restartWindow({ page, photo, probe, confirm }, { restart, servicePids, containers }) {
   const opened = page.getByRole("region", { name: projectName, exact: true });
   const location = opened.getByRole("heading", { name: projectName, exact: true });
-  await show(location, "the open project before restart");
+  // At the end of a long answer the heading can be above the camera.
+  const breadcrumb = page.getByRole("navigation", { name: "Where you are" })
+    .getByRole("button", { name: projectName, exact: true });
+  assert(await textInSight(location, projectName) || await textInSight(breadcrumb, projectName),
+    "The open project's name is out of sight before restart.");
   await photo("before");
   const before = await probe(() => route(bootPath()));
   const saved = await probe(() => savedWork(before));
@@ -95,23 +99,21 @@ export async function restartWindow({ page, photo, probe, confirm }, { restart, 
   });
   await enterNext(page);
   await show(location, "the previous project without selecting it again");
-  const { places } = await probe(() => route("/api/world"));
-  const line = places.find(p => p.id === saved.place)?.standing.line;
-  assert(line, "The restarted service did not report the project's standing.");
+  const { line } = await probe(() => currentStanding(grant(after)));
   const standing = opened.getByText(line);
   await show(standing, "the restored project's current standing");
   // Let the camera finish returning without scrolling or moving it ourselves.
   const deadline = performance.now() + windowTimeout(5_000);
-  while (!await textInSight(standing, line)) {
-    assert(performance.now() < deadline, "The restored standing is outside the window.");
+  while (!await textInSight(location, projectName) || !await textInSight(standing, line)) {
+    assert(performance.now() < deadline, "The restored project name or standing is outside the window.");
     await delay(50);
   }
   await photo("returned");
   return `Reopened at ${projectName} without choosing it again: ${line}`;
 }
 
-async function dark() {
-  assert((await settings()).appearance === "dark", "The service did not save dark appearance.");
+async function changedAppearance(value) {
+  assert((await settings()).appearance === value, `The service did not save ${value} appearance.`);
   const change = (await history()).find(entry => entry.target?.setting === "appearance");
   assert(change?.target.what === "setting" && change.by.who === "person" && change.can_undo,
     "The appearance change is missing from undo history.");
@@ -155,7 +157,7 @@ export async function serviceHistory() {
   assert(original.appearance !== "dark", "The setting already changed; not replaying the action.");
   await history();
   await (await api("/api/settings", "PUT", { ...original, appearance: "dark" })).arrayBuffer();
-  const change = await dark();
+  const change = await changedAppearance("dark");
   await undo(change);
   await appearanceBack(change, original.appearance);
   const { item } = await route(notePath);
@@ -181,17 +183,27 @@ export async function openNote(page, note) {
   return card;
 }
 
+const undoButton = page => action(page, /^undo(?:\s+ctrl\s*\+?\s*z)?$/i);
+
+export async function bringBack(page, title) {
+  const restore = action(page, /^(?:bring it back|put it back|restore)(?:\s+ctrl\s*\+?\s*z)?$/i);
+  await use(page, await onScreen(restore) ? restore : undoButton(page), "Bring the note back", undoKey);
+  const receipt = responseText(page, `Brought back ${title}.`);
+  await show(receipt, "the note restored");
+  assert(await textInSight(receipt, title), "The note's recovery notice is out of sight.");
+}
+
 export async function undoAndRestore({ page, photo, confirm, probe }) {
   const original = await settings();
-  assert(original.appearance !== "dark", "This fresh window already uses dark appearance.");
-  await ask(page, "Make it dark");
-  await answer(page, page.getByText(/(?:AkashOS|appearance) is (?:now )?dark\b|changed (?:appearance )?to dark/i),
-    "a sentence confirming dark appearance");
-  const change = await dark();
-  await photo("dark");
-  const shortcut = { key: "Alt+z", hint: /\bundo\b.*alt\s*\+?\s*z\b/i };
-  await use(page, action(page, /^undo(?:\s+alt\s*\+?\s*z)?$/i), "Undo appearance", shortcut);
-  await show(page.getByText(/as before:.*(?:light|computer)|appearance (?:restored|undone)/i),
+  assert(original.appearance === "auto", "This fresh window is not following the computer's appearance.");
+  const target = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark";
+  await ask(page, `Make it ${target}`);
+  const changed = new RegExp(`(?:AkashOS|appearance) is (?:now )?${target}\\b|changed (?:appearance )?to ${target}`, "i");
+  await answer(page, responseText(page, changed), `a sentence confirming ${target} appearance`);
+  const change = await changedAppearance(target);
+  await photo(target);
+  await use(page, undoButton(page), "Undo appearance", undoKey);
+  await show(page.getByText(/as before:.*(?:light|dark|computer)|appearance (?:restored|undone)/i),
     "the original appearance restored");
   await appearanceBack(change, original.appearance);
   await photo("appearance-back");
@@ -216,17 +228,15 @@ export async function undoAndRestore({ page, photo, confirm, probe }) {
     const reason = (await refusal.innerText()).trim();
     const current = await probe(() => route(notePath));
     assert.deepEqual(current.item, item, "The note changed despite the refusal.");
-    throw new NotBuilt(`Asked for dark, undid it and opened "${item.title}". ${reason}`);
+    throw new NotBuilt(`Asked for ${target}, undid it and opened "${item.title}". ${reason}`);
   }
   const seq = await deleted(item);
   await photo("deleted");
-  await use(page, action(page, /^(?:undo|bring it back|put it back|restore)(?:\s+alt\s*\+?\s*z)?$/i),
-    "Bring the note back", shortcut);
-  await show(page.getByText(/\b(?:restored|brought back|back again|is back|as before|undone)\b/i), "the note restored");
+  await bringBack(page, item.title);
   await openNote(page, item);
   await confirm(() => restored(seq, item));
   await photo("restored");
-  return `Asked for dark, undid it, deleted "${item.title}" and opened the recovered note.`;
+  return `Asked for ${target}, undid it, deleted "${item.title}" and opened the recovered note.`;
 }
 
 // The runner has its own admitted window. Read just its first update, then
