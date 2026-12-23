@@ -11,7 +11,7 @@ use cap_fs_ext::{DirEntryExt, MetadataExt};
 use cap_std::fs::{Dir, File, Metadata, Permissions};
 use sha2::{Digest, Sha256};
 
-use crate::{KernelError, Result};
+use crate::{KernelError, Result, persons_git::PersonsGit};
 
 pub struct Entry {
     pub name: String,
@@ -188,6 +188,10 @@ pub trait Project: Send + Sync + 'static {
     }
     /// Read-only repository metadata. No discovery, config, hooks or alternates.
     fn git_file(&self, path: &str, limit: usize) -> io::Result<Vec<u8>>;
+    /// What the person has Git ignore in every repository, or in this one from a list that
+    /// lies elsewhere (`core.excludesFile`). Empty without such a list. An error when it
+    /// can't be seen, as in a container: that isn't the person's computer.
+    fn git_excludes(&self, limit: usize) -> io::Result<Vec<u8>>;
     fn git_packs(&self) -> io::Result<Vec<String>>;
     fn git_heads(&self) -> io::Result<Vec<String>>;
 }
@@ -201,6 +205,7 @@ pub(crate) struct ProjectDir {
     bridge: Option<crate::pty::Bridge>,
     root: Dir,
     git: Option<GrantedGit>,
+    pub(crate) persons_git: Option<PersonsGit>,
     writing: Mutex<()>,
 }
 
@@ -360,6 +365,7 @@ impl ProjectDir {
             bridge,
             root,
             git,
+            persons_git: None,
             writing: Mutex::new(()),
         })
     }
@@ -532,6 +538,22 @@ impl Project for ProjectDir {
             return Ok(raw);
         }
         contents(ordinary(&dir, name)?, limit)
+    }
+
+    fn git_excludes(&self, limit: usize) -> io::Result<Vec<u8>> {
+        let persons = self.persons_git.as_ref().ok_or(ErrorKind::Unsupported)?;
+        let settings = self
+            .git_directory(false)
+            .and_then(|git| contents(ordinary(&git, "config")?, 256 << 10));
+        let settings = match settings {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::Unsupported) => vec![],
+            settings => settings?,
+        };
+        let folder = match &self.git {
+            Some(git) => git.path.clone(),
+            None => self.path.join(".git"),
+        };
+        persons.excludes(&settings, &folder, limit)
     }
 
     fn git_packs(&self) -> io::Result<Vec<String>> {
