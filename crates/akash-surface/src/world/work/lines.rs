@@ -533,7 +533,7 @@ impl Sheet {
         number(&self.scroller, "scrollTop")
     }
 
-    fn left(&self) -> f64 {
+    pub(super) fn left(&self) -> f64 {
         number(&self.scroller, "scrollLeft")
     }
 
@@ -683,15 +683,28 @@ impl Sheet {
             ("PageUp", false, true) => stride(span.head, -STRIDE, last),
             ("ArrowLeft" | "ArrowUp" | "Home" | "PageUp", ..) if self.is_all() => first,
             ("ArrowRight" | "ArrowDown" | "End" | "PageDown", ..) if self.is_all() => last,
+            // The browser would stop where a long line wraps.
+            ("Home", false, false) => Spot::new(span.head.line, 0),
+            ("End", false, false) => {
+                let long = text.with_value(|text| units(text.line(span.head.line)));
+                Spot::new(span.head.line, long)
+            }
             _ => return,
         };
         event.prevent_default();
+        let is_here = to.line == span.head.line && !self.is_all();
         let anchor = if event.shift_key() { span.anchor } else { to };
         self.file.span.set(Span { anchor, head: to });
-        self.file.top.set_value(None);
         self.mark();
-        self.put();
-        self.show_selection();
+        if is_here {
+            self.show_selection();
+            self.reveal();
+            self.scrolled();
+        } else {
+            self.file.top.set_value(None);
+            self.put();
+            self.show_selection();
+        }
     }
 }
 
