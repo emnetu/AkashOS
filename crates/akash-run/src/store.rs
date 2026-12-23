@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Error, Result,
+    blocks::{Data, ended_like},
     copy::Changed,
     handover::{Handed, Listed},
     question::Asking,
@@ -77,6 +78,15 @@ pub(crate) fn digest(data: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(data))
 }
 
+/// The same for a text however its lines end. An agent never sees that, and a checkout
+/// can change it.
+pub(crate) fn digest_of_text(data: &[u8]) -> String {
+    match std::str::from_utf8(data) {
+        Ok(text) if text.contains("\r\n") => digest(text.replace("\r\n", "\n").as_bytes()),
+        _ => digest(data),
+    }
+}
+
 /// The same for equal values.
 pub(crate) fn digest_of(value: &impl Serialize) -> String {
     digest(&serde_json::to_vec(value).unwrap_or_default())
@@ -106,7 +116,18 @@ pub(crate) struct Versions {
     pub agent: Option<Vec<u8>>,
 }
 
-/// What the agent has seen of a file.
+impl Versions {
+    /// Gives both the line ends the file has now.
+    pub fn end_like(&mut self, now: Data) {
+        for version in [&mut self.start, &mut self.agent] {
+            if let Some(other) = ended_like(version.as_deref(), now) {
+                *version = Some(other);
+            }
+        }
+    }
+}
+
+/// What the agent has seen of a file. A version is a [`digest_of_text`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Mark {
     /// When it last received text from this file.

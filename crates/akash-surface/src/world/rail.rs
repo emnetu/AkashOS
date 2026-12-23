@@ -51,7 +51,7 @@ pub fn Bottom() -> impl IntoView {
 #[component]
 fn Whereabouts() -> impl IntoView {
     let world = World::expect();
-    // Its own heading says it too, as long as that is in sight.
+    // Its own heading says it too, as long as that is in sight. Otherwise this leads there.
     let unseen = Memo::new(move |_| {
         world.view.rests.track();
         let place = world.place(world.at.get().place?)?;
@@ -87,10 +87,12 @@ fn Whereabouts() -> impl IntoView {
                     .get()
                     .map(|place| {
                         view! {
-                            <strong class="line w-here">
+                            <span class="line w-here">
                                 <Sign icon=Icon::Right />
-                                <Name place />
-                            </strong>
+                                <button on:click=move |_| world.visit(place)>
+                                    <Name place />
+                                </button>
+                            </span>
                         }
                     })
             }}

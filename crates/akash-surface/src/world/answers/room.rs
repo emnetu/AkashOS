@@ -2,11 +2,15 @@
 
 use akash_proto::{Card, Item, ItemBody, Layout, ViewSpec};
 
-use super::NARROW;
+use super::{NARROW, proof};
 
 /// As wide as anything gets beside a project.
 pub const WIDE: f64 = 1136.0;
+
 pub fn width(view: &ViewSpec) -> f64 {
+    if let Some(evidence) = &view.evidence {
+        return proof::width(evidence);
+    }
     let widest = view.cards.iter().map(room).fold(0.0, f64::max);
     match (view.cards.len(), view.layout) {
         (0 | 1, _) | (_, Layout::Column) => widest.max(NARROW),
@@ -63,6 +67,9 @@ pub fn height(card: &Card) -> f64 {
 }
 
 pub fn tall(view: &ViewSpec) -> f64 {
+    if let Some(evidence) = &view.evidence {
+        return 220.0 + proof::height(evidence);
+    }
     let all = view.cards.iter().map(height);
     let pieces = if columns(view) == 1 {
         all.sum()
