@@ -66,7 +66,7 @@ fn Heading(count: Memo<usize>) -> impl IntoView {
         0 => Some(Either::Left(view! {
             <header class="w-all">
                 <h1>"No projects yet"</h1>
-                <p>"A project stands here once AkashOS is started with its folder."</p>
+                {areas::first_start(world)}
             </header>
         })),
         n => Some(Either::Right(view! {
