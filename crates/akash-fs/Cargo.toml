@@ -6,7 +6,7 @@ edition.workspace = true
 repository.workspace = true
 
 [dependencies]
-akash-kernel.workspace = true
+akash-kernel = { workspace = true, features = ["redb"] }
 akash-proto.workspace = true
 model2vec-rs.workspace = true
 redb.workspace = true
