@@ -2,10 +2,12 @@
    bottom, places and things. How any of it looks is in `look.css`. */
 
 .w {
+  /* The lines above and below the window are this high at least. */
+  --rail: clamp(3rem, 9.1dvh, 82px);
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template-rows: minmax(3rem, auto) minmax(0, 1fr) auto;
+  grid-template-rows: minmax(var(--rail), auto) minmax(0, 1fr) auto;
   overflow: clip;
   color: var(--w-ink);
   background: var(--w-ground);
@@ -27,9 +29,8 @@
   font-weight: 400;
 }
 
-
-/* A card and a short form are one large button with sentences in it. */
-.w :is(.w-card-go, .w-short) {
+/* A short form is one large button with sentences in it. */
+.w .w-short {
   justify-content: start;
   white-space: normal;
 }
@@ -176,140 +177,6 @@
   gap: var(--w-3);
 }
 
-/* A place from far away. Its text has its proper size, however far away it is. */
-
-.w-card {
-  position: absolute;
-  left: calc(var(--x) * var(--z) * 1px - var(--cw) / 2);
-  top: calc(var(--y) * var(--z) * 1px - var(--ch) / 2);
-  display: flex;
-  flex-direction: column;
-  align-items: start;
-  gap: var(--w-1);
-  width: calc(var(--cw) - 6px);
-  height: calc(var(--ch) - 6px);
-  margin: 3px;
-  padding: var(--w-2);
-  overflow: hidden;
-  border: 1px solid var(--w-line);
-  border-radius: var(--w-corner-row);
-  background: var(--w-sheet);
-}
-
-.w-card[data-pace="broken"] {
-  border-color: var(--w-edge);
-}
-
-.w-card[data-needs] {
-  border-color: var(--w-needs);
-}
-
-.w-card-go {
-  display: block;
-  width: 100%;
-  min-height: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 0;
-  background: none;
-  text-align: left;
-}
-
-/* The whole card can be pressed, and what can be pressed inside it lies above that. */
-.w-card-go::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-}
-
-.w-card-go:focus-visible {
-  outline: none;
-}
-
-.w-card:has(.w-card-go:focus-visible),
-.w-card:hover {
-  border-color: var(--w-ink);
-}
-
-.w-card:has(.w-card-go:focus-visible) {
-  outline: 2px solid var(--w-accent);
-}
-
-.w-card .w-name {
-  display: flex;
-  align-items: baseline;
-  gap: var(--w-1);
-}
-
-.w-card .w-name kbd {
-  margin-left: auto;
-}
-
-.w-card .w-name :is(span, .w-hint) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.w-card .w-line {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--w-ink-2);
-  font-size: var(--w-small);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.w-card[data-needs] .w-line {
-  -webkit-line-clamp: 1;
-}
-
-.w-card .w-offer {
-  position: relative;
-  max-width: 100%;
-  margin-top: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* A small card has no room for a button, so its answer looks like one word to follow. */
-.w-far[data-size="s"] .w-card {
-  gap: 0.125rem;
-}
-
-.w-far[data-size="s"] .w-card .w-offer {
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: var(--w-small);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-.w-far[data-size="m"] .w-card,
-.w-far[data-size="l"] .w-card {
-  padding: var(--w-3);
-}
-
-.w-far[data-size="m"] .w-card .w-line {
-  -webkit-line-clamp: 4;
-}
-
-.w-far[data-size="m"] .w-card[data-needs] .w-line {
-  -webkit-line-clamp: 3;
-}
-
-.w-far[data-size="l"] .w-card .w-name {
-  font-size: var(--w-name);
-}
-
-.w-far[data-size="l"] .w-card .w-line {
-  font-size: var(--w-read);
-  -webkit-line-clamp: 6;
-}
-
 /* A place from near */
 
 .w-place {
@@ -417,10 +284,6 @@
 }
 
 .w-offer[data-suggested],
-.w-card .w-offer {
-  border-color: var(--w-needs);
-}
-
 .w-offer[data-final] {
   border-color: var(--w-needs);
   color: var(--w-needs-ink);

@@ -105,26 +105,26 @@ pub fn Card(
             hidden=bare
         >
             <div class="w-tile">
-            <button
-                class="project-row w-way-in"
-                class:quiet=move || looks.get() == Looks::Quiet
-                on:click=move |_| world.go(place)
-            >
-                {move || {
-                    sign().map(|icon| view! { <span class="w-marker"><Sign icon /></span> })
-                }}
-                <span class="w-words">
-                    <b class="project-name">
-                        <Name place />
-                        {number}
-                    </b>
-                    <small title=move || line.get()>{move || line.get()}</small>
-                </span>
-                {move || {
-                    (looks.get() == Looks::Working).then(|| view! { <Activity seed=place.key /> })
-                }}
-            </button>
-            {move || need.get().map(|need| view! { <Answers place need all=all() /> })}
+                <button
+                    class="project-row w-way-in"
+                    class:quiet=move || looks.get() == Looks::Quiet
+                    on:click=move |_| world.go(place)
+                >
+                    {move || {
+                        sign().map(|icon| view! { <span class="w-marker"><Sign icon /></span> })
+                    }}
+                    <span class="w-words">
+                        <b class="project-name">
+                            <Name place />
+                            {number}
+                        </b>
+                        <small title=move || line.get()>{move || line.get()}</small>
+                    </span>
+                    {move || {
+                        (looks.get() == Looks::Working).then(|| view! { <Activity seed=place.key /> })
+                    }}
+                </button>
+                {move || need.get().map(|need| view! { <Answers place need all=all() /> })}
             </div>
             {among
                 .and_then(|_| areas::brief(world, place, room))
