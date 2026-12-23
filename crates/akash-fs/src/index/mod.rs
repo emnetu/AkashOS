@@ -39,16 +39,35 @@ pub(crate) struct Entry {
     /// When it matters, from and until.
     moment: (i64, i64),
     /// Its words in reading order.
-    said: Vec<(u32, Field)>,
+    said: Vec<Said>,
     /// What its passages mean.
     directions: Vec<Direction>,
+}
+
+/// The number of a word and where it is said, in four bytes. Every search goes through
+/// those of all items.
+#[derive(Clone, Copy)]
+struct Said(u32);
+
+impl Said {
+    fn new(word: u32, field: Field) -> Self {
+        Self(word << 4 | field as u32)
+    }
+
+    fn word(self) -> u32 {
+        self.0 >> 4
+    }
+
+    fn field(self) -> Field {
+        Field::ALL[self.0 as usize & 15]
+    }
 }
 
 impl Index {
     pub fn new() -> Result<Self> {
         Ok(Self {
             meaning: Meaning::load()?,
-            vocabulary: Vocabulary::default(),
+            vocabulary: Vocabulary::new(),
             entries: BTreeMap::new(),
             linked_from: HashMap::new(),
             revision: 0,
@@ -77,8 +96,7 @@ impl Index {
     /// inserted.
     pub fn learn(&mut self, items: Vec<Understood>) -> Vec<Entry> {
         let mut learn = |(plain, field): (String, Field)| {
-            let word = self.vocabulary.learn(&plain, field, &self.meaning);
-            (word, field)
+            Said::new(self.vocabulary.learn(&plain, field, &self.meaning), field)
         };
         items
             .into_iter()
@@ -109,8 +127,8 @@ impl Index {
             return;
         };
         self.revision += 1;
-        for (word, field) in entry.said {
-            self.vocabulary.forget(word, field);
+        for said in entry.said {
+            self.vocabulary.forget(said.word(), said.field());
         }
         for link in &entry.item.links {
             if let Some(from) = self.linked_from.get_mut(&link.to) {

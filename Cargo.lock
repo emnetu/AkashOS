@@ -101,6 +101,7 @@ dependencies = [
  "akash-cards",
  "akash-kernel",
  "akash-proto",
+ "hashbrown",
  "image-webp",
  "model2vec-rs",
  "redb",
