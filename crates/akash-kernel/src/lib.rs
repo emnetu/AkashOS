@@ -27,7 +27,9 @@ pub use project::{
 };
 #[cfg(all(target_os = "linux", feature = "pty-worker"))]
 pub use pty::{identity::WorkspaceIds, worker::WorkerPty};
-pub use recovery::{Fingerprint, ProjectRecovery, RecoveryFile, RecoveryFolder, RecoveryKind};
+pub use recovery::{
+    Fingerprint, ProjectRecovery, RecoveryBatch, RecoveryFile, RecoveryFolder, RecoveryKind,
+};
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
 

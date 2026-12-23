@@ -18,6 +18,9 @@ use cap_std::{
 
 use crate::project::{DENIED, ProjectDir, descend, move_new, plain_file, sync_parent};
 
+mod batch;
+pub use batch::RecoveryBatch;
+
 const DRAFT: &str = ".akash-";
 /// Between the name of a draft and the one that something is about to get.
 const RESPELL: &str = "=";
@@ -37,9 +40,10 @@ struct Recovery {
 
 /// An open folder. It stays the same one, whatever happens to its name. What is put here or
 /// removed is only certain to survive a power cut after [`Self::sync`].
+#[derive(Clone)]
 pub struct RecoveryFolder<'a> {
     recovery: &'a Recovery,
-    dir: Dir,
+    dir: Arc<Dir>,
 }
 
 pub struct RecoveryFile {
@@ -81,7 +85,7 @@ impl ProjectRecovery {
     pub fn root(&self) -> io::Result<RecoveryFolder<'_>> {
         Ok(RecoveryFolder {
             recovery: &self.0,
-            dir: self.0.project.root()?,
+            dir: self.0.project.root()?.into(),
         })
     }
 
@@ -125,7 +129,7 @@ impl RecoveryFolder<'_> {
         leaf(name)?;
         Ok(Self {
             recovery: self.recovery,
-            dir: descend(&self.dir, name)?,
+            dir: descend(&self.dir, name)?.into(),
         })
     }
 
@@ -187,18 +191,8 @@ impl RecoveryFolder<'_> {
     ) -> io::Result<()> {
         leaf(name)?;
         let draft = self.draft();
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        // Nobody else may read a private file while it is written.
-        #[cfg(unix)]
-        {
-            use cap_std::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = self.dir.open_with(&draft, &options)?;
-        let written = fill(&mut file).and_then(|()| finish(&file, mode));
-        drop(file);
-        self.place(&draft, written, name, expected)
+        let written = self.write(&draft, mode, fill, File::sync_all);
+        self.place(&draft, written.map(drop), name, expected)
     }
 
     /// Like [`Self::put`], with a link that points to `to`.
@@ -270,6 +264,30 @@ impl RecoveryFolder<'_> {
             }
             synced => synced,
         }
+    }
+
+    /// Returns how much was written.
+    fn write(
+        &self,
+        draft: &OsStr,
+        mode: u32,
+        fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+        flush: impl FnOnce(&File) -> io::Result<()>,
+    ) -> io::Result<u64> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // Nobody else may read a private file while it is written.
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = self.dir.open_with(draft, &options)?;
+        fill(&mut file)?;
+        let meta = file.metadata()?;
+        file.set_permissions(permissions(meta.permissions(), mode))?;
+        flush(&file)?;
+        Ok(meta.len())
     }
 
     /// Gives a draft its name, or removes it.
@@ -462,12 +480,6 @@ fn leaf(name: &OsStr) -> io::Result<()> {
 fn is_draft(name: &str) -> bool {
     let random = name.strip_prefix(DRAFT);
     random.is_some_and(|it| it.len() == 16 && it.bytes().all(|b| b.is_ascii_hexdigit()))
-}
-
-fn finish(file: &File, mode: u32) -> io::Result<()> {
-    let now = file.metadata()?.permissions();
-    file.set_permissions(permissions(now, mode))?;
-    file.sync_all()
 }
 
 fn mode(meta: &Metadata) -> u32 {
