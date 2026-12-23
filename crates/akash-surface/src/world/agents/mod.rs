@@ -446,8 +446,8 @@ fn question_id(run: &RunId, q: &RunQuestion) -> String {
     format!("run:{}:{}", run.0, q.first.0)
 }
 
-/// The project standing has one need per run. The stream also has the checked
-/// places and choices, so it can replace those needs with one per decision.
+/// Use the stream's checked groups for the flag as well as the answer. It
+/// includes questions for runs that no longer have a project on the sheet.
 pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
     let crew = Crew::of(world);
     let places = world.places.get();

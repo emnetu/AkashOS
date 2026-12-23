@@ -228,15 +228,8 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
         return view! { <p role="status">"That agent isn’t here any more."</p> }.into_any();
     };
     let state = Memo::new(move |_| current.with(|run| run.as_ref().map(|r| r.state)));
-    let review = Memo::new(move |_| {
-        current.with(|run| {
-            run.as_ref().is_some_and(|r| match r.state {
-                RunState::Ready | RunState::Applied => true,
-                RunState::Stopped | RunState::Failed => r.changed > 0,
-                _ => false,
-            })
-        })
-    });
+    let review =
+        Memo::new(move |_| current.with(|run| run.as_ref().is_some_and(super::review::available)));
     let question = Memo::new(move |_| {
         current.with(|run| {
             let run = run.as_ref()?;

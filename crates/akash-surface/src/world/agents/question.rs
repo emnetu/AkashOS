@@ -394,6 +394,28 @@ fn outcome(
         Signal::stored(None),
         together::others(crew, &group),
     );
+    // The answer can be used before the result is ready. Follow that run
+    // without replacing the receipt or moving the person's focus.
+    let review =
+        (group.count() == 1 && matches!(q.state, QuestionState::Answered { .. })).then(|| {
+            let id = StoredValue::new(run.run_id);
+            let ready = move || {
+                crew.runs.with(|runs| {
+                    id.with_value(|id| {
+                        runs.iter()
+                            .any(|run| run.run_id == *id && super::review::available(run))
+                    })
+                })
+            };
+            view! {
+                <Show when=ready>
+                    <button class="secondary" on:click=move |_| {
+                        crew.world.close(thing);
+                        crew.world.run(Deed::ReviewRun { run: id.get_value() });
+                    }>"Review the result"</button>
+                </Show>
+            }
+        });
     let (text, told) = match q.state {
         QuestionState::Open => unreachable!(),
         QuestionState::LookingAgain { path, .. } => (
@@ -468,6 +490,7 @@ fn outcome(
                     <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
                 </button>
                 {resume}
+                {review}
             </footer>
         </section>
     }.into_any()

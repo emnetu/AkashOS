@@ -17,6 +17,14 @@ use super::{Body, Crew, New, Thing, areas, question, sample};
 use crate::live;
 use decision::Reading;
 
+pub(super) fn available(run: &Run) -> bool {
+    match run.state {
+        RunState::Ready | RunState::Applied => true,
+        RunState::Stopped | RunState::Failed => run.changed > 0,
+        _ => false,
+    }
+}
+
 pub(super) fn open(crew: Crew, id: &RunId) {
     let Some(run) = crew.find(id) else {
         crew.world.trouble("That agent isn’t here any more.");
