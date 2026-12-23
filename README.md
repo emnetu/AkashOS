@@ -24,7 +24,7 @@ gain a one-command start once that command has been run and checked.
 | Phase | What it means | State |
 | --- | --- | --- |
 | 1. Docker | Start AkashOS with one command on an ordinary computer | In progress |
-| 2. Virtual machine | The same AkashOS on its own small Linux system | Not started |
+| 2. Virtual machine | The same AkashOS on its own small Linux system | In progress. It has started, with an early surface |
 | 3. Real hardware | AkashOS starts when the computer does | Not started, on purpose |
 
 ## How it stays trustworthy
