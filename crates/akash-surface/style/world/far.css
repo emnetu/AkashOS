@@ -609,14 +609,23 @@
     margin-bottom: 0;
   }
 
-  .w-few,
-  .w-few:is([data-count="1"], [data-count="2"]) {
+  .w-few {
     --below: var(--space-4);
     --name: var(--size-name);
     --said: var(--size-meta);
     --between: 0px;
-    --least: var(--height-decision);
     --apart: var(--space-2);
+  }
+
+  .w-few:not([data-count="4"]) .w-card:nth-child(n + 4) {
+    --name: var(--size-name);
+  }
+
+  /* One or two keep their large names. */
+  .w-few:is([data-count="1"], [data-count="2"]) {
+    --between: 1px;
+    --least: calc(var(--height-decision) + var(--space-3));
+    --apart: var(--space-3);
     --under: var(--space-1);
   }
 
@@ -626,12 +635,12 @@
 
   .w-card:is([data-looks="asks"], [data-looks="answered"]) .project-name,
   .w-card:is([data-looks="working"], [data-looks="broken"]) .project-name {
-    font-size: var(--size-name);
+    font-size: var(--name, var(--size-name));
   }
 
   .w-card:not([data-looks="quiet"]) .w-words > small {
-    margin-top: 0;
-    font-size: var(--size-meta);
+    margin-top: var(--between, 0);
+    font-size: var(--said, var(--size-meta));
   }
 
   .w-card[data-looks="working"] .w-way-in {
@@ -679,6 +688,13 @@
 @container window (width < 57em) or (height < 35em) {
   .w-far {
     --side: 3%;
+  }
+
+  .w-few:is([data-count="1"], [data-count="2"]) {
+    --name: var(--size-sentence);
+    --said: var(--size-meta);
+    --least: var(--height-decision);
+    --apart: var(--space-2);
   }
 
   .w-card:is([data-looks="asks"], [data-looks="answered"]) .w-way-in {
