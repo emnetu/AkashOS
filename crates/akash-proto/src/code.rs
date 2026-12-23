@@ -114,3 +114,70 @@ pub enum LineEnding {
     CrLf,
     None,
 }
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompareProject {
+    pub project_id: ProjectId,
+    pub path: Option<String>,
+    pub comparison: Comparison,
+    #[serde(default)]
+    pub allow_private: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Comparison {
+    /// Index to working files.
+    Unstaged,
+    /// Last commit to index.
+    Staged,
+    /// Last commit to working files.
+    Working,
+    /// Full local commit IDs, never revision expressions.
+    Commits { from: String, to: String },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ProjectDiff {
+    pub files: Vec<FileDiff>,
+    pub partial: bool,
+    pub reasons: Vec<DiffIssue>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FileDiff {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub kind: DiffKind,
+    pub old_executable: Option<bool>,
+    pub new_executable: Option<bool>,
+    pub hunks: Vec<DiffHunk>,
+    pub issue: Option<DiffIssue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffKind {
+    Added,
+    Deleted,
+    Modified,
+    Renamed,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffIssue {
+    /// Request this file separately to see its hunks.
+    FileRequired,
+    Private,
+    Link,
+    Submodule,
+    Conflict,
+    Binary,
+    NotUtf8,
+    TooLarge,
+    Inaccessible,
+    ScanLimit,
+}

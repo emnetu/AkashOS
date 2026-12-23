@@ -133,6 +133,20 @@ line's `text`. `ending` records `lf`, `cr_lf` or `none` separately. Limits:
 2 MiB and 65,536 lines on either side, 16,384 output lines and spans
 combined, and 16,384 word tokens per paired line.
 
+`POST /api/live/diff` takes `{project_id, path?, comparison, allow_private?}`.
+`comparison.kind` selects `unstaged` (index to working copy), `staged`
+(HEAD to index), `working` (HEAD to working copy), or `commits` with
+`from` and `to` (full local commit IDs). No path means the whole project.
+Private content requires an exact path and `allow_private: true`.
+
+Each of `files` has `path`, `old_path` for moves, `kind`, executable flags,
+`hunks` in the format above and an optional `issue`. The comparison pairs
+identical moves by object ID. For at most eight unmatched additions and
+eight deletions it also compares word sequences in short text files.
+`partial` comes with `reasons`: do not present omitted lines as unchanged.
+The whole-project preview caps hunks at 64 files and about 1 MiB in total;
+request a path separately for `file_required`. At most 4,096 changed paths.
+
 `POST /api/live/repository` with `{project_id}` returns `branch` (null for a
 detached HEAD), `changes` (path, staged and unstaged states), `commits` (up
 to ten first-parent IDs and subjects, newest first) and `partial`. Display
@@ -144,7 +158,8 @@ the kernel, never runs Git, never discovers parents or follows a gitdir
 pointer, and does not load config, hooks, alternates, remotes or accounts.
 This supports SHA-1 loose and packed objects, normal v2-v4 indexes and
 local ignore files. Working bytes are compared literally: no filters or
-line-ending conversion. Renames appear as delete/add. Only editor-visible
+line-ending conversion. The compact status reports both paths of a rename
+as delete/add; `diff` pairs them. Only editor-visible
 untracked files are listed. No linked worktrees, split or sparse indexes,
 submodule inspection, network requests, issues or pull requests.
 
