@@ -34,7 +34,14 @@ struct Known {
     as_kind: u32,
 }
 
-/// One word of a request.
+/// One word as it was asked.
+pub(crate) struct Asked {
+    pub plain: String,
+    /// With the next one attached: "set up" may mean "setup".
+    pub joined: Option<String>,
+}
+
+/// One word of a request, understood.
 #[derive(Default)]
 pub(crate) struct Term {
     /// Nothing when it is no word at all, to the store or to the language.
@@ -132,23 +139,26 @@ impl Vocabulary {
     }
 
     /// Compares a request with the store. The last word may still be half typed.
-    pub fn read(&self, asked: &[String], meaning: &Meaning) -> Reading {
-        let mut asked = self.split(asked);
+    pub fn read(&self, asked: Vec<Asked>, meaning: &Meaning) -> Reading {
+        let mut asked = self.split(asked, meaning);
         asked.truncate(MOST_TERMS);
         let mut reading = Reading {
             terms: Vec::with_capacity(asked.len()),
             lookup: vec![0; self.known.len()],
             groups: Vec::new(),
         };
-        for (t, plain) in asked.iter().enumerate() {
+        let mut real_words = Vec::new();
+        for (t, Asked { plain, joined }) in asked.iter().enumerate() {
             let is_last = t + 1 == asked.len();
             let is_word = meaning.is_ordinary(plain);
             let own = meaning.of_word(plain);
             let mut alike = self.same(plain, own.as_ref());
             let is_known = !alike.is_empty();
             alike.extend(self.unfinished(plain, is_last, is_word, is_known));
-            if !is_known {
-                alike.extend(self.misspelled(plain, is_word));
+            match (is_known, is_word) {
+                (true, _) => {}
+                (false, true) => real_words.push(t),
+                (false, false) => alike.extend(self.misspelled(plain, 0.85)),
             }
             let best = alike
                 .iter()
@@ -171,15 +181,27 @@ impl Vocabulary {
             for (word, sure) in alike {
                 reading.add(word, t, sure);
             }
-            // "head count" also means "headcount".
-            if let Some(next) = asked.get(t + 1) {
-                for (word, sure) in self.same(&format!("{plain}{next}"), None) {
+            if let Some(joined) = joined {
+                let next = asked.get(t + 1);
+                let has_next = next.is_some_and(|next| joined.ends_with(&next.plain));
+                for (word, sure) in self.same(joined, None) {
                     reading.add(word, t, sure);
-                    reading.add(word, t + 1, sure);
+                    if has_next {
+                        reading.add(word, t + 1, sure);
+                    }
                 }
             }
         }
-        self.add_alike(&asked, &mut reading);
+        let closest = self.add_alike(&asked, &mut reading);
+        // Someone who typed a real word most likely meant it. "Plane" is no slip for
+        // "plan" when there are flights.
+        for t in real_words {
+            if closest[t] < 0.4 {
+                for (word, sure) in self.misspelled(&asked[t].plain, 0.5) {
+                    reading.add(word, t, sure);
+                }
+            }
+        }
         reading
     }
 
@@ -231,7 +253,7 @@ impl Vocabulary {
             .collect()
     }
 
-    fn misspelled(&self, plain: &str, is_word: bool) -> Vec<(usize, f32)> {
+    fn misspelled(&self, plain: &str, sure: f32) -> Vec<(usize, f32)> {
         let slips = match plain.chars().count() {
             0..=3 => return Vec::new(),
             4..=7 => 1,
@@ -254,8 +276,6 @@ impl Vocabulary {
                 || plain.bytes().take(2).eq(known.plain.bytes().take(2).rev());
             (starts_alike || !short).then_some(edits)
         };
-        // Someone who typed a real word most likely meant it.
-        let sure = if is_word { 0.5 } else { 0.85 };
         self.in_use()
             .filter(|(_, known)| known.plain.len() >= 4)
             .filter_map(|(word, known)| Some((word, near(known)?)))
@@ -265,10 +285,13 @@ impl Vocabulary {
 
     /// Adds other words for the same thing, such as "dad" for "father". For the whole
     /// request at once, because going through the store's words takes the longest.
-    fn add_alike(&self, asked: &[String], reading: &mut Reading) {
+    /// Tells how close the closest one is to each word of the request.
+    fn add_alike(&self, asked: &[Asked], reading: &mut Reading) -> [f32; MOST_TERMS] {
         const LEAST: f32 = 0.27;
+        let mut closest = [0.0f32; MOST_TERMS];
         let wanted: Vec<(usize, &String, Direction)> = asked
             .iter()
+            .map(|word| &word.plain)
             .enumerate()
             .filter(|(_, plain)| plain.chars().all(char::is_alphabetic))
             .filter_map(|(term, plain)| Some((term, plain, reading.terms[term].direction?)))
@@ -280,25 +303,33 @@ impl Vocabulary {
                 let is_part = || known.plain.contains(*plain) || plain.contains(&known.plain);
                 if near >= LEAST && !is_part() {
                     reading.add(word, *term, (1.3 * (near - 0.1)).min(0.8));
+                    closest[*term] = closest[*term].max(near);
                 }
             }
         }
+        closest
     }
 
-    /// "floorplan" means "floor plan" when the store only knows it as two words.
-    fn split(&self, asked: &[String]) -> Vec<String> {
+    /// "Floorplan" means "floor plan" when the store only knows it as two words. But
+    /// "kitten" is a word of its own, and "hedcount" a slip.
+    fn split(&self, asked: Vec<Asked>, meaning: &Meaning) -> Vec<Asked> {
         let knows = |plain: &str| self.ids.contains_key(plain);
         let mut parts = Vec::with_capacity(asked.len());
-        for plain in asked {
+        for word in asked {
+            let plain = &word.plain;
             let halves = (3..plain.len().saturating_sub(2))
                 .filter(|at| plain.is_char_boundary(*at))
                 .map(|at| plain.split_at(at))
-                .find(|(a, b)| knows(a) && knows(b));
+                .find(|(a, b)| knows(a) && knows(b))
+                .filter(|_| !meaning.is_ordinary(plain))
+                .filter(|_| self.same(plain, None).is_empty())
+                .filter(|_| self.misspelled(plain, 1.0).is_empty());
             match halves {
-                Some((a, b)) if self.same(plain, None).is_empty() => {
-                    parts.extend([a.to_owned(), b.to_owned()]);
-                }
-                _ => parts.push(plain.clone()),
+                Some((a, b)) => parts.extend([a, b].map(|half| Asked {
+                    plain: half.into(),
+                    joined: None,
+                })),
+                None => parts.push(word),
             }
         }
         parts

@@ -76,7 +76,11 @@ fn requests_find_what_they_mean() {
         // One word or two, and a word that is not finished yet.
         ("Kura floorplan", "file-kura-floorplan"),
         ("pre-orders", "metric-preorders"),
+        ("when do we set up at the hall", "event-kura-setup"),
         ("denti", "event-dentist"),
+        // A slip in a word that also looks like two, and an old deck kept as a PDF.
+        ("hedcount for Kenji", "email-venue-headcount"),
+        ("the older presentation", "file-studio-deck"),
     ] {
         let hits = ask(&fs, request, &[]);
         assert_eq!(
@@ -157,6 +161,15 @@ fn a_period_goes_by_when_things_matter() {
     assert_eq!(between(Some(NOW + 3 * HOUR), None), "todo");
     assert_eq!(between(Some(NOW), Some(NOW + 3 * HOUR)), "event");
     assert_eq!(between(None, Some(NOW - HOUR)), "note");
+
+    // Nothing here says "Thursday", but the period does.
+    let query = Query {
+        text: "what's happening on Thursday".into(),
+        since_ms: Some(NOW),
+        until_ms: Some(NOW + HOUR),
+        ..Query::default()
+    };
+    assert_eq!(ids(&fs.find(&query).unwrap()), ["event"]);
 }
 
 #[test]
