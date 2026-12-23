@@ -15,6 +15,8 @@ mod effect;
 mod list;
 #[allow(dead_code)]
 mod load;
+#[allow(dead_code)]
+mod machine;
 mod missing;
 mod page;
 mod past;
@@ -42,6 +44,7 @@ use super::{
 use back::Back;
 use bin::Bin;
 pub use deletion::Deletion;
+use machine::Machine;
 use saving::Saving;
 pub use settings::is_at_code;
 use undo::Which;
@@ -141,8 +144,10 @@ pub fn wants(world: World, request: &mut StreamRequest) {
 }
 
 pub fn hears(world: World, event: &StreamEvent) {
-    if let StreamEvent::Checkpoints { works, trouble } = event {
-        Versions::of(world).hears(works, trouble);
+    match event {
+        StreamEvent::Checkpoints { works, trouble } => Versions::of(world).hears(works, trouble),
+        StreamEvent::Machine { reading } => Machine::of(world).hears(world, reading),
+        _ => {}
     }
 }
 
