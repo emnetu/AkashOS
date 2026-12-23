@@ -1,5 +1,7 @@
 //! What is kept, and how it stays kept: one `redb` database on one kernel volume.
 
+use std::collections::HashMap;
+
 use akash_kernel::{KernelError, Volume};
 use akash_proto::{Item, ItemId};
 use redb::{
@@ -56,6 +58,19 @@ impl Store {
         Ok(())
     }
 
+    /// Every sample item planted so far, and whether the person has made it theirs.
+    pub fn samples(&self) -> Result<HashMap<ItemId, bool>> {
+        let read = self.db.begin_read().map_err(broken)?;
+        let samples = read.open_table(SAMPLES).map_err(broken)?;
+        let entries = samples.iter().map_err(broken)?;
+        entries
+            .map(|entry| {
+                let (id, theirs) = entry.map_err(broken)?;
+                Ok((ItemId::from(id.value()), theirs.value()))
+            })
+            .collect()
+    }
+
     pub fn record(&self, space: &str, key: &str) -> Result<Option<Vec<u8>>> {
         let read = self.db.begin_read().map_err(broken)?;
         let records = read.open_table(RECORDS).map_err(broken)?;
@@ -95,6 +110,21 @@ impl Change {
     pub fn remove_item(&self, id: &ItemId) -> Result<()> {
         let mut items = self.0.open_table(ITEMS).map_err(broken)?;
         items.remove(id.as_str()).map_err(broken)?;
+        Ok(())
+    }
+
+    pub fn plant_sample(&self, item: &Item) -> Result<()> {
+        self.put_item(item)?;
+        let mut samples = self.0.open_table(SAMPLES).map_err(broken)?;
+        samples.insert(item.id.as_str(), false).map_err(broken)?;
+        Ok(())
+    }
+
+    /// Takes back a sample item as if it had never been planted.
+    pub fn uproot_sample(&self, id: &ItemId) -> Result<()> {
+        self.remove_item(id)?;
+        let mut samples = self.0.open_table(SAMPLES).map_err(broken)?;
+        samples.remove(id.as_str()).map_err(broken)?;
         Ok(())
     }
 
