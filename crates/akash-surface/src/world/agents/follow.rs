@@ -1,6 +1,10 @@
+use std::collections::HashSet;
+
 use akash_proto::{Deed, QuestionState, Run, RunAgent, RunDetail, RunId, RunRef, RunState};
-use leptos::prelude::*;
+use leptos::{html, prelude::*};
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
+use web_sys::{HtmlElement, KeyboardEvent};
 
 use super::{Asked, Crew, New, Place, Thing, World, areas, question, things_in, together};
 use crate::live;
@@ -125,8 +129,89 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
     }
 }
 
+/// Put projects with questions first on entry. After that, changes stay in
+/// their rows and new agents join at the end, away from the person's hand.
+fn order(runs: &[Run], previous: &[RunId]) -> Vec<RunId> {
+    let mut rows: Vec<_> = runs.iter().collect();
+    let waiting = runs
+        .iter()
+        .filter(|run| run.state == RunState::NeedsYou)
+        .map(|run| &run.project)
+        .collect::<HashSet<_>>();
+    rows.sort_by_cached_key(|run| {
+        (
+            previous
+                .iter()
+                .position(|id| *id == run.run_id)
+                .unwrap_or(usize::MAX),
+            !waiting.contains(&run.project),
+            &run.project,
+            run.state != RunState::NeedsYou,
+            run.started_ms,
+        )
+    });
+    rows.into_iter().map(|r| r.run_id.clone()).collect()
+}
+
 #[component]
 pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
+    let grid = NodeRef::<html::Ul>::new();
+    let rows = Memo::new(move |was: Option<&Vec<RunId>>| {
+        crew.runs
+            .with(|runs| order(runs, was.map_or(&[], Vec::as_slice)))
+    });
+    let working = Memo::new(move |_| {
+        crew.runs.with(|runs| {
+            let at_work = runs.iter().filter(|r| r.state == RunState::Working).count();
+            (at_work, runs.len())
+        })
+    });
+    Effect::new(move |_| {
+        let (at_work, total) = working.get();
+        let verb = if at_work == 1 { "is" } else { "are" };
+        thing.line.set(match total {
+            0 | 1 => String::new(),
+            n if at_work == n => format!("All {n} agents are working."),
+            n => format!("{at_work} of your {n} agents {verb} working."),
+        });
+    });
+    let common = Memo::new(move |_| {
+        crew.runs.with(|runs| {
+            let practice = runs.first()?.by == RunAgent::Practice;
+            if runs
+                .iter()
+                .any(|run| (run.by == RunAgent::Practice) != practice)
+            {
+                None
+            } else if practice {
+                Some("They can only change their copies. No model takes part.")
+            } else {
+                Some("They can only change their copies. Their providers get what they read.")
+            }
+        })
+    });
+    let key = move |e: KeyboardEvent| {
+        if !question::plain(&e) || !matches!(e.key().as_str(), "ArrowDown" | "ArrowUp") {
+            return;
+        }
+        e.prevent_default();
+        let Some(grid) = grid.get_untracked() else {
+            return;
+        };
+        let down = e.key() == "ArrowDown";
+        let next = match grid.query_selector("li:focus-within").ok().flatten() {
+            Some(row) if down => row.next_element_sibling(),
+            Some(row) => row.previous_element_sibling(),
+            None if down => grid.first_element_child(),
+            None => grid.last_element_child(),
+        };
+        if let Some(button) = next
+            .and_then(|row| row.query_selector("button").ok().flatten())
+            .and_then(|button| button.dyn_into::<HtmlElement>().ok())
+        {
+            let _ = button.focus();
+        }
+    };
     let questions = Memo::new(move |_| {
         crew.runs.with(|runs| {
             let groups = together::waiting(runs);
@@ -141,13 +226,17 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
         })
     });
     view! {
-        <section class="w-agents-follow" aria-label="All agents">
+        <section class="w-agents-follow" aria-label="All agents" on:keydown=key>
             <div class="w-agents-roll">
-                <ul class="w-agents-grid" aria-label="Agents">
+                <Show when=move || rows.with(Vec::is_empty)>
+                    <p role="status">"Nobody is working for you."</p>
+                </Show>
+                <ul class="w-agents-grid" aria-label="Agents" node_ref=grid
+                    tabindex="-1" data-first=move || questions.with(Option::is_none)>
                     <For
-                        each=move || crew.runs.with(|runs| runs.iter().map(|run| run.run_id.clone()).collect::<Vec<_>>())
+                        each=move || rows.get()
                         key=|id| id.clone()
-                        children=move |id| view! { <Person crew id /> }
+                        children=move |id| view! { <Person crew id common /> }
                     />
                 </ul>
             </div>
@@ -157,6 +246,8 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
                         <kbd aria-hidden="true">"F8"</kbd> {label}
                     </button>
                 })}
+                <small><kbd>"↑ ↓"</kbd> " Choose " <kbd>"→"</kbd> " Follow"</small>
+                <small>{move || common.get()}</small>
                 <button class="secondary w-agents-back" on:click=move |_| crew.world.close(thing)>
                     <kbd aria-hidden="true">"Esc"</kbd> "Back to your line"
                 </button>
@@ -166,7 +257,7 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
 }
 
 #[component]
-fn Person(crew: Crew, id: RunId) -> impl IntoView {
+fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl IntoView {
     let Some(run) = crew.find(&id) else {
         return ().into_any();
     };
@@ -179,24 +270,33 @@ fn Person(crew: Crew, id: RunId) -> impl IntoView {
     });
     let read = move || crew.follow(&id.get_value());
     let toggle = move || crew.toggle(id.get_value());
-    let key = move |e: web_sys::KeyboardEvent| {
-        if question::plain(&e) && !e.shift_key() && e.key() == "F9" {
-            e.prevent_default();
-            if !e.repeat() {
+    let key = move |e: KeyboardEvent| {
+        if !question::plain(&e) || e.shift_key() {
+            return;
+        }
+        match e.key().as_str() {
+            "F9" if !e.repeat() => {
                 toggle();
             }
+            "ArrowRight" if !e.repeat() => read(),
+            "F9" | "ArrowRight" => {}
+            _ => return,
         }
+        e.prevent_default();
     };
     let label = format!("{} · {}", run.project, crew.label(&run));
+    let task = format!("Follow {label}: {}", run.task);
+    let since = crew.clock().stamp(run.started_ms);
     view! {
         <li on:keydown=key>
             <div>
-                <button class="link" on:click=move |_| read()>{label}</button>
+                <button class="link" aria-label=task on:click=move |_| read()>{label}</button>
+                " " <small>{since}</small>
                 <p><bdi>{run.task}</bdi></p>
                 <p class:needs=move || matches!(status.get(), Some((_, RunState::NeedsYou)))>
                     {move || status.get().map(|(line, _)| line)}
                 </p>
-                <small>{scope(&run.by)}</small>
+                {move || common.get().is_none().then(|| view! { <small>{scope(&run.by)}</small> })}
             </div>
             {move || {
                 let label = match status.get()?.1 {
@@ -265,6 +365,14 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     let count = Memo::new(move |_| current.with(|run| run.as_ref().map(|r| r.steps)));
     let since = crew.clock().stamp(run.started_ms);
     let scope = reach(&run.project, run.by == RunAgent::Practice);
+    let back = move |e: KeyboardEvent| {
+        if e.key() == "ArrowLeft" && question::plain(&e) {
+            e.prevent_default();
+            if !e.repeat() {
+                world.escape();
+            }
+        }
+    };
     let stop = move |e: web_sys::MouseEvent| {
         if !e.is_trusted() {
             return;
@@ -280,7 +388,7 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     let name = crew.name(&run);
     let step_id = format!("steps-{}", thing.key);
     view! {
-        <section class="w-agents-follow" aria-label="Following the agent">
+        <section class="w-agents-follow" aria-label="Following the agent" on:keydown=back>
             <div class="w-agents-roll w-agents-stack" tabindex="0" data-first>
                 <p>"At " {since} " you said: " <bdi>{run.task}</bdi></p>
                 <p role="status"><strong>{now}</strong></p>
@@ -379,5 +487,28 @@ fn Steps(crew: Crew, id: StoredValue<RunId>, count: Memo<Option<u32>>) -> impl I
             }
             .into_any()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::agents::sample;
+
+    #[test]
+    fn a_question_leads_on_entry_but_never_moves_a_row_under_the_hand() {
+        let waiting = sample::kite();
+        let mut working = waiting.clone();
+        working.run_id = RunId("other".into());
+        working.state = RunState::Working;
+        working.started_ms -= 1;
+        let mut runs = [working, waiting];
+        let opened = order(&runs, &[]);
+        assert_eq!(opened[0], runs[1].run_id);
+        runs[0].state = RunState::NeedsYou;
+        assert_eq!(order(&runs, &opened), opened);
+        assert_eq!(order(&runs, &[])[0], runs[0].run_id);
+        let left = order(&runs[1..], &opened);
+        assert_eq!(order(&runs, &left), opened);
     }
 }
