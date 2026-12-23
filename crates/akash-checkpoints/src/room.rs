@@ -268,3 +268,85 @@ impl<'a> Needs<'a> {
         sizes.map(|(name, size)| (*name, *size)).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use akash_kernel::MemoryKernel;
+
+    use super::*;
+
+    const NOW: i64 = 1_760_000_000_000;
+
+    struct Kept(MemoryKernel, Store);
+
+    impl Kept {
+        fn new() -> Self {
+            let kernel = MemoryKernel::new(NOW).unwrap();
+            let store = Store::open(&kernel, &"a".repeat(64), true).unwrap();
+            Self(kernel, store.unwrap())
+        }
+
+        /// One file that takes 128 KiB.
+        fn keep(&self, byte: u8) -> u64 {
+            let kept = self.1.write(|change| {
+                let file = change.file(&[byte; 100_000], false)?;
+                let row = Row {
+                    at_ms: NOW,
+                    note: String::new(),
+                    files: vec![("file".into(), Some(file))],
+                    became: None,
+                    by_hand: false,
+                    whole: None,
+                };
+                change.checkpoint(&self.0, &row)
+            });
+            kept.unwrap()
+        }
+    }
+
+    #[test]
+    fn a_file_saved_after_the_look_keeps_what_it_needs() {
+        let kept = Kept::new();
+        let store = &kept.1;
+        let first = kept.keep(1);
+        store.write(|change| change.remove(first)).unwrap();
+        let view = store.view().unwrap();
+        let unused = Vec::from_iter(view.sizes().unwrap());
+        let since = since(&view.rows().unwrap());
+        drop(view);
+        assert_eq!(unused.len(), 1);
+
+        let second = kept.keep(1);
+        clear(store, &unused, since).unwrap();
+        let view = store.view().unwrap();
+        let row = view.row(second).unwrap();
+        for piece in row.pieces() {
+            assert_eq!(view.piece(piece).unwrap(), [1; 100_000]);
+        }
+    }
+
+    #[test]
+    fn not_every_one_has_to_make_room() {
+        let kept = Kept::new();
+        let store = &kept.1;
+        let limits = Limits {
+            bytes: 1 << 20,
+            ..Limits::default()
+        };
+        let is_too_much = || is_too_much(store, limits, NOW).unwrap();
+        for n in 0..8 {
+            kept.keep(n);
+        }
+        assert!(!is_too_much());
+        kept.keep(8);
+        assert!(is_too_much());
+        make_room(store, limits, NOW).unwrap();
+        assert_eq!(store.count().unwrap(), 7);
+        let sizes = store.view().unwrap().sizes().unwrap();
+        assert_eq!(store.used(), sizes.values().sum::<u64>());
+        kept.keep(9);
+        assert!(!is_too_much());
+        kept.keep(10);
+        assert!(is_too_much());
+    }
+}

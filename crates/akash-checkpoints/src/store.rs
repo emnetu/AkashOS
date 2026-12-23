@@ -182,6 +182,7 @@ impl Store {
             Err(TryLockError::WouldBlock) => None,
         }
     }
+
     /// These stay until somebody looks at others.
     pub fn use_now(&self, checkpoints: [u64; 2]) {
         let mut in_use = self.in_use.lock().unwrap_or_else(PoisonError::into_inner);
@@ -485,6 +486,7 @@ impl Change<'_> {
 fn to_number(bytes: &[u8]) -> Option<u64> {
     Some(u64::from_le_bytes(bytes.try_into().ok()?))
 }
+
 fn unseal_row(keys: &Keys, number: u64, sealed: &[u8]) -> Result<Row> {
     serde_json::from_slice(&keys.unseal_row(number, sealed)?).map_err(|_| Error::Damaged)
 }
