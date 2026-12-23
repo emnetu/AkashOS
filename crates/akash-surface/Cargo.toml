@@ -3,6 +3,7 @@ name = "akash-surface"
 description = "What the person sees: canvas, cards, launcher and swarm. Compiles to WebAssembly."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [dependencies]
