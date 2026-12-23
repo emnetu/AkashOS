@@ -119,6 +119,7 @@ dependencies = [
  "akash-cards",
  "akash-kernel",
  "akash-proto",
+ "hashbrown 0.17.2",
  "image-webp",
  "model2vec-rs",
  "redb",
@@ -195,6 +196,29 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "akash-run"
+version = "0.1.0"
+dependencies = [
+ "akash-kernel",
+ "akash-proto",
+ "async-trait",
+ "base64 0.22.1",
+ "bstr",
+ "gix-glob",
+ "gix-ignore",
+ "junction",
+ "redb",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

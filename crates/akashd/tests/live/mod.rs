@@ -737,3 +737,32 @@ async fn a_place_stays_where_it_was_put() {
     assert_eq!(world(&app).await.places.len(), 1);
     assert!(root.join("lake").is_dir());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_window_that_follows_the_world_hears_when_a_place_changes() {
+    use futures_util::StreamExt;
+
+    let (tmp, kernel) = projects();
+    let app = granted(kernel, tmp.path()).await;
+    let river = async || {
+        let world: World = call(&app, Method::GET, "/api/world", "").await.json();
+        world.places[1].standing.line.clone()
+    };
+    let req = request("/api/stream", json!({"world": true}));
+    let response = app.clone().oneshot(req).await.unwrap();
+    let mut events = response.into_body().into_data_stream();
+    let mut next = async || {
+        let line = events.next().await.unwrap().unwrap();
+        serde_json::from_slice::<Value>(&line).unwrap()
+    };
+    assert_eq!(next().await, json!({"source": "world"}));
+    assert_eq!(river().await, "");
+
+    let git = tmp.path().join("river/.git");
+    fs::create_dir_all(git.join("objects/pack")).unwrap();
+    fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(tmp.path().join("river/boat.txt"), "a boat").unwrap();
+    while river().await != "One file changed on main." {
+        assert_eq!(next().await, json!({"source": "world"}));
+    }
+}
