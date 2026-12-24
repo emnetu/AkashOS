@@ -1,6 +1,6 @@
 //! The sample day behind the same doors as real agents.
 
-use akash_proto::{MadeList, MessageState, RunNews, RunSaid};
+use akash_proto::{MadeList, MessageState, PullDone, PullPlan, PullRequests, RunNews, RunSaid};
 use akashd::sample_app;
 
 use super::*;
@@ -84,6 +84,76 @@ async fn what_the_person_says_in_the_sample_day_waits_where_everybody_sees_it() 
     let nothing = json!({"to": {"are": "everyone"}, "text": "  "});
     let refused = post(&app, "/api/run/say", nothing).await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// Which project's pull requests read differently now, and their version.
+async fn moved_on(stream: &mut BodyDataStream) -> (String, u64) {
+    let line = timeout(Duration::from_secs(10), stream.next()).await;
+    let line = line.expect("nothing new").unwrap().unwrap();
+    let StreamEvent::Pulls {
+        project_id,
+        version,
+        ..
+    } = serde_json::from_slice(&line).unwrap()
+    else {
+        panic!("only pull requests were asked for")
+    };
+    (project_id.0, version)
+}
+
+#[tokio::test]
+async fn a_decision_about_a_pull_request_reaches_whoever_follows_them() {
+    let app = day("15:20").await;
+    let follow = request("/api/stream", json!({"terminals": [], "pulls": true}));
+    let response = app.clone().oneshot(follow).await.unwrap();
+    let mut stream = response.into_body().into_data_stream();
+    let mut versions = BTreeMap::new();
+    for _ in 0..3 {
+        let (project, version) = moved_on(&mut stream).await;
+        versions.insert(project, version);
+    }
+
+    let project = json!({"project_id": "foldmouth"});
+    let list = post(&app, "/api/live/pulls", project.clone()).await;
+    let list: PullRequests = list.json();
+    assert_eq!(list.version, versions["foldmouth"]);
+    let ready = &list.mine[0];
+    let merge = json!({
+        "project_id": "foldmouth",
+        "number": ready.number,
+        "head": ready.head,
+        "action": {"do": "merge", "how": "squash"},
+    });
+    let plan: PullPlan = post(&app, "/api/live/pulls/plan", merge).await.json();
+    assert_eq!(plan.stops, None);
+    let yes = json!({"project_id": "foldmouth", "seen": plan.seen});
+    let done = post(&app, "/api/live/pulls/do", yes.clone()).await;
+    assert_eq!(done.json::<PullDone>().number, ready.number);
+    let twice = post(&app, "/api/live/pulls/do", yes).await;
+    assert_eq!(twice.status, StatusCode::CONFLICT);
+
+    let (moved, version) = moved_on(&mut stream).await;
+    assert_eq!(moved, "foldmouth");
+    assert!(version > list.version);
+    let again = post(&app, "/api/live/pulls/again", project).await;
+    let again: PullRequests = again.json();
+    assert_eq!((again.version, again.mine.len()), (version, 1));
+
+    let head = &again.mine[0].head;
+    let files = json!({"project_id": "foldmouth", "number": 32, "head": head});
+    let files = post(&app, "/api/live/pulls/files", files).await;
+    assert_eq!(files.status, StatusCode::NOT_FOUND);
+    let why: ApiError = files.json();
+    assert!(why.message.starts_with("This is the sample day."));
+}
+
+#[tokio::test]
+async fn a_real_project_never_shows_invented_pull_requests() {
+    let (folder, kernel) = projects();
+    let app = granted(kernel, folder.path()).await;
+    let project = boot(&app).await.live.projects[0].project_id.clone();
+    let asked = post(&app, "/api/live/pulls", json!({"project_id": project})).await;
+    assert_eq!(asked.status, StatusCode::NOT_IMPLEMENTED);
 }
 
 #[tokio::test]

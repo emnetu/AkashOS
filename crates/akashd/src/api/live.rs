@@ -2,6 +2,7 @@
 
 mod checkpoints;
 mod code;
+pub(super) mod pulls;
 
 use akash_live::Error;
 use akash_proto::{
@@ -22,7 +23,7 @@ use super::{Routes, SMALL, Shared};
 use crate::reply::{Body, Fault, Reply};
 
 pub(super) fn routes(api: Routes) -> Routes {
-    let api = checkpoints::routes(code::routes(api));
+    let api = pulls::routes(checkpoints::routes(code::routes(api)));
     api.route("/api/live/terminal/open", post(open).layer(SMALL))
         .route("/api/live/terminal/input", post(input).layer(SMALL))
         .route("/api/live/terminal/resize", post(resize).layer(SMALL))
@@ -32,10 +33,11 @@ pub(super) fn routes(api: Routes) -> Routes {
         .route("/api/live/repository", post(repository).layer(SMALL))
 }
 
-/// Stands before everything here while the sample day plays. It has no projects, and "has
-/// ended" would be the wrong reason.
+/// Stands before everything here while the sample day plays, except its pull requests. It has
+/// no projects, and "has ended" would be the wrong reason.
 pub(super) async fn no_files(request: Request, next: Next) -> Response {
-    if !request.uri().path().starts_with("/api/live/") {
+    let path = request.uri().path();
+    if !path.starts_with("/api/live/") || path.starts_with("/api/live/pulls") {
         return next.run(request).await;
     }
     Fault::new(StatusCode::UNPROCESSABLE_ENTITY, Day::NO_FILES).into_response()
