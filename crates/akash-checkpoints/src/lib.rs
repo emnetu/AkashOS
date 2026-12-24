@@ -66,6 +66,8 @@ pub enum Error {
     TooMany,
     #[error("AkashOS can't save this project as a whole.")]
     Unsupported,
+    /// The disk ran out of room. If this happened during the final sync,
+    /// the checkpoint may be visible without being durable.
     #[error("There isn't enough room to keep earlier versions.")]
     Full,
     /// As [`Self::Full`], but found before anything was taken that others may need.
@@ -135,8 +137,10 @@ impl Checkpoints {
         Waiting(Meter::new(&self.works, project.identity()))
     }
 
-    /// Keeps these files exactly as they are now, also that one isn't there. When this
-    /// returns, all of it is on disk. After an error, nothing of it is kept.
+    /// Keeps these files exactly as they are now, also that one isn't there.
+    /// Success confirms the entire checkpoint is on disk. If the final sync fails,
+    /// a complete checkpoint may still appear on reopening. The caller must still
+    /// stop the change it was about to make.
     ///
     /// `note` is one line that says what is about to happen.
     pub fn keep(
@@ -214,8 +218,9 @@ impl Checkpoints {
     }
 
     /// Saves the whole project as it is now: every file, also the hidden ones and those Git
-    /// ignores, and what Git itself stores. What is left out is named in the answer. When
-    /// this returns, all of it is on disk.
+    /// ignores, and what Git itself stores. What is left out is named in the answer.
+    /// Only success confirms durability. After a failed final sync, retrying the
+    /// unchanged project can return the checkpoint that was already written.
     ///
     /// When nothing changed since the newest one, that one is the answer. Files that change
     /// meanwhile are read again, so this can run while someone works.

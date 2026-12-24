@@ -176,6 +176,7 @@ impl Actor {
                 answer: answer.clone(),
                 read_ms: None,
                 used: None,
+                seen: None,
             };
         }
         self.does(&step, at_ms);

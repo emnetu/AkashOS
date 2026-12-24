@@ -428,6 +428,7 @@ fn outcome(
             answer,
             read_ms,
             used,
+            ..
         } => {
             let word = |choice: u32| {
                 q.choices

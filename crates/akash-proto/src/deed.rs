@@ -152,6 +152,13 @@ pub enum Deed {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         also: Vec<AskedBy>,
     },
+    /// Only the window that received the sample answer can offer to take it back.
+    /// The window keeps its receipt separately. A service offer cannot invoke this.
+    #[serde(skip)]
+    UndoSampleAnswer {
+        run: RunId,
+        question: QuestionId,
+    },
     ReviewRun {
         run: RunId,
     },
@@ -290,6 +297,17 @@ pub struct AskedBy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undoing_a_sample_answer_is_local_to_the_window() {
+        let undo = Deed::UndoSampleAnswer {
+            run: RunId("larch".into()),
+            question: QuestionId("1".into()),
+        };
+        assert!(serde_json::to_value(undo).is_err());
+        let offer = serde_json::json!({"do":"undo_sample_answer","run":"larch","question":"1"});
+        assert!(serde_json::from_value::<Deed>(offer).is_err());
+    }
 
     #[test]
     fn a_scoped_miss_is_a_sentence_and_older_refusals_still_default_to_yet() {

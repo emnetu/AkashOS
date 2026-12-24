@@ -7,6 +7,7 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
+use super::World;
 use crate::live;
 
 enum Check {
@@ -18,13 +19,16 @@ enum Check {
 
 pub(super) fn check(
     plan: Memo<Option<RunPlan>>,
-    sample: bool,
+    world: World,
 ) -> (Memo<bool>, Memo<bool>, impl IntoView) {
     let state = RwSignal::new(Check::Idle);
     let retry = RwSignal::new(());
     Effect::new(move |_| {
         retry.track();
-        let Some(plan) = plan.get().filter(|_| !sample) else {
+        let Some(plan) = plan
+            .get()
+            .filter(|_| !world.sample && world.sample_day.get().is_none())
+        else {
             return state.set(Check::Idle);
         };
         let Ok(stop) = AbortController::new() else {
@@ -37,6 +41,9 @@ pub(super) fn check(
         let typing = matches!(&plan.may_change, MayChange::Only { paths } if !paths.is_empty());
         let ask = move || {
             spawn_local(async move {
+                if signal.aborted() || world.sample_day.get_untracked().is_some() {
+                    return;
+                }
                 let reply = live::post("/api/run/preview", &plan, Some(&signal)).await;
                 if !signal.aborted() {
                     state.try_set(match reply {
@@ -57,7 +64,7 @@ pub(super) fn check(
     });
     let ready = Memo::new(move |_| {
         plan.with(|now| now.as_ref().is_some_and(|now| {
-            sample || state.with(|check| {
+            world.sample || state.with(|check| {
                 matches!(check, Check::Seen(seen, report) if seen == now && report.hurdles.is_empty())
             })
         }))
