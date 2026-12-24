@@ -84,14 +84,23 @@ impl Answer {
             // An unfinished question must not claim that there is nothing. What matters now
             // is worth showing until there is something better.
             other => {
-                let missing = other.and_then(|found| found.missing());
+                // Beside a word that is nowhere it would pass for an answer to that word.
+                if let Some(words) = other.and_then(|found| found.missing()) {
+                    return Glance {
+                        seq,
+                        headline: Some(format!("Nothing here mentions {words} so far")),
+                        detail: None,
+                        hits: vec![],
+                        suggestions: vec![],
+                        offers: vec![],
+                        took_us: 0,
+                    };
+                }
                 let mut glance =
                     Self::read(world, "What needs me today?", day, None).into_glance("", seq);
                 // It is worth knowing, but it isn't what the words are about.
                 glance.hits.iter_mut().for_each(|hit| hit.score = 0.0);
-                if let Some(words) = missing {
-                    glance.detail = Some(format!("Nothing here mentions {words} so far."));
-                } else if query.split_whitespace().count() > 3 {
+                if query.split_whitespace().count() > 3 {
                     // It must not look like an answer to what was typed.
                     glance.detail =
                         Some("Not sure yet what you mean. This is what needs you today.".into());

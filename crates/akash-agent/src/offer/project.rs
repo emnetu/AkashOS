@@ -215,7 +215,7 @@ fn asked(
         let search = sought.min_by_key(rank).map(|word| {
             offer(
                 format!("Find “{word}” in {}", called(place)),
-                "Every line with this word.",
+                "Shows every line with this word, if there is one.",
                 Deed::Find {
                     project: Some(project),
                     words: format!("find {word}"),

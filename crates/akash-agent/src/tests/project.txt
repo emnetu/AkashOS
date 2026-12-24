@@ -77,7 +77,7 @@ How does the board decide which ferries to show? => nothing
 [harbor] what did Noor say about the headcount => nothing
 [harbor] am I free on Friday afternoon => nothing
 [harbor] photos from Kamakura => nothing
-[harbor] what needs me today => nothing
+[harbor] what needs me today => ask
 [harbor] how are preorders doing => nothing
 [harbor] anything from Dad? => nothing
 

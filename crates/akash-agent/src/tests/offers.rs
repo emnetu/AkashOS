@@ -636,6 +636,13 @@ fn a_glance_offers_what_can_be_done_and_keeps_what_was_named() {
     let (offers, hits, _) = glance("light");
     assert_eq!(offers, "settings appearance");
     assert!(!hits.is_empty());
+    // A file that is called like one of their numbers, and like something in their mail.
+    let (offers, hits, headline) = glance("checkout.rs");
+    assert_eq!(
+        offers,
+        "open harbor src/checkout.rs; open harbor tests/checkout.rs"
+    );
+    assert!(hits.is_empty() && headline.is_none(), "{headline:?}");
     // One thing they have. "Open" can also say how things are.
     for (query, wanted) in [
         ("Open the note “Packing for Tokyo”", "item note-packing"),

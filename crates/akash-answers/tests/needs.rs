@@ -1,0 +1,229 @@
+use std::slice;
+
+use akash_answers::{Clock, Worked, needs};
+use akash_proto::*;
+
+const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+/// Midnight before Tuesday, 3 February 2026, in London.
+const TODAY: i64 = 1_770_076_800_000;
+const CLOCK: Clock = Clock {
+    now_ms: TODAY + 10 * HOUR,
+    utc_offset_min: 0,
+};
+
+fn run(name: &str, state: RunState, changed: u32, since_ms: i64) -> Worked {
+    let last = RunStep {
+        seq: 1,
+        at_ms: since_ms,
+        kind: RunStepKind::Finished,
+        text: "Did something.".into(),
+        path: None,
+        said: None,
+    };
+    let run = Run {
+        run_id: RunId(name.to_lowercase()),
+        name: name.into(),
+        project_id: None,
+        project: "crossing".into(),
+        task: format!("Paint the {name} boat."),
+        about: None,
+        may_change: MayChange::Everything,
+        by: RunAgent::Model {
+            provider: ProviderId::Copilot,
+            model: "a-model".into(),
+        },
+        state,
+        cut_off: false,
+        since_ms,
+        because: "It is so.".into(),
+        started_ms: since_ms,
+        question: None,
+        earlier: Vec::new(),
+        saying: None,
+        report: None,
+        seen: false,
+        last,
+        steps: 1,
+        read: 0,
+        changed,
+        left_out: 0,
+        can_undo: false,
+    };
+    Worked { run, steps: vec![] }
+}
+
+fn item(id: &str, title: &str, body: ItemBody) -> Item {
+    Item {
+        id: id.into(),
+        title: title.into(),
+        created_ms: 0,
+        updated_ms: 0,
+        tags: vec![],
+        links: vec![],
+        sample: false,
+        body,
+    }
+}
+
+fn task(id: &str, title: &str, due_ms: i64) -> Item {
+    let body = Todo {
+        done: false,
+        due_ms: Some(due_ms),
+        priority: Importance::Normal,
+        project: None,
+        detail: None,
+    };
+    item(id, title, ItemBody::Todo(body))
+}
+
+fn mail(id: &str, from: &str, importance: Importance) -> Item {
+    let body = Email {
+        from: Person {
+            name: from.into(),
+            address: None,
+            role: None,
+        },
+        to: vec![],
+        sent_ms: TODAY,
+        importance,
+        needs_reply: true,
+        unread: true,
+        gist: "Is it on?".into(),
+        text: "Is it on?".into(),
+        thread: None,
+    };
+    item(id, "The harbour lights", ItemBody::Email(body))
+}
+
+fn event(id: &str, start_ms: i64) -> Item {
+    let body = Event {
+        start_ms,
+        end_ms: start_ms + HOUR,
+        place: None,
+        people: vec![],
+        detail: None,
+    };
+    item(id, "Call the pier", ItemBody::Event(body))
+}
+
+/// The sentence, and each row as "who: how it stands".
+fn told(known: &[Worked], items: &[Item]) -> (String, Vec<String>) {
+    let view = needs(known, items, false, CLOCK).view("a-1".into(), "What needs me?".into(), CLOCK);
+    assert_eq!(akash_cards::check_view(&view), Ok(()));
+    let evidence = view.evidence.unwrap();
+    let rows = evidence.records.iter().map(|record| {
+        assert!(record.opens.is_some(), "{record:?}");
+        let Some(Value::Words(did)) = record.known(FieldName::Did) else {
+            panic!("{record:?}");
+        };
+        format!("{}: {did}", record.name)
+    });
+    (view.title, rows.collect())
+}
+
+#[test]
+fn whatever_can_wait_the_least_comes_first_whoever_it_is_from() {
+    let mut practice = run("Eva", RunState::NeedsYou, 0, TODAY);
+    practice.run.by = RunAgent::Practice;
+    let mut seen = run("Ivo", RunState::Failed, 0, TODAY);
+    seen.run.seen = true;
+    let known = [
+        run("Ada", RunState::Working, 0, TODAY),
+        run("Cleo", RunState::Ready, 3, TODAY),
+        practice,
+        run("Bo", RunState::NeedsYou, 0, TODAY + HOUR),
+        seen,
+    ];
+    let items = [
+        mail("mail-1", "Ines", Importance::Normal),
+        mail("mail-2", "Theo", Importance::High),
+        task("task-1", "Send the pictures", TODAY + 17 * HOUR),
+        task("task-2", "Get a photo", TODAY - 2 * DAY),
+        task("task-3", "Later", TODAY + 3 * DAY),
+        event("event-1", CLOCK.now_ms + 20 * MINUTE),
+        event("event-2", TODAY + 19 * HOUR),
+    ];
+    let (title, rows) = told(&known, &items);
+    assert_eq!(
+        title,
+        "Something in your calendar begins at 10:20, and seven more things need you."
+    );
+    assert_eq!(
+        rows,
+        [
+            "Your calendar: Begins at 10:20",
+            "Bo: Waits for your answer",
+            "Practice run Eva: Waits for your answer",
+            "Cleo: 3 files to review",
+            "Your task: Two days late",
+            "Your task: Due today at 17:00",
+            "Theo: Waits for your reply",
+            "Ines: Waits for your reply",
+        ]
+    );
+}
+
+#[test]
+fn the_sentence_names_the_first_and_counts_the_rest() {
+    let bo = run("Bo", RunState::NeedsYou, 0, TODAY);
+    let one = task("task-1", "Send the pictures", TODAY + 17 * HOUR);
+    let title = |known: &[Worked], items: &[Item]| told(known, items).0;
+    assert_eq!(
+        title(slice::from_ref(&bo), &[]),
+        "Bo waits for your answer."
+    );
+    assert_eq!(
+        title(&[bo], slice::from_ref(&one)),
+        "Bo waits for your answer, and one more thing needs you."
+    );
+    assert_eq!(
+        title(&[], &[one]),
+        "One of your tasks is due today at 17:00."
+    );
+    assert_eq!(title(&[], &[]), "Nothing needs you right now.");
+    let ada = run("Ada", RunState::Working, 0, TODAY);
+    assert_eq!(
+        title(&[ada], &[]),
+        "Nothing needs you right now. One agent is at work."
+    );
+}
+
+#[test]
+fn an_agent_that_a_restart_stopped_needs_somebody_and_one_they_stopped_does_not() {
+    let stopped = run("Bo", RunState::Stopped, 0, TODAY);
+    let mut cut_off = stopped.clone();
+    cut_off.run.cut_off = true;
+    assert_eq!(told(&[stopped], &[]).0, "Nothing needs you right now.");
+    assert_eq!(
+        told(&[cut_off], &[]).0,
+        "Bo stopped when AkashOS restarted."
+    );
+}
+
+#[test]
+fn invented_data_is_called_that() {
+    let mut mail = mail("mail-1", "Ines", Importance::Normal);
+    mail.sample = true;
+    let answer = needs(&[], &[mail], false, CLOCK);
+    assert_eq!(answer.evidence.from[0].says, "sample mail, tasks and plans");
+}
+
+#[test]
+fn who_waits_is_somebody_and_never_a_task() {
+    let bo = run("Bo", RunState::NeedsYou, 0, TODAY);
+    let items = [
+        task("task-1", "Send the pictures", TODAY + 17 * HOUR),
+        mail("mail-1", "Ines", Importance::Normal),
+    ];
+    let who = |known: &[Worked], items: &[Item]| needs(known, items, true, CLOCK).says;
+    assert_eq!(
+        who(&[bo], &items),
+        "Bo waits for your answer, and one more needs you."
+    );
+    assert_eq!(
+        who(&[], &items[..1]),
+        "Nobody is waiting for you right now."
+    );
+}

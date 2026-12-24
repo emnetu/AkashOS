@@ -6,9 +6,9 @@ use akash_cards::{MAX_REQUEST, typed_text};
 use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_proto::{
-    AgentEvent, Ask, AskRequest, Coming, Deed, DrillTarget, Glance, GlanceRequest, MemoryAnswer,
-    Notice, NoticeReason, Offer, Provenance, ProviderId, Recall, Room, Sentence, Stage, Timing,
-    ViewSpec,
+    AgentEvent, Ask, AskRequest, Coming, Deed, DrillTarget, Glance, GlanceRequest, Item,
+    MemoryAnswer, Notice, NoticeReason, Offer, Provenance, ProviderId, Recall, Room, Sentence,
+    Stage, Timing, ViewSpec,
 };
 use tokio::sync::mpsc;
 
@@ -94,10 +94,12 @@ impl Agent {
             offers = offer::kept(query, &here);
         }
         // "Light" by itself is a setting, and may be a subject of theirs as well. So may the
-        // name of a file.
+        // name of a file, but "sleep.ts" is nothing they slept.
         let file = |offer: &Offer| matches!(offer.deed, Deed::OpenFile { .. } | Deed::Find { .. });
+        let written = query.split_whitespace().any(offer::is_name);
         let named = || {
-            offers.iter().any(file) || world.labelled(&intent::words::stem(&query.to_lowercase()))
+            !written && offers.iter().any(file)
+                || world.labelled(&intent::words::stem(&query.to_lowercase()))
         };
         let prepares = |offer: &Offer| matches!(offer.deed, Deed::PrepareRun { .. });
         // The wall can't do what is offered, so only what is true there as well is a headline.
@@ -212,6 +214,18 @@ impl Agent {
         }
         timing.total_ms = self.elapsed(start);
         let _ = out.send(AgentEvent::Done { timing, memory }).await;
+    }
+
+    /// What somebody has themselves that can need them today, the most important first of each
+    /// kind: mail that waits for a reply, tasks and appointments.
+    pub fn waiting(&self, utc_offset_min: i32) -> Result<Vec<Item>> {
+        let day = Day {
+            now: self.kernel.now_ms(),
+            offset: utc_offset_min,
+        };
+        let world = self.world()?;
+        let answer = Answer::read(&world, "What needs me today?", day, None);
+        Ok(answer.hits.iter().map(|hit| hit.item.clone()).collect())
     }
 
     fn recent(&self) -> Option<Recent> {

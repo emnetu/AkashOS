@@ -4,6 +4,7 @@
 mod agents;
 mod computer;
 mod kept;
+mod needs;
 mod project;
 mod stopped;
 
@@ -47,6 +48,7 @@ pub async fn answer(
     let answer = match question {
         Question::Stopped(day) => stopped::stopped(services, day, clock).await,
         Question::Agents(day) => agents::agents(services, day, clock).await,
+        Question::Needs { who } => needs::needs(services, who, clock).await,
         Question::Computer => computer::computer(services, clock).await,
         Question::Uses(_) => Some(uses()),
         Question::Unseen(subject) => Some(unseen(subject)),
