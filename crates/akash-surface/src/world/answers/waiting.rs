@@ -6,7 +6,7 @@ use akash_proto::{Deed, Notice, NoticeReason, ProviderId, Stage};
 use leptos::prelude::*;
 
 use super::{Asks, Body, Composer, Here, State, WHOLE, question::name, whom};
-use crate::onboarding::plan;
+use crate::{canvas::cards::format::typeset, onboarding::plan};
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.
 const LONG: Duration = Duration::from_secs(8);
@@ -102,7 +102,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
             if unread {
                 whom::why(world)
             } else {
-                detail.clone()
+                typeset(&detail)
             }
         };
         view! { <span>{says}</span> }
@@ -113,7 +113,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
         <section class="w-answer-view">
         <header class="w-answer-head" role="alert" data-testid="notice" data-reason=named(reason)>
             <Asked body />
-            <h1 data-size="line">{title}</h1>
+            <h1 data-size="line">{typeset(&title)}</h1>
             <p class="w-answer-next line">
             {says}
             {can_compose_locally

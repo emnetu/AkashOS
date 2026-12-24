@@ -157,8 +157,8 @@
 }
 
 /* What somebody says about it. A text as long as theirs can get shares the place with it, so
-   the room is there from the first frame, and stays. Until they speak, it is ruled like
-   paper, line by line where they will write. */
+   the room is there from the first frame, and stays. Until they speak, its first lines are
+   ruled like paper, where they will write. */
 
 .w-answer-words {
   display: grid;
@@ -185,16 +185,20 @@
     content: attr(data-fill) / "";
   }
 
-  &[data-state="coming"] > .prose::before {
-    visibility: visible;
+  &[data-state="coming"] > .prose::after {
+    align-self: start;
+    max-height: 5lh;
+    overflow: hidden;
     color: transparent;
     text-decoration: underline var(--hairline) var(--rule);
     text-decoration-skip-ink: none;
     text-underline-offset: 0.3em;
+    content: attr(data-fill) / "";
   }
 
   & > .prose > p,
-  & > .prose::before {
+  & > .prose::before,
+  & > .prose::after {
     grid-area: 1 / 1;
     margin: 0;
     font: inherit;
