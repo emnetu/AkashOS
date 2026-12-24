@@ -148,6 +148,10 @@ impl Away {
     }
 
     fn sign(&self, area: Area) -> bool {
+        // Nobody is back before there is something to come back to.
+        if !area.world.ready.get_untracked() {
+            return false;
+        }
         let now = now();
         if now - self.noted.get_value() >= NOTE_MS {
             self.ask_others(now);
@@ -177,7 +181,7 @@ impl Away {
     }
 }
 
-/// The project whose code someone is in.
+/// The project whose code someone is in, or what stands beside it for them.
 fn left_in(area: Area) -> Option<Key> {
     let World { at, inside, .. } = area.world;
     let (at, is_near) = (at.get(), inside.get());
@@ -185,7 +189,7 @@ fn left_in(area: Area) -> Option<Key> {
     let place = place.filter(|place| is_near && place.project.with(Option::is_some))?;
     place.things.track();
     let code = area.work(place).thing()?;
-    (at.thing == Some(code.key)).then_some(place.key)
+    (at.thing == Some(code.key) || area.needed.is_at(at.thing)).then_some(place.key)
 }
 
 /// People press these to wake a screen, and mean nothing else by it.

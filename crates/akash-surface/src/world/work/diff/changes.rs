@@ -193,7 +193,8 @@ fn draw(work: Work, file: &FileDiff) -> AnyView {
     view! { {title}{words}{lines} }.into_any()
 }
 
-fn description(file: &FileDiff) -> Option<String> {
+/// What the lines of a file don't say about it.
+pub(super) fn description(file: &FileDiff) -> Option<String> {
     let renamed = file.old_path.as_deref();
     if let Some(issue) = file.issue {
         let reason = match issue {

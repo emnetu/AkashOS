@@ -1,0 +1,396 @@
+//! The pull requests of a project, and the one that is open in its column.
+//!
+//! AkashOS keeps what it last read from GitHub, so all of it is there at once, and the stream
+//! says when there is something newer. What a pull request changes is read before anybody
+//! opens it. Facts about it follow by themselves, but the lines someone reads stay.
+
+use std::sync::Arc;
+
+use akash_proto::{ProjectRef, PullFiles, PullRequest, PullRequests, PullTurn, ReadPullFiles};
+use leptos::{prelude::*, task::spawn_local};
+
+mod by_file;
+mod facts;
+pub mod page;
+mod talk;
+pub mod words;
+
+use super::{service, state::Work};
+
+/// What the focus finds the page by.
+pub const FIELD: &str = "pull";
+/// Answers at once, with what was kept.
+const LIST: &str = "/api/live/pulls";
+/// The same, and AkashOS asks GitHub in any case.
+const AGAIN: &str = "/api/live/pulls/again";
+/// This many are read beforehand, unless they change more lines than that.
+const AHEAD: usize = 4;
+const LINES: u32 = 3_000;
+
+#[derive(Clone, Copy)]
+pub struct Pulls {
+    /// As the service last told them. `None`: it hasn't yet.
+    pub now: RwSignal<Option<PullRequests>>,
+    /// The one in the column. A file can be in front of it.
+    pub open: RwSignal<Option<Seen>>,
+    /// What is known about that one. It stays when it isn't in the list any more.
+    pub shown: Memo<Option<PullRequest>>,
+    all: StoredValue<Vec<Changes>>,
+    asked: StoredValue<u32>,
+    /// A question for the list is on its way.
+    asking: StoredValue<bool>,
+    /// The version the stream told of last, until a list came after it.
+    heard: StoredValue<Option<u64>>,
+}
+
+/// A pull request, and the commit of it whose lines show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub number: u64,
+    /// Empty until the list is there.
+    pub head: String,
+}
+
+/// What one commit of a pull request changes.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Changes {
+    of: StoredValue<Seen>,
+    pub files: RwSignal<Files>,
+    /// The file someone reads, and how far they are in it. Whoever comes back finds both.
+    pub at: RwSignal<usize>,
+    pub depth: StoredValue<Option<i32>>,
+}
+
+#[derive(Clone)]
+pub enum Files {
+    Unasked,
+    Asking,
+    Here(Arc<PullFiles>),
+    Refused(String),
+}
+
+impl Pulls {
+    pub fn new() -> Self {
+        let now = RwSignal::new(None::<PullRequests>);
+        let open = RwSignal::new(None::<Seen>);
+        let shown = Memo::new(move |was: Option<&Option<PullRequest>>| {
+            let number = open.with(|open| open.as_ref().map(|open| open.number))?;
+            let known = now.with(|now| find(now.as_ref()?, number).cloned());
+            known.or_else(|| was.cloned().flatten().filter(|was| was.number == number))
+        });
+        Self {
+            now,
+            open,
+            shown,
+            all: StoredValue::new(Vec::new()),
+            asked: StoredValue::new(0),
+            asking: StoredValue::new(false),
+            heard: StoredValue::new(None),
+        }
+    }
+
+    /// GitHub confirmed a list without the open one.
+    pub fn is_gone(&self) -> bool {
+        let number = self.open.with(|open| open.as_ref().map(|open| open.number));
+        let lacks = |now: &PullRequests, number| {
+            now.as_of_ms.is_some() && now.left_out == 0 && find(now, number).is_none()
+        };
+        number.is_some_and(|number| {
+            self.now
+                .with(|now| now.as_ref().is_some_and(|now| lacks(now, number)))
+        })
+    }
+
+    /// Someone reads the lines of a commit that isn't the newest one.
+    pub fn is_older(&self) -> bool {
+        let newest = self.shown.with(|pull| pull.as_ref().map(seen));
+        self.open.with(|open| {
+            open.as_ref()
+                .is_some_and(|open| !open.head.is_empty() && newest.is_some_and(|new| new != *open))
+        })
+    }
+
+    /// Takes over a newer list. Whoever has no lines of the open one yet goes on to its
+    /// newest commit.
+    fn take(&self, list: PullRequests) {
+        let newest = self.open.with_untracked(|open| {
+            let open = open.as_ref()?;
+            let newest = seen(find(&list, open.number)?);
+            (newest != *open && !self.has_lines(open)).then_some(newest)
+        });
+        self.now.set(Some(list));
+        if newest.is_some() {
+            self.open.set(newest);
+        }
+    }
+
+    fn known(&self, of: &Seen) -> Option<Changes> {
+        self.all.with_value(|all| {
+            let is_it = |changes: &&Changes| changes.of.with_value(|own| own == of);
+            all.iter().find(is_it).copied()
+        })
+    }
+
+    fn has_lines(&self, of: &Seen) -> bool {
+        self.known(of)
+            .is_some_and(|changes| matches!(changes.files.get_untracked(), Files::Here(_)))
+    }
+
+    /// The open one, and those someone is likely to open next.
+    fn ahead(&self) -> Vec<Seen> {
+        let mut ahead: Vec<Seen> = self.open.get_untracked().into_iter().collect();
+        let is_next = |pull: &&PullRequest| {
+            pull.standing.turn == PullTurn::Yours && pull.size.added + pull.size.removed <= LINES
+        };
+        self.now.with_untracked(|now| {
+            let all = now
+                .iter()
+                .flat_map(|now| now.mine.iter().chain(&now.to_review));
+            for next in all.filter(is_next).take(AHEAD).map(seen) {
+                if !ahead.contains(&next) {
+                    ahead.push(next);
+                }
+            }
+        });
+        ahead
+    }
+
+    /// Lets go of what older commits changed.
+    fn clear(&self) {
+        let open = self.open.get_untracked();
+        let is_wanted = |changes: &Changes| {
+            changes.of.with_value(|of| {
+                let is_listed = |now: &PullRequests| {
+                    find(now, of.number).is_some_and(|pull| pull.head == of.head)
+                };
+                let listed = |now: &Option<PullRequests>| now.as_ref().is_some_and(is_listed);
+                open.as_ref() == Some(of) || self.now.with_untracked(listed)
+            })
+        };
+        self.all.update_value(|all| {
+            all.retain(|changes| {
+                let is_wanted = is_wanted(changes);
+                if !is_wanted {
+                    changes.files.dispose();
+                    changes.at.dispose();
+                    changes.depth.dispose();
+                }
+                is_wanted
+            });
+        });
+    }
+}
+
+impl Changes {
+    fn new(of: Seen) -> Self {
+        Self {
+            of: StoredValue::new(of),
+            files: RwSignal::new(Files::Unasked),
+            at: RwSignal::new(0),
+            depth: StoredValue::new(None),
+        }
+    }
+}
+
+fn find(list: &PullRequests, number: u64) -> Option<&PullRequest> {
+    let mut all = list.mine.iter().chain(&list.to_review);
+    all.find(|pull| pull.number == number)
+}
+
+fn seen(pull: &PullRequest) -> Seen {
+    Seen {
+        number: pull.number,
+        head: pull.head.clone(),
+    }
+}
+
+impl Work {
+    // Steps. `Esc` leads back from each of them.
+
+    pub fn open_pull(&self, number: u64) {
+        self.area.world.draw_place(self.place);
+        let pulls = self.pulls;
+        let is_it = |open: &Option<Seen>| open.as_ref().is_some_and(|open| open.number == number);
+        let is_open = self.current.get_untracked().is_none() && pulls.open.with_untracked(is_it);
+        if !is_open {
+            self.step();
+            self.current.set(None);
+            self.reading.open.set(false);
+            let newest = pulls
+                .now
+                .with_untracked(|now| find(now.as_ref()?, number).map(seen));
+            pulls.open.set(Some(newest.unwrap_or(Seen {
+                number,
+                head: String::new(),
+            })));
+            self.read_ahead();
+        }
+        self.go_in();
+    }
+
+    /// Takes the page away. The pull request itself stays as it is.
+    pub fn put_pull_away(&self) {
+        self.step();
+        self.pulls.open.set(None);
+        self.current
+            .set(self.files.with_untracked(|files| files.last().copied()));
+        self.go_in();
+    }
+
+    /// Shows the one that was open at an earlier step, on the commit it was read at.
+    pub fn put_pull_back(&self, was: Option<Seen>) {
+        if self.pulls.open.with_untracked(|open| *open != was) {
+            self.pulls.open.set(was);
+            self.read_ahead();
+        }
+    }
+
+    /// What the column calls itself while one is open.
+    pub fn pull_named(&self) -> (String, String) {
+        let number = self
+            .pulls
+            .open
+            .with(|open| open.as_ref().map(|open| open.number));
+        let line = self.pulls.shown.with(|pull| {
+            let line = pull.as_ref().map(|pull| pull.standing.line.clone());
+            line.unwrap_or_default()
+        });
+        (words::named(number.unwrap_or_default()), line)
+    }
+
+    /// Goes on to the lines of the newest commit.
+    pub fn show_newest(&self) {
+        let newest = self
+            .pulls
+            .shown
+            .with_untracked(|pull| pull.as_ref().map(seen));
+        if newest.is_some() {
+            self.pulls.open.set(newest);
+            self.read_ahead();
+        }
+        self.go_in();
+    }
+
+    // What the service says.
+
+    /// Reads what the service has kept, before anybody asks for it.
+    pub fn begin_pulls(&self) {
+        if !self.area.world.sample {
+            self.read_pulls(LIST);
+        }
+    }
+
+    /// The stream says how far the service is. The list is only read again for another version.
+    pub fn hear_pulls(&self, version: u64, as_of_ms: Option<i64>, looking: bool) {
+        let now = self.pulls.now;
+        self.pulls.heard.set_value(Some(version));
+        let known = now.with_untracked(|now| {
+            let now = now.as_ref().filter(|now| now.version == version)?;
+            Some((now.as_of_ms, now.looking))
+        });
+        match known {
+            // The answer on its way is most likely this version, or a later one.
+            None if self.pulls.asking.get_value() => {}
+            None => self.read_pulls(LIST),
+            Some(known) if known == (as_of_ms, looking) => {}
+            Some(_) => now.update(|now| {
+                if let Some(now) = now {
+                    now.as_of_ms = as_of_ms;
+                    now.looking = looking;
+                }
+            }),
+        }
+    }
+
+    /// Asks GitHub now.
+    pub fn ask_github(&self) {
+        self.read_pulls(AGAIN);
+    }
+
+    fn read_pulls(&self, path: &'static str) {
+        let Some(project_id) = self.project() else {
+            return;
+        };
+        let work = *self;
+        let asked = self.pulls.asked;
+        let turn = asked.get_value().wrapping_add(1);
+        asked.set_value(turn);
+        self.pulls.asking.set_value(true);
+        spawn_local(async move {
+            let project = ProjectRef { project_id };
+            let answer = service::ask::<PullRequests>(path, &project, None).await;
+            // A later question has taken over.
+            if asked.try_get_value() != Some(turn) {
+                return;
+            }
+            work.pulls.asking.set_value(false);
+            let heard = work.pulls.heard.try_update_value(Option::take).flatten();
+            match answer {
+                Ok(list) => {
+                    let is_old = heard.is_some_and(|heard| heard > list.version);
+                    work.pulls.take(list);
+                    work.pulls.clear();
+                    work.read_ahead();
+                    if is_old {
+                        work.read_pulls(LIST);
+                    }
+                }
+                // Nobody asked for it, and the stream tells of it again once it is back.
+                Err(_) if path == LIST => {}
+                Err(refused) => work.area.world.trouble(&refused.message),
+            }
+        });
+    }
+
+    /// What this commit of a pull request changes, as far as it is known.
+    pub fn changes(&self, of: &Seen) -> Changes {
+        self.pulls.known(of).unwrap_or_else(|| {
+            let world = self.area.world;
+            let changes = world.lasting(|| Changes::new(of.clone()));
+            self.pulls.all.update_value(|all| all.push(changes));
+            changes
+        })
+    }
+
+    /// Reads what shows and what may show next, one after the other.
+    fn read_ahead(&self) {
+        let work = *self;
+        let ahead = self.pulls.ahead();
+        spawn_local(async move {
+            for next in ahead {
+                work.read_changes(next).await;
+            }
+        });
+    }
+
+    pub fn try_changes_again(&self, changes: Changes) {
+        changes.files.set(Files::Unasked);
+        let work = *self;
+        spawn_local(async move { work.read_changes(changes.of.get_value()).await });
+    }
+
+    async fn read_changes(self, of: Seen) {
+        let Some(project_id) = self.project().filter(|_| !of.head.is_empty()) else {
+            return;
+        };
+        let files = self.changes(&of).files;
+        if !matches!(files.try_get_untracked(), Some(Files::Unasked)) {
+            return;
+        }
+        files.set(Files::Asking);
+        let question = ReadPullFiles {
+            project_id,
+            number: of.number,
+            head: of.head,
+        };
+        let answer = service::ask::<PullFiles>("/api/live/pulls/files", &question, None).await;
+        let is_old = matches!(&answer, Err(refused) if refused.status == Some(409));
+        files.try_set(match answer {
+            Ok(read) => Files::Here(Arc::new(read)),
+            Err(refused) => Files::Refused(refused.message),
+        });
+        if is_old {
+            self.read_pulls(LIST);
+        }
+    }
+}
