@@ -131,7 +131,8 @@ export async function ready(page) {
 /// Waits until nothing moves any more.
 export async function still(page) {
   await page.waitForTimeout(60);
-  await page.locator('[data-testid="world"]:not([data-moving])').waitFor();
+  // The view may stand still while a question is on its way from the field to its answer.
+  await page.locator('[data-testid="world"]:not([data-moving]):not(:has(.w-ask-sent))').waitFor();
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
 
