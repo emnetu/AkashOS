@@ -192,8 +192,7 @@
           "line": "Every check passed. It waits for a place.",
           "ready": true
         }
-      ],
-      "then": "The last station is kept with the settings now. Pull request 1205 is open."
+      ]
     },
     {
       "number": 1206,
@@ -212,7 +211,7 @@
           "ready": false
         }
       ],
-      "then": "The sleep timer fades out over ten seconds now. Pull request 1206 is open."
+      "then": "The sleep timer fades out over ten seconds now."
     }
   ],
   "back": [

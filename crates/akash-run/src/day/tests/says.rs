@@ -1,6 +1,8 @@
 //! No sentence outlives a decision. What the day says about now stays true afterwards.
 
-use akash_proto::{ProjectId, RunAudience, RunReply, RunSince, RunState};
+use akash_proto::{
+    DoPull, MergeWay, PlanPull, ProjectId, PullAction, RunAudience, RunReply, RunSince, RunState,
+};
 
 use super::reacts::{Open, id};
 use crate::standing::standing;
@@ -29,15 +31,36 @@ fn sentences(open: &Open, project: &str) -> Vec<String> {
         let offers = need.offers.into_iter();
         said.extend(offers.flat_map(|offer| [offer.label, offer.effect]));
     }
+    let pulls = open.day.pulls(&project).unwrap();
+    said.push(pulls.line);
+    for pull in pulls.mine {
+        said.push(pull.standing.line);
+        said.extend(pull.says.map(|says| says.0));
+    }
+    said.extend(pulls.next.into_iter().map(|next| next.line));
     said
+}
+
+fn decides(open: &Open, project: &str, number: u64, action: PullAction) {
+    let project_id = ProjectId(project.into());
+    let mut mine = open.day.pulls(&project_id).unwrap().mine.into_iter();
+    let head = mine.find(|pull| pull.number == number).unwrap().head;
+    let plan = open.day.pull_plan(PlanPull {
+        project_id: project_id.clone(),
+        number,
+        head,
+        action,
+    });
+    let seen = plan.unwrap().seen;
+    open.day.pull_do(&DoPull { project_id, seen }).unwrap();
 }
 
 /// `gone` is what is true until the decision, and from how many seconds after it nobody may
 /// say it any more.
-fn outlives_nothing(what: &str, decide: impl Fn(&Open), gone: &[(i64, &str)]) {
+fn outlives_nothing(project: &str, what: &str, decide: impl Fn(&Open), gone: &[(i64, &str)]) {
     let open = Open::at("15:20");
     let says = |claim: &str| {
-        let said = sentences(&open, "foldmouth");
+        let said = sentences(&open, project);
         said.into_iter().find(|it| it.contains(claim))
     };
     for (_, claim) in gone {
@@ -71,7 +94,7 @@ async fn nobody_says_the_opposite_of_what_was_decided() {
         let answers = |open: &Open| {
             open.answers(answer.clone()).unwrap();
         };
-        outlives_nothing(&format!("{answer:?}"), answers, &answered);
+        outlives_nothing("foldmouth", &format!("{answer:?}"), answers, &answered);
     }
 
     let click = |open: &Open| {
@@ -83,7 +106,7 @@ async fn nobody_says_the_opposite_of_what_was_decided() {
         (3, "same check"),
         (3, "doesn't see why"),
     ];
-    outlives_nothing("told Madder", click, &clicked);
+    outlives_nothing("foldmouth", "told Madder", click, &clicked);
 
     let stops = |who| {
         move |open: &Open| {
@@ -91,16 +114,64 @@ async fn nobody_says_the_opposite_of_what_was_decided() {
         }
     };
     let asked = [(0, " asks "), (0, "waits for the answer")];
-    outlives_nothing("stopped Larch", stops("larch"), &asked);
+    outlives_nothing("foldmouth", "stopped Larch", stops("larch"), &asked);
     let stuck = [(0, "Tell Madder"), (0, "is stuck"), (0, "same check")];
-    outlives_nothing("stopped Madder", stops("madder"), &stuck);
+    outlives_nothing("foldmouth", "stopped Madder", stops("madder"), &stuck);
     let all = [
         (0, " asks "),
         (0, "is stuck"),
         (0, "working"),
         (0, "Stop it"),
     ];
-    outlives_nothing("stopped Alder", stops("alder"), &all);
+    outlives_nothing("foldmouth", "stopped Alder", stops("alder"), &all);
+}
+
+#[tokio::test]
+async fn nobody_says_the_opposite_of_what_became_of_a_pull_request() {
+    let close = || PullAction::Close { says: None };
+    let merge = || PullAction::Merge {
+        how: MergeWay::Squash,
+    };
+    let ready = [(0, "31 is ready"), (0, "Ready. 4 of 4")];
+    // Whichever of the three is closed, Woad has its place.
+    let waits = [
+        (0, "is stuck"),
+        (0, "all three places"),
+        (0, "waits for a place"),
+    ];
+    let solved = [(0, "1169 can be closed"), (0, "Not needed any more")];
+    let review = [(0, "wants to look")];
+    let conflict = [(0, "has a conflict"), (0, "Conflict since")];
+    for (project, number, action, gone) in [
+        ("foldmouth", 31, merge(), ready.to_vec()),
+        ("foldmouth", 31, close(), ready.to_vec()),
+        ("foldmouth", 32, close(), vec![(0, "Rook is repairing it")]),
+        ("tinwave", 1169, close(), [&waits[..], &solved].concat()),
+        ("tinwave", 1176, close(), [&waits[..], &review].concat()),
+        ("tinwave", 1183, close(), [&waits[..], &conflict].concat()),
+    ] {
+        let what = format!("{number}: {action:?}");
+        let decide = |open: &Open| decides(open, project, number, action.clone());
+        outlives_nothing(project, &what, decide, &gone);
+    }
+}
+
+#[tokio::test]
+async fn an_agent_says_that_it_opened_a_pull_request_and_not_that_it_is_open() {
+    for moment in ["21:50", "08:10", "15:20"] {
+        let open = Open::at(moment);
+        if moment == "15:20" {
+            decides(&open, "tinwave", 1169, PullAction::Close { says: None });
+            open.waits(60);
+            assert_eq!(open.run("woad").because, "Opened pull request 1205.");
+        }
+        for project in ["foldmouth", "tinwave"] {
+            for said in sentences(&open, project) {
+                let rest = said.to_lowercase().replace("opened pull request", "");
+                assert!(!rest.contains("pull request"), "at {moment}: {said}");
+            }
+        }
+    }
 }
 
 #[tokio::test]

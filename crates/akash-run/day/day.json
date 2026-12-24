@@ -769,7 +769,7 @@
         }
       ],
       "line": "Repairs pull request 32: house 9 is still 0.2 MB too big.",
-      "summary": "Fourteen houses, folded and up as pull request 32. Three of four checks passed. House 9 has 31 sheets where the others have about 12, so its picture got too big.",
+      "summary": "Fourteen folded houses, each with its own door and roof. House 9 has 31 sheets where the others have about 12, so its picture got too big.",
       "messages_waiting": 0,
       "steps": [
         {
@@ -1218,7 +1218,7 @@
         }
       ],
       "line": "Done. 1176 waits for a review, 1169 isn't needed any more.",
-      "summary": "Two fixes, two pull requests. A maintainer wants to look at the stop button tomorrow. The long names were solved by somebody else at 22:14.",
+      "summary": "Two fixes: long station names, and a stop button you can see in the dark. The long names were solved by somebody else at 22:14.",
       "messages_waiting": 1,
       "steps": [
         {

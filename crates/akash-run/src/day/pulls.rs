@@ -368,7 +368,7 @@ impl Now {
             self.does(at, who, What::Tells(then));
         }
         let ends = What::Ends {
-            because: format!("Pull request {number} is open."),
+            because: format!("Opened pull request {number}."),
             report: None,
             seen: true,
         };

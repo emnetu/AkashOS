@@ -84,7 +84,7 @@
       "fourteen-lamps": [
         { "after": 4, "does": { "kind": "think", "line": "One lamp, and it hangs fourteen times.", "text": "With fourteen different lamps every picture gets bigger, and house 9 is too big already. So I cut one lamp and hang it at every door. Nobody looks at a lamp anyway. They look at what it shows them. House 9 comes after that, because Alder waits for the lamps." } },
         { "after": 12, "does": { "kind": "change", "line": "Hangs a lamp at each of the fourteen doors", "text": "houses/lamp.json: one lamp, 4 sheets\n5 of 14 doors have it", "running": true } },
-        { "after": 13, "tells": "Fourteen houses, folded and up as pull request 32. Three of four checks passed, because house 9 is too big. The last night is dark, so every door gets a lamp first." },
+        { "after": 13, "tells": "Fourteen folded houses, each with its own door and roof. The last night is dark, so every door gets a lamp first. After that house 9 gets smaller." },
         { "after": 40, "shows": "houses/lamp.json: one lamp, 4 sheets\n11 of 14 doors have it" }
       ],
       "no-lamps-either": [{ "after": 4, "answers": { "text": "Good. Then I'll only make house 9 smaller." } }],

@@ -159,7 +159,8 @@ async fn whoever_works_for_a_stopped_agent_stops_and_goes_on_with_it() {
     assert_eq!(day.state("dunlin"), RunState::Reported);
     assert_eq!(day.state("umber"), RunState::Reported);
     assert_eq!(day.state("teasel"), RunState::Working);
-    assert!(day.needs().is_empty());
+    let pulls = ["pull:foldmouth:31:merge", "pull:foldmouth:32:checks"];
+    assert_eq!(day.needs(), pulls);
 
     let refused = day.goes_on("larch", None);
     assert!(matches!(refused, Err(Error::Conflict(why)) if why.contains("Alder")));
