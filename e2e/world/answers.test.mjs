@@ -275,13 +275,11 @@ test("With nobody connected, Ask stays local", async t => {
   await localAnswer(await providers(t));
 });
 
-test("Choosing an unconnected Claude in Settings does not send the question to another model", async t => {
-  const desk = await providers(t, { connected: "copilot" });
+test("A previously chosen, disconnected Claude never sends a question to another provider", async t => {
+  const desk = await providers(t, { chosen: "claude", connected: "copilot" });
   const { page } = desk;
   await page.keyboard.press("Control+,");
   const row = page.locator('[data-setting="provider"]');
-  await row.getByRole("button", { name: /answers what you ask/ }).click();
-  await row.getByRole("radio", { name: "Claude" }).click();
   await row.getByText(/Connect Claude first\. Until then, AkashOS answers on this computer/).waitFor();
   await localAnswer(desk, "Claude");
 });
