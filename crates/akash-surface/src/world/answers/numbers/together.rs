@@ -6,10 +6,7 @@ use leptos::prelude::*;
 
 use super::every;
 use crate::{
-    canvas::cards::{
-        format::{count, typeset},
-        measure::Asked,
-    },
+    canvas::cards::{format::typeset, measure::Asked},
     world::answers::{
         Way,
         parts::{Head, Named, Series, Several, Shared, WIDE},
@@ -29,10 +26,9 @@ pub fn draw(asked: &[Asked], variant: &str, head: Head) -> Option<AnyView> {
     let half = WIDE / (2.0 * f64::from(first.window.days));
     let frame = Frame::new(WIDE, height).inset(5.0, half, 5.0, half);
     let compare = Compare::of(&metrics, first.window, frame)?;
-    let readings: Vec<_> = asked.iter().map(Asked::reading).collect();
-
-    let series = asked.iter().zip(&readings).enumerate();
-    let series = series.map(|(at, (one, reading))| {
+    let series = asked.iter().enumerate().map(|(at, one)| {
+        let reading = one.reading();
+        let (moved, over) = reading.as_ref().map(moved).unwrap_or_default();
         let line = compare.lines[at].as_ref();
         let spots = compare.stops.iter().map(|stop| {
             let spot = line?.spots.get(stop.spots[at]?)?;
@@ -48,7 +44,8 @@ pub fn draw(asked: &[Asked], variant: &str, head: Head) -> Option<AnyView> {
                 Some(reading) => Ok(reading.text.to_string()),
                 None => Err("not recorded".into()),
             },
-            moved: reading.as_ref().map(moved).unwrap_or_default(),
+            moved,
+            over,
             path: line.map(|line| line.path.clone()).unwrap_or_default(),
             open: open.map(|spot| (spot.x / WIDE, spot.y)),
             days: spots.collect(),
@@ -74,8 +71,7 @@ pub fn draw(asked: &[Asked], variant: &str, head: Head) -> Option<AnyView> {
         height,
     };
     let scales = "Each line has a scale of its own.".to_owned();
-    let fairly = fairly(&readings).filter(|_| !first.compared);
-    let about = [head.about, Some(scales), fairly].into_iter().flatten();
+    let about = [head.about, Some(scales)].into_iter().flatten();
     let head = Head {
         says: head.says,
         about: about.reduce(|a, b| format!("{a} {b}")),
@@ -83,23 +79,23 @@ pub fn draw(asked: &[Asked], variant: &str, head: Head) -> Option<AnyView> {
     Some(view! { <Several head series shared /> }.into_any())
 }
 
-/// "up 93%", or why there is nothing to compare, in few words.
-fn moved(reading: &Reading) -> String {
+/// The value can include today while the change beside it only covers finished days.
+/// A different row may compare the whole period, or just its endpoints.
+pub(super) fn moved(reading: &Reading) -> (String, Option<String>) {
     match &reading.change {
-        Ok(change) => typeset(&change.to_string()),
-        Err(NoChange::TooShort) => "no earlier days".into(),
-        Err(NoChange::TooEarly) => "too early".into(),
-        Err(NoChange::Gaps) => "too many gaps".into(),
+        Ok(change) => {
+            let over = change
+                .over
+                .as_ref()
+                .map(|over| match (change.skips_today, change.days) {
+                    (true, 1) => "over 1 finished day".into(),
+                    (true, days) => format!("over {days} finished days"),
+                    _ => typeset(&format!("over {over}")),
+                });
+            (typeset(&change.to_string()), over)
+        }
+        Err(NoChange::TooShort) => ("no earlier days".into(), None),
+        Err(NoChange::TooEarly) => ("too early".into(), None),
+        Err(NoChange::Gaps) => ("too many gaps".into(), None),
     }
-}
-
-/// Which days the changes are about, when today is not one of them.
-fn fairly(readings: &[Option<Reading>]) -> Option<String> {
-    let open = readings.iter().flatten().filter(|one| one.unfinished);
-    let mut days = open.filter_map(|reading| {
-        let change = reading.change.as_ref().ok()?;
-        change.over.as_ref().map(|_| change.days)
-    });
-    let days = count(days.next()? as i64);
-    Some(format!("Changes are over the {days} finished days."))
 }

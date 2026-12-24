@@ -63,9 +63,17 @@ pub fn draw(asked: &Asked, variant: &str) -> Option<Drawn> {
     let roomy = usize::from(window.days) <= ROOMY;
     let under = HEIGHT - if roomy { 48.0 } else { 28.0 };
     let frame = Frame::new(WIDE, HEIGHT).inset(TOP[usize::from(roomy)], 0.0, HEIGHT - under, 0.0);
-    let bars = Bars::of(metric, window, frame, 3.0)?;
+    let mut bars = Bars::of(metric, window, frame, 3.0)?;
     let standing = variant == "bars" || window.days <= 14 && metric.rollup != Rollup::Last;
-    let form = piles(metric, &bars).or(standing.then_some(Form::Columns));
+    let mut form = piles(metric, &bars).or(standing.then_some(Form::Columns));
+    if !roomy && let Some(Form::Piles { wide, narrow, each }) = &mut form {
+        // A label stands a whole row above a pile, even when its last row is full.
+        // Fit the taller of the two rows and the piles together under the label.
+        let row = *each * f64::from((*wide).max(*narrow));
+        let extra = frame.height * row / (frame.height + row);
+        bars = Bars::of(metric, window, frame.inset(extra, 0.0, 0.0, 0.0), 3.0)?;
+        *each = bars.baseline - bars.scale.y(1.0);
+    }
 
     let (form, spots, base, ticks, goal, grounded) = if let Some(form) = form {
         let spots = bars.bars.iter().map(|bar| Spot {

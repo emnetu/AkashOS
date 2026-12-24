@@ -80,6 +80,49 @@ fn said(asked: &Asked) -> (String, String) {
 const TEN: [Option<f64>; 14] = [Some(10.0); 14];
 
 #[test]
+fn each_change_names_only_the_part_it_compares() {
+    let values = [
+        17., 55., 31., 26., 23., 26., 27., 7., 9., 35., 37., 36., 42., 45.,
+    ]
+    .map(Some);
+    let week = asked(Rollup::Sum, 7, &values, None).reading().unwrap();
+    assert_eq!(week.value, 211.);
+    assert_eq!(
+        together::moved(&week),
+        ("down 7%".into(), Some("over 6 finished days".into()))
+    );
+
+    let label = |rollup, unit, days, values: &[Option<f64>]| {
+        let mut one = asked(rollup, days, values, None);
+        one.metric.unit = unit;
+        together::moved(&one.reading().unwrap())
+    };
+    let hours = label(Rollup::Mean, Unit::Hours, 7, &TEN);
+    assert_eq!(hours, ("level".into(), Some("over 6 finished days".into())));
+    assert_eq!(
+        label(Rollup::Sum, Unit::Count, 2, &TEN).1.as_deref(),
+        Some("over 1 finished day")
+    );
+    assert_eq!(
+        label(Rollup::Sum, Unit::Count, 1, &TEN),
+        ("too early".into(), None)
+    );
+    assert_eq!(label(Rollup::Last, Unit::Count, 7, &TEN).1, None);
+    assert_eq!(label(Rollup::Mean, Unit::Percent, 7, &TEN).1, None);
+    // A missing pair shortens a rate comparison without excluding today.
+    let mut gap = TEN;
+    gap[2] = None;
+    assert_eq!(
+        label(Rollup::Mean, Unit::Percent, 7, &gap).1.as_deref(),
+        Some("over 6 days")
+    );
+    assert_eq!(
+        label(Rollup::Sum, Unit::Count, 7, &gap).1.as_deref(),
+        Some("over 5 finished days")
+    );
+}
+
+#[test]
 fn the_headline_always_has_the_figure_or_the_next_sentence_does() {
     let heading = |words| said(&asked(Rollup::Sum, 7, &TEN, words));
     let (own, _) = heading(None);
@@ -100,6 +143,28 @@ fn things_are_grains_only_if_each_of_them_has_room() {
     assert!(grains(40.0));
     assert!(!grains(1_400.0), "too many to see one of them");
     assert!(!grains(10.5), "half a lamp is no grain");
+}
+
+#[test]
+fn labels_above_a_pile_stay_inside_the_plot_at_both_widths() {
+    // Only the last six days of a quarter are on record. The first pile holds 12 of 39.
+    let values = [12., 9., 5., 4., 4., 5.].map(Some);
+    let asked = asked(Rollup::Sum, 92, &values, None);
+    let picture = drawn(&asked).picture;
+    let Form::Piles { wide, narrow, each } = picture.form else {
+        panic!("each preorder has a grain");
+    };
+    assert!(over(&asked).contains("The most was 12"));
+    assert_eq!(picture.told[0].text, "12");
+    assert_eq!(picture.told[1].text, "5");
+    for label in &picture.told {
+        let day = &picture.days[label.at];
+        for (row, lift) in [wide, narrow].into_iter().zip(label.over.unwrap()) {
+            // The window puts the label one whole row above the pile.
+            let bottom = picture.base - (day.value + f64::from(row)) * each - lift;
+            assert!(bottom >= 24., "{} has only {bottom}px", label.text);
+        }
+    }
 }
 
 #[test]
